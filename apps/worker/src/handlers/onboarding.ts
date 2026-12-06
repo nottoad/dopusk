@@ -109,5 +109,12 @@ export function registerOnboardingAccountHandlers(
     registry.register("disable_account", disableReg);
   }
 
+  const enableReg = captured.get("enable_account") as
+    | OutboxOperationRegistration<"enable_account">
+    | undefined;
+  if (enableReg) {
+    registry.register("enable_account", enableReg);
+  }
+
   return registry;
 }
