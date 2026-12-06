@@ -620,6 +620,104 @@ describe("person profile follows the identity provider account on every snapshot
     }
   }, 30_000);
 
+  it("serializes an administrator edit after the snapshot reads an unchanged profile", async () => {
+    const externalId = "kc-profile-read-race";
+    const personId = await seedLinkedPerson(externalId, {
+      login: "profile.read.race",
+      fullName: "Idp Name",
+    });
+    const snapshotDb = openNamedDb(tdb.appUrl, "profile-read-snapshot");
+    const adminDb = openNamedDb(tdb.appUrl, "profile-read-admin", { lockTimeoutMs: 8_000 });
+    let markRead: () => void = () => {};
+    const profileRead = new Promise<void>((resolve) => {
+      markRead = resolve;
+    });
+    let releaseRead: () => void = () => {};
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const reads = new Map<QueryId, boolean>();
+    let profileReads = 0;
+    const plugin: KyselyPlugin = {
+      transformQuery({ node, queryId }) {
+        const query = JSON.stringify(node);
+        if (
+          node.kind === "SelectQueryNode" &&
+          query.includes('"name":"person"') &&
+          query.includes('"name":"full_name"') &&
+          query.includes('"name":"status"')
+        ) {
+          reads.set(queryId, query.includes('"modifier":"ForUpdate"'));
+        }
+        return node;
+      },
+      async transformResult({ result, queryId }) {
+        const locked = reads.get(queryId);
+        reads.delete(queryId);
+        if (locked !== undefined && result.rows.some((row) => row.id === personId)) {
+          profileReads += 1;
+          if (locked || profileReads === 2) {
+            markRead();
+            await readGate;
+          }
+        }
+        return result;
+      },
+    };
+    const pendingSnapshot = applySystemSnapshot(snapshotDb.withPlugin(plugin), {
+      systemId,
+      systemCode: IDENTITY_SYSTEM,
+      identitySystemCode: IDENTITY_SYSTEM,
+      objects: [account(externalId, { firstName: "Idp", lastName: "Name" })],
+      membersByGroup: new Map(),
+      nameFormat: "firstLast",
+      clock,
+    });
+    let pendingAdmin: ReturnType<typeof updatePerson> | undefined;
+    try {
+      await Promise.race([profileRead, pendingSnapshot]);
+      let adminSettled = false;
+      pendingAdmin = updatePerson(
+        adminDb,
+        {
+          kind: "user",
+          userId: "profile-read-admin",
+          personId: 999,
+          login: "profile.read.admin",
+          role: "admin",
+        },
+        Number(personId),
+        { fullName: "Admin Edit" },
+        { clock },
+      );
+      void pendingAdmin.then(
+        () => {
+          adminSettled = true;
+        },
+        () => {
+          adminSettled = true;
+        },
+      );
+      const wait = await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "profile-read-admin",
+        blocker: "profile-read-snapshot",
+        settled: () => adminSettled,
+      });
+      expect(wait).toBe("waited");
+      releaseRead();
+      const result = await pendingSnapshot;
+      await pendingAdmin;
+      expect(result.counts.peopleUpdated).toBe(0);
+      expect((await personOf(personId)).full_name).toBe("Admin Edit");
+      expect((await profileEvents(personId)).at(-1)?.actor_kind).toBe("user");
+    } finally {
+      releaseRead();
+      await Promise.allSettled([pendingSnapshot, pendingAdmin]);
+      await Promise.all([snapshotDb.destroy(), adminDb.destroy()]);
+    }
+  }, 30_000);
+
   it.each(["profile-change", "new-link"] as const)(
     "re-evaluates %s under locks after waiting on external_account",
     async (scenario) => {
