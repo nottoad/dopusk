@@ -658,7 +658,10 @@ export function OnboardingView({
     });
   }
   for (const [id, message] of Object.entries(itemErrors)) {
-    errorSummaryLinks.push({ targetId: `item-duration-${id}`, message });
+    // An excluded row shows no error, so a link to it would lead nowhere.
+    if (!excludedIds.has(Number(id))) {
+      errorSummaryLinks.push({ targetId: `item-duration-${id}`, message });
+    }
   }
 
   const showErrorBanner =
