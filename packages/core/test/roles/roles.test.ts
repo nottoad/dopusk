@@ -807,4 +807,106 @@ describe("core roles, bootstrap, and CLI operations", () => {
       },
     });
   }, 60_000);
+
+  it("refuses bootstrapAdmin for emailTrust: never and accepts emailTrust: always without emailVerified", async () => {
+    const email = "trust.boot@example.com";
+    const admins = await db
+      .selectFrom("auth_user")
+      .select("id")
+      .where("role", "=", "admin")
+      .execute();
+    for (const adminRow of admins) {
+      await db
+        .updateTable("auth_user")
+        .set({ role: "user" })
+        .where("id", "=", adminRow.id)
+        .execute();
+    }
+
+    try {
+      expect(
+        await evaluateOidcSignInWithBootstrap(
+          db,
+          Object.assign(
+            {
+              action: "create-user" as const,
+              sub: "never-boot-sub",
+              email,
+              emailVerified: true,
+              bootstrapAdmin: email,
+              clock,
+            },
+            { emailTrust: "never" },
+          ),
+        ),
+      ).toEqual({ allowed: false, reason: "registration_closed" });
+
+      expect(
+        await evaluateOidcSignInWithBootstrap(
+          db,
+          Object.assign(
+            {
+              action: "create-user" as const,
+              sub: "always-boot-sub",
+              email,
+              emailVerified: false,
+              bootstrapAdmin: email,
+              clock,
+            },
+            { emailTrust: "always" },
+          ),
+        ),
+      ).toEqual({ allowed: true, matchedStep: "bootstrap_admin" });
+
+      const neverUserPerson = await db
+        .insertInto("person")
+        .values({
+          login: "trust.boot.never",
+          full_name: "Trust Boot Never",
+          email: null,
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "u-trust-boot-never",
+          name: "Trust Boot Never",
+          email,
+          email_verified: true,
+          role: "user",
+          banned: false,
+          person_id: neverUserPerson.id,
+          locale: "en",
+        })
+        .execute();
+
+      const bootNeverResult = await bootstrapFirstAdmin(
+        db,
+        Object.assign(
+          {
+            userId: "u-trust-boot-never",
+            email,
+            bootstrapAdmin: email,
+            clock,
+            source: "sign_in" as const,
+          },
+          { emailTrust: "never" },
+        ),
+      );
+      expect(bootNeverResult).toEqual({ bootstrapped: false });
+    } finally {
+      await db.deleteFrom("auth_user").where("id", "=", "u-trust-boot-never").execute();
+      await db.deleteFrom("person").where("login", "=", "trust.boot.never").execute();
+      for (const adminRow of admins) {
+        await db
+          .updateTable("auth_user")
+          .set({ role: "admin" })
+          .where("id", "=", adminRow.id)
+          .execute();
+      }
+    }
+  });
 });

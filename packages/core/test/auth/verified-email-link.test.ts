@@ -603,4 +603,303 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
       personId: existingVerified.id,
     });
   });
+
+  it("applies emailTrust policy for account linking, blocked/disabled users, and first sign-in", async () => {
+    const activePerson = await insertPerson("link.active", "link.active@example.com");
+    const activeUser = await db
+      .insertInto("auth_user")
+      .values({
+        id: "u-link-active",
+        name: "Link Active",
+        email: "link.active@example.com",
+        email_verified: true,
+        role: "user",
+        banned: false,
+        person_id: activePerson.id,
+        locale: "en",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("auth_account")
+      .values({
+        id: "acc-link-active-kc",
+        user_id: activeUser.id,
+        provider_id: "keycloak",
+        account_id: "kc-link-active-sub",
+      })
+      .execute();
+
+    // Linking via a second provider with trusted verified email succeeds
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: activeUser.id,
+            sub: "second-link-active-sub",
+            email: "LINK.ACTIVE@EXAMPLE.COM",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "second", emailTrust: "claim" },
+        ),
+      ),
+    ).toMatchObject({
+      allowed: true,
+      matchedStep: "account_link",
+      personId: activePerson.id,
+    });
+
+    // Re-linking the same provider with a different sub is refused
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: activeUser.id,
+            sub: "kc-different-sub",
+            email: "link.active@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "keycloak", emailTrust: "claim" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+    // Unverified email under claim and any email under never are refused with account_not_linked
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: activeUser.id,
+            sub: "second-unverified-sub",
+            email: "link.active@example.com",
+            emailVerified: false,
+            clock,
+          },
+          { providerId: "second", emailTrust: "claim" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: activeUser.id,
+            sub: "second-never-sub",
+            email: "link.active@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "second", emailTrust: "never" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+    // emailTrust: always accepts an email without the verified flag for linking
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: activeUser.id,
+            sub: "second-always-sub",
+            email: "link.active@example.com",
+            emailVerified: false,
+            clock,
+          },
+          { providerId: "second", emailTrust: "always" },
+        ),
+      ),
+    ).toMatchObject({
+      allowed: true,
+      matchedStep: "account_link",
+      personId: activePerson.id,
+    });
+
+    // Blocked user and disabled person are refused when linking
+    const bannedPerson = await insertPerson("link.banned", "link.banned@example.com");
+    const bannedUser = await db
+      .insertInto("auth_user")
+      .values({
+        id: "u-link-banned",
+        name: "Link Banned",
+        email: "link.banned@example.com",
+        email_verified: true,
+        role: "user",
+        banned: true,
+        ban_reason: "policy",
+        person_id: bannedPerson.id,
+        locale: "en",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: bannedUser.id,
+            sub: "second-banned-sub",
+            email: "link.banned@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "second", emailTrust: "claim" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "sign_in_blocked" });
+
+    const disabledPerson = await db
+      .insertInto("person")
+      .values({
+        login: "link.disabled",
+        full_name: "Link Disabled",
+        email: "link.disabled@example.com",
+        kind: "employee",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const disabledUser = await db
+      .insertInto("auth_user")
+      .values({
+        id: "u-link-disabled",
+        name: "Link Disabled",
+        email: "link.disabled@example.com",
+        email_verified: true,
+        role: "user",
+        banned: false,
+        person_id: disabledPerson.id,
+        locale: "en",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: disabledUser.id,
+            sub: "second-disabled-sub",
+            email: "link.disabled@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "second", emailTrust: "claim" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "person_disabled" });
+
+    // Existing auth_user with unverified local email cannot be linked implicitly
+    const unverifiedLocalPerson = await insertPerson("link.unvlocal", "link.unvlocal@example.com");
+    const unverifiedLocalUser = await db
+      .insertInto("auth_user")
+      .values({
+        id: "u-link-unvlocal",
+        name: "Link Unverified Local",
+        email: "link.unvlocal@example.com",
+        email_verified: false,
+        role: "user",
+        banned: false,
+        person_id: unverifiedLocalPerson.id,
+        locale: "en",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "link-account" as const,
+            userId: unverifiedLocalUser.id,
+            sub: "second-unvlocal-sub",
+            email: "link.unvlocal@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { providerId: "second", emailTrust: "claim" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+    // First sign-in: always trusts unverified email; never ignores email_verified=true and stores null email in open mode
+    const invitedAlways = await insertPerson("invited.always", "invited.always@example.com");
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "create-user" as const,
+            sub: "always-first-sub",
+            email: "invited.always@example.com",
+            emailVerified: false,
+            clock,
+          },
+          { emailTrust: "always" },
+        ),
+      ),
+    ).toEqual({
+      allowed: true,
+      matchedStep: "person_email",
+      personId: invitedAlways.id,
+    });
+
+    expect(
+      await evaluateOidcSignIn(
+        db,
+        Object.assign(
+          {
+            action: "create-user" as const,
+            sub: "never-first-sub",
+            email: "invited.always@example.com",
+            emailVerified: true,
+            clock,
+          },
+          { emailTrust: "never" },
+        ),
+      ),
+    ).toEqual({ allowed: false, reason: "registration_closed" });
+
+    await saveRegistrationMode("open");
+    try {
+      const neverCreatedPersonId = await resolvePersonForNewAuthUser(
+        db,
+        Object.assign(
+          {
+            sub: "never-open-sub",
+            email: "never.open@example.com",
+            emailVerified: true,
+            preferredUsername: "never.open",
+          },
+          { emailTrust: "never" },
+        ),
+      );
+      const neverCreated = await db
+        .selectFrom("person")
+        .select("email")
+        .where("id", "=", neverCreatedPersonId)
+        .executeTakeFirstOrThrow();
+      expect(neverCreated.email).toBeNull();
+    } finally {
+      await saveRegistrationMode("closed");
+    }
+  });
 });
