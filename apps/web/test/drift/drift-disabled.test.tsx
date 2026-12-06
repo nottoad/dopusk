@@ -229,6 +229,7 @@ describe("drift disabled account state and bulk removal", () => {
     async ({ locale, moreActions, removeAllOne }) => {
       const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
       const enforcedAccountIds: string[] = [];
+      const polledTaskIds: number[] = [];
 
       const items = [
         {
@@ -303,22 +304,27 @@ describe("drift disabled account state and bulk removal", () => {
             { status: 202 },
           );
         }),
-        http.get("*/api/tasks/:id", ({ params }) =>
-          HttpResponse.json(
+        http.get("*/api/tasks/:id", ({ params }) => {
+          const taskId = Number(params.id);
+          polledTaskIds.push(taskId);
+          return HttpResponse.json(
             createTaskResponse({
-              id: Number(params.id),
+              id: taskId,
               operation: "resolve_drift",
-              status: "done",
+              status: "queued",
             }),
-          ),
-        ),
+          );
+        }),
       );
 
       renderDrift(locale);
 
       await screen.findByText("GitLab Active Unlinked");
 
-      for (const entitlementName of ["GitLab Active Unlinked", "GitLab Active Linked"]) {
+      for (const [index, entitlementName] of [
+        "GitLab Active Unlinked",
+        "GitLab Active Linked",
+      ].entries()) {
         const row = screen.getByText(entitlementName).closest("tr");
         if (!row) throw new Error(`Expected table row for ${entitlementName}`);
 
@@ -326,15 +332,18 @@ describe("drift disabled account state and bulk removal", () => {
         const menuItem = await screen.findByRole("menuitem", { name: removeAllOne });
         fireEvent.click(menuItem);
 
-        const dialogButtons = await screen.findAllByRole("button", { name: removeAllOne });
-        const confirmButton = dialogButtons[dialogButtons.length - 1];
-        if (!confirmButton) throw new Error("Expected confirmation button");
+        const dialog = await screen.findByRole("alertdialog");
+        const confirmButton = within(dialog).getByRole("button", { name: removeAllOne });
         fireEvent.click(confirmButton);
+
+        await waitFor(() => {
+          expect(enforcedAccountIds).toHaveLength(index + 1);
+          expect(polledTaskIds).toHaveLength(index + 1);
+          expect(screen.queryByRole("alertdialog")).toBeNull();
+        });
       }
 
-      await waitFor(() => {
-        expect(enforcedAccountIds).toEqual(["711", "712"]);
-      });
+      expect(enforcedAccountIds).toEqual(["711", "712"]);
     },
   );
 
@@ -351,7 +360,7 @@ describe("drift disabled account state and bulk removal", () => {
       moreActions: "Ещё действия",
       linkAction: "Привязать к\u00a0сотруднику",
       removeAllTwo: "Снять все доступы (2)",
-      dialogTitle: "Привязать учётку disabled.link к\u00a0сотруднику",
+      dialogTitle: "Привязать учётку disabled.link к сотруднику",
     },
   ])(
     "keeps Link to person available for a disabled unlinked account with email in $locale",
@@ -424,6 +433,7 @@ describe("drift disabled account state and bulk removal", () => {
       fireEvent.click(within(noEmailRow).getByRole("button", { name: moreActions }));
       expect(screen.queryByRole("menuitem", { name: linkAction })).toBeNull();
       expect(within(noEmailRow).queryByRole("button", { name: linkAction })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
 
       const linkableRow = screen.getByText("GitLab Disabled Linkable").closest("tr");
       if (!linkableRow) throw new Error("Expected table row for GitLab Disabled Linkable");

@@ -194,7 +194,7 @@ function resolveAccountSourceState(
     return undefined;
   }
   if (row.snapshot_account_id === null) {
-    return Boolean(row.system_has_snapshot) ? "not_in_system" : undefined;
+    return row.system_has_snapshot ? "not_in_system" : undefined;
   }
   if (accountDisabledAt !== null) {
     return "disabled_by_dopusk";
@@ -215,11 +215,14 @@ async function loadOpenExtraCounts(
   }
   const rows = await db
     .selectFrom("drift_event")
-    .select(["external_account_id", (eb) => eb.fn.countAll<string>().as("cnt")])
-    .where("kind", "=", "extra")
-    .where("resolved_at", "is", null)
-    .where("external_account_id", "in", [...accountIds])
-    .groupBy("external_account_id")
+    .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+    .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
+    .select(["drift_event.external_account_id", (eb) => eb.fn.countAll<string>().as("cnt")])
+    .where("drift_event.kind", "=", "extra")
+    .where("drift_event.resolved_at", "is", null)
+    .where("drift_event.external_account_id", "in", [...accountIds])
+    .whereRef("entitlement.system_id", "=", "external_account.system_id")
+    .groupBy("drift_event.external_account_id")
     .execute();
   for (const row of rows) {
     if (row.external_account_id !== null) {

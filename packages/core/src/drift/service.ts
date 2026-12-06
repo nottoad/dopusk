@@ -8,7 +8,7 @@ import type {
   LinkExternalAccountBody,
   TaskAccepted,
 } from "@dopusk/contract";
-import type { DB, DopuskDatabase, Entitlement } from "@dopusk/db";
+import type { DB, DopuskDatabase, Entitlement, Json } from "@dopusk/db";
 import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
@@ -121,13 +121,43 @@ async function loadActorName(
   return row?.full_name ?? fallback;
 }
 
-function isSnapshotTokenAccount(attrs: unknown): boolean {
+function isSnapshotAccountFlag(
+  attrs: Json | null | undefined,
+  flag: "bot" | "tokenAccount",
+): boolean {
   return (
     attrs !== null &&
     attrs !== undefined &&
     typeof attrs === "object" &&
     !Array.isArray(attrs) &&
-    (attrs as Record<string, unknown>).tokenAccount === true
+    (attrs as Record<string, unknown>)[flag] === true
+  );
+}
+
+export interface DriftAccountProtectionInput {
+  account: { external_id: string; login: string | null };
+  snapshotAttrs?: Json | null;
+  snapshotEmail?: string;
+  tokenAccountExternalIds?: ReadonlySet<string>;
+  botAccountExternalIds?: ReadonlySet<string>;
+  protectedAccounts?: readonly string[];
+  connection?: Readonly<Record<string, unknown>>;
+}
+
+export function isDriftAccountProtected(input: DriftAccountProtectionInput): boolean {
+  if (
+    isSnapshotAccountFlag(input.snapshotAttrs, "tokenAccount") ||
+    isSnapshotAccountFlag(input.snapshotAttrs, "bot") ||
+    input.tokenAccountExternalIds?.has(input.account.external_id) ||
+    input.botAccountExternalIds?.has(input.account.external_id)
+  ) {
+    return true;
+  }
+  const snapshotEmail = input.snapshotEmail ?? extractSnapshotEmail(input.snapshotAttrs);
+  const protectedSet = normalizeProtectedAccounts(input.protectedAccounts ?? []);
+  return (
+    isProtectedAccount(input.account, snapshotEmail, protectedSet) ||
+    isExcludedImportAccount(input.connection, input.account)
   );
 }
 
@@ -149,15 +179,13 @@ async function assertNotProtectedAccountForEnforce(
     .where("parent_external_id", "=", "")
     .where("external_id", "=", input.targetAccount.external_id)
     .executeTakeFirst();
-  const isProtected = isProtectedAccount(
-    input.targetAccount,
-    extractSnapshotEmail(snapshotObj?.attrs),
-    normalizeProtectedAccounts(input.protectedAccounts),
-  );
   if (
-    isSnapshotTokenAccount(snapshotObj?.attrs) ||
-    isProtected ||
-    isExcludedImportAccount(input.connection, input.targetAccount)
+    isDriftAccountProtected({
+      account: input.targetAccount,
+      snapshotAttrs: snapshotObj?.attrs,
+      protectedAccounts: input.protectedAccounts,
+      connection: input.connection,
+    })
   ) {
     throw new AppError("conflict", "Protected accounts cannot be modified", {
       reason: "protected_account",

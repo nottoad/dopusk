@@ -332,6 +332,15 @@ export function DriftItemsTable({
 
             if (item.account?.sourceState) {
               const menuItems: PopoverMenuItem[] = [
+                ...(!item.person && item.account.email?.trim()
+                  ? [
+                      {
+                        id: "link",
+                        label: t("drift.action.link"),
+                        onSelect: () => onLink(item),
+                      },
+                    ]
+                  : []),
                 ...(item.person && item.person.status !== "disabled"
                   ? [
                       {
@@ -378,7 +387,7 @@ export function DriftItemsTable({
                   danger: true,
                   onSelect: () => onEnforce(item),
                 },
-                ...(item.account && openExtraCount > 1
+                ...(item.account && openExtraCount > 0
                   ? [
                       {
                         id: "enforce-account",
@@ -419,7 +428,7 @@ export function DriftItemsTable({
                 danger: true,
                 onSelect: () => onEnforce(item),
               },
-              ...(item.account && openExtraCount > 1
+              ...(item.account && openExtraCount > 0
                 ? [
                     {
                       id: "enforce-account",

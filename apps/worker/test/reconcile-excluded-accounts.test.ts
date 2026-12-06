@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { getConnectorSchema, isProtectedAccount, normalizeProtectedAccounts } from "@dopusk/core";
 import {
-  collectMembershipProtectedAccounts,
+  getConnectorSchema,
   isDriftAccountProtected,
-} from "../src/handlers/reconcile";
+  isProtectedAccount,
+  normalizeProtectedAccounts,
+} from "@dopusk/core";
+import { collectMembershipProtectedAccounts } from "../src/handlers/reconcile";
 
 describe("worker excluded accounts in reconcile and resolve-drift", () => {
   const defaults = {
@@ -46,45 +48,52 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
     expect(
       isDriftAccountProtected({
         account: { external_id: "ex-1", login: "excl.login" },
-        defaults,
+        tokenAccountExternalIds: defaults.tokenAccountExternalIds,
+        botAccountExternalIds: defaults.botAccountExternalIds,
         connection,
       }),
     ).toBe(true);
     expect(
       isDriftAccountProtected({
         account: { external_id: "EX-ID-2", login: "other.login" },
-        defaults,
-        schema: gitlabSchema,
+        tokenAccountExternalIds: defaults.tokenAccountExternalIds,
+        botAccountExternalIds: defaults.botAccountExternalIds,
+        protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
         connection,
       }),
     ).toBe(true);
     expect(
       isDriftAccountProtected({
         account: { external_id: "bot-1", login: "gl-bot" },
-        defaults,
-        schema: gitlabSchema,
+        snapshotAttrs: { bot: true },
+        protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
+        connection,
+      }),
+    ).toBe(true);
+    expect(
+      isDriftAccountProtected({
+        account: { external_id: "token-1", login: "gl-token" },
+        snapshotAttrs: { tokenAccount: true },
+        protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
         connection,
       }),
     ).toBe(true);
     expect(
       isDriftAccountProtected({
         account: { external_id: "u-root", login: "root" },
-        defaults,
-        schema: gitlabSchema,
+        protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
       }),
     ).toBe(true);
     expect(
       isDriftAccountProtected({
         account: { external_id: "r-bg", login: "break-glass" },
-        defaults,
         connection,
       }),
     ).toBe(false);
     expect(
       isDriftAccountProtected({
         account: { external_id: "u-reg", login: "regular.user" },
-        defaults,
-        schema: gitlabSchema,
+        protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
         connection,
       }),
     ).toBe(false);
@@ -97,7 +106,6 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
       isDriftAccountProtected({
         account: { external_id: "u-77", login: "other.person" },
         snapshotEmail: "svc.mailbox@example.com",
-        defaults,
         connection,
       }),
     ).toBe(false);
@@ -105,8 +113,7 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
       isDriftAccountProtected({
         account: { external_id: "u-77", login: "other.person" },
         snapshotEmail: "svc.mailbox@example.com",
-        defaults,
-        schema: { membershipProtectedAccounts: ["svc.mailbox@example.com"] },
+        protectedAccounts: ["svc.mailbox@example.com"],
       }),
     ).toBe(true);
   });
