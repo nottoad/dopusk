@@ -4,9 +4,9 @@ import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { KyselyPlugin, QueryId } from "kysely";
 import { sql } from "kysely";
-import { applySystemSnapshot, evaluateOidcSignIn } from "../../src/index";
+import { applySystemSnapshot, evaluateOidcSignIn, updatePerson } from "../../src/index";
 import { syncPersonProfiles } from "../../src/people/sync";
-import { openNamedDb, waitForLockWait } from "../locks";
+import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const IDENTITY_SYSTEM = "keycloak-idp";
 
@@ -619,4 +619,154 @@ describe("person profile follows the identity provider account on every snapshot
       await Promise.all([blockerDb.destroy(), snapshotDb.destroy()]);
     }
   }, 30_000);
+
+  it.each(["profile-change", "new-link"] as const)(
+    "re-evaluates %s under locks after waiting on external_account",
+    async (scenario) => {
+      const externalId = scenario === "profile-change" ? "kc-toctou-profile" : "kc-toctou-link";
+      const login = scenario === "profile-change" ? "toctou.profile" : "toctou.link";
+      const oldEmail =
+        scenario === "profile-change"
+          ? "old.toctou.profile@example.com"
+          : "old.toctou.link@example.com";
+      const newEmail =
+        scenario === "profile-change"
+          ? "new.toctou.profile@example.com"
+          : "new.toctou.link@example.com";
+
+      const { id: personId } = await tdb.ownerDb
+        .insertInto("person")
+        .values({
+          login,
+          full_name: scenario === "profile-change" ? "Idp Name" : "Old Name",
+          email: oldEmail,
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const { id: accountId } = await tdb.ownerDb
+        .insertInto("external_account")
+        .values({
+          system_id: systemId,
+          external_id: externalId,
+          person_id: scenario === "profile-change" ? personId : null,
+          login,
+          created_by_dopusk: false,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const blockerDb = openNamedDb(tdb.appUrl, "profile-sync-toctou-writer");
+      const snapshotDb = openNamedDb(tdb.appUrl, "profile-sync-toctou-snapshot", {
+        lockTimeoutMs: 8_000,
+      });
+      try {
+        let updateLink: (() => Promise<unknown>) | undefined;
+        const blocker = holdTransaction(blockerDb, async (trx) => {
+          if (scenario === "new-link") {
+            await trx
+              .selectFrom("person")
+              .select("id")
+              .where("id", "=", personId)
+              .forUpdate()
+              .executeTakeFirstOrThrow();
+            updateLink = () =>
+              trx
+                .updateTable("external_account")
+                .set({ person_id: personId })
+                .where("id", "=", accountId)
+                .execute();
+          }
+          await trx
+            .selectFrom("external_account")
+            .select("id")
+            .where("id", "=", accountId)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+        });
+
+        let pendingSnapshot: ReturnType<typeof applySystemSnapshot> | undefined;
+        try {
+          await blocker.held;
+          pendingSnapshot = applySystemSnapshot(snapshotDb, {
+            systemId,
+            systemCode: IDENTITY_SYSTEM,
+            identitySystemCode: IDENTITY_SYSTEM,
+            objects: [
+              account(externalId, {
+                login,
+                firstName: "Idp",
+                lastName: "Name",
+                email: newEmail,
+                emailVerified: scenario === "new-link",
+              }),
+            ],
+            membersByGroup: new Map(),
+            nameFormat: "firstLast",
+            clock,
+          });
+          let snapshotSettled = false;
+          void pendingSnapshot.then(
+            () => {
+              snapshotSettled = true;
+            },
+            () => {
+              snapshotSettled = true;
+            },
+          );
+
+          const wait = await waitForLockWait({
+            observer: tdb.ownerDb,
+            waiter: "profile-sync-toctou-snapshot",
+            blocker: "profile-sync-toctou-writer",
+            settled: () => snapshotSettled,
+          });
+          expect(wait).toBe("waited");
+
+          if (scenario === "profile-change") {
+            await updatePerson(
+              tdb.appDb,
+              {
+                kind: "user",
+                userId: "toctou-admin",
+                personId: 999,
+                login: "toctou.admin",
+                role: "admin",
+              },
+              Number(personId),
+              { fullName: "Admin Edit" },
+              { clock },
+            );
+          } else {
+            expect(updateLink).toBeDefined();
+            await updateLink?.();
+          }
+
+          blocker.release();
+          await blocker.done;
+          const { counts } = await pendingSnapshot;
+          const person = await personOf(personId);
+          const accountRow = await tdb.ownerDb
+            .selectFrom("external_account")
+            .select(["person_id", "synced_email"])
+            .where("id", "=", accountId)
+            .executeTakeFirstOrThrow();
+          const events = await profileEvents(personId);
+
+          expect(counts.peopleUpdated).toBe(1);
+          expect(person.full_name).toBe("Idp Name");
+          expect(person.email).toBe(scenario === "new-link" ? newEmail : oldEmail);
+          expect(accountRow.person_id).toBe(personId);
+          expect(accountRow.synced_email).toBe(scenario === "new-link" ? newEmail : null);
+          expect(events.at(-1)?.actor_kind).toBe("system");
+        } finally {
+          blocker.release();
+          await Promise.allSettled([blocker.done, pendingSnapshot]);
+        }
+      } finally {
+        await Promise.all([blockerDb.destroy(), snapshotDb.destroy()]);
+      }
+    },
+    30_000,
+  );
 });
