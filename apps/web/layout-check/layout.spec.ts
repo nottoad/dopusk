@@ -159,14 +159,15 @@ function measureDialogFooter(dialog: Locator) {
     }));
     if (!lead || rest.length === 0) return ["Dialog footer has fewer than two buttons"];
     return rest.flatMap(({ label, box }) => {
-      const offsets = [
-        box.top - lead.box.top,
-        box.bottom - lead.box.bottom,
-        box.height - lead.box.height,
-      ].filter((offset) => Math.abs(offset) > tolerance);
+      const metrics = [
+        ["top", box.top - lead.box.top],
+        ["bottom", box.bottom - lead.box.bottom],
+        ["height", box.height - lead.box.height],
+      ] as const;
+      const offsets = metrics.filter(([, offset]) => Math.abs(offset) > tolerance);
       return offsets.length
         ? [
-            `${label} is ${offsets.map((offset) => `${offset}px`).join(", ")} from the first button (top, bottom, height)`,
+            `${label}: ${offsets.map(([name, offset]) => `${name} ${offset > 0 ? "+" : ""}${offset}px`).join(", ")} from the first button`,
           ]
         : [];
     });
