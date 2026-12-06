@@ -28,7 +28,10 @@ const TEST_ENV: Record<string, string> = {
 };
 
 function makeTestConfig(): AppConfig {
-  return loadConfig(TEST_ENV, { profile: "api" });
+  return loadConfig(TEST_ENV, {
+    profile: "api",
+    yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+  });
 }
 
 function createFakeDb(): DopuskDatabase {

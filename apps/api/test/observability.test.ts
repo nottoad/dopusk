@@ -177,6 +177,7 @@ describe("API observability integration", () => {
         "/usr/bin/env",
         "NODE_ENV=production",
         ...Object.entries(TEST_ENV).map(([key, value]) => `${key}=${value}`),
+        `DOPUSK_CONFIG=${resolve(import.meta.dir, "../../../config.example.yaml")}`,
         "DOPUSK_HOST=127.0.0.1",
         "DOPUSK_PORT=0",
         "DOPUSK_METRICS_PORT=0",

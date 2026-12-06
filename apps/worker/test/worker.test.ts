@@ -288,7 +288,24 @@ describe("worker runtime", () => {
           DOPUSK_DATABASE_URL: tdb.appUrl,
           SSH_TEST_CA: "unused-test-ca-value",
         },
-        { profile: "worker", yaml: JSON.stringify({ systems }) },
+        {
+          profile: "worker",
+          yaml: JSON.stringify({
+            auth: {
+              providers: [
+                {
+                  id: "keycloak",
+                  name: "Keycloak",
+                  type: "oidc",
+                  issuer: "https://idp.example.com/realms/main",
+                  clientId: "dopusk-web",
+                  clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+                },
+              ],
+            },
+            systems,
+          }),
+        },
       );
       const clock = new ManualClock("2026-06-01T15:00:00.000Z");
       expect(() => createWorker({ config, db: tdb.appDb, clock })).toThrow(

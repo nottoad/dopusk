@@ -365,6 +365,8 @@ systems:
     return Bun.spawn([process.execPath, "--no-env-file", "run", entry, ...args], {
       env: {
         ...configEnv,
+        DOPUSK_CONFIG: fileURLToPath(new URL("../../../config.example.yaml", import.meta.url)),
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
         DOPUSK_DATABASE_URL: testDb.appUrl,
         DOPUSK_MCP_PORT: "0",
         ...(options.credential ? { DOPUSK_MCP_TOKEN: options.credential } : {}),
