@@ -103,6 +103,7 @@ export const WRITING_REASON_CODES = {
     "vpn_address_pool_exhausted",
     "vpn_device_limit",
     "vpn_key_in_use",
+    "vpn_account_unsupported",
     "system_unavailable",
     "unknown",
   ],

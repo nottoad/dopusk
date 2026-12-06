@@ -325,6 +325,7 @@ export const connectorErrorReasonSchema = z.enum([
   "vpn_address_pool_exhausted",
   "vpn_device_limit",
   "vpn_key_in_use",
+  "vpn_account_unsupported",
   "ssh_grant_inactive",
   "ssh_key_unsupported",
   "ssh_ca_algorithm_unavailable",
