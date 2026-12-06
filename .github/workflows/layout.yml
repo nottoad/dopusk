@@ -32,6 +32,9 @@ jobs:
           npm install --global --prefix "$RUNNER_TEMP/layout-bun" --allow-scripts=bun --no-audit --no-fund "bun@$(awk '$1 == "bun" {print $2}' .tool-versions)"
           printf '%s\n' "$RUNNER_TEMP/layout-bun/bin" >> "$GITHUB_PATH"
 
+      - name: Configure Git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
