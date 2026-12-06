@@ -3,7 +3,10 @@ import type { ExternalObject } from "@dopusk/connector-kit";
 import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { KyselyPlugin, QueryId } from "kysely";
-import { applySystemSnapshot } from "../../src/index";
+import { sql } from "kysely";
+import { applySystemSnapshot, evaluateOidcSignIn } from "../../src/index";
+import { syncPersonProfiles } from "../../src/people/sync";
+import { openNamedDb, waitForLockWait } from "../locks";
 
 const IDENTITY_SYSTEM = "keycloak-idp";
 
@@ -447,5 +450,170 @@ describe("person profile follows the identity provider account on every snapshot
     await pending;
 
     expect(outcome).toBe("done");
+  }, 30_000);
+
+  it("normalizes mixed-case email on direct syncPersonProfiles calls so imported first sign-in still matches", async () => {
+    const personId = await seedLinkedPerson("kc-direct-mix", {
+      login: "mix.direct",
+      fullName: "Mix Direct",
+    });
+    const entitlement = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: "kc-direct-mix-ent",
+        name: "Direct Mix Entitlement",
+        external_ref: JSON.stringify({ object: "/direct-mix" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: personId,
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .execute();
+
+    const item = {
+      personId,
+      systemCode: IDENTITY_SYSTEM,
+      accountExternalId: "kc-direct-mix",
+      profile: {
+        email: "  Mix.User@Example.COM  ",
+        fullName: null,
+        title: null,
+        team: null,
+      },
+    };
+    const first = await tdb.appDb
+      .transaction()
+      .execute((trx) => syncPersonProfiles(trx, [item], { clock }));
+    const second = await tdb.appDb
+      .transaction()
+      .execute((trx) => syncPersonProfiles(trx, [item], { clock }));
+
+    expect(first).toEqual({ updated: 1, emailConflicts: 0 });
+    expect(second).toEqual({ updated: 0, emailConflicts: 0 });
+    expect((await personOf(personId)).email).toBe("mix.user@example.com");
+    expect(await syncedEmailOf("kc-direct-mix")).toBe("mix.user@example.com");
+    expect(await profileEvents(personId)).toHaveLength(1);
+    expect(
+      await evaluateOidcSignIn(tdb.appDb, {
+        action: "create-user",
+        sub: "kc-direct-mix",
+        email: "new.unverified@example.com",
+        emailVerified: false,
+        identitySystem: IDENTITY_SYSTEM,
+        clock,
+      }),
+    ).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId,
+    });
+  });
+
+  it("locks person before external_account when syncing a changed active profile", async () => {
+    const personId = await seedLinkedPerson("kc-lock-order", {
+      login: "lock.order",
+      fullName: "Old Lock",
+      email: "old.lock@example.com",
+    });
+
+    const blockerDb = openNamedDb(tdb.appUrl, "profile-sync-person-blocker");
+    const snapshotDb = openNamedDb(tdb.appUrl, "profile-sync-snapshot", { lockTimeoutMs: 3_000 });
+
+    let markPersonLocked: () => void = () => {};
+    const personLocked = new Promise<void>((resolve) => {
+      markPersonLocked = resolve;
+    });
+    let releaseProceed: () => void = () => {};
+    const proceedGate = new Promise<void>((resolve) => {
+      releaseProceed = resolve;
+    });
+
+    const blocker = blockerDb.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "=", personId)
+        .forUpdate()
+        .executeTakeFirstOrThrow();
+      markPersonLocked();
+      await proceedGate;
+      // Mirrors ensure_account / resend_invite / offboardPerson: person -> external_account.
+      await trx
+        .selectFrom("external_account")
+        .select("id")
+        .where("system_id", "=", systemId)
+        .where("person_id", "=", personId)
+        .forUpdate()
+        .execute();
+    });
+
+    let snapshotSettled = false;
+    let pendingSnapshot:
+      | Promise<PromiseSettledResult<Awaited<ReturnType<typeof snapshot>>>>
+      | undefined;
+    try {
+      await Promise.race([personLocked, blocker]);
+
+      pendingSnapshot = Promise.allSettled([
+        applySystemSnapshot(snapshotDb, {
+          systemId,
+          systemCode: IDENTITY_SYSTEM,
+          identitySystemCode: IDENTITY_SYSTEM,
+          objects: [
+            account("kc-lock-order", {
+              login: "lock.order",
+              email: "new.lock@example.com",
+              emailVerified: true,
+              firstName: "New",
+              lastName: "Lock",
+            }),
+          ],
+          membersByGroup: new Map(),
+          clock,
+        }),
+      ]).then(([outcome]) => {
+        snapshotSettled = true;
+        return outcome;
+      });
+
+      const wait = await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "profile-sync-snapshot",
+        blocker: "profile-sync-person-blocker",
+        settled: () => snapshotSettled,
+      });
+      expect(wait).toBe("waited");
+
+      const heldExternalAccountLocks = await sql<{ mode: string }>`
+        SELECT l.mode
+        FROM pg_locks l
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE a.application_name = 'profile-sync-snapshot'
+          AND l.granted
+          AND l.relation = 'external_account'::regclass
+      `.execute(tdb.ownerDb);
+      expect(heldExternalAccountLocks.rows).toEqual([]);
+
+      releaseProceed();
+      await blocker;
+      const outcome = await pendingSnapshot;
+      expect(outcome).toMatchObject({
+        status: "fulfilled",
+        value: { counts: { peopleUpdated: 1 } },
+      });
+      expect((await personOf(personId)).email).toBe("new.lock@example.com");
+    } finally {
+      releaseProceed();
+      await Promise.allSettled([blocker, pendingSnapshot]);
+      await Promise.all([blockerDb.destroy(), snapshotDb.destroy()]);
+    }
   }, 30_000);
 });
