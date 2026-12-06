@@ -82,6 +82,7 @@ describe("core onboarding service", () => {
   let stdEnt2Id: number;
   let privEntId: number;
   let retiredEntId: number;
+  let closedEntId: number;
 
   const sentNotifications: Array<{
     event: string;
@@ -158,7 +159,7 @@ describe("core onboarding service", () => {
       code: string,
       name: string,
       approvalClass: "standard" | "privileged",
-      opts: { retired?: boolean; approvalsRequired?: 1 | 2 } = {},
+      opts: { retired?: boolean; requestable?: boolean; approvalsRequired?: 1 | 2 } = {},
     ) =>
       Number(
         (
@@ -171,7 +172,7 @@ describe("core onboarding service", () => {
               external_ref: JSON.stringify({ object: `/${code}` }),
               approval_class: approvalClass,
               approvals_required: opts.approvalsRequired ?? null,
-              is_requestable: true,
+              is_requestable: opts.requestable ?? true,
               retired_at: opts.retired ? clock.now() : null,
             })
             .returning("id")
@@ -183,6 +184,7 @@ describe("core onboarding service", () => {
     stdEnt2Id = await seedEnt("qa-base", "QA Base", "standard");
     privEntId = await seedEnt("prod-ops", "Prod Ops", "privileged", { approvalsRequired: 2 });
     retiredEntId = await seedEnt("legacy-grp", "Legacy Group", "standard", { retired: true });
+    closedEntId = await seedEnt("closed-grp", "Closed Group", "standard", { requestable: false });
 
     await db
       .insertInto("entitlement_owner")
@@ -320,7 +322,29 @@ describe("core onboarding service", () => {
         },
         { config, clock, notify: collectNotify },
       ),
-    ).rejects.toMatchObject({ code: "validation" });
+    ).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "items.0.entitlementId", message: "not_requestable" }] },
+    });
+
+    await expect(
+      createOnboarding(
+        db,
+        admin1,
+        {
+          login: "closed.ent",
+          fullName: "Closed Ent",
+          email: "closed.ent@example.com",
+          kind: "employee",
+          justification: "Need access",
+          items: [{ entitlementId: closedEntId, perpetual: true }],
+        },
+        { config, clock, notify: collectNotify },
+      ),
+    ).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "items.0.entitlementId", message: "not_requestable" }] },
+    });
 
     await expect(
       createOnboarding(
@@ -363,7 +387,13 @@ describe("core onboarding service", () => {
     const created = await db
       .selectFrom("person")
       .select("id")
-      .where("login", "in", ["empty.items", "retired.ent", "snap.taken", "unique.for.email"])
+      .where("login", "in", [
+        "empty.items",
+        "retired.ent",
+        "closed.ent",
+        "snap.taken",
+        "unique.for.email",
+      ])
       .execute();
     expect(created).toHaveLength(0);
   }, 60_000);

@@ -389,7 +389,7 @@ export async function createOnboarding(
           continue;
         }
         if (!entitlement.is_requestable || entitlement.retired_at !== null) {
-          issues.push({ path: `${path}.entitlementId`, message: "Access is not requestable" });
+          issues.push({ path: `${path}.entitlementId`, message: "not_requestable" });
           continue;
         }
         if (seen.has(entitlement.id)) {
