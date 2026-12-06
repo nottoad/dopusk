@@ -96,6 +96,7 @@ class Gateway extends FakeConnector {
   readonly rejected = new Set<string>();
   readonly loseConfirmation = new Set<string>();
   readonly retryBrowser = new Map<string, { id: string; psk: string } | null>();
+  readonly retryOpenVpnBrowser = new Set<string>();
   readonly offline = new Set<string>();
   private readonly openVpnSigner = createOpenVpnCaSigner(
     ovpnCaKeyPem,
@@ -160,6 +161,9 @@ class Gateway extends FakeConnector {
       const history = this.openVpnApplied.get(account.externalId) ?? [];
       history.push([...next.keys()]);
       this.openVpnApplied.set(account.externalId, history);
+      if (this.retryOpenVpnBrowser.delete(account.externalId)) {
+        throw new ConnectorError("retryable", "system_unavailable", ovpnTlsCryptKey);
+      }
       if (this.loseConfirmation.delete(account.externalId)) {
         this.offline.add(account.externalId);
         throw new ConnectorError("retryable", "system_unavailable", "VPN gateway did not confirm");
@@ -973,7 +977,7 @@ describe("VPN profile worker", () => {
     },
   );
 
-  it("fails a browser download for OpenVPN until profile issuance is available", async () => {
+  it("fails a browser download for an OpenVPN endpoint without profile settings", async () => {
     const login = "browser-openvpn";
     const receiver = await pickupRecipient();
     const pair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
@@ -998,6 +1002,257 @@ describe("VPN profile worker", () => {
     });
     expect(await devices(grantId)).toEqual([]);
     expect(gateway.applied.has(login)).toBe(false);
+  });
+
+  it("signs the submitted P-384 key for OpenVPN browser download, seals .ovpn with placeholder, and keeps secrets out of storage and logs", async () => {
+    const login = "ovpn-browser-download";
+    const account = "linked-ovpn-browser";
+    accountNames.set(login, account);
+    const receiver = await pickupRecipient();
+    const pair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+    const spki = pair.publicKey.export({ format: "der", type: "spki" });
+    const privateKeyPem = pair.privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    const payload = {
+      delivery: "download",
+      deviceName: "OpenVPN laptop",
+      devicePublicKey: spki.toString("base64"),
+      recipientKey: Buffer.from(receiver.publicKey).toString("base64url"),
+    } as const;
+    const { grantId, taskId, personId } = await issue(
+      login,
+      "active",
+      "active",
+      1,
+      undefined,
+      payload,
+      openVpnEmailEntitlementId,
+    );
+    const task = await awaitTask(taskId);
+    expect(task.status).toBe("done");
+    const device = await tdb.appDb
+      .selectFrom("vpn_device")
+      .selectAll()
+      .where("grant_id", "=", grantId)
+      .executeTakeFirstOrThrow();
+    expect(device).toMatchObject({
+      origin: "browser",
+      protocol: "openvpn",
+      name: payload.deviceName,
+      public_key: payload.devicePublicKey,
+      address: null,
+      cert_issuer: ovpnCaFingerprint,
+      delivered_at: null,
+      revoked_at: null,
+    });
+    if (!device.cert_serial || !device.certificate) {
+      throw new Error("Expected signed OpenVPN browser device");
+    }
+    const issuedCert = new X509Certificate(device.certificate);
+    expect(issuedCert.verify(ovpnCaCert.publicKey)).toBe(true);
+    expect(issuedCert.publicKey.export({ format: "der", type: "spki" }).equals(spki)).toBe(true);
+    expect(issuedCert.subject).toBe(`CN=${account}.${device.id}`);
+    expect(device.cert_not_after).toEqual(issuedCert.validToDate);
+    expect(task.result).toEqual({ deviceId: device.id });
+    expect(gateway.openVpnActive.get(account)?.has(device.cert_serial)).toBe(true);
+
+    const pickup = await tdb.appDb
+      .selectFrom("vpn_profile_pickup")
+      .selectAll()
+      .where("device_id", "=", device.id)
+      .executeTakeFirstOrThrow();
+    expect(pickup.person_id).toBe(personId);
+    expect(pickup.expires_at.getTime() - clock.now().getTime()).toBe(300_000);
+    const context = {
+      deviceId: device.id,
+      grantId,
+      taskId,
+      personId,
+      deviceKeyFingerprint: createHash("sha256").update(spki).digest("hex"),
+    };
+    const profile = await openProfile(pickup.sealed, receiver, context);
+    expect(profile).toBe(
+      [
+        "client",
+        "dev tun",
+        "proto udp",
+        "remote vpn.example.test 1194",
+        "nobind",
+        "remote-cert-tls server",
+        "verify-x509-name vpn-server.example.test name",
+        "persist-key",
+        "persist-tun",
+        "data-ciphers AES-256-GCM",
+        "<ca>",
+        ovpnServerCa.certificate.trim(),
+        "</ca>",
+        "<cert>",
+        device.certificate.trim(),
+        "</cert>",
+        "<key>",
+        VPN_PRIVATE_KEY_PLACEHOLDER,
+        "</key>",
+        "<tls-crypt>",
+        ovpnTlsCryptKey.trim(),
+        "</tls-crypt>",
+        "",
+      ].join("\n"),
+    );
+    const otherReceiver = await pickupRecipient();
+    await expect(openProfile(pickup.sealed, otherReceiver, context)).rejects.toThrow();
+    expect(deliveries.has(recipient(login))).toBe(false);
+
+    const audit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "vpn_profile.issued")
+      .where("object_id", "=", device.id)
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({
+      delivery: "download",
+      taskId,
+      keyFingerprint: context.deviceKeyFingerprint,
+    });
+    const notices = await tdb.appDb
+      .selectFrom("notification")
+      .select(["id", "channel", "recipient_id", "event", "payload"])
+      .where("event", "=", "vpn.device_created")
+      .where(({ eb, or }) =>
+        or([
+          eb("dedupe_key", "=", `vpn.device_created:${device.id}`),
+          eb("dedupe_key", "like", `vpn.device_created:${device.id}:%`),
+        ]),
+      )
+      .execute();
+    expect(notices).toHaveLength(1);
+    await expectSecretsAbsent([
+      privateKeyPem,
+      ovpnCaKeyPem,
+      ovpnCaPassphrase,
+      ovpnTlsCryptKey,
+      ovpnTlsCryptSecret,
+    ]);
+  });
+
+  it("rejects invalid OpenVPN browser device and recipient keys before reserving or signing", async () => {
+    const validPair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+    const validSpki = validPair.publicKey.export({ format: "der", type: "spki" });
+    const offCurve = Buffer.from(validSpki);
+    offCurve[offCurve.length - 1] = (offCurve[offCurve.length - 1] ?? 0) ^ 1;
+    const p256Spki = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({
+      format: "der",
+      type: "spki",
+    });
+    const x25519Pub = Buffer.from(
+      generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x ?? "",
+      "base64url",
+    );
+    const receiver = await pickupRecipient();
+    const badRecipient = Buffer.from(receiver.publicKey);
+    badRecipient.fill(255, 0, 1184);
+
+    const cases = [
+      [
+        "off-curve",
+        offCurve.toString("base64"),
+        Buffer.from(receiver.publicKey).toString("base64url"),
+      ],
+      ["p256", p256Spki.toString("base64"), Buffer.from(receiver.publicKey).toString("base64url")],
+      [
+        "x25519",
+        x25519Pub.toString("base64"),
+        Buffer.from(receiver.publicKey).toString("base64url"),
+      ],
+      ["bad-recipient", validSpki.toString("base64"), badRecipient.toString("base64url")],
+    ] as const;
+
+    for (const [label, devicePublicKey, recipientKey] of cases) {
+      const login = `ovpn-browser-invalid-${label}`;
+      const signedBefore = gateway.openVpnSigned.length;
+      const beforeSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
+        "SELECT last_value::text, is_called FROM vpn_device_id_seq",
+      );
+      const { grantId, taskId } = await issue(
+        login,
+        "active",
+        "active",
+        1,
+        undefined,
+        {
+          delivery: "download",
+          deviceName: "Invalid OpenVPN device",
+          devicePublicKey,
+          recipientKey,
+        },
+        openVpnEmailEntitlementId,
+      );
+      expect(await awaitTask(taskId)).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        result: { kind: "permanent", code: "system_denied" },
+      });
+      expect(await devices(grantId)).toEqual([]);
+      expect(gateway.openVpnSigned.length).toBe(signedBefore);
+      expect(gateway.openVpnApplied.has(login)).toBe(false);
+      const afterSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
+        "SELECT last_value::text, is_called FROM vpn_device_id_seq",
+      );
+      expect(afterSeq.rows[0]).toEqual(beforeSeq.rows[0]);
+    }
+  });
+
+  it("reuses the reserved OpenVPN browser device and certificate on gateway retry without re-signing", async () => {
+    const login = "ovpn-browser-retry";
+    const receiver = await pickupRecipient();
+    const pair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+    const spki = pair.publicKey.export({ format: "der", type: "spki" });
+    const signedBefore = gateway.openVpnSigned.length;
+    gateway.retryOpenVpnBrowser.add(login);
+    const { grantId, taskId, personId } = await issue(
+      login,
+      "active",
+      "active",
+      1,
+      undefined,
+      {
+        delivery: "download",
+        deviceName: "Retry OpenVPN device",
+        devicePublicKey: spki.toString("base64"),
+        recipientKey: Buffer.from(receiver.publicKey).toString("base64url"),
+      },
+      openVpnEmailEntitlementId,
+    );
+    const task = await awaitTask(taskId);
+    expect(task.status).toBe("done");
+    expect(task.attempts).toBe(2);
+    expect(gateway.openVpnSigned.length).toBe(signedBefore + 1);
+    const issued = await devices(grantId);
+    expect(issued).toHaveLength(1);
+    const [device] = issued;
+    if (!device?.certificate || !device.cert_serial) {
+      throw new Error("Expected retried OpenVPN browser device");
+    }
+    expect(task.result).toEqual({ deviceId: device.id });
+    expect(gateway.openVpnApplied.get(login)).toEqual([[device.cert_serial], [device.cert_serial]]);
+    const pickup = await tdb.appDb
+      .selectFrom("vpn_profile_pickup")
+      .select("sealed")
+      .where("device_id", "=", device.id)
+      .executeTakeFirstOrThrow();
+    const profile = await openProfile(pickup.sealed, receiver, {
+      deviceId: device.id,
+      grantId,
+      taskId,
+      personId,
+      deviceKeyFingerprint: createHash("sha256").update(spki).digest("hex"),
+    });
+    expect(profile).toContain(device.certificate.trim());
+    expect(profile).toContain(`<key>\n${VPN_PRIVATE_KEY_PLACEHOLDER}\n</key>`);
+    await expectSecretsAbsent([
+      ovpnTlsCryptKey,
+      ovpnTlsCryptSecret,
+      ovpnCaKeyPem,
+      ovpnCaPassphrase,
+    ]);
   });
 
   it("repeats the Keycloak invitation after profile delivery only before first sign-in", async () => {

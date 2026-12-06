@@ -342,6 +342,190 @@ it.each(["wireguard", "amneziawg"] as const)(
   },
 );
 
+it("downloads the exact OpenVPN .ovpn profile with a P-384 PKCS#8 private key and no QR without sending secrets", async () => {
+  const fixtureCa = "-----BEGIN CERTIFICATE-----\nU0VSVkVSQ0E=\n-----END CERTIFICATE-----";
+  const fixtureCert = "-----BEGIN CERTIFICATE-----\nQ0xJRU5UQ0VSVA==\n-----END CERTIFICATE-----";
+  const fixtureTlsCrypt = [
+    "-----BEGIN OpenVPN Static key V1-----",
+    "0123456789abcdef0123456789abcdef",
+    "-----END OpenVPN Static key V1-----",
+  ].join("\n");
+  const template = [
+    "client",
+    "dev tun",
+    "proto udp",
+    "remote vpn.example.test 1194",
+    "nobind",
+    "remote-cert-tls server",
+    "<ca>",
+    fixtureCa,
+    "</ca>",
+    "<cert>",
+    fixtureCert,
+    "</cert>",
+    "<key>",
+    marker,
+    "</key>",
+    "<tls-crypt>",
+    fixtureTlsCrypt,
+    "</tls-crypt>",
+    "",
+  ].join("\n");
+
+  let sealed: string | undefined;
+  let polls = 0;
+  mockServer.use(
+    http.get("*/api/grants/1002/devices", () =>
+      HttpResponse.json({
+        items: [],
+        endpoint: {
+          protocol: "openvpn",
+          publicAddress: "vpn.example.test:1194",
+          proto: "udp",
+          controlChannel: "tls-crypt",
+          serverCa: fixtureCa,
+        },
+      }),
+    ),
+    http.post("*/api/grants/1002/vpn-profile", async ({ request }) => {
+      const body = issueVpnProfilePayloadSchema.parse(await request.json());
+      if (body.delivery !== "download") throw new Error("Expected browser delivery");
+      const publicKey = Buffer.from(body.devicePublicKey, "base64");
+      expect(publicKey.length).toBe(120);
+      const parsedPublicKey = createPublicKey({ key: publicKey, format: "der", type: "spki" });
+      expect(parsedPublicKey.asymmetricKeyType).toBe("ec");
+      expect(parsedPublicKey.asymmetricKeyDetails?.namedCurve).toBe("secp384r1");
+      expect(body.deviceName).toBe("Laptop");
+      const recipient = Buffer.from(body.recipientKey, "base64url");
+      expect(recipient.length).toBe(1216);
+      sealed = Buffer.from(
+        await sealProfile(template, recipient, {
+          deviceId: "446",
+          grantId: "1002",
+          taskId: "424",
+          personId: String(holder.person.id),
+          deviceKeyFingerprint: createHash("sha256").update(publicKey).digest("hex"),
+        }),
+      ).toString("base64url");
+      return HttpResponse.json({ taskId: 424 }, { status: 202 });
+    }),
+    http.get("*/api/tasks/424", () => {
+      const done = polls++ > 0;
+      return HttpResponse.json({
+        id: 424,
+        operation: "issue_vpn_profile",
+        status: done ? "done" : "queued",
+        attempts: done ? 1 : 0,
+        result: done ? { deviceId: "446" } : undefined,
+        createdAt: "2026-11-27T12:40:00Z",
+      });
+    }),
+    http.post("*/api/vpn/devices/446/pickup", () => HttpResponse.json({ sealed })),
+  );
+
+  const requests: Request[] = [];
+  mockServer.events.on("request:start", ({ request }) => {
+    requests.push(request.clone());
+  });
+  const vpnTrace = [
+    "GET /api/grants/1002/devices",
+    "POST /api/grants/1002/vpn-profile",
+    "GET /api/tasks/424",
+    "GET /api/tasks/424",
+    "POST /api/vpn/devices/446/pickup",
+  ];
+  const route = ({ method, url }: Request) => `${method} ${new URL(url).pathname}`;
+  const isVpnRequest = (request: Request) => vpnTrace.includes(route(request));
+
+  renderMyAccess();
+  await screen.findByRole("button", { name: "More actions: Tunnel access" });
+  expect(requests.some(isVpnRequest)).toBe(false);
+  await openVpnProfile();
+  fireEvent.click(await screen.findByRole("button", { name: "Download to this device" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Device name" }), {
+    target: { value: "  Laptop  " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare profile" }));
+
+  const file = await screen.findByRole("button", { name: "Download .ovpn" }, { timeout: 5000 });
+  expect(
+    screen.getByText("This profile is shown once. Save the file before closing."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show QR" })).toBe(null);
+  expect(screen.queryByRole("img", { name: "VPN profile QR code" })).toBe(null);
+
+  let downloadedName = "";
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-ovpn");
+  const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloadedName = this.download;
+  });
+  fireEvent.click(file);
+  expect(click).toHaveBeenCalledOnce();
+  expect(downloadedName).toBe("vpn-profile.ovpn");
+  expect(revokeUrl).toHaveBeenCalledWith("blob:test-ovpn");
+  const blob = createUrl.mock.calls[0]?.[0];
+  if (!(blob instanceof Blob)) throw new Error("The .ovpn file was not created");
+  const profile = await blob.text();
+  const keyMatch = /<key>\n([\s\S]+?)\n<\/key>/.exec(profile);
+  const extractedKey = keyMatch?.[1];
+  if (!extractedKey) throw new Error("The .ovpn profile has no private key");
+  expect(profile === template.replace(marker, extractedKey)).toBe(true);
+
+  const captured = await Promise.all(
+    requests.map(async (request) => ({ request, body: await request.text() })),
+  );
+  const vpnRequests = captured.filter(({ request }) => isVpnRequest(request));
+  expect(vpnRequests.map(({ request }) => route(request))).toEqual(vpnTrace);
+  const order = issueVpnProfilePayloadSchema.parse(JSON.parse(vpnRequests[1]?.body ?? ""));
+  if (order.delivery !== "download") throw new Error("Expected browser delivery");
+  const parsedPrivateKey = createPrivateKey(extractedKey);
+  expect(parsedPrivateKey.asymmetricKeyType).toBe("ec");
+  expect(parsedPrivateKey.asymmetricKeyDetails?.namedCurve).toBe("secp384r1");
+  const derivedSpki = createPublicKey(parsedPrivateKey)
+    .export({ format: "der", type: "spki" })
+    .toString("base64");
+  expect(derivedSpki === order.devicePublicKey).toBe(true);
+
+  const keyBody = extractedKey
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0 && !line.startsWith("-----"))
+    .join("");
+  const privateValues = [extractedKey, keyBody, profile, JSON.stringify(profile).slice(1, -1)];
+  const containsPrivateValue = (value: string) =>
+    privateValues.some(
+      (secret) => value.includes(secret) || value.includes(encodeURIComponent(secret)),
+    );
+  for (const {
+    request: { url, headers },
+    body,
+  } of captured) {
+    const fields = [
+      url,
+      ...Array.from(new URL(url).searchParams).flat(),
+      ...Array.from(headers).flat(),
+      body,
+    ];
+    expect(fields.some(containsPrivateValue), "The panel sent private material").toBe(false);
+  }
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    const entries = Array.from({ length: storage.length }, (_, index) => {
+      const key = storage.key(index) ?? "";
+      return [key, storage.getItem(key) ?? ""];
+    });
+    expect(
+      entries.flat().some(containsPrivateValue),
+      "Browser storage contains private material",
+    ).toBe(false);
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await openVpnProfile();
+  expect(screen.queryByRole("button", { name: "Download .ovpn" })).toBe(null);
+});
+
 it.each(["no marker", `duplicate ${marker} ${marker}`])(
   "offers no file or QR when a sealed profile has an invalid marker count (%s)",
   async (template) => {
