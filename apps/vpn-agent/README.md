@@ -1,6 +1,6 @@
 # dopusk-vpn-agent
 
-Standalone WireGuard and AmneziaWG gateway agent for dopusk. For gateway installation, certificates, systemd unit, configuration, version verification, and first sync, see [Connecting a VPN gateway](../../docs/ADMIN.md#connecting-a-vpn-gateway) and [ADR-0011](../../docs/adr/0011-vpn-agent-on-gateway.md).
+Standalone WireGuard, AmneziaWG and OpenVPN gateway agent for dopusk. For gateway installation, certificates, systemd unit, configuration, version verification, and first sync, see [Connecting a VPN gateway](../../docs/ADMIN.md#connecting-a-vpn-gateway) and [ADR-0011](../../docs/adr/0011-vpn-agent-on-gateway.md).
 
 ## Reproducible build from a release checkout
 
@@ -24,7 +24,28 @@ This writes `./apps/vpn-agent/dist/dopusk-vpn-agent-2026.12.4-linux-x64`. You ca
 
 ## Commands
 
-- `dopusk-vpn-agent serve [--config <file>]` — starts the pinned TLS 1.3 (`X25519MLKEM768`) mTLS server and runs the 60-second peer reconciliation loop.
+- `dopusk-vpn-agent serve [--config <file>]` — starts the pinned TLS 1.3 (`X25519MLKEM768`) mTLS server and reconciles peers and certificate revocations every 60 seconds.
 - `dopusk-vpn-agent restore <interface> [--config <file>]` — restores managed peers from `state.json` without reading TLS files or contacting `dopusk`.
-- `dopusk-vpn-agent status [--json] [--config <file>]` — inspects managed and unmanaged peers on configured interfaces without printing PSKs.
+- `dopusk-vpn-agent status [--json] [--config <file>]` — inspects tunnel peers and managed OpenVPN serials. Output contains no PSKs.
 - `dopusk-vpn-agent --version` — prints the compiled release version.
+
+## OpenVPN gateway
+
+Add an endpoint to the agent's `endpoints` array. Use a distinct management socket and revocation directory for each OpenVPN instance and keep the endpoint ID stable because it keys the saved serials.
+
+```json
+{
+  "id": "ovpn",
+  "protocol": "openvpn",
+  "mode": "enforce",
+  "revocationDir": "/var/lib/openvpn/revoked",
+  "management": "/run/openvpn/management.sock",
+  "serverCaFile": "/etc/openvpn/server-ca.pem"
+}
+```
+
+Configure the OpenVPN server with `crl-verify /var/lib/openvpn/revoked dir` and `management /run/openvpn/management.sock unix`. Restrict access to the management socket to the daemon and agent. The agent connects without a management password. Give the agent write access to the revocation directory, including in its systemd sandbox, and give OpenVPN search access to the directory and read access to the markers. Keep the directory name short enough for OpenVPN's revocation path limit. `serverCaFile` contains the public CA bundle clients use to verify the server.
+
+The agent records active serials and revocations under its state lock. Removing a certificate creates its decimal-named revocation file and sends `kill` for the stored common name before acknowledging the update. A revoked serial returns `409 credential_revoked`, including when the marker exists only on disk. Reconciliation rebuilds missing files, repairs unreadable marker permissions, and retries unconfirmed disconnections. A confirmed disconnection is retried if its marker is recreated or repaired. Certificates sharing a common name can disconnect together.
+
+`members` and `status` show managed serials and use the latest connection start for that common name in `status 3` as `lastSeenAt`. `info` reports the server CA, directory health and management health. Use `readOnly` to serve snapshots and refuse mutations. OpenVPN revocations persist across restarts in the directory.
