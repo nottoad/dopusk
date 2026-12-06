@@ -146,7 +146,7 @@ const FEATURED_AUDIT_EVENTS: readonly AuditEvent[] = [
     details: {
       entitlementId: 13,
       entitlementName: "Dashboard Editor",
-      entitlementCode: "grafana-editors",
+      entitlementCode: "grafana-editor",
       personId: 5,
       personLogin: "ivan.petrov",
       personName: "Ivan Petrov",

@@ -154,7 +154,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 ### Surfaces, URLs, and Focus
 
-- **Pages and overlays.** Give objects with history or notification/audit deep links their own page. Use `SidePanel` (`560px`) for secondary content such as the Catalog request cart, holder list, and user sessions. Use `ConfirmDialog` or `FormDialog` for confirmations or 1–3 field actions. Keep dialogs to a single layer. Use popovers for field pickers such as person search and duration presets.
+- **Pages and overlays.** Give objects with history or notification/audit deep links their own page. Use `SidePanel` (`560px`) for secondary content such as the Catalog request cart and user sessions. Use `ConfirmDialog` or `FormDialog` for confirmations or 1–3 field actions. Keep dialogs to a single layer. Use popovers for field pickers such as person search and duration presets.
 - **URL state:** Keep search, filters, tabs, sort, pagination, and open `SidePanel` (`?panel=cart`, `?sessions=<id>`) in URL search params. Typing uses `replace`; tab and `SidePanel` transitions use `push` so browser Back closes the panel. Dialogs never go into the URL (Back closes an open dialog). Returning to a list restores scroll and filters; `"Reset filters"` appears only when filters are active.
 - **Confirmation tiers:**
   - *Immediate:* approving a single item, adding/removing cart items, changing filters. Approving a row delays removal by `300ms` (no undo toast) so the next row's button never jumps under the cursor.
@@ -170,7 +170,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 ### Screen-Specific Behaviour
 
-- **Catalog (`/catalog`)** shows only the system name in the card's metadata line when the item has a title distinct from its group code, a nonblank description, and a level tag. Other cards show the system and group path.
+- **Catalog (`/catalog`) and Catalog management (`/admin/catalog`)** share the item summary block (title link, level tag hidden when it matches the title case-insensitively, metadata line, description, and tags) and note-free group headers (title and count only). The metadata line omits the system name under a system group header and hides the item code when the item has a distinct title, nonblank description, and level tag, or when every word of the code already appears in the title, level tag, or application group header; if both parts are omitted, the line is hidden. Catalog lists do not show a Holders column — holders live on the resource card (`/catalog/:id`).
 - **Request flow (Steps 1–3):**
   - *Step 1 (`/catalog` + Cart `SidePanel`):* **Add** selects an item in place and keeps focus on its row action. A sticky bar below the table shows the selection count and recipient, offers **Clear selection**, and opens the cart with **Continue to request**. Recipient selection (`"For me"` vs `"For someone else"`) lives in the cart header because catalog duplicate/pending markers depend on the recipient (`GET /api/catalog?for=<id>`). Cart state persists per user in `localStorage` for 30 days, including across sign-out. Unavailable or retired items remain visible as struck-through rows with a Remove button.
   - *Person picker:* Searches at `>= 2` characters (`250ms` debounce, up to 8 results via `GET /api/people?q=&status=active`). Disabled/offboarding people are excluded; selecting `"For someone else"` is hidden when `requestVisibility` restricts it for the user's role ([ARCHITECTURE.md](ARCHITECTURE.md) §1).
