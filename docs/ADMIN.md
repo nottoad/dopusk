@@ -692,7 +692,7 @@ After every snapshot of the sign-in system (`auth.identitySystem`), dopusk bring
 Each change is one `person.updated` audit event from the `system` actor with `source: identity_account` and `before`/`after` of the changed fields. A snapshot that changes nothing writes no event.
 
 > [!WARNING]
-> The first snapshot after the upgrade renames every linked person whose stored name differs from the name composed by `nameFormat`, for example people created by an import that wrote "Anna Ivanova" while the connection uses the default `lastFirst`. Set `nameFormat` of the sign-in system to the order your names use before the upgrade, and check the `person.updated` events after the first snapshot.
+> The first snapshot after the upgrade renames every linked, enabled person whose stored name differs from the name composed by `nameFormat`, for example people created by an import that wrote "Anna Ivanova" while the connection uses the default `lastFirst`. Set `nameFormat` of the sign-in system to the order your names use before the upgrade, and check the `person.updated` events after the first snapshot. Disabled people keep their name.
 
 ## Database backups and restore
 
