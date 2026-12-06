@@ -258,6 +258,15 @@ export function RequestDurationsPanel({
                       <div className="col gap-ui-4">
                         <span className="b">{t("common.noExpiry")}</span>
                         <span className="hint">{t("requestForm.noExpiryHint")}</span>
+                        {currentError ? (
+                          <span
+                            id={`item-duration-${item.entitlementId}`}
+                            tabIndex={-1}
+                            className="hint err-tx"
+                          >
+                            {currentError}
+                          </span>
+                        ) : null}
                       </div>
                     ) : (
                       <div className="col gap-ui-8">
