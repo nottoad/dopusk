@@ -312,7 +312,10 @@ function parsePermissionCreate(body: unknown): Omit<PermissionRep, "id"> {
   };
 }
 
-function startFakeKeycloakServer(state: RealmState) {
+function startFakeKeycloakServer(
+  state: RealmState,
+  failPermissionCreate: (name: string) => boolean = () => false,
+) {
   let seq = 1;
   return Bun.serve({
     port: 0,
@@ -514,8 +517,33 @@ function startFakeKeycloakServer(state: RealmState) {
           ...parsePermissionCreate(body),
           id: `perm-${seq++}`,
         };
+        if (failPermissionCreate(created.name)) return json({}, 503);
         state.permissions.push(created);
         return json(created, 201);
+      }
+      const permissionPart = path.match(
+        /^\/clients\/client-ap\/authz\/resource-server\/policy\/([^/]+)\/(associatedPolicies|resources|scopes)$/,
+      );
+      const permission = state.permissions.find((p) => p.id === permissionPart?.[1]);
+      if (permission && method === "GET") {
+        const names = {
+          associatedPolicies: permission.policies.map(
+            (id) => state.policies.find((p) => p.id === id)?.name ?? id,
+          ),
+          resources: permission.resources ?? [permission.resourceType],
+          scopes: permission.scopes,
+        }[permissionPart?.[2] as "associatedPolicies" | "resources" | "scopes"];
+        return json(names.map((name) => ({ name })));
+      }
+      const permissionUpdate = path.match(
+        /^\/clients\/client-ap\/authz\/resource-server\/permission\/scope\/([^/]+)$/,
+      );
+      if (permissionUpdate && method === "PUT") {
+        const id = permissionUpdate[1] ?? "";
+        state.permissions = state.permissions.map((p) =>
+          p.id === id ? { ...parsePermissionCreate(body), id } : p,
+        );
+        return noContent();
       }
 
       return new Response(`Unhandled ${method} ${path}`, { status: 404 });
@@ -552,6 +580,41 @@ function snapshotResult(state: RealmState) {
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
+
+describe("Keycloak permission setup interrupted", () => {
+  test("a failed write of the forbidden-role deny leaves Users:map-roles ungranted, and the next run completes", async () => {
+    const state = createInitialState();
+    let failing = true;
+    const server = startFakeKeycloakServer(
+      state,
+      (name) => failing && name === "dopusk-roles-deny-forbidden",
+    );
+    const scopesOf = (name: string) => state.permissions.find((p) => p.name === name)?.scopes ?? [];
+
+    try {
+      const admin = new SetupAdminClient(
+        `http://127.0.0.1:${server.port}`,
+        "dopusk-test",
+        async () => "admin-token",
+      );
+      const options = {
+        serviceClientId: "dopusk-connector",
+        protectedUsernames: ["dopusk-admin"],
+        forbiddenRealmRoleNames: ["realm-admin-custom"],
+      };
+
+      await expect(setupKeycloakPermissions(admin, options)).rejects.toThrow("HTTP 503");
+      expect(scopesOf("dopusk-users-allow")).not.toContain("map-roles");
+
+      failing = false;
+      await setupKeycloakPermissions(admin, options);
+      expect(scopesOf("dopusk-users-allow")).toContain("map-roles");
+      expect(scopesOf("dopusk-roles-deny-forbidden")).toEqual(["map-role"]);
+    } finally {
+      await server.stop(true);
+    }
+  });
+});
 
 describe("Keycloak permission setup parity", () => {
   test("setupKeycloakFixturePermissions produces the exact same realm, policies, and permission sets as setupKeycloakPermissions (including paginated roles/clients)", async () => {
