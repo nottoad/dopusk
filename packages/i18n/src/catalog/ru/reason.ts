@@ -271,6 +271,7 @@ export const reason = {
   "reason.auth.no_approved_item": "Ни\u00a0одна позиция ещё не\u00a0согласована",
   "reason.auth.account_not_failed": "Повторить создание учётной записи можно только после неудачи",
   "reason.auth.already_requested": "Этот доступ уже запрошен для получателя",
+  "reason.auth.not_requestable": "Этот доступ больше нельзя запросить. Уберите его из\u00a0заявки.",
   "reason.auth.nothing_to_cancel": "Отменять нечего: позиции уже не\u00a0ожидают решения",
   "reason.auth.login_taken": "Логин уже занят",
   "reason.auth.email_taken": "Почта уже занята",

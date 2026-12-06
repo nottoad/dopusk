@@ -30,6 +30,7 @@ import {
   requestKeys,
   systemKeys,
 } from "../../services";
+import { resolveCartItemStatus } from "../catalog/CartPanel";
 import { CatalogSidePanel } from "../catalog/CatalogSidePanel";
 import { CatalogView } from "../catalog/CatalogView";
 import {
@@ -39,6 +40,7 @@ import {
   isItemPerpetual,
   resolveItemExpiryDateStr,
 } from "../catalog/draftStore";
+import { useDraftReconcile } from "../catalog/useDraftReconcile";
 import {
   RequestDurationsPanel,
   validateDraftItemDurations,
@@ -253,6 +255,28 @@ export function OnboardingView({
 
   const createMutation = useMutation(createOnboardingMutationOptions());
 
+  // A draft or a stale catalog can still hold an item that was retired or closed since.
+  const { catalogItemsById, catalogLoaded } = useDraftReconcile(
+    undefined,
+    Boolean(me) && selectedItems.length > 0,
+  );
+  const excludedIds = useMemo(
+    () =>
+      new Set(
+        selectedItems
+          .filter(
+            (item) =>
+              resolveCartItemStatus(item, catalogItemsById, catalogLoaded).kind === "unavailable",
+          )
+          .map((item) => item.entitlementId),
+      ),
+    [selectedItems, catalogItemsById, catalogLoaded],
+  );
+  const sendableItems = useMemo(
+    () => selectedItems.filter((item) => !excludedIds.has(item.entitlementId)),
+    [selectedItems, excludedIds],
+  );
+
   const validateField = (name: keyof OnboardingFormValues, value: string): string | undefined => {
     const trimmed = value.trim();
     switch (name) {
@@ -322,13 +346,13 @@ export function OnboardingView({
         nextFieldErrors.email = emailAvailabilityError;
       }
 
-      const nextItemErrors = validateDraftItemDurations(selectedItems, locale, t);
+      const nextItemErrors = validateDraftItemDurations(sendableItems, locale, t);
       setFieldErrors(nextFieldErrors);
       setItemErrors(nextItemErrors);
 
       const firstFieldKey = Object.keys(nextFieldErrors)[0];
       const firstItemKey = Object.keys(nextItemErrors)[0];
-      if (firstFieldKey || firstItemKey || selectedItems.length === 0) {
+      if (firstFieldKey || firstItemKey || sendableItems.length === 0) {
         if (firstFieldKey) {
           document.getElementById(`onboarding-${firstFieldKey}`)?.focus();
         } else if (firstItemKey) {
@@ -337,7 +361,7 @@ export function OnboardingView({
         return;
       }
 
-      const payloadItems = selectedItems.map((item) => {
+      const payloadItems = sendableItems.map((item) => {
         if (isItemPerpetual(item.term) || item.durationMode === "perpetual") {
           return { entitlementId: item.entitlementId, perpetual: true };
         }
@@ -380,7 +404,7 @@ export function OnboardingView({
                 if (path === takenField) continue;
                 const itemMatch = /^items\.(\d+)(?:\.|$)/.exec(path);
                 if (itemMatch?.[1] !== undefined) {
-                  const target = selectedItems[Number(itemMatch[1])];
+                  const target = sendableItems[Number(itemMatch[1])];
                   if (target) {
                     nextServerItems[target.entitlementId] = message;
                   }
@@ -538,7 +562,11 @@ export function OnboardingView({
     });
 
     if (submitAttempted || Object.keys(itemErrors).length > 0) {
-      const nextErrors = validateDraftItemDurations(nextItemsSnapshot, locale, t);
+      const nextErrors = validateDraftItemDurations(
+        nextItemsSnapshot.filter((item) => !excludedIds.has(item.entitlementId)),
+        locale,
+        t,
+      );
       if (submitAttempted) {
         setItemErrors(nextErrors);
       } else {
@@ -640,10 +668,10 @@ export function OnboardingView({
       ? latestCheckData.snapshotMissing
       : Boolean(identitySystem?.snapshotMissing);
 
-  const selectedCountLabel = selectPlural(selectedItems.length, locale, {
-    one: `${selectedItems.length}\u00a0${t("catalog.summaryUnitOne")}`,
-    few: `${selectedItems.length}\u00a0${t("catalog.summaryUnitFew")}`,
-    other: `${selectedItems.length}\u00a0${t("catalog.summaryUnitOther")}`,
+  const selectedCountLabel = selectPlural(sendableItems.length, locale, {
+    one: `${sendableItems.length}\u00a0${t("catalog.summaryUnitOne")}`,
+    few: `${sendableItems.length}\u00a0${t("catalog.summaryUnitFew")}`,
+    other: `${sendableItems.length}\u00a0${t("catalog.summaryUnitOther")}`,
   });
 
   const loginFormatValid = isLoginFormatValid(loginInput);
@@ -935,6 +963,7 @@ export function OnboardingView({
             }
             items={selectedItems}
             itemErrors={itemErrors}
+            excludedIds={excludedIds}
             currentUserId={me?.person.id ?? 0}
             allowRemoveLast
             hideSelfOwnerWarning
@@ -971,7 +1000,7 @@ export function OnboardingView({
                 type="submit"
                 variant="primary"
                 size="md"
-                disabled={selectedItems.length === 0}
+                disabled={sendableItems.length === 0}
                 busy={createMutation.isPending}
                 busyLabel={t("common.sending")}
               >
@@ -1006,7 +1035,7 @@ export function OnboardingView({
         footer={
           <div className="row justify-between gap-ui-12">
             <span className="sm b">
-              {selectedItems.length > 0 ? selectedCountLabel : t("onboarding.accessEmptyTitle")}
+              {sendableItems.length > 0 ? selectedCountLabel : t("onboarding.accessEmptyTitle")}
             </span>
             <Button variant="primary" size="md" onClick={() => onCatalogPanelChange(false)}>
               {t("onboarding.catalogPanelDone")}

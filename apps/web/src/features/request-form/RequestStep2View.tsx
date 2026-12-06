@@ -96,6 +96,8 @@ export interface RequestDurationsPanelProps {
   headerActions?: ReactNode;
   items: readonly DraftCatalogItem[];
   itemErrors: Readonly<Record<number, string>>;
+  // Selected items absent from the catalog: shown crossed out and left out of the request.
+  excludedIds?: ReadonlySet<number>;
   currentUserId: number;
   recipientId?: number;
   allowRemoveLast?: boolean;
@@ -119,6 +121,7 @@ export function RequestDurationsPanel({
   headerActions,
   items,
   itemErrors,
+  excludedIds,
   currentUserId,
   recipientId,
   allowRemoveLast = false,
@@ -133,7 +136,8 @@ export function RequestDurationsPanel({
   onRemoveItem,
 }: RequestDurationsPanelProps) {
   const { t, locale } = useI18n();
-  const itemsWithExpiry = items.filter((item) => !isItemPerpetual(item.term));
+  const sendableItems = items.filter((item) => !excludedIds?.has(item.entitlementId));
+  const itemsWithExpiry = sendableItems.filter((item) => !isItemPerpetual(item.term));
   const firstExpiryId = itemsWithExpiry[0]?.entitlementId;
   const tomorrowStr = getTomorrowDateStr();
 
@@ -148,6 +152,7 @@ export function RequestDurationsPanel({
         {items.length === 0 && emptyContent
           ? emptyContent
           : items.map((item) => {
+              const excluded = excludedIds?.has(item.entitlementId) === true;
               const perpetual = isItemPerpetual(item.term);
               const maxDays = item.term.maxDays;
               const maxDateStr = getMaxDateStr(maxDays);
@@ -214,10 +219,13 @@ export function RequestDurationsPanel({
                     <div className="row flex-wrap justify-between gap-ui-8">
                       <div className="col min-w-0 flex-1 gap-ui-4">
                         <div className="row flex-wrap gap-ui-8">
-                          <span className="b cut" title={item.name}>
+                          <span
+                            className={excluded ? "b cut line-through text-muted" : "b cut"}
+                            title={item.name}
+                          >
                             {item.name}
                           </span>
-                          {item.approvalClass === "privileged" ? (
+                          {!excluded && item.approvalClass === "privileged" ? (
                             <Tag>{t("common.privileged")}</Tag>
                           ) : null}
                         </div>
@@ -240,10 +248,13 @@ export function RequestDurationsPanel({
                       ) : null}
                     </div>
 
-                    {renderCoverage?.(item)}
-                    {renderAccessLevel?.(item)}
+                    {excluded ? (
+                      <span className="sm err-tx">{t("cart.excludedUnavailable")}</span>
+                    ) : null}
+                    {excluded ? null : renderCoverage?.(item)}
+                    {excluded ? null : renderAccessLevel?.(item)}
 
-                    {perpetual ? (
+                    {excluded ? null : perpetual ? (
                       <div className="col gap-ui-4">
                         <span className="b">{t("common.noExpiry")}</span>
                         <span className="hint">{t("requestForm.noExpiryHint")}</span>
@@ -331,24 +342,26 @@ export function RequestDurationsPanel({
                       </div>
                     )}
 
-                    <div className="col gap-ui-4">
-                      <span className="sm mu">
-                        {t("requestForm.approverLabel")}:{" "}
-                        {item.owners.length > 0
-                          ? item.owners.map((o) => o.fullName).join(", ")
-                          : t("catalog.ownersAdmins")}
-                      </span>
-                      {item.approvalsRequired === 2 ? (
-                        <span className="sm mu">{t("requestForm.approversTwo")}</span>
-                      ) : null}
-                      {isSelfOwner ? (
-                        <span className="sm text-warn">
-                          {hasOtherOwner
-                            ? t("requestForm.approverSelfNote")
-                            : t("requestForm.approverNoOther")}
+                    {excluded ? null : (
+                      <div className="col gap-ui-4">
+                        <span className="sm mu">
+                          {t("requestForm.approverLabel")}:{" "}
+                          {item.owners.length > 0
+                            ? item.owners.map((o) => o.fullName).join(", ")
+                            : t("catalog.ownersAdmins")}
                         </span>
-                      ) : null}
-                    </div>
+                        {item.approvalsRequired === 2 ? (
+                          <span className="sm mu">{t("requestForm.approversTwo")}</span>
+                        ) : null}
+                        {isSelfOwner ? (
+                          <span className="sm text-warn">
+                            {hasOtherOwner
+                              ? t("requestForm.approverSelfNote")
+                              : t("requestForm.approverNoOther")}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               );

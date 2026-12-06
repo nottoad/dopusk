@@ -398,6 +398,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |
 | `already_requested` | This access is already requested for the recipient | Request step 3 |
+| `not_requestable` | This access can no longer be requested. Remove it from the request. | Onboarding (access list), Request step 3 |
 | `nothing_to_cancel` | Nothing to cancel: the items no longer await a decision | Request progress (toast) |
 | `login_taken` | The login is already taken | Onboarding form field |
 | `email_taken` | The email is already taken | Same |
