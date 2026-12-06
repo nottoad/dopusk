@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import type { AppConfig } from "@dopusk/config";
-import { renderProfileQrPng } from "@dopusk/connector-vpn";
+import type { Connector } from "@dopusk/connector-kit";
+import { renderProfileQrPng, type VpnConnector } from "@dopusk/connector-vpn";
 import {
   sealProfile,
   tunnelPublicKeySchema,
@@ -53,6 +54,27 @@ function generateKeys() {
     presharedKey: randomBytes(32).toString("base64"),
     fingerprint: createHash("sha256").update(publicBytes).digest("hex"),
   };
+}
+
+function generateOpenVpnKeys() {
+  const pair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+  const spki = pair.publicKey.export({ format: "der", type: "spki" });
+  const privateKey = pair.privateKey.export({ format: "pem", type: "pkcs8" });
+  return {
+    publicKey: spki.toString("base64"),
+    spki,
+    privateKey,
+    fingerprint: createHash("sha256").update(spki).digest("hex"),
+  };
+}
+
+type OpenVpnSignerConnector = Connector & Pick<VpnConnector, "issueOpenVpnCertificate">;
+
+function canIssueOpenVpnCertificate(connector: Connector): connector is OpenVpnSignerConnector {
+  return (
+    "issueOpenVpnCertificate" in connector &&
+    typeof connector.issueOpenVpnCertificate === "function"
+  );
 }
 
 async function validateX25519Key(bytes: Uint8Array<ArrayBuffer>) {
@@ -116,6 +138,39 @@ export function registerVpnProfileHandler(
     logger: deps.logger,
     secretValues: deps.secretValues,
     generateKeys,
+    openVpn: {
+      async issueCertificate({ systemCode, endpoint, commonName, now, days }) {
+        const connector = deps.resolveConnector(systemCode);
+        if (!canIssueOpenVpnCertificate(connector)) {
+          throw new TaskError("permanent", "OpenVPN certificate signing is unavailable", {
+            code: "vpn_endpoint_unknown",
+          });
+        }
+        const keys = generateOpenVpnKeys();
+        try {
+          const issued = connector.issueOpenVpnCertificate({
+            endpoint,
+            commonName,
+            publicKey: keys.spki,
+            now,
+            days,
+          });
+          return {
+            publicKey: keys.publicKey,
+            privateKey: keys.privateKey,
+            certificate: issued.certificate,
+            serial: issued.serial,
+            notAfter: issued.notAfter,
+            issuer: issued.issuer,
+            controlChannelKey: issued.controlChannelKey,
+            fingerprint: keys.fingerprint,
+          };
+        } catch (error) {
+          await deps.onSecretRejected(systemCode, error);
+          toTaskError(error, [...(deps.secretValues ?? []), keys.privateKey], systemCode);
+        }
+      },
+    },
     browser: {
       generateKeys: generateBrowserKeys,
       async seal(profile, recipientKey, context) {
@@ -164,13 +219,15 @@ export function registerVpnProfileHandler(
         ).sendVpnProfile;
       }
 
+      const emailProtocol =
+        protocol === "openvpn" ? "ovpn" : protocol === "wireguard" ? "wg" : "awg";
       await sender(
         {
           to,
           locale,
-          protocol: protocol === "wireguard" ? "wg" : "awg",
+          protocol: emailProtocol,
           profile,
-          qrPng: renderProfileQrPng(profile),
+          ...(emailProtocol === "ovpn" ? {} : { qrPng: renderProfileQrPng(profile) }),
           messageId: `<vpn-profile-${deviceId}@${new URL(deps.config.app.baseUrl).hostname}>`,
         },
         signal,
