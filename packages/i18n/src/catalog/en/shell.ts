@@ -22,7 +22,6 @@ export const shell = {
   "shell.themeShort.dark": "Dark",
   "shell.themeShort.system": "System",
   "shell.projectLinkAria": "Star dopusk on GitHub (opens in a new tab)",
-  "shell.projectName": "dopusk ·",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "My sessions",
   "shell.sessions.current": "This session",

@@ -350,13 +350,21 @@ If a JIT revoke reports a protection error or insufficient role administration a
 
 ## Kubernetes access
 
-Each Kubernetes catalog item points to one namespace (`externalRef.object: ns:team-a`). `level` and optional `maxLevel` select from the system's ordered ClusterRoles. Kubernetes authenticates users through the same OIDC issuer that dopusk uses for sign-in. dopusk grants access by creating a RoleBinding to the mapped username. Follow [installation](INSTALL.md#connecting-a-kubernetes-cluster) for the ServiceAccount and admission policy.
+Each Kubernetes catalog item points to one namespace (`externalRef.object: ns:team-a`) or the entire cluster (`externalRef.object: cluster`). Select **Entire cluster** when `connection.scope.cluster: true` is enabled. Kubernetes authenticates users through the same OIDC issuer that dopusk uses for sign-in. dopusk grants access to the mapped username through a RoleBinding for a namespace or a ClusterRoleBinding for the cluster. Follow [installation](INSTALL.md#connecting-a-kubernetes-cluster) for the ServiceAccount and admission policies.
 
-The cluster operator owns the order in `connection.levels`. Review the effective
+Choose `level` and optional `maxLevel` from `connection.levels` for namespaces or
+`connection.clusterLevels` for the whole cluster. The namespace ladder defaults
+to `[view, edit, admin]` and the cluster ladder defaults to `[view]`. The
+cluster operator owns the order. Review the effective
 permissions, including aggregated rules, and ensure each higher ClusterRole
 contains the permissions of the lower roles. dopusk uses the order as declared.
-With the built-in ladder, cap ordinary requests at `maxLevel: edit` and put
-`admin` behind a catalog item with the privileged approval class.
+With the built-in namespace ladder, cap ordinary requests at `maxLevel: edit`
+and put `admin` behind a catalog item with the privileged approval class.
+At cluster scope, the built-in `edit` and `admin` roles, and any role that can
+read Secrets or create Pods, are equivalent to cluster administration. Put
+every catalog item that can grant any of those roles in the privileged approval class.
+Revoke or migrate active grants before removing a level from either ladder or
+turning off cluster scope.
 
 Configure the API server's `--authentication-config` with the issuer, audience and username mapping used by the cluster's login client. This example uses the stable configuration API in Kubernetes 1.34 and later.
 
@@ -378,7 +386,15 @@ jwt:
 
 Use the configuration API version supported by your Kubernetes release. With OIDC flags, set `--oidc-username-claim` and `--oidc-username-prefix` explicitly. Keep `connection.subject.claim` and `connection.subject.prefix` identical to the cluster mapping. Prefer `sub`, which remains stable across email changes. For `email`, require `email_verified: true` in the authenticator and match the exact case of the dopusk address. A changed email maps to a different username. Use `kubectl auth whoami` as a pilot user and compare `Username` with the prefix and claim value before issuing access. See the [Kubernetes authentication reference](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#openid-connect-tokens).
 
-A manual binding to a ClusterRole in the ladder can appear as extra access. If such a binding still grants access after a revoke, dopusk reports `unmanaged_access`. Have a cluster administrator remove the external binding at its source, then retry the revoke.
+The import wizard lists namespaces in scope and, when enabled, the cluster. It imports direct user memberships for linked people at observed levels allowed by the catalog item and creates dopusk-owned bindings. Verify the replacement bindings before removing the originals at their source.
+
+A dopusk-owned binding at a retired level remains visible in the snapshot.
+Grant changes and revocations attempt to remove these bindings. If the
+admission policy denies deletion, dopusk reports `system_denied`. Have a cluster
+administrator remove the retired binding, then retry the operation. When an
+external direct binding still grants a current ladder role after a revoke,
+dopusk reports `unmanaged_access`. Have a cluster administrator remove the
+external binding at its source, then retry the revoke.
 
 ### Access via identity provider groups
 

@@ -8,7 +8,14 @@ import {
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
-import { type Actor, applyMemberImport, applySystemSnapshot, createOutbox } from "../src/index";
+import {
+  type Actor,
+  applyGroupImport,
+  applyMemberImport,
+  applySystemSnapshot,
+  createOutbox,
+  getConnectorSchema,
+} from "../src/index";
 
 const clock = new ManualClock("2026-12-03T08:00:00Z");
 const systemCode = "cluster";
@@ -26,7 +33,7 @@ afterAll(async () => {
   await testDatabase?.stop();
 });
 
-test("enqueues one sync task for an imported Kubernetes grant", async () => {
+test("imports a cluster draft and enqueues one sync task for an imported Kubernetes grant", async () => {
   const { appDb: db, appUrl, ownerDb } = testDatabase;
   const config = loadConfig(
     { DOPUSK_ENV: "test", DOPUSK_DATABASE_URL: appUrl },
@@ -57,6 +64,7 @@ systems:
       levels: [inspect, operate]
       scope:
         namespaces: [team-a]
+        cluster: true
     secrets:
       tokenEnv: DOPUSK_KUBERNETES_FIXTURE_TOKEN
 `,
@@ -93,12 +101,36 @@ systems:
     identitySystemCode: config.auth.identitySystem,
     objects: [
       { kind: "group", externalId: object, name: "team-a", attrs: {} },
+      { kind: "group", externalId: "cluster", name: "Cluster", attrs: {} },
       { kind: "account", externalId: subject, name: subject, attrs: { login: subject, email } },
     ],
     membersByGroup: new Map([
       [object, [{ account: { externalId: subject, login: subject }, attrs: { level: "inspect" } }]],
     ]),
     clock,
+  });
+  const system = config.systems.find((entry) => entry.code === systemCode);
+  const schema = getConnectorSchema("kubernetes", system?.connection);
+  if (!schema) throw new Error("Missing Kubernetes connector schema");
+  expect(
+    await applyGroupImport(
+      db,
+      actor,
+      { system: systemCode, paths: ["cluster"], accessLevels: { cluster: "view" } },
+      { config, clock, schemas: { [systemCode]: schema } },
+    ),
+  ).toMatchObject({ created: 1 });
+  expect(
+    await db
+      .selectFrom("entitlement")
+      .select(["name", "external_ref", "is_requestable"])
+      .where("system_id", "=", systemId)
+      .where("code", "=", "cluster")
+      .executeTakeFirstOrThrow(),
+  ).toEqual({
+    name: "cluster",
+    external_ref: { object: "cluster", level: "view" },
+    is_requestable: false,
   });
   await db
     .updateTable("external_account")

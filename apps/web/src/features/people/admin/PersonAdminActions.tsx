@@ -66,12 +66,7 @@ export function PersonAdminActions({
   }
 
   if (isOwnPage) {
-    return (
-      <>
-        {editButton}
-        <span className="sm mu">{t("people.admin.cannotOffboardSelf")}</span>
-      </>
-    );
+    return editButton;
   }
 
   if (isLastAdminTarget(card, me)) {

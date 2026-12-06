@@ -79,8 +79,9 @@ describe("@dopusk/web people directory", () => {
       }),
     );
 
-    const { router } = renderRoute("/people");
+    const { container, router } = renderRoute("/people");
     await screen.findByText("Person One");
+    expect(container.querySelector(".tbl-scroll table.tbl")).not.toBeNull();
     expect(screen.queryByText("Person Page Two")).toBeNull();
     const showMore = screen.getByRole("button", { name: "Show more" });
     expect(screen.getByText("People shown: 2+")).toBeDefined();

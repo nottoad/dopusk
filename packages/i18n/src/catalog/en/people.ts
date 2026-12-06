@@ -138,7 +138,6 @@ export const people = {
     "“Revoke” is in the “⋯” menu. A comment is required. The revocation is recorded in the audit log.",
   "people.colActions": "Actions",
   "people.admin.grantMoreAria": "More actions: {resource}",
-  "people.admin.cannotOffboardSelf": "You cannot offboard yourself",
   "people.admin.revoke.title": "Revoke “{resource}” from {person}?",
   "people.admin.revoke.description":
     "Access in {system} will be removed now. To get it back, send a new request.",

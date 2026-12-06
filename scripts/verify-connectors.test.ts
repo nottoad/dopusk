@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createGitLabStub, type GitLabStub } from "../packages/connector-gitlab/testing/index";
 import type { FetchLike } from "../packages/connector-keycloak/src/index";
+import { createKubernetesStub } from "../packages/connector-kubernetes/testing";
 import { verifyConnectors } from "./verify-connectors";
 import {
   type ProbeResult,
@@ -38,6 +39,86 @@ gitlab:
   oidcProvider: openid_connect
 emailDomain: example.com
 `;
+const KUBERNETES_YAML = `
+kubernetes:
+  testNamespace: team-a
+  prefix: dopusk-verify-
+`;
+
+describe("verify:connectors Kubernetes target", () => {
+  const kubernetes = createKubernetesStub({ clusterAccess: true });
+  const verifyEnv = {
+    DOPUSK_VERIFY_KUBERNETES_SERVER: kubernetes.connection.server,
+    DOPUSK_VERIFY_KUBERNETES_TOKEN: kubernetes.secrets.tokenEnv,
+  };
+
+  it("refuses a missing test namespace or a non-test prefix before making calls", async () => {
+    const recorded = recorder();
+    for (const [yaml, marker] of [
+      [KUBERNETES_YAML.replace("testNamespace: team-a", ""), "testNamespace"],
+      [KUBERNETES_YAML.replace("dopusk-verify-", '"oidc:"'), "prefix"],
+    ] as const) {
+      const outcome = await verifyConnectors(["kubernetes"], verifyEnv, {
+        yaml,
+        fetch: recorded.fetch,
+      });
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.lines.join("\n")).toContain(marker);
+    }
+    expect(recorded.calls).toEqual([]);
+  });
+
+  it("checks both fences and changes only one view binding in the test namespace", async () => {
+    const target = createKubernetesStub({ clusterAccess: true, bindings: [] });
+    const outcome = await verifyConnectors(["kubernetes"], verifyEnv, {
+      yaml: KUBERNETES_YAML,
+      fetch: (input, init) => target.handle(new Request(input, init)),
+    });
+    expect(outcome.exitCode).toBe(0);
+    expect(target.requests.filter((request) => request.includes("dryRun=All"))).toEqual([
+      expect.stringMatching(/^POST .*\/clusterrolebindings\?dryRun=All$/),
+      expect.stringMatching(/^POST .*\/clusterrolebindings\?dryRun=All$/),
+      expect.stringMatching(/^POST .*\/namespaces\/team-a\/rolebindings\?dryRun=All$/),
+      expect.stringMatching(/^POST .*\/namespaces\/team-a\/rolebindings\?dryRun=All$/),
+    ]);
+    expect(
+      target.requests.filter(
+        (request) => /^(POST|DELETE) .*rolebindings/.test(request) && !request.includes("dryRun"),
+      ),
+    ).toEqual([
+      expect.stringMatching(/^POST .*\/namespaces\/team-a\/rolebindings$/),
+      expect.stringMatching(/^DELETE .*\/namespaces\/team-a\/rolebindings\/dopusk-view-/),
+    ]);
+  });
+
+  it("does not grant access when either fence admits the foreign binding", async () => {
+    for (const missingFence of ["cluster", "namespace"] as const) {
+      const target = createKubernetesStub({ clusterAccess: true, missingFence });
+      const outcome = await verifyConnectors(["kubernetes"], verifyEnv, {
+        yaml: KUBERNETES_YAML,
+        fetch: (input, init) => target.handle(new Request(input, init)),
+      });
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lines.join("\n")).toContain("permissions_excessive");
+      expect(
+        target.requests.filter(
+          (request) => /^(POST|DELETE) .*rolebindings/.test(request) && !request.includes("dryRun"),
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  it("prints the Kubernetes plan without calling its API", async () => {
+    const recorded = recorder();
+    const outcome = await verifyConnectors(["kubernetes", "--dry-run"], verifyEnv, {
+      yaml: KUBERNETES_YAML,
+      fetch: recorded.fetch,
+    });
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.lines.join("\n")).toMatch(/dopusk-verify-verify-.*[\s\S]*PLAN/);
+    expect(recorded.calls).toEqual([]);
+  });
+});
 
 let stub: GitLabStub;
 

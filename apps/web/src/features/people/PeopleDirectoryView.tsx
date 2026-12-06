@@ -391,51 +391,53 @@ export function PeopleDirectoryView({
               />
             )
           ) : (
-            <table className="tbl">
-              <thead>
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <tr key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => (
-                      <th key={header.id}>
-                        {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody>
-                {coreRows.map((row, idx) => {
-                  const prevRow = idx > 0 ? coreRows[idx - 1] : undefined;
-                  const startsNewGroup =
-                    showGroupHeaders &&
-                    (prevRow === undefined || prevRow.original.status !== row.original.status);
-                  const status = row.original.status;
+            <div className="tbl-scroll">
+              <table className="tbl">
+                <thead>
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <tr key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => (
+                        <th key={header.id}>
+                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                        </th>
+                      ))}
+                    </tr>
+                  ))}
+                </thead>
+                <tbody>
+                  {coreRows.map((row, idx) => {
+                    const prevRow = idx > 0 ? coreRows[idx - 1] : undefined;
+                    const startsNewGroup =
+                      showGroupHeaders &&
+                      (prevRow === undefined || prevRow.original.status !== row.original.status);
+                    const status = row.original.status;
 
-                  return (
-                    <Fragment key={row.id}>
-                      {startsNewGroup ? (
-                        <tr className="grp-row">
-                          <td colSpan={colSpan}>
-                            <GroupHeader
-                              title={groupTitleFor(status)}
-                              count={statusCounts[status]}
-                              first={idx === 0}
-                            />
-                          </td>
+                    return (
+                      <Fragment key={row.id}>
+                        {startsNewGroup ? (
+                          <tr className="grp-row">
+                            <td colSpan={colSpan}>
+                              <GroupHeader
+                                title={groupTitleFor(status)}
+                                count={statusCounts[status]}
+                                first={idx === 0}
+                              />
+                            </td>
+                          </tr>
+                        ) : null}
+                        <tr>
+                          {row.getAllCells().map((cell) => (
+                            <td key={cell.id}>
+                              <table.FlexRender cell={cell} />
+                            </td>
+                          ))}
                         </tr>
-                      ) : null}
-                      <tr>
-                        {row.getAllCells().map((cell) => (
-                          <td key={cell.id}>
-                            <table.FlexRender cell={cell} />
-                          </td>
-                        ))}
-                      </tr>
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </PanelBody>
 
