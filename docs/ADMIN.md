@@ -680,6 +680,20 @@ curl -fsS -X PATCH -b cookies.txt \
   "https://dopusk.example.com/api/admin/people/42"
 ```
 
+### Profile sync from the identity account
+
+After every snapshot of the sign-in system (`auth.identitySystem`), dopusk brings the profile of each person linked to an account there in line with that account:
+
+- **Email.** A confirmed address replaces the stored one. An unverified or empty address is ignored: the person keeps the current address, and nobody is matched by it. If another employee or guest already holds the address, it is skipped and the snapshot still completes; fix the duplicate (the second person stays until persons can be merged). Confirm the address in the identity provider if it never arrives.
+- **Full name.** The name is composed from the account's first and last name by the connection's `nameFormat` (`lastFirst` by default, so "Ivanova Anna"; `firstLast` gives "Anna Ivanova"). An account without a name leaves the stored name alone. A name edited by hand through `PATCH /api/admin/people/:id` is overwritten by the next snapshot when it differs.
+- **Position and team.** Only an empty value is filled.
+- A disabled person is not changed. A person without an account in the sign-in system keeps the profile set at creation.
+
+Each change is one `person.updated` audit event from the `system` actor with `source: identity_account` and `before`/`after` of the changed fields. A snapshot that changes nothing writes no event.
+
+> [!WARNING]
+> The first snapshot after the upgrade renames every linked person whose stored name differs from the name composed by `nameFormat`, for example people created by an import that wrote "Anna Ivanova" while the connection uses the default `lastFirst`. Set `nameFormat` of the sign-in system to the order your names use before the upgrade, and check the `person.updated` events after the first snapshot.
+
 ## Database backups and restore
 
 An installation **must** run automated **daily PostgreSQL backups** and complete **at least one verified restore test** before production or pilot rollout.
