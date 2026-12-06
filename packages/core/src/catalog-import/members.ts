@@ -137,6 +137,7 @@ interface LoadedAccesses {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_IMPORT_LOCK_ATTEMPTS = 10;
 const OPEN_GRANT_STATUSES = ["pending", "active", "revoking"] as const;
 // Employee and guest emails are unique; a second account of such a person becomes `legacy`.
 const EMAIL_OWNER_KINDS: ReadonlySet<string> = new Set(["employee", "guest"]);
@@ -579,8 +580,6 @@ function emptyPeople(): PeopleContext {
   };
 }
 
-// On apply the matched people are locked: an offboarding that disables one of them either
-// commits first and the import skips that person, or waits and revokes the imported grants.
 async function loadPeople(
   db: ImportDb,
   systemId: string,
@@ -613,16 +612,10 @@ async function loadPeople(
           .selectFrom("person")
           .select(personColumns)
           .where(sql<boolean>`lower(email) IN (${sql.join(emails.map((email) => sql`${email}`))})`)
-          .$if(apply, (qb) => qb.forShare())
           .execute(),
     linkedIds.length === 0
       ? []
-      : db
-          .selectFrom("person")
-          .select(personColumns)
-          .where("id", "in", linkedIds)
-          .$if(apply, (qb) => qb.forShare())
-          .execute(),
+      : db.selectFrom("person").select(personColumns).where("id", "in", linkedIds).execute(),
     db
       .selectFrom("external_account")
       .select("person_id")
@@ -656,6 +649,33 @@ async function loadPeople(
     people.accountOwner.set(externalId, account.person_id);
   }
   return people;
+}
+
+class RetryImportWithPeopleError extends Error {
+  readonly personIds: readonly string[];
+
+  constructor(personIds: readonly string[]) {
+    super("Retry member import after pre-locking discovered people");
+    this.personIds = personIds;
+  }
+}
+
+// Lock candidates in one ordered batch before accounts; recheck after account locks.
+async function lockImportPeople(
+  trx: Transaction<DB>,
+  people: PeopleContext,
+  forceLockPersonIds: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const ids = [...new Set([...people.byId.keys(), ...forceLockPersonIds])];
+  if (ids.length === 0) return new Set();
+  const rows = await trx
+    .selectFrom("person")
+    .select("id")
+    .where("id", "in", ids)
+    .orderBy("id")
+    .forNoKeyUpdate()
+    .execute();
+  return new Set(rows.map((row) => row.id));
 }
 
 async function attachAccountToPerson(
@@ -886,11 +906,12 @@ export async function previewMemberImport(
   };
 }
 
-export async function applyMemberImport(
+async function applyMemberImportAttempt(
   db: DopuskDatabase,
   actor: Actor | null,
   entitlementIds: readonly number[],
   options: MemberImportOptions,
+  forceLockPersonIds: ReadonlySet<string>,
 ): Promise<ImportMembersApplyResponse> {
   const admin = requireAdmin(actor);
   const clock = options.clock ?? systemClock;
@@ -912,18 +933,35 @@ export async function applyMemberImport(
         );
       }
       const hierarchy = await loadImportHierarchy(trx, accesses, rules, now);
+      const settings = await getSettings(trx);
+      const previewPlan = await loadPlans(
+        trx,
+        accesses.systemId,
+        accesses.systemCode === options.config.auth.identitySystem,
+        accesses.connectorType,
+        accesses.rows,
+        settings,
+        rules,
+        hierarchy,
+      );
+      const previewPeople = await loadPeople(trx, accesses.systemId, previewPlan, false);
+      const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
       const plan = await loadPlans(
         trx,
         accesses.systemId,
         accesses.systemCode === options.config.auth.identitySystem,
         accesses.connectorType,
         accesses.rows,
-        await getSettings(trx),
+        settings,
         rules,
         hierarchy,
         true,
       );
       const people = await loadPeople(trx, accesses.systemId, plan);
+      const missingIds = [...people.byId.keys()].filter((id) => !lockedPeople.has(id));
+      if (missingIds.length > 0) {
+        throw new RetryImportWithPeopleError(missingIds);
+      }
 
       const report: ImportMembersApplyResponse = {
         created: 0,
@@ -1069,4 +1107,25 @@ export async function applyMemberImport(
       return { result: report, audits: [summary, ...receipts] };
     },
   );
+}
+
+export async function applyMemberImport(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  entitlementIds: readonly number[],
+  options: MemberImportOptions,
+): Promise<ImportMembersApplyResponse> {
+  const forceLockPersonIds = new Set<string>();
+  for (let attempt = 1; attempt <= MAX_IMPORT_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      return await applyMemberImportAttempt(db, actor, entitlementIds, options, forceLockPersonIds);
+    } catch (error) {
+      if (!(error instanceof RetryImportWithPeopleError)) throw error;
+      if (attempt === MAX_IMPORT_LOCK_ATTEMPTS) {
+        throw new AppError("conflict", "Member import exceeded lock retry limit");
+      }
+      for (const id of error.personIds) forceLockPersonIds.add(id);
+    }
+  }
+  throw new AppError("conflict", "Member import exceeded lock retry limit");
 }
