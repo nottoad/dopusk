@@ -202,6 +202,7 @@ export const WRITING_REASON_CODES = {
     "no_approved_item",
     "account_not_failed",
     "already_requested",
+    "not_requestable",
     "nothing_to_cancel",
     "login_taken",
     "email_taken",

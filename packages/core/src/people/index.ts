@@ -4,4 +4,5 @@ export {
   listPeople,
 } from "./read";
 export { resendInvite } from "./resend-invite";
+export type { PersonNameFormat } from "./sync";
 export { updatePerson } from "./update";

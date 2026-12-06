@@ -188,6 +188,7 @@ export {
   getPersonCard,
   listEntitlementHolders,
   listPeople,
+  type PersonNameFormat,
   resendInvite,
   updatePerson,
 } from "./people";
