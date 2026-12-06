@@ -2987,15 +2987,17 @@ describe("worker reconcile enforcement", () => {
       expect(conn.memberships.get("/excl")?.has("ex-1")).toBe(true);
       expect(conn.memberships.get("/excl")?.has("ex-id-2")).toBe(true);
 
-      const failedDrifts = await tdb.appDb
-        .selectFrom("drift_event")
-        .select(["id", "resolved_at", "last_error"])
-        .where("id", "in", [exclLoginDrift.id, exclIdDrift.id])
-        .execute();
-      expect(failedDrifts).toHaveLength(2);
-      expect(
-        failedDrifts.every((d) => d.resolved_at === null && d.last_error === "protected_account"),
-      ).toBe(true);
+      await waitUntil(async () => {
+        const rows = await tdb.appDb
+          .selectFrom("drift_event")
+          .select(["id", "resolved_at", "last_error"])
+          .where("id", "in", [exclLoginDrift.id, exclIdDrift.id])
+          .execute();
+        return (
+          rows.length === 2 &&
+          rows.every((d) => d.resolved_at === null && d.last_error === "protected_account")
+        );
+      });
 
       // Next enforce reconcile closes old drift as disappeared and revokes only reg-1.
       const refresh = await requestSystemRefresh(tdb.appDb, apiBoss, adminActor, "fake-enforce");
