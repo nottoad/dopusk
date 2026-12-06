@@ -493,6 +493,27 @@ describe("core roles, bootstrap, and CLI operations", () => {
       .executeTakeFirstOrThrow();
     expect(Number(grantedCountAfterNoop.count)).toBe(Number(grantedCountBeforeNoop.count));
 
+    const legacyCli = await seedUser({
+      id: "cli-u-legacy-space",
+      login: "legacy.cli.space",
+      name: "Legacy CLI Space",
+      email: " Legacy.Cli@Example.COM ",
+      role: "user",
+    });
+    const promotedLegacy = await cliSetUserRole(db, {
+      email: "legacy.cli@example.com",
+      role: "admin",
+      clock,
+    });
+    expect(promotedLegacy.user.id).toBe(legacyCli.userId);
+    expect(promotedLegacy.previousRole).toBe("user");
+    expect(promotedLegacy.user.role).toBe("admin");
+    await cliSetUserRole(db, {
+      email: "  LEGACY.CLI@example.com\t",
+      role: "user",
+      clock,
+    });
+
     const cliUsers = await cliListUsers(db, clock);
     expect(cliUsers.some((u) => u.id === offboarded.userId && u.role === "admin")).toBe(true);
 

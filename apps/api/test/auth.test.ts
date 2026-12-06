@@ -2302,6 +2302,24 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           user_email: "firstspace@example.com",
           person_email: "firstspace@example.com",
         });
+
+        // First sign-in with tabs, NBSP, and NFD persists a trimmed NFC lowercase email.
+        const firstUnicodeRes = await signInSecond(claimSrv.baseUrl, {
+          sub: "second-first-unicode",
+          email: "\t\u00A0Jose\u0301@Example.COM\u00A0",
+          emailVerified: true,
+        });
+        expect(firstUnicodeRes).toEqual({ location: "/", hasSession: true });
+        const firstUnicodeUser = await appDb
+          .selectFrom("auth_user")
+          .innerJoin("person", "person.id", "auth_user.person_id")
+          .select(["auth_user.email as user_email", "person.email as person_email"])
+          .where("auth_user.email", "=", "jos\u00E9@example.com")
+          .executeTakeFirstOrThrow();
+        expect(firstUnicodeUser).toEqual({
+          user_email: "jos\u00E9@example.com",
+          person_email: "jos\u00E9@example.com",
+        });
       } finally {
         await claimSrv.stop();
       }

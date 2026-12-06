@@ -5,6 +5,24 @@ import { Migrator } from "kysely/migration";
 import { TSFileMigrationProvider } from "kysely-ctl";
 import { createKysely, createServicePool } from "../src/index";
 
+const DUPLICATE_CASES = [
+  { id: "space", legacy: " Legacy.Space@Example.COM ", canonical: "legacy.space@example.com" },
+  { id: "tab", legacy: "\tLegacy.Tab@Example.COM\t", canonical: "legacy.tab@example.com" },
+  { id: "crlf", legacy: "\r\nLegacy.Crlf@Example.COM\n", canonical: "legacy.crlf@example.com" },
+  {
+    id: "nbsp",
+    legacy: "\u00A0Legacy.Nbsp@Example.COM\u00A0",
+    canonical: "legacy.nbsp@example.com",
+  },
+  { id: "case", legacy: "Legacy.Case@Example.COM", canonical: "legacy.case@example.com" },
+  { id: "nfd", legacy: "Legacy.Jose\u0301@Example.COM", canonical: "legacy.jos\u00E9@example.com" },
+  {
+    id: "nfc-vs-nfd",
+    legacy: "legacy.nfc.jos\u00E9@example.com",
+    canonical: "Legacy.Nfc.Jose\u0301@Example.COM",
+  },
+] as const;
+
 it("rejects normalized duplicate auth emails during upgrade and after migration", async () => {
   const postgres = await startPostgres();
   const db = createKysely(createServicePool({ connectionString: postgres.url }));
@@ -18,19 +36,28 @@ it("rejects normalized duplicate auth emails during upgrade and after migration"
     expect((await migrator.migrateTo("020_enable_account_operation")).error).toBeUndefined();
     const insert = (id: string, email: string) =>
       db.insertInto("auth_user").values({ id, name: id, email, locale: "en" }).execute();
-    await insert("legacy-email-1", " Legacy@Example.COM ");
-    await insert("legacy-email-2", "legacy@example.com");
 
-    const failed = await migrator.migrateToLatest();
-    expect(failed.error).toBeDefined();
-    expect(String(failed.error)).toMatch(/duplicate.*auth_user.*email/i);
-    expect(String(failed.error)).toMatch(/resolve/i);
+    for (const item of DUPLICATE_CASES) {
+      const legacyId = `legacy-${item.id}-1`;
+      const dupId = `legacy-${item.id}-2`;
+      await insert(legacyId, item.legacy);
+      await insert(dupId, item.canonical);
 
-    await db.deleteFrom("auth_user").where("id", "=", "legacy-email-2").execute();
+      const failed = await migrator.migrateToLatest();
+      expect(failed.error, `expected duplicate refusal for ${item.id}`).toBeDefined();
+      expect(String(failed.error)).toMatch(/duplicate.*auth_user.*email/i);
+      expect(String(failed.error)).toMatch(/resolve/i);
+
+      await db.deleteFrom("auth_user").where("id", "=", dupId).execute();
+    }
+
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
-    await expect(insert("legacy-email-3", "legacy@example.com")).rejects.toMatchObject({
-      code: "23505",
-    });
+
+    for (const item of DUPLICATE_CASES) {
+      await expect(insert(`legacy-${item.id}-3`, item.canonical)).rejects.toMatchObject({
+        code: "23505",
+      });
+    }
   } finally {
     await db.destroy();
     await postgres.stop();

@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
+import { findEmailIdentity } from "../../src/auth";
+import * as core from "../../src/index";
 import {
   type Actor,
   applyMemberImport,
@@ -906,6 +909,151 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
             clock,
           }),
         ).toEqual({ allowed: false, reason: "account_not_linked" });
+      }
+    } finally {
+      await saveRegistrationMode("closed");
+    }
+  });
+
+  it("matches code email normalization with the database index expression and finds legacy rows at sign-in", async () => {
+    const cases = [
+      {
+        name: "space",
+        legacy: " Legacy.Space@Example.COM ",
+        incoming: "legacy.space@example.com",
+        expected: "legacy.space@example.com",
+      },
+      {
+        name: "tab",
+        legacy: "\tLegacy.Tab@Example.COM\t",
+        incoming: "legacy.tab@example.com",
+        expected: "legacy.tab@example.com",
+      },
+      {
+        name: "crlf",
+        legacy: "\r\nLegacy.Crlf@Example.COM\n",
+        incoming: "legacy.crlf@example.com",
+        expected: "legacy.crlf@example.com",
+      },
+      {
+        name: "nbsp",
+        legacy: "\u00A0Legacy.Nbsp@Example.COM\u00A0",
+        incoming: "legacy.nbsp@example.com",
+        expected: "legacy.nbsp@example.com",
+      },
+      {
+        name: "case",
+        legacy: "Legacy.Case@Example.COM",
+        incoming: "LEGACY.CASE@example.com",
+        expected: "legacy.case@example.com",
+      },
+      {
+        name: "nfd-legacy",
+        legacy: "Legacy.Jose\u0301@Example.COM",
+        incoming: "legacy.jos\u00E9@example.com",
+        expected: "legacy.jos\u00E9@example.com",
+      },
+      {
+        name: "nfc-legacy-nfd-incoming",
+        legacy: "legacy.nfc.jos\u00E9@example.com",
+        incoming: "Legacy.Nfc.Jose\u0301@Example.COM",
+        expected: "legacy.nfc.jos\u00E9@example.com",
+      },
+    ] as const;
+
+    const indexDef = await sql<{ expr: string }>`
+      SELECT pg_get_expr(i.indexprs, i.indrelid) AS expr
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE c.relname = 'auth_user_normalized_email_uq'
+    `.execute(db);
+    const indexExpr = indexDef.rows[0]?.expr;
+    expect(indexExpr).toBeTruthy();
+    if (!indexExpr) {
+      throw new Error("auth_user_normalized_email_uq index expression not found");
+    }
+
+    const evalDb = async (value: string): Promise<string> => {
+      const res = await sql<{ normalized: string }>`
+        SELECT (${sql.raw(indexExpr)}) AS normalized
+        FROM (VALUES (${value}::text)) AS t(email)
+      `.execute(db);
+      return res.rows[0]?.normalized ?? "";
+    };
+
+    const normalize = Object.getOwnPropertyDescriptor(core, "normalizeEmail")?.value;
+    expect(typeof normalize).toBe("function");
+    if (typeof normalize !== "function") {
+      throw new Error("normalizeEmail must be exported from @dopusk/core");
+    }
+    const normalizeEmailFn = normalize as (value: string) => string;
+
+    for (const item of cases) {
+      const dbLegacy = await evalDb(item.legacy);
+      const dbIncoming = await evalDb(item.incoming);
+      expect(dbLegacy, `${item.name}: db(legacy)`).toBe(item.expected);
+      expect(dbIncoming, `${item.name}: db(incoming)`).toBe(item.expected);
+      expect(normalizeEmailFn(item.legacy), `${item.name}: js(legacy)`).toBe(dbLegacy);
+      expect(normalizeEmailFn(item.incoming), `${item.name}: js(incoming)`).toBe(dbIncoming);
+    }
+
+    // Characters outside the trimmed whitespace set stay identical in JS and SQL.
+    const untrimmedSample = "\u2003Legacy.EmSpace@Example.COM\u2003";
+    expect(normalizeEmailFn(untrimmedSample)).toBe(await evalDb(untrimmedSample));
+
+    await saveRegistrationMode("open");
+    try {
+      for (const item of cases) {
+        const person = await insertPerson(`norm.${item.name}`, null);
+        const userId = `u-norm-${item.name}`;
+        await db
+          .insertInto("auth_user")
+          .values({
+            id: userId,
+            name: `Norm ${item.name}`,
+            email: item.legacy,
+            email_verified: true,
+            role: "user",
+            banned: false,
+            person_id: person.id,
+            locale: "en",
+          })
+          .execute();
+
+        const byIncoming = await findEmailIdentity(db, item.incoming);
+        expect(byIncoming.user?.id, `${item.name}: findEmailIdentity(incoming)`).toBe(userId);
+        const byLegacy = await findEmailIdentity(db, item.legacy);
+        expect(byLegacy.user?.id, `${item.name}: findEmailIdentity(legacy)`).toBe(userId);
+
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: `norm-never-${item.name}`,
+            email: item.incoming,
+            emailVerified: true,
+            emailTrust: "never",
+            clock,
+          }),
+          `${item.name}: create-user blocked`,
+        ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "link-account",
+            providerId: "second",
+            userId,
+            sub: `norm-link-${item.name}`,
+            email: item.incoming,
+            emailVerified: true,
+            emailTrust: "claim",
+            clock,
+          }),
+          `${item.name}: link-account matched`,
+        ).toEqual({
+          allowed: true,
+          matchedStep: "account_link",
+          personId: person.id,
+        });
       }
     } finally {
       await saveRegistrationMode("closed");
