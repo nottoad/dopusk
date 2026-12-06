@@ -174,13 +174,15 @@ export function PeopleDirectoryView({
         cell: ({ row }) => {
           const person = row.original;
           return (
-            <PersonLink
-              person={person}
-              viewer={{ me, settings }}
-              avatarSize={32}
-              className="b"
-              rowLink
-            />
+            <div className="cell-cut">
+              <PersonLink
+                person={person}
+                viewer={{ me, settings }}
+                avatarSize={32}
+                className="b"
+                rowLink
+              />
+            </div>
           );
         },
       }),
@@ -188,9 +190,11 @@ export function PeopleDirectoryView({
         id: "login",
         header: () => t("people.colLogin"),
         cell: ({ row }) => (
-          <span className="mono cut" title={row.original.login}>
-            {row.original.login}
-          </span>
+          <div className="cell-cut">
+            <span className="mono cut" title={row.original.login}>
+              {row.original.login}
+            </span>
+          </div>
         ),
       }),
       columnHelper.display({
@@ -208,9 +212,11 @@ export function PeopleDirectoryView({
           }
           const combined = [team, title].filter(Boolean).join(" · ");
           return (
-            <span className="cut" title={combined}>
-              {combined}
-            </span>
+            <div className="cell-cut">
+              <span className="cut" title={combined}>
+                {combined}
+              </span>
+            </div>
           );
         },
       }),
@@ -224,9 +230,11 @@ export function PeopleDirectoryView({
           cell: ({ row }) => {
             const email = row.original.email;
             return email ? (
-              <span className="mono cut" title={email}>
-                {email}
-              </span>
+              <div className="cell-cut">
+                <span className="mono cut" title={email}>
+                  {email}
+                </span>
+              </div>
             ) : (
               <span className="mu">{"\u2014"}</span>
             );
