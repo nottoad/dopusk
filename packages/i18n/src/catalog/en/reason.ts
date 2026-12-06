@@ -258,6 +258,8 @@ export const reason = {
   "reason.auth.no_approved_item": "No item is approved yet",
   "reason.auth.account_not_failed": "Account creation can be retried only after it fails",
   "reason.auth.already_requested": "This access is already requested for the recipient",
+  "reason.auth.not_requestable":
+    "This access can no longer be requested. Remove it from the request.",
   "reason.auth.nothing_to_cancel": "Nothing to cancel: the items no longer await a decision",
   "reason.auth.login_taken": "The login is already taken",
   "reason.auth.email_taken": "The email is already taken",
