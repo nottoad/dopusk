@@ -170,7 +170,7 @@ async function loadTarget(trx: Transaction<DB>, entitlementId: string) {
 function findDevice(trx: Transaction<DB>, task: ProfileTask) {
   return trx
     .selectFrom("vpn_device")
-    .select(["id", "delivered_at"])
+    .select(["id", "delivered_at", "protocol"])
     .where("grant_id", "=", task.grantId)
     .where("origin", "=", "emailed")
     .where("name", "=", deviceName(task))
@@ -305,6 +305,7 @@ async function revokeUndeliveredVpnProfile(
   const now = clock.now();
   if (!vpnGrantIsActive(grant, now)) return;
   const device = await findDevice(trx, task);
+  if (device?.protocol === "openvpn") return;
   if (device?.delivered_at || (!device && (!reapply || person.status === "disabled"))) return;
 
   const target = await loadTarget(trx, grant.entitlement_id);
@@ -553,6 +554,7 @@ export async function issueVpnProfile(
       let profile: string;
       let sealed: Buffer | undefined;
       let presharedKey: string | undefined;
+      let leakedOpenVpnKey: string | undefined;
 
       if (settings.protocol === "openvpn" && parsed.data.protocol === "openvpn") {
         if (!options.openVpn) {
@@ -592,11 +594,8 @@ export async function issueVpnProfile(
           now,
           days: settings.certLifetimeDays,
         });
-        secretValues = [
-          ...(options.secretValues ?? []),
-          issued.privateKey,
-          issued.controlChannelKey,
-        ];
+        leakedOpenVpnKey = issued.privateKey;
+        secretValues = [...(options.secretValues ?? []), issued.controlChannelKey];
         const inserted = await sql<{ id: string }>`
           INSERT INTO vpn_device (
             id, grant_id, person_id, system_id, endpoint, protocol, name, origin,
@@ -740,6 +739,7 @@ export async function issueVpnProfile(
             grantId: task.grantId,
             endpoint: target.ref.object,
             keyFingerprint,
+            ...(leakedOpenVpnKey ? { privateKey: leakedOpenVpnKey } : {}),
             ...(payload.delivery === "download"
               ? { delivery: "download" }
               : { recipientDomain: email?.slice(email.lastIndexOf("@") + 1).toLowerCase() }),
