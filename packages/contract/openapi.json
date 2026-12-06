@@ -28654,6 +28654,12 @@
                             "enum": [
                               "forbidden_role"
                             ]
+                          },
+                          "suggestionReason": {
+                            "type": "string",
+                            "enum": [
+                              "owner_only"
+                            ]
                           }
                         },
                         "required": [
