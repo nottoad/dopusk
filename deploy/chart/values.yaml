@@ -240,6 +240,7 @@ networkPolicy:
       namespaceSelector: {}
       podSelector: {}
       ipBlock: {}
+    additionalIdps: []
   worker:
     database:
       ports:

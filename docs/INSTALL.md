@@ -876,6 +876,9 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](TELEMETRY.md). Set it to `false` to disable reporting for the installation |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
 | `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
+| `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider |
+| `auth.providers[].type` | `oidc` | Sign-in protocol; only `oidc` is supported |
+| `auth.providers[].system` | unset | Optional system whose external accounts match the provider's subject identifiers |
 | `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
 | `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
 | `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |

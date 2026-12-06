@@ -144,14 +144,19 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
                   key={provider.id}
                   variant="primary"
                   size="md"
-                  busy={signInMutation.isPending}
+                  busy={
+                    signInMutation.isPending && signInMutation.variables?.providerId === provider.id
+                  }
+                  disabled={
+                    signInMutation.isPending && signInMutation.variables?.providerId !== provider.id
+                  }
                   busyLabel={t("common.sending")}
                   onClick={() => handleSignIn(provider.id)}
                 >
                   {signInMutation.isError &&
                   !deniedReason &&
                   signInMutation.variables?.providerId === provider.id
-                    ? `${t("common.retry")} (${provider.name})`
+                    ? t("auth.retryProvider", { provider: provider.name })
                     : t("auth.signInProvider", { provider: provider.name })}
                 </Button>
               ))

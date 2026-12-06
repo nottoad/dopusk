@@ -822,12 +822,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `telemetry.enabled` | `true` | Разрешает worker отправлять [анонимные отчёты](../TELEMETRY.md) (англ.). Чтобы отключить отправку для инсталляции, задайте `false` |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer для входа |
 | `auth.providers[].id` | `keycloak` | Постоянный идентификатор провайдера входа в callback URL и сохранённой привязке аккаунта |
+| `auth.providers[].name` | `Keycloak` | Название провайдера входа на экране |
+| `auth.providers[].type` | `oidc` | Протокол входа; поддерживается только `oidc` |
+| `auth.providers[].system` | не задано | Необязательная система, чьи внешние аккаунты соответствуют идентификаторам пользователей провайдера |
 | `auth.providers[].hostedDomain` | не задано | Если указан домен для входа, проверенный ID-токен должен содержать совпадающий claim `hd` |
 | `auth.providers[].scopes` | `[openid, profile, email]` | Области доступа OIDC, которые запрашиваются при входе |
 | `auth.providers[].clientId` | `dopusk-web` | Клиент входа OIDC |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Имя переменной, которая держит секрет клиента входа |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Имя переменной, которая держит секрет сессии |
-| `auth.identitySystem` | `keycloak` | Код системы, учётные записи которой несут идентификатор входа; должен совпадать с одним из `systems[].code` |
+| `auth.identitySystem` | `keycloak` | Основная система для онбординга; должна совпадать с одним из `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
 | `systems[].code` | — | Код системы, уникальный среди систем |
 | `systems[].name` | — | Имя системы в панели |
