@@ -491,19 +491,23 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         const sample = (await usersRes.json()) as KeycloakUserRep[];
         let abort: ConnectionCheck | null = null;
         const read = async <T>(path: string): Promise<T | undefined> => {
+          if (abort) {
+            return undefined;
+          }
           const res = await this.realmFetch(path, { method: "GET" });
           if (res.ok) {
             return (await res.json()) as T;
           }
-          abort ??= await handleProbeFailure(res);
+          abort = await handleProbeFailure(res);
           return undefined;
         };
         const mayReadClients = reachable && !missingPermissions.includes("clients_view");
-        if ((await this.probeUserRoleMapping(sample, read, mayReadClients)) === false) {
-          missingPermissions.push("users_map_roles");
-        }
+        const mapRoles = await this.probeUserRoleMapping(sample, read, mayReadClients);
         if (abort) {
           return abort;
+        }
+        if (mapRoles === false) {
+          missingPermissions.push("users_map_roles");
         }
       } else {
         await usersRes.body?.cancel().catch(() => {});
