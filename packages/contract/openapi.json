@@ -21121,96 +21121,153 @@
                       }
                     },
                     "endpoint": {
-                      "type": "object",
-                      "properties": {
-                        "protocol": {
-                          "type": "string",
-                          "enum": [
-                            "wireguard",
-                            "amneziawg"
-                          ]
-                        },
-                        "publicKey": {
-                          "type": "string"
-                        },
-                        "listenPort": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 65535
-                        },
-                        "awg": {
+                      "oneOf": [
+                        {
                           "type": "object",
-                          "propertyNames": {
-                            "type": "string",
-                            "enum": [
-                              "jc",
-                              "jmin",
-                              "jmax",
-                              "s1",
-                              "s2",
-                              "h1",
-                              "h2",
-                              "h3",
-                              "h4"
-                            ]
+                          "properties": {
+                            "protocol": {
+                              "type": "string",
+                              "enum": [
+                                "wireguard",
+                                "amneziawg"
+                              ]
+                            },
+                            "publicKey": {
+                              "type": "string"
+                            },
+                            "listenPort": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "awg": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string",
+                                "enum": [
+                                  "jc",
+                                  "jmin",
+                                  "jmax",
+                                  "s1",
+                                  "s2",
+                                  "h1",
+                                  "h2",
+                                  "h3",
+                                  "h4"
+                                ]
+                              },
+                              "additionalProperties": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              }
+                            },
+                            "publicAddress": {
+                              "type": "string"
+                            },
+                            "routes": {
+                              "type": "array",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "cidrv4",
+                                    "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "format": "cidrv6",
+                                    "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$"
+                                  }
+                                ]
+                              }
+                            },
+                            "dns": {
+                              "type": "array",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "ipv4",
+                                    "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "format": "ipv6",
+                                    "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
+                                  }
+                                ]
+                              }
+                            },
+                            "keepalive": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 65535
+                            }
                           },
-                          "additionalProperties": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 4294967295
-                          }
+                          "required": [
+                            "protocol",
+                            "publicKey",
+                            "listenPort",
+                            "publicAddress",
+                            "routes"
+                          ],
+                          "additionalProperties": false
                         },
-                        "publicAddress": {
-                          "type": "string"
-                        },
-                        "routes": {
-                          "type": "array",
-                          "items": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "format": "cidrv4",
-                                "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$"
-                              },
-                              {
-                                "type": "string",
-                                "format": "cidrv6",
-                                "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "protocol": {
+                              "type": "string",
+                              "const": "openvpn"
+                            },
+                            "publicAddress": {
+                              "type": "string"
+                            },
+                            "proto": {
+                              "type": "string",
+                              "enum": [
+                                "udp",
+                                "udp4",
+                                "udp6",
+                                "tcp",
+                                "tcp4",
+                                "tcp6",
+                                "tcp-client",
+                                "tcp4-client",
+                                "tcp6-client"
+                              ]
+                            },
+                            "serverCa": {
+                              "type": "string"
+                            },
+                            "serverName": {
+                              "type": "string"
+                            },
+                            "clientOptions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
                               }
-                            ]
-                          }
-                        },
-                        "dns": {
-                          "type": "array",
-                          "items": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "format": "ipv4",
-                                "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
-                              },
-                              {
-                                "type": "string",
-                                "format": "ipv6",
-                                "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
-                              }
-                            ]
-                          }
-                        },
-                        "keepalive": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 65535
+                            },
+                            "controlChannel": {
+                              "type": "string",
+                              "enum": [
+                                "tls-crypt",
+                                "tls-auth"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "protocol",
+                            "publicAddress",
+                            "proto",
+                            "serverCa",
+                            "controlChannel"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "protocol",
-                        "publicKey",
-                        "listenPort",
-                        "publicAddress",
-                        "routes"
-                      ],
-                      "additionalProperties": false
+                      ]
                     }
                   },
                   "required": [
