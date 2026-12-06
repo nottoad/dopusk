@@ -22,7 +22,7 @@ const publicCertificate = z
   .string()
   .trim()
   .refine((value) => parseCertificateBundle(value)?.length === 1, "Expected one PEM block");
-const publicCertificateBundle = z
+export const publicCertificateBundleSchema = z
   .string()
   .trim()
   .refine(
@@ -55,7 +55,7 @@ export const vpnConnectionSchema = z.strictObject({
     const url = new URL(value);
     return !url.username && !url.password && url.href === `${url.origin}/`;
   }, "Expected an HTTPS origin without credentials"),
-  agentServerCertificates: publicCertificateBundle,
+  agentServerCertificates: publicCertificateBundleSchema,
   agentClientCertificate: publicCertificate,
   endpoints: z
     .record(vpnEndpointIdSchema, vpnEndpointSchema)
@@ -102,20 +102,26 @@ export const tunnelPublicKeySchema = tunnelKeySchema;
 export const tunnelPresharedKeySchema = tunnelKeySchema;
 
 const tunnelCredentialFields = { publicKey: tunnelPublicKeySchema, address: z.ipv4() };
+export const openVpnSerialSchema = z
+  .string()
+  .regex(/^[0-9A-Fa-f]{1,40}$/)
+  .transform((value) => BigInt(`0x${value}`).toString(16));
+export const openVpnCommonNameSchema = z
+  .string()
+  .regex(/^[^:\p{Cc}]+$/u)
+  .refine((value) => new TextEncoder().encode(value).length < 128);
 const openVpnCredentialFields = {
-  serial: z.string().regex(/^[0-9A-Fa-f]+$/),
-  commonName: z
-    .string()
-    .min(1)
-    .regex(/^[^\p{Cc}]+$/u),
+  serial: openVpnSerialSchema,
+  commonName: openVpnCommonNameSchema,
   notAfter: z.iso.datetime(),
+  issuer: z.string().trim().min(1).optional(),
 };
 
 export const tunnelCredentialSchema = z.strictObject({
   ...tunnelCredentialFields,
   presharedKey: tunnelPresharedKeySchema.optional(),
 });
-const openVpnCredentialSchema = z.strictObject(openVpnCredentialFields);
+export const openVpnCredentialSchema = z.strictObject(openVpnCredentialFields);
 
 export const agentTunnelPutSchema = z.strictObject({
   credentials: z.array(tunnelCredentialSchema),
@@ -208,6 +214,7 @@ export const agentErrorSchema = z.object({
 });
 
 export type TunnelCredential = z.output<typeof tunnelCredentialSchema>;
+export type OpenVpnCredential = z.output<typeof openVpnCredentialSchema>;
 export type TunnelMemberCredential = z.output<typeof tunnelMemberCredentialSchema>;
 export type TunnelServer = z.output<typeof tunnelServerSchema>;
 export const tunnelProfileSnapshotSchema = z.object({

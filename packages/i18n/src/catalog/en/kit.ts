@@ -1,6 +1,7 @@
 export const kit = {
   // Kit showcase (/__kit)
   "kit.title": "UI kit",
+  "kit.cardBody.title": "Padded card body",
   "kit.lead": "Base components, tokens, typography, states and graphics for {name}.",
   "kit.crumbs.root": "Home",
   "kit.crumbs.kit": "Kit",

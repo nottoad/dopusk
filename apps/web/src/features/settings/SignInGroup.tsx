@@ -139,7 +139,7 @@ export function SignInGroup({
   return (
     <Panel>
       <PanelHeader title={t("settings.section.signIn")} />
-      <PanelBody>
+      <PanelBody pad>
         <SettingRow
           label={t("settings.registration.mode.label")}
           htmlFor={modeId}

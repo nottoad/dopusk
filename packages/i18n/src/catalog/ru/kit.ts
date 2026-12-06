@@ -1,6 +1,7 @@
 export const kit = {
   // Витрина кита (/__kit)
   "kit.title": "Набор компонентов",
+  "kit.cardBody.title": "Тело карточки с\u00a0отступами",
   "kit.lead": "Базовые компоненты, токены, шрифты, состояния и\u00a0графика для {name}.",
   "kit.crumbs.root": "Главная",
   "kit.crumbs.kit": "Набор",
