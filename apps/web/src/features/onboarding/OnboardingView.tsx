@@ -30,7 +30,6 @@ import {
   requestKeys,
   systemKeys,
 } from "../../services";
-import { resolveCartItemStatus } from "../catalog/CartPanel";
 import { CatalogSidePanel } from "../catalog/CatalogSidePanel";
 import { CatalogView } from "../catalog/CatalogView";
 import {
@@ -69,6 +68,8 @@ interface OnboardingDraft {
   values: OnboardingFormValues;
   items: DraftCatalogItem[];
 }
+
+type LastLoadedCatalog = ReadonlyMap<number, CatalogItem> | null;
 
 const ONBOARDING_DRAFT_PREFIX = "dopusk.onboardingDraft.v1:";
 const LOGIN_FORMAT_RE = /^[a-z0-9](?:[a-z0-9.]*[a-z0-9])?$/i;
@@ -256,21 +257,28 @@ export function OnboardingView({
   const createMutation = useMutation(createOnboardingMutationOptions());
 
   // A draft or a stale catalog can still hold an item that was retired or closed since.
+  // The last fully loaded catalog decides until the next one is fully loaded.
   const { catalogItemsById, catalogLoaded } = useDraftReconcile(
     undefined,
     Boolean(me) && selectedItems.length > 0,
   );
+  const [lastLoadedCatalogItemsById, setLastLoadedCatalogItemsById] =
+    useState<LastLoadedCatalog>(null);
+  if (catalogLoaded && lastLoadedCatalogItemsById !== catalogItemsById) {
+    setLastLoadedCatalogItemsById(catalogItemsById);
+  }
   const excludedIds = useMemo(
     () =>
       new Set(
         selectedItems
           .filter(
             (item) =>
-              resolveCartItemStatus(item, catalogItemsById, catalogLoaded).kind === "unavailable",
+              lastLoadedCatalogItemsById !== null &&
+              !lastLoadedCatalogItemsById.has(item.entitlementId),
           )
           .map((item) => item.entitlementId),
       ),
-    [selectedItems, catalogItemsById, catalogLoaded],
+    [selectedItems, lastLoadedCatalogItemsById],
   );
   const sendableItems = useMemo(
     () => selectedItems.filter((item) => !excludedIds.has(item.entitlementId)),
