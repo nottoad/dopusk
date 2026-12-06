@@ -50,7 +50,8 @@ import {
   systemsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
-import { CatalogRowTags, CatalogTagFilter } from "../catalog/CatalogTagChips";
+import { CatalogItemSummary, type CatalogRowHeader } from "../catalog/CatalogItemSummary";
+import { CatalogTagFilter } from "../catalog/CatalogTagChips";
 import { selectedCatalogTags, toggleCatalogTag } from "../catalog/catalogTags";
 import {
   CATALOG_ADMIN_GROUP_MODE_STORAGE_KEY,
@@ -496,6 +497,9 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     (i) => !i.retired && i.applyState === "failed" && !applyTaskIds[i.id],
   ).length;
 
+  const shouldGroup = items.length >= CATALOG_GROUP_THRESHOLD;
+  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+
   const columns = useMemo(() => {
     const baseCols = [
       ...(isAdmin
@@ -534,7 +538,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
         header: () => t("catalogAdmin.colResource"),
         cell: ({ row }) => {
           const item = row.original;
-          const role = item.nameParts?.role;
           return (
             <div className="cell-cut">
               <div className="row gap-ui-12 min-w-0">
@@ -545,34 +548,23 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                   iconAt={item.system.iconAt}
                   size={32}
                 />
-                <div className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0">
-                  <div className="row flex-wrap gap-2">
-                    <Link to={`/catalog/${item.id}` as "/"} className="b cut row-link">
-                      {item.name}
-                    </Link>
-                    {role ? (
-                      <Tag>
-                        <span className="mono" title={role}>
-                          {role}
-                        </span>
-                      </Tag>
-                    ) : null}
-                    {!item.isRequestable ? <Tag>{t("common.notRequestableTag")}</Tag> : null}
-                  </div>
-                  <span className="sm mu mono whitespace-normal wrap-anywhere">
-                    {item.system.name} · {item.code}
-                  </span>
+                <CatalogItemSummary
+                  item={item}
+                  header={rowHeader}
+                  selectedTags={selectedCatalogTags(filters.tag)}
+                  onToggleTag={handleToggleTag}
+                  className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0 gap-ui-4"
+                  subtitleClassName="sm mu mono whitespace-normal wrap-anywhere"
+                  badges={
+                    !item.isRequestable ? <Tag>{t("common.notRequestableTag")}</Tag> : undefined
+                  }
+                >
                   <span
                     className="sm mu mono whitespace-normal wrap-anywhere catalog-admin-ext-line"
                     title={item.externalObject}
                   >
                     {item.externalObject}
                   </span>
-                  <CatalogRowTags
-                    tags={item.tags}
-                    selected={selectedCatalogTags(filters.tag)}
-                    onToggle={handleToggleTag}
-                  />
                   <TableMeta
                     med={[
                       t(
@@ -590,7 +582,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                           }),
                     ]}
                   />
-                </div>
+                </CatalogItemSummary>
               </div>
             </div>
           );
@@ -798,6 +790,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     locale,
     me,
     navigate,
+    rowHeader,
     selectableItems,
     selectedIds,
     selectedItems.length,
@@ -815,7 +808,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
 
   const tableRows = table.getCoreRowModel().rows;
-  const shouldGroup = tableRows.length >= CATALOG_GROUP_THRESHOLD;
   const otherGroupLabel = t("catalogAdmin.groupOther");
 
   const groupedRows = useMemo(() => {
@@ -1061,7 +1053,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                               <GroupHeader
                                 title={group.title}
                                 count={group.rows.length}
-                                note={group.note}
                                 first={gIdx === 0}
                               />
                             </td>

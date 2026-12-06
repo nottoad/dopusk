@@ -1,5 +1,4 @@
 import {
-  createCatalogDetail,
   createMeResponse,
   createSetupCompletion,
   createSetupState,
@@ -79,9 +78,7 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(owners?.classList.contains("col-p-med")).toBe(false);
     expect(duration?.classList.contains("col-p-med")).toBe(false);
     expect(row?.querySelector("td.col-main")).not.toBeNull();
-    expect(row?.querySelector("td[data-label='Holders']")?.classList.contains("col-p-low")).toBe(
-      true,
-    );
+    expect(row?.querySelector("td[data-label='Holders']")).toBeNull();
   });
   it("keeps audit time visible and moves only the actor into compact metadata", async () => {
     const { container } = renderWithBrowserMocks("/audit");
@@ -199,21 +196,15 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(refreshBtn.className).toContain("inline");
   });
 
-  it("renders CatalogView without tbl-fixed and with priority classes + data-label", async () => {
-    mockServer.use(
-      http.get("*/api/catalog/10", () =>
-        HttpResponse.json(createCatalogDetail({ id: 10, holdersCount: 56 })),
-      ),
-    );
+  it("renders CatalogView without tbl-fixed and with data-label", async () => {
     const { container } = renderWithBrowserMocks("/catalog");
     await screen.findByText("Grafana Editor");
 
     const tbl = container.querySelector("table.tbl");
     expect(tbl).not.toBeNull();
     expect(tbl?.classList.contains("tbl-fixed")).toBe(false);
-    expect(container.querySelector("th.col-p-low")).not.toBeNull();
     expect(container.querySelector("td[data-label='Owners']")).not.toBeNull();
     expect(container.querySelector("td[data-label='Duration']")).not.toBeNull();
-    expect(container.querySelector("td[data-label='Holders']")).not.toBeNull();
+    expect(container.querySelector("td[data-label='Holders']")).toBeNull();
   });
 });

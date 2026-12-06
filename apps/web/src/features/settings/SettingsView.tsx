@@ -637,7 +637,7 @@ export function SettingsView() {
           <div className="stack">
             <Panel>
               <PanelHeader title={t("settings.section.visibility")} />
-              <PanelBody>
+              <PanelBody pad>
                 <SkeletonRows rows={3} />
               </PanelBody>
             </Panel>
@@ -645,7 +645,7 @@ export function SettingsView() {
           <aside className="stack">
             <Panel>
               <PanelHeader title={t("settings.config.title")} />
-              <PanelBody>
+              <PanelBody pad>
                 <SkeletonRows rows={3} />
               </PanelBody>
             </Panel>
@@ -660,10 +660,12 @@ export function SettingsView() {
       <div className="stack">
         {renderHeader()}
         <Panel>
-          <BlockErrorState
-            description={getErrorDisplay(settingsQuery.error, locale).description}
-            onRetry={() => void settingsQuery.refetch()}
-          />
+          <PanelBody pad>
+            <BlockErrorState
+              description={getErrorDisplay(settingsQuery.error, locale).description}
+              onRetry={() => void settingsQuery.refetch()}
+            />
+          </PanelBody>
         </Panel>
       </div>
     );
@@ -910,7 +912,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.visibility")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="accessVisibility">
                 {(field) => (
                   <SettingRow
@@ -984,7 +986,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.approval")} />
-            <PanelBody>
+            <PanelBody pad>
               <SettingRow
                 label={t("settings.approvals.standardCount.label")}
                 description={t("settings.approvals.standardCount.desc")}
@@ -1113,7 +1115,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.terms")} />
-            <PanelBody>
+            <PanelBody pad>
               {renderTermGroup(
                 "standardTerm",
                 serverSettings.terms.standard,
@@ -1178,7 +1180,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.requests")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="requestForOthers">
                 {(field) => (
                   <SettingRow
@@ -1262,7 +1264,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.catalog")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="leadsManagementEnabled">
                 {(field) => (
                   <SettingRow
@@ -1290,7 +1292,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.language")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="defaultLanguage">
                 {(field) => (
                   <SettingRow
@@ -1371,72 +1373,74 @@ export function SettingsView() {
         <aside className="stack">
           <Panel>
             <PanelHeader title={t("settings.config.title")} />
-            <dl className="panel-b pad dl">
-              <div>
-                <dt>{t("settings.config.override")}</dt>
-                <dd>{overrideSummary}</dd>
-              </div>
+            <PanelBody pad>
+              <dl className="dl">
+                <div>
+                  <dt>{t("settings.config.override")}</dt>
+                  <dd>{overrideSummary}</dd>
+                </div>
 
-              <div>
-                <dt>{t("settings.config.channels")}</dt>
-                <dd>
-                  {config && config.notifyChannels.length > 0 ? (
-                    <div className="col gap-ui-4">
-                      {config.notifyChannels.map((ch) => (
-                        <span key={ch.name}>
-                          {ch.name} <span className="sm mu mono">({ch.adapter})</span>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="mu">{t("settings.config.noChannels")}</span>
-                  )}
-                </dd>
-              </div>
-
-              <div>
-                <dt>{t("settings.config.systems")}</dt>
-                <dd>
-                  {config && config.systems.length > 0 ? (
-                    <ul className="col gap-ui-8 list-none">
-                      {config.systems.map((sys) => (
-                        <li key={sys.code} className="row gap-ui-8">
-                          <SystemMark
-                            name={sys.name}
-                            code={sys.code}
-                            mark={sys.mark}
-                            iconAt={sys.iconAt}
-                            size={24}
-                          />
-                          <span className="col flex-1 min-w-0">
-                            <Link
-                              to="/systems/$code"
-                              params={{ code: sys.code }}
-                              className="b cut"
-                              title={sys.name}
-                            >
-                              {sys.name}
-                            </Link>
-                            <span className="sm mu">
-                              {t("settings.config.systemCeiling", {
-                                mode: modeLabel(sys.reconcileCeiling),
-                              })}
-                              {sys.effectiveCeiling !== sys.reconcileCeiling
-                                ? ` · ${t("systems.effectiveCeiling", {
-                                    mode: modeLabel(sys.effectiveCeiling),
-                                  })}`
-                                : ""}
-                            </span>
+                <div>
+                  <dt>{t("settings.config.channels")}</dt>
+                  <dd>
+                    {config && config.notifyChannels.length > 0 ? (
+                      <div className="col gap-ui-4">
+                        {config.notifyChannels.map((ch) => (
+                          <span key={ch.name}>
+                            {ch.name} <span className="sm mu mono">({ch.adapter})</span>
                           </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <span className="mu">{t("settings.config.noSystems")}</span>
-                  )}
-                </dd>
-              </div>
-            </dl>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="mu">{t("settings.config.noChannels")}</span>
+                    )}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt>{t("settings.config.systems")}</dt>
+                  <dd>
+                    {config && config.systems.length > 0 ? (
+                      <ul className="col gap-ui-8 list-none">
+                        {config.systems.map((sys) => (
+                          <li key={sys.code} className="row gap-ui-8">
+                            <SystemMark
+                              name={sys.name}
+                              code={sys.code}
+                              mark={sys.mark}
+                              iconAt={sys.iconAt}
+                              size={24}
+                            />
+                            <span className="col flex-1 min-w-0">
+                              <Link
+                                to="/systems/$code"
+                                params={{ code: sys.code }}
+                                className="b cut"
+                                title={sys.name}
+                              >
+                                {sys.name}
+                              </Link>
+                              <span className="sm mu">
+                                {t("settings.config.systemCeiling", {
+                                  mode: modeLabel(sys.reconcileCeiling),
+                                })}
+                                {sys.effectiveCeiling !== sys.reconcileCeiling
+                                  ? ` · ${t("systems.effectiveCeiling", {
+                                      mode: modeLabel(sys.effectiveCeiling),
+                                    })}`
+                                  : ""}
+                              </span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="mu">{t("settings.config.noSystems")}</span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </PanelBody>
             <PanelFooter note={t("settings.config.footerNote")} />
           </Panel>
           <SetupStatusPanel />

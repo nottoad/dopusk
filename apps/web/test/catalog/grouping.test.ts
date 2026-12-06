@@ -57,10 +57,10 @@ describe("groupCatalogRows", () => {
       { title: "Grafana", rows: [grafana] },
       { title: "Other", rows: [unmatched, vpn] },
     ]);
-    expect(groups[3]?.note).toBe("Keycloak · GitLab");
+    expect(groups.every((group) => !("note" in group))).toBe(true);
   });
 
-  it("restores system grouping in first-seen order without note in system mode", () => {
+  it("restores system grouping in first-seen order", () => {
     const items = [
       makeItem("grafana-admin", { systemCode: "keycloak", systemName: "Keycloak" }),
       makeItem("gitlab-core", { systemCode: "gitlab", systemName: "GitLab" }),

@@ -82,7 +82,8 @@ export function UsageStatisticsNotice() {
       <UsageReportDrawer
         open={dialog === "report"}
         onClose={() => setDialog(null)}
-        body={JSON.stringify(telemetry.preview, null, 2)}
+        payload={telemetry.preview}
+        date={telemetry.firstSendOn}
       />
       <ConfirmDialog
         open={dialog === "disable"}

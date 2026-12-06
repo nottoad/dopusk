@@ -96,21 +96,23 @@ export function RoleLevelsPanel({
         />
       ) : data ? (
         <PanelBody pad>
-          <ol className="m-0 list-decimal ps-ui-20 col gap-ui-4">
+          <ol className="m-0 list-inside list-decimal col gap-ui-4">
             {data.levels.map((words) => (
-              <li key={words.join(",")} className="break-words">
+              <li key={words.join(",")} className="wrap-anywhere">
                 {words.join(", ")}
               </li>
             ))}
           </ol>
         </PanelBody>
       ) : query.isError ? (
-        <BlockErrorState
-          description={getErrorDisplay(query.error, locale).description}
-          onRetry={() => void query.refetch()}
-        />
+        <PanelBody pad>
+          <BlockErrorState
+            description={getErrorDisplay(query.error, locale).description}
+            onRetry={() => void query.refetch()}
+          />
+        </PanelBody>
       ) : (
-        <PanelBody>
+        <PanelBody pad>
           <SkeletonRows rows={3} />
         </PanelBody>
       )}

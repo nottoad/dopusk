@@ -201,7 +201,7 @@ The preview shows groups and projects beneath their nearest visible ancestor. **
 
 The preview suggests the most frequent eligible level that adds access beyond an ancestor as the catalog default. Choose a level for every selected object without a suggestion before importing. When `connection.scope.usernamePrefix` is set, the suggestions, coverage counts, and import use only matching member logins. Planner and Security Manager are not supported.
 
-Member import skips accounts GitLab identifies as bots or internal users. They count toward **Grants skipped**. Reconciliation also skips their memberships.
+Member import skips accounts GitLab identifies as bots or internal users, as well as accounts listed in `connection.import.excludeAccounts` (matched by login or external ID). They count toward **Grants skipped**. Reconciliation also skips their memberships.
 
 Import stores each GitLab member’s actual level on the grant when it is within the allowed range. Members outside the range can appear as extra access during reconciliation.
 
@@ -240,9 +240,10 @@ To open many imported items at once, use the **Not open for requests** filter in
 4. In **Systems**, run **Test connection**, review warnings, and refresh the
    snapshot. In **Import**, review groups and their direct members. Check
    **Unlinked accounts** before importing members. Set
-   `connection.import.excludeAccounts` for addresses to skip. Tailscale uses
-   the normalized login address. Headscale also recognizes `<name>@` for a
-   local user. Automatic account derivation requires the person's email.
+   `connection.import.excludeAccounts` for addresses to skip during import and
+   reconciliation. Tailscale uses the normalized login address. Headscale also
+   recognizes `<name>@` for a local user. Automatic account derivation requires
+   the person's email.
 
 ### Policies owned by GitOps or Terraform
 
@@ -340,7 +341,7 @@ Open **Reconciliation** (`/drift`) to inspect system summaries and open drift it
 - **Group settings (`object`):** a group is missing or its direct roles differ from the catalog. Reconciliation records one item per catalog entry and closes it when a later snapshot matches. New items are counted in the drift notification. **Enforce** applies the catalog settings on supported systems. In Keycloak this can recreate a missing group and add or remove direct role assignments. A missing or forbidden catalog role is shown as an apply error.
 - **Not granted (`lastError`):** when re-granting fails permanently (or exhausts retries), the grant stays `active` and the drift item remains open with a reason such as `Not granted: group not found in the system` or `Not granted: no account in the system` and a **Retry** button. Automatic retries stop until the snapshot changes. Fix the resource in **Catalog management** or the user account in the target system, then click **Retry**.
 - **Own account:** drift items on your own account cannot be resolved by you (`another admin decides`).
-- **Protected accounts:** active dopusk administrators and accounts in `systems[].connection.protectedAccounts` are protected from account disabling and password emails. Ordinary group membership is still reconciled and may be changed. GitLab `root` and each connector's own service account remain protected from membership changes. Keycloak service-client permissions also protect users holding privileged roles and the configured accounts, and deny membership changes to privileged groups. Re-run `keycloak-setup` after role, group or administrator changes. Review reconciliation mode for groups needed to sign in to dopusk.
+- **Protected accounts:** active dopusk administrators and accounts in `systems[].connection.protectedAccounts` are protected from account disabling and password emails. Ordinary group membership is still reconciled and may be changed. GitLab `root` and each connector's own service account remain protected from membership changes. Accounts listed in `systems[].connection.import.excludeAccounts` (each entry is compared with the login and the external ID only, ignoring case, exactly as in member import; the snapshot email is never compared; an entry that is a number also matches an account whose external ID has that value) are skipped by both member import and reconciliation: they produce no extra or missing drift, any previously open drift rows close as `disappeared` on the next run, `enforce` does not enqueue removal, and manual **Enforce** rejects with `409 protected_account`. Keycloak service-client permissions also protect users holding privileged roles and the configured accounts, and deny membership changes to privileged groups. Re-run `keycloak-setup` after role, group or administrator changes. Review reconciliation mode for groups needed to sign in to dopusk.
 
 For PostgreSQL, `protectedAccounts` prevents new grants and excludes the accounts from automatic reconciliation. A scheduled or manual revoke can still remove a membership that dopusk issued before an account became protected or privileged. List service roles in `protectedAccounts` before enabling enforcement. The snapshot reports direct memberships, including nested groups as direct members. The connector must be the sole grantor for memberships it manages. If another grantor's membership remains after a revoke, dopusk reports an error and a database administrator must remove the remaining grant at the source. Retire the access item and revoke its outstanding grants before removing its group from `connection.roles`.
 
@@ -611,7 +612,7 @@ notice to the holder when it creates the device, deletes expired pickups, and
 revokes stale unclaimed devices. The agent requires `preservePublicKeys` in tunnel updates to retain any
 already installed peers for in-progress reservations.
 
-The gateway agent supports OpenVPN revocation and session inspection. `dopusk vpn-ca init` and OpenVPN issuance remain planned.
+Initialize a dedicated OpenVPN client CA with `dopusk vpn-ca init --cn "<name>" --key-out <path>` (defaults to `--curve p384` and `--days 3650`, with `--curve p256` also supported): it writes the private key with mode `0600` to `--key-out` and writes only the CA certificate PEM to stdout. When adopting an existing CA instead, signing requires a CA certificate with `keyUsage` containing `keyCertSign`; a CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued. The gateway agent supports OpenVPN revocation and session inspection. OpenVPN issuance remains planned.
 [VPN devices API](API.md#vpn-devices) ·
 [OpenVPN CA adoption](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 · [Profile delivery](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)

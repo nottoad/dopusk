@@ -20,7 +20,6 @@ export interface CatalogGroupableItem {
 export interface CatalogRowGroup<T> {
   key: string;
   title: string;
-  note?: string;
   isOther: boolean;
   rows: T[];
 }
@@ -32,18 +31,6 @@ function compareText(a: string, b: string): number {
 interface IndexedEntry<T> {
   row: T;
   item: CatalogGroupableItem;
-}
-
-function collectSystemNote<T>(entries: readonly IndexedEntry<T>[]): string | undefined {
-  const names: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    const sysName = entry.item.system.name;
-    if (seen.has(sysName)) continue;
-    seen.add(sysName);
-    names.push(sysName);
-  }
-  return names.length > 0 ? names.join(" · ") : undefined;
 }
 
 function compareEntriesByRole<T>(a: IndexedEntry<T>, b: IndexedEntry<T>): number {
@@ -114,7 +101,6 @@ export function groupCatalogRows<T>(
       return {
         key: `app:${key}`,
         title: bucket.title,
-        note: collectSystemNote(sorted),
         isOther: false,
         rows: sorted.map((entry) => entry.row),
       };
@@ -124,7 +110,6 @@ export function groupCatalogRows<T>(
     sortedAppGroups.push({
       key: "other",
       title: options.otherLabel,
-      note: collectSystemNote(otherEntries),
       isOther: true,
       rows: otherEntries.map((entry) => entry.row),
     });

@@ -140,7 +140,7 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   createCatalogItem({
     id: 10,
     system: KEYCLOAK_SYSTEM,
-    code: "grafana-editors",
+    code: "grafana-editor",
     name: "Grafana Editor",
     description: "Create and edit observability dashboards",
     nameParts: coverageEditorNameParts,

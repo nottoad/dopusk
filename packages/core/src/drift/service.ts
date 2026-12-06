@@ -15,6 +15,7 @@ import { requireAdmin } from "../auth";
 import { externalObject } from "../catalog/external-ref";
 import { catalogAccessLevels } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
+import { isExcludedImportAccount } from "../catalog-import";
 import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
@@ -135,6 +136,7 @@ async function assertNotProtectedAccountForEnforce(
     systemId: string;
     targetAccount: { external_id: string; login: string | null } | undefined;
     protectedAccounts: readonly string[];
+    connection?: Readonly<Record<string, unknown>>;
   },
 ): Promise<void> {
   if (!input.targetAccount) return;
@@ -151,7 +153,11 @@ async function assertNotProtectedAccountForEnforce(
     extractSnapshotEmail(snapshotObj?.attrs),
     normalizeProtectedAccounts(input.protectedAccounts),
   );
-  if (isSnapshotTokenAccount(snapshotObj?.attrs) || isProtected) {
+  if (
+    isSnapshotTokenAccount(snapshotObj?.attrs) ||
+    isProtected ||
+    isExcludedImportAccount(input.connection, input.targetAccount)
+  ) {
     throw new AppError("conflict", "Protected accounts cannot be modified", {
       reason: "protected_account",
     });
@@ -510,6 +516,7 @@ export async function enforceDrift(
           systemId: system.id,
           targetAccount,
           protectedAccounts: schema?.membershipProtectedAccounts ?? [],
+          connection,
         });
 
         if (drift.kind === "extra" && !account) {

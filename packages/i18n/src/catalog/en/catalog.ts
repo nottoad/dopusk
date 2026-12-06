@@ -25,14 +25,11 @@ export const catalog = {
   "catalog.colAccess": "Access",
   "catalog.colOwners": "Owners",
   "catalog.colDuration": "Duration",
-  "catalog.colHolders": "Holders",
   "catalog.colActions": "Actions",
   "catalog.approvalsCount": "{count} approvals",
   "catalog.ownersAdmins": "Admins",
   "catalog.durationDefaultMax": "{defaultDays} · max {maxDays}",
   "catalog.durationMaxOnly": "Up to {maxDays}",
-  "catalog.holdersRestrictedHint": "Visible to owners and admins",
-  "catalog.holdersOpenAria": "Holders: {count} — {resource}",
   "catalog.alreadyGrantedUntil": "Already granted until {date}",
   "catalog.removeFromRequestAria": "Remove from request: {resource}",
   "catalog.inRequestBtn": "In request",
@@ -43,10 +40,6 @@ export const catalog = {
   "catalog.footerCountFew": "Showing {count} items",
   "catalog.footerCountOther": "Showing {count} items",
   "catalog.footerMore": "Showing {count} items",
-  "catalog.footerNoteAll":
-    "All employees can see owners and holder counts. This is set in Settings.",
-  "catalog.footerNoteRestricted":
-    "Holders are visible to owners and admins. This is set in Settings.",
   "catalog.emptyTitle": "The catalog has no access items yet",
   "catalog.emptyBody": "Requestable access items will appear here once added by an admin.",
   "catalog.emptyAdminAction": "Add access",
@@ -61,17 +54,4 @@ export const catalog = {
   "catalog.selection.forMe": "for me",
   "catalog.selection.forPerson": "for {person}",
   "catalog.selection.proceed": "Continue to request",
-
-  // Holders side panel
-  "catalog.holders.title": "Access holders",
-  "catalog.holders.countOne": "{count} person",
-  "catalog.holders.countFew": "{count} people",
-  "catalog.holders.countOther": "{count} people",
-  "catalog.holders.openPage": "Open access page",
-  "catalog.holders.empty": "No one holds this access",
-  "catalog.holders.forbidden": "Holders are visible to owners and admins.",
-  "catalog.holders.originRequest": "request",
-  "catalog.holders.originImport": "imported",
-  "catalog.holders.originBootstrap": "initial",
-  "catalog.holders.until": "until {date}",
 } as const;

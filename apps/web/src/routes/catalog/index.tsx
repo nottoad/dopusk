@@ -15,8 +15,7 @@ const catalogSearchSchema = z.object({
     }, z.boolean().optional())
     .catch(undefined),
   for: catalogListQuerySchema.shape.for.catch(undefined),
-  panel: z.enum(["cart", "holders", "sessions"]).optional().catch(undefined),
-  holdersId: paramIdSchema.optional().catch(undefined),
+  panel: z.enum(["cart", "sessions"]).optional().catch(undefined),
   // The router's search parser hands a lone id as a number and its own URL form as an array;
   // anything else becomes an empty id, which the id schema rejects.
   items: z

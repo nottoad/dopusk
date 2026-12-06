@@ -1,9 +1,18 @@
-import { type AppConfig, getEffectiveSystemCeiling, systemClock } from "@dopusk/config";
+import {
+  type AppConfig,
+  getEffectiveSystemCeiling,
+  type SystemConfig,
+  systemClock,
+} from "@dopusk/config";
 import {
   type Clock,
   createOutbox,
+  excludedImportAccounts,
   getConnectorSchema,
+  isExcludedImportAccount,
+  isProtectedAccount,
   isUserBanned,
+  normalizeProtectedAccounts,
   type OutboxHandlerContext,
   type OutboxRegistry,
   runSystemReconcile,
@@ -57,6 +66,37 @@ export interface DefaultProtectedAccounts {
   readonly adminEmails: ReadonlySet<string>;
   readonly tokenAccountExternalIds: ReadonlySet<string>;
   readonly botAccountExternalIds: ReadonlySet<string>;
+}
+
+export function collectMembershipProtectedAccounts(input: {
+  defaults: Pick<DefaultProtectedAccounts, "tokenAccountExternalIds" | "botAccountExternalIds">;
+  schema?: { readonly membershipProtectedAccounts?: readonly string[] };
+}): readonly string[] {
+  return [
+    ...input.defaults.tokenAccountExternalIds,
+    ...input.defaults.botAccountExternalIds,
+    ...(input.schema?.membershipProtectedAccounts ?? []),
+  ];
+}
+
+export function isDriftAccountProtected(input: {
+  account: { external_id: string; login: string | null };
+  snapshotEmail?: string;
+  defaults: Pick<DefaultProtectedAccounts, "tokenAccountExternalIds" | "botAccountExternalIds">;
+  schema?: { readonly membershipProtectedAccounts?: readonly string[] };
+  connection?: SystemConfig["connection"];
+}): boolean {
+  if (
+    input.defaults.tokenAccountExternalIds.has(input.account.external_id) ||
+    input.defaults.botAccountExternalIds.has(input.account.external_id)
+  ) {
+    return true;
+  }
+  const protectedSet = normalizeProtectedAccounts(input.schema?.membershipProtectedAccounts ?? []);
+  return (
+    isProtectedAccount(input.account, input.snapshotEmail, protectedSet) ||
+    isExcludedImportAccount(input.connection, input.account)
+  );
 }
 
 export async function loadDefaultProtectedAccounts(
@@ -202,11 +242,10 @@ export function withReconcileAfterSnapshot(
 
     const defaults = await loadDefaultProtectedAccounts(ctx.db, deps.config, systemId, ctx.clock);
     const schema = getConnectorSchema(systemConfig.type, systemConfig.connection);
-    const membershipProtectedAccounts = [
-      ...defaults.tokenAccountExternalIds,
-      ...defaults.botAccountExternalIds,
-      ...(schema?.membershipProtectedAccounts ?? []),
-    ];
+    const membershipProtectedAccounts = collectMembershipProtectedAccounts({
+      defaults,
+      schema,
+    });
 
     const result = await runSystemReconcile(ctx.db, systemId, {
       clock: ctx.clock,
@@ -218,6 +257,7 @@ export function withReconcileAfterSnapshot(
       schema,
       snapshotAt,
       membershipProtectedAccounts,
+      excludedAccounts: [...excludedImportAccounts(systemConfig.connection)],
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
       secretValues,

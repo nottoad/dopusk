@@ -66,7 +66,7 @@ Every element on a page must belong to a region (`PageHead`, `Panel`, `Banner`, 
 
 1. **Empty page background.** Never place headings, text, buttons, or footnotes directly on `--bg`. In Approvals, the whole queue sits inside one `Panel` with request subheaders inside its table.
 2. **Page header (`PageHead` / `.page-head`).** First block in `.page`: optional breadcrumbs (`.crumbs`), `h1.h1`, optional one-sentence `lead` (`max-width: 720px`), optional `who` / metadata line, right-aligned `Summary` (`.summary`) and `actions` (`.ph-acts`, 36 px buttons), and bottom `tabs` (`.ph-tabs`).
-3. **Section (`Panel` / `.panel`).** Header (`PanelHeader`, 44 px with bottom divider, `h2.h2` 15/20, muted subtitle, spacer `.sp`, right actions or view tabs), optional filter toolbar (`tools`, 52 px), body (`PanelBody`, flush for tables/lists/logs or `pad` for forms/key-value blocks), and optional single footer (`PanelFooter`).
+3. **Section (`Panel` / `.panel`).** Header (`PanelHeader`, 44 px with bottom divider, `h2.h2` 15/20, muted subtitle, spacer `.sp`, right actions or view tabs), optional filter toolbar (`tools`, 52 px), body (`PanelBody`), and optional single footer (`PanelFooter`). Wrap card copy, actions, forms, and key-value blocks in `<PanelBody pad>`. This matches the header and footer inset and keeps free-form content inside the card body. See **Padded card body** in `/__kit`. Tables and other rows with their own insets use a flush `PanelBody`.
 4. **No nested panels or cards.** Never put a panel inside a panel. Nested blocks use `--sunken` without a border. Only overlays carry shadows. Colored backgrounds appear only on `Banner` (`--warnbg`, `--errbg`) and `Tag`.
 5. **Single panel footer.** Combine pagination/row counts and the section footnote in one `PanelFooter` (`count` + `note` stacked in `.pf-txt`, pagination controls on the right). Never stack two footers.
 6. **Form action buttons.** Never sit on `--bg`. Multi-panel forms place `44px` buttons in a dedicated action `Panel` (`24px` below the last field group, left-aligned with fields, primary button first); single-panel forms place buttons in `.panel-f.frm`.
@@ -102,6 +102,8 @@ Define new fixed lengths in `tokens.css` when the existing scale has no suitable
 
 ## 4. Components (`@dopusk/ui`)
 
+The [demo layout check](../apps/web/layout-check/) opens each panel route in the MSW-backed demo at 360 and 1280 px, and also checks Settings at 768 px. It measures visible text against the card content box with 1 px tolerance, checks that action headers align with their buttons, and checks for horizontal document overflow. Add each new demo panel route to the route list with a mock record for detail pages. Run `bun run --cwd apps/web build --mode demo` followed by `bun run --cwd apps/web playwright test --config layout-check/playwright.config.ts`. CI runs the same check in the pinned Playwright container.
+
 Use the exported components from [`packages/ui/src/index.ts`](../packages/ui/src/index.ts) instead of hand-rolled markup; see `/__kit` for live examples of every state.
 
 | Group | Exports | Key rules |
@@ -124,6 +126,8 @@ An avatar and name share one anchor and one tab stop. The avatar is decorative a
 ---
 
 ### Responsive tables and navigation
+
+Align each column header and its cells on the same edge. Use `.act` on both the action header and its cells so the header starts at the same edge as the first button. Right-align numerical columns with `.num` on both the header and cells.
 
 Use a short, localized `StatusBadge` label with an icon in status cells. Pass the localized explanation as `reason` to show it on a muted line that wraps within the available width. Tables reserve a token-based minimum width for cells with a reason. In mobile cards the status and reason share the available space beside the field label.
 
@@ -154,7 +158,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 ### Surfaces, URLs, and Focus
 
-- **Pages and overlays.** Give objects with history or notification/audit deep links their own page. Use `SidePanel` (`560px`) for secondary content such as the Catalog request cart, holder list, and user sessions. Use `ConfirmDialog` or `FormDialog` for confirmations or 1–3 field actions. Keep dialogs to a single layer. Use popovers for field pickers such as person search and duration presets.
+- **Pages and overlays.** Give objects with history or notification/audit deep links their own page. Use `SidePanel` (`560px`) for secondary content such as the Catalog request cart and user sessions. Use `ConfirmDialog` or `FormDialog` for confirmations or 1–3 field actions. Keep dialogs to a single layer. Use popovers for field pickers such as person search and duration presets.
 - **URL state:** Keep search, filters, tabs, sort, pagination, and open `SidePanel` (`?panel=cart`, `?sessions=<id>`) in URL search params. Typing uses `replace`; tab and `SidePanel` transitions use `push` so browser Back closes the panel. Dialogs never go into the URL (Back closes an open dialog). Returning to a list restores scroll and filters; `"Reset filters"` appears only when filters are active.
 - **Confirmation tiers:**
   - *Immediate:* approving a single item, adding/removing cart items, changing filters. Approving a row delays removal by `300ms` (no undo toast) so the next row's button never jumps under the cursor.
@@ -170,7 +174,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 ### Screen-Specific Behaviour
 
-- **Catalog (`/catalog`)** shows only the system name in the card's metadata line when the item has a title distinct from its group code, a nonblank description, and a level tag. Other cards show the system and group path.
+- **Catalog (`/catalog`) and Catalog management (`/admin/catalog`)** share the item summary block (title link, level tag hidden when it matches the title case-insensitively, metadata line, description, and tags) and note-free group headers (title and count only). The metadata line omits the system name under a system group header and hides the item code when the item has a distinct title, nonblank description, and level tag, or when every word of the code already appears in the title, level tag, or application group header; if both parts are omitted, the line is hidden. Catalog lists do not show a Holders column — holders live on the resource card (`/catalog/:id`).
 - **Request flow (Steps 1–3):**
   - *Step 1 (`/catalog` + Cart `SidePanel`):* **Add** selects an item in place and keeps focus on its row action. A sticky bar below the table shows the selection count and recipient, offers **Clear selection**, and opens the cart with **Continue to request**. Recipient selection (`"For me"` vs `"For someone else"`) lives in the cart header because catalog duplicate/pending markers depend on the recipient (`GET /api/catalog?for=<id>`). Cart state persists per user in `localStorage` for 30 days, including across sign-out. Unavailable or retired items remain visible as struck-through rows with a Remove button.
   - *Person picker:* Searches at `>= 2` characters (`250ms` debounce, up to 8 results via `GET /api/people?q=&status=active`). Disabled/offboarding people are excluded; selecting `"For someone else"` is hidden when `requestVisibility` restricts it for the user's role ([ARCHITECTURE.md](ARCHITECTURE.md) §1).

@@ -148,12 +148,12 @@ export function DataLayerShowcase() {
     <>
       <Panel>
         <PanelHeader
-          title={t("common.dataAsOf", {
+          title={t("kit.cardBody.title")}
+          subtitle={t("common.dataAsOf", {
             time: firstSystem?.snapshotAt
               ? formatTime(firstSystem.snapshotAt, locale)
               : formatTime(FRESH_SNAPSHOT_AT, locale),
           })}
-          subtitle={t("common.snapshotOlder")}
           actions={
             <SnapshotData
               snapshotAt={firstSystem?.snapshotAt}
