@@ -414,7 +414,6 @@ export function CatalogImportGroupsStep({
             setAutoSelectedByRoot((prev) => {
               const next: Record<string, readonly string[]> = {};
               for (const [rootPath, autoPaths] of Object.entries(prev)) {
-                if (visibleSet.has(rootPath)) continue;
                 const remaining = autoPaths.filter((p) => !visibleSet.has(p));
                 if (remaining.length > 0) next[rootPath] = remaining;
               }
@@ -464,18 +463,18 @@ export function CatalogImportGroupsStep({
               (descendantPath) => !selectedSet.has(descendantPath),
             );
             form.setFieldValue("paths", [...selectedPaths, path, ...newlyAutoSelected]);
-            setAutoSelectedByRoot((prev) =>
-              newlyAutoSelected.length === 0
-                ? omitKey(prev, path)
-                : { ...prev, [path]: newlyAutoSelected },
-            );
+            setAutoSelectedByRoot((prev) => {
+              const existingAuto = (prev[path] ?? []).filter((p) => selectedSet.has(p));
+              const merged = Array.from(new Set([...existingAuto, ...newlyAutoSelected]));
+              return merged.length === 0 ? omitKey(prev, path) : { ...prev, [path]: merged };
+            });
             return;
           }
 
           form.setFieldValue("paths", [...selectedPaths, path]);
         };
 
-        const clearAutoSubgroups = (rootPath: string) => {
+        const clearAutoItems = (rootPath: string) => {
           setFormError(null);
           const autoSet = new Set(autoSelectedByRoot[rootPath] ?? []);
           if (autoSet.size === 0) return;
@@ -497,6 +496,7 @@ export function CatalogImportGroupsStep({
             allGroups={allGroups}
             filteredGroups={filteredGroups}
             tree={tree}
+            recommendedDescendantsByRoot={recommendedDescendantsByRoot}
             autoSelectedByRoot={autoSelectedByRoot}
             selectableCount={selectablePaths.length}
             selectedSet={selectedSet}
@@ -509,7 +509,7 @@ export function CatalogImportGroupsStep({
             onRefreshSnapshot={onRefreshSnapshot}
             onToggleAllVisible={toggleAllVisible}
             onToggleOne={toggleOne}
-            onTopLevelOnly={clearAutoSubgroups}
+            onTopLevelOnly={clearAutoItems}
             accessLevels={accessLevels}
             maxAccessLevels={maxAccessLevels}
             onAccessLevelChange={(path, level) => {
@@ -553,6 +553,7 @@ function GroupsStepInner({
   allGroups,
   filteredGroups,
   tree,
+  recommendedDescendantsByRoot,
   autoSelectedByRoot,
   selectableCount,
   selectedSet,
@@ -585,6 +586,7 @@ function GroupsStepInner({
   allGroups: readonly ImportGroupPreviewItem[];
   filteredGroups: readonly ImportGroupPreviewItem[];
   tree: ReadonlyMap<string, ImportTreeRow> | null;
+  recommendedDescendantsByRoot: ReadonlyMap<string, readonly string[]>;
   autoSelectedByRoot: Readonly<Record<string, readonly string[]>>;
   selectableCount: number;
   selectedSet: ReadonlySet<string>;
@@ -608,6 +610,21 @@ function GroupsStepInner({
   locale: ReturnType<typeof useI18n>["locale"];
   t: ReturnType<typeof useI18n>["t"];
 }) {
+  const checkboxRefs = useRef(new Map<string, HTMLInputElement | null>());
+  const pendingFocusPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const targetPath = pendingFocusPathRef.current;
+    if (!targetPath) return;
+    pendingFocusPathRef.current = null;
+    checkboxRefs.current.get(targetPath)?.focus();
+  });
+
+  const handleTopLevelOnly = (rootPath: string) => {
+    pendingFocusPathRef.current = rootPath;
+    onTopLevelOnly(rootPath);
+  };
+
   const isGitLab = selectedSystem?.type === "gitlab";
   const isGitHub = selectedSystem?.type === "github";
   const isKubernetes = selectedSystem?.type === "kubernetes";
@@ -714,6 +731,13 @@ function GroupsStepInner({
     }
     return (
       <TableCheckbox
+        inputRef={(el) => {
+          if (el) {
+            checkboxRefs.current.set(item.path, el);
+          } else {
+            checkboxRefs.current.delete(item.path);
+          }
+        }}
         checked={selectedSet.has(item.path)}
         ariaLabel={t(
           isGitLab
@@ -735,11 +759,13 @@ function GroupsStepInner({
     const treeRow = tree?.get(item.path);
     const subgroups = treeRow?.subgroups ?? 0;
     const subgroupParams = { count: formatNumber(subgroups, locale), name: item.name };
-    const autoSubgroupsCount =
+    const autoItemsCount =
       treeRow?.depth === 0 && selectedSet.has(item.path)
         ? (autoSelectedByRoot[item.path] ?? []).filter((p) => selectedSet.has(p)).length
         : 0;
-    const autoSubgroupParams = { count: formatNumber(autoSubgroupsCount, locale) };
+    const autoItemParams = { count: formatNumber(autoItemsCount, locale) };
+    const hasAutoStatusSlot =
+      treeRow?.depth === 0 && (autoItemsCount > 0 || recommendedDescendantsByRoot.has(item.path));
     return (
       <div
         className={treeRow ? "cell-cut import-tree-object" : "cell-cut"}
@@ -764,24 +790,28 @@ function GroupsStepInner({
               })}
             </span>
           ) : null}
-          {autoSubgroupsCount > 0 ? (
-            <div className="row flex-wrap gap-ui-8">
-              <span className="sm mu">
-                {selectPlural(autoSubgroupsCount, locale, {
-                  one: t("catalogImport.step1.autoSubgroupsOne", autoSubgroupParams),
-                  few: t("catalogImport.step1.autoSubgroupsFew", autoSubgroupParams),
-                  other: t("catalogImport.step1.autoSubgroupsOther", autoSubgroupParams),
-                })}
+          {hasAutoStatusSlot ? (
+            <div className={autoItemsCount > 0 ? "row flex-wrap gap-ui-8" : undefined}>
+              <span className={autoItemsCount > 0 ? "sm mu" : "sr-only"} role="status">
+                {autoItemsCount > 0
+                  ? selectPlural(autoItemsCount, locale, {
+                      one: t("catalogImport.step1.autoItemsOne", autoItemParams),
+                      few: t("catalogImport.step1.autoItemsFew", autoItemParams),
+                      other: t("catalogImport.step1.autoItemsOther", autoItemParams),
+                    })
+                  : null}
               </span>
-              <Button
-                variant="tertiary"
-                size="sm"
-                inline
-                disabled={isSubmitting}
-                onClick={() => onTopLevelOnly(item.path)}
-              >
-                {t("catalogImport.step1.topLevelOnly")}
-              </Button>
+              {autoItemsCount > 0 ? (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  inline
+                  disabled={isSubmitting}
+                  onClick={() => handleTopLevelOnly(item.path)}
+                >
+                  {t("catalogImport.step1.topLevelOnly")}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           {item.warnings?.map((warning) => (
