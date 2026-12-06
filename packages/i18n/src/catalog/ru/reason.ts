@@ -83,7 +83,7 @@ export const reason = {
   "reason.connector.vpn_key_in_use": "открытый ключ VPN уже используется",
   "reason.connector.vpn_account_unsupported": "учётная запись не\u00a0подходит для OpenVPN",
   "reason.connector.vpn_account_unsupported.action":
-    "Укажите учётную запись до\u00a044\u00a0символов без двоеточий и\u00a0повторите",
+    "Укажите учётную запись длиной 1–44\u00a0символа из\u00a0латиницы, цифр, точек, дефисов и\u00a0подчёркиваний, начиная с\u00a0буквы или цифры, и\u00a0повторите",
   "reason.connector.system_unavailable": "система недоступна",
   "reason.connector.system_unavailable.action": "Повторите позже",
   "reason.connector.ssh_grant_inactive": "выбранный SSH-доступ больше не\u00a0действует",
