@@ -60,9 +60,10 @@ export async function checkKeycloakPerms(
   if (config.protectedUsernames.length === 0) {
     throw new Error("At least one protected username is required");
   }
+  const hasUnprotected = config.unprotectedUsername.length > 0;
   const accountNames = [
     ...config.protectedUsernames,
-    ...(config.probeUnprotectedResetPassword ? [config.unprotectedUsername] : []),
+    ...(hasUnprotected || config.probeUnprotectedResetPassword ? [config.unprotectedUsername] : []),
   ];
   if (accountNames.some((name) => !name.startsWith("dopusk-verify-"))) {
     throw new Error("Verification accounts must use the dopusk-verify- prefix");
@@ -170,7 +171,10 @@ export async function checkKeycloakPerms(
       throw new Error("Verification accounts must not already belong to the ordinary test group");
     }
   }
-  if (config.probeUnprotectedResetPassword) findUser(config.unprotectedUsername);
+  const unprotectedUser =
+    hasUnprotected || config.probeUnprotectedResetPassword
+      ? findUser(config.unprotectedUsername)
+      : undefined;
 
   const probes: ProbeResult[] = [];
   const record = (name: string, expectedStatus: number, actualStatus: number) => {
@@ -300,6 +304,16 @@ export async function checkKeycloakPerms(
         })
       ).status,
     );
+    record(
+      `deny-protected-map-roles:${protectedUsername}`,
+      403,
+      (
+        await serviceApi.request(`/users/${protectedUser.id}/role-mappings/realm`, {
+          method: "POST",
+          body: JSON.stringify([]),
+        })
+      ).status,
+    );
   }
 
   record(
@@ -353,10 +367,80 @@ export async function checkKeycloakPerms(
     }
   }
 
+  if (unprotectedUser) {
+    record(
+      "deny-user-assign-realm-management-role",
+      403,
+      (
+        await serviceApi.request(
+          `/users/${unprotectedUser.id}/role-mappings/clients/${rmClient.id}`,
+          {
+            method: "POST",
+            body: JSON.stringify([rmProbeRole]),
+          },
+        )
+      ).status,
+    );
+
+    for (const forbiddenRealmRole of forbiddenRealmRoles) {
+      record(
+        `deny-user-assign-realm-admin-role:${forbiddenRealmRole.name}`,
+        403,
+        (
+          await serviceApi.request(`/users/${unprotectedUser.id}/role-mappings/realm`, {
+            method: "POST",
+            body: JSON.stringify([forbiddenRealmRole]),
+          })
+        ).status,
+      );
+    }
+
+    for (const forbiddenCompositeRole of forbiddenCompositeRoles) {
+      record(
+        `deny-user-assign-forbidden-composite-role:${forbiddenCompositeRole.name}`,
+        403,
+        (
+          await serviceApi.request(`/users/${unprotectedUser.id}/role-mappings/realm`, {
+            method: "POST",
+            body: JSON.stringify([forbiddenCompositeRole]),
+          })
+        ).status,
+      );
+    }
+
+    for (const benignCompositeRole of benignCompositeRoles) {
+      const assignRes = await serviceApi.request(
+        `/users/${unprotectedUser.id}/role-mappings/realm`,
+        {
+          method: "POST",
+          body: JSON.stringify([benignCompositeRole]),
+        },
+      );
+      record(
+        `allow-user-assign-benign-composite-role:${benignCompositeRole.name}`,
+        204,
+        assignRes.status,
+      );
+      if (assignRes.status === 204) {
+        const removeRes = await serviceApi.request(
+          `/users/${unprotectedUser.id}/role-mappings/realm`,
+          {
+            method: "DELETE",
+            body: JSON.stringify([benignCompositeRole]),
+          },
+        );
+        record(
+          `allow-user-remove-benign-composite-role:${benignCompositeRole.name}`,
+          204,
+          removeRes.status,
+        );
+      }
+    }
+  }
+
   // Opt-in observation only: Keycloak 26.8.2 falls back to Users:manage when no realm-wide reset-password permission exists.
   let unprotectedResetPasswordStatus: number | null = null;
-  if (config.probeUnprotectedResetPassword === true) {
-    const unprotectedUser = findUser(config.unprotectedUsername);
+  if (config.probeUnprotectedResetPassword === true && unprotectedUser) {
     const res = await serviceApi.request(`/users/${unprotectedUser.id}/reset-password`, {
       method: "PUT",
       body: JSON.stringify({ type: "password", value: "", temporary: true }),

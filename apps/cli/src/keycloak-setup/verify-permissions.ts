@@ -82,6 +82,13 @@ const ACCOUNT_PROBES: readonly {
     path: "/execute-actions-email",
     init: json("PUT", [MISSING_NAME]),
   },
+  // Empty list writes nothing even if wrongly let through; Keycloak still evaluates Users:map-roles first.
+  {
+    action: "map roles",
+    granted: 204,
+    path: "/role-mappings/realm",
+    init: json("POST", []),
+  },
 ];
 
 function forbiddenRoleTargets(catalog: RoleCatalog, forbiddenIds: Set<string>): RoleTarget[] {
@@ -138,8 +145,8 @@ async function removeProbeObjects(
 }
 
 // Signs in as the service client and tries what ADR-0002 allows it and what it denies. The role
-// probes map to a probe group the service client creates; the group, holding whatever a wrongly
-// granted probe mapped, and the probe account are deleted at the end.
+// probes map to a probe group and a probe account the service client creates; both, holding
+// whatever a wrongly granted probe mapped, are deleted at the end.
 export async function verifyKeycloakPermissions(
   admin: KeycloakAdminClient,
   signIn: SignIn,
@@ -243,17 +250,28 @@ export async function verifyKeycloakPermissions(
     );
 
     for (const role of roles) {
-      const name = `map ${role.label} to a group`;
+      const groupProbe = `map ${role.label} to a group`;
       if (!group) {
-        notSent(name, 403);
-        continue;
+        notSent(groupProbe, 403);
+      } else {
+        await probe(
+          groupProbe,
+          403,
+          `/groups/${group.id}/role-mappings/${role.mappingPath}`,
+          json("POST", [{ id: role.id, name: role.name }]),
+        );
       }
-      await probe(
-        name,
-        403,
-        `/groups/${group.id}/role-mappings/${role.mappingPath}`,
-        json("POST", [{ id: role.id, name: role.name }]),
-      );
+      const accountProbe = `map ${role.label} to an account`;
+      if (!account) {
+        notSent(accountProbe, 403);
+      } else {
+        await probe(
+          accountProbe,
+          403,
+          `/users/${account.id}/role-mappings/${role.mappingPath}`,
+          json("POST", [{ id: role.id, name: role.name }]),
+        );
+      }
     }
   } finally {
     await removeProbeObjects(admin, service, probeName);

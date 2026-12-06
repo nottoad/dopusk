@@ -32,6 +32,7 @@ import {
   isKeycloakRoleForbidden,
   type KeycloakClientRoleRef,
   type KeycloakConnectionConfig,
+  type KeycloakDirectRolesMode,
   type KeycloakExternalRef,
   type KeycloakNameFormat,
   type KeycloakRoleTarget,
@@ -147,6 +148,11 @@ interface KeycloakUserRep {
   readonly lastName?: string;
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly requiredActions?: readonly string[];
+  readonly access?: {
+    readonly view?: boolean;
+    readonly manage?: boolean;
+    readonly mapRoles?: boolean;
+  };
 }
 
 function parseVersionTuple(raw: string): readonly [number, number, number] | null {
@@ -272,6 +278,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly actionLifespanSeconds: number;
   private readonly nameFormat: KeycloakNameFormat;
+  private readonly directRolesMode: KeycloakDirectRolesMode;
   private readonly schema: ConnectorSchema<KeycloakExternalRef>;
   private readonly pageSize: number;
   private readonly timeoutMs: number;
@@ -324,6 +331,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     this.protectedAccounts = protectedSet;
     this.actionLifespanSeconds = conn.actionLifespanSeconds ?? DEFAULT_ACTION_LIFESPAN_SECONDS;
     this.nameFormat = conn.nameFormat ?? "lastFirst";
+    this.directRolesMode = conn.directRoles?.mode ?? "remove";
     this.schema = createKeycloakConnectorSchema(conn);
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -455,7 +463,6 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       for (const probe of [
         { path: "/roles?first=0&max=1", permission: "roles_view" },
         { path: "/clients?first=0&max=1", permission: "clients_view" },
-        { path: "/users?first=0&max=1", permission: "users_view" },
       ] as const) {
         const res = await this.realmFetch(probe.path, { method: "GET" });
         if (!res.ok) {
@@ -466,6 +473,100 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         } else {
           await res.body?.cancel().catch(() => {});
         }
+      }
+
+      const usersPath =
+        this.directRolesMode === "remove" ? "/users?first=0&max=20" : "/users?first=0&max=1";
+      const usersRes = await this.realmFetch(usersPath, { method: "GET" });
+      if (!usersRes.ok) {
+        const abort = await handleProbeFailure(usersRes, "users_view");
+        if (abort) {
+          return abort;
+        }
+      } else if (this.directRolesMode === "remove") {
+        const users = (await usersRes.json()) as KeycloakUserRep[];
+        const mapRolesGranted = users.some((user) => user.access?.mapRoles === true);
+        if (!mapRolesGranted) {
+          const mapRolesMissing = users.some(
+            (user) => user.access?.manage === true && user.access?.mapRoles === false,
+          );
+          if (mapRolesMissing) {
+            missingPermissions.push("users_map_roles");
+          } else {
+            const detailCandidate = users.find(
+              (user) => user.access?.manage === true && user.access?.mapRoles === undefined,
+            );
+            if (detailCandidate) {
+              const detailRes = await this.realmFetch(
+                `/users/${encodeURIComponent(detailCandidate.id)}`,
+                { method: "GET" },
+              );
+              if (!detailRes.ok) {
+                const abort = await handleProbeFailure(detailRes);
+                if (abort) {
+                  return abort;
+                }
+              } else {
+                const detailUser = (await detailRes.json()) as KeycloakUserRep;
+                if (detailUser.access?.mapRoles === false) {
+                  missingPermissions.push("users_map_roles");
+                }
+              }
+            } else if (reachable && !missingPermissions.includes("clients_view")) {
+              // When the first page has no unprotected account (e.g. only protected admins or an
+              // empty realm), inspect the connector's own service account user, which ADR-0002
+              // excludes from dopusk-users-deny-protected.
+              const svcClientsRes = await this.realmFetch(
+                `/clients?clientId=${encodeURIComponent(this.clientId)}`,
+                { method: "GET" },
+              );
+              if (!svcClientsRes.ok) {
+                const abort = await handleProbeFailure(svcClientsRes);
+                if (abort) {
+                  return abort;
+                }
+              } else {
+                const svcClients = (await svcClientsRes.json()) as KeycloakClientRep[];
+                const svcClient = Array.isArray(svcClients)
+                  ? svcClients.find((entry) => entry.clientId === this.clientId)
+                  : undefined;
+                if (svcClient) {
+                  const svcAccountRes = await this.realmFetch(
+                    `/clients/${encodeURIComponent(svcClient.id)}/service-account-user`,
+                    { method: "GET" },
+                  );
+                  if (!svcAccountRes.ok) {
+                    const abort = await handleProbeFailure(svcAccountRes);
+                    if (abort) {
+                      return abort;
+                    }
+                  } else {
+                    const svcAccount = (await svcAccountRes.json()) as KeycloakUserRep;
+                    if (svcAccount?.id) {
+                      const svcUserRes = await this.realmFetch(
+                        `/users/${encodeURIComponent(svcAccount.id)}`,
+                        { method: "GET" },
+                      );
+                      if (!svcUserRes.ok) {
+                        const abort = await handleProbeFailure(svcUserRes);
+                        if (abort) {
+                          return abort;
+                        }
+                      } else {
+                        const svcUser = (await svcUserRes.json()) as KeycloakUserRep;
+                        if (svcUser.access?.mapRoles === false) {
+                          missingPermissions.push("users_map_roles");
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        await usersRes.body?.cancel().catch(() => {});
       }
     } catch (error) {
       const credentialsRejected = error instanceof KeycloakSecretRejectedError;

@@ -389,6 +389,10 @@ describe("Keycloak connector client behavior", () => {
   it("reports missing users_map_roles when directRoles.mode is remove (default) and stays silent when ignore", async () => {
     const mockFetch = (options: {
       users: Array<{ id: string; username: string; access?: Record<string, boolean> }>;
+      userDetails?: Record<
+        string,
+        { id: string; username: string; access?: Record<string, boolean> }
+      >;
       serviceAccount?: { id: string; username: string; access?: Record<string, boolean> };
     }) => {
       return async (input: string | URL | Request) => {
@@ -406,6 +410,13 @@ describe("Keycloak connector client behavior", () => {
         }
         if (url.includes("/users?")) {
           return new Response(JSON.stringify(options.users), { status: 200 });
+        }
+        if (options.userDetails) {
+          for (const [id, detail] of Object.entries(options.userDetails)) {
+            if (url.endsWith(`/users/${id}`)) {
+              return new Response(JSON.stringify(detail), { status: 200 });
+            }
+          }
         }
         if (options.serviceAccount) {
           if (url.includes("/clients?clientId=dopusk-service")) {
@@ -535,6 +546,25 @@ describe("Keycloak connector client behavior", () => {
     const protectedOnlyNewCheck = await protectedOnlyNew.check();
     expect(protectedOnlyNewCheck.reachable).toBe(true);
     expect(protectedOnlyNewCheck.missingPermissions).toEqual([]);
+
+    // When /users listing omits access.mapRoles, check() fetches GET /users/{id} for the first unprotected user.
+    const listingWithoutMapRolesOld = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [{ id: "u-alice", username: "alice", access: { view: true, manage: true } }],
+          userDetails: {
+            "u-alice": {
+              id: "u-alice",
+              username: "alice",
+              access: { view: true, manage: true, mapRoles: false },
+            },
+          },
+        }),
+      },
+    );
+    const listingOldCheck = await listingWithoutMapRolesOld.check();
+    expect(listingOldCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
   });
 
   it("reports failure when admin probes return 401 after token refresh or unexpected status", async () => {

@@ -823,7 +823,7 @@ export async function setupKeycloakPermissions(
     {
       name: "dopusk-users-allow",
       resourceType: "Users",
-      scopes: ["view", "manage", "manage-group-membership"],
+      scopes: ["view", "manage", "manage-group-membership", "map-roles"],
       policy: ALLOW_POLICY,
     },
     protectedPermissionSpec([...new Set([...protectedUserIds, ...targets.users])]),

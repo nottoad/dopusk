@@ -117,6 +117,7 @@ export const reason = {
   "reason.checkPermission.policy_view": "view the network policy",
   "reason.checkPermission.policy_manage": "edit the network policy",
   "reason.checkPermission.users_manage": "manage users",
+  "reason.checkPermission.users_map_roles": "manage user role mappings",
   "reason.checkWarning.server_error": "the system did not process the request",
   "reason.checkWarning.response_forbidden": "the system refused a service account request",
   "reason.checkWarning.unexpected_response": "the system returned an unexpected response",
