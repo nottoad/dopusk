@@ -1,9 +1,10 @@
 import type { ImportGroupPreviewItem } from "@dopusk/contract";
 
-interface ImportTreeRow {
+export interface ImportTreeRow {
   group: ImportGroupPreviewItem;
   depth: number;
   subgroups: number;
+  rootPath: string;
 }
 
 export function buildImportTree(
@@ -22,17 +23,17 @@ export function buildImportTree(
   }
 
   const rows = new Map<string, ImportTreeRow>();
-  const visit = (group: ImportGroupPreviewItem, depth: number): number => {
-    const row = { group, depth, subgroups: 0 };
+  const visit = (group: ImportGroupPreviewItem, depth: number, rootPath: string): number => {
+    const row = { group, depth, subgroups: 0, rootPath };
     rows.set(group.path, row);
     for (const child of childrenByParent.get(group.path) ?? []) {
-      if (!rows.has(child.path)) row.subgroups += visit(child, depth + 1);
+      if (!rows.has(child.path)) row.subgroups += visit(child, depth + 1, rootPath);
     }
     return row.subgroups + Number(group.path.startsWith("group:"));
   };
-  for (const root of childrenByParent.get(null) ?? []) visit(root, 0);
+  for (const root of childrenByParent.get(null) ?? []) visit(root, 0, root.path);
   for (const group of groups) {
-    if (!rows.has(group.path)) visit(group, 0);
+    if (!rows.has(group.path)) visit(group, 0, group.path);
   }
   return rows;
 }
