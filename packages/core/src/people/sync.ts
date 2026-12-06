@@ -154,24 +154,41 @@ function normalizeSyncItems(items: readonly ProfileSyncItem[]): Map<string, Prof
   return byPerson;
 }
 
+function needsProfileSync(candidate: LockedSyncPerson, item: ProfileSyncItem | undefined): boolean {
+  return (
+    item !== undefined &&
+    candidate.status !== "disabled" &&
+    hasProfileChange(candidate, item.profile)
+  );
+}
+
 async function lockChangedPeopleMap(
   trx: Transaction<DB>,
   byPerson: ReadonlyMap<string, ProfileSyncItem>,
+  forceLockPersonIds?: ReadonlySet<string>,
 ): Promise<Map<string, LockedSyncPerson>> {
-  if (byPerson.size === 0) {
+  const candidateIds = new Set(byPerson.keys());
+  if (forceLockPersonIds) {
+    for (const id of forceLockPersonIds) {
+      candidateIds.add(id);
+    }
+  }
+  if (candidateIds.size === 0) {
     return new Map();
   }
   const seen = await trx
     .selectFrom("person")
     .select(PERSON_SYNC_COLUMNS)
-    .where("id", "in", [...byPerson.keys()])
+    .where("id", "in", [...candidateIds])
     .orderBy("id")
     .execute();
 
   const idsToLock: string[] = [];
   for (const candidate of seen) {
-    const item = byPerson.get(candidate.id);
-    if (item && candidate.status !== "disabled" && hasProfileChange(candidate, item.profile)) {
+    if (
+      forceLockPersonIds?.has(candidate.id) ||
+      needsProfileSync(candidate, byPerson.get(candidate.id))
+    ) {
       idsToLock.push(candidate.id);
     }
   }
@@ -189,12 +206,39 @@ async function lockChangedPeopleMap(
   return new Map(locked.map((person) => [person.id, person]));
 }
 
-// Locks only active people whose profile differs from the incoming items, in ascending id order.
+// Locks active people whose profile differs from the incoming items (plus any forced retry IDs),
+// in ascending id order.
 export async function lockChangedPeople(
   trx: Transaction<DB>,
   items: readonly ProfileSyncItem[],
+  forceLockPersonIds?: ReadonlySet<string>,
 ): Promise<ReadonlyMap<string, LockedSyncPerson>> {
-  return lockChangedPeopleMap(trx, normalizeSyncItems(items));
+  return lockChangedPeopleMap(trx, normalizeSyncItems(items), forceLockPersonIds);
+}
+
+// Re-checks unlocked people resolved under external_account locks against current committed rows.
+export async function findDirtyUnlockedPersonIds(
+  trx: Transaction<DB>,
+  items: readonly ProfileSyncItem[],
+  lockedPeople: ReadonlyMap<string, LockedSyncPerson>,
+): Promise<string[]> {
+  const byPerson = normalizeSyncItems(items);
+  const unlockedIds = [...byPerson.keys()].filter((id) => !lockedPeople.has(id));
+  if (unlockedIds.length === 0) {
+    return [];
+  }
+  const unlocked = await trx
+    .selectFrom("person")
+    .select(PERSON_SYNC_COLUMNS)
+    .where("id", "in", unlockedIds)
+    .execute();
+  const dirtyIds: string[] = [];
+  for (const candidate of unlocked) {
+    if (needsProfileSync(candidate, byPerson.get(candidate.id))) {
+      dirtyIds.push(candidate.id);
+    }
+  }
+  return dirtyIds;
 }
 
 // Brings people's profile in line with their identity provider account, inside the caller's

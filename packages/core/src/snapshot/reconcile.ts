@@ -6,6 +6,7 @@ import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import {
   composeFullName,
+  findDirtyUnlockedPersonIds,
   type LockedSyncPerson,
   lockChangedPeople,
   type PersonNameFormat,
@@ -69,6 +70,16 @@ interface ParsedAccountSnapshot {
 
 const INSERT_BATCH_SIZE = 500;
 const MAX_FAVICON_BYTES = 65_536;
+const MAX_SNAPSHOT_LOCK_ATTEMPTS = 10;
+
+class RetrySnapshotWithPeopleError extends Error {
+  readonly personIds: readonly string[];
+
+  constructor(personIds: readonly string[]) {
+    super("Retry snapshot after pre-locking discovered dirty people");
+    this.personIds = personIds;
+  }
+}
 
 function nonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") {
@@ -423,6 +434,7 @@ async function reconcileSnapshotAccounts(
   trx: Transaction<DB>,
   ctx: ReconcileAccountsContext,
   accountObjects: readonly ExternalObject[],
+  forceLockPersonIds?: ReadonlySet<string>,
 ): Promise<ReconcileAccountsResult> {
   const { systemId, identitySystemCode, isIdentitySystem } = ctx;
   if (accountObjects.length === 0) {
@@ -447,6 +459,7 @@ async function reconcileSnapshotAccounts(
     lockedPeople = await lockChangedPeople(
       trx,
       buildProfileSyncItems(parsed, previewTargets.resolvedPersonByExternalId, ctx.systemCode),
+      forceLockPersonIds,
     );
   }
 
@@ -457,6 +470,18 @@ async function reconcileSnapshotAccounts(
     parsed,
     existingRows,
   );
+
+  const finalSyncItems = isIdentitySystem
+    ? buildProfileSyncItems(parsed, resolvedPersonByExternalId, ctx.systemCode)
+    : [];
+  if (isIdentitySystem && lockedPeople !== undefined) {
+    const dirtyUnlockedIds = await findDirtyUnlockedPersonIds(trx, finalSyncItems, lockedPeople);
+    if (dirtyUnlockedIds.length > 0) {
+      // Restart the transaction rather than locking person after external_account, keeping
+      // person -> external_account lock order across all paths.
+      throw new RetrySnapshotWithPeopleError(dirtyUnlockedIds);
+    }
+  }
 
   let accountsCreated = 0;
   let accountsLinked = 0;
@@ -500,16 +525,12 @@ async function reconcileSnapshotAccounts(
   let peopleUpdated = 0;
   let peopleEmailConflicts = 0;
   if (isIdentitySystem) {
-    const synced = await syncPersonProfiles(
-      trx,
-      buildProfileSyncItems(parsed, resolvedPersonByExternalId, ctx.systemCode),
-      {
-        clock: ctx.clock,
-        correlationId: ctx.correlationId,
-        secretValues: ctx.secretValues,
-        lockedPeople,
-      },
-    );
+    const synced = await syncPersonProfiles(trx, finalSyncItems, {
+      clock: ctx.clock,
+      correlationId: ctx.correlationId,
+      secretValues: ctx.secretValues,
+      lockedPeople,
+    });
     peopleUpdated = synced.updated;
     peopleEmailConflicts = synced.emailConflicts;
   }
@@ -536,61 +557,73 @@ export async function applySystemSnapshot(
     secretValues: input.secretValues,
   };
 
-  let committedTrx: Transaction<DB> | undefined;
-  let accountStats: ReconcileAccountsResult;
-  try {
-    accountStats = await db.transaction().execute(async (trx) => {
-      committedTrx = trx;
-      const system = await trx
-        .selectFrom("target_system")
-        .select(["id"])
-        .where("id", "=", systemId)
-        .forUpdate()
-        .executeTakeFirst();
+  const forceLockPersonIds = new Set<string>();
+  for (let attempt = 1; attempt <= MAX_SNAPSHOT_LOCK_ATTEMPTS; attempt += 1) {
+    let committedTrx: Transaction<DB> | undefined;
+    try {
+      const accountStats = await db.transaction().execute(async (trx) => {
+        committedTrx = trx;
+        const system = await trx
+          .selectFrom("target_system")
+          .select(["id"])
+          .where("id", "=", systemId)
+          .forUpdate()
+          .executeTakeFirst();
 
-      if (!system) {
-        throw new AppError("not_found", `Target system ${systemId} not found`);
+        if (!system) {
+          throw new AppError("not_found", `Target system ${systemId} not found`);
+        }
+
+        await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
+
+        for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
+          const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
+          await trx
+            .insertInto("external_object")
+            .values(
+              batch.map((row) => ({
+                system_id: systemId,
+                kind: row.kind,
+                external_id: row.external_id,
+                parent_external_id: row.parent_external_id,
+                name: row.name,
+                attrs: row.attrs,
+                seen_at: snapshotAt,
+              })),
+            )
+            .execute();
+        }
+
+        return reconcileSnapshotAccounts(trx, accountsContext, accountObjects, forceLockPersonIds);
+      });
+      if (committedTrx) {
+        flushTransactionAuditLogs(committedTrx, input.logger);
       }
-
-      await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
-
-      for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
-        const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
-        await trx
-          .insertInto("external_object")
-          .values(
-            batch.map((row) => ({
-              system_id: systemId,
-              kind: row.kind,
-              external_id: row.external_id,
-              parent_external_id: row.parent_external_id,
-              name: row.name,
-              attrs: row.attrs,
-              seen_at: snapshotAt,
-            })),
-          )
-          .execute();
+      return {
+        snapshotAt,
+        counts: {
+          ...counts,
+          ...accountStats,
+        },
+      };
+    } catch (error) {
+      if (committedTrx) {
+        discardTransactionAuditLogs(committedTrx);
       }
-
-      return reconcileSnapshotAccounts(trx, accountsContext, accountObjects);
-    });
-  } catch (error) {
-    if (committedTrx) {
-      discardTransactionAuditLogs(committedTrx);
+      if (error instanceof RetrySnapshotWithPeopleError) {
+        if (attempt < MAX_SNAPSHOT_LOCK_ATTEMPTS) {
+          for (const id of error.personIds) {
+            forceLockPersonIds.add(id);
+          }
+          continue;
+        }
+        throw new AppError("conflict", "Snapshot profile sync exceeded lock retry limit");
+      }
+      throw error;
     }
-    throw error;
-  }
-  if (committedTrx) {
-    flushTransactionAuditLogs(committedTrx, input.logger);
   }
 
-  return {
-    snapshotAt,
-    counts: {
-      ...counts,
-      ...accountStats,
-    },
-  };
+  throw new AppError("conflict", "Snapshot profile sync exceeded lock retry limit");
 }
 
 export async function saveSystemFavicon(
