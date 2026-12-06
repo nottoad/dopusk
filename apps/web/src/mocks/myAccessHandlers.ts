@@ -25,7 +25,7 @@ import {
 } from "./kubernetes";
 import { getMockGrantLevelChange } from "./requestsHandlers";
 import { getMockActor } from "./sessionHandlers";
-import { demoVpnGrant } from "./vpnDownload";
+import { demoOpenVpnGrant, demoVpnGrant } from "./vpnDownload";
 
 const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
   {
@@ -398,7 +398,7 @@ export function createMyAccessMock(
       const all = isHistory
         ? historyGrants
         : import.meta.env.MODE === "demo"
-          ? [...activeGrants, demoVpnGrant]
+          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant]
           : activeGrants;
       const limitRaw = Number(sp.get("limit") ?? "50");
       const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;

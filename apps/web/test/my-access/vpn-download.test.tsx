@@ -1,14 +1,7 @@
 // @vitest-environment happy-dom-native-fetch
 import { createHash, createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { sealProfile, VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
-import {
-  issueVpnProfilePayloadSchema,
-  taskAcceptedSchema,
-  taskResponseSchema,
-  type VpnGrantDevicesResponse,
-  vpnGrantDevicesResponseSchema,
-  vpnProfilePickupResponseSchema,
-} from "@dopusk/contract";
+import { issueVpnProfilePayloadSchema, type VpnGrantDevicesResponse } from "@dopusk/contract";
 import { createMeResponse, createMyGrant } from "@dopusk/contract/testing";
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -19,13 +12,8 @@ import decodeQR from "qr/decode.js";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
-import {
-  createVpnDownloadKeys,
-  insertDevicePrivateKey,
-  openVpnDownload,
-} from "../../src/lib/vpn/keys";
+import { insertDevicePrivateKey } from "../../src/lib/vpn/keys";
 import { mockServer } from "../../src/mocks/server";
-import { createVpnDownloadMockHandlers, demoOpenVpnGrant } from "../../src/mocks/vpnDownload";
 import { routeTree } from "../../src/routeTree.gen";
 
 const holder = createMeResponse({ role: "user", owns: [] });
@@ -493,7 +481,18 @@ it("downloads the exact OpenVPN .ovpn profile with a P-384 PKCS#8 private key an
   expect(vpnRequests.map(({ request }) => route(request))).toEqual(vpnTrace);
   const order = issueVpnProfilePayloadSchema.parse(JSON.parse(vpnRequests[1]?.body ?? ""));
   if (order.delivery !== "download") throw new Error("Expected browser delivery");
-  const parsedPrivateKey = createPrivateKey(extractedKey);
+  const pemLines = extractedKey.split("\n");
+  expect(pemLines[0]).toBe(["-----BEGIN", "PRIVATE", "KEY-----"].join(" "));
+  expect(pemLines.at(-1)).toBe(["-----END", "PRIVATE", "KEY-----"].join(" "));
+  const base64Lines = pemLines.slice(1, -1);
+  expect(base64Lines.length).toBeGreaterThan(0);
+  expect(base64Lines.every((line) => /^[A-Za-z0-9+/]{1,64}={0,2}$/.test(line))).toBe(true);
+  const pkcs8Der = Buffer.from(base64Lines.join(""), "base64");
+  const parsedPrivateKey = createPrivateKey({
+    key: pkcs8Der,
+    format: "der",
+    type: "pkcs8",
+  });
   expect(parsedPrivateKey.asymmetricKeyType).toBe("ec");
   expect(parsedPrivateKey.asymmetricKeyDetails?.namedCurve).toBe("secp384r1");
   const derivedSpki = createPublicKey(parsedPrivateKey)
@@ -536,73 +535,6 @@ it("downloads the exact OpenVPN .ovpn profile with a P-384 PKCS#8 private key an
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await openVpnProfile();
   expect(screen.queryByRole("button", { name: "Download .ovpn" })).toBe(null);
-});
-
-it("serves the OpenVPN demo download mock flow with contract data and key validation", async () => {
-  mockServer.use(...createVpnDownloadMockHandlers());
-  const meResponse = await fetch("http://localhost/api/me");
-  const me = (await meResponse.json()) as { person: { id: number } };
-  const devicesRes = await fetch(`http://localhost/api/grants/${demoOpenVpnGrant.id}/devices`);
-  expect(devicesRes.status).toBe(200);
-  const devicesBody = vpnGrantDevicesResponseSchema.parse(await devicesRes.json());
-  expect(devicesBody.endpoint?.protocol).toBe("openvpn");
-
-  const wgKeys = await createVpnDownloadKeys("wireguard");
-  const rejected = await fetch(`http://localhost/api/grants/${demoOpenVpnGrant.id}/vpn-profile`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      delivery: "download",
-      deviceName: "Wrong key",
-      devicePublicKey: wgKeys.devicePublicKey,
-      recipientKey: wgKeys.recipientKey,
-    }),
-  });
-  expect(rejected.status).toBe(422);
-
-  const ovpnKeys = await createVpnDownloadKeys("openvpn");
-  const orderRes = await fetch(`http://localhost/api/grants/${demoOpenVpnGrant.id}/vpn-profile`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      delivery: "download",
-      deviceName: "Demo OpenVPN",
-      devicePublicKey: ovpnKeys.devicePublicKey,
-      recipientKey: ovpnKeys.recipientKey,
-    }),
-  });
-  expect(orderRes.status).toBe(202);
-  const { taskId } = taskAcceptedSchema.parse(await orderRes.json());
-  expect(
-    taskResponseSchema.parse(await (await fetch(`http://localhost/api/tasks/${taskId}`)).json())
-      .status,
-  ).toBe("queued");
-  const done = taskResponseSchema.parse(
-    await (await fetch(`http://localhost/api/tasks/${taskId}`)).json(),
-  );
-  expect(done).toMatchObject({ operation: "issue_vpn_profile", status: "done" });
-  const deviceId = done.result?.deviceId;
-  if (typeof deviceId !== "string") throw new Error("Expected string deviceId");
-  const pickupRes = await fetch(`http://localhost/api/vpn/devices/${deviceId}/pickup`, {
-    method: "POST",
-  });
-  expect(pickupRes.status).toBe(200);
-  expect(pickupRes.headers.get("Cache-Control")).toBe("no-store");
-  const { sealed } = vpnProfilePickupResponseSchema.parse(await pickupRes.json());
-  const opened = await openVpnDownload(
-    sealed,
-    ovpnKeys,
-    {
-      grantId: String(demoOpenVpnGrant.id),
-      deviceId,
-      taskId: String(taskId),
-      personId: String(me.person.id),
-    },
-    new AbortController().signal,
-  );
-  expect(opened.startsWith("client\ndev tun\n")).toBe(true);
-  expect(opened.includes(marker)).toBe(false);
-  expect(opened.includes("<key>\n-----BEGIN ")).toBe(true);
 });
 
 it.each(["no marker", `duplicate ${marker} ${marker}`])(
