@@ -119,6 +119,16 @@ describe("person profile follows the identity provider account on every snapshot
       .executeTakeFirstOrThrow();
   }
 
+  async function syncedEmailOf(externalId: string): Promise<string | null> {
+    const row = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select("synced_email")
+      .where("system_id", "=", systemId)
+      .where("external_id", "=", externalId)
+      .executeTakeFirstOrThrow();
+    return row.synced_email;
+  }
+
   async function profileEvents(personId: string) {
     return tdb.ownerDb
       .selectFrom("audit_event")
@@ -143,6 +153,7 @@ describe("person profile follows the identity provider account on every snapshot
     await snapshot([account("kc-late", { email: "Pat.Late@Example.com", emailVerified: true })]);
 
     expect((await personOf(personId)).email).toBe("pat.late@example.com");
+    expect(await syncedEmailOf("kc-late")).toBe("pat.late@example.com");
     const events = await profileEvents(personId);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
@@ -260,6 +271,7 @@ describe("person profile follows the identity provider account on every snapshot
 
     expect(result.counts).toMatchObject({ peopleUpdated: 2, peopleEmailConflicts: 1 });
     expect((await personOf(personId)).email).toBeNull();
+    expect(await syncedEmailOf("kc-conflict")).toBeNull();
     expect((await personOf(personId)).full_name).toBe("Renamed Cora");
     expect((await personOf(owner.id)).email).toBe("taken@example.com");
     expect((await personOf(otherId)).email).toBe("olly.other@example.com");

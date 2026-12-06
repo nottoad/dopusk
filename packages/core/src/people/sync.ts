@@ -60,6 +60,38 @@ export function composeFullName(
   return name.length > 0 ? name.replaceAll(/\s+/g, " ") : null;
 }
 
+function isEmailIndexConflict(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505" &&
+    "constraint" in error &&
+    error.constraint === "person_email_uq"
+  );
+}
+
+interface PersonSnapshot {
+  readonly email: string | null;
+  readonly full_name: string;
+  readonly title: string | null;
+  readonly team: string | null;
+}
+
+function isBlank(value: string | null): boolean {
+  return value === null || value.trim() === "";
+}
+
+// Pure comparison, so a person with nothing to write is never locked.
+function hasProfileChange(person: PersonSnapshot, profile: IdentityProfile): boolean {
+  return (
+    (profile.email !== null && profile.email !== person.email?.toLowerCase()) ||
+    (profile.fullName !== null && profile.fullName !== person.full_name) ||
+    (profile.title !== null && isBlank(person.title)) ||
+    (profile.team !== null && isBlank(person.team))
+  );
+}
+
 // Mirrors the unique index person_email_uq, which only covers employees and guests.
 async function emailHeldByAnotherPerson(
   trx: Transaction<DB>,
@@ -81,7 +113,10 @@ async function emailHeldByAnotherPerson(
 // Brings people's profile in line with their identity provider account, inside the caller's
 // transaction. Written fields: email and full name follow the account; title and team only fill
 // an empty value. Disabled people are not touched. A confirmed address that belongs to another
-// person is skipped, never written, so the unique index cannot fail the caller's transaction.
+// person is skipped, never written: checked first, and a writer that takes the address after the
+// check is caught by the index and rolled back to a savepoint, so the caller's transaction
+// survives. Only a person with something to write is locked, so an unchanged profile never waits
+// on another writer of that person.
 export async function syncPersonProfiles(
   trx: Transaction<DB>,
   items: readonly ProfileSyncItem[],
@@ -98,17 +133,26 @@ export async function syncPersonProfiles(
     return result;
   }
 
-  const persons = await trx
+  const personColumns = ["id", "login", "email", "full_name", "title", "team", "status"] as const;
+  const seen = await trx
     .selectFrom("person")
-    .select(["id", "login", "email", "full_name", "title", "team", "status"])
+    .select(personColumns)
     .where("id", "in", [...byPerson.keys()])
     .orderBy("id")
-    .forUpdate()
     .execute();
 
-  for (const person of persons) {
-    const item = byPerson.get(person.id);
-    if (!item || person.status === "disabled") {
+  for (const candidate of seen) {
+    const item = byPerson.get(candidate.id);
+    if (!item || candidate.status === "disabled" || !hasProfileChange(candidate, item.profile)) {
+      continue;
+    }
+    const person = await trx
+      .selectFrom("person")
+      .select(personColumns)
+      .where("id", "=", candidate.id)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!person || person.status === "disabled") {
       continue;
     }
     const { profile } = item;
@@ -134,22 +178,45 @@ export async function syncPersonProfiles(
       before.fullName = person.full_name;
       after.fullName = profile.fullName;
     }
-    if (profile.title !== null && (person.title === null || person.title.trim() === "")) {
+    if (profile.title !== null && isBlank(person.title)) {
       updates.title = profile.title;
       before.title = person.title;
       after.title = profile.title;
     }
-    if (profile.team !== null && (person.team === null || person.team.trim() === "")) {
+    if (profile.team !== null && isBlank(person.team)) {
       updates.team = profile.team;
       before.team = person.team;
       after.team = profile.team;
     }
 
+    if (updates.email !== undefined) {
+      if (!(await writeWithEmail(trx, person.id, updates))) {
+        // Another writer got the address between the check and the write.
+        result.emailConflicts += 1;
+        delete updates.email;
+        delete before.email;
+        delete after.email;
+        if (Object.keys(updates).length > 0) {
+          await trx.updateTable("person").set(updates).where("id", "=", person.id).execute();
+        }
+      }
+    } else if (Object.keys(updates).length > 0) {
+      await trx.updateTable("person").set(updates).where("id", "=", person.id).execute();
+    }
     if (Object.keys(updates).length === 0) {
       continue;
     }
-
-    await trx.updateTable("person").set(updates).where("id", "=", person.id).execute();
+    if (updates.email !== undefined) {
+      // Provenance for the sign-in rule: this account's confirmed address is the person's address.
+      await trx
+        .updateTable("external_account")
+        .set({ synced_email: updates.email })
+        .where("external_id", "=", item.accountExternalId)
+        .where("system_id", "=", (eb) =>
+          eb.selectFrom("target_system").select("id").where("code", "=", item.systemCode),
+        )
+        .execute();
+    }
 
     await audit(
       trx,
@@ -177,4 +244,26 @@ export async function syncPersonProfiles(
   }
 
   return result;
+}
+
+// Writes the update that carries an address under a savepoint. Returns false, with the write
+// undone, when the unique index reports that another person holds the address.
+async function writeWithEmail(
+  trx: Transaction<DB>,
+  personId: string,
+  updates: { email?: string; full_name?: string; title?: string; team?: string },
+): Promise<boolean> {
+  await sql`SAVEPOINT person_profile_email`.execute(trx);
+  try {
+    await trx.updateTable("person").set(updates).where("id", "=", personId).execute();
+  } catch (error) {
+    if (!isEmailIndexConflict(error)) {
+      throw error;
+    }
+    await sql`ROLLBACK TO SAVEPOINT person_profile_email`.execute(trx);
+    await sql`RELEASE SAVEPOINT person_profile_email`.execute(trx);
+    return false;
+  }
+  await sql`RELEASE SAVEPOINT person_profile_email`.execute(trx);
+  return true;
 }

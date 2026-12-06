@@ -573,6 +573,17 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
 
     await snapshotWith("n202.second@example.com", false);
     expect(await signIn("n202.second@example.com")).toEqual(allowed);
+
+    // An address an admin sets afterwards is not the one the account confirmed: back to refused.
+    await db
+      .updateTable("person")
+      .set({ email: "n202.admin@example.com" })
+      .where("id", "=", importedPerson.id)
+      .execute();
+    expect(await signIn("n202.second@example.com")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
   });
 
   it("allows Step 2 sign-in for accounts linked by real applyMemberImport (F3)", async () => {
