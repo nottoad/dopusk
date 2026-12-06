@@ -91,6 +91,8 @@ export const WRITING_REASON_CODES = {
     "email_missing",
     "email_mismatch",
     "mail_not_configured",
+    "account_ldap_blocked",
+    "account_banned",
     "smtp_insecure",
     "smtp_unavailable",
     "smtp_rejected",
