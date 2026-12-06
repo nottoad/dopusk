@@ -1,3 +1,4 @@
+import type { EmailTrust } from "@dopusk/config";
 import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import { sql } from "kysely";
@@ -15,6 +16,7 @@ type SignInRejectionCode =
 
 export type SignInMatchStep =
   | "auth_account"
+  | "account_link"
   | "external_account"
   | "person_email"
   | "registration_domain"
@@ -22,10 +24,12 @@ export type SignInMatchStep =
 
 export interface EvaluateOidcSignInParams {
   action: "sign-in" | "create-user" | "link-account";
+  providerId?: string;
   userId?: string;
   sub?: string | null;
   email?: string | null;
   emailVerified: boolean;
+  emailTrust?: EmailTrust;
   identitySystem?: string;
   clock: Clock;
   logger?: SettingReadLogger;
@@ -46,10 +50,25 @@ export interface ResolvePersonParams {
   sub?: string | null;
   email: string;
   emailVerified: boolean;
+  emailTrust?: EmailTrust;
   name?: string | null;
   preferredUsername?: string | null;
   identitySystem?: string;
   matchedPersonId?: string;
+}
+
+export function resolveTrustedEmailVerified(
+  emailTrust: EmailTrust | undefined,
+  claimVerified: boolean,
+): boolean {
+  switch (emailTrust ?? "claim") {
+    case "always":
+      return true;
+    case "never":
+      return false;
+    case "claim":
+      return claimVerified;
+  }
 }
 
 export interface EnsureIdentityAccountParams {
@@ -170,8 +189,55 @@ export async function evaluateOidcSignIn(
   db: DopuskDatabase,
   params: EvaluateOidcSignInParams,
 ): Promise<OidcSignInDecision> {
+  const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
+
   if (params.action === "link-account") {
-    return { allowed: false, reason: "account_not_linked" };
+    const normalizedEmail = params.email?.trim().toLowerCase() || null;
+    if (!params.userId || !emailVerified || !normalizedEmail) {
+      return { allowed: false, reason: "account_not_linked" };
+    }
+    const row = await db
+      .selectFrom("auth_user")
+      .leftJoin("person", "person.id", "auth_user.person_id")
+      .select([
+        "auth_user.email",
+        "auth_user.email_verified",
+        "auth_user.banned",
+        "auth_user.ban_expires",
+        "auth_user.person_id",
+        "person.status as person_status",
+      ])
+      .where("auth_user.id", "=", params.userId)
+      .executeTakeFirst();
+
+    if (!row) {
+      return { allowed: false, reason: "account_not_linked" };
+    }
+    if (isUserBanned(row.banned, row.ban_expires, params.clock.now())) {
+      return { allowed: false, reason: "sign_in_blocked" };
+    }
+    if (row.person_status === "disabled") {
+      return { allowed: false, reason: "person_disabled" };
+    }
+    if (!row.email_verified || row.email.trim().toLowerCase() !== normalizedEmail) {
+      return { allowed: false, reason: "account_not_linked" };
+    }
+    if (params.providerId) {
+      const existingProviderAccount = await db
+        .selectFrom("auth_account")
+        .select("id")
+        .where("user_id", "=", params.userId)
+        .where("provider_id", "=", params.providerId)
+        .executeTakeFirst();
+      if (existingProviderAccount) {
+        return { allowed: false, reason: "account_not_linked" };
+      }
+    }
+    return {
+      allowed: true,
+      matchedStep: "account_link",
+      personId: row.person_id ?? undefined,
+    };
   }
 
   if (params.action === "sign-in") {
@@ -224,7 +290,7 @@ export async function evaluateOidcSignIn(
 
   // Step 3: verified email matching person.email — only if that person has no auth_user yet
   const normalizedEmail = params.email?.trim().toLowerCase() || null;
-  if (params.emailVerified && normalizedEmail) {
+  if (emailVerified && normalizedEmail) {
     const personMatch = await findPersonByVerifiedEmail(db, normalizedEmail);
     if (personMatch) {
       if (!personMatch.auth_user_id) {
@@ -257,7 +323,7 @@ export async function evaluateOidcSignIn(
   if (registration.mode === "domain") {
     const parts = normalizedEmail.split("@");
     const domain = parts.length === 2 ? (parts[1] ?? "") : "";
-    if (!params.emailVerified || !registration.allowedDomains.includes(domain)) {
+    if (!emailVerified || !registration.allowedDomains.includes(domain)) {
       return { allowed: false, reason: "domain_not_allowed" };
     }
     return { allowed: true, matchedStep: "registration_domain" };
@@ -301,7 +367,8 @@ export async function resolvePersonForNewAuthUser(
     }
   }
 
-  if (params.emailVerified) {
+  const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
+  if (emailVerified) {
     const personMatch = await findPersonByVerifiedEmail(db, normalizedEmail);
     if (personMatch && !personMatch.auth_user_id) {
       return personMatch.id;
@@ -317,7 +384,7 @@ export async function resolvePersonForNewAuthUser(
     .values({
       login,
       full_name: fullName,
-      email: params.emailVerified ? normalizedEmail : null,
+      email: emailVerified ? normalizedEmail : null,
       kind: "employee",
       status: "active",
     })

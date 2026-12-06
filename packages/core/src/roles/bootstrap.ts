@@ -1,4 +1,4 @@
-import { systemClock } from "@dopusk/config";
+import { type EmailTrust, systemClock } from "@dopusk/config";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
 import {
@@ -14,6 +14,7 @@ import {
   evaluateOidcSignIn,
   isUserBanned,
   type OidcSignInDecision,
+  resolveTrustedEmailVerified,
   type SignInMatchStep,
 } from "../auth";
 import type { Clock } from "../clock";
@@ -36,6 +37,7 @@ export interface BootstrapFirstAdminParams {
   bootstrapAdmin?: string;
   userId?: string;
   email?: string;
+  emailTrust?: EmailTrust;
   clock?: Clock;
   correlationId?: string;
   logger?: AuditLogger;
@@ -80,9 +82,10 @@ export async function evaluateOidcSignInWithBootstrap(
     return baseDecision;
   }
 
+  const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
   if (
     params.action !== "create-user" ||
-    !params.emailVerified ||
+    !emailVerified ||
     (baseDecision.reason !== "registration_closed" && baseDecision.reason !== "domain_not_allowed")
   ) {
     return baseDecision;
@@ -117,6 +120,9 @@ export async function bootstrapFirstAdmin(
   db: DopuskDatabase,
   params: BootstrapFirstAdminParams,
 ): Promise<BootstrapFirstAdminResult> {
+  if (params.emailTrust === "never") {
+    return { bootstrapped: false };
+  }
   const bootstrapEmail = params.bootstrapAdmin?.trim().toLowerCase() || null;
   if (!bootstrapEmail) {
     return { bootstrapped: false };

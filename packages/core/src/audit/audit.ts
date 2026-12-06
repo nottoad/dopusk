@@ -382,3 +382,72 @@ export async function recordAdminSignInIfAdmin(
     },
   );
 }
+
+export interface RecordAuthAccountLinkedParams {
+  userId: string;
+  providerId: string;
+  accountId: string;
+  clock: Clock;
+  correlationId?: string;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
+  details?: AuditDetails;
+}
+
+export async function recordAuthAccountLinked(
+  db: DopuskDatabase,
+  params: RecordAuthAccountLinkedParams,
+): Promise<AuditEvent> {
+  const row = await db
+    .selectFrom("auth_user")
+    .leftJoin("person", "person.id", "auth_user.person_id")
+    .select([
+      "auth_user.role as role",
+      "auth_user.locale as locale",
+      "auth_user.email as email",
+      "person.id as person_id",
+      "person.login as login",
+    ])
+    .where("auth_user.id", "=", params.userId)
+    .executeTakeFirst();
+
+  const personId =
+    row?.person_id !== null && row?.person_id !== undefined ? Number(row.person_id) : undefined;
+  const actor: Actor =
+    row && personId !== undefined && row.login
+      ? {
+          kind: "user",
+          userId: params.userId,
+          personId,
+          login: row.login,
+          role: row.role === "admin" ? "admin" : "user",
+          locale: row.locale === "en" ? "en" : "ru",
+        }
+      : { kind: "system", login: "system" };
+
+  return auditedTransaction(
+    db,
+    {
+      actor,
+      clock: params.clock,
+      correlationId: params.correlationId,
+      logger: params.logger,
+      secretValues: params.secretValues,
+    },
+    async ({ audit: record }) => {
+      const receipt = await record({
+        action: AUDIT_ACTION.AUTH_ACCOUNT_LINKED,
+        objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+        details: {
+          userId: params.userId,
+          ...(personId !== undefined ? { personId } : {}),
+          ...(row?.email ? { userEmail: row.email } : {}),
+          providerId: params.providerId,
+          accountId: params.accountId,
+          ...params.details,
+        },
+      });
+      return { result: receipt.event, audit: receipt };
+    },
+  );
+}

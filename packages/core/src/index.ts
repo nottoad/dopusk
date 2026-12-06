@@ -36,6 +36,7 @@ export {
   flushTransactionAuditLogs,
   listAuditEvents,
   recordAdminSignInIfAdmin,
+  recordAuthAccountLinked,
   validateAuditDetails,
 } from "./audit";
 export {

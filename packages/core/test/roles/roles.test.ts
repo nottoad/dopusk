@@ -825,37 +825,27 @@ describe("core roles, bootstrap, and CLI operations", () => {
 
     try {
       expect(
-        await evaluateOidcSignInWithBootstrap(
-          db,
-          Object.assign(
-            {
-              action: "create-user" as const,
-              sub: "never-boot-sub",
-              email,
-              emailVerified: true,
-              bootstrapAdmin: email,
-              clock,
-            },
-            { emailTrust: "never" },
-          ),
-        ),
+        await evaluateOidcSignInWithBootstrap(db, {
+          action: "create-user",
+          sub: "never-boot-sub",
+          email,
+          emailVerified: true,
+          emailTrust: "never",
+          bootstrapAdmin: email,
+          clock,
+        }),
       ).toEqual({ allowed: false, reason: "registration_closed" });
 
       expect(
-        await evaluateOidcSignInWithBootstrap(
-          db,
-          Object.assign(
-            {
-              action: "create-user" as const,
-              sub: "always-boot-sub",
-              email,
-              emailVerified: false,
-              bootstrapAdmin: email,
-              clock,
-            },
-            { emailTrust: "always" },
-          ),
-        ),
+        await evaluateOidcSignInWithBootstrap(db, {
+          action: "create-user",
+          sub: "always-boot-sub",
+          email,
+          emailVerified: false,
+          emailTrust: "always",
+          bootstrapAdmin: email,
+          clock,
+        }),
       ).toEqual({ allowed: true, matchedStep: "bootstrap_admin" });
 
       const neverUserPerson = await db
@@ -883,19 +873,14 @@ describe("core roles, bootstrap, and CLI operations", () => {
         })
         .execute();
 
-      const bootNeverResult = await bootstrapFirstAdmin(
-        db,
-        Object.assign(
-          {
-            userId: "u-trust-boot-never",
-            email,
-            bootstrapAdmin: email,
-            clock,
-            source: "sign_in" as const,
-          },
-          { emailTrust: "never" },
-        ),
-      );
+      const bootNeverResult = await bootstrapFirstAdmin(db, {
+        userId: "u-trust-boot-never",
+        email,
+        emailTrust: "never",
+        bootstrapAdmin: email,
+        clock,
+        source: "sign_in",
+      });
       expect(bootNeverResult).toEqual({ bootstrapped: false });
     } finally {
       await db.deleteFrom("auth_user").where("id", "=", "u-trust-boot-never").execute();
