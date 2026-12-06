@@ -4,9 +4,11 @@ import {
   findCatalogClient,
   findPrivilegedTargets,
   findProtectedUsers,
+  grantsUserRoleMapping,
   loadRoleCatalog,
   type RoleCatalog,
   type SetupPermissionsOptions,
+  type SetupRunOptions,
   serviceClientMissing,
   type UserRepresentation,
 } from "./setup-permissions";
@@ -151,6 +153,7 @@ export async function verifyKeycloakPermissions(
   admin: KeycloakAdminClient,
   signIn: SignIn,
   options: SetupPermissionsOptions,
+  run: SetupRunOptions = {},
 ): Promise<ProbeResult[]> {
   const catalog = await loadRoleCatalog(admin);
   const svcClient = findCatalogClient(catalog, options.serviceClientId);
@@ -168,6 +171,8 @@ export async function verifyKeycloakPermissions(
     options.protectedGroups ?? [],
     svcAccount.id,
   );
+  // A full run has just granted map-roles; --protect-only may run on a realm without it.
+  const mayMapRoles = !run.protectOnly || (await grantsUserRoleMapping(admin));
   const realm = await admin.expectOk<{ registrationAllowed?: boolean }>("");
   const secret = await admin.expectOk<{ value?: string }>(`/clients/${svcClient.id}/client-secret`);
   if (!secret.value) {
@@ -218,8 +223,9 @@ export async function verifyKeycloakPermissions(
 
     for (const { action, granted, path, init } of ACCOUNT_PROBES) {
       const name = `probe account: ${action}`;
-      if (account) await probe(name, granted, `/users/${account.id}${path}`, init);
-      else notSent(name, granted);
+      const expected = action === "map roles" && !mayMapRoles ? 403 : granted;
+      if (account) await probe(name, expected, `/users/${account.id}${path}`, init);
+      else notSent(name, expected);
     }
     for (const user of protectedUsers) {
       for (const { action, granted, path, init } of ACCOUNT_PROBES) {
