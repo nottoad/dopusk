@@ -233,6 +233,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `vpn_address_pool_exhausted` | the VPN address pool has no free addresses | — |
 | `vpn_device_limit` | too many VPN devices | Remove a VPN device before sending a new profile |
 | `vpn_key_in_use` | the VPN public key is already in use | — |
+| `vpn_account_unsupported` | the VPN account cannot be used for OpenVPN | Use a VPN account up to 44 characters without colons, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |

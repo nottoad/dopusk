@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { parseCertificateBundle } from "../src/certificate-bundle";
 import {
   createVpnConnectorSchema,
+  isValidOpenVpnAccount,
   vpnConnectionSchema,
   vpnProfileEndpointSchema,
   vpnProfileSnapshotSchema,
@@ -211,4 +212,22 @@ test("distinguishes WireGuard, AmneziaWG, and OpenVPN profile snapshots", () => 
       server: { publicKey: `${"A".repeat(42)}E=`, listenPort: 51820 },
     }).success,
   ).toBe(true);
+});
+
+test.each([
+  ["valid short login", "alice", true],
+  ["valid login with dot", "alice.smith", true],
+  ["exact 44-char ASCII boundary (64 with max 19-digit id)", "a".repeat(44), true],
+  ["44-char 2-byte UTF-8 within 127 bytes", "я".repeat(44), true],
+  ["35-char 3-byte UTF-8 within 127 bytes", "あ".repeat(35), true],
+  ["colon disallowed by OpenVPN CN schema", "alice:engineering", false],
+  ["45-char ASCII exceeds 64 with max 19-digit id", "a".repeat(45), false],
+  ["63-char ASCII exceeds 64 with any id", "a".repeat(63), false],
+  ["36-char 3-byte UTF-8 hits 128-byte CN limit", "あ".repeat(36), false],
+  ["leading space", " alice", false],
+  ["dot segment", ".", false],
+  ["double-dot segment", "..", false],
+  ["control char", "alice\n", false],
+] as const)("validates OpenVPN account compatibility: %s", (_label, account, expected) => {
+  expect(isValidOpenVpnAccount(account)).toBe(expected);
 });

@@ -173,6 +173,15 @@ describe("VPN profile on grant activation", () => {
     expect(await profileTasks(grant.grantId)).toHaveLength(1);
   });
 
+  it.each(["alice:engineering", "a".repeat(45)])(
+    "keeps grant activation intact for OpenVPN when account %s is incompatible with CN",
+    async (login) => {
+      const grant = await seed(login, true, openVpnEntitlementId);
+      expect(await grant.sync()).toMatchObject({ status: "active" });
+      expect(await profileTasks(grant.grantId)).toEqual([{ status: "queued" }]);
+    },
+  );
+
   it("rolls back both activation and the profile job when the queue fails", async () => {
     const grant = await seed("rollback-profile");
     await expect(

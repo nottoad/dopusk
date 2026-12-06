@@ -81,6 +81,9 @@ export const reason = {
   "reason.connector.vpn_address_pool_exhausted": "в\u00a0пуле VPN нет свободных адресов",
   "reason.connector.vpn_device_limit": "достигнут лимит устройств VPN",
   "reason.connector.vpn_key_in_use": "открытый ключ VPN уже используется",
+  "reason.connector.vpn_account_unsupported": "учётная запись не\u00a0подходит для OpenVPN",
+  "reason.connector.vpn_account_unsupported.action":
+    "Укажите учётную запись до\u00a044\u00a0символов без двоеточий и\u00a0повторите",
   "reason.connector.system_unavailable": "система недоступна",
   "reason.connector.system_unavailable.action": "Повторите позже",
   "reason.connector.ssh_grant_inactive": "выбранный SSH-доступ больше не\u00a0действует",

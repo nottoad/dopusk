@@ -92,6 +92,7 @@ class Gateway extends FakeConnector {
   readonly openVpnApplied = new Map<string, (readonly string[])[]>();
   readonly openVpnActive = new Map<string, Map<string, { commonName: string; notAfter: Date }>>();
   readonly openVpnRevoked = new Set<string>();
+  readonly openVpnSigned: string[] = [];
   readonly rejected = new Set<string>();
   readonly loseConfirmation = new Set<string>();
   readonly retryBrowser = new Map<string, { id: string; psk: string } | null>();
@@ -118,6 +119,7 @@ class Gateway extends FakeConnector {
     if (endpoint !== "ovpn-profile") {
       throw new ConnectorError("permanent", "group_missing", "Unknown OpenVPN endpoint");
     }
+    this.openVpnSigned.push(commonName);
     const signed = this.openVpnSigner.signClient({ commonName, publicKey, now, days });
     return { ...signed, controlChannelKey: ovpnTlsCryptKey };
   }
@@ -1175,6 +1177,41 @@ describe("VPN profile worker", () => {
         "",
       ].join("\n"),
     );
+  });
+
+  it("rejects incompatible OpenVPN accounts before reserving a device ID or signing", async () => {
+    for (const login of ["alice:engineering", "a".repeat(45)]) {
+      const signedBefore = gateway.openVpnSigned.length;
+      const beforeSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
+        "SELECT last_value::text, is_called FROM vpn_device_id_seq",
+      );
+      const { grantId, taskId } = await issue(
+        login,
+        "active",
+        "active",
+        1,
+        undefined,
+        undefined,
+        openVpnEmailEntitlementId,
+      );
+      expect(await awaitTask(taskId)).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        result: { kind: "permanent", code: "vpn_account_unsupported" },
+      });
+      expect(await awaitFailureNotice(taskId)).toMatchObject({
+        event: "vpn.profile_failed",
+        payload: { reasonCode: "vpn_account_unsupported" },
+      });
+      expect(await devices(grantId)).toEqual([]);
+      expect(gateway.openVpnSigned.length).toBe(signedBefore);
+      expect(gateway.openVpnApplied.has(login)).toBe(false);
+      expect(deliveries.has(recipient(login))).toBe(false);
+      const afterSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
+        "SELECT last_value::text, is_called FROM vpn_device_id_seq",
+      );
+      expect(afterSeq.rows[0]).toEqual(beforeSeq.rows[0]);
+    }
   });
 
   it("keeps the OpenVPN device key, CA key, passphrase, and tls-crypt out of PostgreSQL, logs, and audit", async () => {

@@ -11,6 +11,10 @@ export const vpnAccountSchema = z
   .regex(/^[^\s\p{Cc}]+$/u)
   .refine((value) => value !== "." && value !== "..");
 
+// PostgreSQL bigint identity (vpn_device.id) reaches 19 digits (9223372036854775807).
+export const MAX_VPN_DEVICE_ID_LENGTH = 19;
+export const OPENVPN_COMMON_NAME_MAX_LENGTH = 64;
+
 export const vpnEndpointModeSchema = z.enum(["readOnly", "enforce"]);
 export const tunnelProtocolSchema = z.enum(["wireguard", "amneziawg"]);
 
@@ -207,6 +211,16 @@ export const openVpnCommonNameSchema = z
   .string()
   .regex(/^[^:\p{Cc}]+$/u)
   .refine((value) => new TextEncoder().encode(value).length < 128);
+
+export function isValidOpenVpnAccount(account: string): boolean {
+  const parsedAccount = vpnAccountSchema.safeParse(account);
+  if (!parsedAccount.success || parsedAccount.data !== account) return false;
+  const maxCommonName = `${account}.${"9".repeat(MAX_VPN_DEVICE_ID_LENGTH)}`;
+  return (
+    [...maxCommonName].length <= OPENVPN_COMMON_NAME_MAX_LENGTH &&
+    openVpnCommonNameSchema.safeParse(maxCommonName).success
+  );
+}
 const openVpnCredentialFields = {
   serial: openVpnSerialSchema,
   commonName: openVpnCommonNameSchema,

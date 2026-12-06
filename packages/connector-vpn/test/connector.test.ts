@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
-import { ConnectorSecretRejectedError } from "@dopusk/connector-kit";
+import { ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
 import { createOpenVpnCa, createVpnConnector } from "../src/index";
+import { MAX_VPN_DEVICE_ID_LENGTH } from "../src/schema";
 import { vpnConnectorContext } from "../testing/index";
 
 function selfSignedLeafCert(): string {
@@ -120,4 +121,27 @@ test("builds OpenVPN CA signer on connector creation and validates required secr
   const cert = new X509Certificate(issued.certificate);
   expect(cert.verify(new X509Certificate(ca.certificate).publicKey)).toBe(true);
   expect(cert.subject).toBe("CN=alice.42");
+
+  const maxId = "9".repeat(MAX_VPN_DEVICE_ID_LENGTH);
+  const boundaryCn = `${"a".repeat(44)}.${maxId}`;
+  const boundaryIssued = connector.issueOpenVpnCertificate({
+    endpoint: "ovpn",
+    commonName: boundaryCn,
+    publicKey: spki,
+    now,
+    days: 90,
+  });
+  expect(new X509Certificate(boundaryIssued.certificate).subject).toBe(`CN=${boundaryCn}`);
+
+  for (const rejectedCn of ["alice:engineering.1", `${"a".repeat(45)}.${maxId}`]) {
+    expect(() =>
+      connector.issueOpenVpnCertificate({
+        endpoint: "ovpn",
+        commonName: rejectedCn,
+        publicKey: spki,
+        now,
+        days: 90,
+      }),
+    ).toThrow(ConnectorError);
+  }
 });

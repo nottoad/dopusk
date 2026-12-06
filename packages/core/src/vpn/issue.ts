@@ -1,6 +1,7 @@
 import { type AppConfig, parseMailbox, redactSecrets } from "@dopusk/config";
 import type { ConnectorAccount, GrantOptions } from "@dopusk/connector-kit";
 import {
+  isValidOpenVpnAccount,
   renderOpenVpnProfile,
   renderTunnelProfile,
   type TunnelProfileEndpoint,
@@ -558,6 +559,13 @@ export async function issueVpnProfile(
           throw new TaskError("permanent", "OpenVPN certificate signing is unavailable", {
             code: "vpn_endpoint_unknown",
           });
+        }
+        if (!isValidOpenVpnAccount(account.externalId)) {
+          throw new TaskError(
+            "permanent",
+            "VPN account cannot be used for an OpenVPN certificate common name",
+            { code: "vpn_account_unsupported" },
+          );
         }
         const activeDevices = await activeVpnDeviceCount(
           trx,

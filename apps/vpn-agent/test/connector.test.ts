@@ -1,9 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { statSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runConnectorContract } from "@dopusk/connector-kit/testing";
 import { createOpenVpnCa, createVpnConnector } from "@dopusk/connector-vpn";
-import type { AgentInfo } from "@dopusk/connector-vpn/schema";
+import {
+  type AgentInfo,
+  isValidOpenVpnAccount,
+  MAX_VPN_DEVICE_ID_LENGTH,
+} from "@dopusk/connector-vpn/schema";
 import { vpnConnectorContext } from "@dopusk/connector-vpn/testing";
+import { createAgent } from "../src/agent";
 import { createAgentServer } from "../src/server";
+import { createStateStore } from "../src/state";
 import { certificate, fixture, listen, peer, stop } from "./fixture";
 
 const gateway = certificate("gateway");
@@ -178,4 +190,169 @@ test("preserves reserved installed peers while skipping reservations without a p
   await connector.revoke(account, ref);
   expect(await connector.grant(account, ref, { devices: preserve })).toEqual({ result: "already" });
   expect([...f.peers.keys()]).toEqual([unrelatedDevice.publicKey]);
+});
+
+test("enforces OpenVPN CN colon and length boundaries and revokes through the real agent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ovpn-connector-test-"));
+  const revocationDir = join(dir, "revoked");
+  const managementPath = join(dir, "management");
+  const serverCaFile = join(dir, "server-ca.pem");
+  const stateFile = join(dir, "state.json");
+  await mkdir(revocationDir);
+  await writeFile(serverCaFile, gateway.cert);
+
+  const killed: string[] = [];
+  const management = createServer((socket) => {
+    socket.setEncoding("utf8");
+    socket.write(">INFO:OpenVPN Management Interface Version 5\r\n");
+    let input = "";
+    socket.on("data", (chunk: string) => {
+      input += chunk;
+      const newline = input.indexOf("\n");
+      if (newline < 0) return;
+      const command = input.slice(0, newline);
+      input = input.slice(newline + 1);
+      if (command === "status 3") {
+        socket.write(
+          "TITLE\tOpenVPN\r\nHEADER\tCLIENT_LIST\tCommon Name\tConnected Since (time_t)\r\nEND\r\n",
+        );
+        return;
+      }
+      if (command.startsWith("kill ")) {
+        const name: string = JSON.parse(command.slice(5));
+        killed.push(name);
+        socket.write(`ERROR: common name '${name}' not found\r\n`);
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    management.once("error", reject);
+    management.listen(managementPath, resolve);
+  });
+  cleanups.push(async () => {
+    await new Promise<void>((resolve) => management.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const agent = createAgent(
+    "0.0.0",
+    [
+      {
+        id: "ovpn",
+        protocol: "openvpn",
+        mode: "enforce",
+        revocationDir,
+        management: managementPath,
+        serverCaFile,
+      },
+    ],
+    createStateStore(stateFile),
+    async () => {
+      throw new Error("Unexpected tunnel command");
+    },
+  );
+  const server = createAgentServer(agent, { ...gateway, trustedClients: client.cert }, () => {});
+  const url = await listen(server);
+  cleanups.push(() => stop(server));
+
+  const now = new Date();
+  const ovpnCa = createOpenVpnCa({ commonName: "Fixture OpenVPN CA", now });
+  const connector = createVpnConnector(
+    vpnConnectorContext(
+      url,
+      gateway.cert,
+      client,
+      {
+        ovpn: {
+          protocol: "openvpn",
+          caCertificate: ovpnCa.certificate,
+          publicAddress: "vpn.example.test:1194",
+          proto: "udp",
+          controlChannel: "tls-crypt",
+          certLifetimeDays: 30,
+          maxDevicesPerPerson: 3,
+          clientOptions: [],
+        },
+      },
+      {
+        openvpnCaKeyEnv: ovpnCa.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+        openvpnTlsCryptKeyEnv: "fixture-tls-crypt-key",
+      },
+    ),
+  );
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const maxId = "9".repeat(MAX_VPN_DEVICE_ID_LENGTH);
+  const maxAccount = "a".repeat(44);
+  const maxCn = `${maxAccount}.${maxId}`;
+  expect(maxCn.length).toBe(64);
+  expect(isValidOpenVpnAccount(maxAccount)).toBe(true);
+
+  const issued = connector.issueOpenVpnCertificate({
+    endpoint: "ovpn",
+    commonName: maxCn,
+    publicKey: spki,
+    now,
+    days: 30,
+  });
+  expect(new X509Certificate(issued.certificate).subject).toBe(`CN=${maxCn}`);
+
+  const device = {
+    id: maxId,
+    protocol: "openvpn" as const,
+    certificate: { serial: issued.serial, notAfter: issued.notAfter },
+  };
+  expect(
+    await connector.grant({ externalId: maxAccount }, { object: "ovpn" }, { devices: [device] }),
+  ).toEqual({ result: "changed" });
+  expect(await connector.listMembers("ovpn")).toEqual([
+    {
+      account: { externalId: maxAccount, login: maxAccount },
+      attrs: {
+        devices: [
+          {
+            serial: issued.serial,
+            commonName: maxCn,
+            notAfter: issued.notAfter.toISOString(),
+          },
+        ],
+      },
+    },
+  ]);
+
+  expect(await connector.revoke({ externalId: maxAccount }, { object: "ovpn" })).toEqual({
+    result: "changed",
+  });
+  expect(await connector.revoke({ externalId: maxAccount }, { object: "ovpn" })).toEqual({
+    result: "already",
+  });
+  const marker = join(revocationDir, BigInt(`0x${issued.serial}`).toString(10));
+  expect(statSync(marker).isFile()).toBe(true);
+  expect(killed).toEqual([maxCn]);
+  await expect(
+    connector.grant({ externalId: maxAccount }, { object: "ovpn" }, { devices: [device] }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+
+  for (const [badAccount, badId] of [
+    ["alice:engineering", "1"],
+    ["a".repeat(45), maxId],
+    ["a".repeat(63), "1"],
+  ] as const) {
+    expect(isValidOpenVpnAccount(badAccount)).toBe(false);
+    expect(
+      await connector.grant({ externalId: badAccount }, { object: "ovpn" }, { devices: [] }),
+    ).toEqual({ result: "already" });
+    expect(() =>
+      connector.issueOpenVpnCertificate({
+        endpoint: "ovpn",
+        commonName: `${badAccount}.${badId}`,
+        publicKey: spki,
+        now,
+        days: 30,
+      }),
+    ).toThrow(/common name/i);
+  }
+  await expect(
+    connector.grant({ externalId: "alice:engineering" }, { object: "ovpn" }, { devices: [device] }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
 });

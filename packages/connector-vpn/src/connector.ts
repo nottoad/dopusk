@@ -22,6 +22,7 @@ import {
   agentOpenVpnPutSchema,
   agentTunnelPutSchema,
   createVpnConnectorSchema,
+  openVpnCommonNameSchema,
   type VpnConnectionConfig,
   type VpnExternalRef,
   vpnAccountSchema,
@@ -400,6 +401,9 @@ export function createVpnConnector(
       const signer = openVpnSigners.get(endpoint);
       if (!signer || !tlsCryptKey) throw missingEndpoint();
       try {
+        if (!openVpnCommonNameSchema.safeParse(commonName).success) {
+          throw new Error("Expected a valid OpenVPN certificate common name");
+        }
         const signed = signer.signClient({ commonName, publicKey, now, days });
         return { ...signed, controlChannelKey: tlsCryptKey };
       } catch (error) {
