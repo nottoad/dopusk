@@ -23,7 +23,6 @@ export const shell = {
   "shell.themeShort.system": "Системная",
   "shell.projectLinkAria":
     "Поставить звезду dopusk на\u00a0GitHub (откроется в\u00a0новой вкладке)",
-  "shell.projectName": "dopusk ·",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "Мои сеансы",
   "shell.sessions.current": "Этот сеанс",

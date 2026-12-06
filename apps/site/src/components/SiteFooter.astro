@@ -1,0 +1,43 @@
+---
+import type { Messages } from "../messages/types.ts";
+import { REPO_URL, repoUrl } from "../site.ts";
+import Wordmark from "./Wordmark.astro";
+
+interface Props {
+  m: Messages;
+}
+
+const { m } = Astro.props;
+const year = String(new Date().getFullYear());
+const copyright = m.footer.copyright.replace("{year}", year);
+---
+
+<footer id="documentation" class="site-footer" aria-labelledby="documentation-h">
+  <div class="site-wrap">
+    <div class="site-docs">
+      <div class="site-docs-brand">
+        <Wordmark home={m.path} />
+        <h2 id="documentation-h" class="site-doc-title">{m.docs.title}</h2>
+        {m.docs.note && <p class="site-doc-note">{m.docs.note}</p>}
+      </div>
+      <div class="site-docs-grid">
+        {m.docs.groups.map((group) => (
+          <div class="site-doc-col">
+            <h3 class="site-doc-h">{group.title}</h3>
+            <ul class="site-doc-list">
+              {group.links.map((link) => <li><a href={repoUrl(link.path)}>{link.label}</a></li>)}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+    <div class="site-foot">
+      <span>{copyright}</span>
+      <a href={repoUrl("LICENSE")}>{m.footer.license}</a>
+      <span class="sp"></span>
+      <a href={REPO_URL}>{m.footer.github}</a>
+      <a href={repoUrl("SECURITY.md")}>{m.footer.security}</a>
+      <span>{m.footer.privacy}</span>
+    </div>
+  </div>
+</footer>

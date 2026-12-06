@@ -1,0 +1,34 @@
+---
+import { heroArt } from "@dopusk/ui/art";
+import type { Messages } from "../messages/types.ts";
+import { REPO_URL } from "../site.ts";
+import InlineCode from "./InlineCode.astro";
+
+interface Props {
+  hero: Messages["hero"];
+}
+
+const { hero } = Astro.props;
+const graphic = heroArt({
+  theme: "vars",
+  label: hero.artLabel,
+  stations: hero.stations,
+});
+---
+
+<section class="site-band site-hero-band" aria-labelledby="top-h">
+  <div class="site-wrap site-hero-grid">
+    <div class="site-hero-copy">
+      <span class="site-pill-eyebrow">{hero.eyebrow}</span>
+      <h1 id="top-h" class="site-h1">{hero.title}</h1>
+      <p class="site-hero-lead"><InlineCode text={hero.lead} /></p>
+      <div class="site-btns">
+        <a class="btn p l" href="#install">{hero.primary}</a>
+        <a class="btn s l" href={REPO_URL}>{hero.secondary}</a>
+        <a class="btn s l" href="/demo/">{hero.demo}</a>
+      </div>
+      <p class="site-status">{hero.status}</p>
+    </div>
+    <div class="site-art-stage"><Fragment set:html={graphic} /><ol class="site-dial-strip" aria-hidden="true">{hero.stations.map((station) => <li>{station}</li>)}</ol></div>
+  </div>
+</section>

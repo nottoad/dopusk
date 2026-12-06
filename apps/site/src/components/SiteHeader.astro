@@ -1,0 +1,41 @@
+---
+import { en } from "../messages/en.ts";
+import { ru } from "../messages/ru.ts";
+import type { Messages } from "../messages/types.ts";
+import { REPO_URL } from "../site.ts";
+import Icon from "./Icon.astro";
+import Wordmark from "./Wordmark.astro";
+
+interface Props {
+  m: Messages;
+}
+
+const { m } = Astro.props;
+const alternate = m.locale === "en" ? ru : en;
+const nav = [
+  ["panel", m.nav.screens],
+  ["features", m.nav.features],
+  ["connectors", m.nav.connectors],
+  ["how-it-runs", m.nav.runs],
+  ["install", m.nav.install],
+  ["setup", m.nav.setup],
+];
+const themes = ["system", "light", "dark"] as const;
+---
+
+<a class="site-skip" href="#main">{m.skip}</a>
+<header class="site-bar">
+  <div class="site-wrap site-top">
+    <Wordmark home={m.path} />
+    <nav class="site-nav" aria-label={m.nav.label}>
+      {nav.map(([id, label]) => <a href={`#${id}`}>{label}</a>)}
+    </nav>
+    <div class="site-acts">
+      <a class="site-lang" href={alternate.path} hreflang={alternate.locale} lang={alternate.locale}><Icon name="globe" /><span>{alternate.languageName}</span></a>
+      <select id="site-theme" class="site-theme" aria-label={m.theme.label} autocomplete="off" hidden>
+        {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
+      </select>
+      <a class="btn s" href={REPO_URL}><Icon name="star" size={14} />{" "}{m.nav.star}</a>
+    </div>
+  </div>
+</header>

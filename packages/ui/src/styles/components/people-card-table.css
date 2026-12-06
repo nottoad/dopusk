@@ -1,5 +1,6 @@
 @layer components {
-  .tbl.people-card-table {
+  .tbl.people-card-accounts,
+  .tbl.people-card-owns {
     table-layout: fixed;
   }
 
@@ -13,19 +14,9 @@
     white-space: normal;
   }
 
-  .people-card-grants th:nth-child(2) {
-    width: 22%;
-  }
-
-  .people-card-grants th:nth-child(3),
-  .people-card-grants th:nth-child(4),
   .people-card-accounts th:nth-child(4),
   .people-card-accounts th:nth-child(5) {
     width: 16%;
-  }
-
-  .people-card-grants th.act {
-    width: calc(18 * var(--panel-unit));
   }
 
   .people-card-accounts th:nth-child(1) {
@@ -38,10 +29,6 @@
 
   .people-card-owns th:nth-child(2) {
     width: 25%;
-  }
-
-  .people-card-grants:has(.st-detail) th:nth-child(4) {
-    width: var(--size-160);
   }
 
   @variant app-mobile {
