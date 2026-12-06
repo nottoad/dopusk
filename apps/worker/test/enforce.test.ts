@@ -3023,4 +3023,84 @@ describe("worker reconcile enforcement", () => {
       await worker.stop();
     }
   }, 60_000);
+
+  it("resolve_drift does not treat a connection.import.excludeAccounts entry as a snapshot email match", async () => {
+    await resetDynamicState();
+
+    const entry = "excl.mailbox@example.com";
+    const holder = await createPersonAndAccount(enforceSysId, "mail.holder", "em-1", false);
+    const entId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: enforceSysId,
+          code: "excl-mail-ent",
+          name: "Excluded Mail Ent",
+          external_ref: JSON.stringify({ object: "/excl-mail" }),
+          reconcile_mode: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: enforceSysId,
+        kind: "account",
+        external_id: "em-1",
+        name: "mail.holder",
+        attrs: JSON.stringify({ email: entry }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({ system_id: enforceSysId, ceiling: "enforce", status: "done" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const drift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: entId,
+        kind: "extra",
+        external_account_id: holder.accountId,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const baseConfig = buildConfig(tdb.appUrl);
+    const mailConfig: AppConfig = {
+      ...baseConfig,
+      systems: baseConfig.systems.map((sys) =>
+        sys.code === "fake-enforce"
+          ? { ...sys, connection: { ...sys.connection, import: { excludeAccounts: [entry] } } }
+          : sys,
+      ),
+    };
+    const conn = new EnforceConnector({
+      accounts: [{ externalId: "em-1", login: "mail.holder" }],
+      groups: { "/excl-mail": "Excl Mail" },
+      members: { "/excl-mail": ["em-1"] },
+    });
+
+    const worker = await startTestWorker(mailConfig, {
+      "fake-enforce": conn,
+      "fake-observe": new EnforceConnector({}),
+    });
+    try {
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: drift.id,
+          requestedBy: adminActor.personId,
+        }),
+      );
+      expect((await waitForTask(tdb, Number(task.id))).status).toBe("done");
+      expect(conn.revokedCalls).toEqual([{ externalId: "em-1", object: "/excl-mail" }]);
+    } finally {
+      await worker.stop();
+    }
+  }, 60_000);
 });

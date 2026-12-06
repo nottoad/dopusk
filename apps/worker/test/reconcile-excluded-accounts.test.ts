@@ -102,4 +102,25 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
       }),
     ).toBe(false);
   });
+
+  it("matches excludeAccounts by login and external id only, never by snapshot email", () => {
+    const connection = { import: { excludeAccounts: ["svc.mailbox@example.com"] } };
+
+    expect(
+      isDriftAccountProtected({
+        account: { external_id: "u-77", login: "other.person" },
+        snapshotEmail: "svc.mailbox@example.com",
+        defaults,
+        connection,
+      }),
+    ).toBe(false);
+    expect(
+      isDriftAccountProtected({
+        account: { external_id: "u-77", login: "other.person" },
+        snapshotEmail: "svc.mailbox@example.com",
+        defaults,
+        schema: { membershipProtectedAccounts: ["svc.mailbox@example.com"] },
+      }),
+    ).toBe(true);
+  });
 });

@@ -1144,4 +1144,137 @@ describe("worker reconcile run after snapshot refresh", () => {
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", exclSys.id).execute();
     }
   }, 60_000);
+
+  it("does not let a connection.import.excludeAccounts entry hide an account through its snapshot email", async () => {
+    const source = config.systems.find((system) => system.code === "fake-sys");
+    if (!source) {
+      throw new Error("Missing system fixture");
+    }
+    const entry = "em.entry@example.com";
+    const mailSystem = {
+      ...source,
+      code: "excl-mail-sys",
+      name: "Excluded Mail System",
+      type: "fake",
+      reconcileCeiling: "observe" as const,
+      connection: { import: { excludeAccounts: [entry] } },
+    };
+    const mailConfig: AppConfig = { ...config, systems: [...config.systems, mailSystem] };
+    await syncTargetSystems(tdb.appDb, mailConfig.systems);
+    const mailSys = await tdb.appDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", mailSystem.code)
+      .executeTakeFirstOrThrow();
+
+    const extraEnt = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: mailSys.id,
+        code: "em-extra",
+        name: "Em Extra",
+        external_ref: JSON.stringify({ object: "/em-extra" }),
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const missingEnt = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: mailSys.id,
+        code: "em-missing",
+        name: "Em Missing",
+        external_ref: JSON.stringify({ object: "/em-missing" }),
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const extraAccount = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: mailSys.id,
+        external_id: "u-em-1",
+        login: "em.extra",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "em.missing",
+        full_name: "Person em.missing",
+        email: "em.missing@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: mailSys.id,
+        external_id: "u-em-2",
+        login: "em.missing",
+        person_id: person.id,
+      })
+      .execute();
+    const grant = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: person.id,
+        entitlement_id: missingEnt.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const mailConnector = new SnapshotConnector({
+      accounts: [
+        { externalId: "u-em-1", login: "em.extra" },
+        { externalId: "u-em-2", login: "em.missing" },
+      ],
+      groups: { "/em-extra": "Em Extra", "/em-missing": "Em Missing" },
+      members: { "/em-extra": ["u-em-1"], "/em-missing": [] },
+    });
+    mailConnector.accountEmails.set("u-em-1", entry);
+    mailConnector.accountEmails.set("u-em-2", entry);
+
+    const worker = await startWorker(mailConfig, () => mailConnector);
+    try {
+      expect((await refresh(mailSystem.code)).status).toBe("done");
+
+      const open = await tdb.appDb
+        .selectFrom("drift_event")
+        .select(["kind", "external_account_id", "grant_id"])
+        .where("entitlement_id", "in", [extraEnt.id, missingEnt.id])
+        .where("resolved_at", "is", null)
+        .execute();
+      expect(open).toHaveLength(2);
+      expect(open.find((d) => d.kind === "extra")?.external_account_id).toBe(extraAccount.id);
+      expect(open.find((d) => d.kind === "missing")?.grant_id).toBe(grant.id);
+    } finally {
+      await worker.stop();
+      await tdb.ownerDb.deleteFrom("outbox_task").where("system_id", "=", mailSys.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("drift_event")
+        .where("entitlement_id", "in", [extraEnt.id, missingEnt.id])
+        .execute();
+      await tdb.ownerDb.deleteFrom("reconcile_run").where("system_id", "=", mailSys.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("access_grant")
+        .where("entitlement_id", "in", [extraEnt.id, missingEnt.id])
+        .execute();
+      await tdb.ownerDb.deleteFrom("external_object").where("system_id", "=", mailSys.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("external_account")
+        .where("system_id", "=", mailSys.id)
+        .execute();
+      await tdb.ownerDb.deleteFrom("entitlement").where("system_id", "=", mailSys.id).execute();
+      await tdb.ownerDb.deleteFrom("person").where("id", "=", person.id).execute();
+      await tdb.ownerDb.deleteFrom("target_system").where("id", "=", mailSys.id).execute();
+    }
+  }, 60_000);
 });
