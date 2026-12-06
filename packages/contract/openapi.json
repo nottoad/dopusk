@@ -27998,7 +27998,8 @@
                                         "postgres_role_isolation",
                                         "policy_view",
                                         "policy_manage",
-                                        "users_manage"
+                                        "users_manage",
+                                        "users_map_roles"
                                       ]
                                     }
                                   },

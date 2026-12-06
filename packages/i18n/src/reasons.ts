@@ -53,6 +53,7 @@ export const WRITING_REASON_CODES = {
     "policy_view",
     "policy_manage",
     "users_manage",
+    "users_map_roles",
   ],
   checkWarning: [
     "server_error",

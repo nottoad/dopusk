@@ -1099,4 +1099,86 @@ describe("Keycloak 26.8.2 connector integration", () => {
       }),
     ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
   });
+
+  it("reports missing users_map_roles on a realm with the old recipe unless directRoles.mode is ignore", async () => {
+    const clients = await fixture.adminApi.expectOk<ClientRep[]>(
+      "/clients?clientId=admin-permissions",
+    );
+    const apClient = clients.find((c) => c.clientId === "admin-permissions");
+    if (!apClient) throw new Error("admin-permissions client not found");
+    const authz = `/clients/${apClient.id}/authz/resource-server`;
+
+    const permissions = await fixture.adminApi.expectOk<
+      Array<{ id: string; name: string; resourceType?: string }>
+    >(`${authz}/permission?name=dopusk-users-allow`);
+    const usersAllow = permissions.find((p) => p.name === "dopusk-users-allow");
+    if (!usersAllow) throw new Error("dopusk-users-allow permission not found");
+
+    const [policies, scopes] = await Promise.all([
+      fixture.adminApi.expectOk<Array<{ id: string; name: string }>>(
+        `${authz}/policy/${usersAllow.id}/associatedPolicies`,
+      ),
+      fixture.adminApi.expectOk<Array<{ name: string }>>(`${authz}/policy/${usersAllow.id}/scopes`),
+    ]);
+    const originalScopes = scopes.map((s) => s.name);
+    const policyIds = policies.map((p) => p.id);
+
+    const setScopes = (nextScopes: readonly string[]) =>
+      fixture.adminApi.expectOk(`${authz}/permission/scope/${usersAllow.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          id: usersAllow.id,
+          name: usersAllow.name,
+          resourceType: usersAllow.resourceType ?? "Users",
+          scopes: nextScopes,
+          policies: policyIds,
+          decisionStrategy: "UNANIMOUS",
+        }),
+      });
+
+    const baseConn = {
+      baseUrl: fixture.baseUrl,
+      realm: fixture.realm,
+      clientId: fixture.serviceClient.clientId,
+    };
+    const secrets = { clientSecretEnv: fixture.serviceClient.clientSecret };
+
+    const updatedConnector = createKeycloakConnector({ connection: baseConn, secrets });
+    const updatedCheck = await updatedConnector.check();
+    expect(updatedCheck.reachable).toBe(true);
+    expect(updatedCheck.missingPermissions).toEqual([]);
+
+    await setScopes(["view", "manage", "manage-group-membership"]);
+    try {
+      const defaultModeConnector = createKeycloakConnector({ connection: baseConn, secrets });
+      const defaultCheck = await defaultModeConnector.check();
+      expect(defaultCheck).toMatchObject({
+        reachable: true,
+        error: { code: "system_denied" },
+      });
+      expect(defaultCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+      const explicitRemoveConnector = createKeycloakConnector({
+        connection: { ...baseConn, directRoles: { mode: "remove" } },
+        secrets,
+      });
+      const removeCheck = await explicitRemoveConnector.check();
+      expect(removeCheck).toMatchObject({
+        reachable: true,
+        error: { code: "system_denied" },
+      });
+      expect(removeCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+      const ignoreModeConnector = createKeycloakConnector({
+        connection: { ...baseConn, directRoles: { mode: "ignore" } },
+        secrets,
+      });
+      const ignoreCheck = await ignoreModeConnector.check();
+      expect(ignoreCheck.reachable).toBe(true);
+      expect(ignoreCheck.missingPermissions).toEqual([]);
+      expect(ignoreCheck.error).toBeUndefined();
+    } finally {
+      await setScopes(originalScopes);
+    }
+  });
 });

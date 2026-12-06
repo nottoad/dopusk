@@ -395,7 +395,7 @@ export async function setupKeycloakFixturePermissions(
   await ensureScopePermission(admin, apClient.id, existingPermissions, {
     name: "dopusk-users-allow",
     resourceType: "Users",
-    scopes: ["view", "manage", "manage-group-membership"],
+    scopes: ["view", "manage", "manage-group-membership", "map-roles"],
     policies: [allowPolicyId],
   });
 

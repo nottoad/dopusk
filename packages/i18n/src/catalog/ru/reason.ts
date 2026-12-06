@@ -124,6 +124,7 @@ export const reason = {
   "reason.checkPermission.policy_view": "просмотр политики сети",
   "reason.checkPermission.policy_manage": "изменение политики сети",
   "reason.checkPermission.users_manage": "управление пользователями",
+  "reason.checkPermission.users_map_roles": "управление ролями пользователей",
   "reason.checkWarning.server_error": "система не обработала запрос",
   "reason.checkWarning.response_forbidden": "система отклонила запрос служебной учётной записи",
   "reason.checkWarning.unexpected_response": "система вернула нестандартный ответ",

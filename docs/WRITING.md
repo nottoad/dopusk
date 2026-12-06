@@ -268,6 +268,7 @@ When polling a connection check, the systems list, system detail and setup show 
 | `policy_view` | view the network policy |
 | `policy_manage` | edit the network policy |
 | `users_manage` | manage users |
+| `users_map_roles` | manage user role mappings |
 
 | Warning | EN text |
 |---|---|
