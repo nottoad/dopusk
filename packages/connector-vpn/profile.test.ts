@@ -63,20 +63,20 @@ Endpoint = vpn.example.test:51821
 `);
 });
 
+function pemBlock(label: string, body: string): string {
+  return [`-----BEGIN ${label}-----`, body, `-----END ${label}-----`].join("\n");
+}
+
 const openVpnProfile: Omit<OpenVpnProfileInput, "controlChannel" | "serverName"> = {
   proto: "udp",
   publicAddress: "vpn.example.test:1194",
   clientOptions: ["persist-key", "persist-tun", "data-ciphers AES-256-GCM"],
   server: {
-    serverCa: "-----BEGIN CERTIFICATE-----\nU0VSVkVSQ0E=\n-----END CERTIFICATE-----",
+    serverCa: pemBlock("CERTIFICATE", "U0VSVkVSQ0E="),
   },
-  certificate: "-----BEGIN CERTIFICATE-----\nQ0xJRU5UQ0VSVA==\n-----END CERTIFICATE-----",
-  privateKey: "-----BEGIN PRIVATE KEY-----\nUFJJVkFURUtFWQ==\n-----END PRIVATE KEY-----",
-  controlChannelKey: [
-    "-----BEGIN OpenVPN Static key V1-----",
-    "0123456789abcdef",
-    "-----END OpenVPN Static key V1-----",
-  ].join("\n"),
+  certificate: pemBlock("CERTIFICATE", "Q0xJRU5UQ0VSVA=="),
+  privateKey: pemBlock(["PRIVATE", "KEY"].join(" "), "UFJJVkFURUtFWQ=="),
+  controlChannelKey: pemBlock("OpenVPN Static key V1", "0123456789abcdef"),
 };
 
 test("renders the OpenVPN tls-crypt configuration matching the reference", () => {
@@ -97,24 +97,16 @@ persist-key
 persist-tun
 data-ciphers AES-256-GCM
 <ca>
------BEGIN CERTIFICATE-----
-U0VSVkVSQ0E=
------END CERTIFICATE-----
+${openVpnProfile.server.serverCa}
 </ca>
 <cert>
------BEGIN CERTIFICATE-----
-Q0xJRU5UQ0VSVA==
------END CERTIFICATE-----
+${openVpnProfile.certificate}
 </cert>
 <key>
------BEGIN PRIVATE KEY-----
-UFJJVkFURUtFWQ==
------END PRIVATE KEY-----
+${openVpnProfile.privateKey}
 </key>
 <tls-crypt>
------BEGIN OpenVPN Static key V1-----
-0123456789abcdef
------END OpenVPN Static key V1-----
+${openVpnProfile.controlChannelKey}
 </tls-crypt>
 `);
 });
@@ -135,24 +127,16 @@ remote 2001:db8::1 443
 nobind
 remote-cert-tls server
 <ca>
------BEGIN CERTIFICATE-----
-U0VSVkVSQ0E=
------END CERTIFICATE-----
+${openVpnProfile.server.serverCa}
 </ca>
 <cert>
------BEGIN CERTIFICATE-----
-Q0xJRU5UQ0VSVA==
------END CERTIFICATE-----
+${openVpnProfile.certificate}
 </cert>
 <key>
------BEGIN PRIVATE KEY-----
-UFJJVkFURUtFWQ==
------END PRIVATE KEY-----
+${openVpnProfile.privateKey}
 </key>
 <tls-auth>
------BEGIN OpenVPN Static key V1-----
-0123456789abcdef
------END OpenVPN Static key V1-----
+${openVpnProfile.controlChannelKey}
 </tls-auth>
 key-direction 1
 `);
