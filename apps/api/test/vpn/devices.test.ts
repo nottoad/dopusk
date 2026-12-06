@@ -66,8 +66,6 @@ const connection = {
 const env = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.test",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.test/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "identity",
   DOPUSK_AUTH_SECRET: "vpn-api-fixture-session-secret-string",
   DOPUSK_OIDC_CLIENT_SECRET: "vpn-api-fixture-oidc-secret",
@@ -81,6 +79,18 @@ function configFor(databaseUrl: string, secrets: Record<string, string> = {}) {
       profile: "api",
       warn: () => {},
       yaml: JSON.stringify({
+        auth: {
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk-web",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
+        },
         systems: [
           {
             type: "keycloak",

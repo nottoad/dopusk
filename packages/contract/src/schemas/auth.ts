@@ -14,10 +14,10 @@ import {
 export const themeSchema = z.enum(["light", "dark", "system"]);
 export type Theme = z.infer<typeof themeSchema>;
 
-export const authProviderResponseSchema = z.object({
-  providerId: z.string().min(1),
+export const authProvidersResponseSchema = z.object({
+  providers: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
 });
-export type AuthProviderResponse = z.infer<typeof authProviderResponseSchema>;
+export type AuthProvidersResponse = z.infer<typeof authProvidersResponseSchema>;
 
 export const meResponseSchema = z.object({
   email: z.string().min(1),

@@ -25,8 +25,10 @@ import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import type { OutboxService } from "../outbox";
+import { normalizeProtectedAccounts } from "../reconcile";
 import { getSettings } from "../settings";
 import { getSystemSnapshotMeta } from "../snapshot";
+import { parseImportAccountList } from "./account-lists";
 import { forbiddenGroupNames, isForbiddenGroup } from "./group-policy";
 import { linkedMemberImportScope } from "./groups";
 
@@ -188,21 +190,10 @@ function importRules(accesses: LoadedAccesses, config: AppConfig): ImportRules {
       ],
     });
   }
-  const raw: unknown = system?.connection.import;
-  const record = isPlainRecord(raw) ? raw : {};
-  const list = (key: string) => {
-    const values = record[key];
-    return new Set(
-      (Array.isArray(values) ? values : [])
-        .filter((value): value is string => typeof value === "string")
-        .map(normalizeIdentifier)
-        .filter((value) => value.length > 0),
-    );
-  };
-  const excluded = list("excludeAccounts");
+  const excluded = parseImportAccountList(system?.connection, "excludeAccounts");
   if (linkedScope && !schema?.importLoginAllowed) {
-    for (const name of schema?.membershipProtectedAccounts ?? []) {
-      excluded.add(normalizeIdentifier(name));
+    for (const name of normalizeProtectedAccounts(schema?.membershipProtectedAccounts ?? [])) {
+      excluded.add(name);
     }
   }
   return {
@@ -210,9 +201,9 @@ function importRules(accesses: LoadedAccesses, config: AppConfig): ImportRules {
     schema,
     forbiddenGroups: forbiddenGroupNames(system?.connection),
     excluded,
-    service: list("serviceAccounts"),
-    legacy: list("legacyAccounts"),
-    external: list("externalAccounts"),
+    service: parseImportAccountList(system?.connection, "serviceAccounts"),
+    legacy: parseImportAccountList(system?.connection, "legacyAccounts"),
+    external: parseImportAccountList(system?.connection, "externalAccounts"),
     linkedAccountsOnly: linkedScope !== undefined,
     materializeImportedGrants: schema?.materializeImportedGrants === true,
   };

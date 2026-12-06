@@ -31,8 +31,8 @@ Caller: **all** — any signed-in user; **visibility** — per the "other people
 | Method | Path | Caller | DTO |
 |---|---|---|---|
 | GET | `/healthz`, `/readyz` | public | `200` / `503` |
-| GET | `/api/auth/provider` | public | `{ providerId }` for the panel to start OIDC sign-in |
-| * | `/api/auth/*` | public | better-auth routes: OIDC sign-in, callback, sign-out, session. When `auth.hostedDomain` is set, a verified ID token with an absent or different `hd` claim redirects to the sign-in error page with `error=domain_not_allowed`. Session listing and revocation routes and admin plugin mutation routes are closed |
+| GET | `/api/auth/providers` | public | `{ providers: [{ id, name }] }` lists the configured sign-in choices |
+| * | `/api/auth/*` | public | better-auth routes: OIDC sign-in, callback, sign-out, session. When a provider's `hostedDomain` is set, a verified ID token with an absent or different `hd` claim redirects to the sign-in error page with `error=domain_not_allowed`. Session listing and revocation routes and admin plugin mutation routes are closed |
 | GET | `/api/me` | all | `{ person, email, role, locale: ru|en, theme: light|dark|system, owns: entitlementId[], adminCount? }` (`email` is the sign-in email, `adminCount` for admin only); `locale` is the UI language from the profile (on first sign-in from `Accept-Language`, or `defaultLanguage` if unsupported); theme defaults to `system` |
 | PATCH | `/api/me` | all | `{ locale?: ru|en, theme?: light|dark|system, expectedPersonId? }` → profile; `locale` or `theme` is required; sidebar language switcher; `expectedPersonId` other than the session's `person.id` → `conflict` (`session_user_changed`), profile unchanged |
 | GET | `/api/me/sessions` | all | `{ items: [{ id, createdAt, expiresAt, ipAddress?, userAgent?, current }] }`; own unexpired sessions only, current first |

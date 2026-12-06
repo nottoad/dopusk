@@ -27,6 +27,7 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
   - outbox: a job from a rolled-back transaction does not run, handler failure retries, idempotency key;
   - offboarding and its race with granting; an account already deleted in the system closes its offboarding step; reactivating a person queues `enable_account` for each account dopusk disabled, in the same transaction as the status change, and none for systems that cannot enable accounts;
   - reconciler: extra and missing access, in-flight operations excluded, stale snapshot yields no conclusions; enforcement in `enforce` mode (extra and missing) and system ceiling `observe`;
+  - reconciler excluded accounts: accounts in `connection.import.excludeAccounts` (by login and external ID) skip extra and missing drift and enqueue no enforcement tasks in `enforce` mode — test; open drift rows for excluded accounts close as `disappeared` on the next reconcile run — test; manual **Enforce** on an open drift row for an excluded account rejects with `protected_account` (`409` in core and permanent failure in worker `resolve_drift`) — test;
   - object drift: group existence and direct roles, no duplicate rows or notifications, and closure on a matching snapshot. Observation skips off or retired items and in-flight or newer applies. Observe queues no apply. Missing or forbidden catalog roles record an apply error.
   - roles: cannot elevate self, cannot remove the last admin, closed plugin routes;
   - sign-in registration from admin settings: unknown person rejected by default, exact email-domain match, change applies on the next sign-in, existing users unaffected;
@@ -54,6 +55,7 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
   - SSH CA extensions — test in the same fixture: unconfigured extensions issue only `permit-pty`, with no critical options, and support interactive sign-in. An explicit list replaces the default, and an empty list issues no extensions and supports non-interactive sign-in.
   - VPN gateway agent — test pinned mTLS and duplicate subjects, peer-only command batches, idempotent writes, the read-only guard, atomic state and local restore, reconciliation that preserves unmanaged peers and removes revoked keys, rejection of revoked keys on reissue, and AWG snapshots with unknown fields and recorded handshakes.
   - VPN connector — run the shared contract suite against the in-process gateway agent with a fake tunnel driver. Test rejection of an unpinned server certificate, retry on unavailability, public-only snapshots, connection warnings, startup rejection of OpenVPN without a CA key reference, and rejection of raw VPN keys in system connection settings.
+  - OpenVPN CA — test: OpenVPN client certificates verify against an RSA and a P-384 CA and fail against another CA; issuer equals the CA subject byte for byte; `clientAuth`, not a CA, positive 128-bit serial; a mismatched CA key is rejected; `vpn-ca init` never prints the key and writes it `0600`.
   - VPN profile seal — test WireGuard and OpenVPN profile round trips and rejection of changed ML-KEM ciphertext, a changed AES-GCM tag, a different recipient, mismatched recipient keys, a different task context, and an unknown envelope version.
   - VPN tunnel QR — decode the PNG QR code back to the original WireGuard and AmneziaWG profiles ([qr-png.test.ts](../packages/connector-vpn/qr-png.test.ts)).
 - **Frontend.** Vitest — only for non-trivial logic (role-based navigation in the app shell) and for the browser mocks shipped in the static demo: every GET route answers each demo persona with data that passes the contract's zod schema. No visual snapshots, no axe, no per-page test suites.
@@ -134,3 +136,7 @@ Remove the isolated Compose project and its fixture data after checking.
 ```sh
 docker compose -p dopusk-headscale-check -f deploy/compose/docker-compose.dev.yml --profile headscale down -v
 ```
+
+## OIDC provider tests — minimum
+
+- OIDC provider list: sign-in creates a session through each of two Keycloak realms; provider subjects are matched and written only in their configured system; hosted-domain checks apply only to their provider; offboarded people are refused through either provider; a provider without a system creates no external account;

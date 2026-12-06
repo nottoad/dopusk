@@ -23,9 +23,11 @@ One image (`dopusk`) provides these commands:
 | `dopusk admin` | Break-glass CLI commands (`set-role`, `reactivate`, `list`) | DB URL (`dopusk_app`) | On demand |
 | `dopusk keycloak-setup` | Sets up the fine-grained permissions of the service client in the Keycloak realm (`--protect-only` re-syncs protected accounts and privileged groups) and verifies them with denial probes ([ADR-0002](adr/0002-keycloak-service-client.md)); reads neither the configuration nor the database of dopusk | Credentials of the Keycloak setup administrator | On demand (one-shot job) |
 
-The same CLI exposes `dopusk config print` for configuration validation and
-`dopusk audit verify` for audit verification. The planned `dopusk vpn-ca init`
-extends this CLI when OpenVPN issuance is implemented.
+The same CLI exposes `dopusk config print` for configuration validation,
+`dopusk audit verify` for audit verification, and
+`dopusk vpn-ca init --cn <name> --key-out <path>` to initialize a dedicated
+OpenVPN client CA (writing the private key with mode `0600` to `--key-out`
+and only the CA certificate PEM to stdout).
 [OpenVPN PKI design](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 
 The standalone `dopusk-vpn-agent` runs on a gateway host. The current agent
@@ -248,7 +250,7 @@ The admin preview compares proposed and saved name-based relationships in a read
 - **GitHub (`@dopusk/connector-github`).** A dedicated GitHub App installation manages scoped team membership and, when explicitly enabled, direct organization membership. [ADR-0006](adr/0006-github-app.md)
 - **Google Workspace (`@dopusk/connector-google-workspace`).** A service account manages direct membership of scoped Google Groups and reads directory users. Workspace account administration stays in Google. [ADR-0005](adr/0005-google-workspace-service-account.md)
 - **SSH CA (`@dopusk/connector-ssh-ca`).** The panel requests a certificate through `POST /api/ssh/certificates` and polls the resulting task. The worker signs with an Ed25519 CA key kept in its environment. Systems exposes the host trust configuration and People exposes certificate history. [ADR-0008](adr/0008-ssh-certificate-authority.md)
-- **VPN (`@dopusk/connector-vpn`).** The worker applies WireGuard and AmneziaWG peers through the gateway agent and prepares profiles for email or browser pickup. The VPN devices API lists and revokes devices, queues email issuance, and supports holder-only browser orders and pickup. The panel generates keys in the tab and assembles the claimed profile there for `.conf` download and SVG QR display. The gateway agent supports OpenVPN revocation and session inspection; CA setup and issuance remain planned. [VPN devices API](API.md#vpn-devices) · [ADR-0011](adr/0011-vpn-agent-on-gateway.md)
+- **VPN (`@dopusk/connector-vpn`).** The worker applies WireGuard and AmneziaWG peers through the gateway agent and prepares profiles for email or browser pickup. The VPN devices API lists and revokes devices, queues email issuance, and supports holder-only browser orders and pickup. The panel generates keys in the tab and assembles the claimed profile there for `.conf` download and SVG QR display. CLI CA initialization (`dopusk vpn-ca init`) is available and the gateway agent supports OpenVPN revocation and session inspection, while OpenVPN issuance remains planned. [VPN devices API](API.md#vpn-devices) · [ADR-0011](adr/0011-vpn-agent-on-gateway.md)
 
 - **Tailscale and Headscale (`@dopusk/connector-tailscale`).** Both types validate scoped membership in existing policy groups. The policy clients use Tailscale ETags and Headscale's `updatedAt` to protect edits. A concurrent Headscale edit can still occur after the final version check ([ADR-0010](adr/0010-tailscale-connector.md)).
 - **Keycloak (`@dopusk/connector-keycloak`, Keycloak >= 26.8.2).** Manages groups, realm/client role mappings, group membership, account creation (`UPDATE_PASSWORD` action email), and account disable + session logout via a confidential service client under FGAP v2 ([ADR-0002](adr/0002-keycloak-service-client.md)). Enforces built-in and configured `forbiddenRoles` using whitespace-trimmed canonical role names (`canonicalRoleName`), both at catalog validation time and against transitive composite role closures marked during snapshot refresh.
@@ -305,3 +307,7 @@ The admin preview compares proposed and saved name-based relationships in a read
 - [STACK.md](STACK.md) — pinned runtime and library versions.
 - [runbooks/](runbooks/) — incident, restore, role-change, and compromise runbooks.
 - [adr/](adr/) — architecture decision records ([ADR-0001](adr/0001-better-auth-and-pg-boss.md), [ADR-0002](adr/0002-keycloak-service-client.md), [ADR-0003](adr/0003-gitlab-admin-token.md)).
+
+## OIDC providers
+
+- **OIDC providers.** `auth.providers[]` configures one or more sign-in issuers with stable IDs. Each optional `system` scopes external-account matching and creation to that provider's subjects; without it no external account is matched or created. `hostedDomain` is checked only for its provider. `auth.identitySystem` still selects the primary identity system for onboarding. Implicit linking of existing sign-in accounts across providers remains disabled. See [ADR-0013](adr/0013-oidc-provider-list.md).

@@ -43,6 +43,8 @@ export interface ReconcileRunOptions {
   readonly schema?: ConnectorSchema;
   readonly snapshotAt?: Date;
   readonly membershipProtectedAccounts?: readonly string[];
+  // Matched by login and external id only, like connection.import.excludeAccounts in the import.
+  readonly excludedAccounts?: readonly string[];
   readonly outbox?: OutboxService;
   readonly notify?: ReconcileNotifier;
   readonly secretValues?: readonly string[];
@@ -370,6 +372,10 @@ async function observeDrift(
   const snapshotEmails = new Map(
     snapshotAccountRows.map((row) => [row.external_id, stringAttribute(row.attrs, "email")]),
   );
+  const excludedSet = normalizeProtectedAccounts(options.excludedAccounts ?? []);
+  const isSkipped = (account: { external_id: string; login: string | null }): boolean =>
+    isProtectedAccount(account, snapshotEmails.get(account.external_id), protectedSet) ||
+    isProtectedAccount(account, undefined, excludedSet);
   const accountByExternalId = new Map(accountRows.map((row) => [row.external_id, row]));
   const accountByPersonId = new Map<string, (typeof accountRows)[number]>();
   for (const account of accountRows) {
@@ -413,10 +419,7 @@ async function observeDrift(
     if (members) {
       for (const [externalId, attrs] of members) {
         const account = accountByExternalId.get(externalId);
-        if (
-          !account ||
-          isProtectedAccount(account, snapshotEmails.get(account.external_id), protectedSet)
-        ) {
+        if (!account || isSkipped(account)) {
           continue;
         }
         const actualLevel = stringAttribute(attrs, "level");
@@ -450,10 +453,7 @@ async function observeDrift(
 
     for (const grant of activeGrantsByEntitlement.get(target.id) ?? []) {
       const account = accountByPersonId.get(grant.person_id);
-      if (
-        account &&
-        isProtectedAccount(account, snapshotEmails.get(account.external_id), protectedSet)
-      ) {
+      if (account && isSkipped(account)) {
         continue;
       }
       const details = missingDetails(

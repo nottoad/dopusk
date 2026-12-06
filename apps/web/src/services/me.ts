@@ -46,10 +46,22 @@ export interface SignInWithSsoResult {
   redirectUrl?: string;
 }
 
+export function authProvidersQueryOptions() {
+  return queryOptions({
+    queryKey: ["auth", "providers"],
+    queryFn: async () => unwrapEden(await api.api.auth.providers.get()),
+  });
+}
+
 export function signInWithSsoMutationOptions() {
   return mutationOptions({
-    mutationFn: async (callbackURL: string): Promise<SignInWithSsoResult> => {
-      const { providerId } = unwrapEden(await api.api.auth.provider.get());
+    mutationFn: async ({
+      callbackURL,
+      providerId,
+    }: {
+      callbackURL: string;
+      providerId: string;
+    }): Promise<SignInWithSsoResult> => {
       const response = await fetch("/api/auth/sign-in/social", {
         method: "POST",
         headers: { "content-type": "application/json" },

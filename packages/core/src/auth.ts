@@ -26,7 +26,7 @@ export interface EvaluateOidcSignInParams {
   sub?: string | null;
   email?: string | null;
   emailVerified: boolean;
-  identitySystem: string;
+  identitySystem?: string;
   clock: Clock;
   logger?: SettingReadLogger;
 }
@@ -48,7 +48,7 @@ export interface ResolvePersonParams {
   emailVerified: boolean;
   name?: string | null;
   preferredUsername?: string | null;
-  identitySystem: string;
+  identitySystem?: string;
   matchedPersonId?: string;
 }
 
@@ -205,7 +205,7 @@ export async function evaluateOidcSignIn(
 
   // Step 2: external_account in auth.identitySystem with that sub
   const sub = params.sub?.trim() || null;
-  if (sub) {
+  if (sub && params.identitySystem) {
     const extMatch = await findPersonByIdentityExternalAccount(db, params.identitySystem, sub);
     if (extMatch?.person_id) {
       if (extMatch.person_status === "disabled") {
@@ -294,7 +294,7 @@ export async function resolvePersonForNewAuthUser(
 
   const normalizedEmail = params.email.trim().toLowerCase();
   const sub = params.sub?.trim() || null;
-  if (sub) {
+  if (sub && params.identitySystem) {
     const extMatch = await findPersonByIdentityExternalAccount(db, params.identitySystem, sub);
     if (extMatch?.person_id && !extMatch.auth_user_id) {
       return extMatch.person_id;

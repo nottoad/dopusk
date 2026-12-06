@@ -1,7 +1,7 @@
 import type { RejectionReason } from "@dopusk/contract";
 import { getReasonText } from "@dopusk/i18n";
 import { Button, Panel, SignMark, Wordmark } from "@dopusk/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../../lib/authRedirect";
 import { ApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { meKeys, signInWithSsoMutationOptions } from "../../services/me";
+import { authProvidersQueryOptions, meKeys, signInWithSsoMutationOptions } from "../../services/me";
 import { DemoBanner } from "../demo/DemoBanner";
 import { DemoSignIn } from "../demo/DemoSignIn";
 import { chooseDemoPersona, type DemoPersona } from "../demo/demo";
@@ -49,6 +49,7 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
   const router = useRouter();
   const queryClient = useQueryClient();
   const signInMutation = useMutation(signInWithSsoMutationOptions());
+  const providersQuery = useQuery(authProvidersQueryOptions());
 
   const [sessionExpired] = useState<boolean>(() => expired || consumeSessionExpired());
   const [runtimeDeniedReason, setRuntimeDeniedReason] = useState<SignInDeniedReason | undefined>();
@@ -56,33 +57,36 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
 
   const safeReturnTo = sanitizeReturnTo(returnTo);
   const deniedReason = runtimeDeniedReason ?? (isSignInDeniedReason(reason) ? reason : undefined);
-  const hasSignInError = signInMutation.isError && !deniedReason;
+  const hasSignInError = providersQuery.isError || (signInMutation.isError && !deniedReason);
   const isDefaultProduct = productName.toLowerCase() === "dopusk";
 
-  const handleSignIn = () => {
+  const handleSignIn = (providerId: string) => {
     setRuntimeDeniedReason(undefined);
-    signInMutation.mutate(safeReturnTo, {
-      onSuccess: (result) => {
-        clearSessionExpired();
-        if (result.redirectUrl) {
-          window.location.assign(result.redirectUrl);
-          return;
-        }
-        void queryClient.invalidateQueries({ queryKey: meKeys.all });
-        void router.navigate({ href: safeReturnTo });
+    signInMutation.mutate(
+      { callbackURL: safeReturnTo, providerId },
+      {
+        onSuccess: (result) => {
+          clearSessionExpired();
+          if (result.redirectUrl) {
+            window.location.assign(result.redirectUrl);
+            return;
+          }
+          void queryClient.invalidateQueries({ queryKey: meKeys.all });
+          void router.navigate({ href: safeReturnTo });
+        },
+        onError: (err) => {
+          if (err instanceof ApiError && isSignInDeniedReason(err.reason)) {
+            setRuntimeDeniedReason(err.reason);
+          }
+        },
       },
-      onError: (err) => {
-        if (err instanceof ApiError && isSignInDeniedReason(err.reason)) {
-          setRuntimeDeniedReason(err.reason);
-        }
-      },
-    });
+    );
   };
 
   const handleDemoPersona = (persona: DemoPersona) => {
     chooseDemoPersona(persona, locale);
     setDemoPersona(persona);
-    handleSignIn();
+    handleSignIn("mock-oidc");
   };
 
   return (
@@ -123,21 +127,39 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
               </div>
             ) : null}
 
+            {providersQuery.isError ? (
+              <Button variant="secondary" size="md" onClick={() => void providersQuery.refetch()}>
+                {t("common.retry")}
+              </Button>
+            ) : null}
+
             {import.meta.env.MODE === "demo" ? (
               <DemoSignIn
                 busyPersona={signInMutation.isPending ? demoPersona : undefined}
                 onChoose={handleDemoPersona}
               />
             ) : (
-              <Button
-                variant="primary"
-                size="md"
-                busy={signInMutation.isPending}
-                busyLabel={t("common.sending")}
-                onClick={handleSignIn}
-              >
-                {hasSignInError ? t("common.retry") : t("auth.signInSso")}
-              </Button>
+              providersQuery.data?.providers.map((provider) => (
+                <Button
+                  key={provider.id}
+                  variant="primary"
+                  size="md"
+                  busy={
+                    signInMutation.isPending && signInMutation.variables?.providerId === provider.id
+                  }
+                  disabled={
+                    signInMutation.isPending && signInMutation.variables?.providerId !== provider.id
+                  }
+                  busyLabel={t("common.sending")}
+                  onClick={() => handleSignIn(provider.id)}
+                >
+                  {signInMutation.isError &&
+                  !deniedReason &&
+                  signInMutation.variables?.providerId === provider.id
+                    ? t("auth.retryProvider", { provider: provider.name })
+                    : t("auth.signInProvider", { provider: provider.name })}
+                </Button>
+              ))
             )}
           </div>
         </Panel>

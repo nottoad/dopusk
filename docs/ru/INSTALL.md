@@ -109,7 +109,13 @@ Keycloak 26.8.2 или новее: служебный клиент настра�
 3. User profile: атрибут `email` доступен пользователям только для чтения; редактируют его только администраторы.
 4. SMTP: настроен. Новая учётная запись получает пароль письмом realm «set password»; без SMTP онбординг завершается ошибкой.
 
-**Клиент входа.** Конфиденциальный клиент (например, `dopusk-web`) с включённым standard flow и redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Его ID идёт в `auth.clientId`, секрет — в `DOPUSK_OIDC_CLIENT_SECRET`, issuer realm — в `auth.issuer`.
+**Клиент входа.** Конфиденциальный клиент (например, `dopusk-web`) с включённым standard flow и redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Его ID идёт в `auth.providers[].clientId`, секрет — в `DOPUSK_OIDC_CLIENT_SECRET`, issuer realm — в `auth.providers[].issuer`.
+
+В `auth.providers[]` задайте хотя бы один OIDC-провайдер: `id`, `name`, `type: oidc`, `issuer`, `clientId`, `clientSecretEnv` и необязательный `system`. Поле `system` связывает вход только с учётными записями соответствующей системы; без него внешняя учётная запись не создаётся. `auth.identitySystem` остаётся основной системой для онбординга. Автоматическое связывание существующих аккаунтов по email не поддерживается.
+
+При обновлении перенесите прежние поля единственного провайдера в список и сохраните точное значение старого `auth.providerId` в `id` (по умолчанию было `keycloak`). Этот идентификатор используется в сохранённых аккаунтах входа; его изменение лишит пользователей входа. Старые поля и `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` отклоняются при запуске. API предупреждает, если в сохранённых аккаунтах указан отсутствующий в списке провайдер.
+
+GitLab или другую систему с OIDC можно добавить рядом с Keycloak: укажите отдельные `id: gitlab`, `name: GitLab`, `type: oidc`, `issuer: https://git.example.com`, `clientId`, `clientSecretEnv` и при необходимости `system: gitlab`. Зарегистрируйте `{app.baseUrl}/api/auth/callback/gitlab`, области `openid`, `profile`, `email` и передайте секрет только API. Для дополнительных направлений используйте `networkPolicy.api.additionalIdps`.
 
 **Служебный клиент коннектора.** Рецепт со всеми политиками и разрешениями — в [`adr/0002-keycloak-service-client.md`](../adr/0002-keycloak-service-client.md); коротко:
 
@@ -246,9 +252,8 @@ systems:
 чьё членство коннектор должен сохранить. Разрешите `worker` исходящие
 HTTPS-соединения к `oauth2.googleapis.com` и `admin.googleapis.com`.
 
-Для входа через Google задайте `auth.issuer: https://accounts.google.com`,
-`auth.providerId: google`, `auth.hostedDomain: example.com` и
-`auth.identitySystem: workspace`. Возьмите `auth.clientId` и секрет OIDC для API
+Для входа через Google добавьте провайдера с `issuer: https://accounts.google.com`,
+`id: google`, `hostedDomain: example.com` и `system: workspace`. Возьмите его `clientId`, `clientSecretEnv` и секрет OIDC для API
 из отдельного клиента OAuth для веб-приложения. Зарегистрируйте адрес возврата
 `{app.baseUrl}/api/auth/callback/google`. Разрешите API доступ к провайдеру и
 адресам выдачи токена, данных пользователя и ключей из его документа обнаружения.
@@ -322,8 +327,8 @@ helm upgrade --install dopusk oci://ghcr.io/nottoad/charts/dopusk --version <cha
 |---|---|---|
 | `dopusk.example.com` | Публичный HTTPS-адрес панели | `app.baseUrl`, `httpRoute.hostnames[]` |
 | `admin@example.com` | Почта первого администратора | `bootstrapAdmin` |
-| `idp.example.com`, `main` | Хост и realm Keycloak | `auth.issuer`, `connection.baseUrl` и `connection.realm` системы Keycloak |
-| `dopusk-web`, `dopusk-service` | ID клиента входа и служебного клиента | `auth.clientId`, `connection.clientId` системы Keycloak |
+| `idp.example.com`, `main` | Хост и realm Keycloak | `auth.providers[].issuer`, `connection.baseUrl` и `connection.realm` системы Keycloak |
+| `dopusk-web`, `dopusk-service` | ID клиента входа и служебного клиента | `auth.providers[].clientId`, `connection.clientId` системы Keycloak |
 | `git.example.com` | Хост GitLab | `connection.baseUrl` системы GitLab |
 | `keycloak` | Имя OIDC-провайдера в учётных записях GitLab | `connection.oidcProvider` системы GitLab |
 | `example/tooling` | Группы, которыми может управлять коннектор | `connection.scope.groups` системы GitLab |
@@ -708,7 +713,7 @@ worker:
 - `extraEnvFrom` отдаёт каждый ключ указанного Secret или ConfigMap этому процессу как переменную. Называйте только объекты, ключи которых процесс может видеть: Secret с токенами коннекторов никогда не принадлежит `api`.
 - Chart сам рендерит `DOPUSK_ENV`, `DOPUSK_CONFIG` и `DOPUSK_CLOCK_FILE` и отклоняет их в `extraEnv`: инсталляция всегда работает в продакшене без сдвига часов. Chart не видит ключи за `extraEnvFrom`; не помещайте эти три и туда.
 - Имена томов `config` и `tmp` заняты chart.
-- Переменная `DOPUSK_*` переопределяет ту же настройку файла конфигурации для процесса, который её получает. Такая переменная есть только у скалярных настроек; у списка `systems` её нет. Задавайте переменную каждому процессу, который читает настройку: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_ISSUER`, `DOPUSK_AUTH_CLIENT_ID`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. У большинства есть соответствующий ключ в values chart; предпочитайте его.
+- Переменная `DOPUSK_*` переопределяет ту же настройку файла конфигурации для процесса, который её получает. Такая переменная есть только у скалярных настроек; у списка `systems` её нет. Задавайте переменную каждому процессу, который читает настройку: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. У большинства есть соответствующий ключ в values chart; предпочитайте его.
 - Четыре runtime-переменные процесса настраивают привязку HTTP и статические файлы вне YAML-конфигурации: `DOPUSK_HOST` (адрес привязки, по умолчанию `0.0.0.0`, откатывается к `HOST`), `DOPUSK_PORT` (HTTP-порт `api`, по умолчанию `3000`, откатывается к `PORT`; образ контейнера задаёт `DOPUSK_PORT=3000`), `DOPUSK_WORKER_PORT` (HTTP-порт проб `worker`, по умолчанию `3001`, откатывается к `DOPUSK_PORT`, затем к `PORT` — задайте `DOPUSK_WORKER_PORT` явно, когда запускаете `worker` из образа контейнера, чтобы он не привязывался к `3000`) и `DOPUSK_STATIC_DIR` (каталог с собранными веб-файлами, которые отдаёт `api`; в образе контейнера задан `/app/apps/web/dist`).
 - `extraVolumes` и `extraVolumeMounts` не проверяются дальше имён; ошибка в источнике тома проявится при допуске пода Kubernetes.
 
@@ -811,18 +816,21 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 | Ключ | По умолчанию | Задаёт |
 |---|---|---|
-| `app.baseUrl` | `https://dopusk.example.com` | Публичный URL панели: база ссылок в уведомлениях и redirect URI OIDC `{app.baseUrl}/api/auth/callback/{auth.providerId}` |
+| `app.baseUrl` | `https://dopusk.example.com` | Публичный URL панели: база ссылок в уведомлениях и redirect URI OIDC `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | пусто | Почта первого администратора; пусто или адрес почты |
 | `reconcileCeiling` | пусто | Аварийный выключатель сверки: понижает каждую систему максимум до этого режима. `observe` или `off`; пусто сохраняет потолки систем. `enforce` отклоняется: он задаётся на систему |
 | `telemetry.enabled` | `true` | Разрешает worker отправлять [анонимные отчёты](../TELEMETRY.md) (англ.). Чтобы отключить отправку для инсталляции, задайте `false` |
-| `auth.issuer` | `https://idp.example.com/realms/main` | OIDC issuer для входа |
-| `auth.providerId` | `keycloak` | Постоянный идентификатор провайдера входа в callback URL и сохранённой привязке аккаунта |
-| `auth.hostedDomain` | не задано | Если указан домен для входа, проверенный ID-токен должен содержать совпадающий claim `hd` |
-| `auth.scopes` | `[openid, profile, email]` | Области доступа OIDC, которые запрашиваются при входе |
-| `auth.clientId` | `dopusk-web` | Клиент входа OIDC |
-| `auth.clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Имя переменной, которая держит секрет клиента входа |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer для входа |
+| `auth.providers[].id` | `keycloak` | Постоянный идентификатор провайдера входа в callback URL и сохранённой привязке аккаунта |
+| `auth.providers[].name` | `Keycloak` | Название провайдера входа на экране |
+| `auth.providers[].type` | `oidc` | Протокол входа; поддерживается только `oidc` |
+| `auth.providers[].system` | не задано | Необязательная система, чьи внешние аккаунты соответствуют идентификаторам пользователей провайдера |
+| `auth.providers[].hostedDomain` | не задано | Если указан домен для входа, проверенный ID-токен должен содержать совпадающий claim `hd` |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Области доступа OIDC, которые запрашиваются при входе |
+| `auth.providers[].clientId` | `dopusk-web` | Клиент входа OIDC |
+| `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Имя переменной, которая держит секрет клиента входа |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Имя переменной, которая держит секрет сессии |
-| `auth.identitySystem` | `keycloak` | Код системы, учётные записи которой несут идентификатор входа; должен совпадать с одним из `systems[].code` |
+| `auth.identitySystem` | `keycloak` | Основная система для онбординга; должна совпадать с одним из `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
 | `systems[].code` | — | Код системы, уникальный среди систем |
 | `systems[].name` | — | Имя системы в панели |
@@ -855,7 +863,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `secrets.api.existingSecret` | `dopusk-api-secrets` | Secret `api`; имя Secret, который chart создаёт с `secrets.create` |
 | `secrets.api.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Ключ со строкой подключения роли приложения |
 | `secrets.api.sessionSecretKey` | `DOPUSK_AUTH_SECRET` | Ключ с секретом сессии |
-| `secrets.api.oidcClientSecretKey` | `DOPUSK_OIDC_CLIENT_SECRET` | Ключ с секретом клиента входа |
+| Ключи Secret для API | `clientSecretEnv` провайдера | Имя переменной провайдера используется как ключ Secret |
 | `secrets.api.stringData` | `{}` | Ключ → значение Secret `api`; только с `secrets.create: true` |
 | `secrets.worker.existingSecret` | `dopusk-worker-secrets` | Secret `worker` |
 | `secrets.worker.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Ключ со строкой подключения роли приложения |

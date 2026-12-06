@@ -19,7 +19,7 @@ export interface CliApp {
 }
 
 const CLI_USAGE =
-  "Usage: dopusk <config print | migrate | api | admin | audit verify | worker | keycloak-setup>";
+  "Usage: dopusk <config print | migrate | api | admin | audit verify | worker | keycloak-setup | vpn-ca init>";
 
 export function createCli(deps: CliDeps): CliApp {
   return {

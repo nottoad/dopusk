@@ -39,14 +39,24 @@ it("restores a separately granted GitLab membership with open drift in observe m
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab",
         DOPUSK_DATABASE_URL: tdb.appUrl,
       },
       {
         profile: "worker",
         yaml: JSON.stringify({
+          auth: {
+            providers: [
+              {
+                id: "keycloak",
+                name: "Keycloak",
+                type: "oidc",
+                issuer: "https://idp.example.com/realms/main",
+                clientId: "dopusk-web",
+                clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+              },
+            ],
+          },
           systems: [
             {
               code: "gitlab",

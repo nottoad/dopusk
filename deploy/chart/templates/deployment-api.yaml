@@ -65,11 +65,17 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.api.existingSecret }}
                   key: {{ .Values.secrets.api.sessionSecretKey }}
-            - name: {{ .Values.auth.clientSecretEnv }}
+            {{- $oidcEnvNames := list }}
+            {{- range .Values.auth.providers }}
+            {{- if not (has .clientSecretEnv $oidcEnvNames) }}
+            {{- $oidcEnvNames = append $oidcEnvNames .clientSecretEnv }}
+            - name: {{ .clientSecretEnv }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.api.existingSecret }}
-                  key: {{ .Values.secrets.api.oidcClientSecretKey }}
+                  name: {{ $.Values.secrets.api.existingSecret }}
+                  key: {{ .clientSecretEnv }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.api.extraEnv }}
             {{- include "dopusk.extraEnv" . | nindent 12 }}
             {{- end }}
