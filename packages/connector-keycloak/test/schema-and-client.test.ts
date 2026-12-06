@@ -236,6 +236,49 @@ describe("Keycloak connector schema", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("validates directRoles mode and keep role identifiers with remove as default", () => {
+    const empty = keycloakConnectionSchema.parse({
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+      directRoles: {},
+    }) as Record<string, unknown>;
+    expect(empty.directRoles).toEqual({ mode: "remove", keep: [] });
+
+    const configured = keycloakConnectionSchema.parse({
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+      directRoles: {
+        mode: "ignore",
+        keep: ["realm: app-viewer ", "client: sample-app : sample-reader "],
+      },
+    }) as Record<string, unknown>;
+    expect(configured.directRoles).toEqual({
+      mode: "ignore",
+      keep: ["realm:app-viewer", "client:sample-app:sample-reader"],
+    });
+
+    for (const badDirectRoles of [
+      { mode: "keep" },
+      { modes: "ignore" },
+      { keep: ["app-viewer"] },
+      { keep: ["realm:"] },
+      { keep: ["realm:   "] },
+      { keep: ["client:sample-app"] },
+      { keep: ["client:sample-app:"] },
+      { keep: ["client::sample-reader"] },
+    ]) {
+      const parsed = keycloakConnectionSchema.safeParse({
+        baseUrl: "https://idp.example.com",
+        realm: "main",
+        clientId: "dopusk-service",
+        directRoles: badDirectRoles,
+      });
+      expect(parsed.success).toBe(false);
+    }
+  });
 });
 
 describe("Keycloak connector client behavior", () => {
@@ -341,6 +384,157 @@ describe("Keycloak connector client behavior", () => {
     expect(check.version).toBeUndefined();
     expect(check.warnings).toEqual([]);
     expect(check.missingPermissions).toEqual(["roles_view"]);
+  });
+
+  it("reports missing users_map_roles when directRoles.mode is remove (default) and stays silent when ignore", async () => {
+    const mockFetch = (options: {
+      users: Array<{ id: string; username: string; access?: Record<string, boolean> }>;
+      serviceAccount?: { id: string; username: string; access?: Record<string, boolean> };
+    }) => {
+      return async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/protocol/openid-connect/token")) {
+          return new Response(JSON.stringify({ access_token: "tok-1", expires_in: 300 }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/admin/serverinfo")) {
+          return new Response(JSON.stringify(REAL_KEYCLOAK_SERVERINFO), { status: 200 });
+        }
+        if (url.endsWith("/admin/realms/main")) {
+          return new Response(JSON.stringify({ adminPermissionsEnabled: true }), { status: 200 });
+        }
+        if (url.includes("/users?")) {
+          return new Response(JSON.stringify(options.users), { status: 200 });
+        }
+        if (options.serviceAccount) {
+          if (url.includes("/clients?clientId=dopusk-service")) {
+            return new Response(
+              JSON.stringify([{ id: "client-svc", clientId: "dopusk-service" }]),
+              { status: 200 },
+            );
+          }
+          if (url.endsWith("/clients/client-svc/service-account-user")) {
+            return new Response(
+              JSON.stringify({
+                id: options.serviceAccount.id,
+                username: options.serviceAccount.username,
+              }),
+              { status: 200 },
+            );
+          }
+          if (url.endsWith(`/users/${options.serviceAccount.id}`)) {
+            return new Response(JSON.stringify(options.serviceAccount), { status: 200 });
+          }
+        }
+        return new Response("[]", { status: 200 });
+      };
+    };
+
+    const baseConnection = {
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+    };
+    const secrets = { clientSecretEnv: "super-secret-kc-client-value" };
+
+    // Unprotected user without mapRoles -> missing users_map_roles by default.
+    const oldRecipeFetch = mockFetch({
+      users: [
+        {
+          id: "u-admin",
+          username: "admin",
+          access: { view: true, manage: false, mapRoles: false },
+        },
+        {
+          id: "u-alice",
+          username: "alice",
+          access: { view: true, manage: true, mapRoles: false },
+        },
+      ],
+    });
+    const oldDefault = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      { fetch: oldRecipeFetch },
+    );
+    const oldDefaultCheck = await oldDefault.check();
+    expect(oldDefaultCheck).toMatchObject({ reachable: true, error: { code: "system_denied" } });
+    expect(oldDefaultCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+    // Mode ignore stays silent on the same realm.
+    const oldIgnore = createKeycloakConnector(
+      { connection: { ...baseConnection, directRoles: { mode: "ignore" } }, secrets },
+      { fetch: oldRecipeFetch },
+    );
+    const oldIgnoreCheck = await oldIgnore.check();
+    expect(oldIgnoreCheck.reachable).toBe(true);
+    expect(oldIgnoreCheck.missingPermissions).toEqual([]);
+    expect(oldIgnoreCheck.error).toBeUndefined();
+
+    // Unprotected user with mapRoles -> passes.
+    const updatedConnector = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-alice",
+              username: "alice",
+              access: { view: true, manage: true, mapRoles: true },
+            },
+          ],
+        }),
+      },
+    );
+    const updatedCheck = await updatedConnector.check();
+    expect(updatedCheck.reachable).toBe(true);
+    expect(updatedCheck.missingPermissions).toEqual([]);
+
+    // Realm with only protected users falls back to the service account user.
+    const protectedOnlyOld = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-admin",
+              username: "admin",
+              access: { view: true, manage: false, mapRoles: false },
+            },
+          ],
+          serviceAccount: {
+            id: "u-svc",
+            username: "service-account-dopusk-service",
+            access: { view: true, manage: true, mapRoles: false },
+          },
+        }),
+      },
+    );
+    const protectedOnlyOldCheck = await protectedOnlyOld.check();
+    expect(protectedOnlyOldCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+    const protectedOnlyNew = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-admin",
+              username: "admin",
+              access: { view: true, manage: false, mapRoles: false },
+            },
+          ],
+          serviceAccount: {
+            id: "u-svc",
+            username: "service-account-dopusk-service",
+            access: { view: true, manage: true, mapRoles: true },
+          },
+        }),
+      },
+    );
+    const protectedOnlyNewCheck = await protectedOnlyNew.check();
+    expect(protectedOnlyNewCheck.reachable).toBe(true);
+    expect(protectedOnlyNewCheck.missingPermissions).toEqual([]);
   });
 
   it("reports failure when admin probes return 401 after token refresh or unexpected status", async () => {

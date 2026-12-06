@@ -585,7 +585,10 @@ describe("Keycloak permission setup parity", () => {
       );
       await setupKeycloakFixturePermissions(fixtureAdmin, options);
 
-      expect(snapshotResult(fixtureState)).toEqual(snapshotResult(cliState));
+      const cliSnapshot = snapshotResult(cliState);
+      expect(snapshotResult(fixtureState)).toEqual(cliSnapshot);
+      const usersAllow = cliSnapshot.permissions.find((p) => p.name === "dopusk-users-allow");
+      expect(usersAllow?.scopes).toContain("map-roles");
     } finally {
       await cliServer.stop(true);
       await fixtureServer.stop(true);
