@@ -621,6 +621,58 @@ describe("Keycloak connector client behavior", () => {
     expect((await check(false)).missingPermissions.map(String)).toEqual(["users_map_roles"]);
   });
 
+  it("stops probing users_map_roles once the service account lookup finds Keycloak unavailable", async () => {
+    const calls: string[] = [];
+    const protectedPage = Array.from({ length: 20 }, (_, index) => ({
+      id: `u-admin-${index}`,
+      access: { manage: false },
+    }));
+    const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+    const check = await createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "super-secret-kc-client-value" },
+      },
+      {
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          calls.push(`${url.pathname}${url.search}`);
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return json({ access_token: "tok-1", expires_in: 300 });
+          }
+          if (url.pathname === "/admin/serverinfo") return json(REAL_KEYCLOAK_SERVERINFO);
+          if (url.pathname === "/admin/realms/main") {
+            return json({ adminPermissionsEnabled: true });
+          }
+          if (url.searchParams.get("clientId") === "dopusk-service") {
+            return new Response("{}", { status: 500 });
+          }
+          if (url.pathname.endsWith("/users")) {
+            return json(
+              url.searchParams.get("first") === "0"
+                ? protectedPage
+                : [{ id: "u-alice", access: { manage: true } }],
+            );
+          }
+          if (url.pathname.endsWith("/users/u-alice")) {
+            return json({ id: "u-alice", access: { manage: true, mapRoles: false } });
+          }
+          return json([]);
+        },
+      },
+    ).check();
+
+    expect(check).toMatchObject({ reachable: false, error: { code: "system_unavailable" } });
+    expect({ missing: check.missingPermissions.map(String), lastCall: calls.at(-1) }).toEqual({
+      missing: [],
+      lastCall: "/admin/realms/main/clients?clientId=dopusk-service",
+    });
+  });
+
   it("reports failure when admin probes return 401 after token refresh or unexpected status", async () => {
     const missingScopeConnector = createKeycloakConnector(
       {
