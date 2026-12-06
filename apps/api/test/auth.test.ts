@@ -8,7 +8,7 @@ import {
   startKeycloakFixture,
 } from "@dopusk/connector-keycloak/testing";
 import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
-import { requireAdmin, requireOwnerOf } from "@dopusk/core";
+import { createOutbox, offboardPerson, requireAdmin, requireOwnerOf } from "@dopusk/core";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
@@ -743,18 +743,45 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   }, 60_000);
 
   it("refuses an offboarded person through either provider", async () => {
+    const adminPerson = await ownerDb
+      .insertInto("person")
+      .values({
+        login: "multi-offboard-admin",
+        full_name: "Offboard Admin",
+        email: "multi-offboard-admin@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const actor = {
+      kind: "user" as const,
+      userId: "multi-offboard-admin",
+      personId: Number(adminPerson.id),
+      login: "multi-offboard-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+    const outbox = createOutbox({ boss: createTestBoss(testDb) });
     for (const username of ["disablefirst", "disablesecond"]) {
-      await ownerDb
+      const person = await ownerDb
         .insertInto("person")
         .values({
           login: username,
           full_name: username,
           email: `${username}@example.com`,
           kind: "employee",
-          status: "disabled",
-          disabled_at: clock.now(),
+          status: "active",
         })
-        .execute();
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await offboardPerson(
+        appDb,
+        actor,
+        Number(person.id),
+        { justification: "Departure" },
+        { clock, outbox, connectorSchemas: {} },
+      );
     }
     const srv = await startTestServer({ registration: "open", multiple: true });
     try {
