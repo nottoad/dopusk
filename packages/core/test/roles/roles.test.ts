@@ -497,7 +497,7 @@ describe("core roles, bootstrap, and CLI operations", () => {
       id: "cli-u-legacy-space",
       login: "legacy.cli.space",
       name: "Legacy CLI Space",
-      email: " Legacy.Cli@Example.COM ",
+      email: "legacy.cli@example.com",
       role: "user",
     });
     const promotedLegacy = await cliSetUserRole(db, {

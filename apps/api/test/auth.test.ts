@@ -9,7 +9,7 @@ import {
 } from "@dopusk/connector-keycloak/testing";
 import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
 import { createOutbox, offboardPerson, requireAdmin, requireOwnerOf } from "@dopusk/core";
-import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
+import { type DopuskDatabase, migrateToLatest, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
@@ -664,6 +664,154 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
 
   afterAll(async () => {
     await Promise.all([kc?.stop().catch(() => {}), testDb?.stop().catch(() => {})]);
+  }, 60_000);
+
+  it("links migrated legacy emails on a trusted HTTP callback and rejects untrusted email", async () => {
+    const cases = [
+      {
+        id: "space",
+        legacy: " Legacy.Callback.Space@Example.COM ",
+        email: "legacy.callback.space@example.com",
+      },
+      {
+        id: "tab",
+        legacy: "\tLegacy.Callback.Tab@Example.COM\t",
+        email: "legacy.callback.tab@example.com",
+      },
+      {
+        id: "nbsp",
+        legacy: "\u00A0Legacy.Callback.Nbsp@Example.COM\u00A0",
+        email: "legacy.callback.nbsp@example.com",
+      },
+      {
+        id: "nfd",
+        legacy: "Legacy.Callback.Jose\u0301@Example.COM",
+        email: "legacy.callback.jos\u00E9@example.com",
+      },
+      {
+        id: "untrusted",
+        legacy: " Legacy.Callback.Untrusted@Example.COM ",
+        email: "legacy.callback.untrusted@example.com",
+      },
+    ] as const;
+    await sql`DROP INDEX auth_user_normalized_email_uq`.execute(ownerDb);
+    await sql`DELETE FROM kysely_migration WHERE name = '022_auth_user_email_identity'`.execute(
+      ownerDb,
+    );
+    for (const item of cases) {
+      const person = await ownerDb
+        .insertInto("person")
+        .values({ login: `migrated-${item.id}`, full_name: "Migrated User" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await ownerDb
+        .insertInto("auth_user")
+        .values({
+          id: `migrated-${item.id}`,
+          name: "Migrated User",
+          email: item.legacy,
+          email_verified: true,
+          person_id: person.id,
+          locale: "en",
+        })
+        .execute();
+      await ownerDb
+        .insertInto("auth_account")
+        .values({
+          id: `old-account-${item.id}`,
+          user_id: `migrated-${item.id}`,
+          provider_id: "keycloak",
+          account_id: `old-sub-${item.id}`,
+        })
+        .execute();
+    }
+    await migrateToLatest(ownerDb);
+    const provider = startWorkspaceProvider();
+    try {
+      const srv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: provider.issuer,
+        secondEmailTrust: "claim",
+      });
+      try {
+        for (const item of cases) {
+          const before = await countAuthTableRows();
+          const jar = new CookieJar();
+          const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: srv.baseUrl },
+            body: JSON.stringify({
+              provider: "second",
+              callbackURL: "/",
+              errorCallbackURL: "/login",
+            }),
+            redirect: "manual",
+          });
+          expect(init.status).toBe(200);
+          jar.updateFromResponse(init);
+          const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+          const callback = await fetch(
+            provider.callbackUrl(authorizeUrl, {
+              sub: `migrated-second-${item.id}`,
+              email: item.email,
+              emailVerified: item.id !== "untrusted",
+            }),
+            { headers: { cookie: jar.header() }, redirect: "manual" },
+          );
+          expect(callback.status).toBe(302);
+          jar.updateFromResponse(callback);
+          if (item.id === "untrusted") {
+            expect(jar.has("better-auth.session_token")).toBe(false);
+            expect(
+              new URL(
+                requireValue(callback.headers.get("location"), "redirect"),
+                srv.baseUrl,
+              ).searchParams.get("error"),
+            ).toBe("account_not_linked");
+            expect(await countAuthTableRows()).toEqual(before);
+            continue;
+          }
+          expect(jar.has("better-auth.session_token"), item.id).toBe(true);
+          const user = await ownerDb
+            .selectFrom("auth_user")
+            .select(["id", "email"])
+            .where("id", "=", `migrated-${item.id}`)
+            .executeTakeFirstOrThrow();
+          expect(user.email).toBe(item.email);
+          expect((await countAuthTableRows()).authUser).toBe(before.authUser);
+          const accounts = await ownerDb
+            .selectFrom("auth_account")
+            .select(["provider_id", "account_id"])
+            .where("user_id", "=", user.id)
+            .orderBy("provider_id")
+            .execute();
+          expect(accounts).toEqual([
+            { provider_id: "keycloak", account_id: `old-sub-${item.id}` },
+            { provider_id: "second", account_id: `migrated-second-${item.id}` },
+          ]);
+          const audits = await ownerDb
+            .selectFrom("audit_event")
+            .select("details")
+            .where("action", "=", "auth_account.linked")
+            .execute();
+          expect(
+            audits.some(
+              ({ details }) =>
+                typeof details === "object" &&
+                details !== null &&
+                !Array.isArray(details) &&
+                details.userId === user.id &&
+                details.providerId === "second",
+            ),
+          ).toBe(true);
+        }
+      } finally {
+        await srv.stop();
+      }
+    } finally {
+      provider.stop();
+    }
   }, 60_000);
 
   it("lists both providers and creates a session through each realm", async () => {
@@ -2089,7 +2237,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     { trust: "never", verified: true },
     { trust: "claim", verified: false },
   ] as const)(
-    "refuses a legacy email collision through an external account with $trust trust",
+    "refuses an email collision through an external account with $trust trust",
     async ({ trust, verified }) => {
       const provider = startWorkspaceProvider();
       const srv = await startTestServer({
@@ -2110,7 +2258,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           .values({
             id: `legacy-owner-${trust}`,
             name: "Legacy Owner",
-            email: ` Legacy-${trust}@Example.COM `,
+            email: `legacy-${trust}@example.com`,
             email_verified: true,
             person_id: existing.id,
             locale: "en",

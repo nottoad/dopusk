@@ -52,22 +52,22 @@ describe("normalizeEmail and findEmailIdentity", () => {
     ["NFD to NFC", "Jose\u0301@Example.COM", "jos\u00E9@example.com"],
     ["NFC unchanged", "jos\u00E9@example.com", "jos\u00E9@example.com"],
     ["only SQL-set edge whitespace", " \t\r\n\u00A0 ", ""],
-    ["non-SQL em-space preserved", "\u2003User@Example.COM\u2003", "\u2003user@example.com\u2003"],
+    ["em spaces", "\u2003User@Example.COM\u2003", "user@example.com"],
+    ["Turkish capital dotted I", "İ@Example.COM", "i\u0307@example.com"],
+    ["Greek final sigma", "ΟΣ@Example.COM", "ος@example.com"],
   ] as const)("normalizes %s consistently", (_label, input, expected) => {
     expect(normalizeEmail(input)).toBe(expected);
   });
 
-  it("normalizes raw email arguments inside findEmailIdentity and emits the SQL normalizer expression", async () => {
+  it("normalizes raw email arguments and compares stored emails directly", async () => {
     const queries: CompiledQuery[] = [];
     const db = createRecordingDb(queries);
     try {
       await findEmailIdentity(db, "\t\u00A0Jose\u0301@Example.COM\r\n");
       expect(queries).toHaveLength(2);
       for (const query of queries) {
-        expect(query.sql).toContain("lower(regexp_replace(normalize(");
-        expect(query.sql).toContain(
-          ", NFC), '^[ \\t\\n\\r\\u00A0]+|[ \\t\\n\\r\\u00A0]+$', '', 'g'))",
-        );
+        expect(query.sql).toMatch(/"(?:auth_user|person)"\."email" = \$1/);
+        expect(query.sql).not.toMatch(/lower\(|regexp_replace\(|normalize\(/i);
         expect(query.parameters[0]).toBe("jos\u00E9@example.com");
       }
 

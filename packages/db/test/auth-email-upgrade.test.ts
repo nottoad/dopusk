@@ -14,6 +14,13 @@ const DUPLICATE_CASES = [
     legacy: "\u00A0Legacy.Nbsp@Example.COM\u00A0",
     canonical: "legacy.nbsp@example.com",
   },
+  {
+    id: "em-space",
+    legacy: "\u2003Legacy.Em@Example.COM\u2003",
+    canonical: "legacy.em@example.com",
+  },
+  { id: "dotted-i", legacy: "İ@Example.COM", canonical: "i\u0307@example.com" },
+  { id: "final-sigma", legacy: "ΟΣ@Example.COM", canonical: "ος@example.com" },
   { id: "case", legacy: "Legacy.Case@Example.COM", canonical: "legacy.case@example.com" },
   { id: "nfd", legacy: "Legacy.Jose\u0301@Example.COM", canonical: "legacy.jos\u00E9@example.com" },
   {
@@ -47,6 +54,10 @@ it("rejects normalized duplicate auth emails during upgrade and after migration"
       expect(failed.error, `expected duplicate refusal for ${item.id}`).toBeDefined();
       expect(String(failed.error)).toMatch(/duplicate.*auth_user.*email/i);
       expect(String(failed.error)).toMatch(/resolve/i);
+      expect(String(failed.error)).toContain(legacyId);
+      expect(String(failed.error)).toContain(dupId);
+      expect(String(failed.error)).not.toContain(item.legacy);
+      expect(String(failed.error)).not.toContain(item.canonical);
 
       await db.deleteFrom("auth_user").where("id", "=", dupId).execute();
     }
@@ -54,7 +65,15 @@ it("rejects normalized duplicate auth emails during upgrade and after migration"
     expect((await migrator.migrateToLatest()).error).toBeUndefined();
 
     for (const item of DUPLICATE_CASES) {
-      await expect(insert(`legacy-${item.id}-3`, item.canonical)).rejects.toMatchObject({
+      const row = await db
+        .selectFrom("auth_user")
+        .select("email")
+        .where("id", "=", `legacy-${item.id}-1`)
+        .executeTakeFirstOrThrow();
+      expect(row.email, item.id).toBe(
+        item.id === "nfc-vs-nfd" ? "legacy.nfc.jos\u00E9@example.com" : item.canonical,
+      );
+      await expect(insert(`legacy-${item.id}-3`, row.email)).rejects.toMatchObject({
         code: "23505",
       });
     }
