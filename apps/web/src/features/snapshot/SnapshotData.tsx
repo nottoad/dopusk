@@ -44,7 +44,7 @@ export function SnapshotData({
 
   return (
     <div className="col gap-ui-4 items-start">
-      <div className="row gap-ui-8 flex-nowrap">
+      <div className="row gap-ui-8 flex-wrap">
         {hasSnapshot ? (
           <span className={isStale ? "sm st warn whitespace-nowrap" : "sm mu whitespace-nowrap"}>
             {t("common.dataAsOf", { time: formattedTime })}

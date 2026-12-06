@@ -75,7 +75,10 @@ export function Table<T>({
         <tr>
           {renderAnchor ? <th className="tbl-anchor" /> : null}
           {columns.map((col) => (
-            <th key={col.key} className={col.align === "right" ? "num" : undefined}>
+            <th
+              key={col.key}
+              className={col.isActions ? "act" : col.align === "right" ? "num" : undefined}
+            >
               {col.header}
             </th>
           ))}
