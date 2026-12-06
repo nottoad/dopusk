@@ -139,11 +139,30 @@ function importAccessLevelLabel(
   return accessLevelLabel(level, t);
 }
 
-function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
-  if (!(key in record)) return record;
-  const next = { ...record };
-  delete next[key];
-  return next;
+interface GroupSelection {
+  manualPaths: string[];
+  autoRoots: string[];
+  excludedPaths: string[];
+}
+
+function resolveSelection(
+  selection: GroupSelection,
+  selectablePaths: ReadonlySet<string>,
+  recommendedDescendantsByRoot: ReadonlyMap<string, readonly string[]>,
+) {
+  const manual = new Set(selection.manualPaths.filter((path) => selectablePaths.has(path)));
+  const excluded = new Set(selection.excludedPaths);
+  const paths = new Set(manual);
+  const autoSelectedByRoot: Record<string, string[]> = {};
+  for (const root of selection.autoRoots) {
+    if (!manual.has(root)) continue;
+    const descendants = (recommendedDescendantsByRoot.get(root) ?? []).filter(
+      (path) => selectablePaths.has(path) && !excluded.has(path) && !manual.has(path),
+    );
+    if (descendants.length > 0) autoSelectedByRoot[root] = descendants;
+    for (const path of descendants) paths.add(path);
+  }
+  return { paths: Array.from(paths), autoSelectedByRoot };
 }
 
 export function CatalogImportGroupsStep({
@@ -172,9 +191,6 @@ export function CatalogImportGroupsStep({
   const applyMutation = useMutation(importGroupsApplyMutationOptions());
 
   const [formError, setFormError] = useState<string | null>(null);
-  const [autoSelectedByRoot, setAutoSelectedByRoot] = useState<Record<string, readonly string[]>>(
-    {},
-  );
   const initializedKeyRef = useRef<string | null>(null);
 
   const groupsFormSchema = useMemo(
@@ -187,13 +203,18 @@ export function CatalogImportGroupsStep({
 
   const form = useForm({
     defaultValues: {
-      paths: [] as string[],
+      selection: { manualPaths: [], autoRoots: [], excludedPaths: [] } as GroupSelection,
       accessLevels: {} as Record<string, string>,
       maxAccessLevels: {} as Record<string, string>,
     },
     onSubmit: async ({ value }) => {
       setFormError(null);
-      const parsed = groupsFormSchema.safeParse(value);
+      const { paths } = resolveSelection(
+        value.selection,
+        new Set(selectablePaths),
+        recommendedDescendantsByRoot,
+      );
+      const parsed = groupsFormSchema.safeParse({ paths });
       if (!parsed.success) {
         setFormError(parsed.error.issues[0]?.message ?? t("catalogImport.err.selectGroups"));
         return;
@@ -335,7 +356,7 @@ export function CatalogImportGroupsStep({
     const groupsSignature = preview.groups
       .map(
         (g) =>
-          `${g.path}:${g.state}:${g.skipReason ?? ""}:${g.suggestionReason ?? ""}:${g.recommended ?? ""}:${g.suggestedAccessLevel ?? ""}:${g.suggestedMaxLevel ?? ""}`,
+          `${g.path}:${g.parentPath ?? ""}:${g.state}:${g.skipReason ?? ""}:${g.suggestionReason ?? ""}:${g.recommended ?? ""}:${g.suggestedAccessLevel ?? ""}:${g.suggestedMaxLevel ?? ""}`,
       )
       .join("|");
     const initKey = `${selectedSystemCode}:${preview.snapshotAt ?? "missing"}:${groupsSignature}`;
@@ -350,22 +371,24 @@ export function CatalogImportGroupsStep({
         })
         .map((g) => g.path);
       const defaultSet = new Set(defaultSelected);
-      const nextAutoSelected: Record<string, readonly string[]> = {};
+      const autoRoots: string[] = [];
+      const autoPaths = new Set<string>();
       if (tree) {
         for (const [rootPath, row] of tree.entries()) {
           if (row.depth !== 0 || !defaultSet.has(rootPath)) continue;
-          const autoChildren = (recommendedDescendantsByRoot.get(rootPath) ?? []).filter((p) =>
-            defaultSet.has(p),
-          );
-          if (autoChildren.length > 0) {
-            nextAutoSelected[rootPath] = autoChildren;
+          autoRoots.push(rootPath);
+          for (const path of recommendedDescendantsByRoot.get(rootPath) ?? []) {
+            if (defaultSet.has(path)) autoPaths.add(path);
           }
         }
       }
-      form.setFieldValue("paths", defaultSelected);
+      form.setFieldValue("selection", {
+        manualPaths: defaultSelected.filter((path) => !autoPaths.has(path)),
+        autoRoots,
+        excludedPaths: [],
+      });
       form.setFieldValue("accessLevels", {});
       form.setFieldValue("maxAccessLevels", {});
-      setAutoSelectedByRoot(nextAutoSelected);
       setFormError(null);
     }
   }, [form, isGitLab, preview, recommendedDescendantsByRoot, selectedSystemCode, tree]);
@@ -397,7 +420,12 @@ export function CatalogImportGroupsStep({
 
   return (
     <form.Subscribe selector={(s) => s.values}>
-      {({ paths: selectedPaths, accessLevels, maxAccessLevels }) => {
+      {({ selection, accessLevels, maxAccessLevels }) => {
+        const { paths: selectedPaths, autoSelectedByRoot } = resolveSelection(
+          selection,
+          new Set(selectablePaths),
+          recommendedDescendantsByRoot,
+        );
         const selectedSet = new Set(selectedPaths);
         const allVisibleSelected =
           visibleSelectablePaths.length > 0 &&
@@ -405,84 +433,54 @@ export function CatalogImportGroupsStep({
 
         const toggleAllVisible = () => {
           setFormError(null);
+          const visibleSet = new Set(visibleSelectablePaths);
           if (allVisibleSelected) {
-            const visibleSet = new Set(visibleSelectablePaths);
-            form.setFieldValue(
-              "paths",
-              selectedPaths.filter((p) => !visibleSet.has(p)),
-            );
-            setAutoSelectedByRoot((prev) => {
-              const next: Record<string, readonly string[]> = {};
-              for (const [rootPath, autoPaths] of Object.entries(prev)) {
-                const remaining = autoPaths.filter((p) => !visibleSet.has(p));
-                if (remaining.length > 0) next[rootPath] = remaining;
-              }
-              return next;
+            form.setFieldValue("selection", {
+              manualPaths: selection.manualPaths.filter((path) => !visibleSet.has(path)),
+              autoRoots: selection.autoRoots.filter((path) => !visibleSet.has(path)),
+              excludedPaths: Array.from(
+                new Set([...selection.excludedPaths, ...visibleSelectablePaths]),
+              ),
             });
             return;
           }
-          const next = new Set(selectedPaths);
-          for (const path of visibleSelectablePaths) {
-            next.add(path);
-          }
-          form.setFieldValue("paths", Array.from(next));
+          form.setFieldValue("selection", {
+            ...selection,
+            manualPaths: [
+              ...selection.manualPaths,
+              ...visibleSelectablePaths.filter((path) => !selectedSet.has(path)),
+            ],
+            excludedPaths: selection.excludedPaths.filter((path) => !visibleSet.has(path)),
+          });
         };
 
         const toggleOne = (path: string) => {
           setFormError(null);
           const treeRow = tree?.get(path);
           if (selectedSet.has(path)) {
-            if (treeRow?.depth === 0) {
-              const autoSet = new Set(autoSelectedByRoot[path] ?? []);
-              form.setFieldValue(
-                "paths",
-                selectedPaths.filter((p) => p !== path && !autoSet.has(p)),
-              );
-              setAutoSelectedByRoot((prev) => omitKey(prev, path));
-              return;
-            }
-            form.setFieldValue(
-              "paths",
-              selectedPaths.filter((p) => p !== path),
-            );
-            if (treeRow) {
-              setAutoSelectedByRoot((prev) => {
-                const existing = prev[treeRow.rootPath];
-                if (!existing?.includes(path)) return prev;
-                const remaining = existing.filter((p) => p !== path);
-                return remaining.length === 0
-                  ? omitKey(prev, treeRow.rootPath)
-                  : { ...prev, [treeRow.rootPath]: remaining };
-              });
-            }
-            return;
-          }
-
-          if (treeRow?.depth === 0) {
-            const newlyAutoSelected = (recommendedDescendantsByRoot.get(path) ?? []).filter(
-              (descendantPath) => !selectedSet.has(descendantPath),
-            );
-            form.setFieldValue("paths", [...selectedPaths, path, ...newlyAutoSelected]);
-            setAutoSelectedByRoot((prev) => {
-              const existingAuto = (prev[path] ?? []).filter((p) => selectedSet.has(p));
-              const merged = Array.from(new Set([...existingAuto, ...newlyAutoSelected]));
-              return merged.length === 0 ? omitKey(prev, path) : { ...prev, [path]: merged };
+            form.setFieldValue("selection", {
+              manualPaths: selection.manualPaths.filter((item) => item !== path),
+              autoRoots: selection.autoRoots.filter((root) => root !== path),
+              excludedPaths: Array.from(new Set([...selection.excludedPaths, path])),
             });
             return;
           }
-
-          form.setFieldValue("paths", [...selectedPaths, path]);
+          const descendants =
+            treeRow?.depth === 0 ? (recommendedDescendantsByRoot.get(path) ?? []) : [];
+          const resetExclusions = new Set([path, ...descendants]);
+          form.setFieldValue("selection", {
+            manualPaths: [...selection.manualPaths, path],
+            autoRoots: treeRow?.depth === 0 ? [...selection.autoRoots, path] : selection.autoRoots,
+            excludedPaths: selection.excludedPaths.filter((item) => !resetExclusions.has(item)),
+          });
         };
 
         const clearAutoItems = (rootPath: string) => {
           setFormError(null);
-          const autoSet = new Set(autoSelectedByRoot[rootPath] ?? []);
-          if (autoSet.size === 0) return;
-          form.setFieldValue(
-            "paths",
-            selectedPaths.filter((p) => !autoSet.has(p)),
-          );
-          setAutoSelectedByRoot((prev) => omitKey(prev, rootPath));
+          form.setFieldValue("selection", {
+            ...selection,
+            autoRoots: selection.autoRoots.filter((root) => root !== rootPath),
+          });
         };
 
         return (

@@ -869,6 +869,73 @@ describe("@dopusk/web catalog-import groups step", () => {
     expect(submissions[0]?.paths).not.toContain(portal);
   });
 
+  it("clears filtered root auto-selections before immediate apply and rejects an empty selection", async () => {
+    const { root, core, frontend, portal, groups } = createGitLabAutoSelectGroups();
+    const submissions: ImportGroupsApplyBody[] = [];
+
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/systems", () =>
+        HttpResponse.json({
+          items: [createAdminSystemSummary({ code: "gitlab", name: "GitLab", type: "gitlab" })],
+        }),
+      ),
+      http.get("*/api/admin/catalog/import/preview", () =>
+        HttpResponse.json(createImportGroupsPreviewResponse({ system: "gitlab", groups })),
+      ),
+      http.post("*/api/admin/catalog/import/apply", async ({ request }) => {
+        submissions.push(importGroupsApplyBodySchema.parse(await request.json()));
+        return HttpResponse.json({ created: 1, skipped: 0, disappeared: [] });
+      }),
+      ...createCatalogAdminDevHandlers(),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ["/admin/import?system=gitlab"] });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("row", { name: /Engineering/ });
+    const header = within(screen.getByRole("table")).getByRole<HTMLInputElement>("checkbox", {
+      name: "Select all available items",
+    });
+    fireEvent.click(header);
+    fireEvent.click(header);
+    expect(screen.getByText("0 of 6 available selected")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Select at least one item to continue.",
+    );
+    expect(submissions).toEqual([]);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select GitLab object: Frontend" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the snapshot" }), {
+      target: { value: "Engineering" },
+    });
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Frontend/ })).toBeNull());
+    const rootRow = screen.getByRole("row", { name: /Engineering/ });
+    const rootCheckbox = within(rootRow).getByRole<HTMLInputElement>("checkbox", {
+      name: "Select GitLab object: Engineering",
+    });
+    fireEvent.click(rootCheckbox);
+    expect(
+      within(rootRow).getByText("Also selected 2 recommended items automatically"),
+    ).toBeDefined();
+    fireEvent.click(header);
+    expect(rootCheckbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]?.paths).toEqual([frontend]);
+    expect(submissions[0]?.paths).not.toContain(root);
+    expect(submissions[0]?.paths).not.toContain(core);
+    expect(submissions[0]?.paths).not.toContain(portal);
+  });
+
   it("announces auto-selection count updates in a live region and returns focus to the root checkbox when Top level only disappears", async () => {
     const { groups } = createGitLabAutoSelectGroups();
 
