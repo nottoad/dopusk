@@ -221,4 +221,30 @@ describe("onboarding with an item closed for requests (#263)", () => {
     fireEvent.click(link);
     expect(document.activeElement).toBe(target);
   });
+
+  it("drops a rejected item from the error summary once the catalog reloads without it", async () => {
+    let catalogGets = 0;
+    const { queryClient } = openOnboarding({
+      items: [retiredItem, keptItem],
+      catalog: async () => {
+        catalogGets += 1;
+        return HttpResponse.json(
+          catalogPage(catalogGets === 1 ? [retiredItem, keptItem] : [keptItem]),
+        );
+      },
+      respond: async () => notRequestable("items.0.entitlementId"),
+    });
+    await screen.findByText("Retired Editor", {}, LOAD_TIMEOUT);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+    await screen.findByRole("link", { name: NOT_REQUESTABLE }, LOAD_TIMEOUT);
+    expect(within(itemRow("Retired Editor")).getByText(NOT_REQUESTABLE)).toBeDefined();
+
+    await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+    await screen.findByText(EXCLUDED_LABEL, {}, LOAD_TIMEOUT);
+
+    expect(within(itemRow("Retired Editor")).queryByText(NOT_REQUESTABLE)).toBeNull();
+    expect(screen.queryByRole("link", { name: NOT_REQUESTABLE })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
