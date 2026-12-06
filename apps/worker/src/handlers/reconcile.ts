@@ -9,6 +9,7 @@ import {
   createOutbox,
   excludedImportAccounts,
   getConnectorSchema,
+  isExcludedImportAccount,
   isProtectedAccount,
   isUserBanned,
   normalizeProtectedAccounts,
@@ -70,13 +71,11 @@ export interface DefaultProtectedAccounts {
 export function collectMembershipProtectedAccounts(input: {
   defaults: Pick<DefaultProtectedAccounts, "tokenAccountExternalIds" | "botAccountExternalIds">;
   schema?: { readonly membershipProtectedAccounts?: readonly string[] };
-  connection?: SystemConfig["connection"];
 }): readonly string[] {
   return [
     ...input.defaults.tokenAccountExternalIds,
     ...input.defaults.botAccountExternalIds,
     ...(input.schema?.membershipProtectedAccounts ?? []),
-    ...excludedImportAccounts(input.connection),
   ];
 }
 
@@ -93,11 +92,11 @@ export function isDriftAccountProtected(input: {
   ) {
     return true;
   }
-  const protectedSet = normalizeProtectedAccounts([
-    ...(input.schema?.membershipProtectedAccounts ?? []),
-    ...excludedImportAccounts(input.connection),
-  ]);
-  return isProtectedAccount(input.account, input.snapshotEmail, protectedSet);
+  const protectedSet = normalizeProtectedAccounts(input.schema?.membershipProtectedAccounts ?? []);
+  return (
+    isProtectedAccount(input.account, input.snapshotEmail, protectedSet) ||
+    isExcludedImportAccount(input.connection, input.account)
+  );
 }
 
 export async function loadDefaultProtectedAccounts(
@@ -246,7 +245,6 @@ export function withReconcileAfterSnapshot(
     const membershipProtectedAccounts = collectMembershipProtectedAccounts({
       defaults,
       schema,
-      connection: systemConfig.connection,
     });
 
     const result = await runSystemReconcile(ctx.db, systemId, {
@@ -259,6 +257,7 @@ export function withReconcileAfterSnapshot(
       schema,
       snapshotAt,
       membershipProtectedAccounts,
+      excludedAccounts: [...excludedImportAccounts(systemConfig.connection)],
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
       secretValues,

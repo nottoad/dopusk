@@ -1,4 +1,4 @@
-import { normalizeProtectedAccounts } from "../reconcile";
+import { isProtectedAccount, normalizeProtectedAccounts } from "../reconcile";
 
 export type ImportAccountListKey =
   | "excludeAccounts"
@@ -10,9 +10,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Extracts and normalizes an account identifier list from `connection.import`.
- */
 export function parseImportAccountList(
   connection: Readonly<Record<string, unknown>> | undefined,
   key: ImportAccountListKey,
@@ -26,11 +23,16 @@ export function parseImportAccountList(
   return new Set(normalizeProtectedAccounts(strings));
 }
 
-/**
- * Returns normalized identifiers listed under `connection.import.excludeAccounts`.
- */
 export function excludedImportAccounts(
   connection: Readonly<Record<string, unknown>> | undefined,
 ): Set<string> {
   return parseImportAccountList(connection, "excludeAccounts");
+}
+
+// Login and external id only, as in the member import; the snapshot email never matches.
+export function isExcludedImportAccount(
+  connection: Readonly<Record<string, unknown>> | undefined,
+  account: { external_id: string; login: string | null },
+): boolean {
+  return isProtectedAccount(account, undefined, excludedImportAccounts(connection));
 }

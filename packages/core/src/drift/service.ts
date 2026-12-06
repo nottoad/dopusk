@@ -15,7 +15,7 @@ import { requireAdmin } from "../auth";
 import { externalObject } from "../catalog/external-ref";
 import { catalogAccessLevels } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
-import { excludedImportAccounts } from "../catalog-import";
+import { isExcludedImportAccount } from "../catalog-import";
 import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
@@ -130,19 +130,13 @@ function isSnapshotTokenAccount(attrs: unknown): boolean {
   );
 }
 
-export function collectEnforceProtectedAccounts(
-  schema: { readonly membershipProtectedAccounts?: readonly string[] } | undefined,
-  connection?: Readonly<Record<string, unknown>>,
-): readonly string[] {
-  return [...(schema?.membershipProtectedAccounts ?? []), ...excludedImportAccounts(connection)];
-}
-
 async function assertNotProtectedAccountForEnforce(
   trx: Transaction<DB>,
   input: {
     systemId: string;
     targetAccount: { external_id: string; login: string | null } | undefined;
     protectedAccounts: readonly string[];
+    connection?: Readonly<Record<string, unknown>>;
   },
 ): Promise<void> {
   if (!input.targetAccount) return;
@@ -159,7 +153,11 @@ async function assertNotProtectedAccountForEnforce(
     extractSnapshotEmail(snapshotObj?.attrs),
     normalizeProtectedAccounts(input.protectedAccounts),
   );
-  if (isSnapshotTokenAccount(snapshotObj?.attrs) || isProtected) {
+  if (
+    isSnapshotTokenAccount(snapshotObj?.attrs) ||
+    isProtected ||
+    isExcludedImportAccount(input.connection, input.targetAccount)
+  ) {
     throw new AppError("conflict", "Protected accounts cannot be modified", {
       reason: "protected_account",
     });
@@ -517,7 +515,8 @@ export async function enforceDrift(
         await assertNotProtectedAccountForEnforce(trx, {
           systemId: system.id,
           targetAccount,
-          protectedAccounts: collectEnforceProtectedAccounts(schema, connection),
+          protectedAccounts: schema?.membershipProtectedAccounts ?? [],
+          connection,
         });
 
         if (drift.kind === "extra" && !account) {

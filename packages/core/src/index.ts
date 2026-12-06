@@ -79,6 +79,7 @@ export {
   applyGroupImport,
   type CatalogImportOptions,
   excludedImportAccounts,
+  isExcludedImportAccount,
   previewGroupImport,
 } from "./catalog-import";
 export {

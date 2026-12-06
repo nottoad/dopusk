@@ -11,27 +11,14 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
     botAccountExternalIds: new Set(["bot-1"]),
   };
 
-  it("passes connection.import.excludeAccounts into reconcile membershipProtectedAccounts", () => {
-    const connection = {
-      baseUrl: "https://git.example.com",
-      import: {
-        excludeAccounts: ["  Excl.ByLogin ", "u-excl-id"],
-      },
-    };
-    const schema = getConnectorSchema("gitlab", connection);
+  it("keeps connector-protected accounts in reconcile membershipProtectedAccounts", () => {
+    const schema = getConnectorSchema("gitlab", { baseUrl: "https://git.example.com" });
     const protectedSet = normalizeProtectedAccounts(
-      collectMembershipProtectedAccounts({ defaults, schema, connection }),
+      collectMembershipProtectedAccounts({ defaults, schema }),
     );
 
     expect(
-      isProtectedAccount({ external_id: "u-10", login: "excl.bylogin" }, undefined, protectedSet),
-    ).toBe(true);
-    expect(
-      isProtectedAccount(
-        { external_id: "U-EXCL-ID", login: "other.user" },
-        undefined,
-        protectedSet,
-      ),
+      isProtectedAccount({ external_id: "token-1", login: "tok" }, undefined, protectedSet),
     ).toBe(true);
     expect(
       isProtectedAccount({ external_id: "bot-1", login: "bot" }, undefined, protectedSet),

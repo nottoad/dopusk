@@ -1,12 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import {
   excludedImportAccounts,
+  isExcludedImportAccount,
   parseImportAccountList,
 } from "../../src/catalog-import/account-lists";
-import { collectEnforceProtectedAccounts } from "../../src/drift/service";
-import { isProtectedAccount, normalizeProtectedAccounts } from "../../src/reconcile";
 
-describe("import account list parsing and drift enforce exclusion", () => {
+describe("import account list parsing and exclusion matching", () => {
   it("parses and normalizes connection.import account lists uniformly", () => {
     const connection = {
       import: {
@@ -26,36 +25,33 @@ describe("import account list parsing and drift enforce exclusion", () => {
     expect([...excludedImportAccounts({ import: "invalid" })]).toEqual([]);
   });
 
-  it("includes excludeAccounts in enforce protection and matches by login or external id", () => {
+  it("matches excludeAccounts by login or external id only, ignoring case and the snapshot email", () => {
     const connection = {
       import: {
-        excludeAccounts: ["  Excl.Login ", "U-EXCL-ID"],
+        excludeAccounts: ["  Excl.Login ", "U-EXCL-ID", "excl.mailbox@example.com"],
       },
     };
-    const protectedAccounts = collectEnforceProtectedAccounts(
-      { membershipProtectedAccounts: ["root"] },
-      connection,
-    );
-    const protectedSet = normalizeProtectedAccounts(protectedAccounts);
 
+    expect(isExcludedImportAccount(connection, { external_id: "u-1", login: "excl.login" })).toBe(
+      true,
+    );
     expect(
-      isProtectedAccount({ external_id: "u-1", login: "excl.login" }, undefined, protectedSet),
+      isExcludedImportAccount(connection, { external_id: "u-excl-id", login: "other.user" }),
     ).toBe(true);
+    expect(isExcludedImportAccount(connection, { external_id: "U-EXCL-ID", login: null })).toBe(
+      true,
+    );
     expect(
-      isProtectedAccount(
-        { external_id: "u-excl-id", login: "other.user" },
-        undefined,
-        protectedSet,
-      ),
+      isExcludedImportAccount(connection, {
+        external_id: "u-2",
+        login: "excl.mailbox@example.com",
+      }),
     ).toBe(true);
-    expect(
-      isProtectedAccount({ external_id: "u-excl-id", login: null }, undefined, protectedSet),
-    ).toBe(true);
-    expect(
-      isProtectedAccount({ external_id: "u-99", login: "root" }, undefined, protectedSet),
-    ).toBe(true);
-    expect(
-      isProtectedAccount({ external_id: "u-2", login: "regular.user" }, undefined, protectedSet),
-    ).toBe(false);
+    expect(isExcludedImportAccount(connection, { external_id: "u-3", login: "regular.user" })).toBe(
+      false,
+    );
+    expect(isExcludedImportAccount(undefined, { external_id: "u-excl-id", login: null })).toBe(
+      false,
+    );
   });
 });
