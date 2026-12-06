@@ -453,6 +453,10 @@ describe("person profile follows the identity provider account on every snapshot
   });
 
   it("does not wait for unrelated people or people in a non-identity system", async () => {
+    await seedLinkedPerson("kc-quiet-candidate", {
+      login: "quiet.candidate",
+      fullName: "Quiet Candidate",
+    });
     const unrelated = await tdb.ownerDb
       .insertInto("person")
       .values({
