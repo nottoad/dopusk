@@ -169,11 +169,11 @@ export const people = {
   "people.admin.reactivate.signInUnblocked": "Вход в\u00a0dopusk будет разрешён",
   "people.admin.reactivate.noSignIn": "Пользователя входа в\u00a0dopusk нет",
   "people.admin.reactivate.accountsClearedOne":
-    "{count}\u00a0учётная запись станет активной в\u00a0dopusk\u00a0— при необходимости включите её в\u00a0системе",
+    "{count}\u00a0учётная запись будет включена через dopusk\u00a0— в\u00a0системах, где dopusk этого не\u00a0может, включите её вручную",
   "people.admin.reactivate.accountsClearedFew":
-    "{count}\u00a0учётные записи станут активными в\u00a0dopusk\u00a0— при необходимости включите их в\u00a0системах",
+    "{count}\u00a0учётные записи будут включены через dopusk\u00a0— в\u00a0системах, где dopusk этого не\u00a0может, включите их вручную",
   "people.admin.reactivate.accountsClearedOther":
-    "{count}\u00a0учётных записей станут активными в\u00a0dopusk\u00a0— при необходимости включите их в\u00a0системах",
+    "{count}\u00a0учётных записей будут включены через dopusk\u00a0— в\u00a0системах, где dopusk этого не\u00a0может, включите их вручную",
   "people.admin.reactivate.accessNotRestored":
     "Доступы автоматически не\u00a0возвращаются\u00a0— нужные доступы запросите заново",
   "people.admin.reactivate.confirm": "Вернуть сотрудника",

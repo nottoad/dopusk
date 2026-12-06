@@ -791,6 +791,69 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return { result: "changed" };
   }
 
+  async enableAccount(account: ConnectorAccount): Promise<MutationResult> {
+    assertNumericUserId(account.externalId);
+    if (this.isProtectedAccount([account.externalId, account.login])) {
+      this.throwProtectedAccount(account.login ?? account.externalId);
+    }
+    if (account.login !== undefined) {
+      this.assertUsernameAllowed(account.login.trim());
+    }
+
+    const userResp = await this.rawRequest("GET", `/users/${account.externalId}`, {
+      allowStatuses: [404],
+    });
+    if (userResp.status === 404) {
+      throw new ConnectorError(
+        "permanent",
+        "account_missing",
+        `GitLab user "${account.externalId}" not found`,
+      );
+    }
+
+    const user = this.parseJson(
+      userResp.bodyText,
+      gitlabUserSchema,
+      `GET /users/${account.externalId}`,
+    );
+    await this.assertResolvedUserNotProtected(user);
+    this.assertUsernameAllowed(user.username);
+
+    if (user.state === "active") {
+      return { result: "already" };
+    }
+    // Only a block made through the API is undone here; other states have their own owners.
+    if (user.state === "ldap_blocked") {
+      throw new ConnectorError(
+        "permanent",
+        "account_ldap_blocked",
+        `GitLab user "${user.id}" is blocked by LDAP`,
+      );
+    }
+    if (user.state === "banned") {
+      throw new ConnectorError("permanent", "account_banned", `GitLab user "${user.id}" is banned`);
+    }
+    if (user.state !== "blocked") {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        `GitLab user "${user.id}" is in state "${user.state}" and cannot be unblocked`,
+      );
+    }
+
+    const unblockResp = await this.rawRequest("POST", `/users/${user.id}/unblock`, {
+      allowStatuses: [404],
+    });
+    if (unblockResp.status === 404) {
+      throw new ConnectorError(
+        "permanent",
+        "account_missing",
+        `GitLab user "${user.id}" not found`,
+      );
+    }
+    return { result: "changed" };
+  }
+
   private assertScopeAllowed(canonicalObject: string): void {
     if (!isObjectAllowedByScope(canonicalObject, this.allowedScope)) {
       throw new ConnectorError(

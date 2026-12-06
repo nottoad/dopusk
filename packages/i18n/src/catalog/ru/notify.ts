@@ -101,7 +101,7 @@ export const notify = {
 
   "notify.cli.person_reactivated.title": "Сотрудник восстановлен через CLI: {person}",
   "notify.cli.person_reactivated.body":
-    "Выполнено {date}. Гранты не\u00a0возвращены; включите учётные записи в\u00a0системах по\u00a0инструкции.",
+    "Выполнено {date}. Гранты не\u00a0возвращены. dopusk включает отключённые им учётные записи, где это возможно; в\u00a0остальных системах включите их по\u00a0инструкции.",
 
   "notify.account.linked.title": "Учётная запись привязана к\u00a0сотруднику: {person}",
   "notify.account.linked.body":

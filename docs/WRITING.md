@@ -221,6 +221,8 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `email_missing` | person has no email | Add the person's email, then retry |
 | `email_mismatch` | account with this login has a different email | Check the login and the email |
 | `mail_not_configured` | email is not set up in the sign-in system | Set up email delivery, then retry |
+| `account_ldap_blocked` | the account is blocked by LDAP | Unblock it in the directory, then retry |
+| `account_banned` | the account is banned in the system | Lift the ban in the system, then retry |
 | `smtp_insecure` | VPN profile delivery requires secure SMTP | Configure SMTP with TLS or STARTTLS, then retry |
 | `smtp_unavailable` | the SMTP relay is unavailable | — |
 | `smtp_rejected` | the SMTP relay rejected the email | — |

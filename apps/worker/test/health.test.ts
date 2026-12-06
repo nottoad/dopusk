@@ -10,8 +10,6 @@ function makeWorkerConfig(dbUrl: string): AppConfig {
     {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-      DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-      DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
       DOPUSK_AUTH_IDENTITY_SYSTEM: "worker-sys",
       DOPUSK_DATABASE_URL: dbUrl,
       GITLAB_TEST_TOKEN: "worker-health-test-token",
@@ -22,8 +20,7 @@ function makeWorkerConfig(dbUrl: string): AppConfig {
         "app:",
         "  baseUrl: https://dopusk.example.com",
         "auth:",
-        "  issuer: https://idp.example.com/realms/main",
-        "  clientId: dopusk-web",
+        "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
         "  identitySystem: worker-sys",
         "systems:",
         "  - code: worker-sys",

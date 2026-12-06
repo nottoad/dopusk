@@ -1,5 +1,5 @@
 import type { AppConfig } from "@dopusk/config";
-import type { Connector, ConnectorAccount } from "@dopusk/connector-kit";
+import { type Connector, type ConnectorAccount, ConnectorError } from "@dopusk/connector-kit";
 import {
   type Actor,
   AUDIT_ACTION,
@@ -9,6 +9,7 @@ import {
   flushTransactionAuditLogs,
   isProtectedAccount,
   normalizeProtectedAccounts,
+  type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
   TaskError,
@@ -52,6 +53,30 @@ function hasResendMethod(connector: Connector): connector is ResendEmailConnecto
     "resendUpdatePasswordEmail" in connector &&
     typeof (connector as { resendUpdatePasswordEmail?: unknown }).resendUpdatePasswordEmail ===
       "function"
+  );
+}
+
+async function isAccountProtected(
+  trx: DbTransaction,
+  deps: AccountHandlerDeps,
+  ctx: OutboxHandlerContext,
+  systemId: string,
+  personId: string,
+  account: { external_id: string; login: string | null },
+): Promise<boolean> {
+  const [personRow, defaults] = await Promise.all([
+    trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst(),
+    loadDefaultProtectedAccounts(trx, deps.config, systemId, ctx.clock),
+  ]);
+  const personEmail = personRow?.email?.trim();
+  const normalizedEmail = personEmail?.toLowerCase();
+  return (
+    defaults.adminPersonIds.has(personId) ||
+    defaults.tokenAccountExternalIds.has(account.external_id) ||
+    (normalizedEmail !== undefined &&
+      normalizedEmail.length > 0 &&
+      defaults.adminEmails.has(normalizedEmail)) ||
+    isProtectedAccount(account, personEmail, normalizeProtectedAccounts(defaults.identifiers))
   );
 }
 
@@ -365,24 +390,7 @@ export function registerAccountHandlers(
           };
         }
 
-        const [personRow, defaults] = await Promise.all([
-          trx
-            .selectFrom("person")
-            .select(["email"])
-            .where("id", "=", task.personId)
-            .executeTakeFirst(),
-          loadDefaultProtectedAccounts(trx, deps.config, systemId, ctx.clock),
-        ]);
-        const personEmail = personRow?.email?.trim();
-        const normalizedEmail = personEmail?.toLowerCase();
-        if (
-          defaults.adminPersonIds.has(task.personId) ||
-          defaults.tokenAccountExternalIds.has(account.external_id) ||
-          (normalizedEmail !== undefined &&
-            normalizedEmail.length > 0 &&
-            defaults.adminEmails.has(normalizedEmail)) ||
-          isProtectedAccount(account, personEmail, normalizeProtectedAccounts(defaults.identifiers))
-        ) {
+        if (await isAccountProtected(trx, deps, ctx, systemId, task.personId, account)) {
           throw new TaskError(
             "permanent",
             `Account "${account.login ?? account.external_id}" is protected`,
@@ -391,14 +399,25 @@ export function registerAccountHandlers(
         }
 
         let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
+        let accountMissing = false;
         try {
           disabled = await disableAccount({
             externalId: account.external_id,
             ...(account.login !== null ? { login: account.login } : {}),
           });
         } catch (error) {
-          await deps.onSecretRejected(systemCode, error);
-          toTaskError(error, secretValues, systemCode);
+          if (
+            error instanceof ConnectorError &&
+            error.kind === "permanent" &&
+            error.reason === "account_missing"
+          ) {
+            // An account that is gone cannot sign in: the goal of the step is met.
+            disabled = { result: "already" };
+            accountMissing = true;
+          } else {
+            await deps.onSecretRejected(systemCode, error);
+            toTaskError(error, secretValues, systemCode);
+          }
         }
 
         await trx
@@ -413,6 +432,7 @@ export function registerAccountHandlers(
           systemCode,
           personId: task.personId,
           externalId: account.external_id,
+          ...(accountMissing ? { accountMissing: true } : {}),
         };
         await audit(
           trx,
@@ -429,6 +449,7 @@ export function registerAccountHandlers(
         return {
           result: disabled.result,
           externalId: account.external_id,
+          ...(accountMissing ? { accountMissing: true } : {}),
         };
       });
 
@@ -439,7 +460,114 @@ export function registerAccountHandlers(
       return {
         result: outcome.result,
         externalId: outcome.externalId,
+        ...("accountMissing" in outcome && outcome.accountMissing ? { accountMissing: true } : {}),
       };
+    },
+  });
+
+  registry.register("enable_account", {
+    execute: async (task, ctx) => {
+      const { systemId, systemCode, connector } = await resolveSystemAndConnector(
+        ctx,
+        task.systemId,
+        deps,
+      );
+
+      if (!connector.enableAccount) {
+        throw new TaskError(
+          "permanent",
+          `Connector for system "${systemCode}" does not support enabling accounts`,
+          { code: "unknown" },
+        );
+      }
+      const enableAccount = connector.enableAccount.bind(connector);
+
+      let committedTrx: DbTransaction | undefined;
+      const outcome = await ctx.db.transaction().execute(async (trx) => {
+        committedTrx = trx;
+        const person = await trx
+          .selectFrom("person")
+          .select(["id", "status"])
+          .where("id", "=", task.personId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!person) {
+          throw new TaskError("permanent", `Person ${task.personId} not found`, {
+            code: "unknown",
+          });
+        }
+        // Offboarded again before the task ran: the account must stay disabled.
+        if (person.status === "disabled") {
+          return { result: "skipped" as const };
+        }
+
+        const account = await trx
+          .selectFrom("external_account")
+          .select(["id", "external_id", "login"])
+          .where("system_id", "=", systemId)
+          .where("person_id", "=", task.personId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!account) {
+          throw new TaskError(
+            "permanent",
+            `External account for person ${task.personId} in system "${systemCode}" not found`,
+            { code: "account_missing" },
+          );
+        }
+
+        if (await isAccountProtected(trx, deps, ctx, systemId, task.personId, account)) {
+          throw new TaskError(
+            "permanent",
+            `Account "${account.login ?? account.external_id}" is protected`,
+            { code: "protected_account" },
+          );
+        }
+
+        let enabled: Awaited<ReturnType<NonNullable<Connector["enableAccount"]>>>;
+        try {
+          enabled = await enableAccount({
+            externalId: account.external_id,
+            ...(account.login !== null ? { login: account.login } : {}),
+          });
+        } catch (error) {
+          await deps.onSecretRejected(systemCode, error);
+          toTaskError(error, secretValues, systemCode);
+        }
+
+        await trx
+          .updateTable("external_account")
+          .set({ disabled_at: null })
+          .where("id", "=", account.id)
+          .execute();
+
+        const details: AuditDetails = {
+          operation: "enable_account",
+          result: enabled.result,
+          systemCode,
+          personId: task.personId,
+          externalId: account.external_id,
+        };
+        await audit(
+          trx,
+          SYSTEM_ACTOR,
+          {
+            action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+            objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+            objectId: Number(account.id),
+            details,
+          },
+          { clock: ctx.clock, secretValues },
+        );
+
+        return { result: enabled.result, externalId: account.external_id };
+      });
+
+      if (committedTrx) {
+        flushTransactionAuditLogs(committedTrx, deps.logger);
+      }
+
+      return outcome;
     },
   });
 

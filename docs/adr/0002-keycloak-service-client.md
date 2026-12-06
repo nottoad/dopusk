@@ -5,7 +5,7 @@
 
 ## Context
 
-The dopusk `worker` process manages Keycloak groups, group role mappings, group membership, and user accounts (`ensureAccount`, `disableAccount`, `logout`) using an OIDC confidential service client (`client_credentials`). Only `worker` holds the client secret; `api` never calls Keycloak Admin REST APIs.
+The dopusk `worker` process manages Keycloak groups, group role mappings, group membership, and user accounts (`ensureAccount`, `disableAccount`, `enableAccount`, `logout`; enabling an account needs the same `Users:manage` right as disabling it, so there are no new permissions) using an OIDC confidential service client (`client_credentials`). Only `worker` holds the client secret; `api` never calls Keycloak Admin REST APIs.
 
 Keycloak is pinned to **26.8.2** (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3`) with Fine-Grained Admin Permissions v2 (`adminPermissionsEnabled: true`).
 
@@ -56,7 +56,7 @@ After creating both policies above, create the following scope permissions:
 
 Notes on specific permissions:
 
-- **Protected accounts and membership:** `view` and `manage-group-membership` remain allowed. The deny scopes protect account operations; group membership is independently denied on privileged groups. The connector checks effective realm-management roles before account disabling or password emails, and checks group roles, including parent groups and forbidden composites, before changing membership; inability to read role information fails the operation. It identifies its own service account through Keycloak, marks it in the snapshot and refuses its membership changes.
+- **Protected accounts and membership:** `view` and `manage-group-membership` remain allowed. The deny scopes protect account operations; group membership is independently denied on privileged groups. The connector checks effective realm-management roles before account disabling, account enabling or password emails, and checks group roles, including parent groups and forbidden composites, before changing membership; inability to read role information fails the operation. It identifies its own service account through Keycloak, marks it in the snapshot and refuses its membership changes.
 - **Protected-account `reset-password`:** included in `dopusk-users-deny-protected` as a defense-in-depth safeguard; it is not independently exercised because `Users:manage` deny already causes `UserPermissionsV2.canResetPassword` to return `403` via fallback to `canManage`.
 - **Selecting forbidden realm roles and composite closure:** built-in `admin`, `create-realm`, and `manage-realm` roles exist only in the `master` realm. In the target application realm, add every custom realm role that grants administrative or elevated privileges (in the test fixture, `realm-admin-custom`), plus all `realm-management` client roles. Because FGAP v2 `map-role` checks only the directly mapped role ID without traversing composite children at evaluation time, a composite role wrapping a custom forbidden realm role (such as `realm-admin-custom`) returned `204` unless included in the deny list (whereas a composite wrapping `realm-management:realm-admin` returned `403`). Therefore, `bun run keycloak:setup` (`setupKeycloakPermissions` in `apps/cli/src/keycloak-setup/setup-permissions.ts`) computes the transitive closure across all realm and client composite roles and places every directly forbidden role and every composite role (at any nesting depth) that includes one into `dopusk-roles-deny-forbidden`. The denial depends on this setup-time closure: any new or modified composite role created after setup requires re-running permission setup (see Residual Risks #3).
 - **Updating protected users and groups:** setup reads Keycloak role holders and groups, including descendants, and unions them with required `protectedUsernames` and optional `protectedGroups`. It cannot read the dopusk database: dopusk administrators must be listed explicitly for FGAP, while dopusk itself protects active administrators from account operations. These targets are static; re-run setup after role, group membership, or administrator changes.
@@ -82,7 +82,7 @@ The command exits `0` only when every probe gets its expected status. Otherwise 
 
 ## Residual Risks
 
-1. **Unprotected account operations inseparable from `Users:manage`:** `PUT /users/{id}` (used for `enabled: false` during offboarding) and `POST /users/{id}/logout` require `Users:manage`. FGAP v2 does not separate other user-management actions from `Users:manage`, so the service client can also:
+1. **Unprotected account operations inseparable from `Users:manage`:** `PUT /users/{id}` (used for `enabled: false` during offboarding and for `enabled: true` when a disabled person is reactivated) and `POST /users/{id}/logout` require `Users:manage`. FGAP v2 does not separate other user-management actions from `Users:manage`, so the service client can also:
    - change the email of an unprotected account and send `execute-actions-email` to the new address,
    - edit any attribute on an unprotected account,
    - delete an unprotected account (`DELETE /users/{id}`), and

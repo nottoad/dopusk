@@ -25,8 +25,14 @@ const BASE_YAML = `
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -106,9 +112,9 @@ describe("packages/config", () => {
     const valid = loadConfig({}, { yaml: BASE_YAML });
     expect(valid.env).toBe("production");
     expect(valid.auth.sessionLifetime).toBe(12 * 60 * 60 * 1000);
-    expect(valid.auth.providerId).toBe("keycloak");
-    expect(valid.auth.hostedDomain).toBeUndefined();
-    expect(valid.auth.scopes).toEqual(["openid", "profile", "email"]);
+    expect(valid.auth.providers[0]?.id).toBe("keycloak");
+    expect(valid.auth.providers[0]?.hostedDomain).toBeUndefined();
+    expect(valid.auth.providers[0]?.scopes).toEqual(["openid", "profile", "email"]);
     expect(valid.systems[1]?.reconcileCeiling).toBe("observe");
     expect(valid.observability.metricsPort).toBe(DEFAULT_METRICS_PORT);
     expect(valid.observability.otlpEndpoint).toBeUndefined();

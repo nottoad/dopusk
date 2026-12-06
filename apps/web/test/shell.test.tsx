@@ -250,7 +250,7 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
         expect(screen.getByText(expectedText)).toBeDefined();
       });
       expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeDefined();
+      expect(await screen.findByRole("button", { name: "Sign in with SSO (Demo)" })).toBeDefined();
       cleanup();
 
       renderShellApp(`/login?error=${reason}`);
@@ -283,7 +283,9 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
         }
         return HttpResponse.json({ items: [] });
       }),
-      http.get("*/api/auth/provider", () => HttpResponse.json({ providerId: "google" })),
+      http.get("*/api/auth/providers", () =>
+        HttpResponse.json({ providers: [{ id: "google", name: "Google" }] }),
+      ),
       http.post("*/api/auth/sign-in/social", async ({ request }) => {
         const body = (await request.json()) as {
           provider?: string;
@@ -331,10 +333,10 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     await waitFor(() => {
       expect(onUnauth).toHaveBeenCalled();
       expect(screen.getByText("Session expired")).toBeDefined();
-      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Sign in with SSO (Google)" })).toBeDefined();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO (Google)" }));
 
     await waitFor(() => {
       expect(socialSignInCalls).toBe(1);
