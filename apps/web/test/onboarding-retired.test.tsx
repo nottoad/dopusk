@@ -27,6 +27,9 @@ const EXCLUDED_LABEL = "Access unavailable · will not be included";
 const NOT_REQUESTABLE = "This access can no longer be requested. Remove it from the request.";
 // Mocked HTTP and lazy route chunks are slow on a loaded machine; the default is 1 s.
 const LOAD_TIMEOUT = { timeout: 5000 };
+// A test waits at most three times; a longer test timeout lets a missing element be
+// reported with the DOM instead of a bare test timeout.
+const TEST_TIMEOUT = 15_000;
 
 const retiredItem = createCatalogItem({ id: 501, name: "Retired Editor", code: "retired-editors" });
 const keptItem = createCatalogItem({ id: 502, name: "Kept Editor", code: "kept-editors" });
@@ -163,7 +166,7 @@ async function openOnboardingDuringCatalogReload() {
   return { ...setup, releaseReload };
 }
 
-describe("onboarding with an item closed for requests (#263)", () => {
+describe("onboarding with an item closed for requests (#263)", { timeout: TEST_TIMEOUT }, () => {
   it("keeps an item retired since the draft was saved out of the request while the catalog reloads", async () => {
     const { submitted, releaseReload } = await openOnboardingDuringCatalogReload();
     try {
