@@ -184,7 +184,9 @@ for (const [width, titleLength] of [
   [1280, 8064],
 ] as const) {
   test(`${width}px /people long title keeps primary name visible`, async ({ page }) => {
-    await page.addInitScript((targetLength: number) => {
+    const segment = "Platform Operations and Incident Response ";
+    const longTitle = segment.repeat(Math.ceil(titleLength / segment.length)).slice(0, titleLength);
+    await page.addInitScript((title: string) => {
       const originalFetch = window.fetch.bind(window);
       const patchedFetch = async (...args: Parameters<typeof fetch>) => {
         const response = await originalFetch(...args);
@@ -196,12 +198,7 @@ for (const [width, titleLength] of [
             items?: Array<{ id?: number; title?: string | null }>;
           };
           const target = payload.items?.find((item) => item.id === 1);
-          if (target) {
-            const segment = "Platform Operations and Incident Response ";
-            target.title = segment
-              .repeat(Math.ceil(targetLength / segment.length))
-              .slice(0, targetLength);
-          }
+          if (target) target.title = title;
           return new Response(JSON.stringify(payload), {
             status: response.status,
             statusText: response.statusText,
@@ -211,12 +208,19 @@ for (const [width, titleLength] of [
         return response;
       };
       window.fetch = Object.assign(patchedFetch, window.fetch);
-    }, titleLength);
+    }, longTitle);
 
     await openDemoPage(page, "/people", width);
+    const longTitleRow = page
+      .locator("main table.tbl tbody tr:not(.grp-row)")
+      .filter({ hasText: longTitle });
+    await expect(
+      longTitleRow,
+      "The /people list shows a visible row with the substituted long title",
+    ).toBeVisible();
     expect(await measureLayout(page)).toEqual([]);
 
-    const metrics = await page.evaluate(() => {
+    const metrics = await longTitleRow.evaluate((row) => {
       const probe = document.createElement("div");
       probe.style.cssText =
         "position: absolute; visibility: hidden; width: var(--table-primary-min-width)";
@@ -224,9 +228,8 @@ for (const [width, titleLength] of [
       const primaryMinWidth = probe.getBoundingClientRect().width;
       probe.remove();
 
-      const row = document.querySelector("main table.tbl tbody tr:not(.grp-row)");
-      const primaryWrapper = row?.querySelector<HTMLElement>("td > :first-child");
-      const label = row?.querySelector<HTMLElement>(".entity-link-label");
+      const primaryWrapper = row.querySelector<HTMLElement>("td > :first-child");
+      const label = row.querySelector<HTMLElement>(".entity-link-label");
       return {
         primaryMinWidth,
         primaryWidth: primaryWrapper?.getBoundingClientRect().width ?? 0,
