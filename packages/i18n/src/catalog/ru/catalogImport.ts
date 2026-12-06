@@ -69,6 +69,7 @@ export const catalogImport = {
   "catalogImport.step1.grpExcludedNote": "исключены по\u00a0конфигурации",
   "catalogImport.skipReason.forbidden_role":
     "Не\u00a0импортирована: в\u00a0группе запрещённая роль. Уберите роль в\u00a0системе или добавьте группу в\u00a0список исключений.",
+  "catalogImport.suggestionReason.owner_only": "Уровень Owner выбирается вручную",
   "catalogImport.step1.emptyTitle": "В\u00a0снимке нет объектов",
   "catalogImport.step1.emptyBody": "Обновите снимок или выберите другую систему.",
   "catalogImport.step1.selectionCount": "Выбрано {selected}\u00a0из\u00a0{total}\u00a0доступных",

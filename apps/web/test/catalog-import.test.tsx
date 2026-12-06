@@ -231,6 +231,97 @@ describe("@dopusk/web catalog-import groups step", () => {
     );
   });
 
+  it("shows the suggestion reason when a recommended GitLab group has elevated owner members and no suggested level", async () => {
+    const parent = "group:team";
+    const sub = "group:team/owners";
+    const submissions: ImportGroupsApplyBody[] = [];
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/systems", () =>
+        HttpResponse.json({
+          items: [createAdminSystemSummary({ code: "gitlab", name: "GitLab", type: "gitlab" })],
+        }),
+      ),
+      http.get("*/api/admin/catalog/import/preview", () =>
+        HttpResponse.json(
+          createImportGroupsPreviewResponse({
+            system: "gitlab",
+            groups: [
+              createImportGroupPreviewItem({
+                path: parent,
+                name: "Team",
+                roles: [],
+                members: 2,
+                parentPath: null,
+                covered: 0,
+                elevated: 0,
+                onlyHere: 2,
+                recommended: true,
+                accessLevels: ["guest", "reporter", "developer", "maintainer", "owner"],
+                suggestedAccessLevel: "developer",
+                suggestedMaxLevel: "developer",
+              }),
+              createImportGroupPreviewItem({
+                path: sub,
+                name: "Team Owners",
+                roles: [],
+                members: 1,
+                parentPath: parent,
+                covered: 0,
+                elevated: 1,
+                onlyHere: 0,
+                recommended: true,
+                accessLevels: ["guest", "reporter", "developer", "maintainer", "owner"],
+                suggestedAccessLevel: null,
+                suggestedMaxLevel: null,
+                suggestionReason: "owner_only",
+              }),
+            ],
+          }),
+        ),
+      ),
+      http.post("*/api/admin/catalog/import/apply", async ({ request }) => {
+        submissions.push(importGroupsApplyBodySchema.parse(await request.json()));
+        return HttpResponse.json({ created: 2, skipped: 0, disappeared: [] });
+      }),
+      ...createCatalogAdminDevHandlers(),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ["/admin/import?system=gitlab"] });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const subRow = await screen.findByRole("row", { name: /group:team\/owners/ });
+    expect(within(subRow).getByText("Owner level is chosen manually")).toBeDefined();
+
+    const subLevel = within(subRow).getByRole<HTMLSelectElement>("combobox", {
+      name: "Access level for Team Owners",
+    });
+    expect(subLevel.value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await screen.findByText("Choose an access level for each selected item.");
+    expect(submissions).toEqual([]);
+
+    fireEvent.change(subLevel, { target: { value: "owner" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() =>
+      expect(submissions).toEqual([
+        {
+          system: "gitlab",
+          paths: [parent, sub],
+          accessLevels: { [parent]: "developer", [sub]: "owner" },
+        },
+      ]),
+    );
+  });
+
   it("blocks GitHub apply until a missing level is chosen and submits accessLevels and maxAccessLevels by path", async () => {
     const org = "org:engineering";
     const team = "team:engineering/docs";
