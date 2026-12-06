@@ -72,7 +72,7 @@ function notRequestable(path: string) {
   );
 }
 
-async function openOnboarding({
+function openOnboarding({
   items,
   catalog,
   respond,
@@ -133,47 +133,57 @@ function itemRow(name: string): HTMLElement {
   return row;
 }
 
+// The catalog without the retired item is loaded; the reload that a reconnect
+// starts stays pending until the returned function is called.
+async function openOnboardingDuringCatalogReload() {
+  let catalogGets = 0;
+  let releaseReload!: () => void;
+  const reloadGate = new Promise<void>((resolve) => {
+    releaseReload = resolve;
+  });
+  const setup = openOnboarding({
+    items: [retiredItem, keptItem],
+    catalog: async () => {
+      catalogGets += 1;
+      if (catalogGets > 1) await reloadGate;
+      return HttpResponse.json(catalogPage([keptItem]));
+    },
+    respond: async () => HttpResponse.json(createRequestDetail(), { status: 201 }),
+  });
+  await screen.findByText(EXCLUDED_LABEL);
+  expect(catalogGets).toBe(1);
+
+  await setup.queryClient.invalidateQueries({ queryKey: catalogKeys.all, refetchType: "none" });
+  onlineManager.setOnline(false);
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(catalogGets).toBe(2));
+
+  return { ...setup, releaseReload };
+}
+
 describe("onboarding with an item closed for requests (#263)", () => {
   it("keeps an item retired since the draft was saved out of the request while the catalog reloads", async () => {
-    let catalogGets = 0;
-    let releaseReload!: () => void;
-    const reloadGate = new Promise<void>((resolve) => {
-      releaseReload = resolve;
-    });
-    const { queryClient, submitted } = await openOnboarding({
-      items: [retiredItem, keptItem],
-      catalog: async () => {
-        catalogGets += 1;
-        if (catalogGets > 1) await reloadGate;
-        return HttpResponse.json(catalogPage([keptItem]));
-      },
-      respond: async () => HttpResponse.json(createRequestDetail(), { status: 201 }),
-    });
-    await screen.findByText(EXCLUDED_LABEL);
-    expect(catalogGets).toBe(1);
-
+    const { submitted, releaseReload } = await openOnboardingDuringCatalogReload();
     try {
-      // A stale catalog query refetches once the connection is back.
-      await queryClient.invalidateQueries({
-        queryKey: catalogKeys.all,
-        refetchType: "none",
-      });
-      onlineManager.setOnline(false);
-      onlineManager.setOnline(true);
-      await waitFor(() => expect(catalogGets).toBe(2));
-
       fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
       await waitFor(() => expect(submitted).toHaveLength(1));
       expect(submitted[0]?.items.map((item) => item.entitlementId)).toEqual([502]);
+    } finally {
+      releaseReload();
+    }
+  });
+
+  it("keeps an item retired since the draft was saved crossed out while the catalog reloads", async () => {
+    const { releaseReload } = await openOnboardingDuringCatalogReload();
+    try {
       expect(screen.getByText(EXCLUDED_LABEL)).toBeDefined();
     } finally {
       releaseReload();
-      onlineManager.setOnline(true);
     }
   });
 
   it("shows a server rejection on a perpetual item and focuses it from the summary", async () => {
-    await openOnboarding({
+    openOnboarding({
       items: [perpetualItem],
       catalog: async () => HttpResponse.json(catalogPage([perpetualItem])),
       respond: async () => notRequestable("items.0.entitlementId"),
@@ -192,7 +202,7 @@ describe("onboarding with an item closed for requests (#263)", () => {
   });
 
   it("shows a server rejection on an item with an expiry and focuses it from the summary", async () => {
-    await openOnboarding({
+    openOnboarding({
       items: [retiredItem],
       catalog: async () => HttpResponse.json(catalogPage([retiredItem])),
       respond: async () => notRequestable("items.0.entitlementId"),
