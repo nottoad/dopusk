@@ -51,6 +51,12 @@
     margin-top: var(--size-8);
   }
 
+  /* One footer height whatever size class the button carries. */
+  .dialog-actions .btn {
+    height: var(--size-44);
+    padding: 0 var(--size-16);
+  }
+
   .dialog-names {
     max-height: var(--size-160);
     overflow-y: auto;
