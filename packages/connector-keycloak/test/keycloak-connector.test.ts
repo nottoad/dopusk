@@ -782,19 +782,51 @@ describe("Keycloak 26.8.2 connector integration", () => {
       connector.enableAccount({ externalId: "00000000-0000-0000-0000-000000000000" }),
     ).rejects.toMatchObject({ kind: "permanent", reason: "account_missing" });
 
-    // 8c. A protected account stays untouched: refused with no change in Keycloak
+    // 8c. A protected account stays untouched. Without `login`, only the account data Keycloak returns names it.
     await fixture.adminApi.expectOk(`/users/${breakGlass.id}`, {
       method: "PUT",
       body: JSON.stringify({ enabled: false }),
     });
     try {
-      await expect(
-        connector.enableAccount({ externalId: breakGlass.id, login: breakGlass.username }),
-      ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+      await expect(connector.enableAccount({ externalId: breakGlass.id })).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "protected_account",
+      });
       const breakGlassAfter = await fixture.adminApi.expectOk<UserRep>(`/users/${breakGlass.id}`);
       expect(breakGlassAfter.enabled).toBe(false);
     } finally {
       await fixture.adminApi.expectOk(`/users/${breakGlass.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: true }),
+      });
+    }
+
+    // 8d. The service account is refused by its realm-management role, an administrator by Keycloak itself
+    const [serviceClient] = await fixture.adminApi.expectOk<ClientRep[]>(
+      `/clients?clientId=${encodeURIComponent(fixture.serviceClient.clientId)}`,
+    );
+    if (!serviceClient) throw new Error("Service client not found");
+    const serviceAccount = await fixture.adminApi.expectOk<UserRep>(
+      `/clients/${serviceClient.id}/service-account-user`,
+    );
+    await expect(connector.enableAccount({ externalId: serviceAccount.id })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+
+    await fixture.adminApi.expectOk(`/users/${dopuskAdmin.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled: false }),
+    });
+    try {
+      await expect(connector.enableAccount({ externalId: dopuskAdmin.id })).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "system_denied",
+      });
+      const adminAfter = await fixture.adminApi.expectOk<UserRep>(`/users/${dopuskAdmin.id}`);
+      expect(adminAfter.enabled).toBe(false);
+    } finally {
+      await fixture.adminApi.expectOk(`/users/${dopuskAdmin.id}`, {
         method: "PUT",
         body: JSON.stringify({ enabled: true }),
       });
