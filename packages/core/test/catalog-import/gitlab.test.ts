@@ -437,4 +437,23 @@ it("reports owner_only suggestionReason when uncovered GitLab members are all ow
     suggestedMaxLevel: null,
     suggestionReason: "owner_only",
   });
+
+  await applyGroupImport(
+    db,
+    actor,
+    { system: "gitlab", paths: ["group:team"], accessLevels: { "group:team": "owner" } },
+    options,
+  );
+  const thirdPreview = await previewGroupImport(db, actor, "gitlab", options);
+  const existingTeam = thirdPreview.groups.find((group) => group.path === "group:team");
+  expect(existingTeam).toMatchObject({
+    state: "exists",
+    recommended: false,
+    covered: 0,
+    elevated: 0,
+    onlyHere: 1,
+    suggestedAccessLevel: null,
+    suggestedMaxLevel: null,
+  });
+  expect(existingTeam && "suggestionReason" in existingTeam).toBe(false);
 });

@@ -481,7 +481,7 @@ export async function previewGroupImport(
               state === "new" &&
               (!ancestors.some((ancestor) => candidates.has(ancestor)) ||
                 (summary?.elevated ?? 0) + (summary?.onlyHere ?? 0) > 0),
-            ...(summary?.suggestionReason !== undefined
+            ...(state === "new" && summary?.suggestionReason !== undefined
               ? { suggestionReason: summary.suggestionReason }
               : {}),
           }
