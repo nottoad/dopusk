@@ -17,7 +17,7 @@ Revoke or regenerate the compromised credential at the external source first so 
 
 - **Keycloak service client** (`systems[].connection.clientId`, e.g. `dopusk-service`): in Keycloak Realm -> **Clients** -> `<clientId>` -> **Credentials** -> **Regenerate** client secret. Also check that `dopusk-users-deny-protected` and `dopusk-roles-deny-forbidden` in `admin-permissions` were not altered ([ADR-0002](../adr/0002-keycloak-service-client.md)).
 - **GitLab admin token**: sign in as the dedicated GitLab administrator account (e.g. `dopusk-admin`), open **Preferences -> Access Tokens**, revoke the compromised token, and create a new personal access token with scope `api` (plus `admin_mode` if Admin Mode is enabled on the instance) and expiry at most 1 year ([ADR-0003](../adr/0003-gitlab-admin-token.md)).
-- **Keycloak OIDC sign-in client** (`auth.clientId`, e.g. `dopusk-web`): regenerate the client secret in Keycloak Realm -> **Clients** -> `<clientId>` -> **Credentials**.
+- **Keycloak OIDC sign-in client** (`auth.providers[].clientId`, e.g. `dopusk-web`): regenerate the client secret in Keycloak Realm -> **Clients** -> `<clientId>` -> **Credentials**.
 - **Session secret** (`DOPUSK_AUTH_SECRET`): generate a new random secret of 32+ characters (`openssl rand -base64 32`). Note that rotating `DOPUSK_AUTH_SECRET` invalidates existing user sessions in dopusk and forces users to sign in again via SSO.
 
 If needed while rotating connector credentials, pause `worker`:

@@ -68,6 +68,7 @@ export const DISABLED_ADMIN_PATHS = [
 interface PendingSignInContext {
   sub: string | null;
   preferredUsername: string | null;
+  system?: string;
   matchedPersonId?: string;
 }
 
@@ -176,20 +177,26 @@ export function createBossReadyGuard(bossReady: () => Promise<boolean>): () => P
 
 export function createApiAuth(options: CreateApiAuthOptions) {
   const { config, db, clock } = options;
-  const { providerId, hostedDomain, scopes } = config.auth;
   const sessionSecret = config.secrets.sessionSecret;
-  const oidcClientSecret = config.secrets.oidcClientSecret;
-  if (!sessionSecret || !oidcClientSecret) {
+  const oidcClientSecrets = config.secrets.oidcClientSecrets;
+  if (
+    !sessionSecret ||
+    !oidcClientSecrets ||
+    config.auth.providers.some((provider) => !oidcClientSecrets[provider.id])
+  ) {
     throw new Error("Missing required auth secrets for API auth setup");
   }
 
   const secretValues = [
-    ...new Set([oidcClientSecret, sessionSecret, ...getConfigSecretValues(config)]),
+    ...new Set([
+      ...Object.values(oidcClientSecrets),
+      sessionSecret,
+      ...getConfigSecretValues(config),
+    ]),
   ]
     .filter((v) => v.length > 0)
     .sort((a, b) => b.length - a.length);
   const pendingSignIns = new WeakMap<object, PendingSignInContext>();
-  const discoveryUrl = buildOidcDiscoveryUrl(config.auth.issuer);
   const sessionExpiresInSeconds = Math.max(1, Math.floor(config.auth.sessionLifetime / 1000));
   const resolveCorrelationId = (context: unknown): string => {
     const rawCorrelation =
@@ -286,6 +293,12 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       },
       async validateUserInfo(data, ctx) {
         const profile = data.source.method === "oauth" ? data.source.oauth?.profile : undefined;
+        const provider =
+          data.source.method === "oauth"
+            ? config.auth.providers.find((item) => item.id === data.source.oauth?.providerId)
+            : undefined;
+        if (!provider) return { error: "sign_in_blocked" };
+        const hostedDomain = provider.hostedDomain;
         if (
           hostedDomain &&
           (typeof profile?.hd !== "string" || profile.hd.toLowerCase() !== hostedDomain)
@@ -307,7 +320,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           sub,
           email: typeof data.user.email === "string" ? data.user.email : null,
           emailVerified: data.user.emailVerified === true,
-          identitySystem: config.auth.identitySystem,
+          identitySystem: provider.system,
           bootstrapAdmin: config.bootstrapAdmin,
           clock,
           logger: options.logger,
@@ -321,6 +334,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           pendingSignIns.set(ctx, {
             sub,
             preferredUsername,
+            system: provider.system,
             matchedPersonId: decision.personId,
           });
         }
@@ -356,19 +370,17 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     },
     plugins: [
       genericOAuth({
-        config: [
-          {
-            providerId,
-            discoveryUrl,
-            clientId: config.auth.clientId,
-            clientSecret: oidcClientSecret,
-            scopes,
-            authorizationUrlParams: hostedDomain ? { hd: hostedDomain } : undefined,
-            getUserInfo: hostedDomain ? getIdTokenProfile : undefined,
-            pkce: true,
-            requireIdTokenVerification: true,
-          },
-        ],
+        config: config.auth.providers.map((provider) => ({
+          providerId: provider.id,
+          discoveryUrl: buildOidcDiscoveryUrl(provider.issuer),
+          clientId: provider.clientId,
+          clientSecret: oidcClientSecrets[provider.id] ?? "",
+          scopes: provider.scopes,
+          authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
+          getUserInfo: provider.hostedDomain ? getIdTokenProfile : undefined,
+          pkce: true,
+          requireIdTokenVerification: true,
+        })),
       }),
       admin({
         defaultRole: "user",
@@ -412,7 +424,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               emailVerified: user.emailVerified === true,
               name: user.name,
               preferredUsername: pending?.preferredUsername,
-              identitySystem: config.auth.identitySystem,
+              identitySystem: pending?.system,
               matchedPersonId: pending?.matchedPersonId,
             });
 
@@ -420,6 +432,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               pendingSignIns.set(context, {
                 sub: pending?.sub ?? null,
                 preferredUsername: pending?.preferredUsername ?? null,
+                system: pending?.system,
                 matchedPersonId: personId,
               });
             }
@@ -496,19 +509,10 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             if (check.personId) {
               const pending =
                 context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
-              let sub = pending?.sub ?? null;
-              if (!sub) {
-                const accountRow = await db
-                  .selectFrom("auth_account")
-                  .select(["account_id"])
-                  .where("user_id", "=", session.userId)
-                  .where("provider_id", "=", providerId)
-                  .executeTakeFirst();
-                sub = accountRow?.account_id ?? null;
-              }
-              if (sub) {
+              const sub = pending?.sub ?? null;
+              if (sub && pending?.system) {
                 await ensureIdentityExternalAccount(db, {
-                  identitySystem: config.auth.identitySystem,
+                  identitySystem: pending.system,
                   sub,
                   personId: check.personId,
                   login: pending?.preferredUsername ?? null,

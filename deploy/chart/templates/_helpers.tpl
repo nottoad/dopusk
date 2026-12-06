@@ -98,18 +98,7 @@ db:
   urlEnv: {{ .Values.db.urlEnv | quote }}
   maxConnections: {{ .Values.db.maxConnections }}
 auth:
-  issuer: {{ .Values.auth.issuer | quote }}
-  {{- if hasKey .Values.auth "providerId" }}
-  providerId: {{ .Values.auth.providerId | quote }}
-  {{- end }}
-  {{- if hasKey .Values.auth "hostedDomain" }}
-  hostedDomain: {{ .Values.auth.hostedDomain | quote }}
-  {{- end }}
-  {{- if hasKey .Values.auth "scopes" }}
-  scopes: {{- toYaml .Values.auth.scopes | nindent 4 }}
-  {{- end }}
-  clientId: {{ .Values.auth.clientId | quote }}
-  clientSecretEnv: {{ .Values.auth.clientSecretEnv | quote }}
+  providers: {{- toYaml .Values.auth.providers | nindent 4 }}
   sessionSecretEnv: {{ .Values.auth.sessionSecretEnv | quote }}
   identitySystem: {{ .Values.auth.identitySystem | quote }}
   sessionLifetime: {{ .Values.auth.sessionLifetime | quote }}

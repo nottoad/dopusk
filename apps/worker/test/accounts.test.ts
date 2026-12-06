@@ -271,8 +271,6 @@ describe("worker ensure_account and disable_account handlers", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         KC_IDP_SECRET: "idp-secret-value",
@@ -285,8 +283,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",

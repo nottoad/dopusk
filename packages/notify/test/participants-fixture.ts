@@ -23,8 +23,13 @@ export function makeConfig(options: { port: number; email: boolean; routed: bool
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 notify:
   channels:

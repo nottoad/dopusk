@@ -306,3 +306,7 @@ The admin preview compares proposed and saved name-based relationships in a read
 - [STACK.md](STACK.md) — pinned runtime and library versions.
 - [runbooks/](runbooks/) — incident, restore, role-change, and compromise runbooks.
 - [adr/](adr/) — architecture decision records ([ADR-0001](adr/0001-better-auth-and-pg-boss.md), [ADR-0002](adr/0002-keycloak-service-client.md), [ADR-0003](adr/0003-gitlab-admin-token.md)).
+
+## OIDC providers
+
+- **OIDC providers.** `auth.providers[]` configures one or more sign-in issuers with stable IDs. Each optional `system` scopes external-account matching and creation to that provider's subjects; without it no external account is matched or created. `hostedDomain` is checked only for its provider. `auth.identitySystem` still selects the primary identity system for onboarding. Implicit linking of existing sign-in accounts across providers remains disabled. See [ADR-0013](adr/0013-oidc-provider-list.md).

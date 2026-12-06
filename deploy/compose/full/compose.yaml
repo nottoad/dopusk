@@ -6,8 +6,14 @@ x-dopusk-config: &dopusk-config |
     baseUrl: "${DOPUSK_APP_URL:?}"
   auth:
     # Discovery is fetched over the compose network; Keycloak answers with the browser-facing issuer.
-    issuer: http://keycloak:8080/realms/${DOPUSK_KEYCLOAK_REALM:?}
-    clientId: "${DOPUSK_OIDC_CLIENT_ID:?}"
+    providers:
+      - id: keycloak
+        name: Keycloak
+        type: oidc
+        issuer: http://keycloak:8080/realms/${DOPUSK_KEYCLOAK_REALM:?}
+        clientId: "${DOPUSK_OIDC_CLIENT_ID:?}"
+        clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+        system: keycloak
     identitySystem: keycloak
   systems:
     - code: keycloak

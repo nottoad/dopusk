@@ -13,8 +13,6 @@ import {
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://dopusk_user:super-secret-db-pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "super-secret-session-value-1234",
@@ -59,7 +57,10 @@ afterEach(async () => {
 
 describe("@dopusk/observability", () => {
   it("emits JSON logs to stdout with trace_id, request_id, correlation_id, actor, and component while scrubbing secrets and auth headers", async () => {
-    const config = loadConfig(TEST_ENV, { profile: "api" });
+    const config = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    });
     const lines: string[] = [];
     const { processor, spans } = createRecordingSpanProcessor();
 
@@ -140,7 +141,10 @@ describe("@dopusk/observability", () => {
   });
 
   it("serves Prometheus /metrics with dopusk_ prefix, technical metrics, and worker-only backlog-risk gauges", async () => {
-    const config = loadConfig(TEST_ENV, { profile: "api" });
+    const config = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    });
     activeRuntime = await initObservability({
       component: "api",
       config,
@@ -156,7 +160,10 @@ describe("@dopusk/observability", () => {
     expect(apiBody).not.toContain("dopusk_expired_grants_unrevoked");
     await activeRuntime.shutdown();
 
-    const workerConfig = loadConfig(TEST_ENV, { profile: "worker" });
+    const workerConfig = loadConfig(TEST_ENV, {
+      profile: "worker",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    });
     activeRuntime = await initObservability({
       component: "worker",
       config: workerConfig,
@@ -243,7 +250,10 @@ describe("@dopusk/observability", () => {
           DOPUSK_OTLP_ENDPOINT: endpoint,
           DOPUSK_METRICS_PORT: "0",
         },
-        { profile: "api" },
+        {
+          profile: "api",
+          yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+        },
       );
 
       activeRuntime = await initObservability({

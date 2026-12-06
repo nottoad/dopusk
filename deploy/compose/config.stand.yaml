@@ -8,9 +8,14 @@ db:
   maxConnections: 10
 
 auth:
-  issuer: http://localhost:8080/realms/dopusk-test
-  clientId: dopusk-web
-  clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: http://localhost:8080/realms/dopusk-test
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
   sessionSecretEnv: DOPUSK_AUTH_SECRET
   identitySystem: keycloak
   sessionLifetime: 12h

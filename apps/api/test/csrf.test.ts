@@ -17,8 +17,6 @@ const APP_ORIGIN = "https://dopusk.example.com";
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: `${APP_ORIGIN}/`,
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
@@ -26,7 +24,10 @@ const TEST_ENV: Record<string, string> = {
 };
 
 function makeTestConfig(): AppConfig {
-  return loadConfig(TEST_ENV, { profile: "api" });
+  return loadConfig(TEST_ENV, {
+    profile: "api",
+    yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+  });
 }
 
 function createFakeDb(): DopuskDatabase {
