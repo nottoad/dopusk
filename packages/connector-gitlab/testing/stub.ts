@@ -574,6 +574,12 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
       if (!hasApiScope || !state.isAdmin) {
         return jsonResponse({ message: "403 Forbidden" }, 403);
       }
+      if (state.adminModeEnabled && !state.tokenScopes.includes("admin_mode")) {
+        return jsonResponse(
+          { message: "403 Forbidden - Admin Mode is enabled and token lacks admin_mode scope" },
+          403,
+        );
+      }
       const userId = Number(segments[1]);
       const user = Number.isInteger(userId) ? state.users.get(userId) : undefined;
       if (!user) {

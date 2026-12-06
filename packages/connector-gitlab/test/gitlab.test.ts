@@ -1243,6 +1243,38 @@ describe("GitLab connector", () => {
     expect(stub.state.users.get(77)?.state).toBe("blocked");
   });
 
+  it("refuses to unblock when Admin Mode is enabled and the token lacks admin_mode", async () => {
+    const stub = makeStub({
+      adminModeEnabled: true,
+      tokenScopes: ["api"],
+      users: [
+        {
+          id: 402,
+          username: "target-user",
+          name: "Target User",
+          state: "blocked",
+          email: "target@example.com",
+          identities: [],
+        },
+      ],
+    });
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+
+    await expect(connector.enableAccount({ externalId: "402" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(stub.requests.map((req) => `${req.method} ${req.path}`)).toEqual([
+      "GET /api/v4/users/402",
+      "GET /api/v4/user",
+      "POST /api/v4/users/402/unblock",
+    ]);
+    expect(stub.state.users.get(402)?.state).toBe("blocked");
+  });
+
   it("identifies the token account via GET /user without protectedAccounts config and refuses disableAccount and revoke", async () => {
     const tokenUser = {
       id: 77,
