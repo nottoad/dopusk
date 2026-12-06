@@ -92,6 +92,7 @@ export { getConnectorSchema, validateConfiguredConnections } from "./connector-s
 export {
   acceptDrift,
   type DriftNotifier,
+  enforceAccountDrift,
   enforceDrift,
   getReconcileSummary,
   linkExternalAccount,
