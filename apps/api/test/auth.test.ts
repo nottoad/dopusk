@@ -573,13 +573,14 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       [kc, "linkauditfail", true],
       [secondKc, "linkauditfail", true],
     ] as const) {
-      await createKeycloakUser(fixture, {
+      const id = await createKeycloakUser(fixture, {
         username,
         email: `${username}@example.com`,
         emailVerified,
         firstName: "Link",
         lastName: username,
       });
+      if (username === "spacescase") extraUsers[username] = id;
     }
 
     extraUsers.outsider = await createKeycloakUser(kc, {
@@ -2083,6 +2084,94 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       await srv.stop();
     }
   }, 60_000);
+
+  it.each([
+    { trust: "never", verified: true },
+    { trust: "claim", verified: false },
+  ] as const)(
+    "refuses a legacy email collision through an external account with $trust trust",
+    async ({ trust, verified }) => {
+      const provider = startWorkspaceProvider();
+      const srv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: provider.issuer,
+        secondSystem: true,
+        secondEmailTrust: trust,
+      });
+      try {
+        const existing = await ownerDb
+          .insertInto("person")
+          .values({ login: `legacy-owner-${trust}`, full_name: "Legacy Owner" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await ownerDb
+          .insertInto("auth_user")
+          .values({
+            id: `legacy-owner-${trust}`,
+            name: "Legacy Owner",
+            email: ` Legacy-${trust}@Example.COM `,
+            email_verified: true,
+            person_id: existing.id,
+            locale: "en",
+          })
+          .execute();
+        const other = await ownerDb
+          .insertInto("person")
+          .values({ login: `legacy-other-${trust}`, full_name: "Legacy Other" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        const system = await ownerDb
+          .selectFrom("target_system")
+          .select("id")
+          .where("code", "=", "second")
+          .executeTakeFirstOrThrow();
+        await ownerDb
+          .insertInto("external_account")
+          .values({
+            system_id: system.id,
+            external_id: `legacy-sub-${trust}`,
+            login: `legacy-other-${trust}`,
+            person_id: other.id,
+            created_by_dopusk: true,
+          })
+          .execute();
+        const before = await countAuthTableRows();
+        const jar = new CookieJar();
+        const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: srv.baseUrl },
+          body: JSON.stringify({
+            provider: "second",
+            callbackURL: "/",
+            errorCallbackURL: "/login",
+          }),
+          redirect: "manual",
+        });
+        expect(init.status).toBe(200);
+        jar.updateFromResponse(init);
+        const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+        const callback = await fetch(
+          provider.callbackUrl(authorizeUrl, {
+            sub: `legacy-sub-${trust}`,
+            email: `legacy-${trust}@example.com`,
+            emailVerified: verified,
+          }),
+          { headers: { cookie: jar.header() }, redirect: "manual" },
+        );
+        expect(callback.status).toBe(302);
+        jar.updateFromResponse(callback);
+        expect(jar.has("better-auth.session_token")).toBe(false);
+        const location = requireValue(callback.headers.get("location"), "Second provider redirect");
+        expect(new URL(location, srv.baseUrl).searchParams.get("error")).toBe("account_not_linked");
+        expect(await countAuthTableRows()).toEqual(before);
+      } finally {
+        await srv.stop();
+        provider.stop();
+      }
+    },
+    60_000,
+  );
 
   it("normalizes provider email with spaces and mixed case and refuses untrusted linking in open mode without creating rows", async () => {
     const secondProvider = startWorkspaceProvider();
