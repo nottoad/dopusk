@@ -64,4 +64,35 @@ describe("audit details", () => {
     expect(lines.join(" ")).not.toContain("hidden");
     expect(lines.join(" ")).not.toContain("{");
   });
+
+  it("labels the fields of a profile sync event from the catalog in both languages", () => {
+    const event = createAuditEvent({
+      action: "person.updated",
+      objectType: "person",
+      actorKind: "system",
+      actorLogin: "system",
+      details: {
+        source: "identity_account",
+        before: { email: null, fullName: "Ivanova Anna", title: null, team: null },
+        after: {
+          email: "anna@example.com",
+          fullName: "Anna Ivanova",
+          title: "Engineer",
+          team: "Core",
+        },
+      },
+    });
+    const ru = formatAuditRowBriefDetails(event, "ru", (key, params) =>
+      translate("ru", key, params),
+    );
+    expect(ru).toContain("Email: нет → anna@example.com");
+    expect(ru).toContain("ФИО: Ivanova Anna → Anna Ivanova");
+    expect(ru).toContain("Должность: нет → Engineer");
+    expect(ru).toContain("Команда: нет → Core");
+    const en = formatAuditRowBriefDetails(event, "en", (key, params) =>
+      translate("en", key, params),
+    );
+    expect(en).toContain("Full name: Ivanova Anna → Anna Ivanova");
+    expect(en).not.toContain("fullName");
+  });
 });
