@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { type AppConfig, loadConfig } from "@dopusk/config";
-import { type KeycloakFixture, startKeycloakFixture } from "@dopusk/connector-keycloak/testing";
+import { loadConfig } from "@dopusk/config";
+import {
+  KeycloakAdminClient,
+  type KeycloakFixture,
+  requestPasswordToken,
+  startKeycloakFixture,
+} from "@dopusk/connector-keycloak/testing";
 import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
 import { requireAdmin, requireOwnerOf } from "@dopusk/core";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
@@ -90,6 +95,7 @@ async function signInViaKeycloak(opts: {
   username: string;
   password: string;
   acceptLanguage?: string;
+  provider?: string;
 }): Promise<OidcSignInResult> {
   const appJar = new CookieJar();
   const kcJar = new CookieJar();
@@ -101,15 +107,13 @@ async function signInViaKeycloak(opts: {
       origin: opts.appBaseUrl,
     },
     body: JSON.stringify({
-      provider: "keycloak",
+      provider: opts.provider ?? "keycloak",
       callbackURL: "/",
     }),
     redirect: "manual",
   });
   appJar.updateFromResponse(initRes);
-  if (!initRes.ok) {
-    throw new Error(`sign-in/social failed: ${initRes.status} ${await initRes.text()}`);
-  }
+  expect(initRes.status).toBe(200);
   const initJson = (await initRes.json()) as { url?: string };
   if (!initJson.url) {
     throw new Error("sign-in/social did not return authorize URL");
@@ -270,12 +274,14 @@ async function createKeycloakUser(
     emailVerified: boolean;
     firstName: string;
     lastName: string;
+    id?: string;
   },
 ): Promise<string> {
   await kc.adminApi.expectOk("/users", {
     method: "POST",
     body: JSON.stringify({
       username: user.username,
+      ...(user.id ? { id: user.id } : {}),
       email: user.email,
       emailVerified: user.emailVerified,
       enabled: true,
@@ -299,6 +305,7 @@ async function createKeycloakUser(
 describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   let testDb: TestDatabase;
   let kc: KeycloakFixture;
+  let secondKc: KeycloakFixture;
   let ownerDb: DopuskDatabase;
   let appDb: DopuskDatabase;
   let appUrlString: string;
@@ -319,7 +326,13 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       .execute();
   }
 
-  function buildConfig(opts: { baseUrl: string; workspaceIssuer?: string }): AppConfig {
+  function buildConfig(opts: {
+    baseUrl: string;
+    workspaceIssuer?: string;
+    multiple?: boolean;
+    hostedDomain?: string;
+    secondSystem?: boolean;
+  }) {
     const env: Record<string, string> = {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: opts.baseUrl,
@@ -333,13 +346,14 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         : kc.signInClient.clientSecret,
     };
 
-    return loadConfig(env, {
+    const config = loadConfig(env, {
       profile: "api",
       yaml: [
         "systems:",
         "  - code: keycloak",
         "    name: Keycloak",
         "    type: keycloak",
+        ...(opts.multiple ? ["  - code: second", "    name: Second", "    type: keycloak"] : []),
         ...(opts.workspaceIssuer
           ? [
               "auth:",
@@ -350,16 +364,62 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           : []),
       ].join("\n"),
     });
+    if (!opts.multiple) return config;
+    return {
+      ...config,
+      auth: {
+        ...config.auth,
+        providers: [
+          {
+            id: "keycloak",
+            name: "Keycloak",
+            type: "oidc",
+            issuer: `${kc.baseUrl}/realms/${kc.realm}`,
+            clientId: kc.signInClient.clientId,
+            clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            system: "keycloak",
+            scopes: ["openid", "profile", "email"],
+            ...(opts.hostedDomain ? { hostedDomain: opts.hostedDomain } : {}),
+          },
+          {
+            id: "second",
+            name: "Second",
+            type: "oidc",
+            issuer: `${kc.baseUrl}/realms/${secondKc.realm}`,
+            clientId: kc.signInClient.clientId,
+            clientSecretEnv: "DOPUSK_SECOND_CLIENT_SECRET",
+            scopes: ["openid", "profile", "email"],
+            ...(opts.secondSystem ? { system: "second" } : {}),
+          },
+        ],
+      },
+      secrets: {
+        ...config.secrets,
+        oidcClientSecrets: {
+          keycloak: kc.signInClient.clientSecret,
+          second: kc.signInClient.clientSecret,
+        },
+      },
+    };
   }
 
   async function startTestServer(opts: {
     registration: "domain" | "closed" | "open";
     allowedDomains?: string[];
     workspaceIssuer?: string;
+    multiple?: boolean;
+    hostedDomain?: string;
+    secondSystem?: boolean;
   }) {
     await setRegistration(opts.registration, opts.allowedDomains);
     return startHttpTestApp((baseUrl) => {
-      const config = buildConfig({ baseUrl, workspaceIssuer: opts.workspaceIssuer });
+      const config = buildConfig({
+        baseUrl,
+        workspaceIssuer: opts.workspaceIssuer,
+        multiple: opts.multiple,
+        hostedDomain: opts.hostedDomain,
+        secondSystem: opts.secondSystem,
+      });
       const capturedLogs: string[] = [];
       const logger = {
         error: (message: string, details?: unknown) => {
@@ -397,12 +457,50 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   beforeAll(async () => {
     [testDb, kc] = await Promise.all([createTestDatabase(), startKeycloakFixture()]);
 
+    const masterToken = () =>
+      requestPasswordToken({
+        baseUrl: kc.baseUrl,
+        realm: "master",
+        clientId: "admin-cli",
+        username: "admin",
+        password: "test-bootstrap-admin-password",
+      });
+    const createRealm = await fetch(`${kc.baseUrl}/admin/realms`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await masterToken()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        realm: "dopusk-second",
+        enabled: true,
+        clients: [
+          {
+            clientId: kc.signInClient.clientId,
+            enabled: true,
+            publicClient: false,
+            secret: kc.signInClient.clientSecret,
+            protocol: "openid-connect",
+            standardFlowEnabled: true,
+            redirectUris: ["http://127.0.0.1:*"],
+            webOrigins: ["+"],
+          },
+        ],
+      }),
+    });
+    expect(createRealm.status).toBe(201);
+    secondKc = {
+      ...kc,
+      realm: "dopusk-second",
+      adminApi: new KeycloakAdminClient(kc.baseUrl, "dopusk-second", masterToken),
+    };
+
     ownerDb = testDb.ownerDb;
     appDb = testDb.appDb;
     appUrlString = testDb.appUrl;
     await prepareTestQueue(testDb);
 
-    const bootstrapConfig = buildConfig({ baseUrl: "http://127.0.0.1:3000" });
+    const bootstrapConfig = buildConfig({ baseUrl: "http://127.0.0.1:3000", multiple: true });
     await syncTargetSystems(ownerDb, bootstrapConfig.systems);
     const sysRow = await ownerDb
       .selectFrom("target_system")
@@ -410,6 +508,25 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       .where("code", "=", "keycloak")
       .executeTakeFirstOrThrow();
     keycloakSystemId = sysRow.id;
+
+    for (const [fixture, username] of [
+      [kc, "firstmulti"],
+      [secondKc, "secondmulti"],
+      [secondKc, "unlinkedmulti"],
+      [kc, "disablefirst"],
+      [secondKc, "disablesecond"],
+      [kc, "domainfirst"],
+      [secondKc, "domainsecond"],
+      [secondKc, "collisionsecond"],
+    ] as const) {
+      extraUsers[username] = await createKeycloakUser(fixture, {
+        username,
+        email: `${username}@example.com`,
+        emailVerified: true,
+        firstName: "Multi",
+        lastName: username,
+      });
+    }
 
     extraUsers.outsider = await createKeycloakUser(kc, {
       username: "outsider",
@@ -492,6 +609,171 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
 
   afterAll(async () => {
     await Promise.all([kc?.stop().catch(() => {}), testDb?.stop().catch(() => {})]);
+  }, 60_000);
+
+  it("lists both providers and creates a session through each realm", async () => {
+    const srv = await startTestServer({ registration: "open", multiple: true });
+    try {
+      const response = await fetch(`${srv.baseUrl}/api/auth/providers`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        providers: [
+          { id: "keycloak", name: "Keycloak" },
+          { id: "second", name: "Second" },
+        ],
+      });
+      expect((await fetch(`${srv.baseUrl}/api/auth/provider`)).status).toBe(404);
+      for (const [provider, username] of [
+        ["keycloak", "firstmulti"],
+        ["second", "secondmulti"],
+      ] as const) {
+        const result = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider,
+          username,
+          password: TEST_USER_PASSWORD,
+        });
+        expect(result.hasSessionCookie).toBe(true);
+        expect(result.redirectLocation).toBe("/");
+      }
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("does not match another provider's system account with the same sub", async () => {
+    const person = await ownerDb
+      .insertInto("person")
+      .values({
+        login: "collision_local",
+        full_name: "Collision Local",
+        email: "collision-local@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const sub = requireValue(extraUsers.collisionsecond, "collisionsecond sub");
+    await ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: keycloakSystemId,
+        external_id: sub,
+        person_id: person.id,
+        created_by_dopusk: true,
+      })
+      .execute();
+    const srv = await startTestServer({ registration: "open", multiple: true, secondSystem: true });
+    try {
+      const result = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "collisionsecond",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(result.hasSessionCookie).toBe(true);
+      const user = await appDb
+        .selectFrom("auth_user")
+        .select("person_id")
+        .where("email", "=", "collisionsecond@example.com")
+        .executeTakeFirstOrThrow();
+      expect(user.person_id).not.toBe(person.id);
+      const accounts = await appDb
+        .selectFrom("external_account")
+        .innerJoin("target_system", "target_system.id", "external_account.system_id")
+        .select(["target_system.code", "external_account.person_id"])
+        .where("external_account.external_id", "=", sub)
+        .orderBy("target_system.code")
+        .execute();
+      expect(accounts).toEqual([
+        { code: "keycloak", person_id: person.id },
+        { code: "second", person_id: user.person_id },
+      ]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("does not create an external account for a provider without a system", async () => {
+    const srv = await startTestServer({ registration: "open", multiple: true });
+    try {
+      const result = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "unlinkedmulti",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(result.hasSessionCookie).toBe(true);
+      const accounts = await appDb
+        .selectFrom("external_account")
+        .select("id")
+        .where("external_id", "=", requireValue(extraUsers.unlinkedmulti, "unlinkedmulti sub"))
+        .execute();
+      expect(accounts).toEqual([]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("enforces hostedDomain only for its configured provider", async () => {
+    const srv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      hostedDomain: "example.com",
+    });
+    try {
+      const restricted = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "keycloak",
+        username: "domainfirst",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(restricted.hasSessionCookie).toBe(false);
+      expect(restricted.redirectLocation).toContain("error=domain_not_allowed");
+      const unrestricted = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "domainsecond",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(unrestricted.hasSessionCookie).toBe(true);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("refuses an offboarded person through either provider", async () => {
+    for (const username of ["disablefirst", "disablesecond"]) {
+      await ownerDb
+        .insertInto("person")
+        .values({
+          login: username,
+          full_name: username,
+          email: `${username}@example.com`,
+          kind: "employee",
+          status: "disabled",
+          disabled_at: clock.now(),
+        })
+        .execute();
+    }
+    const srv = await startTestServer({ registration: "open", multiple: true });
+    try {
+      for (const [provider, username] of [
+        ["keycloak", "disablefirst"],
+        ["second", "disablesecond"],
+      ] as const) {
+        const result = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider,
+          username,
+          password: TEST_USER_PASSWORD,
+        });
+        expect(result.hasSessionCookie).toBe(false);
+        expect(result.redirectLocation).toContain("error=person_disabled");
+      }
+    } finally {
+      await srv.stop();
+    }
   }, 60_000);
 
   it("checks the verified hosted domain before creating or signing in a Workspace user", async () => {
