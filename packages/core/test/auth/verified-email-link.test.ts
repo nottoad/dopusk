@@ -4,13 +4,13 @@ import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { findEmailIdentity } from "../../src/auth";
-import * as core from "../../src/index";
 import {
   type Actor,
   applyMemberImport,
   applySystemSnapshot,
   evaluateOidcSignIn,
   linkExternalAccount,
+  normalizeEmail,
   resolvePersonForNewAuthUser,
   updateAdminSettings,
 } from "../../src/index";
@@ -981,25 +981,18 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
       return res.rows[0]?.normalized ?? "";
     };
 
-    const normalize = Object.getOwnPropertyDescriptor(core, "normalizeEmail")?.value;
-    expect(typeof normalize).toBe("function");
-    if (typeof normalize !== "function") {
-      throw new Error("normalizeEmail must be exported from @dopusk/core");
-    }
-    const normalizeEmailFn = normalize as (value: string) => string;
-
     for (const item of cases) {
       const dbLegacy = await evalDb(item.legacy);
       const dbIncoming = await evalDb(item.incoming);
       expect(dbLegacy, `${item.name}: db(legacy)`).toBe(item.expected);
       expect(dbIncoming, `${item.name}: db(incoming)`).toBe(item.expected);
-      expect(normalizeEmailFn(item.legacy), `${item.name}: js(legacy)`).toBe(dbLegacy);
-      expect(normalizeEmailFn(item.incoming), `${item.name}: js(incoming)`).toBe(dbIncoming);
+      expect(normalizeEmail(item.legacy), `${item.name}: js(legacy)`).toBe(dbLegacy);
+      expect(normalizeEmail(item.incoming), `${item.name}: js(incoming)`).toBe(dbIncoming);
     }
 
     // Characters outside the trimmed whitespace set stay identical in JS and SQL.
     const untrimmedSample = "\u2003Legacy.EmSpace@Example.COM\u2003";
-    expect(normalizeEmailFn(untrimmedSample)).toBe(await evalDb(untrimmedSample));
+    expect(normalizeEmail(untrimmedSample)).toBe(await evalDb(untrimmedSample));
 
     await saveRegistrationMode("open");
     try {

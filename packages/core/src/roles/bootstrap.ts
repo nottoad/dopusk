@@ -14,6 +14,7 @@ import {
   evaluateOidcSignIn,
   findEmailIdentity,
   isUserBanned,
+  normalizeEmail,
   type OidcSignInDecision,
   resolveTrustedEmailVerified,
   type SignInMatchStep,
@@ -92,8 +93,10 @@ export async function evaluateOidcSignInWithBootstrap(
     return baseDecision;
   }
 
-  const bootstrapEmail = params.bootstrapAdmin?.trim().toLowerCase() || null;
-  const normalizedEmail = params.email?.trim().toLowerCase() || null;
+  const bootstrapEmail = params.bootstrapAdmin
+    ? normalizeEmail(params.bootstrapAdmin) || null
+    : null;
+  const normalizedEmail = params.email ? normalizeEmail(params.email) || null : null;
   if (!bootstrapEmail || normalizedEmail !== bootstrapEmail) {
     return baseDecision;
   }
@@ -117,11 +120,13 @@ export async function bootstrapFirstAdmin(
   if (params.emailTrust === "never") {
     return { bootstrapped: false };
   }
-  const bootstrapEmail = params.bootstrapAdmin?.trim().toLowerCase() || null;
+  const bootstrapEmail = params.bootstrapAdmin
+    ? normalizeEmail(params.bootstrapAdmin) || null
+    : null;
   if (!bootstrapEmail) {
     return { bootstrapped: false };
   }
-  if (params.email && params.email.trim().toLowerCase() !== bootstrapEmail) {
+  if (params.email && normalizeEmail(params.email) !== bootstrapEmail) {
     return { bootstrapped: false };
   }
 
@@ -164,7 +169,7 @@ export async function bootstrapFirstAdmin(
       const user = await query.executeTakeFirst();
       if (
         !user?.email_verified ||
-        user.email.trim().toLowerCase() !== bootstrapEmail ||
+        normalizeEmail(user.email) !== bootstrapEmail ||
         user.role === "admin" ||
         isUserBanned(user.banned, user.ban_expires, now)
       ) {

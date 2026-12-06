@@ -46,6 +46,7 @@ export {
   getActorForSession,
   getMe,
   isUserBanned,
+  normalizeEmail,
   pickLocaleFromAcceptLanguage,
   requireAdmin,
   requireAuth,

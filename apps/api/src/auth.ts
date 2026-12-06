@@ -16,6 +16,7 @@ import {
   ensureIdentityExternalAccount,
   evaluateOidcSignInWithBootstrap,
   getActorForSession,
+  normalizeEmail,
   pickLocaleFromAcceptLanguage,
   readDefaultLanguage,
   recordAdminSignInIfAdmin,
@@ -102,8 +103,8 @@ function buildOidcDiscoveryUrl(issuer: string): string {
   return `${issuer}${discoveryPath}`;
 }
 
-function normalizeEmail(email: unknown): string | undefined {
-  return typeof email === "string" ? email.trim().toLowerCase() : undefined;
+function normalizeOptionalEmail(email: unknown): string | undefined {
+  return typeof email === "string" ? normalizeEmail(email) : undefined;
 }
 
 // Generic OAuth verifies the ID token before calling this profile mapper.
@@ -118,7 +119,7 @@ async function getIdTokenProfile({ idToken }: { idToken?: string }) {
   if (!result.success) {
     return null;
   }
-  const email = result.data.email.trim().toLowerCase();
+  const email = normalizeEmail(result.data.email);
   if (!email) {
     return null;
   }
@@ -398,7 +399,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           providerId: provider.id,
           userId: typeof data.user.id === "string" ? data.user.id : undefined,
           sub,
-          email: normalizeEmail(data.user.email) ?? null,
+          email: normalizeOptionalEmail(data.user.email) || null,
           emailVerified: data.user.emailVerified === true,
           emailTrust: provider.emailTrust,
           identitySystem: provider.system,
@@ -464,7 +465,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
           getUserInfo: provider.hostedDomain ? getIdTokenProfile : undefined,
           mapProfileToUser: (profile) => {
-            const email = normalizeEmail(profile.email);
+            const email = normalizeOptionalEmail(profile.email);
             return {
               ...(email !== undefined ? { email } : {}),
               ...(provider.emailTrust === "always"
@@ -515,7 +516,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             const pending =
               context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
 
-            const normalizedEmail = user.email.trim().toLowerCase();
+            const normalizedEmail = normalizeEmail(user.email);
             if (!normalizedEmail) {
               return false;
             }
@@ -572,7 +573,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         },
         update: {
           async before(user) {
-            const email = normalizeEmail(user.email);
+            const email = normalizeOptionalEmail(user.email);
             if (email === undefined) {
               return;
             }

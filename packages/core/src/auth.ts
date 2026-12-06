@@ -175,18 +175,32 @@ async function findPersonByIdentityExternalAccount(
     .executeTakeFirst();
 }
 
-export async function findEmailIdentity(db: DopuskDatabase, normalizedEmail: string) {
+const EMAIL_EDGE_WHITESPACE_RE = /^[ \t\n\r\u00A0]+|[ \t\n\r\u00A0]+$/g;
+
+export function normalizeEmail(email: string): string {
+  return email.normalize("NFC").replace(EMAIL_EDGE_WHITESPACE_RE, "").toLowerCase();
+}
+
+function normalizedEmailSql(column: "auth_user.email" | "person.email") {
+  return sql<string>`lower(regexp_replace(normalize(${sql.ref(column)}, NFC), '^[ \\t\\n\\r\\u00A0]+|[ \\t\\n\\r\\u00A0]+$', '', 'g'))`;
+}
+
+export async function findEmailIdentity(db: DopuskDatabase, email: string) {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
+    return { user: undefined, person: undefined };
+  }
   const [user, person] = await Promise.all([
     db
       .selectFrom("auth_user")
       .select("id")
-      .where(sql`lower(btrim(${sql.ref("auth_user.email")}))`, "=", normalizedEmail)
+      .where(normalizedEmailSql("auth_user.email"), "=", normalizedEmail)
       .executeTakeFirst(),
     db
       .selectFrom("person")
       .leftJoin("auth_user", "auth_user.person_id", "person.id")
       .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
-      .where(sql`lower(btrim(${sql.ref("person.email")}))`, "=", normalizedEmail)
+      .where(normalizedEmailSql("person.email"), "=", normalizedEmail)
       .where("person.kind", "in", ["employee", "guest"])
       .executeTakeFirst(),
   ]);
@@ -198,7 +212,7 @@ export async function evaluateOidcSignIn(
   params: EvaluateOidcSignInParams,
 ): Promise<OidcSignInDecision> {
   const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
-  const normalizedEmail = params.email?.trim().toLowerCase() || null;
+  const normalizedEmail = params.email ? normalizeEmail(params.email) || null : null;
   const identity = normalizedEmail ? await findEmailIdentity(db, normalizedEmail) : undefined;
   if (identity?.user && (params.action === "create-user" || identity.user.id !== params.userId)) {
     return { allowed: false, reason: "account_not_linked" };
@@ -231,7 +245,7 @@ export async function evaluateOidcSignIn(
     if (row.person_status === "disabled") {
       return { allowed: false, reason: "person_disabled" };
     }
-    if (!row.email_verified || row.email.trim().toLowerCase() !== normalizedEmail) {
+    if (!row.email_verified || normalizeEmail(row.email) !== normalizedEmail) {
       return { allowed: false, reason: "account_not_linked" };
     }
     if (params.providerId) {
@@ -369,7 +383,7 @@ export async function resolvePersonForNewAuthUser(
     return params.matchedPersonId;
   }
 
-  const normalizedEmail = params.email.trim().toLowerCase();
+  const normalizedEmail = normalizeEmail(params.email);
   const sub = params.sub?.trim() || null;
   if (sub && params.identitySystem) {
     const extMatch = await findPersonByIdentityExternalAccount(db, params.identitySystem, sub);

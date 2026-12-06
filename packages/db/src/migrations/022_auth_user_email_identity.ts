@@ -6,7 +6,7 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
     BEGIN
       IF EXISTS (
         SELECT 1 FROM auth_user
-        GROUP BY lower(btrim(email))
+        GROUP BY lower(regexp_replace(normalize(email, NFC), '^[ \\t\\n\\r\\u00A0]+|[ \\t\\n\\r\\u00A0]+$', '', 'g'))
         HAVING count(*) > 1
       ) THEN
         RAISE EXCEPTION 'Duplicate auth_user email identities found; resolve duplicate accounts before upgrading';
@@ -14,7 +14,8 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
     END $$
   `.execute(db);
   await sql`
-    CREATE UNIQUE INDEX auth_user_normalized_email_uq ON auth_user (lower(btrim(email)))
+    CREATE UNIQUE INDEX auth_user_normalized_email_uq
+      ON auth_user (lower(regexp_replace(normalize(email, NFC), '^[ \\t\\n\\r\\u00A0]+|[ \\t\\n\\r\\u00A0]+$', '', 'g')))
   `.execute(db);
 }
 
