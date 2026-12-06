@@ -45,10 +45,7 @@ function writeStdout(text: string): void {
   }
 }
 
-export async function runVpnCa(
-  args: readonly string[],
-  writeOutput: (text: string) => void = writeStdout,
-): Promise<number> {
+export async function runVpnCa(args: readonly string[]): Promise<number> {
   let init: ReturnType<typeof parseInit>;
   try {
     init = parseInit(args);
@@ -69,7 +66,7 @@ export async function runVpnCa(
     } finally {
       await file.close();
     }
-    writeOutput(certificate);
+    writeStdout(certificate);
     return 0;
   } catch (error) {
     if (keyCreated) {
