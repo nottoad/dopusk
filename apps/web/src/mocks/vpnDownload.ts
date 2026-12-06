@@ -1,5 +1,7 @@
 import {
+  openVpnPublicKeySchema,
   sealProfile,
+  tunnelPublicKeySchema,
   VPN_CONNECTOR_TYPE,
   VPN_PRIVATE_KEY_PLACEHOLDER,
 } from "@dopusk/connector-vpn/schema";
@@ -10,6 +12,15 @@ import { decodeBase64Url, deviceKeyFingerprint, encodeBase64Url } from "../lib/v
 import { getMockActor } from "./sessionHandlers";
 
 const FIXTURE_PUBLIC_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+const FIXTURE_CA_CERT = "-----BEGIN CERTIFICATE-----\nU0VSVkVSQ0E=\n-----END CERTIFICATE-----";
+const FIXTURE_CLIENT_CERT =
+  "-----BEGIN CERTIFICATE-----\nQ0xJRU5UQ0VSVA==\n-----END CERTIFICATE-----";
+const FIXTURE_TLS_CRYPT = [
+  "-----BEGIN OpenVPN Static key V1-----",
+  "0123456789abcdef0123456789abcdef",
+  "-----END OpenVPN Static key V1-----",
+].join("\n");
+
 const demoGrant = createMyGrant({
   id: 117,
   status: "active",
@@ -30,7 +41,27 @@ export const demoVpnGrant = {
   system: { code: "lab-vpn", name: "Lab VPN", mark: 11, connectorType: VPN_CONNECTOR_TYPE },
 } satisfies typeof demoGrant;
 
-const devices: VpnGrantDevicesResponse = {
+const demoOpenVpnBase = createMyGrant({
+  id: 118,
+  status: "active",
+  expiresAt: undefined,
+  canExtend: false,
+  canChangeLevel: false,
+});
+
+export const demoOpenVpnGrant = {
+  ...demoOpenVpnBase,
+  entitlement: {
+    id: 118,
+    code: "lab-openvpn",
+    name: "Lab OpenVPN",
+    approvalClass: "standard",
+    term: { perpetual: true },
+  },
+  system: { code: "lab-vpn", name: "Lab VPN", mark: 11, connectorType: VPN_CONNECTOR_TYPE },
+} satisfies typeof demoOpenVpnBase;
+
+const tunnelDevices: VpnGrantDevicesResponse = {
   items: [],
   endpoint: {
     protocol: "wireguard",
@@ -41,7 +72,18 @@ const devices: VpnGrantDevicesResponse = {
   },
 };
 
-const profileTemplate = [
+const openVpnDevices: VpnGrantDevicesResponse = {
+  items: [],
+  endpoint: {
+    protocol: "openvpn",
+    publicAddress: "vpn.example.test:1194",
+    proto: "udp",
+    controlChannel: "tls-crypt",
+    serverCa: FIXTURE_CA_CERT,
+  },
+};
+
+const tunnelProfileTemplate = [
   "[Interface]",
   `PrivateKey = ${VPN_PRIVATE_KEY_PLACEHOLDER}`,
   "Address = 192.0.2.10/32",
@@ -52,6 +94,54 @@ const profileTemplate = [
   "Endpoint = vpn.example.test:51820",
   "",
 ].join("\n");
+
+const openVpnProfileTemplate = [
+  "client",
+  "dev tun",
+  "proto udp",
+  "remote vpn.example.test 1194",
+  "nobind",
+  "remote-cert-tls server",
+  "<ca>",
+  FIXTURE_CA_CERT,
+  "</ca>",
+  "<cert>",
+  FIXTURE_CLIENT_CERT,
+  "</cert>",
+  "<key>",
+  VPN_PRIVATE_KEY_PLACEHOLDER,
+  "</key>",
+  "<tls-crypt>",
+  FIXTURE_TLS_CRYPT,
+  "</tls-crypt>",
+  "",
+].join("\n");
+
+const mockGrants = new Map<
+  number,
+  {
+    devices: VpnGrantDevicesResponse;
+    template: string;
+    keySchema: typeof tunnelPublicKeySchema | typeof openVpnPublicKeySchema;
+  }
+>([
+  [
+    demoVpnGrant.id,
+    {
+      devices: tunnelDevices,
+      template: tunnelProfileTemplate,
+      keySchema: tunnelPublicKeySchema,
+    },
+  ],
+  [
+    demoOpenVpnGrant.id,
+    {
+      devices: openVpnDevices,
+      template: openVpnProfileTemplate,
+      keySchema: openVpnPublicKeySchema,
+    },
+  ],
+]);
 
 function vpnMockError(code: "not_found" | "validation", status: 404 | 422) {
   return HttpResponse.json(
@@ -70,24 +160,30 @@ export function createVpnDownloadMockHandlers() {
 
   return [
     http.get(url("vpn.grantDevices"), ({ params }) => {
-      if (Number(params.id) !== demoVpnGrant.id) return;
-      return HttpResponse.json(devices);
+      const grant = mockGrants.get(Number(params.id));
+      if (!grant) return;
+      return HttpResponse.json(grant.devices);
     }),
     http.post(url("vpn.sendProfile"), async ({ params, request }) => {
-      if (Number(params.id) !== demoVpnGrant.id) return;
+      const grantId = Number(params.id);
+      const grant = mockGrants.get(grantId);
+      if (!grant) return;
       const body = sendVpnProfileBodySchema.safeParse(await request.json().catch(() => undefined));
       if (!body.success) return vpnMockError("validation", 422);
       const taskId = nextId++;
       const personId = getMockActor().person.id;
       const download = body.data?.delivery === "download";
       if (body.data?.delivery === "download") {
+        if (!grant.keySchema.safeParse(body.data.devicePublicKey).success) {
+          return vpnMockError("validation", 422);
+        }
         try {
           const sealed = await sealProfile(
-            profileTemplate,
+            grant.template,
             decodeBase64Url(body.data.recipientKey),
             {
               deviceId: String(taskId),
-              grantId: String(demoVpnGrant.id),
+              grantId: String(grantId),
               taskId: String(taskId),
               personId: String(personId),
               deviceKeyFingerprint: await deviceKeyFingerprint(

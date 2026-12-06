@@ -755,7 +755,7 @@ describe("VPN device HTTP API", () => {
     const path = `/api/grants/${id}/devices`;
     const reply = await call("GET", path);
     expect(reply.status).toBe(200);
-    expect(await reply.json()).toMatchObject({
+    expect(vpnGrantDevicesResponseSchema.parse(await reply.json())).toMatchObject({
       items: [],
       endpoint: {
         protocol: "openvpn",
@@ -775,7 +775,7 @@ describe("VPN device HTTP API", () => {
       await group.set({ attrs: { protocol: "openvpn", server: { serverCa: pem } } }).execute();
       const invalid = await call("GET", path);
       expect(invalid.status).toBe(200);
-      const invalidResult = (await invalid.json()) as { endpoint?: unknown; items: unknown[] };
+      const invalidResult = vpnGrantDevicesResponseSchema.parse(await invalid.json());
       expect(invalidResult.endpoint === undefined).toBe(true);
       expect(invalidResult.items).toEqual([]);
     } finally {

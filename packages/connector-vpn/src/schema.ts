@@ -201,6 +201,10 @@ const tunnelKeySchema = z
 
 export const tunnelPublicKeySchema = tunnelKeySchema;
 export const tunnelPresharedKeySchema = tunnelKeySchema;
+// Uncompressed ECDSA P-384 SubjectPublicKeyInfo (24-byte DER prefix + 96-byte X/Y point = 120 bytes = 160 Base64 chars).
+export const openVpnPublicKeySchema = z
+  .string()
+  .regex(/^MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE[A-Za-z0-9+/]{128}$/);
 
 const tunnelCredentialFields = { publicKey: tunnelPublicKeySchema, address: z.ipv4() };
 export const openVpnSerialSchema = z

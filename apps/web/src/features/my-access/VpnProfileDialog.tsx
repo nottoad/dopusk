@@ -10,6 +10,7 @@ import {
   openVpnDownload,
   supportsVpnDownload,
   type VpnDownloadKeys,
+  type VpnProfileProtocol,
 } from "../../lib/vpn/keys";
 import { downloadVpnProfile, vpnProfileQrSource } from "../../lib/vpn/output";
 import {
@@ -43,11 +44,14 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState(false);
   const [pending, setPending] = useState<Delivery | null>(null);
-  const [profile, setProfile] = useState<string | null>(null);
+  const [profile, setProfile] = useState<{ content: string; protocol: VpnProfileProtocol } | null>(
+    null,
+  );
   const [qrSource, setQrSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const protocol = devices.data?.endpoint?.protocol;
-  const canDownload = capable && (protocol === "wireguard" || protocol === "amneziawg");
+  const canDownload =
+    capable && (protocol === "wireguard" || protocol === "amneziawg" || protocol === "openvpn");
 
   const clearOrder = useCallback(() => {
     const current = order.current;
@@ -127,7 +131,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
         signal,
       );
       signal.throwIfAborted();
-      setProfile(opened);
+      setProfile({ content: opened, protocol: current.keys.protocol });
       setNaming(false);
       finish();
     } catch {
@@ -156,7 +160,11 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
     try {
       let body: IssueVpnProfilePayload = { delivery: "email" };
       if (delivery === "download") {
-        const keys = await createVpnDownloadKeys();
+        if (!protocol) {
+          finish();
+          return;
+        }
+        const keys = await createVpnDownloadKeys(protocol);
         signal.throwIfAborted();
         current.keys = keys;
         const { devicePublicKey, recipientKey } = keys;
@@ -199,8 +207,10 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
     >
       {profile !== null ? (
         <div className="vpn-delivery">
-          <p role="status">{t("myAccess.vpn.once")}</p>
-          {qrSource ? (
+          <p role="status">
+            {profile.protocol === "openvpn" ? t("myAccess.vpn.onceFile") : t("myAccess.vpn.once")}
+          </p>
+          {profile.protocol !== "openvpn" && qrSource ? (
             <img className="dk vpn-delivery-qr" alt={t("myAccess.vpn.qrAlt")} src={qrSource} />
           ) : null}
           {error ? (
@@ -209,11 +219,14 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
             </p>
           ) : null}
           <div className="vpn-delivery-actions">
-            <Button variant="primary" onClick={() => downloadVpnProfile(profile)}>
-              {t("myAccess.vpn.file")}
+            <Button
+              variant="primary"
+              onClick={() => downloadVpnProfile(profile.content, profile.protocol)}
+            >
+              {profile.protocol === "openvpn" ? t("myAccess.vpn.fileOvpn") : t("myAccess.vpn.file")}
             </Button>
-            {!qrSource ? (
-              <Button variant="secondary" onClick={() => showQr(profile)}>
+            {profile.protocol !== "openvpn" && !qrSource ? (
+              <Button variant="secondary" onClick={() => showQr(profile.content)}>
                 {t("myAccess.vpn.showQr")}
               </Button>
             ) : null}
@@ -272,7 +285,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
                 setNaming(true);
               }}
             >
-              {t("myAccess.vpn.download")}
+              {protocol === "openvpn" ? t("myAccess.vpn.downloadFile") : t("myAccess.vpn.download")}
             </Button>
           ) : null}
           <Button

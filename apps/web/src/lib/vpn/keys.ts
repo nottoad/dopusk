@@ -18,7 +18,10 @@ type KemSubtleCrypto = SubtleCrypto & {
   decapsulateBits?: unknown;
 };
 
+export type VpnProfileProtocol = "wireguard" | "amneziawg" | "openvpn";
+
 export interface VpnDownloadKeys {
+  protocol: VpnProfileProtocol;
   devicePrivateKey: CryptoKey;
   devicePublicKey: string;
   deviceKeyFingerprint: string;
@@ -56,15 +59,27 @@ export async function supportsVpnDownload(): Promise<boolean> {
   }
 }
 
-export async function createVpnDownloadKeys(): Promise<VpnDownloadKeys> {
+function formatPem(label: string, bytes: Uint8Array): string {
+  const base64 = encodeBase64(bytes);
+  const lines = base64.match(/.{1,64}/g) ?? [];
+  return [`-----BEGIN ${label}-----`, ...lines, `-----END ${label}-----`].join("\n");
+}
+
+export async function createVpnDownloadKeys(
+  protocol: VpnProfileProtocol = "wireguard",
+): Promise<VpnDownloadKeys> {
   const subtle = crypto.subtle as KemSubtleCrypto;
   const [device, mlKem, x25519] = await Promise.all([
-    crypto.subtle.generateKey("X25519", true, ["deriveBits"]),
+    protocol === "openvpn"
+      ? crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, true, ["sign"])
+      : crypto.subtle.generateKey("X25519", true, ["deriveBits"]),
     subtle.generateKey(ML_KEM, false, ["decapsulateBits"]),
     crypto.subtle.generateKey("X25519", false, ["deriveBits"]),
   ]);
   const [devicePublic, mlKemPublic, x25519Public] = await Promise.all([
-    subtle.exportKey("raw", device.publicKey),
+    protocol === "openvpn"
+      ? subtle.exportKey("spki", device.publicKey)
+      : subtle.exportKey("raw", device.publicKey),
     subtle.exportKey("raw-public", mlKem.publicKey),
     subtle.exportKey("raw", x25519.publicKey),
   ]);
@@ -74,6 +89,7 @@ export async function createVpnDownloadKeys(): Promise<VpnDownloadKeys> {
   recipientBytes.set(new Uint8Array(x25519Public), mlKemPublic.byteLength);
 
   return {
+    protocol,
     devicePrivateKey: device.privateKey,
     devicePublicKey: encodeBase64(deviceBytes),
     deviceKeyFingerprint: await deviceKeyFingerprint(deviceBytes),
@@ -106,6 +122,15 @@ export async function openVpnDownload(
     deviceKeyFingerprint: keys.deviceKeyFingerprint,
   });
   signal.throwIfAborted();
+  if (keys.protocol === "openvpn") {
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.devicePrivateKey));
+    signal.throwIfAborted();
+    try {
+      return insertDevicePrivateKey(template, formatPem(["PRIVATE", "KEY"].join(" "), pkcs8));
+    } finally {
+      pkcs8.fill(0);
+    }
+  }
   const { d } = await crypto.subtle.exportKey("jwk", keys.devicePrivateKey);
   signal.throwIfAborted();
   if (!d) throw new Error("Could not export the VPN device private key");

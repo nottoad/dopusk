@@ -125,6 +125,13 @@ class Gateway extends FakeConnector {
     return { ...signed, controlChannelKey: ovpnTlsCryptKey };
   }
 
+  openVpnControlChannelKey(endpoint: string) {
+    if (endpoint !== "ovpn-profile") {
+      throw new ConnectorError("permanent", "group_missing", "Unknown OpenVPN endpoint");
+    }
+    return ovpnTlsCryptKey;
+  }
+
   override async grant(
     account: ConnectorAccount,
     ref: Parameters<FakeConnector["grant"]>[1],

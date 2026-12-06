@@ -5,6 +5,7 @@ import {
   renderOpenVpnProfile,
   renderTunnelProfile,
   type TunnelProfileEndpoint,
+  VPN_PRIVATE_KEY_PLACEHOLDER,
   type VpnExternalRef,
   type VpnProfileEndpoint,
   type VpnProfileSealContext,
@@ -57,6 +58,10 @@ export interface VpnProfileDelivery {
 
 interface BrowserProfileOptions {
   generateKeys: (devicePublicKey: string, recipientKey: string) => Promise<ProfileKeys>;
+  validateOpenVpnKeys?: (
+    devicePublicKey: string,
+    recipientKey: string,
+  ) => Promise<{ publicKey: string; fingerprint: string }>;
   seal: (profile: string, recipientKey: string, context: VpnProfileSealContext) => Promise<Buffer>;
   notifyDeviceCreated: (
     trx: Transaction<DB>,
@@ -89,7 +94,12 @@ export interface OpenVpnProfileOptions {
     commonName: string;
     now: Date;
     days: number;
+    publicKey?: string;
   }) => Promise<OpenVpnIssuedCredentials> | OpenVpnIssuedCredentials;
+  readControlChannelKey?: (input: {
+    systemCode: string;
+    endpoint: string;
+  }) => Promise<string> | string;
 }
 
 export interface VpnProfileOptions {
@@ -391,12 +401,23 @@ async function isCurrentAttempt(trx: Transaction<DB>, task: ProfileTask, attempt
   return row !== undefined;
 }
 
+interface ReservedBrowserContext {
+  readonly id: string;
+  readonly keys?: ProfileKeys;
+  readonly openVpn?: {
+    readonly fingerprint: string;
+    readonly controlChannelKey: string;
+  };
+  readonly delivery: BrowserProfileOptions;
+  readonly payload: DownloadPayload;
+}
+
 async function reserveBrowserDevice(
   task: ProfileTask,
   { db, clock, signal, attempt }: OutboxHandlerContext,
   options: VpnProfileOptions,
   payload: DownloadPayload,
-) {
+): Promise<ReservedBrowserContext | undefined> {
   const delivery = options.browser;
   if (!delivery) {
     throw new TaskError("permanent", "VPN browser delivery is unavailable", {
@@ -412,7 +433,6 @@ async function reserveBrowserDevice(
   ) {
     return {
       id: result.deviceId,
-      keys: await delivery.generateKeys(payload.devicePublicKey, payload.recipientKey),
       delivery,
       payload,
     };
@@ -426,10 +446,98 @@ async function reserveBrowserDevice(
     const target = await loadTarget(trx, grant.entitlement_id);
     const settings = readProfileSettings(target, options);
     if (settings.protocol === "openvpn") {
-      throw new TaskError("permanent", "VPN browser delivery is unavailable", {
-        code: "vpn_endpoint_unknown",
+      if (!options.openVpn || !delivery.validateOpenVpnKeys) {
+        throw new TaskError("permanent", "OpenVPN certificate signing is unavailable", {
+          code: "vpn_endpoint_unknown",
+        });
+      }
+      const validated = await delivery.validateOpenVpnKeys(
+        payload.devicePublicKey,
+        payload.recipientKey,
+      );
+      const account = await loadAccount(trx, target.id, person);
+      if (!isValidOpenVpnAccount(account.externalId)) {
+        throw new TaskError(
+          "permanent",
+          "VPN account cannot be used for an OpenVPN certificate common name",
+          { code: "vpn_account_unsupported" },
+        );
+      }
+      const activeDevices = await activeVpnDeviceCount(
+        trx,
+        person.id,
+        target.id,
+        target.ref.object,
+      );
+      if (activeDevices >= settings.maxDevicesPerPerson) {
+        throw new TaskError("permanent", "VPN device limit reached", {
+          code: "vpn_device_limit",
+        });
+      }
+      const existingKey = await trx
+        .selectFrom("vpn_device")
+        .select("id")
+        .where("system_id", "=", target.id)
+        .where("endpoint", "=", target.ref.object)
+        .where("public_key", "=", validated.publicKey)
+        .where("revoked_at", "is", null)
+        .executeTakeFirst();
+      if (existingKey) {
+        throw new TaskError("permanent", "VPN public key is already in use", {
+          code: "vpn_key_in_use",
+        });
+      }
+
+      const now = clock.now();
+      const { id } = await trx
+        .selectNoFrom(
+          sql<string>`nextval(pg_get_serial_sequence('vpn_device', 'id'))::text`.as("id"),
+        )
+        .executeTakeFirstOrThrow();
+      const issued = await options.openVpn.issueCertificate({
+        systemCode: target.code,
+        endpoint: target.ref.object,
+        commonName: `${account.externalId}.${id}`,
+        now,
+        days: settings.certLifetimeDays,
+        publicKey: validated.publicKey,
       });
+      const inserted = await sql<{ id: string }>`
+        INSERT INTO vpn_device (
+          id, grant_id, person_id, system_id, endpoint, protocol, name, origin,
+          public_key, cert_serial, certificate, cert_not_after, cert_issuer, created_at
+        )
+        OVERRIDING SYSTEM VALUE
+        VALUES (
+          ${id}, ${task.grantId}, ${person.id}, ${target.id}, ${target.ref.object},
+          ${"openvpn"}, ${payload.deviceName}, ${"browser"},
+          ${issued.publicKey}, ${issued.serial}, ${issued.certificate}, ${issued.notAfter},
+          ${issued.issuer}, ${now}
+        )
+        ON CONFLICT (system_id, endpoint, public_key) WHERE revoked_at IS NULL DO NOTHING
+        RETURNING id::text AS id
+      `.execute(trx);
+      if (!inserted.rows[0]?.id) {
+        throw new TaskError("permanent", "VPN public key is already in use", {
+          code: "vpn_key_in_use",
+        });
+      }
+      await trx
+        .updateTable("outbox_task")
+        .set({ result: { deviceId: id } })
+        .where("id", "=", task.id)
+        .execute();
+      return {
+        id,
+        delivery,
+        payload,
+        openVpn: {
+          fingerprint: issued.fingerprint,
+          controlChannelKey: issued.controlChannelKey,
+        },
+      };
     }
+
     const keys = await delivery.generateKeys(payload.devicePublicKey, payload.recipientKey);
     const device = await createDevice(
       trx,
@@ -458,7 +566,7 @@ async function loadReservedBrowserDevice(
 ) {
   const device = await trx
     .selectFrom("vpn_device")
-    .select(["id", "address", "delivered_at", "created_at"])
+    .select(["id", "protocol", "address", "certificate", "delivered_at", "created_at"])
     .where("id", "=", id)
     .where("grant_id", "=", task.grantId)
     .where("origin", "=", "browser")
@@ -466,7 +574,8 @@ async function loadReservedBrowserDevice(
     .forUpdate()
     .executeTakeFirst();
   if (
-    !device?.address ||
+    !device ||
+    (device.protocol === "openvpn" ? !device.certificate : !device.address) ||
     (device.delivered_at === null &&
       now.getTime() - device.created_at.getTime() >= VPN_PICKUP_TTL_MS)
   ) {
@@ -474,7 +583,7 @@ async function loadReservedBrowserDevice(
       code: "system_denied",
     });
   }
-  return { ...device, address: device.address };
+  return device;
 }
 
 export async function issueVpnProfile(
@@ -525,11 +634,6 @@ export async function issueVpnProfile(
       }
       const target = await loadTarget(trx, grant.entitlement_id);
       const settings = readProfileSettings(target, options);
-      if (browser && settings.protocol === "openvpn") {
-        throw new TaskError("permanent", "VPN browser delivery is unavailable", {
-          code: "vpn_endpoint_unknown",
-        });
-      }
 
       const snapshot = await trx
         .selectFrom("external_object")
@@ -560,80 +664,141 @@ export async function issueVpnProfile(
             code: "vpn_endpoint_unknown",
           });
         }
-        if (!isValidOpenVpnAccount(account.externalId)) {
-          throw new TaskError(
-            "permanent",
-            "VPN account cannot be used for an OpenVPN certificate common name",
-            { code: "vpn_account_unsupported" },
+        if (browser) {
+          if (reservedDevice?.protocol !== "openvpn" || !reservedDevice.certificate) {
+            throw new TaskError("permanent", "VPN device reservation has expired", {
+              code: "system_denied",
+            });
+          }
+          let controlChannelKey: string;
+          if (browser.openVpn) {
+            keyFingerprint = browser.openVpn.fingerprint;
+            controlChannelKey = browser.openVpn.controlChannelKey;
+          } else {
+            if (!browser.delivery.validateOpenVpnKeys || !options.openVpn.readControlChannelKey) {
+              throw new TaskError("permanent", "OpenVPN certificate signing is unavailable", {
+                code: "vpn_endpoint_unknown",
+              });
+            }
+            const validated = await browser.delivery.validateOpenVpnKeys(
+              browser.payload.devicePublicKey,
+              browser.payload.recipientKey,
+            );
+            keyFingerprint = validated.fingerprint;
+            controlChannelKey = await options.openVpn.readControlChannelKey({
+              systemCode: target.code,
+              endpoint: target.ref.object,
+            });
+          }
+          id = reservedDevice.id;
+          secretValues = [...(options.secretValues ?? []), controlChannelKey];
+          profile = renderOpenVpnProfile({
+            proto: settings.proto,
+            publicAddress: settings.publicAddress,
+            serverName: settings.serverName,
+            clientOptions: settings.clientOptions,
+            controlChannel: settings.controlChannel,
+            server: parsed.data.server,
+            certificate: reservedDevice.certificate,
+            privateKey: VPN_PRIVATE_KEY_PLACEHOLDER,
+            controlChannelKey,
+          });
+          sealed = await browser.delivery.seal(profile, browser.payload.recipientKey, {
+            deviceId: id,
+            grantId: task.grantId,
+            taskId: task.id,
+            personId: person.id,
+            deviceKeyFingerprint: keyFingerprint,
+          });
+        } else {
+          if (!isValidOpenVpnAccount(account.externalId)) {
+            throw new TaskError(
+              "permanent",
+              "VPN account cannot be used for an OpenVPN certificate common name",
+              { code: "vpn_account_unsupported" },
+            );
+          }
+          const activeDevices = await activeVpnDeviceCount(
+            trx,
+            person.id,
+            target.id,
+            target.ref.object,
           );
-        }
-        const activeDevices = await activeVpnDeviceCount(
-          trx,
-          person.id,
-          target.id,
-          target.ref.object,
-        );
-        if (activeDevices >= settings.maxDevicesPerPerson) {
-          throw new TaskError("permanent", "VPN device limit reached", {
-            code: "vpn_device_limit",
-          });
-        }
+          if (activeDevices >= settings.maxDevicesPerPerson) {
+            throw new TaskError("permanent", "VPN device limit reached", {
+              code: "vpn_device_limit",
+            });
+          }
 
-        const now = clock.now();
-        ({ id } = await trx
-          .selectNoFrom(
-            sql<string>`nextval(pg_get_serial_sequence('vpn_device', 'id'))::text`.as("id"),
-          )
-          .executeTakeFirstOrThrow());
-        const issued = await options.openVpn.issueCertificate({
-          systemCode: target.code,
-          endpoint: target.ref.object,
-          commonName: `${account.externalId}.${id}`,
-          now,
-          days: settings.certLifetimeDays,
-        });
-        secretValues = [
-          ...(options.secretValues ?? []),
-          issued.privateKey,
-          issued.controlChannelKey,
-        ];
-        const inserted = await sql<{ id: string }>`
-          INSERT INTO vpn_device (
-            id, grant_id, person_id, system_id, endpoint, protocol, name, origin,
-            public_key, cert_serial, certificate, cert_not_after, cert_issuer, created_at
-          )
-          OVERRIDING SYSTEM VALUE
-          VALUES (
-            ${id}, ${task.grantId}, ${person.id}, ${target.id}, ${target.ref.object},
-            ${"openvpn"}, ${deviceName(task)}, ${"emailed"},
-            ${issued.publicKey}, ${issued.serial}, ${issued.certificate}, ${issued.notAfter},
-            ${issued.issuer}, ${now}
-          )
-          ON CONFLICT (system_id, endpoint, public_key) WHERE revoked_at IS NULL DO NOTHING
-          RETURNING id::text AS id
-        `.execute(trx);
-        if (!inserted.rows[0]?.id) {
-          throw new TaskError("retryable", "VPN public key is already in use", {
-            code: "vpn_key_in_use",
+          const now = clock.now();
+          ({ id } = await trx
+            .selectNoFrom(
+              sql<string>`nextval(pg_get_serial_sequence('vpn_device', 'id'))::text`.as("id"),
+            )
+            .executeTakeFirstOrThrow());
+          const issued = await options.openVpn.issueCertificate({
+            systemCode: target.code,
+            endpoint: target.ref.object,
+            commonName: `${account.externalId}.${id}`,
+            now,
+            days: settings.certLifetimeDays,
+          });
+          secretValues = [
+            ...(options.secretValues ?? []),
+            issued.privateKey,
+            issued.controlChannelKey,
+          ];
+          const inserted = await sql<{ id: string }>`
+            INSERT INTO vpn_device (
+              id, grant_id, person_id, system_id, endpoint, protocol, name, origin,
+              public_key, cert_serial, certificate, cert_not_after, cert_issuer, created_at
+            )
+            OVERRIDING SYSTEM VALUE
+            VALUES (
+              ${id}, ${task.grantId}, ${person.id}, ${target.id}, ${target.ref.object},
+              ${"openvpn"}, ${deviceName(task)}, ${"emailed"},
+              ${issued.publicKey}, ${issued.serial}, ${issued.certificate}, ${issued.notAfter},
+              ${issued.issuer}, ${now}
+            )
+            ON CONFLICT (system_id, endpoint, public_key) WHERE revoked_at IS NULL DO NOTHING
+            RETURNING id::text AS id
+          `.execute(trx);
+          if (!inserted.rows[0]?.id) {
+            throw new TaskError("retryable", "VPN public key is already in use", {
+              code: "vpn_key_in_use",
+            });
+          }
+          keyFingerprint = issued.fingerprint;
+          profile = renderOpenVpnProfile({
+            proto: settings.proto,
+            publicAddress: settings.publicAddress,
+            serverName: settings.serverName,
+            clientOptions: settings.clientOptions,
+            controlChannel: settings.controlChannel,
+            server: parsed.data.server,
+            certificate: issued.certificate,
+            privateKey: issued.privateKey,
+            controlChannelKey: issued.controlChannelKey,
           });
         }
-        keyFingerprint = issued.fingerprint;
-        profile = renderOpenVpnProfile({
-          proto: settings.proto,
-          publicAddress: settings.publicAddress,
-          serverName: settings.serverName,
-          clientOptions: settings.clientOptions,
-          controlChannel: settings.controlChannel,
-          server: parsed.data.server,
-          certificate: issued.certificate,
-          privateKey: issued.privateKey,
-          controlChannelKey: issued.controlChannelKey,
-        });
       } else if (settings.protocol !== "openvpn" && parsed.data.protocol !== "openvpn") {
-        const keys = browser?.keys ?? options.generateKeys();
-        const device =
-          reservedDevice ??
-          (await createDevice(trx, task, person.id, target, settings, keys.publicKey, clock));
+        const keys = browser
+          ? (browser.keys ??
+            (await browser.delivery.generateKeys(
+              browser.payload.devicePublicKey,
+              browser.payload.recipientKey,
+            )))
+          : options.generateKeys();
+        const device = reservedDevice
+          ? (() => {
+              if (!reservedDevice.address) {
+                throw new TaskError("permanent", "VPN device reservation has expired", {
+                  code: "system_denied",
+                });
+              }
+              return { id: reservedDevice.id, address: reservedDevice.address };
+            })()
+          : await createDevice(trx, task, person.id, target, settings, keys.publicKey, clock);
         id = device.id;
         keyFingerprint = keys.fingerprint;
         presharedKey = keys.presharedKey;
