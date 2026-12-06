@@ -3,11 +3,15 @@ import { constants } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+  openVpnCommonNameSchema,
+  openVpnCredentialSchema,
+  openVpnSerialSchema,
   tunnelCredentialSchema,
   tunnelPresharedKeySchema,
   tunnelProtocolSchema,
   tunnelPublicKeySchema,
   vpnAccountSchema,
+  vpnEndpointIdSchema,
 } from "@dopusk/connector-vpn/schema";
 import { z } from "zod";
 import { interfaceNameSchema } from "./config";
@@ -15,7 +19,7 @@ import { interfaceNameSchema } from "./config";
 const privateCredentialSchema = tunnelCredentialSchema.extend({
   presharedKey: tunnelPresharedKeySchema,
 });
-const endpointStateSchema = z
+const tunnelStateSchema = z
   .strictObject({
     interface: interfaceNameSchema,
     protocol: tunnelProtocolSchema,
@@ -37,18 +41,60 @@ const endpointStateSchema = z
     );
   });
 
+const openVpnStateSchema = z
+  .strictObject({
+    id: vpnEndpointIdSchema,
+    protocol: z.literal("openvpn"),
+    members: z.array(
+      z.strictObject({ account: vpnAccountSchema, credentials: z.array(openVpnCredentialSchema) }),
+    ),
+    revoked: z.array(
+      z.strictObject({
+        serial: openVpnSerialSchema,
+        commonName: openVpnCommonNameSchema.optional(),
+        disconnectConfirmed: z.boolean().optional(),
+      }),
+    ),
+    lastAppliedAt: z.iso.datetime().optional(),
+  })
+  .refine(({ members, revoked }) => {
+    const serials = members.flatMap(({ credentials }) => credentials.map(({ serial }) => serial));
+    const revokedSerials = new Set(revoked.map(({ serial }) => serial));
+    return (
+      new Set(members.map(({ account }) => account)).size === members.length &&
+      new Set(serials).size === serials.length &&
+      revokedSerials.size === revoked.length &&
+      serials.every((serial) => !revokedSerials.has(serial))
+    );
+  });
+
+const endpointStateSchema = z.union([tunnelStateSchema, openVpnStateSchema]);
 const stateSchema = z.strictObject({
   endpoints: z
     .array(endpointStateSchema)
-    .refine(
-      (endpoints) =>
-        new Set(endpoints.map(({ interface: name }) => name)).size === endpoints.length,
-    ),
+    .refine((endpoints) => new Set(endpoints.map(endpointStateKey)).size === endpoints.length),
 });
 
-export type EndpointState = z.output<typeof endpointStateSchema>;
+export type TunnelState = z.output<typeof tunnelStateSchema>;
+export type OpenVpnState = z.output<typeof openVpnStateSchema>;
 export type PrivateCredential = z.output<typeof privateCredentialSchema>;
 type AgentState = z.output<typeof stateSchema>;
+
+function endpointStateKey(endpoint: z.output<typeof endpointStateSchema>) {
+  return endpoint.protocol === "openvpn"
+    ? `openvpn:${endpoint.id}`
+    : `tunnel:${endpoint.interface}`;
+}
+
+export function withEndpointState(
+  state: AgentState,
+  endpoint: z.output<typeof endpointStateSchema>,
+) {
+  const key = endpointStateKey(endpoint);
+  return {
+    endpoints: [...state.endpoints.filter((saved) => endpointStateKey(saved) !== key), endpoint],
+  };
+}
 
 const native = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
   flock: { args: ["i32", "i32"], returns: "i32" },

@@ -85,6 +85,8 @@ export async function runCli(
               io.write(
                 `    ${credential.publicKey}  ${credential.address ?? "-"}  ${credential.lastSeenAt ?? "-"}`,
               );
+            } else {
+              io.write(`    ${credential.serial}  ${credential.lastSeenAt ?? "-"}`);
             }
           }
         }
