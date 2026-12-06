@@ -10,6 +10,7 @@ import {
   applySystemSnapshot,
   enqueueOutboxTask,
   type OutboxRegistry,
+  type PersonNameFormat,
   saveSystemFavicon,
   type WorkerLogger,
   type WorkerScheduleRegistration,
@@ -34,6 +35,12 @@ export function intervalMsToCron(intervalMs: number): string {
     throw new RangeError(`Interval ${intervalMs}ms does not map to an exact cron schedule`);
   }
   return cron;
+}
+
+function connectionNameFormat(
+  connection: Readonly<Record<string, unknown>> | undefined,
+): PersonNameFormat {
+  return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
 }
 
 export function registerSnapshotHandlers(
@@ -105,16 +112,19 @@ export function registerSnapshotHandlers(
         toTaskError(error, secretValues, systemCode);
       }
 
+      const systemConfig = deps.config.systems.find((system) => system.code === systemCode);
       const snapshotResult = await applySystemSnapshot(ctx.db, {
         systemId,
         systemCode,
         identitySystemCode: deps.config.auth.identitySystem,
         objects,
         membersByGroup,
+        nameFormat: connectionNameFormat(systemConfig?.connection),
         clock: ctx.clock,
+        logger: deps.logger,
+        secretValues,
       });
 
-      const systemConfig = deps.config.systems.find((system) => system.code === systemCode);
       const baseUrl =
         systemConfig && typeof systemConfig.connection.baseUrl === "string"
           ? systemConfig.connection.baseUrl
@@ -153,7 +163,8 @@ export function registerSnapshotHandlers(
         memberships: snapshotResult.counts.memberships,
         accountsCreated: snapshotResult.counts.accountsCreated,
         accountsLinked: snapshotResult.counts.accountsLinked,
-        peopleEnriched: snapshotResult.counts.peopleEnriched,
+        peopleUpdated: snapshotResult.counts.peopleUpdated,
+        peopleEmailConflicts: snapshotResult.counts.peopleEmailConflicts,
         favicon: faviconSummary,
       };
     },

@@ -3,6 +3,10 @@ export const audit = {
   "audit.field.yes": "Да",
   "audit.field.no": "Нет",
   "audit.field.empty": "нет",
+  "audit.field.email": "Email",
+  "audit.field.fullName": "ФИО",
+  "audit.field.title": "Должность",
+  "audit.field.team": "Команда",
   // Журнал аудита (/audit)
   "audit.title": "Журнал аудита",
   "audit.readOnlyNote": "Только чтение: записи нельзя изменить или удалить.",
