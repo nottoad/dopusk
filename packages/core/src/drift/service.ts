@@ -3,6 +3,7 @@ import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import type {
   AdminSettings,
   DriftAcceptResponse,
+  DriftEnforceAccountResponse,
   ExternalAccount,
   LinkExternalAccountBody,
   TaskAccepted,
@@ -20,7 +21,7 @@ import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
-import type { OutboxService } from "../outbox";
+import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { isProtectedAccount, normalizeProtectedAccounts } from "../reconcile";
 import { getSettings } from "../settings";
 import { requireDriftAdmin } from "./access";
@@ -395,6 +396,39 @@ export async function acceptDrift(
   );
 }
 
+async function enqueueAndPromoteTask(
+  trx: Transaction<DB>,
+  adminPersonId: number,
+  enqueueTask: () => Promise<OutboxTaskRecord>,
+): Promise<OutboxTaskRecord> {
+  let task = await enqueueTask();
+  if (task.requestedBy === null) {
+    const promoted = await trx
+      .updateTable("outbox_task")
+      .set({ requested_by: String(adminPersonId) })
+      .where("id", "=", task.id)
+      .where("status", "=", "queued")
+      .where("requested_by", "is", null)
+      .returning("requested_by")
+      .executeTakeFirst();
+    if (promoted) {
+      task = { ...task, requestedBy: promoted.requested_by };
+    } else {
+      const current = await trx
+        .selectFrom("outbox_task")
+        .select(["status", "requested_by"])
+        .where("id", "=", task.id)
+        .executeTakeFirst();
+      if (current?.status !== "queued") {
+        task = await enqueueTask();
+      } else {
+        task = { ...task, requestedBy: current.requested_by };
+      }
+    }
+  }
+  return task;
+}
+
 export async function enforceDrift(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -564,31 +598,7 @@ export async function enforceDrift(
         });
       };
 
-      let task = await enqueueTask();
-      if (task.requestedBy === null) {
-        const promoted = await trx
-          .updateTable("outbox_task")
-          .set({ requested_by: String(admin.personId) })
-          .where("id", "=", task.id)
-          .where("status", "=", "queued")
-          .where("requested_by", "is", null)
-          .returning("requested_by")
-          .executeTakeFirst();
-        if (promoted) {
-          task = { ...task, requestedBy: promoted.requested_by };
-        } else {
-          const current = await trx
-            .selectFrom("outbox_task")
-            .select(["status", "requested_by"])
-            .where("id", "=", task.id)
-            .executeTakeFirst();
-          if (current?.status !== "queued") {
-            task = await enqueueTask();
-          } else {
-            task = { ...task, requestedBy: current.requested_by };
-          }
-        }
-      }
+      const task = await enqueueAndPromoteTask(trx, admin.personId, enqueueTask);
 
       const receipt = await record({
         action: AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
@@ -611,6 +621,143 @@ export async function enforceDrift(
 
       return {
         result: { taskId: Number(task.id) },
+        audit: receipt,
+      };
+    },
+  );
+}
+
+export async function enforceAccountDrift(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  accountId: number,
+  options: DriftEnforceOptions,
+): Promise<DriftEnforceAccountResponse> {
+  const admin = requireDriftAdmin(actor);
+  const id = normalizePositiveId(accountId, "id");
+  const clock = options.clock ?? systemClock;
+
+  return auditedTransaction(
+    db,
+    {
+      actor: admin,
+      clock,
+      correlationId: options.correlationId,
+      logger: options.logger,
+      secretValues: options.secretValues,
+    },
+    async ({ trx, audit: record }) => {
+      // Lock open extra drift rows before external_account to match enforceDrift's lock order.
+      const openDrifts = await trx
+        .selectFrom("drift_event")
+        .select(["id", "entitlement_id", "last_error"])
+        .where("external_account_id", "=", id)
+        .where("kind", "=", "extra")
+        .where("resolved_at", "is", null)
+        .orderBy("id", "asc")
+        .forUpdate()
+        .execute();
+
+      const account = await trx
+        .selectFrom("external_account")
+        .select(["id", "system_id", "external_id", "login", "person_id"])
+        .where("id", "=", id)
+        .forUpdate()
+        .executeTakeFirst();
+
+      if (!account) {
+        throw new AppError("not_found", "External account not found");
+      }
+
+      if (account.person_id !== null && Number(account.person_id) === admin.personId) {
+        throw new AppError("forbidden", "Cannot enforce drift on your own account", {
+          reason: "own_account",
+        });
+      }
+
+      const system = await trx
+        .selectFrom("target_system")
+        .select(["id", "code", "name", "connector_type"])
+        .where("id", "=", account.system_id)
+        .executeTakeFirstOrThrow();
+
+      const connection = findSystemConnection(
+        options.config.systems,
+        system.code,
+        system.connector_type,
+      );
+      const schema = getConnectorSchema(system.connector_type, connection);
+      await assertNotProtectedAccountForEnforce(trx, {
+        systemId: system.id,
+        targetAccount: account,
+        protectedAccounts: schema?.membershipProtectedAccounts ?? [],
+        connection,
+      });
+
+      let systemOpenDrifts = openDrifts;
+      if (openDrifts.length > 0) {
+        const entIds = [...new Set(openDrifts.map((row) => row.entitlement_id))];
+        const systemEnts = await trx
+          .selectFrom("entitlement")
+          .select("id")
+          .where("id", "in", entIds)
+          .where("system_id", "=", account.system_id)
+          .execute();
+        const systemEntSet = new Set(systemEnts.map((row) => row.id));
+        systemOpenDrifts = openDrifts.filter((row) => systemEntSet.has(row.entitlement_id));
+      }
+
+      if (systemOpenDrifts.length === 0) {
+        throw new AppError("conflict", "No open extra drift items for this account", {
+          reason: "already_resolved",
+        });
+      }
+
+      const erroredIds = systemOpenDrifts
+        .filter((row) => row.last_error !== null)
+        .map((row) => row.id);
+      if (erroredIds.length > 0) {
+        await trx
+          .updateTable("drift_event")
+          .set({ last_error: null })
+          .where("id", "in", erroredIds)
+          .execute();
+      }
+
+      const tasks: Array<{ driftId: number; taskId: number }> = [];
+      for (const drift of systemOpenDrifts) {
+        const task = await enqueueAndPromoteTask(trx, admin.personId, () =>
+          options.outbox.enqueue(trx, {
+            operation: "resolve_drift",
+            driftEventId: drift.id,
+            requestedBy: admin.personId,
+          }),
+        );
+        tasks.push({ driftId: Number(drift.id), taskId: Number(task.id) });
+      }
+
+      const receipt = await record({
+        action: AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
+        objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+        objectId: Number(account.id),
+        details: {
+          mode: "manual",
+          scope: "account",
+          operation: "resolve_drift",
+          count: tasks.length,
+          driftIds: tasks.map((t) => t.driftId),
+          taskIds: tasks.map((t) => t.taskId),
+          systemCode: system.code,
+          systemName: system.name,
+          accountId: Number(account.id),
+          externalId: account.external_id,
+          ...(account.login !== null ? { accountLogin: account.login } : {}),
+          ...(account.person_id !== null ? { personId: Number(account.person_id) } : {}),
+        },
+      });
+
+      return {
+        result: { tasks },
         audit: receipt,
       };
     },

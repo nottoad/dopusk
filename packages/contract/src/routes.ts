@@ -510,6 +510,12 @@ export const ROUTES = {
     access: "admin",
     caller: "admin (not self)",
   },
+  "drift.enforceAccount": {
+    method: "POST",
+    path: "/api/drift/accounts/:id/enforce",
+    access: "admin",
+    caller: "admin (not self)",
+  },
   "externalAccounts.link": {
     method: "POST",
     path: "/api/external-accounts/:id/link",

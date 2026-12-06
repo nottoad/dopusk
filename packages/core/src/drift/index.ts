@@ -7,6 +7,7 @@ export {
   acceptDrift,
   type DriftNotifier,
   type DriftNotifierEvent,
+  enforceAccountDrift,
   enforceDrift,
   linkExternalAccount,
 } from "./service";

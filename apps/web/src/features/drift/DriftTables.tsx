@@ -26,12 +26,15 @@ import { ActionHint } from "../lists/ActionHint";
 import { TableMeta } from "../lists/TableMeta";
 import {
   getAccountLabel,
+  getAccountStateLabel,
+  getAccountStateTagTone,
   getClosedResolutionText,
   getConnectorActionHint,
   getDriftLevelText,
   getModeLabelKey,
   getNextRunText,
   getObjectDriftText,
+  getOpenExtraCountForAccount,
   shouldShowNextRunLabel,
 } from "./driftHelpers";
 
@@ -50,6 +53,7 @@ export interface DriftItemsTableProps {
   groupByKind?: boolean;
   onAccept: (item: DriftItem) => void;
   onEnforce: (item: DriftItem) => void;
+  onEnforceAccount: (item: DriftItem) => void;
   onLink: (item: DriftItem) => void;
 }
 
@@ -62,6 +66,7 @@ export function DriftItemsTable({
   groupByKind = true,
   onAccept,
   onEnforce,
+  onEnforceAccount,
   onLink,
 }: DriftItemsTableProps) {
   const { t, locale } = useI18n();
@@ -134,25 +139,47 @@ export function DriftItemsTable({
           if (item.kind === "object") return null;
           const accountLabel = getAccountLabel(item);
           const accountSub = item.account?.email ?? accountLabel;
+          const accountState = item.account?.sourceState;
+          const accountStateLabel = getAccountStateLabel(item, t);
+          const showObserveHint =
+            Boolean(accountState) &&
+            item.kind === "extra" &&
+            mode === "open" &&
+            item.effectiveMode === "observe";
           return (
             <div className="cell-cut">
               {item.person ? (
-                <div className="col items-start min-w-0">
+                <div className="col items-start min-w-0 gap-1">
                   <PersonLink person={item.person} viewer={{ me }} avatarSize={24} className="b" />
                   <span className="sm mu mono cut ms-8 self-stretch" title={accountSub}>
                     {accountLabel}
                   </span>
+                  {accountState && accountStateLabel ? (
+                    <div className="ms-8">
+                      <Tag tone={getAccountStateTagTone(accountState)}>{accountStateLabel}</Tag>
+                    </div>
+                  ) : null}
+                  {showObserveHint ? (
+                    <span className="sm mu ms-8">{t("drift.observeNoAutoRemove")}</span>
+                  ) : null}
                 </div>
               ) : (
                 <div className="col gap-1">
-                  <div>
+                  <div className="row gap-ui-4 flex-wrap">
+                    {accountState && accountStateLabel ? (
+                      <Tag tone={getAccountStateTagTone(accountState)}>{accountStateLabel}</Tag>
+                    ) : null}
                     <Tag tone="warn">{t("drift.unlinkedAccount")}</Tag>
                   </div>
                   <span className="sm mu mono cut" title={accountSub}>
                     {accountLabel}
                   </span>
                   {item.kind === "extra" && mode === "open" ? (
-                    <span className="sm mu">{t("drift.unlinkedHint")}</span>
+                    showObserveHint ? (
+                      <span className="sm mu">{t("drift.observeNoAutoRemove")}</span>
+                    ) : !accountState ? (
+                      <span className="sm mu">{t("drift.unlinkedHint")}</span>
+                    ) : null
                   ) : null}
                 </div>
               )}
@@ -301,6 +328,42 @@ export function DriftItemsTable({
               );
             }
 
+            const openExtraCount = getOpenExtraCountForAccount(item, items);
+
+            if (item.account?.sourceState) {
+              const menuItems: PopoverMenuItem[] = [
+                ...(item.person && item.person.status !== "disabled"
+                  ? [
+                      {
+                        id: "accept",
+                        label: t("drift.action.accept"),
+                        onSelect: () => onAccept(item),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "enforce",
+                  label: hasError ? t("common.retry") : t("drift.action.enforce"),
+                  danger: true,
+                  onSelect: () => onEnforce(item),
+                },
+              ];
+
+              return (
+                <span>
+                  <Button variant="secondary" size="sm" onClick={() => onEnforceAccount(item)}>
+                    {t("drift.action.removeAllAccess", { count: openExtraCount })}
+                  </Button>
+                  <PopoverMenu
+                    triggerVariant="icon"
+                    trigger={<MoreHorizontalIcon />}
+                    triggerLabel={t("common.moreActions")}
+                    items={menuItems}
+                  />
+                </span>
+              );
+            }
+
             if (!item.person) {
               const menuItems: PopoverMenuItem[] = [
                 {
@@ -315,6 +378,16 @@ export function DriftItemsTable({
                   danger: true,
                   onSelect: () => onEnforce(item),
                 },
+                ...(item.account && openExtraCount > 1
+                  ? [
+                      {
+                        id: "enforce-account",
+                        label: t("drift.action.removeAllAccess", { count: openExtraCount }),
+                        danger: true,
+                        onSelect: () => onEnforceAccount(item),
+                      },
+                    ]
+                  : []),
               ];
 
               return (
@@ -346,6 +419,16 @@ export function DriftItemsTable({
                 danger: true,
                 onSelect: () => onEnforce(item),
               },
+              ...(item.account && openExtraCount > 1
+                ? [
+                    {
+                      id: "enforce-account",
+                      label: t("drift.action.removeAllAccess", { count: openExtraCount }),
+                      danger: true,
+                      onSelect: () => onEnforceAccount(item),
+                    },
+                  ]
+                : []),
             ];
 
             return (
@@ -367,7 +450,20 @@ export function DriftItemsTable({
     }
 
     return baseCols;
-  }, [inFlightTasks, localErrors, locale, me, mode, onAccept, onEnforce, onLink, summary, t]);
+  }, [
+    inFlightTasks,
+    items,
+    localErrors,
+    locale,
+    me,
+    mode,
+    onAccept,
+    onEnforce,
+    onEnforceAccount,
+    onLink,
+    summary,
+    t,
+  ]);
 
   const table = useTable({
     features: driftTableFeatures,

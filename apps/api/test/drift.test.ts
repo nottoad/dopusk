@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
   driftAcceptResponseSchema,
+  driftEnforceAccountResponseSchema,
   driftListResponseSchema,
   errorEnvelopeSchema,
   externalAccountSchema,
@@ -1094,9 +1095,7 @@ describe("Drift & Reconcile HTTP API", () => {
 
     const res = await app.handle(new Request("http://localhost/api/drift?open=true&limit=100"));
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      items: Array<{ account?: Record<string, unknown> }>;
-    };
+    const body = driftListResponseSchema.parse(await res.json());
     const byAcc = (id: string) => body.items.find((item) => item.account?.id === Number(id));
 
     expect(byAcc(disabledSrcId)?.account).toMatchObject({
@@ -1268,9 +1267,7 @@ describe("Drift & Reconcile HTTP API", () => {
       }),
     );
     expect(firstRes.status).toBe(202);
-    const firstBody = (await firstRes.json()) as {
-      tasks: Array<{ driftId: number; taskId: number }>;
-    };
+    const firstBody = driftEnforceAccountResponseSchema.parse(await firstRes.json());
     expect(firstBody.tasks).toHaveLength(2);
     expect(firstBody.tasks[0]).toEqual({ driftId: Number(d1.id), taskId: Number(preQueued.id) });
     expect(firstBody.tasks[1]?.driftId).toBe(Number(d2.id));
@@ -1313,9 +1310,7 @@ describe("Drift & Reconcile HTTP API", () => {
       }),
     );
     expect(secondRes.status).toBe(202);
-    const secondBody = (await secondRes.json()) as {
-      tasks: Array<{ driftId: number; taskId: number }>;
-    };
+    const secondBody = driftEnforceAccountResponseSchema.parse(await secondRes.json());
     expect(secondBody.tasks).toEqual(firstBody.tasks);
 
     const outboxRows = await db

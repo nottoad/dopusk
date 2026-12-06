@@ -3,6 +3,7 @@ import {
   type ConnectorErrorReason,
   connectorErrorReasonSchema,
   DEFAULT_LIST_LIMIT,
+  type DriftAccountState,
   type DriftItem,
   type DriftListQuery,
   type DriftListResponse,
@@ -70,10 +71,12 @@ interface DriftRow {
   extra_account_external_id: string | null;
   extra_account_login: string | null;
   extra_account_person_id: string | null;
+  extra_account_disabled_at: Date | null;
   grant_account_id: string | null;
   grant_account_external_id: string | null;
   grant_account_login: string | null;
   grant_account_person_id: string | null;
+  grant_account_disabled_at: Date | null;
   person_id: string | null;
   person_login: string | null;
   person_full_name: string | null;
@@ -81,7 +84,9 @@ interface DriftRow {
   person_status: string | null;
   person_title: string | null;
   person_team: string | null;
+  snapshot_account_id: string | null;
   snapshot_attrs: Json | null;
+  system_has_snapshot: boolean | number;
 }
 
 interface ReconcileRunRow {
@@ -172,6 +177,61 @@ export function extractSnapshotEmail(attrs: Json | null | undefined): string | u
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function extractSnapshotEnabled(attrs: Json | null | undefined): boolean | undefined {
+  if (attrs === null || attrs === undefined || typeof attrs !== "object" || Array.isArray(attrs)) {
+    return undefined;
+  }
+  const raw = (attrs as Record<string, unknown>).enabled;
+  return typeof raw === "boolean" ? raw : undefined;
+}
+
+function resolveAccountSourceState(
+  row: DriftRow,
+  accountId: string | null,
+  accountDisabledAt: Date | null,
+): DriftAccountState | undefined {
+  if (accountId === null) {
+    return undefined;
+  }
+  if (row.snapshot_account_id === null) {
+    return Boolean(row.system_has_snapshot) ? "not_in_system" : undefined;
+  }
+  if (accountDisabledAt !== null) {
+    return "disabled_by_dopusk";
+  }
+  if (extractSnapshotEnabled(row.snapshot_attrs) === false) {
+    return "disabled_in_source";
+  }
+  return undefined;
+}
+
+async function loadOpenExtraCounts(
+  db: DriftDb,
+  accountIds: readonly string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (accountIds.length === 0) {
+    return counts;
+  }
+  const rows = await db
+    .selectFrom("drift_event")
+    .select(["external_account_id", (eb) => eb.fn.countAll<string>().as("cnt")])
+    .where("kind", "=", "extra")
+    .where("resolved_at", "is", null)
+    .where("external_account_id", "in", [...accountIds])
+    .groupBy("external_account_id")
+    .execute();
+  for (const row of rows) {
+    if (row.external_account_id !== null) {
+      const cnt = Number(row.cnt);
+      if (cnt > 0) {
+        counts.set(row.external_account_id, cnt);
+      }
+    }
+  }
+  return counts;
+}
+
 export function toSystemRef(row: {
   system_code: string;
   system_name: string;
@@ -240,7 +300,12 @@ function parseObjectDetails(details: Json): DriftItem["object"] {
   };
 }
 
-function mapDriftRow(row: DriftRow, callerPersonId: number | null, config: AppConfig): DriftItem {
+function mapDriftRow(
+  row: DriftRow,
+  callerPersonId: number | null,
+  config: AppConfig,
+  openExtraCounts: ReadonlyMap<string, number>,
+): DriftItem {
   const effectiveMode = capMode(
     asReconcileMode(row.reconcile_mode),
     systemCeiling(row.system_code, config),
@@ -249,7 +314,10 @@ function mapDriftRow(row: DriftRow, callerPersonId: number | null, config: AppCo
   const accountExternalId = row.extra_account_external_id ?? row.grant_account_external_id;
   const accountLogin = row.extra_account_login ?? row.grant_account_login;
   const accountPersonId = row.extra_account_person_id ?? row.grant_account_person_id;
+  const accountDisabledAt = row.extra_account_disabled_at ?? row.grant_account_disabled_at;
   const accountEmail = extractSnapshotEmail(row.snapshot_attrs);
+  const sourceState = resolveAccountSourceState(row, accountId, accountDisabledAt);
+  const openExtraCount = accountId !== null ? openExtraCounts.get(accountId) : undefined;
 
   const account =
     accountId !== null && accountExternalId !== null
@@ -259,6 +327,8 @@ function mapDriftRow(row: DriftRow, callerPersonId: number | null, config: AppCo
           ...(accountLogin !== null ? { login: accountLogin } : {}),
           ...(accountEmail !== undefined ? { email: accountEmail } : {}),
           ...(accountPersonId !== null ? { personId: Number(accountPersonId) } : {}),
+          ...(sourceState !== undefined ? { sourceState } : {}),
+          ...(openExtraCount !== undefined ? { openExtraCount } : {}),
         }
       : undefined;
 
@@ -353,10 +423,12 @@ function driftBaseQuery(db: DriftDb) {
       "extra_account.external_id as extra_account_external_id",
       "extra_account.login as extra_account_login",
       "extra_account.person_id as extra_account_person_id",
+      "extra_account.disabled_at as extra_account_disabled_at",
       "grant_account.id as grant_account_id",
       "grant_account.external_id as grant_account_external_id",
       "grant_account.login as grant_account_login",
       "grant_account.person_id as grant_account_person_id",
+      "grant_account.disabled_at as grant_account_disabled_at",
       "person.id as person_id",
       "person.login as person_login",
       "person.full_name as person_full_name",
@@ -364,8 +436,29 @@ function driftBaseQuery(db: DriftDb) {
       "person.status as person_status",
       "person.title as person_title",
       "person.team as person_team",
+      "external_object.id as snapshot_account_id",
       "external_object.attrs as snapshot_attrs",
-    ]);
+    ])
+    .select((eb) =>
+      eb
+        .or([
+          eb.exists(
+            eb
+              .selectFrom("external_object as snap_obj")
+              .select("snap_obj.id")
+              .whereRef("snap_obj.system_id", "=", "entitlement.system_id"),
+          ),
+          eb.exists(
+            eb
+              .selectFrom("outbox_task as snap_task")
+              .select("snap_task.id")
+              .whereRef("snap_task.system_id", "=", "entitlement.system_id")
+              .where("snap_task.operation", "=", "refresh_snapshot")
+              .where("snap_task.status", "=", "done"),
+          ),
+        ])
+        .as("system_has_snapshot"),
+    );
 }
 
 export async function loadDriftItemById(
@@ -375,7 +468,12 @@ export async function loadDriftItemById(
   config: AppConfig,
 ): Promise<DriftItem | undefined> {
   const row = await driftBaseQuery(db).where("drift_event.id", "=", driftId).executeTakeFirst();
-  return row ? mapDriftRow(row, callerPersonId, config) : undefined;
+  if (!row) {
+    return undefined;
+  }
+  const accountId = row.extra_account_id ?? row.grant_account_id;
+  const openExtraCounts = await loadOpenExtraCounts(db, accountId !== null ? [accountId] : []);
+  return mapDriftRow(row, callerPersonId, config, openExtraCounts);
 }
 
 function mapRunRow(row: ReconcileRunRow, secretValues: readonly string[]): ReconcileRun {
@@ -438,9 +536,17 @@ export async function listDrift(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
+  const accountIds = [
+    ...new Set(
+      page
+        .map((row) => row.extra_account_id ?? row.grant_account_id)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const openExtraCounts = await loadOpenExtraCounts(db, accountIds);
 
   return {
-    items: page.map((row) => mapDriftRow(row, admin.personId, options.config)),
+    items: page.map((row) => mapDriftRow(row, admin.personId, options.config, openExtraCounts)),
     nextCursor: hasMore && last ? encodeTimestampCursor(last.detected_at, last.id) : null,
   };
 }

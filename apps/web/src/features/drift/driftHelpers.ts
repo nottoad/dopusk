@@ -1,4 +1,5 @@
 import type {
+  DriftAccountState,
   DriftItem,
   DriftKind,
   DriftResolution,
@@ -73,6 +74,47 @@ export function getAccountLabel(item: DriftItem): string {
     item.person?.login ??
     "—"
   );
+}
+
+export function getAccountStateTagTone(state: DriftAccountState): "default" | "warn" | "err" {
+  switch (state) {
+    case "disabled_in_source":
+      return "warn";
+    case "disabled_by_dopusk":
+      return "default";
+    case "not_in_system":
+      return "err";
+  }
+}
+
+export function getAccountStateLabel(
+  item: DriftItem,
+  t: ReturnType<typeof useI18n>["t"],
+): string | undefined {
+  const state = item.account?.sourceState;
+  if (!state) return undefined;
+  switch (state) {
+    case "disabled_in_source":
+      return t("drift.accountState.disabledInSource", { system: item.entitlement.system.name });
+    case "disabled_by_dopusk":
+      return t("drift.accountState.disabledByDopusk");
+    case "not_in_system":
+      return t("drift.accountState.notInSystem");
+  }
+}
+
+export function getOpenExtraCountForAccount(item: DriftItem, items: readonly DriftItem[]): number {
+  if (item.account?.openExtraCount !== undefined) {
+    return item.account.openExtraCount;
+  }
+  const accountId = item.account?.id;
+  if (accountId === undefined) {
+    return 1;
+  }
+  const visible = items.filter(
+    (entry) => entry.kind === "extra" && !entry.resolution && entry.account?.id === accountId,
+  ).length;
+  return Math.max(1, visible);
 }
 
 export function getTargetDisplayName(item: DriftItem): string {

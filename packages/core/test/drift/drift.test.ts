@@ -1,13 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import type { Actor } from "../../src/actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
-import * as driftModule from "../../src/drift";
 import {
   acceptDrift,
   type DriftNotifierEvent,
+  enforceAccountDrift,
   enforceDrift,
   getReconcileSummary,
   linkExternalAccount,
@@ -1130,23 +1128,6 @@ describe("core drift read, accept, and account linking", () => {
     expect(enqueued).toEqual(["resolve_drift", "sync_grant"]);
   });
 
-  type EnforceAccountDriftFn = (
-    db: DopuskDatabase,
-    actor: Actor | null,
-    accountId: number,
-    options: {
-      config: AppConfig;
-      outbox: OutboxService;
-      clock?: ManualClock;
-    },
-  ) => Promise<{ tasks: Array<{ driftId: number; taskId: number }> }>;
-
-  function getEnforceAccountDrift(): EnforceAccountDriftFn {
-    const fn = Reflect.get(driftModule, "enforceAccountDrift");
-    expect(typeof fn).toBe("function");
-    return fn as EnforceAccountDriftFn;
-  }
-
   it("reports account sourceState for disabled_in_source, disabled_by_dopusk, and not_in_system, and omits it for active accounts", async () => {
     const db = tdb.ownerDb;
     const config = makeConfig();
@@ -1320,12 +1301,11 @@ describe("core drift read, accept, and account linking", () => {
 
     const activeAccount = byAcc(glActiveAccId)?.account;
     expect(activeAccount).toBeDefined();
-    expect(Reflect.get(activeAccount ?? {}, "sourceState")).toBeUndefined();
+    expect(activeAccount?.sourceState).toBeUndefined();
     expect(activeAccount).toMatchObject({ openExtraCount: 1 });
   });
 
   it("enforceAccountDrift enqueues resolve_drift for every open extra drift of an unlinked account in any mode with one audit event", async () => {
-    const enforceAccountDrift = getEnforceAccountDrift();
     const db = tdb.ownerDb;
 
     const offEnt = await db
@@ -1514,7 +1494,6 @@ describe("core drift read, accept, and account linking", () => {
   });
 
   it("enforceAccountDrift refuses protected accounts and the admin's own account without enqueueing tasks", async () => {
-    const enforceAccountDrift = getEnforceAccountDrift();
     const db = tdb.ownerDb;
     const baseConfig = makeConfig();
     const configWithExcluded: AppConfig = {
@@ -1636,7 +1615,6 @@ describe("core drift read, accept, and account linking", () => {
   });
 
   it("enforceAccountDrift rolls back state, tasks, and audit atomically if enqueueing fails mid-batch", async () => {
-    const enforceAccountDrift = getEnforceAccountDrift();
     const db = tdb.ownerDb;
 
     const ent2 = await db

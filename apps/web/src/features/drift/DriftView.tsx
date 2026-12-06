@@ -40,13 +40,19 @@ import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
 import { useJobPoll } from "../tasks/useJobPoll";
-import { AcceptDriftDialog, EnforceDriftDialog, LinkPersonDialog } from "./DriftDialogs";
+import {
+  AcceptDriftDialog,
+  EnforceAccountDriftDialog,
+  EnforceDriftDialog,
+  LinkPersonDialog,
+} from "./DriftDialogs";
 import { DriftSummaryPanel } from "./DriftSummaryPanel";
 import { DriftItemsTable, ReconcileRunsTable } from "./DriftTables";
 import {
   type DriftFilters,
   type DriftKindFilter,
   type DriftTab,
+  getAccountLabel,
   matchesDriftQuery,
   matchesRunQuery,
   toIsoStringOrNull,
@@ -200,6 +206,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
 
   const [acceptTarget, setAcceptTarget] = useState<DriftItem | null>(null);
   const [enforceTarget, setEnforceTarget] = useState<DriftItem | null>(null);
+  const [enforceAccountTarget, setEnforceAccountTarget] = useState<DriftItem | null>(null);
   const [linkTarget, setLinkTarget] = useState<DriftItem | null>(null);
 
   const summary = summaryQuery.data;
@@ -250,6 +257,43 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     });
     setTaskItems((prev) => ({ ...prev, [item.id]: item }));
     setInFlightTasks((prev) => ({ ...prev, [item.id]: taskId }));
+  };
+
+  const handleAccountTasksStarted = (
+    tasks: ReadonlyArray<{ driftId: number; taskId: number }>,
+    item: DriftItem,
+  ) => {
+    const byId = new Map(rawOpenItems.map((entry) => [entry.id, entry]));
+    setLocalErrors((prev) => {
+      const next = { ...prev };
+      for (const entry of tasks) {
+        delete next[entry.driftId];
+      }
+      return next;
+    });
+    setTaskItems((prev) => {
+      const next = { ...prev };
+      for (const entry of tasks) {
+        const matched = byId.get(entry.driftId);
+        if (matched) {
+          next[entry.driftId] = matched;
+        }
+      }
+      return next;
+    });
+    setInFlightTasks((prev) => {
+      const next = { ...prev };
+      for (const entry of tasks) {
+        next[entry.driftId] = entry.taskId;
+      }
+      return next;
+    });
+    toast.showSuccess(
+      t("drift.enforceAccount.toast", {
+        account: getAccountLabel(item),
+        count: tasks.length,
+      }),
+    );
   };
 
   const handleTaskDone = (driftId: number, item?: DriftItem) => {
@@ -684,6 +728,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 onEnforce={(item) =>
                   setEnforceTarget({ ...item, lastError: localErrors[item.id] ?? item.lastError })
                 }
+                onEnforceAccount={(item) => setEnforceAccountTarget(item)}
                 onLink={(item) => setLinkTarget(item)}
               />
             )
@@ -730,6 +775,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 groupByKind={false}
                 onAccept={(item) => setAcceptTarget(item)}
                 onEnforce={(item) => setEnforceTarget(item)}
+                onEnforceAccount={(item) => setEnforceAccountTarget(item)}
                 onLink={(item) => setLinkTarget(item)}
               />
             )
@@ -833,6 +879,15 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
             handleTaskStarted(enforceTarget, taskId);
           }
         }}
+      />
+
+      <EnforceAccountDriftDialog
+        item={enforceAccountTarget}
+        items={rawOpenItems}
+        onOpenChange={(next) => {
+          if (!next) setEnforceAccountTarget(null);
+        }}
+        onTasksStarted={handleAccountTasksStarted}
       />
 
       <LinkPersonDialog

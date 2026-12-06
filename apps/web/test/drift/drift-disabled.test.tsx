@@ -63,12 +63,12 @@ describe("drift disabled account state and bulk removal", () => {
     },
     {
       locale: "ru" as const,
-      disabledInSource: "Отключена в\u00a0GitLab",
+      disabledInSource: "Отключена в GitLab",
       disabledByDopusk: "Отключена dopusk",
-      notInSystem: "Нет в\u00a0системе",
+      notInSystem: "Нет в системе",
       removeAllBtn: "Снять все доступы (2)",
-      observeHint: "В\u00a0режиме наблюдения dopusk сам не\u00a0снимает доступ",
-      unlinkedHint: "сначала привяжите к\u00a0сотруднику",
+      observeHint: "В режиме наблюдения dopusk сам не снимает доступ",
+      unlinkedHint: "сначала привяжите к сотруднику",
     },
   ])(
     "renders the three account state badges, observe hint, and triggers bulk enforce in $locale",
