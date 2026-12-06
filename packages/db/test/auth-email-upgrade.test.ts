@@ -28,6 +28,11 @@ const DUPLICATE_CASES = [
     legacy: "legacy.nfc.jos\u00E9@example.com",
     canonical: "Legacy.Nfc.Jose\u0301@Example.COM",
   },
+  {
+    id: "lowercase-composition",
+    legacy: "Legacy.T\u0308om@Example.COM",
+    canonical: "legacy.\u1E97om@example.com",
+  },
 ] as const;
 
 it("rejects normalized duplicate auth emails during upgrade and after migration", async () => {

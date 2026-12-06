@@ -55,8 +55,13 @@ describe("normalizeEmail and findEmailIdentity", () => {
     ["em spaces", "\u2003User@Example.COM\u2003", "user@example.com"],
     ["Turkish capital dotted I", "İ@Example.COM", "i\u0307@example.com"],
     ["Greek final sigma", "ΟΣ@Example.COM", "ος@example.com"],
+    ["composable only in lowercase", "T\u0308om@Example.COM", "\u1E97om@example.com"],
+    ["precomposed lowercase", "\u1E97om@example.com", "\u1E97om@example.com"],
   ] as const)("normalizes %s consistently", (_label, input, expected) => {
-    expect(normalizeEmail(input)).toBe(expected);
+    const normalized = normalizeEmail(input);
+    expect(normalized).toBe(expected);
+    expect(normalized).toBe(normalized.normalize("NFC"));
+    expect(normalizeEmail(normalized)).toBe(normalized);
   });
 
   it("normalizes raw email arguments and compares stored emails directly", async () => {
