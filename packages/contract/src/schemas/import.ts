@@ -9,6 +9,9 @@ export type ImportGroupsPreviewQuery = z.infer<typeof importGroupsPreviewQuerySc
 const importGroupSkipReasonSchema = z.enum(["forbidden_role"]);
 export type ImportGroupSkipReason = z.infer<typeof importGroupSkipReasonSchema>;
 
+const importGroupSuggestionReasonSchema = z.enum(["owner_only"]);
+export type ImportGroupSuggestionReason = z.infer<typeof importGroupSuggestionReasonSchema>;
+
 export const gitlabImportAccessLevelSchema = z.enum([
   "guest",
   "reporter",
@@ -37,6 +40,8 @@ const importGroupPreviewItemSchema = z.object({
   recommended: z.boolean().optional(),
   // Set when apply skips the group although its state is new.
   skipReason: importGroupSkipReasonSchema.optional(),
+  // Set when uncovered members exist but no access level is suggested automatically.
+  suggestionReason: importGroupSuggestionReasonSchema.optional(),
 });
 export type ImportGroupPreviewItem = z.infer<typeof importGroupPreviewItemSchema>;
 

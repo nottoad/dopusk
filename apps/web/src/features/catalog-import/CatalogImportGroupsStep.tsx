@@ -50,6 +50,7 @@ import {
   normalizeSnapshotAt,
   renderGroupSkipReason,
   renderGroupState,
+  renderGroupSuggestionReason,
   SnapshotRefreshStatus,
   TableCheckbox,
 } from "./CatalogImportShared";
@@ -303,7 +304,7 @@ export function CatalogImportGroupsStep({
     const groupsSignature = preview.groups
       .map(
         (g) =>
-          `${g.path}:${g.state}:${g.skipReason ?? ""}:${g.recommended ?? ""}:${g.suggestedAccessLevel ?? ""}:${g.suggestedMaxLevel ?? ""}`,
+          `${g.path}:${g.state}:${g.skipReason ?? ""}:${g.suggestionReason ?? ""}:${g.recommended ?? ""}:${g.suggestedAccessLevel ?? ""}:${g.suggestedMaxLevel ?? ""}`,
       )
       .join("|");
     const initKey = `${selectedSystemCode}:${preview.snapshotAt ?? "missing"}:${groupsSignature}`;
@@ -541,26 +542,29 @@ function GroupsStepInner({
     }
     const currentLevel = resolveAccessLevel(item, levels, accessLevels);
     return (
-      <div className="fld c min-w-0 flex-1">
-        <select
-          className="w-full"
-          aria-label={t("catalogImport.step1.accessLevelAria", { name: item.name })}
-          value={currentLevel}
-          disabled={isSubmitting}
-          onChange={(event) => {
-            const level = event.currentTarget.value;
-            if (levels.includes(level)) onAccessLevelChange(item.path, level);
-          }}
-        >
-          <option value="" disabled>
-            {t("catalogImport.step1.chooseAccessLevel")}
-          </option>
-          {levels.map((level) => (
-            <option key={level} value={level}>
-              {importAccessLevelLabel(level, selectedSystem?.type, t)}
+      <div className="col gap-ui-4 min-w-0 flex-1">
+        <div className="fld c min-w-0">
+          <select
+            className="w-full"
+            aria-label={t("catalogImport.step1.accessLevelAria", { name: item.name })}
+            value={currentLevel}
+            disabled={isSubmitting}
+            onChange={(event) => {
+              const level = event.currentTarget.value;
+              if (levels.includes(level)) onAccessLevelChange(item.path, level);
+            }}
+          >
+            <option value="" disabled>
+              {t("catalogImport.step1.chooseAccessLevel")}
             </option>
-          ))}
-        </select>
+            {levels.map((level) => (
+              <option key={level} value={level}>
+                {importAccessLevelLabel(level, selectedSystem?.type, t)}
+              </option>
+            ))}
+          </select>
+        </div>
+        {item.suggestionReason ? renderGroupSuggestionReason(item.suggestionReason, t) : null}
       </div>
     );
   };

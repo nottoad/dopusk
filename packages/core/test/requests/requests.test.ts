@@ -222,7 +222,7 @@ describe("core requests", () => {
       ),
     ).rejects.toMatchObject({
       code: "validation",
-      details: { issues: [{ path: "items.2.entitlementId" }] },
+      details: { issues: [{ path: "items.2.entitlementId", message: "not_requestable" }] },
     });
 
     await expect(
@@ -240,7 +240,7 @@ describe("core requests", () => {
       ),
     ).rejects.toMatchObject({
       code: "validation",
-      details: { issues: [{ path: "items.1.entitlementId" }] },
+      details: { issues: [{ path: "items.1.entitlementId", message: "not_requestable" }] },
     });
 
     const afterCount = Number(

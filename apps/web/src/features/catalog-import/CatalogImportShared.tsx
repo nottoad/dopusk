@@ -2,6 +2,7 @@ import type {
   ConnectorErrorReason,
   ImportGroupPreviewItem,
   ImportGroupSkipReason,
+  ImportGroupSuggestionReason,
   ImportGroupsApplyResponse,
   ImportMemberOrphan,
   ImportMembersApplyResponse,
@@ -79,6 +80,13 @@ export function renderGroupSkipReason(reason: ImportGroupSkipReason, t: Translat
   switch (reason) {
     case "forbidden_role":
       return <span className="sm text-warn">{t("catalogImport.skipReason.forbidden_role")}</span>;
+  }
+}
+
+export function renderGroupSuggestionReason(reason: ImportGroupSuggestionReason, t: TranslateFn) {
+  switch (reason) {
+    case "owner_only":
+      return <span className="sm mu">{t("catalogImport.suggestionReason.owner_only")}</span>;
   }
 }
 
