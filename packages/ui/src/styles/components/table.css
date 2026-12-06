@@ -143,7 +143,8 @@
     white-space: nowrap;
   }
 
-  .tbl td.col-main > :first-child {
+  .tbl td.col-main > :first-child,
+  .tbl td > .col-main:first-child {
     min-width: var(--table-primary-min-width);
   }
 

@@ -174,7 +174,7 @@ export function PeopleDirectoryView({
         cell: ({ row }) => {
           const person = row.original;
           return (
-            <div className="cell-cut">
+            <div className="cell-cut col-main">
               <PersonLink
                 person={person}
                 viewer={{ me, settings }}

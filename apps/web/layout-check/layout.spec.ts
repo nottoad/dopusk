@@ -177,3 +177,67 @@ for (const width of [360, 768, 1280]) {
     });
   }
 }
+
+for (const [width, titleLength] of [
+  [768, 4032],
+  [1024, 4032],
+  [1280, 8064],
+] as const) {
+  test(`${width}px /people long title keeps primary name visible`, async ({ page }) => {
+    await page.addInitScript((targetLength: number) => {
+      const originalFetch = window.fetch.bind(window);
+      const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await originalFetch(...args);
+        const input = args[0];
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (response.ok && url.includes("/api/people") && !url.includes("/api/people/")) {
+          const payload = (await response.clone().json()) as {
+            items?: Array<{ id?: number; title?: string | null }>;
+          };
+          const target = payload.items?.find((item) => item.id === 1);
+          if (target) {
+            const segment = "Platform Operations and Incident Response ";
+            target.title = segment
+              .repeat(Math.ceil(targetLength / segment.length))
+              .slice(0, targetLength);
+          }
+          return new Response(JSON.stringify(payload), {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        }
+        return response;
+      };
+      window.fetch = Object.assign(patchedFetch, window.fetch);
+    }, titleLength);
+
+    await openDemoPage(page, "/people", width);
+    expect(await measureLayout(page)).toEqual([]);
+
+    const metrics = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.cssText =
+        "position: absolute; visibility: hidden; width: var(--table-primary-min-width)";
+      document.body.append(probe);
+      const primaryMinWidth = probe.getBoundingClientRect().width;
+      probe.remove();
+
+      const row = document.querySelector("main table.tbl tbody tr:not(.grp-row)");
+      const primaryWrapper = row?.querySelector<HTMLElement>("td > :first-child");
+      const label = row?.querySelector<HTMLElement>(".entity-link-label");
+      return {
+        primaryMinWidth,
+        primaryWidth: primaryWrapper?.getBoundingClientRect().width ?? 0,
+        labelWidth: label?.getBoundingClientRect().width ?? 0,
+        labelScrollWidth: label?.scrollWidth ?? 0,
+        labelClientWidth: label?.clientWidth ?? 0,
+      };
+    });
+
+    expect(metrics.primaryWidth).toBeGreaterThanOrEqual(metrics.primaryMinWidth - 1);
+    expect(metrics.labelWidth).toBeGreaterThan(0);
+    expect(metrics.labelScrollWidth).toBeLessThanOrEqual(metrics.labelClientWidth + 1);
+  });
+}
