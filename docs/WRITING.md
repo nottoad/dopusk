@@ -414,11 +414,12 @@ Approver rejections carry user comments verbatim rather than system reason codes
 
 ### 4.7. Import
 
-Sources are `skipReason` and `warnings` on `GET /api/admin/catalog/import/preview` and `orphans[].reason` on member import.
+Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/catalog/import/preview` and `orphans[].reason` on member import.
 
 | Code | EN text | Where shown |
 |---|---|---|
 | `forbidden_role` | Not imported: the group has a forbidden role. Remove the role in the system or add the group to the exclusion list. | Import · Groups step |
+| `owner_only` | Owner level is chosen manually | Import · Groups step |
 | `nested_groups` | Indirect members · Observe only | Import · Group warning |
 | `external_members` | External members · Review in Reconciliation | Import · Group warning |
 | `external_member` | External member | Import · Unlinked account reason |

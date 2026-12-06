@@ -67,6 +67,7 @@ export const catalogImport = {
   "catalogImport.step1.grpExcludedNote": "excluded by configuration",
   "catalogImport.skipReason.forbidden_role":
     "Not imported: the group has a forbidden role. Remove the role in the system or add the group to the exclusion list.",
+  "catalogImport.suggestionReason.owner_only": "Owner level is chosen manually",
   "catalogImport.step1.emptyTitle": "No items in the snapshot",
   "catalogImport.step1.emptyBody": "Refresh the snapshot or choose another system.",
   "catalogImport.step1.selectionCount": "{selected} of {total} available selected",

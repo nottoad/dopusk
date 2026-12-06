@@ -5,6 +5,7 @@ import {
   type GitLabImportAccessLevel,
   gitlabImportAccessLevelSchema,
   type ImportGroupPreviewItem,
+  type ImportGroupSuggestionReason,
   type ImportGroupsApplyBody,
   type ImportGroupsApplyResponse,
   type ImportGroupsPreviewResponse,
@@ -70,6 +71,7 @@ interface MembershipSummary {
   onlyHere: number;
   level: string | null;
   maxLevel: GitLabImportAccessLevel | null;
+  suggestionReason?: ImportGroupSuggestionReason;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -224,6 +226,14 @@ async function summarizeMemberships(
         summary.level = entry;
         best = count;
       }
+    }
+    if (
+      schema.type === "gitlab" &&
+      summary.level === null &&
+      summary.elevated + summary.onlyHere > 0 &&
+      (counts.get("owner") ?? 0) > 0
+    ) {
+      summary.suggestionReason = "owner_only";
     }
     result.set(path, summary);
   }
@@ -471,6 +481,9 @@ export async function previewGroupImport(
               state === "new" &&
               (!ancestors.some((ancestor) => candidates.has(ancestor)) ||
                 (summary?.elevated ?? 0) + (summary?.onlyHere ?? 0) > 0),
+            ...(summary?.suggestionReason !== undefined
+              ? { suggestionReason: summary.suggestionReason }
+              : {}),
           }
         : {}),
     });
