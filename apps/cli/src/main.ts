@@ -15,6 +15,7 @@ import { withDatabase } from "./database";
 import { createCli, executeAdminCommand } from "./index";
 import { keycloakSetup } from "./keycloak-setup/command";
 import { sensitiveValues } from "./keycloak-setup/config";
+import { runVpnCa } from "./vpn-ca";
 
 async function withCliNotifier<T>(
   config: AppConfig,
@@ -92,6 +93,10 @@ async function runKeycloakSetup(args: readonly string[]): Promise<number> {
 
 async function main(): Promise<void> {
   const argv = Bun.argv.slice(2);
+  if (argv[0] === "vpn-ca") {
+    process.exitCode = await runVpnCa(argv.slice(1));
+    return;
+  }
   // Talks to Keycloak only, with its own file and variables: the configuration of dopusk is not read.
   if (argv[0] === "keycloak-setup") {
     process.exitCode = await runKeycloakSetup(argv.slice(1));
