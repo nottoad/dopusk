@@ -291,8 +291,6 @@ describe("worker apply_entitlement handler", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-main",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         KC_SECRET: "kc-apply-test-secret",
@@ -305,8 +303,7 @@ describe("worker apply_entitlement handler", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-main",
           "outbox:",
           "  retryLimit: 1",

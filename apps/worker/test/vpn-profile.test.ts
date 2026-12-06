@@ -213,8 +213,6 @@ describe("VPN profile worker", () => {
         DOPUSK_ENV: "test",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         DOPUSK_APP_BASE_URL: "https://dopusk.example.test",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.test/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "identity",
         VPN_AGENT_KEY: "test fixture",
         IDENTITY_CLIENT_SECRET: "test fixture",
@@ -222,6 +220,18 @@ describe("VPN profile worker", () => {
       {
         profile: "worker",
         yaml: JSON.stringify({
+          auth: {
+            providers: [
+              {
+                id: "keycloak",
+                name: "Keycloak",
+                type: "oidc",
+                issuer: "https://idp.example.com/realms/main",
+                clientId: "dopusk-web",
+                clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+              },
+            ],
+          },
           systems: [
             {
               code: "identity",

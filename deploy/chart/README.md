@@ -49,14 +49,15 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `telemetry.enabled` | `true` | Allows anonymous usage reports. Set `false` to disable reporting throughout the installation. [Usage statistics](../../docs/TELEMETRY.md) |
 | `db.urlEnv` | `DOPUSK_DATABASE_URL` | Name of the variable that holds the connection string |
 | `db.maxConnections` | `10` | Connections each process opens to PostgreSQL |
-| `auth.issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
-| `auth.providerId` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
-| `auth.hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
-| `auth.scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
-| `auth.clientId` | `dopusk-web` | OIDC sign-in client |
-| `auth.clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
+| `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
+| `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
+| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
-| `auth.identitySystem` | `keycloak` | Code of the system whose accounts carry the sign-in identifier |
+| `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding |
+| `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `ssh-ca`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`); see [installation guide](../../docs/INSTALL.md) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |
@@ -98,7 +99,7 @@ The chart reads three Secrets, one per process. By default it only references ex
 | `secrets.api.existingSecret` | `dopusk-api-secrets` | Secret of `api` (the name of the created Secret with `secrets.create`) |
 | `secrets.api.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |
 | `secrets.api.sessionSecretKey` | `DOPUSK_AUTH_SECRET` | Key with the session secret |
-| `secrets.api.oidcClientSecretKey` | `DOPUSK_OIDC_CLIENT_SECRET` | Key with the secret of the sign-in client |
+| API Secret keys | provider `clientSecretEnv` | Each provider secret uses its environment variable name as the Secret key |
 | `secrets.api.stringData` | `{}` | Key to value of the Secret of `api`; accepted only with `secrets.create: true` |
 | `secrets.worker.existingSecret` | `dopusk-worker-secrets` | Secret of `worker` |
 | `secrets.worker.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |
@@ -167,6 +168,7 @@ Ingress and `HTTPRoute` are independent; enable the one the cluster has.
 | `networkPolicy.metrics.from` | `[]` | Sources allowed to scrape `api` and `worker`. Empty allows no sources through this policy |
 | `networkPolicy.api.database` | TCP 5432, no peer | Peer of `api` in the database; required, see below |
 | `networkPolicy.api.idp` | TCP 443, no peer | Peer of `api` in the IdP, for sign-in only; required, see below |
+| `networkPolicy.api.additionalIdps` | `[]` | Additional egress targets for sign-in providers |
 | `networkPolicy.worker.database` | TCP 5432, no peer | Peer of `worker` in the database; required, see below |
 | `networkPolicy.worker.egress` | TCP 443 | Peers of `worker` outside (Keycloak, GitLab, the messenger); add an entry for the SMTP relay of `notify.email` (commented example in `values.yaml`) |
 | `networkPolicy.migrate.database` | TCP 5432, no peer | Peer of `migrate` in the database; required, see below |

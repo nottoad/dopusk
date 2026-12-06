@@ -23,14 +23,15 @@ describe("people search in a C locale database", () => {
     {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-      DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-      DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
       DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
       DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
       DOPUSK_AUTH_SECRET: "test-session-secret-value",
       DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-secret-value",
     },
-    { profile: "api" },
+    {
+      profile: "api",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    },
   );
   let postgres: StartedPostgres;
   let db: DopuskDatabase;

@@ -14,7 +14,7 @@ Choose **Option A** when switching from a test realm to a production realm (reco
 
 1. Scale `api` and `worker` to `0` replicas (or pause Argo CD sync) and recreate the PostgreSQL database. Ensure the `dopusk_app` role exists (see [Installing dopusk](../INSTALL.md#1-database)).
 2. Update your Helm values and secrets:
-   - `auth.issuer`, `auth.clientId`, `bootstrapAdmin`
+   - `auth.providers[].issuer`, `auth.providers[].clientId`, `bootstrapAdmin`
    - `systems[]` entry for Keycloak: `connection.baseUrl`, `connection.realm`, `connection.clientId`, `secretExpiresAt`, and `reconcileCeiling: observe`
    - Secret store values for `DOPUSK_OIDC_CLIENT_SECRET` and `DOPUSK_KEYCLOAK_CLIENT_SECRET`
 3. Deploy the chart (`dopusk migrate` runs automatically before `api` and `worker` start):
@@ -30,7 +30,7 @@ Choose **Option A** when switching from a test realm to a production realm (reco
    ```sh
    kubectl -n dopusk scale deploy/dopusk-api deploy/dopusk-worker --replicas=0
    ```
-2. Update Helm values (`auth.issuer`, `auth.clientId`, `bootstrapAdmin`, and Keycloak `systems[]` connection + `secretExpiresAt`) and update `DOPUSK_OIDC_CLIENT_SECRET` and `DOPUSK_KEYCLOAK_CLIENT_SECRET` in the secret store. Keep `reconcileCeiling: "observe"` until the first snapshot against the new realm is reviewed.
+2. Update Helm values (`auth.providers[].issuer`, `auth.providers[].clientId`, `bootstrapAdmin`, and Keycloak `systems[]` connection + `secretExpiresAt`) and update `DOPUSK_OIDC_CLIENT_SECRET` and `DOPUSK_KEYCLOAK_CLIENT_SECRET` in the secret store. Keep `reconcileCeiling: "observe"` until the first snapshot against the new realm is reviewed.
 3. Clear the better-auth tables in PostgreSQL in a single transaction (using `DELETE`, which works for both the schema owner and `dopusk_app`):
    ```sql
    BEGIN;

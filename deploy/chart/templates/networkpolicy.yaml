@@ -29,6 +29,9 @@ spec:
   egress:
     {{- include "dopusk.netpolEgressRule" (dict "name" "api.database" "target" .Values.networkPolicy.api.database) | nindent 4 }}
     {{- include "dopusk.netpolEgressRule" (dict "name" "api.idp" "target" .Values.networkPolicy.api.idp) | nindent 4 }}
+    {{- range .Values.networkPolicy.api.additionalIdps }}
+    {{- include "dopusk.netpolEgressRule" (dict "name" "api.additionalIdps" "target" .) | nindent 4 }}
+    {{- end }}
     {{- if .Values.networkPolicy.dns.enabled }}
     {{- include "dopusk.netpolDnsRule" .Values.networkPolicy.dns | nindent 4 }}
     {{- end }}

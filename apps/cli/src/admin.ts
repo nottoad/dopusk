@@ -6,6 +6,8 @@ import {
   cliListUsers,
   cliReactivatePerson,
   cliSetUserRole,
+  getConnectorSchema,
+  type OutboxService,
   type UserRole,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
@@ -13,12 +15,17 @@ import type { DopuskDatabase } from "@dopusk/db";
 const ADMIN_USAGE =
   "Usage: dopusk admin <list | set-role <email> <admin|user> | reactivate <login>>";
 
+export interface AdminCommandServices {
+  outbox: OutboxService;
+  notify?: CliNotifier;
+}
+
 export async function executeAdminCommand(
   db: DopuskDatabase,
   config: AppConfig,
   args: readonly string[],
+  { outbox, notify }: AdminCommandServices,
   clock: Clock = systemClock,
-  notify?: CliNotifier,
 ): Promise<number> {
   const subcommand = args[0];
   const secretValues = getConfigSecretValues(config);
@@ -66,14 +73,22 @@ export async function executeAdminCommand(
         console.error("Usage: dopusk admin reactivate <login>");
         return 1;
       }
+      const connectorSchemas = Object.fromEntries(
+        config.systems.flatMap((system) => {
+          const schema = getConnectorSchema(system.type, system.connection);
+          return schema ? [[system.code, schema]] : [];
+        }),
+      );
       const res = await cliReactivatePerson(db, {
         login,
         clock,
         secretValues,
         notify,
+        outbox,
+        connectorSchemas,
       });
       console.log(
-        `Reactivated ${res.login} (status: ${res.previousStatus} -> active, user unblocked: ${res.userUnblocked}, accounts cleared: ${res.accountsReenabled}).`,
+        `Reactivated ${res.login} (status: ${res.previousStatus} -> active, user unblocked: ${res.userUnblocked}, accounts re-enabled: ${res.accountsReenabled}).`,
       );
       return 0;
     }

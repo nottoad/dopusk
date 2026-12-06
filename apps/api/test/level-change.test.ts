@@ -62,8 +62,6 @@ describe("grant level change transitions", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
         DOPUSK_DATABASE_URL: testDb.appUrl,
         DOPUSK_AUTH_SECRET: crypto.randomUUID(),
@@ -72,6 +70,7 @@ describe("grant level change transitions", () => {
       {
         profile: "api",
         yaml: `
+auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }
 systems:
   - code: keycloak
     name: Keycloak

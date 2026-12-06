@@ -14,7 +14,7 @@ import {
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
   auditListResponseSchema,
-  authProviderResponseSchema,
+  authProvidersResponseSchema,
   catalogDetailSchema,
   catalogListResponseSchema,
   catalogTagsResponseSchema,
@@ -76,7 +76,7 @@ import { contractHandlerMap, contractHandlers, createContractMocks } from "./ind
 const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }> = {
   "probes.healthz": { status: 200 },
   "probes.readyz": { status: 200 },
-  "auth.provider": { status: 200, schema: authProviderResponseSchema },
+  "auth.providers": { status: 200, schema: authProvidersResponseSchema },
   "auth.handler": { status: 200 },
   "me.get": { status: 200, schema: meResponseSchema },
   "me.update": { status: 200, schema: meResponseSchema },

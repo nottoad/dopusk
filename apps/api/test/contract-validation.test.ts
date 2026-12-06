@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { authProviderResponseSchema, errorEnvelopeSchema, ROUTES } from "@dopusk/contract";
+import { authProvidersResponseSchema, errorEnvelopeSchema, ROUTES } from "@dopusk/contract";
 import type { Actor } from "@dopusk/core";
 import { createKysely, createServicePool, type DopuskDatabase } from "@dopusk/db";
 import { createTestApp } from "./app";
@@ -21,8 +21,6 @@ const TEST_ADMIN_ACTOR: Actor = {
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
@@ -30,7 +28,10 @@ const TEST_ENV: Record<string, string> = {
 };
 
 function makeTestConfig(): AppConfig {
-  return loadConfig(TEST_ENV, { profile: "api" });
+  return loadConfig(TEST_ENV, {
+    profile: "api",
+    yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+  });
 }
 
 function createFakeDb(): DopuskDatabase {
@@ -161,12 +162,12 @@ describe("API contract authentication and validation", () => {
         );
 
         if (route.access === "public") {
-          if (route.path !== "/api/auth/provider") {
+          if (route.path !== "/api/auth/providers") {
             throw new Error(`Unexpected public API route: ${method} ${url}`);
           }
           expect(res.status).toBe(200);
-          expect(authProviderResponseSchema.parse(await res.json())).toEqual({
-            providerId: config.auth.providerId,
+          expect(authProvidersResponseSchema.parse(await res.json())).toEqual({
+            providers: config.auth.providers.map(({ id, name }) => ({ id, name })),
           });
           continue;
         }

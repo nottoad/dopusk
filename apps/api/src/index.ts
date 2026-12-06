@@ -391,11 +391,29 @@ export function createApp(deps: ApiDeps): ApiApp {
   });
   const lifecycle = {
     onStart: async () => {
-      try {
-        await refreshAdminCount();
-      } catch {
-        logger.error("Failed to refresh the admin count at API startup");
-      }
+      await Promise.all([
+        (async () => {
+          try {
+            const rows = await deps.db
+              .selectFrom("auth_account")
+              .select("provider_id")
+              .distinct()
+              .execute();
+            const configured = new Set(deps.config.auth.providers.map((provider) => provider.id));
+            const missing = rows.map((row) => row.provider_id).filter((id) => !configured.has(id));
+            if (missing.length)
+              logger.warn?.(
+                "Existing sign-in accounts use providers absent from auth.providers; preserve previous provider IDs when upgrading",
+                { providers: missing },
+              );
+          } catch {
+            logger.error("Failed to check configured sign-in providers at API startup");
+          }
+        })(),
+        refreshAdminCount().catch(() => {
+          logger.error("Failed to refresh the admin count at API startup");
+        }),
+      ]);
     },
     onStop: async () => {
       try {
@@ -406,7 +424,9 @@ export function createApp(deps: ApiDeps): ApiApp {
     },
   };
   const handlers: ContractHandlers = {
-    "auth.provider": () => ({ providerId: deps.config.auth.providerId }),
+    "auth.providers": () => ({
+      providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
+    }),
     "auth.handler": ({ request }) => deps.auth.handler(request),
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));

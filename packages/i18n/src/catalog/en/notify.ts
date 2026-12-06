@@ -99,7 +99,7 @@ export const notify = {
 
   "notify.cli.person_reactivated.title": "Person reactivated via CLI: {person}",
   "notify.cli.person_reactivated.body":
-    "Reactivated on {date}. Grants were not restored; re-enable external accounts per the runbook.",
+    "Reactivated on {date}. Grants were not restored. dopusk enables the accounts it disabled where it can; in other systems enable them per the runbook.",
 
   "notify.account.linked.title": "Account linked to person: {person}",
   "notify.account.linked.body": "{actor} linked account {account} in {system} on {date}.",

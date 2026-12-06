@@ -428,20 +428,31 @@ export const rawConfigSchema = z
       }),
     auth: z
       .object({
-        issuer: httpBaseUrlSchema,
-        providerId: z
-          .string()
-          .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
-          .default("keycloak"),
-        clientId: z.string().trim().min(1, "OIDC clientId is required"),
-        clientSecretEnv: envVarNameSchema.default(`${ENV_PREFIX}OIDC_CLIENT_SECRET`),
+        providers: z
+          .array(
+            z
+              .object({
+                id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+                name: z.string().trim().min(1),
+                type: z.literal("oidc"),
+                issuer: httpBaseUrlSchema,
+                clientId: z.string().trim().min(1, "OIDC clientId is required"),
+                clientSecretEnv: envVarNameSchema,
+                system: z.string().trim().min(1).optional(),
+                hostedDomain: z
+                  .hostname()
+                  .transform((domain) => domain.toLowerCase())
+                  .optional(),
+                scopes: z
+                  .array(z.string().regex(/^\S+$/))
+                  .min(1)
+                  .default(["openid", "profile", "email"]),
+              })
+              .strict(),
+          )
+          .min(1),
         sessionSecretEnv: envVarNameSchema.default(`${ENV_PREFIX}AUTH_SECRET`),
         identitySystem: z.string().trim().min(1, "auth.identitySystem is required"),
-        hostedDomain: z
-          .hostname()
-          .transform((domain) => domain.toLowerCase())
-          .optional(),
-        scopes: z.array(z.string().regex(/^\S+$/)).min(1).default(["openid", "profile", "email"]),
         sessionLifetime: durationMsSchema.default(DEFAULT_SESSION_LIFETIME_MS),
       })
       .strict(),
@@ -491,6 +502,22 @@ export const rawConfigSchema = z
   })
   .strict()
   .superRefine((cfg, ctx) => {
+    const providerIds = new Set<string>();
+    for (const [idx, provider] of cfg.auth.providers.entries()) {
+      if (providerIds.has(provider.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["auth", "providers", idx, "id"],
+          message: "Duplicate provider id",
+        });
+      providerIds.add(provider.id);
+      if (provider.system && !cfg.systems.some((system) => system.code === provider.system))
+        ctx.addIssue({
+          code: "custom",
+          path: ["auth", "providers", idx, "system"],
+          message: "Provider system must match a configured system code",
+        });
+    }
     const seenCodes = new Set<string>();
     for (let idx = 0; idx < cfg.systems.length; idx += 1) {
       const sys = cfg.systems[idx];

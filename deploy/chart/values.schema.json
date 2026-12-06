@@ -107,40 +107,31 @@
     "auth": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "issuer",
-        "clientId",
-        "clientSecretEnv",
-        "sessionSecretEnv",
-        "identitySystem",
-        "sessionLifetime"
-      ],
+      "required": ["providers", "sessionSecretEnv", "identitySystem", "sessionLifetime"],
       "properties": {
-        "issuer": {
-          "type": "string",
-          "pattern": "^https?://.+"
-        },
-        "providerId": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
-        },
-        "hostedDomain": {
-          "type": "string",
-          "format": "hostname",
-          "minLength": 1
-        },
-        "scopes": {
+        "providers": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "pattern": "^\\S+$" }
-        },
-        "clientId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "clientSecretEnv": {
-          "type": "string",
-          "pattern": "^[A-Z][A-Z0-9_]*$"
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "type", "issuer", "clientId", "clientSecretEnv"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "const": "oidc" },
+              "issuer": { "type": "string", "pattern": "^https?://.+" },
+              "clientId": { "type": "string", "minLength": 1 },
+              "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+              "system": { "type": "string", "minLength": 1 },
+              "hostedDomain": { "type": "string", "format": "hostname" },
+              "scopes": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^\\S+$" }
+              }
+            }
+          }
         },
         "sessionSecretEnv": {
           "type": "string",
@@ -525,12 +516,7 @@
         "api": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "existingSecret",
-            "databaseUrlKey",
-            "sessionSecretKey",
-            "oidcClientSecretKey"
-          ],
+          "required": ["existingSecret", "databaseUrlKey", "sessionSecretKey"],
           "properties": {
             "existingSecret": {
               "type": "string",
@@ -539,7 +525,6 @@
             },
             "databaseUrlKey": { "type": "string", "minLength": 1 },
             "sessionSecretKey": { "type": "string", "minLength": 1 },
-            "oidcClientSecretKey": { "type": "string", "minLength": 1 },
             "stringData": { "$ref": "#/definitions/secretData" }
           }
         },
@@ -824,7 +809,8 @@
               }
             },
             "database": { "$ref": "#/definitions/netpolTarget" },
-            "idp": { "$ref": "#/definitions/netpolTarget" }
+            "idp": { "$ref": "#/definitions/netpolTarget" },
+            "additionalIdps": { "type": "array", "items": { "$ref": "#/definitions/netpolTarget" } }
           }
         },
         "worker": {

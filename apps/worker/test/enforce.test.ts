@@ -126,8 +126,6 @@ describe("worker reconcile enforcement", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "fake-enforce",
         DOPUSK_DATABASE_URL: dbUrl,
         ...env,
@@ -138,8 +136,7 @@ describe("worker reconcile enforcement", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: fake-enforce",
           "systems:",
           "  - code: fake-enforce",
@@ -2059,8 +2056,6 @@ describe("worker reconcile enforcement", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-enf",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GL_ENF_TOKEN: stub.state.token,
@@ -2071,8 +2066,7 @@ describe("worker reconcile enforcement", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-enf",
           "systems:",
           "  - code: gitlab-enf",
@@ -2289,8 +2283,6 @@ describe("worker reconcile enforcement", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-direct",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GL_DIRECT_TOKEN: stub.state.token,
@@ -2301,8 +2293,7 @@ describe("worker reconcile enforcement", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-direct",
           "systems:",
           "  - code: gitlab-direct",
@@ -2494,8 +2485,6 @@ describe("worker reconcile enforcement", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-fault",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GL_FAULT_TOKEN: stub.state.token,
@@ -2506,8 +2495,7 @@ describe("worker reconcile enforcement", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-fault",
           "systems:",
           "  - code: gitlab-fault",
@@ -2699,8 +2687,6 @@ describe("worker reconcile enforcement", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-offb",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GL_OFFB_TOKEN: stub.state.token,
@@ -2711,8 +2697,7 @@ describe("worker reconcile enforcement", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-offb",
           "systems:",
           "  - code: gitlab-offb",
@@ -2879,6 +2864,228 @@ describe("worker reconcile enforcement", () => {
       stub.stop();
       await resetDynamicState();
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", glSysId).execute();
+    }
+  }, 60_000);
+
+  it("resolve_drift refuses connection.import.excludeAccounts as protected_account and enforce reconcile skips them while closing old drift", async () => {
+    await resetDynamicState();
+
+    const exclByLogin = await createPersonAndAccount(enforceSysId, "excl.login", "ex-1", false);
+    const exclById = await createPersonAndAccount(enforceSysId, "other.login", "ex-id-2", false);
+    await createPersonAndAccount(enforceSysId, "reg.user", "reg-1", false);
+
+    const entId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: enforceSysId,
+          code: "excl-ent",
+          name: "Excluded Ent",
+          external_ref: JSON.stringify({ object: "/excl" }),
+          reconcile_mode: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({ system_id: enforceSysId, ceiling: "enforce", status: "done" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const [exclLoginDrift, exclIdDrift] = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values([
+        {
+          run_id: run.id,
+          entitlement_id: entId,
+          kind: "extra",
+          external_account_id: exclByLogin.accountId,
+          details: "{}",
+        },
+        {
+          run_id: run.id,
+          entitlement_id: entId,
+          kind: "extra",
+          external_account_id: exclById.accountId,
+          details: "{}",
+        },
+      ])
+      .returning("id")
+      .execute();
+    if (!exclLoginDrift || !exclIdDrift) {
+      throw new Error("Expected drift events");
+    }
+
+    const baseConfig = buildConfig(tdb.appUrl);
+    const exclConfig: AppConfig = {
+      ...baseConfig,
+      systems: baseConfig.systems.map((sys) =>
+        sys.code === "fake-enforce"
+          ? {
+              ...sys,
+              connection: {
+                ...sys.connection,
+                import: { excludeAccounts: ["  Excl.Login ", "EX-ID-2"] },
+              },
+            }
+          : sys,
+      ),
+    };
+
+    const conn = new EnforceConnector({
+      accounts: [
+        { externalId: "ex-1", login: "excl.login" },
+        { externalId: "ex-id-2", login: "other.login" },
+        { externalId: "reg-1", login: "reg.user" },
+      ],
+      groups: { "/excl": "Excl" },
+      members: { "/excl": ["ex-1", "ex-id-2", "reg-1"] },
+    });
+
+    const worker = await startTestWorker(exclConfig, {
+      "fake-enforce": conn,
+      "fake-observe": new EnforceConnector({}),
+    });
+
+    try {
+      const [loginTask, idTask] = await tdb.appDb.transaction().execute(async (trx) => [
+        await enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: exclLoginDrift.id,
+          requestedBy: adminActor.personId,
+        }),
+        await enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: exclIdDrift.id,
+          requestedBy: adminActor.personId,
+        }),
+      ]);
+
+      const loginRes = await waitForTask(tdb, Number(loginTask.id));
+      const idRes = await waitForTask(tdb, Number(idTask.id));
+      expect(loginRes.status).toBe("failed");
+      expect(idRes.status).toBe("failed");
+      expect(loginRes.last_error).toContain("protected");
+      expect(idRes.last_error).toContain("protected");
+      expect(conn.revokedCalls).toHaveLength(0);
+      expect(conn.memberships.get("/excl")?.has("ex-1")).toBe(true);
+      expect(conn.memberships.get("/excl")?.has("ex-id-2")).toBe(true);
+
+      await waitUntil(async () => {
+        const rows = await tdb.appDb
+          .selectFrom("drift_event")
+          .select(["id", "resolved_at", "last_error"])
+          .where("id", "in", [exclLoginDrift.id, exclIdDrift.id])
+          .execute();
+        return (
+          rows.length === 2 &&
+          rows.every((d) => d.resolved_at === null && d.last_error === "protected_account")
+        );
+      });
+
+      // Next enforce reconcile closes old drift as disappeared and revokes only reg-1.
+      const refresh = await requestSystemRefresh(tdb.appDb, apiBoss, adminActor, "fake-enforce");
+      expect((await waitForTask(tdb, refresh.taskId)).status).toBe("done");
+      await waitUntil(async () => !conn.memberships.get("/excl")?.has("reg-1"));
+
+      expect(conn.memberships.get("/excl")?.has("ex-1")).toBe(true);
+      expect(conn.memberships.get("/excl")?.has("ex-id-2")).toBe(true);
+      expect(conn.revokedCalls).toEqual([{ externalId: "reg-1", object: "/excl" }]);
+
+      const closedDrifts = await tdb.appDb
+        .selectFrom("drift_event")
+        .select(["id", "resolution", "resolved_at", "last_error"])
+        .where("id", "in", [exclLoginDrift.id, exclIdDrift.id])
+        .execute();
+      expect(closedDrifts).toHaveLength(2);
+      expect(
+        closedDrifts.every(
+          (d) => d.resolution === "disappeared" && d.resolved_at !== null && d.last_error === null,
+        ),
+      ).toBe(true);
+    } finally {
+      await worker.stop();
+    }
+  }, 60_000);
+
+  it("resolve_drift does not treat a connection.import.excludeAccounts entry as a snapshot email match", async () => {
+    await resetDynamicState();
+
+    const entry = "excl.mailbox@example.com";
+    const holder = await createPersonAndAccount(enforceSysId, "mail.holder", "em-1", false);
+    const entId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: enforceSysId,
+          code: "excl-mail-ent",
+          name: "Excluded Mail Ent",
+          external_ref: JSON.stringify({ object: "/excl-mail" }),
+          reconcile_mode: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: enforceSysId,
+        kind: "account",
+        external_id: "em-1",
+        name: "mail.holder",
+        attrs: JSON.stringify({ email: entry }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({ system_id: enforceSysId, ceiling: "enforce", status: "done" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const drift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: entId,
+        kind: "extra",
+        external_account_id: holder.accountId,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const baseConfig = buildConfig(tdb.appUrl);
+    const mailConfig: AppConfig = {
+      ...baseConfig,
+      systems: baseConfig.systems.map((sys) =>
+        sys.code === "fake-enforce"
+          ? { ...sys, connection: { ...sys.connection, import: { excludeAccounts: [entry] } } }
+          : sys,
+      ),
+    };
+    const conn = new EnforceConnector({
+      accounts: [{ externalId: "em-1", login: "mail.holder" }],
+      groups: { "/excl-mail": "Excl Mail" },
+      members: { "/excl-mail": ["em-1"] },
+    });
+
+    const worker = await startTestWorker(mailConfig, {
+      "fake-enforce": conn,
+      "fake-observe": new EnforceConnector({}),
+    });
+    try {
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: drift.id,
+          requestedBy: adminActor.personId,
+        }),
+      );
+      expect((await waitForTask(tdb, Number(task.id))).status).toBe("done");
+      expect(conn.revokedCalls).toEqual([{ externalId: "em-1", object: "/excl-mail" }]);
+    } finally {
+      await worker.stop();
     }
   }, 60_000);
 });

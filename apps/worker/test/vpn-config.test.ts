@@ -17,8 +17,16 @@ test("refuses to create a worker for an OpenVPN endpoint without a CA key refere
       yaml: JSON.stringify({
         app: { baseUrl: "https://dopusk.example.com" },
         auth: {
-          issuer: "https://idp.example.com/realms/main",
-          clientId: "dopusk",
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
           identitySystem: "identity",
         },
         systems: [

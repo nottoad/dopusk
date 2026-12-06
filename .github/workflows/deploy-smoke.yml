@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 env:
-  # Exercise the checked-out deployment files against the public release image.
-  DOPUSK_VERSION: latest
+  # Exercise the checked-out deployment files against the same revision's image.
+  DOPUSK_VERSION: smoke
 
 jobs:
   compose:
@@ -30,6 +30,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Build the checked-out image
+        run: docker build --tag "ghcr.io/nottoad/dopusk:$DOPUSK_VERSION" .
 
       - name: Start the stack and check healthz
         shell: bash
@@ -57,6 +60,25 @@ jobs:
           echo "Minimal Compose /healthz: HTTP $status"
           test "$status" = 200
 
+      - name: Summarize migration and API logs
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/compose-smoke/fixtures.env" ]]; then
+            cd "$RUNNER_TEMP/compose-smoke"
+            docker compose --env-file fixtures.env -p dopusk-compose-smoke logs --no-color --no-log-prefix migrate api 2>/dev/null | awk '
+              /Invalid configuration/ { invalid = 1 }
+              /Missing required/ { missing = 1 }
+              /[Ee][Rr][Rr][Oo][Rr]|[Ff]ailed/ { error = 1 }
+              END {
+                if (invalid) print "Invalid configuration (details omitted)"
+                if (missing) print "Required configuration missing (details omitted)"
+                if (error) print "Migration or API reported an error (details omitted)"
+                if (!invalid && !missing && !error) print "No classified migration or API error"
+              }
+            ' || true
+          fi
+
       - name: Remove the Compose project
         if: always()
         shell: bash
@@ -79,6 +101,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build the checked-out image
+        run: docker build --tag "ghcr.io/nottoad/dopusk:$DOPUSK_VERSION" .
+
       - name: Start kind and PostgreSQL
         shell: bash
         env:
@@ -86,6 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           kind create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 90s
+          kind load docker-image "ghcr.io/nottoad/dopusk:$DOPUSK_VERSION" --name "$KIND_CLUSTER"
           kubectl create namespace smoke
           kubectl -n smoke run postgres --image=postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
             --labels=app.kubernetes.io/name=postgres --port=5432 \
@@ -147,6 +173,26 @@ jobs:
           helm install dopusk deploy/chart --namespace smoke -f "$RUNNER_TEMP/chart-smoke-values.yaml" \
             --set-string image.tag="$DOPUSK_VERSION" --wait --timeout 150s
           kubectl -n smoke get job/dopusk-migrate deployment/dopusk-api deployment/dopusk-worker
+
+      - name: Summarize migration and API logs
+        if: failure()
+        shell: bash
+        env:
+          KUBECONFIG: ${{ runner.temp }}/dopusk-chart-smoke.kubeconfig
+        run: |
+          for target in job/dopusk-migrate deployment/dopusk-api; do
+            kubectl -n smoke logs "$target" --all-containers=true 2>/dev/null | awk '
+              /Invalid configuration/ { invalid = 1 }
+              /Missing required/ { missing = 1 }
+              /[Ee][Rr][Rr][Oo][Rr]|[Ff]ailed/ { error = 1 }
+              END {
+                if (invalid) print "Invalid configuration (details omitted)"
+                if (missing) print "Required configuration missing (details omitted)"
+                if (error) print "Migration or API reported an error (details omitted)"
+                if (!invalid && !missing && !error) print "No classified migration or API error"
+              }
+            ' || true
+          done
 
       - name: Delete the kind cluster
         if: always()

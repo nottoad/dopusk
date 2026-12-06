@@ -42,6 +42,8 @@ const AUDIT_REASON_CODES = [
   "email_missing",
   "email_mismatch",
   "mail_not_configured",
+  "account_ldap_blocked",
+  "account_banned",
   "system_unavailable",
   "vpn_endpoint_unknown",
   "vpn_address_pool_exhausted",

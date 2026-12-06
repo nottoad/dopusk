@@ -102,6 +102,15 @@ type OutboxTaskSubject =
       driftEventId?: never;
     }
   | {
+      operation: "enable_account";
+      personId: DbId;
+      systemId: DbId;
+      grantId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
       operation: "apply_entitlement";
       entitlementId: DbId;
       revision?: number;
@@ -225,6 +234,11 @@ interface OutboxTaskByOperation {
     personId: string;
     systemId: string;
   };
+  enable_account: OutboxTaskBase & {
+    operation: "enable_account";
+    personId: string;
+    systemId: string;
+  };
   apply_entitlement: OutboxTaskBase & {
     operation: "apply_entitlement";
     entitlementId: string;
@@ -275,6 +289,8 @@ export const outboxIdempotencyKey = {
       : `ensure_account:${String(personId)}:${String(systemId)}`,
   disableAccount: (personId: DbId, systemId: DbId): string =>
     `disable_account:${String(personId)}:${String(systemId)}`,
+  enableAccount: (personId: DbId, systemId: DbId): string =>
+    `enable_account:${String(personId)}:${String(systemId)}`,
   applyEntitlement: (entitlementId: DbId, revision: number): string =>
     `apply_entitlement:${String(entitlementId)}:${revision}`,
   refreshSnapshot: (systemId: DbId): string => `refresh_snapshot:${String(systemId)}`,
@@ -308,6 +324,8 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
       return outboxIdempotencyKey.ensureAccount(task.personId, task.systemId, task.inviteOnly);
     case "disable_account":
       return outboxIdempotencyKey.disableAccount(task.personId, task.systemId);
+    case "enable_account":
+      return outboxIdempotencyKey.enableAccount(task.personId, task.systemId);
     case "apply_entitlement":
       if (task.revision === undefined) {
         throw new AppError(
@@ -426,6 +444,12 @@ const TASK_BUILDERS: {
     personId: assertSubjectId(row.person_id, "person_id", "disable_account"),
     systemId: assertSubjectId(row.system_id, "system_id", "disable_account"),
   }),
+  enable_account: (row) => ({
+    ...mapBaseRow(row),
+    operation: "enable_account",
+    personId: assertSubjectId(row.person_id, "person_id", "enable_account"),
+    systemId: assertSubjectId(row.system_id, "system_id", "enable_account"),
+  }),
   apply_entitlement: (row) => ({
     ...mapBaseRow(row),
     operation: "apply_entitlement",
@@ -496,6 +520,7 @@ function subjectColumnsForInput(task: OutboxTaskInput): {
       return { ...base, grant_id: String(task.grantId) };
     case "ensure_account":
     case "disable_account":
+    case "enable_account":
     case "issue_ssh_certificate":
       return {
         ...base,

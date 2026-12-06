@@ -66,6 +66,11 @@ export const reason = {
   "reason.connector.email_mismatch.action": "Проверьте логин и\u00a0почту",
   "reason.connector.mail_not_configured": "в\u00a0системе входа не\u00a0настроена почта",
   "reason.connector.mail_not_configured.action": "Настройте отправку почты, затем повторите",
+  "reason.connector.account_ldap_blocked": "учётная запись заблокирована через\u00a0LDAP",
+  "reason.connector.account_ldap_blocked.action":
+    "Разблокируйте её в\u00a0каталоге, затем повторите",
+  "reason.connector.account_banned": "учётная запись забанена в\u00a0системе",
+  "reason.connector.account_banned.action": "Снимите бан в\u00a0системе, затем повторите",
   "reason.connector.smtp_unavailable": "SMTP-сервер недоступен",
   "reason.connector.smtp_rejected": "SMTP-сервер отклонил письмо",
   "reason.connector.smtp_auth_failed": "SMTP-сервер отклонил учётные данные",
