@@ -851,6 +851,62 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
         .where("id", "=", neverCreatedPersonId)
         .executeTakeFirstOrThrow();
       expect(neverCreated.email).toBeNull();
+
+      // Existing auth_user cannot be bypassed on create-user with untrusted email (spaces/case),
+      // even when person.email is null (created under emailTrust: never) or set.
+      const dupWithPersonEmail = await insertPerson("dup.open", "dup.open@example.com");
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "u-dup-open",
+          name: "Dup Open",
+          email: "dup.open@example.com",
+          email_verified: true,
+          role: "user",
+          banned: false,
+          person_id: dupWithPersonEmail.id,
+          locale: "en",
+        })
+        .execute();
+
+      const dupWithNullPersonEmail = await insertPerson("dup.null", null);
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "u-dup-null",
+          name: "Dup Null",
+          email: "dup.null@example.com",
+          email_verified: false,
+          role: "user",
+          banned: false,
+          person_id: dupWithNullPersonEmail.id,
+          locale: "en",
+        })
+        .execute();
+
+      for (const candidateEmail of [" Dup.Open@EXAMPLE.COM ", " Dup.Null@EXAMPLE.COM "]) {
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: `never-dup-${candidateEmail}`,
+            email: candidateEmail,
+            emailVerified: true,
+            emailTrust: "never",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "account_not_linked" });
+
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: `claim-unverified-dup-${candidateEmail}`,
+            email: candidateEmail,
+            emailVerified: false,
+            emailTrust: "claim",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "account_not_linked" });
+      }
     } finally {
       await saveRegistrationMode("closed");
     }
