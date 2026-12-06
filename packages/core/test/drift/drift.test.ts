@@ -815,4 +815,190 @@ describe("core drift read, accept, and account linking", () => {
     ).resolves.toEqual({ taskId: 999 });
     expect(enqueuedIds).toEqual([admin2Drift.id, unlinkedAdminDrift.id]);
   });
+
+  it("enforceDrift refuses accounts in connection.import.excludeAccounts by login or external id with 409 protected_account", async () => {
+    const db = tdb.ownerDb;
+    const baseConfig = makeConfig();
+    const configWithExcluded: AppConfig = {
+      ...baseConfig,
+      systems: baseConfig.systems.map((sys) =>
+        sys.code === "gitlab"
+          ? {
+              ...sys,
+              connection: {
+                ...sys.connection,
+                import: {
+                  excludeAccounts: ["  Excl.ByLogin ", "GL-EXCL-ID", "excl.miss"],
+                },
+              },
+            }
+          : sys,
+      ),
+    };
+    const failOutbox: OutboxService = {
+      enqueue: async () => {
+        throw new Error("enforceDrift must not enqueue a task for excluded accounts");
+      },
+    };
+
+    const exclLoginAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-excl-1",
+        login: "excl.bylogin",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const exclIdAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-excl-id",
+        login: "other.login",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const regularAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-excl-reg",
+        login: "excl.regular",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const exclMissPerson = await db
+      .insertInto("person")
+      .values({
+        login: "excl.miss",
+        full_name: "Excluded Missing",
+        email: "excl.miss@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-excl-miss",
+        login: "excl.miss",
+        person_id: exclMissPerson.id,
+      })
+      .execute();
+    const exclMissGrant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: exclMissPerson.id,
+        entitlement_id: glEntId,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const exclLoginDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: exclLoginAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const exclIdDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: exclIdAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const exclMissDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "missing",
+        grant_id: exclMissGrant.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const regularDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: regularAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    for (const driftId of [exclLoginDrift.id, exclIdDrift.id, exclMissDrift.id]) {
+      await expect(
+        enforceDrift(tdb.appDb, adminActor(), Number(driftId), {
+          config: configWithExcluded,
+          outbox: failOutbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "protected_account" },
+      });
+    }
+
+    const enqueuedIds: string[] = [];
+    const okOutbox: OutboxService = {
+      enqueue: async (_trx, input) => {
+        if (input.operation === "resolve_drift") {
+          enqueuedIds.push(String(input.driftEventId));
+        }
+        return {
+          id: "998",
+          operation: "resolve_drift",
+          grantId: null,
+          personId: null,
+          systemId: null,
+          entitlementId: null,
+          notificationId: null,
+          driftEventId: input.operation === "resolve_drift" ? String(input.driftEventId) : "0",
+          payload: {},
+          idempotencyKey: "k-998",
+          status: "queued",
+          attempts: 0,
+          lastError: null,
+          result: null,
+          requestedBy:
+            input.requestedBy !== undefined && input.requestedBy !== null
+              ? String(input.requestedBy)
+              : null,
+          createdAt: clock.now(),
+          finishedAt: null,
+        };
+      },
+    };
+    await expect(
+      enforceDrift(tdb.appDb, adminActor(), Number(regularDrift.id), {
+        config: configWithExcluded,
+        outbox: okOutbox,
+        clock,
+      }),
+    ).resolves.toEqual({ taskId: 998 });
+    expect(enqueuedIds).toEqual([regularDrift.id]);
+  });
 });
