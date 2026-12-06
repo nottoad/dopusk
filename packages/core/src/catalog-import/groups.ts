@@ -321,21 +321,21 @@ function excludedGroups(systemCode: string, config: AppConfig): ReadonlySet<stri
 
 async function loadSnapshotGroups(
   db: ImportDb,
-  systemId: string,
+  system: SystemRow,
 ): Promise<Map<string, SnapshotGroup>> {
   const rows = await db
     .selectFrom("external_object")
     .select(["external_id", "name", "attrs"])
-    .where("system_id", "=", systemId)
+    .where("system_id", "=", system.id)
     .where("kind", "=", "group")
     .orderBy("external_id", "asc")
     .execute();
   const groups = new Map<string, SnapshotGroup>();
-  for (const row of rows) {
-    groups.set(row.external_id, {
-      name: row.name ?? row.external_id,
-      roles: readRoles(row.attrs),
-      attrs: row.attrs,
+  for (const { external_id: path, name, attrs } of rows) {
+    groups.set(path, {
+      name: system.connector_type === "kubernetes" && path === "cluster" ? path : (name ?? path),
+      roles: readRoles(attrs),
+      attrs,
     });
   }
   return groups;
@@ -406,7 +406,7 @@ export async function previewGroupImport(
   }
 
   const [groups, memberCounts, existing, forbiddenInSnapshot] = await Promise.all([
-    loadSnapshotGroups(db, system.id),
+    loadSnapshotGroups(db, system),
     loadMemberCounts(db, system.id),
     loadExistingObjects(db, system.id),
     loadForbiddenSnapshotRoles(db, system.id),
@@ -513,7 +513,7 @@ export async function applyGroupImport(
       }
     }
 
-    const groups = await loadSnapshotGroups(trx, system.id);
+    const groups = await loadSnapshotGroups(trx, system);
     const [existing, takenCodes, forbiddenInSnapshot] = await Promise.all([
       loadExistingObjects(trx, system.id),
       loadTakenCodes(trx, system.id),

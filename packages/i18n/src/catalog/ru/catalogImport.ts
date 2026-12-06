@@ -1,7 +1,8 @@
 export const catalogImport = {
   // Мастер импорта групп и членства (32_catalog-import)
   "catalogImport.title": "Импорт групп и\u00a0членства",
-  "catalogImport.kubernetesTitle": "Импорт пространств имён и\u00a0участников",
+  "catalogImport.kubernetesTitle":
+    "Импорт кластера Kubernetes, его пространств имён и\u00a0участников",
   "catalogImport.lead":
     "Создавайте черновики позиций и\u00a0импортируйте участников из\u00a0снимка системы.",
   "catalogImport.crumbsCurrent": "Импорт",
@@ -24,7 +25,7 @@ export const catalogImport = {
   "catalogImport.step1.panelTitle": "Группы из\u00a0снимка",
   "catalogImport.step1.gitLabPanelTitle": "Группы и\u00a0проекты из\u00a0снимка",
   "catalogImport.step1.gitHubPanelTitle": "Организации и\u00a0команды из\u00a0снимка",
-  "catalogImport.step1.kubernetesPanelTitle": "Пространства имён из\u00a0снимка",
+  "catalogImport.step1.kubernetesPanelTitle": "Пространства имён и\u00a0кластер из\u00a0снимка",
   "catalogImport.step1.searchPlaceholder": "Название, путь или роль",
   "catalogImport.step1.searchAria": "Поиск в\u00a0снимке",
   "catalogImport.step1.filterStateAria": "Фильтр по\u00a0состоянию",
@@ -35,6 +36,7 @@ export const catalogImport = {
   "catalogImport.step1.selectRowAria": "Выбрать группу: {name}",
   "catalogImport.step1.selectGitLabRowAria": "Выбрать объект GitLab: {name}",
   "catalogImport.step1.selectGitHubRowAria": "Выбрать объект GitHub: {name}",
+  "catalogImport.step1.selectKubernetesRowAria": "Выбрать: {name}",
   "catalogImport.step1.colGroup": "Группа",
   "catalogImport.step1.colGitLabObject": "Группа или проект",
   "catalogImport.step1.colAccessLevel": "Уровень доступа",
@@ -116,7 +118,7 @@ export const catalogImport = {
   "catalogImport.step2.confirmBody":
     "Ресурсов: {resources}\u00a0— будут созданы действующие доступы (происхождение «импорт»). Сверка переключится в\u00a0«Наблюдение», повторный импорт дублей не\u00a0создаст.",
   "catalogImport.step2.kubernetesConfirmBody":
-    "Для каждой импортированной выдачи dopusk создаст RoleBinding с\u00a0той же ClusterRole, что в\u00a0исходной привязке. Сохраняйте исходные привязки до\u00a0проверки новых.",
+    "Для доступа к\u00a0пространству имён dopusk создаст RoleBinding, для доступа ко\u00a0всему кластеру\u00a0— ClusterRoleBinding. Каждая привязка получит ClusterRole исходной выдачи. Сохраняйте исходные привязки до\u00a0проверки новых.",
   "catalogImport.step2.toastMembersImported": "Создано доступов: {created}, пропущено: {skipped}",
   "catalogImport.summary.doneBodyBoth":
     "Создано черновиков: {drafts}, доступов: {grants}. Подробности\u00a0— в\u00a0отчёте ниже.",

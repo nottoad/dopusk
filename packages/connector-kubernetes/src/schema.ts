@@ -7,6 +7,11 @@ const dnsLabel = z
   .string()
   .max(63)
   .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
+const roleLadder = z
+  .array(dnsLabel.refine((name) => name !== "cluster-admin", "Cluster admin is reserved"))
+  .min(1)
+  .max(6)
+  .refine((levels) => new Set(levels).size === levels.length, "Levels must be unique");
 const server = z.url({ protocol: /^https?$/ }).refine((value) => {
   const url = new URL(value);
   const stubHosts = ["localhost", "127.0.0.1", "[::1]", "kubernetes-stub"];
@@ -43,13 +48,12 @@ export const kubernetesConnectionSchema = z
           "Expected a non-empty prefix outside system:",
         ),
     }),
-    levels: z
-      .array(dnsLabel.refine((name) => name !== "cluster-admin", "Cluster admin is reserved"))
-      .min(1)
-      .max(6)
-      .refine((levels) => new Set(levels).size === levels.length, "Levels must be unique")
-      .default(() => [...defaultLevels]),
-    scope: z.strictObject({ namespaces: z.array(dnsLabel).min(1) }),
+    levels: roleLadder.default(() => [...defaultLevels]),
+    clusterLevels: roleLadder.default(() => ["view"]),
+    scope: z.strictObject({
+      namespaces: z.array(dnsLabel).min(1),
+      cluster: z.boolean().optional(),
+    }),
     denyNamespaces: z.array(dnsLabel).default(() => []),
     protectedSubjects: z.array(z.string().min(1)).default(() => []),
   })
@@ -91,9 +95,18 @@ const refSchema = z.strictObject({
 
 export type KubernetesExternalRef = z.output<typeof refSchema>;
 
+export function kubernetesObjectLevels(
+  object: string,
+  connection: KubernetesConnection,
+): readonly string[] | null {
+  if (object === "cluster")
+    return connection.scope.cluster === true ? connection.clusterLevels : null;
+  return scopedNamespace(object, connection) ? connection.levels : null;
+}
+
 function schemaFor(connection?: KubernetesConnection): ConnectorSchema<KubernetesExternalRef> {
   const levels = (object: string) =>
-    connection && scopedNamespace(object, connection) ? connection.levels : null;
+    connection ? kubernetesObjectLevels(object, connection) : null;
 
   return {
     type: KUBERNETES_CONNECTOR_TYPE,
@@ -102,7 +115,11 @@ function schemaFor(connection?: KubernetesConnection): ConnectorSchema<Kubernete
       .superRefine(({ object, level, maxLevel }, ctx) => {
         const ladder = levels(object);
         if (!ladder) {
-          ctx.addIssue({ code: "custom", path: ["object"], message: "Namespace is outside scope" });
+          ctx.addIssue({
+            code: "custom",
+            path: ["object"],
+            message: "Kubernetes object is outside scope",
+          });
           return;
         }
         const minimum = ladder.indexOf(level);
@@ -122,8 +139,10 @@ function schemaFor(connection?: KubernetesConnection): ConnectorSchema<Kubernete
         }
       })
       .meta({
-        linkedMemberImportScope:
-          connection?.scope.namespaces.map((namespace) => `ns:${namespace}`) ?? [],
+        linkedMemberImportScope: [
+          ...(connection?.scope.namespaces.map((namespace) => `ns:${namespace}`) ?? []),
+          ...(connection?.scope.cluster === true ? ["cluster"] : []),
+        ],
       }),
     levels,
     importLoginAllowed: (_connection, login) =>

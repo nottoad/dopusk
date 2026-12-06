@@ -16,7 +16,7 @@ export function kubernetesExternalRef(values: KubernetesCatalogValues) {
 }
 
 const refIssues: Record<string, [keyof KubernetesCatalogValues, TranslationKey]> = {
-  object: ["externalObject", "catalogAdmin.err.kubernetesNamespace"],
+  object: ["externalObject", "catalogAdmin.err.kubernetesObject"],
   level: ["kubernetesLevel", "catalogAdmin.err.kubernetesLevel"],
   maxLevel: ["kubernetesMaxLevel", "catalogAdmin.err.kubernetesMaxLevel"],
 };

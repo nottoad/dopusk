@@ -46,3 +46,56 @@ metadata:
 spec:
   policyName: dopusk-connector-rolebindings
   validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: dopusk-connector-clusterrolebindings
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["*"]
+        resources: ["clusterrolebindings"]
+        scope: Cluster
+  matchConditions:
+    - name: connector-service-account
+      expression: 'request.userInfo.username == "system:serviceaccount:dopusk:dopusk-connector"'
+  variables:
+    - name: binding
+      expression: 'request.operation == "DELETE" ? oldObject : object'
+  validations:
+    - expression: 'request.operation in ["CREATE", "DELETE"]'
+      message: The dopusk connector may only create and delete ClusterRoleBindings.
+    - expression: >-
+        has(variables.binding.metadata.labels) &&
+        "app.kubernetes.io/managed-by" in variables.binding.metadata.labels &&
+        variables.binding.metadata.labels["app.kubernetes.io/managed-by"] == "dopusk" &&
+        "dopusk.dev/subject" in variables.binding.metadata.labels &&
+        variables.binding.metadata.labels["dopusk.dev/subject"].matches("^[0-9a-f]{16}$") &&
+        "dopusk.dev/level" in variables.binding.metadata.labels &&
+        variables.binding.metadata.labels["dopusk.dev/level"] == variables.binding.roleRef.name &&
+        variables.binding.metadata.name == "dopusk-" + variables.binding.roleRef.name + "-" + variables.binding.metadata.labels["dopusk.dev/subject"]
+      message: The ClusterRoleBinding must have a dopusk name and matching management labels.
+    - expression: >-
+        has(variables.binding.subjects) && size(variables.binding.subjects) == 1 &&
+        variables.binding.subjects.all(subject,
+          subject.kind == "User" && subject.apiGroup == "rbac.authorization.k8s.io" &&
+          subject.name.startsWith("oidc:") && size(subject.name) > size("oidc:") &&
+          !subject.name.startsWith("system:"))
+      message: The ClusterRoleBinding must have exactly one user with the configured OIDC prefix.
+    - expression: >-
+        variables.binding.roleRef.apiGroup == "rbac.authorization.k8s.io" &&
+        variables.binding.roleRef.kind == "ClusterRole" &&
+        variables.binding.roleRef.name in ["view"]
+      message: The ClusterRoleBinding must reference a ClusterRole in the configured cluster access ladder.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: dopusk-connector-clusterrolebindings
+spec:
+  policyName: dopusk-connector-clusterrolebindings
+  validationActions: [Deny]

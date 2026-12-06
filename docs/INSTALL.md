@@ -452,10 +452,40 @@ Each target cluster is a separate `kubernetes` system and requires Kubernetes 1.
 
 1. In the target cluster, choose the managed namespaces and create a namespace for the connector's ServiceAccount if needed. Adapt [rbac.yaml](../deploy/kubernetes/rbac.yaml) and [fence.yaml](../deploy/kubernetes/fence.yaml) together. The ServiceAccount name and namespace must match the identity in `fence.yaml`. Keep its namespace and all infrastructure namespaces out of the managed set. Use one namespaced RoleBinding for each managed namespace and keep the `bind` rule restricted to the named ClusterRoles.
 2. Set `connection.scope.namespaces` to the same managed namespaces, `connection.levels` to the same ClusterRoles in ascending order, and `connection.subject.prefix` to the prefix in the admission policy and the API server's OIDC mapping. Reserve that prefix for human users of the configured issuer. Review the actual permissions of each ClusterRole, including aggregated rules. Add infrastructure namespaces to `connection.denyNamespaces` and break-glass usernames to `connection.protectedSubjects`.
-3. Apply the admission policy and its binding to the target cluster using a cluster administrator context. Then apply the RBAC manifest. The policy uses `Deny` and covers this ServiceAccount's RoleBinding writes, including validation of the stored binding on delete.
+3. Apply the admission policies and their bindings using a cluster administrator context. Then apply the RBAC manifest. The policies use `Deny` and validate this ServiceAccount's writes, including the stored binding on delete. Keep the policy and binding names from the examples so the checks can identify the denials.
 4. Request an expiring API token for the dedicated ServiceAccount with `kubectl create token dopusk-connector -n dopusk --duration=24h`. Pipe its output directly into your secret store. Use the actual expiration granted by the API server when scheduling renewal. Map `systems[].secrets.tokenEnv` to `DOPUSK_KUBERNETES_TOKEN` and inject that variable only into the worker environment. Restart `worker` on rotation so it picks up the new token.
 5. Set `connection.server` to the target's HTTPS API URL. For a private CA, set `connection.caCert` to the PEM CA bundle. Allow worker egress to the endpoint and port in the deployment's network policy. Run `dopusk config print` to validate the configuration, then run `dopusk migrate` to sync the system.
-6. In **Systems**, test the connection and resolve permission warnings. Refresh the snapshot and check the namespaces and access levels. Start with `reconcileCeiling: observe` and use the [reconciliation rollout](ADMIN.md#reconciliation-and-drift) before enabling enforcement.
+6. In **Systems**, test the connection and resolve permission warnings. Refresh the snapshot and check the namespaces, the cluster if enabled, and their access levels. Start with `reconcileCeiling: observe` and use the [reconciliation rollout](ADMIN.md#reconciliation-and-drift) before enabling enforcement.
+
+### Opt in to cluster-wide access
+
+Set `connection.scope.cluster: true` to enable the `cluster` catalog object.
+Set `connection.clusterLevels` to the ordered ClusterRoles the system may grant.
+It defaults to `[view]`. Keep that list identical to the cluster admission
+policy's ladder and to the `bind` rule's `resourceNames` in
+`dopusk-connector-clusterbindings`. Allow named `get` on the union of both
+ladders in `dopusk-connector-read`. Use the same OIDC prefix in both policies.
+
+At cluster scope, the built-in `edit` and `admin` roles, and any role that can
+read Secrets or create Pods, are equivalent to cluster administration.
+Put every catalog item that can grant any of those roles in the privileged
+approval class.
+
+The separate cluster role permits `get`, `list`, `create` and `delete` for
+ClusterRoleBindings. Apply the mandatory cluster admission policy and its
+binding before granting those permissions. The RBAC example defines the role.
+Create the binding to the connector ServiceAccount explicitly once the policy
+is in place.
+
+```sh
+kubectl create clusterrolebinding dopusk-connector-clusterbindings \
+  --clusterrole=dopusk-connector-clusterbindings \
+  --serviceaccount=dopusk:dopusk-connector
+```
+
+The connection check verifies that a valid dry-run create succeeds and that the
+cluster policy rejects a binding with a foreign name. Run the
+[live verification](#verifying-kubernetes) on a test cluster before the pilot.
 
 For Kubernetes RBAC and admission details, see the [Kubernetes RBAC reference](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) and the [ValidatingAdmissionPolicy reference](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
 
@@ -751,6 +781,41 @@ Name a Keycloak group dedicated to the run: the run leaves the group with exactl
 Before running, create a disabled fictional account with the `dopusk-verify-` prefix in the separate `privilegedGroup`, assign a forbidden role to that group, and re-run `keycloak-setup`. The ordinary test group must not contain the account. `kc:check-perms` refuses other account names and enabled accounts. It checks ordinary membership can be added and removed, privileged group membership is denied, and account changes are denied using invalid inputs. Use only a test realm.
 
 What a run leaves behind: the Keycloak test group with its role, one disabled Keycloak account and one blocked GitLab user per run, named `<prefix>kc-<id>` and `<prefix>gl-<id>`; the memberships are revoked and GitLab users are never deleted. Only a failed `check` of a system stops its changing steps: when `read objects` fails, the test account of that system is still created. The output carries no address and no secret value, but it names the realm, the client, the roles, the groups and the login prefix: check it before pasting it into a task. The exit code is `0` when every check passed, `1` when one failed and `2` when the suite refused.
+
+### Verifying Kubernetes
+
+Run this target manually from a checkout against a dedicated test cluster. CI
+uses an API stub. Prepare one test namespace and a connector ServiceAccount
+with the RBAC and both admission policies from the
+[installation steps](#connecting-a-kubernetes-cluster). Set the test prefix
+in both admission policies. Reserve it for the verification fixture users.
+
+```yaml
+kubernetes:
+  testNamespace: team-a
+  prefix: dopusk-verify-
+  levels: [view, edit, admin]
+  clusterLevels: [view]
+```
+
+Set `DOPUSK_VERIFY_CONFIG` to the configuration file and supply the test
+API server and ServiceAccount token through `DOPUSK_VERIFY_KUBERNETES_SERVER`
+and `DOPUSK_VERIFY_KUBERNETES_TOKEN`. Set `kubernetes.caCert` to the cluster's
+PEM CA bundle if needed. The namespace ladder must include `view`. Use the
+ladders from the test manifests.
+
+```sh
+bun run verify:connectors kubernetes --dry-run
+bun run verify:connectors kubernetes
+```
+
+The target requires a test namespace and a prefix beginning with
+`dopusk-verify-` before it calls the API. It verifies required permissions
+and denial probes, then sends allowed and denied `dryRun=All` creates to
+both binding endpoints. After the checks pass, it creates and removes one
+`view` RoleBinding in the test namespace for the fictional
+`<prefix>verify-<runId>` user. The report names the fixture for inspection
+if cleanup fails.
 
 ## Emergency commands
 

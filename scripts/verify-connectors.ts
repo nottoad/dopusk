@@ -2,15 +2,17 @@ import { createSanitizer } from "../packages/config/src/index";
 import { runKeycloakCheckPerms } from "./verify-connectors/check-perms";
 import {
   type Env,
+  loadKubernetesVerifyConfig,
   loadVerifyConfig,
   sensitiveValues,
   type VerifyConfig,
   VerifyRefusedError,
 } from "./verify-connectors/config";
+import { planKubernetes, runKubernetes } from "./verify-connectors/kubernetes";
 import { renderReport } from "./verify-connectors/report";
 import { describeTargets, planRows, runVerify, type VerifyDeps } from "./verify-connectors/suite";
 
-const USAGE = "Usage: bun run verify:connectors [--dry-run]";
+const USAGE = "Usage: bun run verify:connectors [kubernetes] [--dry-run]";
 
 export interface VerifyOutcome {
   readonly exitCode: number;
@@ -29,11 +31,41 @@ export async function verifyConnectors(
     lines: lines.map(sanitize),
   });
 
-  if (argv.length > 1 || argv.some((arg) => arg !== "--dry-run")) {
+  if (
+    argv.length !== new Set(argv).size ||
+    argv.some((arg) => arg !== "--dry-run" && arg !== "kubernetes")
+  ) {
     return finish(2, [USAGE]);
   }
 
   const { yaml, ...rest } = deps;
+  const dryRun = argv.includes("--dry-run");
+  const heading = dryRun
+    ? "verify:connectors — dry-run: the plan of calls; nothing is called and nothing is changed."
+    : "verify:connectors — run.";
+  if (argv.includes("kubernetes")) {
+    try {
+      const config = loadKubernetesVerifyConfig(env, yaml);
+      const subject = `${config.connection.subject.prefix}verify-${crypto.randomUUID()}`;
+      const labels = [
+        heading,
+        `Kubernetes: test namespace ${config.testNamespace}, fixture user ${subject}`,
+      ];
+      if (dryRun) return finish(0, renderReport(labels, planKubernetes()));
+      const { rows, passed, failed, skipped } = await runKubernetes(config, subject, rest.fetch);
+      return finish(failed > 0 ? 1 : 0, [
+        ...renderReport(labels, rows),
+        "",
+        `Result: ${passed} passed, ${failed} failed, ${skipped} skipped.`,
+      ]);
+    } catch (error) {
+      if (error instanceof VerifyRefusedError) {
+        return finish(2, [`Refused: ${error.message}. No calls were made.`]);
+      }
+      throw error;
+    }
+  }
+
   let config: VerifyConfig;
   try {
     config = loadVerifyConfig(env, { yaml });
@@ -46,17 +78,8 @@ export async function verifyConnectors(
 
   const runId = Date.now().toString(36);
   const targets = describeTargets(config, runId);
-  if (argv.includes("--dry-run")) {
-    return finish(
-      0,
-      renderReport(
-        [
-          "verify:connectors — dry-run: the plan of calls; nothing is called and nothing is changed.",
-          ...targets,
-        ],
-        planRows(config, runId),
-      ),
-    );
+  if (dryRun) {
+    return finish(0, renderReport([heading, ...targets], planRows(config, runId)));
   }
 
   const { rows, passed, failed, skipped } = await runVerify(config, runId, {
@@ -65,7 +88,7 @@ export async function verifyConnectors(
       rest.runCheckPerms ?? ((target) => runKeycloakCheckPerms(target, { fetch: rest.fetch })),
   });
   return finish(failed > 0 ? 1 : 0, [
-    ...renderReport(["verify:connectors — run.", ...targets], rows),
+    ...renderReport([heading, ...targets], rows),
     "",
     `Result: ${passed} passed, ${failed} failed, ${skipped} skipped.`,
   ]);
