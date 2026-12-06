@@ -995,7 +995,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     // Offboarded again before the task ran -> skipped, the account stays disabled
     await tdb.appDb
       .updateTable("person")
-      .set({ status: "disabled" })
+      .set({ status: "disabled", disabled_at: clock.now() })
       .where("id", "=", person.id)
       .execute();
     const stateBefore = idpConnector.accountsById.get(extId);
@@ -1034,7 +1034,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     const protectedExt = await tdb.appDb
       .insertInto("external_account")
       .values({
-        system_id: secondarySystemId,
+        system_id: idpSystemId,
         external_id: "kc-break-glass-enable",
         login: "break-glass",
         person_id: protectedPerson.id,
@@ -1047,7 +1047,7 @@ describe("worker ensure_account and disable_account handlers", () => {
       enqueueOutboxTask(trx, apiBoss, {
         operation: "enable_account",
         personId: protectedPerson.id,
-        systemId: secondarySystemId,
+        systemId: idpSystemId,
         retryLimit: 3,
         retryDelaySeconds: 1,
       }),
