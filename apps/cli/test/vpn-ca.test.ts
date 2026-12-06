@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createPrivateKey, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createOpenVpnCaSigner } from "@dopusk/connector-vpn";
+import { runVpnCa } from "../src/vpn-ca";
 
 test.each([
   ["p384 default", [], "secp384r1", 3650],
@@ -71,3 +72,81 @@ test.each([
     }
   },
 );
+
+test("vpn-ca init deletes the key file on write failure so retry succeeds", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "dopusk-vpn-ca-test-"));
+  const keyPath = join(directory, "ca.key");
+  const mainPath = resolve(import.meta.dir, "../src/main.ts");
+  try {
+    const failed = Bun.spawnSync(
+      [
+        "/bin/sh",
+        "-c",
+        'ulimit -f 0 && exec "$1" "$2" vpn-ca init --cn "Fixture VPN CA" --key-out "$3"',
+        "sh",
+        process.execPath,
+        mainPath,
+        keyPath,
+      ],
+      { cwd: directory, env: {}, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stdout.length).toBe(0);
+    await expect(stat(keyPath)).rejects.toThrow();
+
+    const retry = Bun.spawnSync(
+      [
+        process.execPath,
+        mainPath,
+        "vpn-ca",
+        "init",
+        "--cn",
+        "Fixture VPN CA",
+        "--key-out",
+        keyPath,
+      ],
+      { cwd: directory, env: {}, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(retry.exitCode).toBe(0);
+    expect(retry.stderr.length).toBe(0);
+    const ca = new X509Certificate(retry.stdout.toString());
+    const key = createPrivateKey(await readFile(keyPath));
+    expect(ca.checkPrivateKey(key)).toBe(true);
+    expect((await stat(keyPath)).mode & 0o777).toBe(0o600);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("vpn-ca init deletes the key file when writing the certificate to stdout fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "dopusk-vpn-ca-test-"));
+  const keyPath = join(directory, "ca.key");
+  const stderr = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const failedCode = await runVpnCa(
+      ["init", "--cn", "Fixture VPN CA", "--key-out", keyPath],
+      () => {
+        throw new Error("EPIPE");
+      },
+    );
+    expect(failedCode).toBe(1);
+    expect(stderr).toHaveBeenCalledWith("Could not initialize the OpenVPN CA");
+    await expect(stat(keyPath)).rejects.toThrow();
+
+    let captured = "";
+    const retryCode = await runVpnCa(
+      ["init", "--cn", "Fixture VPN CA", "--key-out", keyPath],
+      (certificate) => {
+        captured += certificate;
+      },
+    );
+    expect(retryCode).toBe(0);
+    const ca = new X509Certificate(captured);
+    const key = createPrivateKey(await readFile(keyPath));
+    expect(ca.checkPrivateKey(key)).toBe(true);
+    expect((await stat(keyPath)).mode & 0o777).toBe(0o600);
+  } finally {
+    stderr.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

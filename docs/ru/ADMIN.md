@@ -577,8 +577,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 не забрали профиль. Агент требует поле `preservePublicKeys` в запросах обновления, чтобы сохранить уже установленные
 пиры, для которых выпуск ещё идёт.
 
-Поддержка шлюзов OpenVPN, команда `dopusk vpn-ca init` и выпуск профилей OpenVPN
-запланированы.
+Инициализировать выделенный центр сертификации клиентов OpenVPN можно командой
+`dopusk vpn-ca init --cn "<name>" --key-out <path>` (по умолчанию `--curve p384` и `--days 3650`, также поддерживается `--curve p256`): она записывает закрытый ключ с правами `0600` в файл `--key-out` и выводит в `stdout` только PEM-сертификат центра сертификации. При принятии существующего центра сертификации его сертификат должен содержать расширение `keyUsage` с битом `keyCertSign`; центр сертификации из умолчаний OpenSSL `v3_ca` без `keyUsage` отвергается и должен быть перевыпущен. Поддержка шлюзов OpenVPN и выпуск профилей OpenVPN запланированы.
 [API устройств VPN](../API.md#vpn-devices) (англ.) ·
 [Агент и восстановление](../adr/0011-vpn-agent-on-gateway.md) (англ.) ·
 [Переход OpenVPN](../adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration) (англ.) ·

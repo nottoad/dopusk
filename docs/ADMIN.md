@@ -595,7 +595,7 @@ notice to the holder when it creates the device, deletes expired pickups, and
 revokes stale unclaimed devices. The agent requires `preservePublicKeys` in tunnel updates to retain any
 already installed peers for in-progress reservations.
 
-OpenVPN gateway support, `dopusk vpn-ca init`, and OpenVPN issuance remain planned.
+Initialize a dedicated OpenVPN client CA with `dopusk vpn-ca init --cn "<name>" --key-out <path>` (defaults to `--curve p384` and `--days 3650`, with `--curve p256` also supported): it writes the private key with mode `0600` to `--key-out` and writes only the CA certificate PEM to stdout. When adopting an existing CA instead, signing requires a CA certificate with `keyUsage` containing `keyCertSign`; a CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued. OpenVPN gateway support and OpenVPN issuance remain planned.
 [VPN devices API](API.md#vpn-devices) ·
 [OpenVPN CA adoption](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 · [Profile delivery](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)

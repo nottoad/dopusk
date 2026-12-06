@@ -1,4 +1,5 @@
-import { open } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { open, unlink } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createOpenVpnCa } from "@dopusk/connector-vpn";
 
@@ -21,6 +22,7 @@ function parseInit(args: readonly string[]) {
   if (
     !cn?.trim() ||
     /\p{Cc}/u.test(cn) ||
+    [...cn].length > 64 ||
     !keyOut ||
     (curve !== "p256" && curve !== "p384") ||
     !/^\d+$/.test(values.days) ||
@@ -32,7 +34,21 @@ function parseInit(args: readonly string[]) {
   return { commonName: cn, keyOut, curve, days } as const;
 }
 
-export async function runVpnCa(args: readonly string[]): Promise<number> {
+function writeStdout(text: string): void {
+  const bytes = Buffer.from(text);
+  for (let offset = 0; offset < bytes.length; ) {
+    const written = writeSync(1, bytes, offset, bytes.length - offset);
+    if (written <= 0) {
+      throw new Error("Could not write certificate to stdout");
+    }
+    offset += written;
+  }
+}
+
+export async function runVpnCa(
+  args: readonly string[],
+  writeOutput: (text: string) => void = writeStdout,
+): Promise<number> {
   let init: ReturnType<typeof parseInit>;
   try {
     init = parseInit(args);
@@ -41,9 +57,11 @@ export async function runVpnCa(args: readonly string[]): Promise<number> {
     return 2;
   }
 
+  let keyCreated = false;
   try {
     const { certificate, privateKey } = createOpenVpnCa({ ...init, now: new Date() });
     const file = await open(init.keyOut, "wx", 0o600);
+    keyCreated = true;
     try {
       await file.chmod(0o600);
       await file.writeFile(privateKey.export({ format: "pem", type: "pkcs8" }));
@@ -51,9 +69,12 @@ export async function runVpnCa(args: readonly string[]): Promise<number> {
     } finally {
       await file.close();
     }
-    process.stdout.write(certificate);
+    writeOutput(certificate);
     return 0;
   } catch (error) {
+    if (keyCreated) {
+      await unlink(init.keyOut).catch(() => {});
+    }
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
       console.error("OpenVPN CA key file already exists");
     } else {

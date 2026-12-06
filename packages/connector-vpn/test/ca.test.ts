@@ -123,6 +123,7 @@ test.each(["RSA", "P-384"] as const)(
     expect(signed.notAfter).toEqual(client.validToDate);
 
     const shorter = signer.signClient({ commonName: "fixture.43", publicKey: spki, now, days: 2 });
+    expect(shorter.serial).not.toBe(signed.serial);
     expect(shorter.notAfter.getTime() - now.getTime()).toBe(2 * 86_400_000);
   },
 );
@@ -153,4 +154,31 @@ test.each([
       certificate.toString(),
     ),
   ).toThrow(ConnectorSecretRejectedError);
+});
+
+test("enforces the 64-character common name limit", () => {
+  const now = new Date();
+  const maxCn = "a".repeat(64);
+  const tooLongCn = "a".repeat(65);
+
+  const ca = createOpenVpnCa({ commonName: maxCn, now });
+  const caCert = new X509Certificate(ca.certificate);
+  expect(caCert.subject).toBe(`CN=${maxCn}`);
+
+  expect(() => createOpenVpnCa({ commonName: tooLongCn, now })).toThrow(/64 characters/);
+
+  const signer = createOpenVpnCaSigner(
+    ca.privateKey.export({ format: "pem", type: "pkcs8" }),
+    undefined,
+    ca.certificate,
+  );
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+  const spki = publicKey.export({ format: "der", type: "spki" });
+
+  const signed = signer.signClient({ commonName: maxCn, publicKey: spki, now });
+  expect(new X509Certificate(signed.certificate).subject).toBe(`CN=${maxCn}`);
+
+  expect(() => signer.signClient({ commonName: tooLongCn, publicKey: spki, now })).toThrow(
+    /64 characters/,
+  );
 });

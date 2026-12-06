@@ -20,10 +20,10 @@ Access recertification (#19) is deferred to Later and stays outside this module.
 ## Decision
 
 The release includes the WireGuard and AmneziaWG agent and connector,
-profile issuance by email with QR codes, and holder-only browser profile ordering
-and one-time pickup through the VPN devices API. The browser panel supports `.conf`
-downloads and QR display. OpenVPN gateway handling, `dopusk vpn-ca init`, and
-OpenVPN issuance remain planned.
+profile issuance by email with QR codes, holder-only browser profile ordering
+and one-time pickup through the VPN devices API, and `dopusk vpn-ca init` for
+OpenVPN CA initialization. The browser panel supports `.conf` downloads and QR
+display. OpenVPN gateway handling and OpenVPN issuance remain planned.
 [VPN devices API](../API.md#vpn-devices) · [Agent commands and state recovery](0011-vpn-agent-on-gateway.md)
 
 ### 1. Single Native VPN Module and `gateway × protocol` Catalog Model
@@ -90,8 +90,8 @@ DL0 records this decision. DL1 provides WebCrypto sealing and the pickup model. 
 
 CA initialization is available through the CLI. Client issuance and gateway integration are planned.
 
-- **Dedicated client CA by default:** the operator generates it once with `dopusk vpn-ca init --cn "<name>" --key-out <path>`. The command creates a new key file with mode `0600` and writes only the CA certificate to stdout. It defaults to `--curve p384` and `--days 3650`, with `--curve p256` also supported.
-  - An installation can adopt an existing easy-rsa CA through `connection.endpoints.<id>.caCertificate`. The CA private key lives in the worker environment via `secrets.openvpnCaKeyEnv`, with its optional passphrase via `secrets.openvpnCaKeyPassphraseEnv`. Signing requires the key to match a CA certificate with `keyCertSign`.
+- **Dedicated client CA by default:** the operator generates it once with `dopusk vpn-ca init --cn "<name>" --key-out <path>`. The command creates a new key file with mode `0600` and writes only the CA certificate to stdout (removing the created key file if writing fails). It defaults to `--curve p384` and `--days 3650`, with `--curve p256` also supported. In both modes (a dedicated CA and an adopted easy-rsa CA), the CA certificate is configured in `connection.endpoints.<id>.caCertificate` and the CA private key lives in the worker environment via `secrets.openvpnCaKeyEnv`.
+  - An installation can adopt an existing easy-rsa CA, supplying an optional passphrase via `secrets.openvpnCaKeyPassphraseEnv`. Signing requires the key to match an X.509 v3 CA certificate (`basicConstraints` `CA:TRUE`) whose `keyUsage` extension includes `keyCertSign`; a CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued.
   - The worker issues client certificates with ECDSA P-384 public keys, a random positive 128-bit serial, `clientAuth` EKU and the CA subject DN copied byte for byte as the issuer DN. It reserves the device ID with `nextval` before signing so the subject can use `CN=<account>.<deviceId>`. The CA key determines the signature algorithm. Issuance uses `node:crypto` with PKCS#1, PKCS#8 or SEC1 keys and in-house DER encoding.
   - Client certificates default to 365 days. The endpoint can configure the lifetime, which is capped at the CA's expiry and independent of the grant's end. Revocation enforces the end of the grant.
   - The control channel defaults to `tls-crypt` and supports `tls-auth` with client `key-direction 1`. Both modes obtain the shared key from the worker environment via `secrets.openvpnTlsCryptKeyEnv`.
@@ -165,7 +165,7 @@ Integrating with third-party VPN panels or control planes (such as Headscale, Ne
 - **Second release artifact and `STACK.md` exception:** The agent build uses `bun build --compile` (exception documented in [`docs/STACK.md`](../STACK.md) §1). Release publication and attestation of `dopusk-vpn-agent-<version>-linux-{x64,arm64}` are planned. Linux builds link against glibc; musl or baseline-CPU targets require additional build targets if needed later.
 - **QR dependency.** The workspace catalog pins `qr` **0.7.2** for profile QR codes in email and in the panel. [Stack](../STACK.md)
 - **Schema and outbox extension:** [Architecture §5](../ARCHITECTURE.md#5-connectors-and-the-connector-kit) records the VPN device model and the `issue_vpn_profile` outbox operation.
-- **CLI and email exceptions:** [Architecture §1](../ARCHITECTURE.md#1-processes-layers-and-trust-boundaries) reserves `dopusk vpn-ca init` for the planned OpenVPN setup. [Architecture §4](../ARCHITECTURE.md#4-reliability-guarantees) describes direct SMTP delivery to a `pending` holder without a `notification` row.
+- **CLI and email exceptions:** [Architecture §1](../ARCHITECTURE.md#1-processes-layers-and-trust-boundaries) provides `dopusk vpn-ca init` for OpenVPN CA initialization. [Architecture §4](../ARCHITECTURE.md#4-reliability-guarantees) describes direct SMTP delivery to a `pending` holder without a `notification` row.
 - **Database secret boundary.** The `UNLOGGED` `vpn_profile_pickup` table stores sealed profile remainders temporarily for the five-minute pickup window. [Architecture trust and isolation boundaries](../ARCHITECTURE.md#trust-and-isolation-boundaries)
 - **One-time IaC work:** operators open the agent TCP port from cluster node subnets, configure `worker` `NetworkPolicy` egress, add `PostUp restore %i` and hand WG/AWG peer management to `dopusk`, and run one planned OpenVPN restart for `crl-verify … dir` and unix `management`.
 
