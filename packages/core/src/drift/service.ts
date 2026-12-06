@@ -15,6 +15,7 @@ import { requireAdmin } from "../auth";
 import { externalObject } from "../catalog/external-ref";
 import { catalogAccessLevels } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
+import { excludedImportAccounts } from "../catalog-import";
 import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
@@ -127,6 +128,13 @@ function isSnapshotTokenAccount(attrs: unknown): boolean {
     !Array.isArray(attrs) &&
     (attrs as Record<string, unknown>).tokenAccount === true
   );
+}
+
+export function collectEnforceProtectedAccounts(
+  schema: { readonly membershipProtectedAccounts?: readonly string[] } | undefined,
+  connection?: Readonly<Record<string, unknown>>,
+): readonly string[] {
+  return [...(schema?.membershipProtectedAccounts ?? []), ...excludedImportAccounts(connection)];
 }
 
 async function assertNotProtectedAccountForEnforce(
@@ -509,7 +517,7 @@ export async function enforceDrift(
         await assertNotProtectedAccountForEnforce(trx, {
           systemId: system.id,
           targetAccount,
-          protectedAccounts: schema?.membershipProtectedAccounts ?? [],
+          protectedAccounts: collectEnforceProtectedAccounts(schema, connection),
         });
 
         if (drift.kind === "extra" && !account) {
