@@ -592,6 +592,8 @@ describe("person profile follows the identity provider account on every snapshot
       });
       expect(wait).toBe("waited");
 
+      // Plain pre-reads hold AccessShareLock; FOR UPDATE or DML on external_account would hold
+      // RowShareLock / RowExclusiveLock.
       const heldExternalAccountLocks = await sql<{ mode: string }>`
         SELECT l.mode
         FROM pg_locks l
@@ -599,6 +601,7 @@ describe("person profile follows the identity provider account on every snapshot
         WHERE a.application_name = 'profile-sync-snapshot'
           AND l.granted
           AND l.relation = 'external_account'::regclass
+          AND l.mode <> 'AccessShareLock'
       `.execute(tdb.ownerDb);
       expect(heldExternalAccountLocks.rows).toEqual([]);
 
