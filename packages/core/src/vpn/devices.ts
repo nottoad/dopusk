@@ -189,7 +189,7 @@ export async function listGrantVpnDevices(
   const items = (await deviceRows(db).where("vpn_device.grant_id", "=", grant.id).execute()).map(
     toDevice,
   );
-  if (!settings) return { items };
+  if (!settings || settings.protocol === "openvpn") return { items };
 
   const snapshot = await db
     .selectFrom("external_object")
@@ -252,7 +252,7 @@ export async function requestVpnProfile(
     if (grant.personStatus === "disabled") {
       throw new AppError("conflict", "Person is disabled", { reason: "person_disabled" });
     }
-    if (!settings) {
+    if (!settings || (payload.delivery === "download" && settings.protocol === "openvpn")) {
       throw new AppError("conflict", "VPN profile settings are unavailable", {
         reason: "vpn_endpoint_unknown",
       });

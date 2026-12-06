@@ -11,6 +11,7 @@ import {
   type GrantOptions,
 } from "@dopusk/connector-kit";
 import type { z } from "zod";
+import { createOpenVpnCaSigner, type OpenVpnCaSigner } from "./ca";
 import { parseCertificateBundle } from "./certificate-bundle";
 import {
   type AgentInfo,
@@ -21,6 +22,7 @@ import {
   agentOpenVpnPutSchema,
   agentTunnelPutSchema,
   createVpnConnectorSchema,
+  openVpnCommonNameSchema,
   type VpnConnectionConfig,
   type VpnExternalRef,
   vpnAccountSchema,
@@ -155,15 +157,61 @@ function responseError(status: number, content: unknown): ConnectorError {
   return new AgentUnavailable("unexpected_response", true);
 }
 
+export interface OpenVpnCertificateInput {
+  readonly endpoint: string;
+  readonly commonName: string;
+  readonly publicKey: Uint8Array;
+  readonly now: Date;
+  readonly days?: number;
+}
+
+export interface IssuedOpenVpnCertificate {
+  readonly certificate: string;
+  readonly serial: string;
+  readonly notAfter: Date;
+  readonly issuer: string;
+  readonly controlChannelKey: string;
+}
+
+export interface VpnConnector extends Connector<VpnExternalRef> {
+  issueOpenVpnCertificate(input: OpenVpnCertificateInput): IssuedOpenVpnCertificate;
+}
+
 export function createVpnConnector(
   context: ConnectorContext,
   workerVersion?: string | null,
-): Connector<VpnExternalRef> {
+): VpnConnector {
   const config = vpnConnectionSchema.parse(context.connection);
   const schema = createVpnConnectorSchema(config);
   const key = context.secrets.agentClientKeyEnv;
   if (!key) throw new ConnectorSecretRejectedError("VPN agent client key is missing");
   const fingerprints = pinnedCertificates(config.agentServerCertificates);
+  const openVpnEndpoints = Object.entries(config.endpoints).filter(
+    (
+      entry,
+    ): entry is [
+      string,
+      Extract<VpnConnectionConfig["endpoints"][string], { protocol: "openvpn" }>,
+    ] => entry[1].protocol === "openvpn",
+  );
+  const openVpnSigners = new Map<string, OpenVpnCaSigner>();
+  let tlsCryptKey: string | undefined;
+  if (openVpnEndpoints.length > 0) {
+    tlsCryptKey = context.secrets.openvpnTlsCryptKeyEnv?.trim() || undefined;
+    if (!tlsCryptKey) {
+      throw new ConnectorSecretRejectedError("OpenVPN tls-crypt key is missing");
+    }
+    for (const [endpointId, endpoint] of openVpnEndpoints) {
+      openVpnSigners.set(
+        endpointId,
+        createOpenVpnCaSigner(
+          context.secrets.openvpnCaKeyEnv,
+          context.secrets.openvpnCaKeyPassphraseEnv,
+          endpoint.caCertificate,
+        ),
+      );
+    }
+  }
 
   async function request<T>(
     method: Method,
@@ -347,6 +395,24 @@ export function createVpnConnector(
         `${membersPath(ref.object)}/${encodeURIComponent(id)}`,
         agentMutationSchema,
       );
+    },
+
+    issueOpenVpnCertificate({ endpoint, commonName, publicKey, now, days }) {
+      const signer = openVpnSigners.get(endpoint);
+      if (!signer || !tlsCryptKey) throw missingEndpoint();
+      try {
+        if (!openVpnCommonNameSchema.safeParse(commonName).success) {
+          throw new Error("Expected a valid OpenVPN certificate common name");
+        }
+        const signed = signer.signClient({ commonName, publicKey, now, days });
+        return { ...signed, controlChannelKey: tlsCryptKey };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("validity period")) {
+          throw new ConnectorSecretRejectedError(message);
+        }
+        throw new ConnectorError("permanent", "system_denied", message);
+      }
     },
   };
 }
