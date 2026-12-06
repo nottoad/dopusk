@@ -180,8 +180,16 @@ async function findPersonByVerifiedEmail(db: DopuskDatabase, normalizedEmail: st
     .selectFrom("person")
     .leftJoin("auth_user", "auth_user.person_id", "person.id")
     .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
-    .where(sql`lower(${sql.ref("person.email")})`, "=", normalizedEmail)
+    .where(sql`lower(btrim(${sql.ref("person.email")}))`, "=", normalizedEmail)
     .where("person.kind", "in", ["employee", "guest"])
+    .executeTakeFirst();
+}
+
+async function findAuthUserByEmail(db: DopuskDatabase, normalizedEmail: string) {
+  return db
+    .selectFrom("auth_user")
+    .select(["id"])
+    .where(sql`lower(btrim(${sql.ref("auth_user.email")}))`, "=", normalizedEmail)
     .executeTakeFirst();
 }
 
@@ -288,8 +296,17 @@ export async function evaluateOidcSignIn(
     }
   }
 
-  // Step 3: verified email matching person.email — only if that person has no auth_user yet
+  // Existing auth_user with the same normalized email must never create a second user
+  // (e.g. under emailTrust: never or unverified email in open mode).
   const normalizedEmail = params.email?.trim().toLowerCase() || null;
+  if (normalizedEmail) {
+    const existingAuthUser = await findAuthUserByEmail(db, normalizedEmail);
+    if (existingAuthUser) {
+      return { allowed: false, reason: "account_not_linked" };
+    }
+  }
+
+  // Step 3: verified email matching person.email — only if that person has no auth_user yet
   if (emailVerified && normalizedEmail) {
     const personMatch = await findPersonByVerifiedEmail(db, normalizedEmail);
     if (personMatch) {

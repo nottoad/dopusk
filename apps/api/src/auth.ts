@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type AppConfig,
   type EmailTrust,
@@ -22,13 +23,14 @@ import {
   resolvePersonForNewAuthUser,
   type UserActor,
 } from "@dopusk/core";
-import type { DopuskDatabase } from "@dopusk/db";
+import type { DB, DopuskDatabase } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
-import { betterAuth } from "better-auth";
+import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { admin, genericOAuth } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, userAc } from "better-auth/plugins/admin/access";
+import type { Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
 import { getAuditCorrelationId, resolveAuditCorrelationUuid } from "./audit";
@@ -100,6 +102,10 @@ function buildOidcDiscoveryUrl(issuer: string): string {
   return `${issuer}${discoveryPath}`;
 }
 
+function normalizeEmail(email: unknown): string | undefined {
+  return typeof email === "string" ? email.trim().toLowerCase() : undefined;
+}
+
 // Generic OAuth verifies the ID token before calling this profile mapper.
 async function getIdTokenProfile({ idToken }: { idToken?: string }) {
   const payload = idToken?.split(".")[1];
@@ -112,9 +118,14 @@ async function getIdTokenProfile({ idToken }: { idToken?: string }) {
   if (!result.success) {
     return null;
   }
-  const { email_verified, picture, ...claims } = result.data;
+  const email = result.data.email.trim().toLowerCase();
+  if (!email) {
+    return null;
+  }
+  const { email_verified, picture, email: _rawEmail, ...claims } = result.data;
   return {
     ...claims,
+    email,
     emailVerified: email_verified === true || email_verified === "true",
     image: picture,
   };
@@ -208,6 +219,63 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     .filter((v) => v.length > 0)
     .sort((a, b) => b.length - a.length);
   const pendingSignIns = new WeakMap<object, PendingSignInContext>();
+  const pendingLinkAudits = new Map<string, Array<{ correlationId: string }>>();
+  const activeAuthTrx = new AsyncLocalStorage<Transaction<DB>>();
+  const authDb = new Proxy(db, {
+    get(target, prop) {
+      const active = activeAuthTrx.getStore() ?? target;
+      const value = Reflect.get(active, prop, active);
+      return typeof value === "function" ? value.bind(active) : value;
+    },
+  });
+  const buildLinkAuditKey = (userId: string, providerId: string, accountId: string) =>
+    `${userId}\0${providerId}\0${accountId}`;
+  const persistWithLinkAudit = async <TResult>(
+    args: { model: string; data: Record<string, unknown> },
+    runBaseCreate: () => Promise<TResult>,
+  ): Promise<TResult> => {
+    if (args.model === "account") {
+      const userId = typeof args.data.userId === "string" ? args.data.userId : "";
+      const providerId = typeof args.data.providerId === "string" ? args.data.providerId : "";
+      const accountId = typeof args.data.accountId === "string" ? args.data.accountId : "";
+      const key = buildLinkAuditKey(userId, providerId, accountId);
+      const queue = pendingLinkAudits.get(key);
+      const pendingLink = queue?.shift();
+      if (queue && queue.length === 0) {
+        pendingLinkAudits.delete(key);
+      }
+      if (pendingLink) {
+        let created: TResult | undefined;
+        await recordAuthAccountLinked(db, {
+          userId,
+          providerId,
+          accountId,
+          clock,
+          correlationId: pendingLink.correlationId,
+          secretValues,
+          beforeAudit: async (trx) => {
+            const persisted = await activeAuthTrx.run(trx, runBaseCreate);
+            if (!persisted) {
+              throw new AppError("internal", "Failed to persist linked auth account");
+            }
+            created = persisted;
+          },
+        });
+        if (created === undefined) {
+          throw new AppError("internal", "Failed to persist linked auth account");
+        }
+        return created;
+      }
+    }
+    return runBaseCreate();
+  };
+  const atomicAccountLinkPlugin: BetterAuthPlugin = {
+    id: "atomic-account-link",
+    init(ctx) {
+      const baseCreate = ctx.adapter.create.bind(ctx.adapter);
+      ctx.adapter.create = (args) => persistWithLinkAudit(args, () => baseCreate(args));
+    },
+  };
   const sessionExpiresInSeconds = Math.max(1, Math.floor(config.auth.sessionLifetime / 1000));
   const resolveCorrelationId = (context: unknown): string => {
     const rawCorrelation =
@@ -239,7 +307,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     basePath: "/api/auth",
     secret: sessionSecret,
     database: {
-      db,
+      db: authDb,
       type: "postgres",
     },
     emailAndPassword: {
@@ -330,7 +398,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           providerId: provider.id,
           userId: typeof data.user.id === "string" ? data.user.id : undefined,
           sub,
-          email: typeof data.user.email === "string" ? data.user.email : null,
+          email: normalizeEmail(data.user.email) ?? null,
           emailVerified: data.user.emailVerified === true,
           emailTrust: provider.emailTrust,
           identitySystem: provider.system,
@@ -395,12 +463,17 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           scopes: provider.scopes,
           authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
           getUserInfo: provider.hostedDomain ? getIdTokenProfile : undefined,
-          mapProfileToUser:
-            provider.emailTrust === "always"
-              ? () => ({ emailVerified: true })
-              : provider.emailTrust === "never"
-                ? () => ({ emailVerified: false })
-                : undefined,
+          mapProfileToUser: (profile) => {
+            const email = normalizeEmail(profile.email);
+            return {
+              ...(email !== undefined ? { email } : {}),
+              ...(provider.emailTrust === "always"
+                ? { emailVerified: true }
+                : provider.emailTrust === "never"
+                  ? { emailVerified: false }
+                  : {}),
+            };
+          },
           pkce: true,
           requireIdTokenVerification: true,
         })),
@@ -428,6 +501,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           },
         },
       }),
+      atomicAccountLinkPlugin,
     ],
     databaseHooks: {
       user: {
@@ -441,9 +515,13 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             const pending =
               context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
 
+            const normalizedEmail = user.email.trim().toLowerCase();
+            if (!normalizedEmail) {
+              return false;
+            }
             const personId = await resolvePersonForNewAuthUser(db, {
               sub: pending?.sub,
-              email: user.email,
+              email: normalizedEmail,
               emailVerified: user.emailVerified === true,
               emailTrust: pending?.emailTrust,
               name: user.name,
@@ -467,6 +545,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             return {
               data: {
                 ...user,
+                email: normalizedEmail,
                 person_id: personId,
                 locale,
               },
@@ -491,10 +570,35 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             });
           },
         },
+        update: {
+          async before(user) {
+            const email = normalizeEmail(user.email);
+            if (email === undefined) {
+              return;
+            }
+            if (!email) {
+              return false;
+            }
+            return {
+              data: {
+                ...user,
+                email,
+              },
+            };
+          },
+        },
       },
       account: {
         create: {
-          async before(account) {
+          async before(account, context) {
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
+            if (pending?.action === "link-account") {
+              const key = buildLinkAuditKey(account.userId, account.providerId, account.accountId);
+              const queue = pendingLinkAudits.get(key) ?? [];
+              queue.push({ correlationId: resolveCorrelationId(context) });
+              pendingLinkAudits.set(key, queue);
+            }
             return {
               data: {
                 ...account,
@@ -506,21 +610,6 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                 password: null,
               },
             };
-          },
-          async after(account, context) {
-            const pending =
-              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
-            if (pending?.action !== "link-account") {
-              return;
-            }
-            await recordAuthAccountLinked(db, {
-              userId: account.userId,
-              providerId: account.providerId,
-              accountId: account.accountId,
-              clock,
-              correlationId: resolveCorrelationId(context),
-              secretValues,
-            });
           },
         },
         update: {
