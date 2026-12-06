@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import type { DopuskDatabase } from "@dopusk/db";
+import {
+  createApiBoss,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import type { PgBoss } from "pg-boss";
 import {
   type Actor,
   AppError,
@@ -10,10 +16,12 @@ import {
   cliReactivatePerson,
   cliSetUserRole,
   countActiveAdmins,
+  createOutbox,
   evaluateOidcSignInWithBootstrap,
   grantAdminRole,
   listAdminUsers,
   listUserSessions,
+  type OutboxService,
   revokeAdminRole,
   revokeUserSessions,
   unbanUser,
@@ -22,14 +30,22 @@ import {
 describe("core roles, bootstrap, and CLI operations", () => {
   let testDb: TestDatabase;
   let db: DopuskDatabase;
+  let boss: PgBoss;
+  let outbox: OutboxService;
   const clock = new ManualClock("2026-06-01T10:00:00.000Z");
 
   beforeAll(async () => {
     testDb = await createTestDatabase();
     db = testDb.appDb;
+    await migratePgBoss(testDb.url);
+    await grantAppRolePrivileges(testDb.ownerDb);
+    boss = createApiBoss(testDb.url);
+    await boss.start();
+    outbox = createOutbox({ boss });
   }, 120_000);
 
   afterAll(async () => {
+    await boss?.stop();
     await testDb?.stop();
   }, 60_000);
 
@@ -410,6 +426,8 @@ describe("core roles, bootstrap, and CLI operations", () => {
     const reactivated = await cliReactivatePerson(db, {
       login: "offboarded.user",
       clock,
+      outbox,
+      connectorSchemas: {},
     });
     expect(reactivated).toEqual({
       personId: Number(offboarded.personId),
@@ -707,6 +725,8 @@ describe("core roles, bootstrap, and CLI operations", () => {
       cliReactivatePerson(db, {
         login: "notif.target",
         clock,
+        outbox,
+        connectorSchemas: {},
         notify: failingNotify,
       }),
     ).rejects.toThrow("notify failed");
@@ -723,11 +743,15 @@ describe("core roles, bootstrap, and CLI operations", () => {
     await cliReactivatePerson(db, {
       login: "notif.target",
       clock,
+      outbox,
+      connectorSchemas: {},
       notify: captureNotify,
     });
     await cliReactivatePerson(db, {
       login: "notif.target",
       clock,
+      outbox,
+      connectorSchemas: {},
       notify: captureNotify,
     });
     const cliReactivateEvents = events.filter((e) => e.event === "cli.person_reactivated");

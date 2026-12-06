@@ -769,6 +769,37 @@ describe("Keycloak 26.8.2 connector integration", () => {
       connector.disableAccount({ externalId: dopuskAdmin.id, login: dopuskAdmin.username }),
     ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
 
+    // 8b. Enable account: changed once, already after, missing account is permanent
+    await expect(
+      connector.enableAccount({ externalId: sessionUser.id, login: sessionUser.username }),
+    ).resolves.toEqual({ result: "changed" });
+    const userAfterEnable = await fixture.adminApi.expectOk<UserRep>(`/users/${sessionUser.id}`);
+    expect(userAfterEnable.enabled).toBe(true);
+    await expect(
+      connector.enableAccount({ externalId: sessionUser.id, login: sessionUser.username }),
+    ).resolves.toEqual({ result: "already" });
+    await expect(
+      connector.enableAccount({ externalId: "00000000-0000-0000-0000-000000000000" }),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "account_missing" });
+
+    // 8c. A protected account stays untouched: refused with no change in Keycloak
+    await fixture.adminApi.expectOk(`/users/${breakGlass.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled: false }),
+    });
+    try {
+      await expect(
+        connector.enableAccount({ externalId: breakGlass.id, login: breakGlass.username }),
+      ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+      const breakGlassAfter = await fixture.adminApi.expectOk<UserRep>(`/users/${breakGlass.id}`);
+      expect(breakGlassAfter.enabled).toBe(false);
+    } finally {
+      await fixture.adminApi.expectOk(`/users/${breakGlass.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: true }),
+      });
+    }
+
     // 9. Email delivery failure after user creation rolls back user so retry succeeds and sends email
     const retryLogin = "retry-mail-user";
     const retryEmail = "retry.mail@example.com";

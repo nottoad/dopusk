@@ -9,7 +9,7 @@ interface GitLabStubUser {
   id: number;
   username: string;
   name: string;
-  state: "active" | "blocked" | "deactivated";
+  state: "active" | "blocked" | "deactivated" | "ldap_blocked" | "banned";
   email: string | null;
   identities: GitLabStubIdentity[];
   bot?: boolean;
@@ -562,6 +562,27 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
         return jsonResponse({ message: "404 User Not Found" }, 404);
       }
       user.state = "blocked";
+      return jsonResponse(true, 201);
+    }
+
+    if (
+      segments.length === 3 &&
+      segments[0] === "users" &&
+      segments[2] === "unblock" &&
+      req.method === "POST"
+    ) {
+      if (!hasApiScope || !state.isAdmin) {
+        return jsonResponse({ message: "403 Forbidden" }, 403);
+      }
+      const userId = Number(segments[1]);
+      const user = Number.isInteger(userId) ? state.users.get(userId) : undefined;
+      if (!user) {
+        return jsonResponse({ message: "404 User Not Found" }, 404);
+      }
+      if (user.state !== "blocked") {
+        return jsonResponse({ message: "403 Forbidden - The user cannot be unblocked" }, 403);
+      }
+      user.state = "active";
       return jsonResponse(true, 201);
     }
 

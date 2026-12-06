@@ -200,6 +200,7 @@ describe("core outbox and worker runner", () => {
         { operation: "notify", notificationId },
         { operation: "resolve_drift", driftEventId },
         { operation: "issue_ssh_certificate", personId, systemId, idempotencyKey: "ssh-test" },
+        { operation: "enable_account", personId, systemId },
       ];
 
       expect(variants.map((v) => v.operation)).toEqual([...OUTBOX_OPERATIONS]);
@@ -236,6 +237,7 @@ describe("core outbox and worker runner", () => {
           `notify:${notificationId}`,
           `resolve_drift:${driftEventId}`,
           "ssh-test",
+          `enable_account:${personId}:${systemId}`,
         ].sort(),
       );
       const jobCounts = await sql<{ task_id: string; count: string }>`

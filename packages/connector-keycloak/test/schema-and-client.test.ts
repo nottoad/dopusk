@@ -50,6 +50,7 @@ describe("Keycloak connector schema", () => {
     expect(KEYCLOAK_CONNECTOR_SCHEMA.capabilities).toEqual([
       "ensureAccount",
       "disableAccount",
+      "enableAccount",
       "ensureEntitlement",
     ]);
 

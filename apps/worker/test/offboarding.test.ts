@@ -94,6 +94,8 @@ class StubSystemConnector implements Connector {
   readonly memberships = new Map<string, Set<string>>();
   failRevoke: ConnectorError | undefined;
   failDisable: ConnectorError | undefined;
+  // Accounts deleted in the system itself: the system answers "not found" for them.
+  readonly goneAccountIds = new Set<string>();
   grantHook: (() => Promise<void>) | undefined;
   revokeHook: (() => Promise<void>) | undefined;
   ensureCalls = 0;
@@ -170,6 +172,9 @@ class StubSystemConnector implements Connector {
   async disableAccount(account: ConnectorAccount): Promise<MutationResult> {
     if (this.failDisable) {
       throw this.failDisable;
+    }
+    if (this.goneAccountIds.has(account.externalId)) {
+      throw new ConnectorError("permanent", "account_missing", "Account not found");
     }
     for (const entry of this.accounts.values()) {
       if (entry.externalId === account.externalId) {
@@ -499,6 +504,86 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
 
     const metricsText = await observability.collectMetricsText();
     expect(metricsText).toContain("offboarding_to_revoked_duration_seconds");
+  }, 30_000);
+
+  it("completes the offboarding request when an account was deleted in the system", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    glConnector.failRevoke = undefined;
+    glConnector.failDisable = undefined;
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "carol.gone",
+        full_name: "Carol Gone",
+        email: "carol.gone@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    kcConnector.accounts.set("carol.gone", {
+      externalId: "kc-carol-gone",
+      login: "carol.gone",
+      disabled: false,
+    });
+    glConnector.accounts.set("carol.gone", {
+      externalId: "gl-carol-gone",
+      login: "carol.gone",
+      disabled: false,
+    });
+    kcConnector.goneAccountIds.add("kc-carol-gone");
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: kcSystemId,
+          external_id: "kc-carol-gone",
+          login: "carol.gone",
+          person_id: person.id,
+        },
+        {
+          system_id: glSystemId,
+          external_id: "gl-carol-gone",
+          login: "carol.gone",
+          person_id: person.id,
+        },
+      ])
+      .execute();
+
+    const reqDetail = await offboardPerson(
+      db,
+      adminActor,
+      Number(person.id),
+      { justification: "Employee left" },
+      offboardOptions(),
+    );
+
+    await waitUntil(async () => {
+      const row = await db
+        .selectFrom("request")
+        .select(["status"])
+        .where("id", "=", String(reqDetail.id))
+        .executeTakeFirst();
+      return row?.status === "completed" || row?.status === "failed";
+    });
+    const request = await db
+      .selectFrom("request")
+      .select(["status"])
+      .where("id", "=", String(reqDetail.id))
+      .executeTakeFirstOrThrow();
+    expect(request.status).toBe("completed");
+
+    const card = await getPersonCard(db, adminActor, Number(person.id), { clock });
+    expect(card.offboarding?.accounts).toHaveLength(2);
+    expect(card.offboarding?.accounts.every((a) => a.status === "done")).toBe(true);
+    const accounts = await db
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("person_id", "=", person.id)
+      .execute();
+    expect(accounts.every((a) => a.disabled_at !== null)).toBe(true);
   }, 30_000);
 
   it("revokes a grant approved moments before offboarding (including in-flight sync_grant), handles revoking without an account, and skips ensure_account for disabled people", async () => {
