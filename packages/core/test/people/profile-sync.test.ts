@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ExternalObject } from "@dopusk/connector-kit";
 import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import type { KyselyPlugin, QueryId } from "kysely";
 import { applySystemSnapshot } from "../../src/index";
 
 const IDENTITY_SYSTEM = "keycloak-idp";
@@ -14,6 +15,26 @@ interface PersonSeed {
   team?: string | null;
   kind?: "employee" | "guest" | "legacy" | "service";
   disabled?: boolean;
+}
+
+// Runs the hook right after the sync's "is this address held by another person" read returns,
+// before it writes, so a competing writer can claim the address in that window.
+function afterOwnershipCheck(hook: () => Promise<void>): KyselyPlugin {
+  const checks = new Set<QueryId>();
+  return {
+    transformQuery({ node, queryId }) {
+      if (node.kind === "SelectQueryNode" && JSON.stringify(node).includes("lower(email) = ")) {
+        checks.add(queryId);
+      }
+      return node;
+    },
+    async transformResult({ result, queryId }) {
+      if (checks.delete(queryId)) {
+        await hook();
+      }
+      return result;
+    },
+  };
 }
 
 describe("person profile follows the identity provider account on every snapshot", () => {
@@ -334,4 +355,85 @@ describe("person profile follows the identity provider account on every snapshot
     });
     expect(await profileEvents(personId)).toHaveLength(0);
   });
+
+  it("keeps the snapshot and the other fields when another writer takes the address after the check", async () => {
+    const personId = await seedLinkedPerson("kc-race", { login: "rae.race", fullName: "Rae Race" });
+    let raced = false;
+    const racedDb = tdb.appDb.withPlugin(
+      afterOwnershipCheck(async () => {
+        if (raced) return;
+        raced = true;
+        await tdb.ownerDb
+          .insertInto("person")
+          .values({ login: "late.owner", full_name: "Late Owner", email: "raced@example.com" })
+          .execute();
+      }),
+    );
+
+    const result = await applySystemSnapshot(racedDb, {
+      systemId,
+      systemCode: IDENTITY_SYSTEM,
+      identitySystemCode: IDENTITY_SYSTEM,
+      objects: [
+        account("kc-race", {
+          login: "rae.race",
+          email: "raced@example.com",
+          emailVerified: true,
+          firstName: "Rae",
+          lastName: "Renamed",
+        }),
+      ],
+      membersByGroup: new Map(),
+      clock,
+    });
+
+    expect(raced).toBe(true);
+    expect(result.counts).toMatchObject({ peopleUpdated: 1, peopleEmailConflicts: 1 });
+    expect(await personOf(personId)).toMatchObject({ email: null, full_name: "Renamed Rae" });
+    expect(await changedFields(personId)).toEqual(["fullName"]);
+    const owner = await tdb.ownerDb
+      .selectFrom("person")
+      .select("email")
+      .where("login", "=", "late.owner")
+      .executeTakeFirstOrThrow();
+    expect(owner.email).toBe("raced@example.com");
+    const stored = await tdb.ownerDb
+      .selectFrom("external_object")
+      .select("external_id")
+      .where("system_id", "=", systemId)
+      .where("external_id", "=", "kc-race")
+      .execute();
+    expect(stored).toHaveLength(1);
+  });
+
+  it("does not wait for a person whose profile is already in sync", async () => {
+    const personId = await seedLinkedPerson("kc-quiet", {
+      login: "quin.quiet",
+      fullName: "Quiet Quin",
+      email: "quin.quiet@example.com",
+    });
+    const accounts = [
+      account("kc-quiet", {
+        login: "quin.quiet",
+        email: "quin.quiet@example.com",
+        emailVerified: true,
+        firstName: "Quin",
+        lastName: "Quiet",
+      }),
+    ];
+
+    let pending: ReturnType<typeof snapshot> | undefined;
+    let outcome: "done" | "blocked" | undefined;
+    await tdb.ownerDb.transaction().execute(async (trx) => {
+      await trx.selectFrom("person").select("id").where("id", "=", personId).forUpdate().execute();
+      pending = snapshot(accounts);
+      outcome = await Promise.race([
+        pending.then(() => "done" as const),
+        Bun.sleep(3000).then(() => "blocked" as const),
+      ]);
+    });
+    await pending;
+
+    expect(outcome).toBe("done");
+  }, 30_000);
 });
