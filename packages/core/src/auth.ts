@@ -175,22 +175,22 @@ async function findPersonByIdentityExternalAccount(
     .executeTakeFirst();
 }
 
-async function findPersonByVerifiedEmail(db: DopuskDatabase, normalizedEmail: string) {
-  return db
-    .selectFrom("person")
-    .leftJoin("auth_user", "auth_user.person_id", "person.id")
-    .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
-    .where(sql`lower(btrim(${sql.ref("person.email")}))`, "=", normalizedEmail)
-    .where("person.kind", "in", ["employee", "guest"])
-    .executeTakeFirst();
-}
-
-async function findAuthUserByEmail(db: DopuskDatabase, normalizedEmail: string) {
-  return db
-    .selectFrom("auth_user")
-    .select(["id"])
-    .where(sql`lower(btrim(${sql.ref("auth_user.email")}))`, "=", normalizedEmail)
-    .executeTakeFirst();
+export async function findEmailIdentity(db: DopuskDatabase, normalizedEmail: string) {
+  const [user, person] = await Promise.all([
+    db
+      .selectFrom("auth_user")
+      .select("id")
+      .where(sql`lower(btrim(${sql.ref("auth_user.email")}))`, "=", normalizedEmail)
+      .executeTakeFirst(),
+    db
+      .selectFrom("person")
+      .leftJoin("auth_user", "auth_user.person_id", "person.id")
+      .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
+      .where(sql`lower(btrim(${sql.ref("person.email")}))`, "=", normalizedEmail)
+      .where("person.kind", "in", ["employee", "guest"])
+      .executeTakeFirst(),
+  ]);
+  return { user, person };
 }
 
 export async function evaluateOidcSignIn(
@@ -198,9 +198,13 @@ export async function evaluateOidcSignIn(
   params: EvaluateOidcSignInParams,
 ): Promise<OidcSignInDecision> {
   const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
+  const normalizedEmail = params.email?.trim().toLowerCase() || null;
+  const identity = normalizedEmail ? await findEmailIdentity(db, normalizedEmail) : undefined;
+  if (identity?.user && (params.action === "create-user" || identity.user.id !== params.userId)) {
+    return { allowed: false, reason: "account_not_linked" };
+  }
 
   if (params.action === "link-account") {
-    const normalizedEmail = params.email?.trim().toLowerCase() || null;
     if (!params.userId || !emailVerified || !normalizedEmail) {
       return { allowed: false, reason: "account_not_linked" };
     }
@@ -296,19 +300,9 @@ export async function evaluateOidcSignIn(
     }
   }
 
-  // Existing auth_user with the same normalized email must never create a second user
-  // (e.g. under emailTrust: never or unverified email in open mode).
-  const normalizedEmail = params.email?.trim().toLowerCase() || null;
-  if (normalizedEmail) {
-    const existingAuthUser = await findAuthUserByEmail(db, normalizedEmail);
-    if (existingAuthUser) {
-      return { allowed: false, reason: "account_not_linked" };
-    }
-  }
-
   // Step 3: verified email matching person.email — only if that person has no auth_user yet
   if (emailVerified && normalizedEmail) {
-    const personMatch = await findPersonByVerifiedEmail(db, normalizedEmail);
+    const personMatch = identity?.person;
     if (personMatch) {
       if (!personMatch.auth_user_id) {
         if (personMatch.status === "disabled") {
@@ -386,7 +380,7 @@ export async function resolvePersonForNewAuthUser(
 
   const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
   if (emailVerified) {
-    const personMatch = await findPersonByVerifiedEmail(db, normalizedEmail);
+    const { person: personMatch } = await findEmailIdentity(db, normalizedEmail);
     if (personMatch && !personMatch.auth_user_id) {
       return personMatch.id;
     }
