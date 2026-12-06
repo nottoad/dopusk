@@ -1,0 +1,337 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import type { ExternalObject } from "@dopusk/connector-kit";
+import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { applySystemSnapshot } from "../../src/index";
+
+const IDENTITY_SYSTEM = "keycloak-idp";
+
+interface PersonSeed {
+  login: string;
+  fullName?: string;
+  email?: string | null;
+  title?: string | null;
+  team?: string | null;
+  kind?: "employee" | "guest" | "legacy" | "service";
+  disabled?: boolean;
+}
+
+describe("person profile follows the identity provider account on every snapshot", () => {
+  let tdb: TestDatabase;
+  let systemId: string;
+  const clock = new ManualClock("2026-12-07T10:00:00.000Z");
+
+  beforeAll(async () => {
+    tdb = await createTestDatabase();
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
+    const system = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({ code: IDENTITY_SYSTEM, name: "Keycloak IdP", connector_type: "keycloak", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    systemId = system.id;
+  }, 120_000);
+
+  afterAll(async () => {
+    await tdb?.stop();
+  }, 60_000);
+
+  async function seedLinkedPerson(externalId: string, seed: PersonSeed): Promise<string> {
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: seed.login,
+        full_name: seed.fullName ?? seed.login,
+        email: seed.email ?? null,
+        title: seed.title ?? null,
+        team: seed.team ?? null,
+        kind: seed.kind ?? "employee",
+        status: seed.disabled ? "disabled" : "active",
+        disabled_at: seed.disabled ? new Date("2026-11-01T00:00:00.000Z") : null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: externalId,
+        login: seed.login,
+        person_id: person.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    return person.id;
+  }
+
+  function account(externalId: string, attrs: Record<string, unknown>): ExternalObject {
+    return {
+      kind: "account",
+      externalId,
+      name: externalId,
+      attrs: { login: externalId, ...attrs },
+    };
+  }
+
+  async function snapshot(
+    accounts: ExternalObject[],
+    extra: { nameFormat?: "lastFirst" | "firstLast" } = {},
+  ) {
+    const input = {
+      systemId,
+      systemCode: IDENTITY_SYSTEM,
+      identitySystemCode: IDENTITY_SYSTEM,
+      objects: accounts,
+      membersByGroup: new Map(),
+      clock,
+      ...extra,
+    };
+    return applySystemSnapshot(tdb.appDb, input);
+  }
+
+  async function personOf(id: string) {
+    return tdb.ownerDb
+      .selectFrom("person")
+      .select(["email", "full_name", "title", "team"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+  }
+
+  async function profileEvents(personId: string) {
+    return tdb.ownerDb
+      .selectFrom("audit_event")
+      .selectAll()
+      .where("action", "=", "person.updated")
+      .where("object_type", "=", "person")
+      .where("object_id", "=", personId)
+      .orderBy("id")
+      .execute();
+  }
+
+  async function changedFields(personId: string): Promise<string[]> {
+    const events = await profileEvents(personId);
+    expect(events).toHaveLength(1);
+    const details = events[0]?.details as { after?: Record<string, unknown> } | undefined;
+    return Object.keys(details?.after ?? {});
+  }
+
+  it("writes a confirmed address that appeared later and records one system person.updated event", async () => {
+    const personId = await seedLinkedPerson("kc-late", { login: "pat.late", fullName: "Pat Late" });
+
+    await snapshot([account("kc-late", { email: "Pat.Late@Example.com", emailVerified: true })]);
+
+    expect((await personOf(personId)).email).toBe("pat.late@example.com");
+    const events = await profileEvents(personId);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      actor_kind: "system",
+      actor_login: "system",
+      details: {
+        login: "pat.late",
+        source: "identity_account",
+        systemCode: IDENTITY_SYSTEM,
+        accountExternalId: "kc-late",
+        before: { email: null },
+        after: { email: "pat.late@example.com" },
+      },
+    });
+  });
+
+  it("replaces a stale address with the confirmed one from the account", async () => {
+    const personId = await seedLinkedPerson("kc-moved", {
+      login: "mo.moved",
+      email: "old.address@example.com",
+    });
+
+    await snapshot([
+      account("kc-moved", { email: "new.address@example.com", emailVerified: true }),
+    ]);
+
+    expect((await personOf(personId)).email).toBe("new.address@example.com");
+    const events = await profileEvents(personId);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.details).toMatchObject({
+      before: { email: "old.address@example.com" },
+      after: { email: "new.address@example.com" },
+    });
+  });
+
+  it("never copies an unverified or empty address and never matches a person by it", async () => {
+    const unverifiedId = await seedLinkedPerson("kc-unverified", {
+      login: "una.unverified",
+      email: "keep.una@example.com",
+      fullName: "Una Unverified",
+    });
+    const emptyId = await seedLinkedPerson("kc-empty", {
+      login: "emi.empty",
+      email: "keep.emi@example.com",
+      fullName: "Emi Empty",
+    });
+    const absentId = await seedLinkedPerson("kc-absent", { login: "abe.absent" });
+    await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "holder-of-unverified", full_name: "Holder", email: "held@example.com" })
+      .execute();
+
+    // Every account also changes its name, so an event proves the sync ran for that person.
+    await snapshot([
+      account("kc-unverified", {
+        email: "unverified.new@example.com",
+        emailVerified: false,
+        firstName: "Una",
+        lastName: "Renamed",
+      }),
+      account("kc-empty", {
+        email: "  ",
+        emailVerified: true,
+        firstName: "Emi",
+        lastName: "Renamed",
+      }),
+      account("kc-absent", { emailVerified: true, firstName: "Abe", lastName: "Renamed" }),
+      account("kc-matches-by-unverified-email", {
+        email: "held@example.com",
+        emailVerified: false,
+      }),
+    ]);
+
+    expect((await personOf(unverifiedId)).email).toBe("keep.una@example.com");
+    expect((await personOf(emptyId)).email).toBe("keep.emi@example.com");
+    expect((await personOf(absentId)).email).toBeNull();
+    for (const [id, name] of [
+      [unverifiedId, "Renamed Una"],
+      [emptyId, "Renamed Emi"],
+      [absentId, "Renamed Abe"],
+    ] as const) {
+      expect((await personOf(id)).full_name).toBe(name);
+      expect(await changedFields(id)).toEqual(["fullName"]);
+    }
+    const unmatched = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select("person_id")
+      .where("system_id", "=", systemId)
+      .where("external_id", "=", "kc-matches-by-unverified-email")
+      .executeTakeFirstOrThrow();
+    expect(unmatched.person_id).toBeNull();
+  });
+
+  it("skips an address that belongs to another person without failing the snapshot", async () => {
+    const owner = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "taken.owner", full_name: "Taken Owner", email: "taken@example.com" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const personId = await seedLinkedPerson("kc-conflict", {
+      login: "cora.conflict",
+      fullName: "Cora Conflict",
+    });
+    const otherId = await seedLinkedPerson("kc-after-conflict", { login: "olly.other" });
+
+    const result = await snapshot([
+      account("kc-conflict", {
+        email: "Taken@Example.com",
+        emailVerified: true,
+        firstName: "Cora",
+        lastName: "Renamed",
+      }),
+      account("kc-after-conflict", { email: "olly.other@example.com", emailVerified: true }),
+    ]);
+
+    expect(result.counts).toMatchObject({ peopleUpdated: 2, peopleEmailConflicts: 1 });
+    expect((await personOf(personId)).email).toBeNull();
+    expect((await personOf(personId)).full_name).toBe("Renamed Cora");
+    expect((await personOf(owner.id)).email).toBe("taken@example.com");
+    expect((await personOf(otherId)).email).toBe("olly.other@example.com");
+    expect(await changedFields(personId)).toEqual(["fullName"]);
+  });
+
+  it("does not write audit events when a repeated snapshot changes nothing", async () => {
+    const personId = await seedLinkedPerson("kc-repeat", { login: "rita.repeat" });
+    const accounts = [
+      account("kc-repeat", {
+        email: "rita.repeat@example.com",
+        emailVerified: true,
+        firstName: "Rita",
+        lastName: "Repeat",
+        title: "Analyst",
+        team: "Data",
+      }),
+    ];
+
+    const first = await snapshot(accounts);
+    const second = await snapshot(accounts);
+
+    expect(first.counts.peopleUpdated).toBe(1);
+    expect(second.counts.peopleUpdated).toBe(0);
+    expect(await profileEvents(personId)).toHaveLength(1);
+  });
+
+  it("writes the full name by the connection name format and keeps it when the account has no name", async () => {
+    const lastFirstId = await seedLinkedPerson("kc-name-a", { login: "name.a", fullName: "Old A" });
+    const firstLastId = await seedLinkedPerson("kc-name-b", { login: "name.b", fullName: "Old B" });
+    const nameless = await seedLinkedPerson("kc-name-c", { login: "name.c", fullName: "Old C" });
+    const names = { firstName: "Anna", lastName: "Ivanova" };
+
+    await snapshot([account("kc-name-a", names), account("kc-name-c", { email: "" })]);
+    await snapshot([account("kc-name-b", names)], { nameFormat: "firstLast" });
+
+    expect((await personOf(lastFirstId)).full_name).toBe("Ivanova Anna");
+    expect((await personOf(firstLastId)).full_name).toBe("Anna Ivanova");
+    expect((await personOf(nameless)).full_name).toBe("Old C");
+    expect((await profileEvents(lastFirstId))[0]?.details).toMatchObject({
+      before: { fullName: "Old A" },
+      after: { fullName: "Ivanova Anna" },
+    });
+    expect(await profileEvents(nameless)).toHaveLength(0);
+  });
+
+  it("audits filling an empty title and team but leaves a filled one alone", async () => {
+    const emptyId = await seedLinkedPerson("kc-fill-a", { login: "fill.a" });
+    const filledId = await seedLinkedPerson("kc-fill-b", { login: "fill.b", title: "Keep Title" });
+
+    await snapshot([
+      account("kc-fill-a", { title: "Engineer", team: "Core" }),
+      account("kc-fill-b", { title: "Other Title", team: "Platform" }),
+    ]);
+
+    expect(await personOf(emptyId)).toMatchObject({ title: "Engineer", team: "Core" });
+    expect((await profileEvents(emptyId))[0]?.details).toMatchObject({
+      source: "identity_account",
+      before: { title: null, team: null },
+      after: { title: "Engineer", team: "Core" },
+    });
+    expect(await personOf(filledId)).toMatchObject({ title: "Keep Title", team: "Platform" });
+    expect((await profileEvents(filledId))[0]?.details).toMatchObject({
+      before: { team: null },
+      after: { team: "Platform" },
+    });
+  });
+
+  it("does not touch a disabled person", async () => {
+    const personId = await seedLinkedPerson("kc-disabled", {
+      login: "dan.disabled",
+      fullName: "Dan Disabled",
+      disabled: true,
+    });
+
+    const result = await snapshot([
+      account("kc-disabled", {
+        email: "dan.disabled@example.com",
+        emailVerified: true,
+        firstName: "Dan",
+        lastName: "Renamed",
+        title: "Engineer",
+        team: "Core",
+      }),
+    ]);
+
+    expect(result.counts.peopleUpdated).toBe(0);
+    expect(await personOf(personId)).toEqual({
+      email: null,
+      full_name: "Dan Disabled",
+      title: null,
+      team: null,
+    });
+    expect(await profileEvents(personId)).toHaveLength(0);
+  });
+});
