@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { statSync } from "node:fs";
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { request } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -56,7 +56,12 @@ async function fixture(mode: "enforce" | "readOnly" = "enforce") {
           `>BYTECOUNT:1,2\r\nCLIENT_LIST\t${credential.commonName}\t1767323045\r\nEND\r\n`,
         );
       } else {
-        socket.write("SUCCESS: 1 client killed\r\n");
+        const name: string = JSON.parse(command.slice(5));
+        socket.write(
+          name === credential.commonName
+            ? "SUCCESS: 1 client killed\r\n"
+            : `ERROR: common name '${name}' not found\r\n`,
+        );
       }
     });
   });
@@ -184,7 +189,7 @@ test("revokes OpenVPN serials before replying, rejects replay and restores missi
 
     expect(await f.put([second])).toEqual({ status: 200, body: { result: "changed" } });
     expect(statSync(f.marker).isFile()).toBe(true);
-    const kill = `kill "${credential.commonName.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    const kill = String.raw`kill "participant \"mobile\" \\"`;
     expect(f.calls.filter(({ command }) => command.startsWith("kill "))).toEqual([
       { command: kill, marked: true },
     ]);
@@ -228,5 +233,71 @@ test("OpenVPN blocks markers absent from state and refuses writes in read-only m
     } finally {
       await f.close();
     }
+  }
+});
+
+test("confirmed revocations do not disconnect a replacement sharing the common name", async () => {
+  const f = await fixture();
+  try {
+    const replacement = { ...credential, serial: "b0" };
+    expect((await f.put([credential, replacement])).status).toBe(200);
+    expect((await f.put([replacement])).status).toBe(200);
+    for (let i = 0; i < 3; i++)
+      await f.agent.reconcileAll(() => {
+        throw new Error("reconcile failed");
+      });
+    expect((await f.put([], `${account}-other`)).status).toBe(200);
+    expect(f.calls.filter(({ command }) => command.startsWith("kill "))).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("preserves the original common name when updating expiry before revocation", async () => {
+  const f = await fixture();
+  try {
+    expect((await f.put([credential])).status).toBe(200);
+    expect(
+      (
+        await f.put([
+          { ...credential, commonName: "renamed", notAfter: "2031-01-02T03:04:05.000Z" },
+        ])
+      ).status,
+    ).toBe(200);
+    expect((await f.delete()).status).toBe(200);
+    expect(f.calls.filter(({ command }) => command.startsWith("kill "))[0]?.command).toBe(
+      String.raw`kill "participant \"mobile\" \\"`,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("repairs an unreadable marker and continues revoking other certificates", async () => {
+  const f = await fixture();
+  try {
+    const second = { ...credential, serial: "b0", commonName: "participant.laptop" };
+    expect((await f.put([credential, second])).status).toBe(200);
+    expect((await f.put([second])).status).toBe(200);
+    await chmod(f.marker, 0o600);
+    expect((await f.delete()).status).toBe(200);
+    expect(statSync(f.marker).mode & 0o777).toBe(0o644);
+    expect(statSync(join(f.endpoint.revocationDir, "176")).isFile()).toBe(true);
+    expect(f.calls.some(({ command }) => command === 'kill "participant.laptop"')).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("reports a directory without public search access as unhealthy", async () => {
+  const f = await fixture();
+  try {
+    await chmod(f.endpoint.revocationDir, 0o700);
+    expect(await f.get("/v1/info")).toMatchObject({
+      body: { endpoints: [{ health: { revocationDir: "missing" } }] },
+    });
+    expect((await f.put([credential])).status).toBe(503);
+  } finally {
+    await f.close();
   }
 });

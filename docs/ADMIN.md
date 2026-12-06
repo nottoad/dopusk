@@ -595,7 +595,7 @@ notice to the holder when it creates the device, deletes expired pickups, and
 revokes stale unclaimed devices. The agent requires `preservePublicKeys` in tunnel updates to retain any
 already installed peers for in-progress reservations.
 
-OpenVPN gateway support, `dopusk vpn-ca init`, and OpenVPN issuance remain planned.
+The gateway agent supports OpenVPN revocation and session inspection. `dopusk vpn-ca init` and OpenVPN issuance remain planned.
 [VPN devices API](API.md#vpn-devices) ·
 [OpenVPN CA adoption](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 · [Profile delivery](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)

@@ -49,7 +49,11 @@ const openVpnStateSchema = z
       z.strictObject({ account: vpnAccountSchema, credentials: z.array(openVpnCredentialSchema) }),
     ),
     revoked: z.array(
-      z.strictObject({ serial: openVpnSerialSchema, commonName: openVpnCommonNameSchema }),
+      z.strictObject({
+        serial: openVpnSerialSchema,
+        commonName: openVpnCommonNameSchema.optional(),
+        disconnectConfirmed: z.boolean().optional(),
+      }),
     ),
     lastAppliedAt: z.iso.datetime().optional(),
   })

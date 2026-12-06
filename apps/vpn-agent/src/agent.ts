@@ -95,20 +95,29 @@ function reconcileTunnel(driver: TunnelDriver, state: TunnelState, live: readonl
 async function reconcileOpenVpn(
   driver: OpenVpnDriver,
   state: OpenVpnState,
-  removed: OpenVpnState["revoked"] = [],
+  persist: () => Promise<void>,
 ) {
-  if (state.revoked.length === 0) return false;
-  const changed = await driver.ensureRevocations(state.revoked.map(({ serial }) => serial));
-  const killed = new Set(removed.map(({ commonName }) => commonName));
-  for (const name of killed) await driver.kill(name);
-  const clients = await driver.status();
-  for (const { commonName } of state.revoked) {
-    if (clients.has(commonName) && !killed.has(commonName)) {
-      await driver.kill(commonName);
-      killed.add(commonName);
+  let changed = false;
+  let failure: unknown;
+  for (const revoked of state.revoked) {
+    try {
+      if (revoked.disconnectConfirmed && !(await driver.hasRevocation(revoked.serial))) {
+        revoked.disconnectConfirmed = false;
+        await persist();
+      }
+      changed = (await driver.ensureRevocations([revoked.serial])) || changed;
+      if (revoked.commonName && !revoked.disconnectConfirmed) {
+        await driver.kill(revoked.commonName);
+        revoked.disconnectConfirmed = true;
+        await persist();
+        changed = true;
+      }
+    } catch (error) {
+      failure ??= error;
     }
   }
-  return changed || killed.size > 0;
+  if (failure) throw failure;
+  return changed;
 }
 
 export function createAgent(
@@ -321,7 +330,7 @@ export function createAgent(
       };
       // Keep both the serial and its original CN across an interrupted revoke.
       if (changed) await persist(withEndpointState(state, next));
-      if (await reconcileOpenVpn(driver, next, removed)) {
+      if (await reconcileOpenVpn(driver, next, () => persist(withEndpointState(state, next)))) {
         await persist(
           withEndpointState(state, { ...next, lastAppliedAt: new Date().toISOString() }),
         );
@@ -351,7 +360,11 @@ export function createAgent(
     await store.use(async (state, persist) => {
       if (entry.protocol === "openvpn") {
         const saved = openVpnState(state.endpoints, entry.endpoint);
-        if (await reconcileOpenVpn(entry.driver, saved)) {
+        if (
+          await reconcileOpenVpn(entry.driver, saved, () =>
+            persist(withEndpointState(state, saved)),
+          )
+        ) {
           await persist(
             withEndpointState(state, { ...saved, lastAppliedAt: new Date().toISOString() }),
           );

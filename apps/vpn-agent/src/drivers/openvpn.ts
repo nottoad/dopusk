@@ -19,7 +19,9 @@ export function createOpenVpnDriver(endpoint: OpenVpnEndpoint) {
 
   async function checkDirectory() {
     const stats = await lstat(endpoint.revocationDir);
-    if (!stats.isDirectory()) throw new Error("Invalid OpenVPN revocation directory");
+    if (!stats.isDirectory() || (stats.mode & 0o001) === 0) {
+      throw new Error("Invalid OpenVPN revocation directory");
+    }
     await access(endpoint.revocationDir, constants.R_OK | constants.W_OK | constants.X_OK);
   }
 
@@ -36,6 +38,7 @@ export function createOpenVpnDriver(endpoint: OpenVpnEndpoint) {
       );
     },
     async ensureRevocations(serials: readonly string[]) {
+      await checkDirectory();
       const directory = await open(
         endpoint.revocationDir,
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -58,8 +61,21 @@ export function createOpenVpnDriver(endpoint: OpenVpnEndpoint) {
             changed = true;
           } else {
             const stats = await lstat(path);
-            if (!stats.isFile() || (stats.mode & 0o004) === 0) {
-              throw new Error("Invalid OpenVPN revocation marker");
+            if (!stats.isFile()) throw new Error("Invalid OpenVPN revocation marker");
+            if ((stats.mode & 0o004) === 0) {
+              const existing = await open(
+                path,
+                constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+              );
+              try {
+                if (!(await existing.stat()).isFile())
+                  throw new Error("Invalid OpenVPN revocation marker");
+                await existing.chmod(0o644);
+                await existing.sync();
+              } finally {
+                await existing.close();
+              }
+              changed = true;
             }
           }
         }
