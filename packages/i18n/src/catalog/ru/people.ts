@@ -143,7 +143,6 @@ export const people = {
     "«Отозвать»\u00a0— в\u00a0меню «⋯» у\u00a0доступа. Чтобы отозвать, нужен комментарий. Отзыв записывается в\u00a0журнал аудита.",
   "people.colActions": "Действия",
   "people.admin.grantMoreAria": "Ещё действия: {resource}",
-  "people.admin.cannotOffboardSelf": "Себя отключить нельзя",
   "people.admin.revoke.title": "Отозвать «{resource}» у\u00a0{person}?",
   "people.admin.revoke.description":
     "Доступ в\u00a0{system} будет снят сейчас. Вернуть его можно новой заявкой.",

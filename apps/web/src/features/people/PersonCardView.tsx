@@ -205,7 +205,7 @@ function ActivityFeed({
             : "w-2 h-2 rounded-xs border border-field bg-card shrink-0";
 
         return (
-          <div key={entry.id} className="flex items-stretch gap-3 px-4">
+          <div key={entry.id} className="flex items-stretch gap-3 px-ui-16">
             <div className="d-only shrink-0 w-44 py-3 sm mu mono">{timeText}</div>
             <div className="w-4 flex flex-col items-center shrink-0" aria-hidden="true">
               <div className={isFirst ? "w-px h-4 bg-transparent" : "w-px h-4 bg-line"} />
