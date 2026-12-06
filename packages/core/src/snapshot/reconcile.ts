@@ -1,8 +1,10 @@
 import type { ExternalMember, ExternalObject } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
+import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { composeFullName, type PersonNameFormat, syncPersonProfiles } from "../people/sync";
 
 export interface ApplySystemSnapshotInput {
   systemId: string | number;
@@ -10,7 +12,11 @@ export interface ApplySystemSnapshotInput {
   identitySystemCode: string;
   objects: readonly ExternalObject[];
   membersByGroup: ReadonlyMap<string, readonly ExternalMember[]>;
+  // How the identity system writes a full name into first and last name; defaults to "lastFirst".
+  nameFormat?: PersonNameFormat;
   clock: Clock;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
 }
 
 interface SnapshotApplyCounts {
@@ -20,7 +26,8 @@ interface SnapshotApplyCounts {
   memberships: number;
   accountsCreated: number;
   accountsLinked: number;
-  peopleEnriched: number;
+  peopleUpdated: number;
+  peopleEmailConflicts: number;
 }
 
 export interface ApplySystemSnapshotResult {
@@ -48,6 +55,7 @@ interface ParsedAccountSnapshot {
   login: string | null;
   email: string | null;
   sub: string | null;
+  fullName: string | null;
   title: string | null;
   team: string | null;
 }
@@ -71,6 +79,7 @@ function normalizedEmail(value: unknown): string | null {
 function parseAccountSnapshot(
   obj: ExternalObject,
   isIdentitySystem: boolean,
+  nameFormat: PersonNameFormat,
 ): ParsedAccountSnapshot {
   const attrs = obj.attrs;
   const login = nonEmptyString(attrs.login) ?? nonEmptyString(obj.name);
@@ -83,6 +92,10 @@ function parseAccountSnapshot(
     : isIdentitySystem
       ? obj.externalId
       : (nonEmptyString(attrs.externUid) ?? nonEmptyString(attrs.sub));
+  const fullName =
+    isIdentitySystem && !external
+      ? composeFullName(attrs.firstName, attrs.lastName, nameFormat)
+      : null;
   const title = isIdentitySystem ? nonEmptyString(attrs.title) : null;
   const team = isIdentitySystem ? nonEmptyString(obj.attrs.team) : null;
 
@@ -91,6 +104,7 @@ function parseAccountSnapshot(
     login,
     email,
     sub,
+    fullName,
     title,
     team,
   };
@@ -252,18 +266,37 @@ async function resolveEmailToPersonsMap(
   return map;
 }
 
+interface ReconcileAccountsResult {
+  accountsCreated: number;
+  accountsLinked: number;
+  peopleUpdated: number;
+  peopleEmailConflicts: number;
+}
+
+interface ReconcileAccountsContext {
+  systemId: string;
+  systemCode: string;
+  identitySystemCode: string;
+  isIdentitySystem: boolean;
+  nameFormat: PersonNameFormat;
+  clock: Clock;
+  correlationId: string;
+  secretValues?: readonly string[];
+}
+
 async function reconcileSnapshotAccounts(
   trx: Transaction<DB>,
-  systemId: string,
-  identitySystemCode: string,
-  isIdentitySystem: boolean,
+  ctx: ReconcileAccountsContext,
   accountObjects: readonly ExternalObject[],
-): Promise<{ accountsCreated: number; accountsLinked: number; peopleEnriched: number }> {
+): Promise<ReconcileAccountsResult> {
+  const { systemId, identitySystemCode, isIdentitySystem } = ctx;
   if (accountObjects.length === 0) {
-    return { accountsCreated: 0, accountsLinked: 0, peopleEnriched: 0 };
+    return { accountsCreated: 0, accountsLinked: 0, peopleUpdated: 0, peopleEmailConflicts: 0 };
   }
 
-  const parsed = accountObjects.map((obj) => parseAccountSnapshot(obj, isIdentitySystem));
+  const parsed = accountObjects.map((obj) =>
+    parseAccountSnapshot(obj, isIdentitySystem, ctx.nameFormat),
+  );
   const existingRows = await trx
     .selectFrom("external_account")
     .select(["id", "external_id", "login", "person_id"])
@@ -407,64 +440,37 @@ async function reconcileSnapshotAccounts(
     }
   }
 
-  let peopleEnriched = 0;
+  let peopleUpdated = 0;
+  let peopleEmailConflicts = 0;
   if (isIdentitySystem) {
-    const enrichCandidates = parsed.filter(
-      (acc) =>
-        (acc.title !== null || acc.team !== null) &&
-        resolvedPersonByExternalId.get(acc.externalId) !== null &&
-        resolvedPersonByExternalId.get(acc.externalId) !== undefined,
-    );
-    const personIds = [
-      ...new Set(
-        enrichCandidates
-          .map((acc) => resolvedPersonByExternalId.get(acc.externalId))
-          .filter((id): id is string => id !== null && id !== undefined),
-      ),
-    ];
-
-    if (personIds.length > 0) {
-      const personRows = await trx
-        .selectFrom("person")
-        .select(["id", "title", "team"])
-        .where("id", "in", personIds)
-        .forUpdate()
-        .execute();
-      const personById = new Map(personRows.map((row) => [row.id, row]));
-
-      for (const acc of enrichCandidates) {
-        const personId = resolvedPersonByExternalId.get(acc.externalId);
-        if (!personId) continue;
-        const person = personById.get(personId);
-        if (!person) continue;
-
-        const nextTitle =
-          acc.title !== null && (person.title === null || person.title.trim() === "")
-            ? acc.title
-            : undefined;
-        const nextTeam =
-          acc.team !== null && (person.team === null || person.team.trim() === "")
-            ? acc.team
-            : undefined;
-
-        if (nextTitle !== undefined || nextTeam !== undefined) {
-          await trx
-            .updateTable("person")
-            .set({
-              ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-              ...(nextTeam !== undefined ? { team: nextTeam } : {}),
-            })
-            .where("id", "=", personId)
-            .execute();
-          if (nextTitle !== undefined) person.title = nextTitle;
-          if (nextTeam !== undefined) person.team = nextTeam;
-          peopleEnriched += 1;
-        }
-      }
-    }
+    const syncItems = parsed.flatMap((acc) => {
+      const personId = resolvedPersonByExternalId.get(acc.externalId);
+      return personId
+        ? [
+            {
+              personId,
+              systemCode: ctx.systemCode,
+              accountExternalId: acc.externalId,
+              profile: {
+                email: acc.email,
+                fullName: acc.fullName,
+                title: acc.title,
+                team: acc.team,
+              },
+            },
+          ]
+        : [];
+    });
+    const synced = await syncPersonProfiles(trx, syncItems, {
+      clock: ctx.clock,
+      correlationId: ctx.correlationId,
+      secretValues: ctx.secretValues,
+    });
+    peopleUpdated = synced.updated;
+    peopleEmailConflicts = synced.emailConflicts;
   }
 
-  return { accountsCreated, accountsLinked, peopleEnriched };
+  return { accountsCreated, accountsLinked, peopleUpdated, peopleEmailConflicts };
 }
 
 export async function applySystemSnapshot(
@@ -475,47 +481,64 @@ export async function applySystemSnapshot(
   const snapshotAt = input.clock.now();
   const isIdentitySystem = input.systemCode === input.identitySystemCode;
   const { rows, accountObjects, counts } = buildSnapshotRows(input.objects, input.membersByGroup);
+  const accountsContext: ReconcileAccountsContext = {
+    systemId,
+    systemCode: input.systemCode,
+    identitySystemCode: input.identitySystemCode,
+    isIdentitySystem,
+    nameFormat: input.nameFormat ?? "lastFirst",
+    clock: input.clock,
+    correlationId: crypto.randomUUID(),
+    secretValues: input.secretValues,
+  };
 
-  const accountStats = await db.transaction().execute(async (trx) => {
-    const system = await trx
-      .selectFrom("target_system")
-      .select(["id"])
-      .where("id", "=", systemId)
-      .forUpdate()
-      .executeTakeFirst();
+  let committedTrx: Transaction<DB> | undefined;
+  let accountStats: ReconcileAccountsResult;
+  try {
+    accountStats = await db.transaction().execute(async (trx) => {
+      committedTrx = trx;
+      const system = await trx
+        .selectFrom("target_system")
+        .select(["id"])
+        .where("id", "=", systemId)
+        .forUpdate()
+        .executeTakeFirst();
 
-    if (!system) {
-      throw new AppError("not_found", `Target system ${systemId} not found`);
+      if (!system) {
+        throw new AppError("not_found", `Target system ${systemId} not found`);
+      }
+
+      await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
+
+      for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
+        const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
+        await trx
+          .insertInto("external_object")
+          .values(
+            batch.map((row) => ({
+              system_id: systemId,
+              kind: row.kind,
+              external_id: row.external_id,
+              parent_external_id: row.parent_external_id,
+              name: row.name,
+              attrs: row.attrs,
+              seen_at: snapshotAt,
+            })),
+          )
+          .execute();
+      }
+
+      return reconcileSnapshotAccounts(trx, accountsContext, accountObjects);
+    });
+  } catch (error) {
+    if (committedTrx) {
+      discardTransactionAuditLogs(committedTrx);
     }
-
-    await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
-
-    for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
-      const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
-      await trx
-        .insertInto("external_object")
-        .values(
-          batch.map((row) => ({
-            system_id: systemId,
-            kind: row.kind,
-            external_id: row.external_id,
-            parent_external_id: row.parent_external_id,
-            name: row.name,
-            attrs: row.attrs,
-            seen_at: snapshotAt,
-          })),
-        )
-        .execute();
-    }
-
-    return reconcileSnapshotAccounts(
-      trx,
-      systemId,
-      input.identitySystemCode,
-      isIdentitySystem,
-      accountObjects,
-    );
-  });
+    throw error;
+  }
+  if (committedTrx) {
+    flushTransactionAuditLogs(committedTrx, input.logger);
+  }
 
   return {
     snapshotAt,

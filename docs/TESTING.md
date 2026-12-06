@@ -26,6 +26,7 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
   - SSH certificates: only active people with their own active grants receive certificates; revoking a grant or disabling the holder while issuance is queued prevents issuance; certificate validity never exceeds grant expiry or system TTL, and principals are nonempty;
   - outbox: a job from a rolled-back transaction does not run, handler failure retries, idempotency key;
   - offboarding and its race with granting;
+  - profile sync from the identity account: a verified address that appears later is written with one `person.updated` event from `system`; an unverified or empty address changes nothing and matches nobody; an address held by another person is skipped without failing the snapshot; a repeated snapshot writes no audit; the full name follows the connection `nameFormat`; filling title and team is audited; a disabled person is not touched;
   - reconciler: extra and missing access, in-flight operations excluded, stale snapshot yields no conclusions; enforcement in `enforce` mode (extra and missing) and system ceiling `observe`;
   - object drift: group existence and direct roles, no duplicate rows or notifications, and closure on a matching snapshot. Observation skips off or retired items and in-flight or newer applies. Observe queues no apply. Missing or forbidden catalog roles record an apply error.
   - roles: cannot elevate self, cannot remove the last admin, closed plugin routes;
