@@ -26,7 +26,7 @@ test("Scenario 3: admin runs offboarding, account is disabled, sign-in is blocke
 
     const requestId = await submitAccessRequest(
       employeePage,
-      "Keycloak · qa-team",
+      "QA Team",
       `Provision QA Team access before offboarding (${employee.username})`,
     );
 

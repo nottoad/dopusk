@@ -212,6 +212,14 @@ describe("catalog row metadata", () => {
         code: "qa-team",
         nameParts: undefined,
       }),
+      createCatalogItem({
+        id: 8,
+        system: kc,
+        name: "Error Tracker",
+        code: "sentry-prod-maintainer",
+        description: undefined,
+        nameParts: { app: "sentry", env: "prod", role: "maintainer", rank: 2 },
+      }),
     ];
 
     mockServer.use(
@@ -226,7 +234,10 @@ describe("catalog row metadata", () => {
     const devRowEl = (await screen.findByRole("link", { name: "developer" })).closest("tr");
     const flatRowEl = screen.getByRole("link", { name: "argocd-insight-admin" }).closest("tr");
     const vpnRowEl = screen.getByRole("link", { name: "Corporate VPN" }).closest("tr");
-    if (!devRowEl || !flatRowEl || !vpnRowEl) throw new Error("Missing catalog rows");
+    const sentryRowEl = screen.getByRole("link", { name: "Error Tracker" }).closest("tr");
+    if (!devRowEl || !flatRowEl || !vpnRowEl || !sentryRowEl) {
+      throw new Error("Missing catalog rows");
+    }
 
     expect(devRowEl.querySelector(".tag")).toBeNull();
     expect(within(devRowEl).getByText(kc.name)).toBeDefined();
@@ -237,6 +248,10 @@ describe("catalog row metadata", () => {
     expect(within(flatRowEl).queryByText(`${kc.name} · argocd-insight-admin`)).toBeNull();
 
     expect(within(vpnRowEl).getByText(`${kc.name} · corp-vpn-full`)).toBeDefined();
+
+    expect(within(sentryRowEl).getByText("maintainer")).toBeDefined();
+    expect(within(sentryRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(sentryRowEl).queryByText("sentry-prod-maintainer", { exact: false })).toBeNull();
 
     const groupFieldset = screen.getByRole("group", { name: "Group by" });
     fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
@@ -254,12 +269,17 @@ describe("catalog row metadata", () => {
     const vpnSysRow = screen
       .getByRole("link", { name: "Corporate VPN" })
       .closest("tr") as HTMLElement;
+    const sentrySysRow = screen
+      .getByRole("link", { name: "Error Tracker" })
+      .closest("tr") as HTMLElement;
 
     expect(within(devSysRow).queryByText(kc.name, { exact: false })).toBeNull();
     expect(within(flatSysRow).queryByText(kc.name, { exact: false })).toBeNull();
     expect(flatSysRow.querySelector("span.sm.mu.mono")).toBeNull();
     expect(within(vpnSysRow).getByText("corp-vpn-full")).toBeDefined();
     expect(within(vpnSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(within(sentrySysRow).getByText("sentry-prod-maintainer")).toBeDefined();
+    expect(within(sentrySysRow).queryByText(kc.name, { exact: false })).toBeNull();
   });
 
   it("shares row rules, shows descriptions, and omits group notes in /admin/catalog", async () => {
