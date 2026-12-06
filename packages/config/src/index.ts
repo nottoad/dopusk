@@ -13,6 +13,7 @@ import {
   TELEMETRY_REPORT_URL,
 } from "./name";
 import type {
+  EmailTrust,
   Mailbox,
   NotifyChannelConfig,
   NotifyConfig,
@@ -25,6 +26,7 @@ import type {
 } from "./schema";
 import {
   DEFAULT_METRICS_PORT,
+  EMAIL_TRUST_MODES,
   getEffectiveSystemCeiling,
   httpBaseUrlSchema,
   isSecretKeyName,
@@ -37,6 +39,7 @@ import {
 
 export type {
   ClockLike,
+  EmailTrust,
   Mailbox,
   NotifyChannelConfig,
   NotifyConfig,
@@ -51,6 +54,7 @@ export {
   createOffsetFileClock,
   DB_APP_ROLE,
   DEFAULT_METRICS_PORT,
+  EMAIL_TRUST_MODES,
   ENV_PREFIX,
   getEffectiveSystemCeiling,
   httpBaseUrlSchema,

@@ -58,6 +58,7 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding |
 | `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
+| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `ssh-ca`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`); see [installation guide](../../docs/INSTALL.md) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |
