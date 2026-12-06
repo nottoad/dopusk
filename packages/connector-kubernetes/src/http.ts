@@ -13,7 +13,7 @@ const namedObject = z.object({ metadata: z.object({ name: z.string() }) });
 const roleBindingSchema = z.object({
   metadata: z.object({
     name: z.string().min(1),
-    namespace: z.string(),
+    namespace: z.string().optional(),
     labels: z.record(z.string(), z.string()).default(() => ({})),
     uid: z.string().min(1).optional(),
     resourceVersion: z.string().min(1).optional(),
@@ -25,6 +25,11 @@ const roleBindingSchema = z.object({
     .default(() => []),
 });
 const deleteStatusSchema = z.object({ status: z.literal("Success") });
+const rejectionSchema = z.object({
+  kind: z.literal("Status"),
+  status: z.literal("Failure"),
+  message: z.string(),
+});
 const roleBindingListSchema = z.object({
   metadata: z.object({ continue: z.string().optional() }),
   items: z.array(roleBindingSchema),
@@ -66,20 +71,24 @@ export interface ResourceAttributes {
 export interface KubernetesConnectorOptions {
   readonly fetch?: (url: URL, init: RequestInit & { tls?: { ca: string } }) => Promise<Response>;
   readonly requestTimeoutMs?: number;
+  readonly checkNamespaceFence?: boolean;
 }
 
 interface RequestOptions {
   readonly method?: "POST" | "DELETE";
   readonly body?: Record<string, unknown>;
   readonly notFound?: ConnectorErrorReason;
+  readonly admissionPolicy?: string;
 }
 
 class KubernetesResponseError extends ConnectorError {
   readonly status: number;
+  readonly policyDenied: boolean;
 
-  constructor(status: number, reason: ConnectorErrorReason) {
+  constructor(status: number, reason: ConnectorErrorReason, policyDenied = false) {
     super("permanent", reason, `Kubernetes API returned HTTP ${status}`);
     this.status = status;
+    this.policyDenied = policyDenied;
   }
 }
 
@@ -144,7 +153,17 @@ export class KubernetesHttp {
 
     if (!response.ok) {
       const { status, headers } = response;
-      await response.body?.cancel().catch(() => undefined);
+      let policyDenied = false;
+      if (options.admissionPolicy && (status === 403 || status === 422)) {
+        const result = rejectionSchema.safeParse(await response.json().catch(() => undefined));
+        policyDenied =
+          result.success &&
+          result.data.message.includes(
+            `ValidatingAdmissionPolicy '${options.admissionPolicy}' with binding '${options.admissionPolicy}' denied request:`,
+          );
+      } else {
+        await response.body?.cancel().catch(() => undefined);
+      }
       if (status === 401) {
         throw new ConnectorSecretRejectedError("Kubernetes rejected the service account token");
       }
@@ -157,6 +176,7 @@ export class KubernetesHttp {
       throw new KubernetesResponseError(
         status,
         (status === 404 && options.notFound) || "system_denied",
+        policyDenied,
       );
     }
 
@@ -201,31 +221,35 @@ export class KubernetesHttp {
     return this.namedObjectExists(`${rbacPath}/clusterroles`, name, "role_missing");
   }
 
-  private roleBindingUrl(namespace: string, name?: string): URL {
-    const collection = `${rbacPath}/namespaces/${encodeURIComponent(namespace)}/rolebindings`;
+  private bindingUrl(namespace: string | undefined, name?: string): URL {
+    const collection =
+      namespace === undefined
+        ? `${rbacPath}/clusterrolebindings`
+        : `${rbacPath}/namespaces/${encodeURIComponent(namespace)}/rolebindings`;
     return new URL(
       name === undefined ? collection : `${collection}/${encodeURIComponent(name)}`,
       this.base,
     );
   }
 
-  async roleBindings(
-    namespace: string,
+  async bindings(
+    namespace: string | undefined,
     {
       labelSelector,
       allowMissingNamespace = false,
     }: { labelSelector?: string; allowMissingNamespace?: boolean } = {},
   ): Promise<readonly RoleBinding[]> {
-    const url = this.roleBindingUrl(namespace);
+    const url = this.bindingUrl(namespace);
     url.searchParams.set("limit", "500");
     if (labelSelector !== undefined) url.searchParams.set("labelSelector", labelSelector);
     const bindings: RoleBinding[] = [];
     const seenTokens = new Set<string>();
     for (;;) {
       const { items, metadata } = await this.request(url, roleBindingListSchema, {
-        notFound: "group_missing",
+        notFound: namespace === undefined ? undefined : "group_missing",
       }).catch((error: unknown) => {
         if (
+          namespace !== undefined &&
           allowMissingNamespace &&
           !url.searchParams.has("continue") &&
           error instanceof KubernetesResponseError &&
@@ -247,18 +271,46 @@ export class KubernetesHttp {
     }
   }
 
-  async createRoleBinding(
-    desired: RoleBinding,
-  ): Promise<{ binding: RoleBinding; created: boolean }> {
+  private bindingBody(binding: RoleBinding) {
+    return {
+      apiVersion: `${rbacGroup}/v1`,
+      kind: binding.metadata.namespace === undefined ? "ClusterRoleBinding" : "RoleBinding",
+      ...binding,
+    };
+  }
+
+  async fenceActive(desired: RoleBinding): Promise<boolean> {
+    const { namespace } = desired.metadata;
+    const url = this.bindingUrl(namespace);
+    url.searchParams.set("dryRun", "All");
+    const resource = namespace === undefined ? "clusterrolebindings" : "rolebindings";
+    await this.request(url, roleBindingSchema, { body: this.bindingBody(desired) });
+    const foreign = {
+      ...desired,
+      metadata: { ...desired.metadata, name: `foreign-${crypto.randomUUID()}` },
+    };
+    try {
+      await this.request(url, roleBindingSchema, {
+        body: this.bindingBody(foreign),
+        admissionPolicy: `dopusk-connector-${resource}`,
+      });
+      return false;
+    } catch (error) {
+      if (error instanceof KubernetesResponseError && error.policyDenied) return true;
+      throw error;
+    }
+  }
+
+  async createBinding(desired: RoleBinding): Promise<{ binding: RoleBinding; created: boolean }> {
     const { namespace, name } = desired.metadata;
     let created = true;
-    const binding = await this.request(this.roleBindingUrl(namespace), roleBindingSchema, {
-      body: { apiVersion: `${rbacGroup}/v1`, kind: "RoleBinding", ...desired },
-      notFound: "group_missing",
+    const binding = await this.request(this.bindingUrl(namespace), roleBindingSchema, {
+      body: this.bindingBody(desired),
+      notFound: namespace === undefined ? undefined : "group_missing",
     }).catch((error: unknown) => {
       if (!(error instanceof KubernetesResponseError) || error.status !== 409) throw error;
       created = false;
-      return this.request(this.roleBindingUrl(namespace, name), roleBindingSchema);
+      return this.request(this.bindingUrl(namespace, name), roleBindingSchema);
     });
     if (binding.metadata.name !== name || binding.metadata.namespace !== namespace) {
       throw invalidResponse();
@@ -266,11 +318,11 @@ export class KubernetesHttp {
     return { binding, created };
   }
 
-  async deleteRoleBinding(binding: RoleBinding): Promise<boolean> {
+  async deleteBinding(binding: RoleBinding): Promise<boolean> {
     const { namespace, name, uid, resourceVersion } = binding.metadata;
     if (!uid || !resourceVersion) throw invalidResponse();
     try {
-      await this.request(this.roleBindingUrl(namespace, name), deleteStatusSchema, {
+      await this.request(this.bindingUrl(namespace, name), deleteStatusSchema, {
         method: "DELETE",
         body: { apiVersion: "v1", kind: "DeleteOptions", preconditions: { uid, resourceVersion } },
       });
