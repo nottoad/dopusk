@@ -626,6 +626,10 @@ describe("person profile follows the identity provider account on every snapshot
       login: "profile.read.race",
       fullName: "Idp Name",
     });
+    const changedPersonId = await seedLinkedPerson("kc-profile-read-other", {
+      login: "profile.read.other",
+      fullName: "Old Name",
+    });
     const snapshotDb = openNamedDb(tdb.appUrl, "profile-read-snapshot");
     const adminDb = openNamedDb(tdb.appUrl, "profile-read-admin", { lockTimeoutMs: 8_000 });
     let markRead: () => void = () => {};
@@ -668,7 +672,10 @@ describe("person profile follows the identity provider account on every snapshot
       systemId,
       systemCode: IDENTITY_SYSTEM,
       identitySystemCode: IDENTITY_SYSTEM,
-      objects: [account(externalId, { firstName: "Idp", lastName: "Name" })],
+      objects: [
+        account(externalId, { firstName: "Idp", lastName: "Name" }),
+        account("kc-profile-read-other", { firstName: "New", lastName: "Name" }),
+      ],
       membersByGroup: new Map(),
       nameFormat: "firstLast",
       clock,
@@ -708,7 +715,8 @@ describe("person profile follows the identity provider account on every snapshot
       releaseRead();
       const result = await pendingSnapshot;
       await pendingAdmin;
-      expect(result.counts.peopleUpdated).toBe(0);
+      expect(result.counts.peopleUpdated).toBe(1);
+      expect((await personOf(changedPersonId)).full_name).toBe("New Name");
       expect((await personOf(personId)).full_name).toBe("Admin Edit");
       expect((await profileEvents(personId)).at(-1)?.actor_kind).toBe("user");
     } finally {
@@ -758,6 +766,9 @@ describe("person profile follows the identity provider account on every snapshot
       const snapshotDb = openNamedDb(tdb.appUrl, "profile-sync-toctou-snapshot", {
         lockTimeoutMs: 8_000,
       });
+      const adminDb = openNamedDb(tdb.appUrl, "profile-sync-toctou-admin", {
+        lockTimeoutMs: 8_000,
+      });
       try {
         let updateLink: (() => Promise<unknown>) | undefined;
         const blocker = holdTransaction(blockerDb, async (trx) => {
@@ -784,6 +795,7 @@ describe("person profile follows the identity provider account on every snapshot
         });
 
         let pendingSnapshot: ReturnType<typeof applySystemSnapshot> | undefined;
+        let pendingAdmin: ReturnType<typeof updatePerson> | undefined;
         try {
           await blocker.held;
           pendingSnapshot = applySystemSnapshot(snapshotDb, {
@@ -822,8 +834,9 @@ describe("person profile follows the identity provider account on every snapshot
           expect(wait).toBe("waited");
 
           if (scenario === "profile-change") {
-            await updatePerson(
-              tdb.appDb,
+            let adminSettled = false;
+            pendingAdmin = updatePerson(
+              adminDb,
               {
                 kind: "user",
                 userId: "toctou-admin",
@@ -835,6 +848,21 @@ describe("person profile follows the identity provider account on every snapshot
               { fullName: "Admin Edit" },
               { clock },
             );
+            void pendingAdmin.then(
+              () => {
+                adminSettled = true;
+              },
+              () => {
+                adminSettled = true;
+              },
+            );
+            const adminWait = await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "profile-sync-toctou-admin",
+              blocker: "profile-sync-toctou-snapshot",
+              settled: () => adminSettled,
+            });
+            expect(adminWait).toBe("waited");
           } else {
             expect(updateLink).toBeDefined();
             await updateLink?.();
@@ -843,6 +871,7 @@ describe("person profile follows the identity provider account on every snapshot
           blocker.release();
           await blocker.done;
           const { counts } = await pendingSnapshot;
+          await pendingAdmin;
           const person = await personOf(personId);
           const accountRow = await tdb.ownerDb
             .selectFrom("external_account")
@@ -851,18 +880,18 @@ describe("person profile follows the identity provider account on every snapshot
             .executeTakeFirstOrThrow();
           const events = await profileEvents(personId);
 
-          expect(counts.peopleUpdated).toBe(1);
-          expect(person.full_name).toBe("Idp Name");
+          expect(counts.peopleUpdated).toBe(scenario === "new-link" ? 1 : 0);
+          expect(person.full_name).toBe(scenario === "new-link" ? "Idp Name" : "Admin Edit");
           expect(person.email).toBe(scenario === "new-link" ? newEmail : oldEmail);
           expect(accountRow.person_id).toBe(personId);
           expect(accountRow.synced_email).toBe(scenario === "new-link" ? newEmail : null);
-          expect(events.at(-1)?.actor_kind).toBe("system");
+          expect(events.at(-1)?.actor_kind).toBe(scenario === "new-link" ? "system" : "user");
         } finally {
           blocker.release();
-          await Promise.allSettled([blocker.done, pendingSnapshot]);
+          await Promise.allSettled([blocker.done, pendingSnapshot, pendingAdmin]);
         }
       } finally {
-        await Promise.all([blockerDb.destroy(), snapshotDb.destroy()]);
+        await Promise.all([blockerDb.destroy(), snapshotDb.destroy(), adminDb.destroy()]);
       }
     },
     30_000,

@@ -6,9 +6,8 @@ import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import {
   composeFullName,
-  findDirtyUnlockedPersonIds,
   type LockedSyncPerson,
-  lockChangedPeople,
+  lockSyncPeople,
   type PersonNameFormat,
   type ProfileSyncItem,
   syncPersonProfiles,
@@ -76,7 +75,7 @@ class RetrySnapshotWithPeopleError extends Error {
   readonly personIds: readonly string[];
 
   constructor(personIds: readonly string[]) {
-    super("Retry snapshot after pre-locking discovered dirty people");
+    super("Retry snapshot after pre-locking discovered people");
     this.personIds = personIds;
   }
 }
@@ -445,8 +444,7 @@ async function reconcileSnapshotAccounts(
     parseAccountSnapshot(obj, isIdentitySystem, ctx.nameFormat),
   );
 
-  // Lock changed active people before external_account so the snapshot matches the canonical
-  // person -> external_account order of ensure_account, resend_invite, and offboardPerson.
+  // Lock all potential people before external_account, in the same order as other writers.
   let lockedPeople: ReadonlyMap<string, LockedSyncPerson> | undefined;
   if (isIdentitySystem) {
     const previewRows = await readExistingAccounts(trx, systemId, false);
@@ -456,11 +454,19 @@ async function reconcileSnapshotAccounts(
       parsed,
       previewRows,
     );
-    lockedPeople = await lockChangedPeople(
-      trx,
-      buildProfileSyncItems(parsed, previewTargets.resolvedPersonByExternalId, ctx.systemCode),
-      forceLockPersonIds,
-    );
+    const emails = [...new Set(parsed.map((acc) => acc.email).filter((email) => email !== null))];
+    const emailCandidates = await resolveEmailToPersonsMap(trx, emails);
+    const candidateIds = new Set(forceLockPersonIds);
+    for (const row of previewRows) {
+      if (row.person_id !== null) candidateIds.add(row.person_id);
+    }
+    for (const id of previewTargets.resolvedPersonByExternalId.values()) {
+      if (id !== null) candidateIds.add(id);
+    }
+    for (const ids of emailCandidates.values()) {
+      for (const id of ids) candidateIds.add(id);
+    }
+    lockedPeople = await lockSyncPeople(trx, [...candidateIds]);
   }
 
   const existingRows = await readExistingAccounts(trx, systemId, true);
@@ -475,11 +481,16 @@ async function reconcileSnapshotAccounts(
     ? buildProfileSyncItems(parsed, resolvedPersonByExternalId, ctx.systemCode)
     : [];
   if (isIdentitySystem && lockedPeople !== undefined) {
-    const dirtyUnlockedIds = await findDirtyUnlockedPersonIds(trx, finalSyncItems, lockedPeople);
-    if (dirtyUnlockedIds.length > 0) {
-      // Restart the transaction rather than locking person after external_account, keeping
-      // person -> external_account lock order across all paths.
-      throw new RetrySnapshotWithPeopleError(dirtyUnlockedIds);
+    const missingIds = new Set<string>();
+    for (const row of existingRows) {
+      if (row.person_id !== null && !lockedPeople.has(row.person_id)) missingIds.add(row.person_id);
+    }
+    for (const item of finalSyncItems) {
+      if (!lockedPeople.has(item.personId)) missingIds.add(item.personId);
+    }
+    if (missingIds.size > 0) {
+      // Retry in a new transaction to preserve person -> external_account lock order.
+      throw new RetrySnapshotWithPeopleError([...missingIds]);
     }
   }
 
