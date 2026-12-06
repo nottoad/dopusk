@@ -164,11 +164,11 @@ export const people = {
   "people.admin.reactivate.signInUnblocked": "Sign-in to dopusk will be allowed",
   "people.admin.reactivate.noSignIn": "No dopusk sign-in account",
   "people.admin.reactivate.accountsClearedOne":
-    "{count} external account will be marked active in dopusk — enable it in the system if needed",
+    "{count} external account will be enabled through dopusk — in systems where dopusk cannot, enable it manually",
   "people.admin.reactivate.accountsClearedFew":
-    "{count} external accounts will be marked active in dopusk — enable them in the systems if needed",
+    "{count} external accounts will be enabled through dopusk — in systems where dopusk cannot, enable them manually",
   "people.admin.reactivate.accountsClearedOther":
-    "{count} external accounts will be marked active in dopusk — enable them in the systems if needed",
+    "{count} external accounts will be enabled through dopusk — in systems where dopusk cannot, enable them manually",
   "people.admin.reactivate.accessNotRestored":
     "Access is not restored automatically — request needed access anew",
   "people.admin.reactivate.confirm": "Reactivate person",
