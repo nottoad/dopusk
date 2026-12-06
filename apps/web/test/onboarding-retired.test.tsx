@@ -1,0 +1,212 @@
+import {
+  type CatalogItem,
+  type OnboardingCreateBody,
+  onboardingCreateBodySchema,
+} from "@dopusk/contract";
+import {
+  createCatalogItem,
+  createEffectiveSettings,
+  createMeResponse,
+  createOnboardingCheckResponse,
+  createRequestDetail,
+} from "@dopusk/contract/testing";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { catalogItemToDraftItem } from "../src/features/catalog/draftStore";
+import { I18nProvider } from "../src/lib/i18n";
+import { createQueryClient } from "../src/lib/query";
+import { resetMockState } from "../src/mocks/controller";
+import { mockServer } from "../src/mocks/server";
+import { routeTree } from "../src/routeTree.gen";
+import { catalogKeys } from "../src/services";
+
+const EXCLUDED_LABEL = "Access unavailable · will not be included";
+const NOT_REQUESTABLE = "This access can no longer be requested. Remove it from the request.";
+
+const retiredItem = createCatalogItem({ id: 501, name: "Retired Editor", code: "retired-editors" });
+const keptItem = createCatalogItem({ id: 502, name: "Kept Editor", code: "kept-editors" });
+const perpetualItem = createCatalogItem({
+  id: 503,
+  name: "Perpetual Editor",
+  code: "perpetual-editors",
+  term: { perpetual: true },
+});
+
+beforeAll(() => {
+  mockServer.listen({ onUnhandledFrame: "error" });
+});
+
+afterEach(() => {
+  cleanup();
+  mockServer.resetHandlers();
+  resetMockState();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+afterAll(() => {
+  mockServer.close();
+});
+
+function catalogPage(items: CatalogItem[]) {
+  return {
+    items,
+    total: items.length,
+    nextCursor: null,
+    snapshotAt: "2026-11-29T10:00:00Z",
+    snapshotStale: false,
+  };
+}
+
+function notRequestable(path: string) {
+  return HttpResponse.json(
+    {
+      code: "validation",
+      message: "Item is closed for requests",
+      details: { issues: [{ path, message: "not_requestable" }] },
+    },
+    { status: 422 },
+  );
+}
+
+async function openOnboarding({
+  items,
+  catalog,
+  respond,
+}: {
+  items: CatalogItem[];
+  catalog: () => Promise<Response>;
+  respond: (body: OnboardingCreateBody) => Promise<Response>;
+}) {
+  const me = createMeResponse();
+  const submitted: OnboardingCreateBody[] = [];
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(me)),
+    http.get("*/api/settings/effective", () => HttpResponse.json(createEffectiveSettings())),
+    http.get("*/api/onboarding/check", () => HttpResponse.json(createOnboardingCheckResponse())),
+    http.get("*/api/catalog", () => catalog()),
+    http.post("*/api/onboarding", async ({ request }) => {
+      const body = onboardingCreateBodySchema.parse(await request.json());
+      submitted.push(body);
+      return respond(body);
+    }),
+  );
+
+  // The same draft a page reload restores from sessionStorage.
+  window.sessionStorage.setItem(
+    `dopusk.onboardingDraft.v1:${me.person.id}`,
+    JSON.stringify({
+      values: {
+        fullName: "Roman Grigoriev",
+        login: "roman.grigoriev",
+        email: "roman.grigoriev@example.com",
+        kind: "employee",
+        justification: "New QA engineer onboarding",
+      },
+      items: items.map(catalogItemToDraftItem),
+    }),
+  );
+
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/onboarding"] }),
+    context: { productName: "dopusk" },
+  });
+  const queryClient = createQueryClient({ retry: false });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  return { queryClient, submitted };
+}
+
+function itemRow(name: string): HTMLElement {
+  const row = screen.getByText(name).closest(".li");
+  if (!row) throw new Error(`Missing row for ${name}`);
+  return row;
+}
+
+describe("onboarding with an item closed for requests (#263)", () => {
+  it("keeps an item retired since the draft was saved out of the request while the catalog reloads", async () => {
+    let catalogGets = 0;
+    let releaseReload!: () => void;
+    const reloadGate = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    const { queryClient, submitted } = await openOnboarding({
+      items: [retiredItem, keptItem],
+      catalog: async () => {
+        catalogGets += 1;
+        if (catalogGets > 1) await reloadGate;
+        return HttpResponse.json(catalogPage([keptItem]));
+      },
+      respond: async () => HttpResponse.json(createRequestDetail(), { status: 201 }),
+    });
+    await screen.findByText(EXCLUDED_LABEL);
+    expect(catalogGets).toBe(1);
+
+    try {
+      // A stale catalog query refetches once the connection is back.
+      await queryClient.invalidateQueries({
+        queryKey: catalogKeys.all,
+        refetchType: "none",
+      });
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      await waitFor(() => expect(catalogGets).toBe(2));
+
+      fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+      await waitFor(() => expect(submitted).toHaveLength(1));
+      expect(submitted[0]?.items.map((item) => item.entitlementId)).toEqual([502]);
+      expect(screen.getByText(EXCLUDED_LABEL)).toBeDefined();
+    } finally {
+      releaseReload();
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("shows a server rejection on a perpetual item and focuses it from the summary", async () => {
+    await openOnboarding({
+      items: [perpetualItem],
+      catalog: async () => HttpResponse.json(catalogPage([perpetualItem])),
+      respond: async () => notRequestable("items.0.entitlementId"),
+    });
+    await screen.findByText("Perpetual Editor");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+
+    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE });
+    expect(within(itemRow("Perpetual Editor")).getByText(NOT_REQUESTABLE)).toBeDefined();
+    const target = document.getElementById("item-duration-503");
+    expect(target).not.toBeNull();
+
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(target);
+  });
+
+  it("shows a server rejection on an item with an expiry and focuses it from the summary", async () => {
+    await openOnboarding({
+      items: [retiredItem],
+      catalog: async () => HttpResponse.json(catalogPage([retiredItem])),
+      respond: async () => notRequestable("items.0.entitlementId"),
+    });
+    await screen.findByText("Retired Editor");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+
+    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE });
+    expect(within(itemRow("Retired Editor")).getByText(NOT_REQUESTABLE)).toBeDefined();
+    const target = document.getElementById("item-duration-501");
+    expect(target).not.toBeNull();
+
+    fireEvent.click(link);
+    expect(document.activeElement).toBe(target);
+  });
+});
