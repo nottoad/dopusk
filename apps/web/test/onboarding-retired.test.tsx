@@ -128,7 +128,7 @@ function openOnboarding({
 }
 
 function itemRow(name: string): HTMLElement {
-  const row = screen.getByText(name).closest(".li");
+  const row = screen.getByText(name).closest<HTMLElement>(".li");
   if (!row) throw new Error(`Missing row for ${name}`);
   return row;
 }
