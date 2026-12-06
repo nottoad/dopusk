@@ -943,4 +943,397 @@ describe("Drift & Reconcile HTTP API", () => {
         .execute(),
     ).toEqual([]);
   });
+
+  it("exposes account sourceState (disabled_in_source, disabled_by_dopusk, not_in_system) and openExtraCount via GET /api/drift", async () => {
+    currentActor = actors.admin;
+
+    const glRun = await db
+      .selectFrom("reconcile_run")
+      .where("system_id", "=", glSystemId)
+      .select("id")
+      .executeTakeFirstOrThrow();
+    const kcRun = await db
+      .selectFrom("reconcile_run")
+      .where("system_id", "=", kcSystemId)
+      .select("id")
+      .executeTakeFirstOrThrow();
+
+    const glEnt2 = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glSystemId,
+        code: "gl-api-state-2",
+        name: "GitLab API State 2",
+        external_ref: JSON.stringify({ object: "group:eng/api-state-2" }),
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const seedState = async (input: {
+      systemId: string;
+      externalId: string;
+      login: string;
+      disabledAt?: Date | null;
+      inSnapshot: boolean;
+      enabled?: boolean;
+    }) => {
+      const acc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: input.systemId,
+          external_id: input.externalId,
+          login: input.login,
+          person_id: null,
+          disabled_at: input.disabledAt ?? null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      if (input.inSnapshot) {
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: input.systemId,
+            kind: "account",
+            external_id: input.externalId,
+            name: input.login,
+            attrs: JSON.stringify({
+              email: `${input.login}@example.com`,
+              ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+            }),
+            seen_at: clock.now(),
+          })
+          .execute();
+      }
+      return acc.id;
+    };
+
+    const disabledSrcId = await seedState({
+      systemId: glSystemId,
+      externalId: "gl-api-disabled-src",
+      login: "api.disabled.src",
+      inSnapshot: true,
+      enabled: false,
+    });
+    const kcDisabledSrcId = await seedState({
+      systemId: kcSystemId,
+      externalId: "kc-api-disabled-src",
+      login: "kc.api.disabled.src",
+      inSnapshot: true,
+      enabled: false,
+    });
+    const disabledDopuskId = await seedState({
+      systemId: glSystemId,
+      externalId: "gl-api-disabled-dopusk",
+      login: "api.disabled.dopusk",
+      disabledAt: clock.now(),
+      inSnapshot: true,
+      enabled: false,
+    });
+    const notInSystemId = await seedState({
+      systemId: glSystemId,
+      externalId: "gl-api-not-in-system",
+      login: "api.not.in.system",
+      inSnapshot: false,
+    });
+    const activeAccId = await seedState({
+      systemId: glSystemId,
+      externalId: "gl-api-active",
+      login: "api.active",
+      inSnapshot: true,
+      enabled: true,
+    });
+
+    await db
+      .insertInto("drift_event")
+      .values([
+        {
+          run_id: glRun.id,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: disabledSrcId,
+          details: "{}",
+        },
+        {
+          run_id: glRun.id,
+          entitlement_id: glEnt2.id,
+          kind: "extra",
+          external_account_id: disabledSrcId,
+          details: "{}",
+        },
+        {
+          run_id: kcRun.id,
+          entitlement_id: kcEntId,
+          kind: "extra",
+          external_account_id: kcDisabledSrcId,
+          details: "{}",
+        },
+        {
+          run_id: glRun.id,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: disabledDopuskId,
+          details: "{}",
+        },
+        {
+          run_id: glRun.id,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: notInSystemId,
+          details: "{}",
+        },
+        {
+          run_id: glRun.id,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: activeAccId,
+          details: "{}",
+        },
+      ])
+      .execute();
+
+    const res = await app.handle(new Request("http://localhost/api/drift?open=true&limit=100"));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      items: Array<{ account?: Record<string, unknown> }>;
+    };
+    const byAcc = (id: string) => body.items.find((item) => item.account?.id === Number(id));
+
+    expect(byAcc(disabledSrcId)?.account).toMatchObject({
+      sourceState: "disabled_in_source",
+      openExtraCount: 2,
+    });
+    expect(byAcc(kcDisabledSrcId)?.account).toMatchObject({
+      sourceState: "disabled_in_source",
+      openExtraCount: 1,
+    });
+    expect(byAcc(disabledDopuskId)?.account).toMatchObject({
+      sourceState: "disabled_by_dopusk",
+      openExtraCount: 1,
+    });
+    expect(byAcc(notInSystemId)?.account).toMatchObject({
+      sourceState: "not_in_system",
+      openExtraCount: 1,
+    });
+    expect(byAcc(activeAccId)?.account?.sourceState).toBeUndefined();
+    expect(byAcc(activeAccId)?.account).toMatchObject({ openExtraCount: 1 });
+  });
+
+  it("removes all extra access for an account via POST /api/drift/accounts/:id/enforce idempotently with one audit event and enforces auth/own/protected guards", async () => {
+    const glRun = await db
+      .selectFrom("reconcile_run")
+      .where("system_id", "=", glSystemId)
+      .select("id")
+      .executeTakeFirstOrThrow();
+
+    const glEntExtra2 = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glSystemId,
+        code: "gl-api-bulk-2",
+        name: "GitLab API Bulk 2",
+        external_ref: JSON.stringify({ object: "group:eng/api-bulk-2" }),
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const targetAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-bulk-disabled",
+        login: "api.bulk.disabled",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-api-bulk-disabled",
+        name: "api.bulk.disabled",
+        attrs: JSON.stringify({ email: "api.bulk.disabled@example.com", enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const rootAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-bulk-root",
+        login: "root",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRun.id,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: rootAcc.id,
+        details: "{}",
+      })
+      .execute();
+
+    const d1 = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRun.id,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: targetAcc.id,
+        last_error: "system_unavailable",
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const d2 = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRun.id,
+        entitlement_id: glEntExtra2.id,
+        kind: "extra",
+        external_account_id: targetAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Unauthenticated / employee / owner are blocked.
+    currentActor = null;
+    const unauthRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${targetAcc.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(unauthRes.status).toBe(401);
+
+    for (const caller of [actors.employee, actors.owner]) {
+      currentActor = caller;
+      const forbidRes = await app.handle(
+        new Request(`http://localhost/api/drift/accounts/${targetAcc.id}/enforce`, {
+          method: "POST",
+        }),
+      );
+      expect(forbidRes.status).toBe(403);
+    }
+
+    currentActor = actors.admin;
+
+    // Own account -> 403 own_account.
+    const ownRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${ownAdminAccountId}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(ownRes.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(await ownRes.json()).details?.reason).toBe("own_account");
+
+    // Protected account -> 409 protected_account.
+    const protRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${rootAcc.id}/enforce`, { method: "POST" }),
+    );
+    expect(protRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await protRes.json()).details?.reason).toBe(
+      "protected_account",
+    );
+
+    // Non-existent account -> 404.
+    const missingRes = await app.handle(
+      new Request("http://localhost/api/drift/accounts/999999/enforce", { method: "POST" }),
+    );
+    expect(missingRes.status).toBe(404);
+
+    // Seed an existing queued automatic resolve_drift for d1 (requested_by = null) to verify promotion & dedup.
+    await boss.start();
+    const outbox = createOutbox({ boss });
+    const preQueued = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "resolve_drift",
+        driftEventId: d1.id,
+        requestedBy: null,
+      }),
+    );
+
+    // First call enqueues d2 and reuses/promotes d1, clears last_error, and writes one audit event.
+    const firstRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${targetAcc.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(firstRes.status).toBe(202);
+    const firstBody = (await firstRes.json()) as {
+      tasks: Array<{ driftId: number; taskId: number }>;
+    };
+    expect(firstBody.tasks).toHaveLength(2);
+    expect(firstBody.tasks[0]).toEqual({ driftId: Number(d1.id), taskId: Number(preQueued.id) });
+    expect(firstBody.tasks[1]?.driftId).toBe(Number(d2.id));
+
+    for (const entry of firstBody.tasks) {
+      const poll = await app.handle(new Request(`http://localhost/api/tasks/${entry.taskId}`));
+      expect(poll.status).toBe(200);
+      const polled = taskResponseSchema.parse(await poll.json());
+      expect(polled.operation).toBe("resolve_drift");
+      expect(polled.status).toBe("queued");
+    }
+
+    const d1After = await db
+      .selectFrom("drift_event")
+      .select("last_error")
+      .where("id", "=", d1.id)
+      .executeTakeFirstOrThrow();
+    expect(d1After.last_error).toBeNull();
+
+    const auditAfterFirst = await db
+      .selectFrom("audit_event")
+      .selectAll()
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", targetAcc.id)
+      .execute();
+    expect(auditAfterFirst).toHaveLength(1);
+    expect(auditAfterFirst[0]?.details).toMatchObject({
+      mode: "manual",
+      scope: "account",
+      operation: "resolve_drift",
+      count: 2,
+      driftIds: [Number(d1.id), Number(d2.id)],
+    });
+
+    // Second call is idempotent: returns the exact same taskIds, no duplicate outbox_task or pgboss jobs.
+    const secondRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${targetAcc.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(secondRes.status).toBe(202);
+    const secondBody = (await secondRes.json()) as {
+      tasks: Array<{ driftId: number; taskId: number }>;
+    };
+    expect(secondBody.tasks).toEqual(firstBody.tasks);
+
+    const outboxRows = await db
+      .selectFrom("outbox_task")
+      .select(["id", "drift_event_id", "requested_by"])
+      .where("drift_event_id", "in", [d1.id, d2.id])
+      .orderBy("drift_event_id", "asc")
+      .execute();
+    expect(outboxRows).toEqual([
+      { id: String(firstBody.tasks[0]?.taskId), drift_event_id: d1.id, requested_by: adminId },
+      { id: String(firstBody.tasks[1]?.taskId), drift_event_id: d2.id, requested_by: adminId },
+    ]);
+
+    for (const entry of firstBody.tasks) {
+      const jobs = await sql<{ count: string }>`
+        SELECT count(*)::text AS count FROM pgboss.job WHERE data->>'taskId' = ${String(entry.taskId)}
+      `.execute(db);
+      expect(jobs.rows).toEqual([{ count: "1" }]);
+    }
+  });
 });

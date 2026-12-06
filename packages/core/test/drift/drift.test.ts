@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
+import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import type { Actor } from "../../src/actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
+import * as driftModule from "../../src/drift";
 import {
   acceptDrift,
   type DriftNotifierEvent,
@@ -1125,5 +1128,616 @@ describe("core drift read, accept, and account linking", () => {
       ).resolves.toEqual({ taskId: 997 });
     }
     expect(enqueued).toEqual(["resolve_drift", "sync_grant"]);
+  });
+
+  type EnforceAccountDriftFn = (
+    db: DopuskDatabase,
+    actor: Actor | null,
+    accountId: number,
+    options: {
+      config: AppConfig;
+      outbox: OutboxService;
+      clock?: ManualClock;
+    },
+  ) => Promise<{ tasks: Array<{ driftId: number; taskId: number }> }>;
+
+  function getEnforceAccountDrift(): EnforceAccountDriftFn {
+    const fn = Reflect.get(driftModule, "enforceAccountDrift");
+    expect(typeof fn).toBe("function");
+    return fn as EnforceAccountDriftFn;
+  }
+
+  it("reports account sourceState for disabled_in_source, disabled_by_dopusk, and not_in_system, and omits it for active accounts", async () => {
+    const db = tdb.ownerDb;
+    const config = makeConfig();
+
+    const glEnt2 = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glSystemId,
+        code: "gl-ops-state",
+        name: "GitLab Ops State",
+        external_ref: JSON.stringify({ object: "group:platform/ops-state" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const seedStateAccount = async (input: {
+      systemId: string;
+      externalId: string;
+      login: string;
+      disabledAt?: Date | null;
+      inSnapshot: boolean;
+      enabled?: boolean;
+    }) => {
+      const acc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: input.systemId,
+          external_id: input.externalId,
+          login: input.login,
+          person_id: null,
+          disabled_at: input.disabledAt ?? null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      if (input.inSnapshot) {
+        const attrs: Record<string, unknown> = { email: `${input.login}@example.com` };
+        if (input.enabled !== undefined) {
+          attrs.enabled = input.enabled;
+        }
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: input.systemId,
+            kind: "account",
+            external_id: input.externalId,
+            name: input.login,
+            attrs: JSON.stringify(attrs),
+            seen_at: clock.now(),
+          })
+          .execute();
+      }
+      return acc.id;
+    };
+
+    const glDisabledSrcAccId = await seedStateAccount({
+      systemId: glSystemId,
+      externalId: "gl-state-disabled-src",
+      login: "state.disabled.src",
+      inSnapshot: true,
+      enabled: false,
+    });
+    const kcDisabledSrcAccId = await seedStateAccount({
+      systemId: kcSystemId,
+      externalId: "kc-state-disabled-src",
+      login: "kc.disabled.src",
+      inSnapshot: true,
+      enabled: false,
+    });
+    const glDisabledDopuskAccId = await seedStateAccount({
+      systemId: glSystemId,
+      externalId: "gl-state-disabled-dopusk",
+      login: "state.disabled.dopusk",
+      disabledAt: clock.now(),
+      inSnapshot: true,
+      enabled: false,
+    });
+    const glNotInSystemAccId = await seedStateAccount({
+      systemId: glSystemId,
+      externalId: "gl-state-not-in-system",
+      login: "state.not.in.system",
+      inSnapshot: false,
+    });
+    const glActiveAccId = await seedStateAccount({
+      systemId: glSystemId,
+      externalId: "gl-state-active",
+      login: "state.active",
+      inSnapshot: true,
+      enabled: true,
+    });
+
+    await db
+      .insertInto("drift_event")
+      .values([
+        {
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: glDisabledSrcAccId,
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEnt2.id,
+          kind: "extra",
+          external_account_id: glDisabledSrcAccId,
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEnt2.id,
+          kind: "extra",
+          external_account_id: glDisabledSrcAccId,
+          resolved_at: clock.now(),
+          resolution: "enforced",
+          details: "{}",
+        },
+        {
+          run_id: kcRunId,
+          entitlement_id: kcEntId,
+          kind: "extra",
+          external_account_id: kcDisabledSrcAccId,
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: glDisabledDopuskAccId,
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: glNotInSystemAccId,
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: glActiveAccId,
+          details: "{}",
+        },
+      ])
+      .execute();
+
+    const listed = await listDrift(tdb.appDb, adminActor(), { limit: 100, open: true }, { config });
+    const byAcc = (accId: string) => listed.items.find((i) => i.account?.id === Number(accId));
+
+    expect(byAcc(glDisabledSrcAccId)?.account).toMatchObject({
+      sourceState: "disabled_in_source",
+      openExtraCount: 2,
+    });
+    expect(byAcc(kcDisabledSrcAccId)?.account).toMatchObject({
+      sourceState: "disabled_in_source",
+      openExtraCount: 1,
+    });
+    expect(byAcc(glDisabledDopuskAccId)?.account).toMatchObject({
+      sourceState: "disabled_by_dopusk",
+      openExtraCount: 1,
+    });
+    expect(byAcc(glNotInSystemAccId)?.account).toMatchObject({
+      sourceState: "not_in_system",
+      openExtraCount: 1,
+    });
+
+    const activeAccount = byAcc(glActiveAccId)?.account;
+    expect(activeAccount).toBeDefined();
+    expect(Reflect.get(activeAccount ?? {}, "sourceState")).toBeUndefined();
+    expect(activeAccount).toMatchObject({ openExtraCount: 1 });
+  });
+
+  it("enforceAccountDrift enqueues resolve_drift for every open extra drift of an unlinked account in any mode with one audit event", async () => {
+    const enforceAccountDrift = getEnforceAccountDrift();
+    const db = tdb.ownerDb;
+
+    const offEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glSystemId,
+        code: "gl-bulk-off",
+        name: "GitLab Bulk Off",
+        external_ref: JSON.stringify({ object: "group:platform/bulk-off" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "off",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const targetAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-bulk-disabled",
+        login: "bulk.disabled",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-bulk-disabled",
+        name: "bulk.disabled",
+        attrs: JSON.stringify({ email: "bulk.disabled@example.com", enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const otherAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-bulk-other",
+        login: "bulk.other",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const d1 = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: targetAcc.id,
+        last_error: "system_unavailable",
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const d2 = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: offEnt.id,
+        kind: "extra",
+        external_account_id: targetAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    // Already-resolved row and another account's open row must be ignored.
+    await db
+      .insertInto("drift_event")
+      .values([
+        {
+          run_id: glRunId,
+          entitlement_id: offEnt.id,
+          kind: "extra",
+          external_account_id: targetAcc.id,
+          resolved_at: clock.now(),
+          resolution: "enforced",
+          details: "{}",
+        },
+        {
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: otherAcc.id,
+          details: "{}",
+        },
+      ])
+      .execute();
+
+    const enqueued: Array<{ driftEventId: string; requestedBy: string | null }> = [];
+    let nextTaskId = 7000;
+    const okOutbox: OutboxService = {
+      enqueue: async (_trx, input) => {
+        if (input.operation !== "resolve_drift") {
+          throw new Error(`Unexpected operation ${input.operation}`);
+        }
+        nextTaskId += 1;
+        enqueued.push({
+          driftEventId: String(input.driftEventId),
+          requestedBy:
+            input.requestedBy !== undefined && input.requestedBy !== null
+              ? String(input.requestedBy)
+              : null,
+        });
+        return {
+          id: String(nextTaskId),
+          operation: "resolve_drift",
+          grantId: null,
+          personId: null,
+          systemId: null,
+          entitlementId: null,
+          notificationId: null,
+          driftEventId: String(input.driftEventId),
+          payload: {},
+          idempotencyKey: `resolve_drift:${String(input.driftEventId)}`,
+          status: "queued",
+          attempts: 0,
+          lastError: null,
+          result: null,
+          requestedBy:
+            input.requestedBy !== undefined && input.requestedBy !== null
+              ? String(input.requestedBy)
+              : null,
+          createdAt: clock.now(),
+          finishedAt: null,
+        };
+      },
+    };
+
+    // Non-admin caller is rejected.
+    await expect(
+      enforceAccountDrift(tdb.appDb, userActor(), Number(targetAcc.id), {
+        config: makeConfig("off"),
+        outbox: okOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+
+    // Works even under global ceiling "off" and entitlement mode "off".
+    const res = await enforceAccountDrift(tdb.appDb, adminActor(), Number(targetAcc.id), {
+      config: makeConfig("off"),
+      outbox: okOutbox,
+      clock,
+    });
+    expect(res.tasks).toEqual([
+      { driftId: Number(d1.id), taskId: 7001 },
+      { driftId: Number(d2.id), taskId: 7002 },
+    ]);
+    expect(enqueued).toEqual([
+      { driftEventId: d1.id, requestedBy: adminPersonId },
+      { driftEventId: d2.id, requestedBy: adminPersonId },
+    ]);
+
+    const d1After = await db
+      .selectFrom("drift_event")
+      .select("last_error")
+      .where("id", "=", d1.id)
+      .executeTakeFirstOrThrow();
+    expect(d1After.last_error).toBeNull();
+
+    const auditRows = await db
+      .selectFrom("audit_event")
+      .selectAll()
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", targetAcc.id)
+      .execute();
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]?.details).toMatchObject({
+      mode: "manual",
+      scope: "account",
+      operation: "resolve_drift",
+      count: 2,
+      driftIds: [Number(d1.id), Number(d2.id)],
+      taskIds: [7001, 7002],
+      systemCode: "gitlab",
+      accountId: Number(targetAcc.id),
+    });
+  });
+
+  it("enforceAccountDrift refuses protected accounts and the admin's own account without enqueueing tasks", async () => {
+    const enforceAccountDrift = getEnforceAccountDrift();
+    const db = tdb.ownerDb;
+    const baseConfig = makeConfig();
+    const configWithExcluded: AppConfig = {
+      ...baseConfig,
+      systems: baseConfig.systems.map((sys) =>
+        sys.code === "gitlab"
+          ? {
+              ...sys,
+              connection: {
+                ...sys.connection,
+                import: { excludeAccounts: ["bulk.excluded", "gl-bulk-excl-id"] },
+              },
+            }
+          : sys,
+      ),
+    };
+
+    const failOutbox: OutboxService = {
+      enqueue: async () => {
+        throw new Error("enforceAccountDrift must not enqueue for refused accounts");
+      },
+    };
+
+    const seedRefused = async (
+      externalId: string,
+      login: string,
+      attrs: Record<string, unknown>,
+    ) => {
+      const acc = await db
+        .insertInto("external_account")
+        .values({ system_id: glSystemId, external_id: externalId, login, person_id: null })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "account",
+          external_id: externalId,
+          name: login,
+          attrs: JSON.stringify(attrs),
+          seen_at: clock.now(),
+        })
+        .execute();
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: glEntId,
+          kind: "extra",
+          external_account_id: acc.id,
+          details: "{}",
+        })
+        .execute();
+      return acc.id;
+    };
+
+    const tokenAccId = await seedRefused("gl-bulk-token", "bulk.token", { tokenAccount: true });
+    const rootAccId = await seedRefused("gl-bulk-root", "root", { enabled: false });
+    const exclLoginAccId = await seedRefused("gl-bulk-excl-login", "bulk.excluded", {
+      enabled: false,
+    });
+    const exclIdAccId = await seedRefused("gl-bulk-excl-id", "other.bulk", { enabled: false });
+
+    // Own account -> 403 own_account.
+    await expect(
+      enforceAccountDrift(tdb.appDb, adminActor(), Number(adminGlAccountId), {
+        config: configWithExcluded,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+
+    // Protected accounts -> 409 protected_account.
+    for (const accId of [tokenAccId, rootAccId, exclLoginAccId, exclIdAccId]) {
+      await expect(
+        enforceAccountDrift(tdb.appDb, adminActor(), Number(accId), {
+          config: configWithExcluded,
+          outbox: failOutbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
+    }
+
+    // Account with no open extra drift -> 409 already_resolved.
+    const emptyAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-bulk-empty",
+        login: "bulk.empty",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await expect(
+      enforceAccountDrift(tdb.appDb, adminActor(), Number(emptyAcc.id), {
+        config: configWithExcluded,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "already_resolved" } });
+
+    const refusedAudit = await db
+      .selectFrom("audit_event")
+      .select("id")
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "in", [
+        adminGlAccountId,
+        tokenAccId,
+        rootAccId,
+        exclLoginAccId,
+        exclIdAccId,
+        emptyAcc.id,
+      ])
+      .execute();
+    expect(refusedAudit).toEqual([]);
+  });
+
+  it("enforceAccountDrift rolls back state, tasks, and audit atomically if enqueueing fails mid-batch", async () => {
+    const enforceAccountDrift = getEnforceAccountDrift();
+    const db = tdb.ownerDb;
+
+    const ent2 = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glSystemId,
+        code: "gl-bulk-atomic",
+        name: "GitLab Bulk Atomic",
+        external_ref: JSON.stringify({ object: "group:platform/bulk-atomic" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const atomicAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-bulk-atomic-acc",
+        login: "bulk.atomic",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const d1 = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: atomicAcc.id,
+        last_error: "system_unavailable",
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: ent2.id,
+        kind: "extra",
+        external_account_id: atomicAcc.id,
+        details: "{}",
+      })
+      .execute();
+
+    let calls = 0;
+    const flakyOutbox: OutboxService = {
+      enqueue: async (_trx, input) => {
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("simulated queue failure on second item");
+        }
+        return {
+          id: "8001",
+          operation: "resolve_drift",
+          grantId: null,
+          personId: null,
+          systemId: null,
+          entitlementId: null,
+          notificationId: null,
+          driftEventId: input.operation === "resolve_drift" ? String(input.driftEventId) : "0",
+          payload: {},
+          idempotencyKey: `resolve_drift:${input.operation === "resolve_drift" ? String(input.driftEventId) : "0"}`,
+          status: "queued",
+          attempts: 0,
+          lastError: null,
+          result: null,
+          requestedBy: String(adminPersonId),
+          createdAt: clock.now(),
+          finishedAt: null,
+        };
+      },
+    };
+
+    await expect(
+      enforceAccountDrift(tdb.appDb, adminActor(), Number(atomicAcc.id), {
+        config: makeConfig(),
+        outbox: flakyOutbox,
+        clock,
+      }),
+    ).rejects.toThrow("simulated queue failure on second item");
+
+    const d1After = await db
+      .selectFrom("drift_event")
+      .select("last_error")
+      .where("id", "=", d1.id)
+      .executeTakeFirstOrThrow();
+    expect(d1After.last_error).toBe("system_unavailable");
+
+    const auditRows = await db
+      .selectFrom("audit_event")
+      .select("id")
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", atomicAcc.id)
+      .execute();
+    expect(auditRows).toEqual([]);
   });
 });
