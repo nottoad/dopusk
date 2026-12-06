@@ -474,13 +474,14 @@ describe("VPN profile worker", () => {
     identityAccount?: { signedIn: boolean },
     payload?: Extract<OutboxTaskInput, { operation: "issue_vpn_profile" }>["payload"] | null,
     targetEntitlement = entitlementId,
+    email = recipient(login),
   ) {
     const { id: personId } = await tdb.appDb
       .insertInto("person")
       .values({
         login,
         full_name: login,
-        email: recipient(login),
+        email,
         status,
         disabled_at: status === "disabled" ? clock.now() : null,
       })
@@ -502,7 +503,7 @@ describe("VPN profile worker", () => {
           .values({
             id: login,
             name: login,
-            email: recipient(login),
+            email,
             email_verified: true,
             person_id: personId,
             locale: "en",
@@ -1180,7 +1181,8 @@ describe("VPN profile worker", () => {
   });
 
   it("rejects incompatible OpenVPN accounts before reserving a device ID or signing", async () => {
-    for (const login of ["alice:engineering", "a".repeat(45)]) {
+    for (const [index, login] of ["alice:engineering", "a".repeat(45)].entries()) {
+      const email = recipient(`ovpn-invalid-${index}`);
       const signedBefore = gateway.openVpnSigned.length;
       const beforeSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
         "SELECT last_value::text, is_called FROM vpn_device_id_seq",
@@ -1193,6 +1195,7 @@ describe("VPN profile worker", () => {
         undefined,
         undefined,
         openVpnEmailEntitlementId,
+        email,
       );
       expect(await awaitTask(taskId)).toMatchObject({
         status: "failed",
@@ -1206,7 +1209,7 @@ describe("VPN profile worker", () => {
       expect(await devices(grantId)).toEqual([]);
       expect(gateway.openVpnSigned.length).toBe(signedBefore);
       expect(gateway.openVpnApplied.has(login)).toBe(false);
-      expect(deliveries.has(recipient(login))).toBe(false);
+      expect(deliveries.has(email)).toBe(false);
       const afterSeq = await tdb.ownerPool.query<{ last_value: string; is_called: boolean }>(
         "SELECT last_value::text, is_called FROM vpn_device_id_seq",
       );
