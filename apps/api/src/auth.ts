@@ -1,4 +1,9 @@
-import { type AppConfig, getConfigSecretValues, redactSecrets } from "@dopusk/config";
+import {
+  type AppConfig,
+  type EmailTrust,
+  getConfigSecretValues,
+  redactSecrets,
+} from "@dopusk/config";
 import {
   type Actor,
   AppError,
@@ -13,6 +18,7 @@ import {
   pickLocaleFromAcceptLanguage,
   readDefaultLanguage,
   recordAdminSignInIfAdmin,
+  recordAuthAccountLinked,
   resolvePersonForNewAuthUser,
   type UserActor,
 } from "@dopusk/core";
@@ -63,9 +69,14 @@ export const DISABLED_ADMIN_PATHS = [
   "/revoke-session",
   "/revoke-sessions",
   "/revoke-other-sessions",
+  "/link-social",
+  "/unlink-account",
 ];
 
 interface PendingSignInContext {
+  action: "sign-in" | "create-user" | "link-account";
+  providerId: string;
+  emailTrust: EmailTrust;
   sub: string | null;
   preferredUsername: string | null;
   system?: string;
@@ -316,10 +327,12 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 
         const decision = await evaluateOidcSignInWithBootstrap(db, {
           action: data.source.action,
+          providerId: provider.id,
           userId: typeof data.user.id === "string" ? data.user.id : undefined,
           sub,
           email: typeof data.user.email === "string" ? data.user.email : null,
           emailVerified: data.user.emailVerified === true,
+          emailTrust: provider.emailTrust,
           identitySystem: provider.system,
           bootstrapAdmin: config.bootstrapAdmin,
           clock,
@@ -332,6 +345,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 
         if (ctx && typeof ctx === "object") {
           pendingSignIns.set(ctx, {
+            action: data.source.action,
+            providerId: provider.id,
+            emailTrust: provider.emailTrust,
             sub,
             preferredUsername,
             system: provider.system,
@@ -356,8 +372,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       },
       updateAccountOnSignIn: false,
       accountLinking: {
-        enabled: false,
-        disableImplicitLinking: true,
+        enabled: true,
+        disableImplicitLinking: false,
+        requireLocalEmailVerified: true,
       },
     },
     verification: {
@@ -378,6 +395,12 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           scopes: provider.scopes,
           authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
           getUserInfo: provider.hostedDomain ? getIdTokenProfile : undefined,
+          mapProfileToUser:
+            provider.emailTrust === "always"
+              ? () => ({ emailVerified: true })
+              : provider.emailTrust === "never"
+                ? () => ({ emailVerified: false })
+                : undefined,
           pkce: true,
           requireIdTokenVerification: true,
         })),
@@ -422,6 +445,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               sub: pending?.sub,
               email: user.email,
               emailVerified: user.emailVerified === true,
+              emailTrust: pending?.emailTrust,
               name: user.name,
               preferredUsername: pending?.preferredUsername,
               identitySystem: pending?.system,
@@ -430,6 +454,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 
             if (context && typeof context === "object") {
               pendingSignIns.set(context, {
+                action: pending?.action ?? "create-user",
+                providerId: pending?.providerId ?? "",
+                emailTrust: pending?.emailTrust ?? "claim",
                 sub: pending?.sub ?? null,
                 preferredUsername: pending?.preferredUsername ?? null,
                 system: pending?.system,
@@ -446,12 +473,15 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             };
           },
           async after(user, context) {
-            if (!config.bootstrapAdmin) {
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
+            if (!config.bootstrapAdmin || pending?.emailTrust === "never") {
               return;
             }
             await bootstrapFirstAdmin(db, {
               userId: user.id,
               email: user.email,
+              emailTrust: pending?.emailTrust,
               bootstrapAdmin: config.bootstrapAdmin,
               clock,
               correlationId: resolveCorrelationId(context),
@@ -476,6 +506,21 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                 password: null,
               },
             };
+          },
+          async after(account, context) {
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
+            if (pending?.action !== "link-account") {
+              return;
+            }
+            await recordAuthAccountLinked(db, {
+              userId: account.userId,
+              providerId: account.providerId,
+              accountId: account.accountId,
+              clock,
+              correlationId: resolveCorrelationId(context),
+              secretValues,
+            });
           },
         },
         update: {
@@ -506,9 +551,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               });
             }
 
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
             if (check.personId) {
-              const pending =
-                context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
               const sub = pending?.sub ?? null;
               if (sub && pending?.system) {
                 await ensureIdentityExternalAccount(db, {
@@ -520,9 +565,10 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               }
             }
 
-            if (config.bootstrapAdmin) {
+            if (config.bootstrapAdmin && pending?.emailTrust !== "never") {
               await bootstrapFirstAdmin(db, {
                 userId: session.userId,
+                emailTrust: pending?.emailTrust,
                 bootstrapAdmin: config.bootstrapAdmin,
                 clock,
                 correlationId: resolveCorrelationId(context),
