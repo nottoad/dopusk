@@ -6,57 +6,27 @@ import {
   type ExternalObject,
   type MutationResult,
 } from "@dopusk/connector-kit";
-import { checkKubernetes } from "./check";
 import {
-  type KubernetesConnectorOptions,
-  KubernetesHttp,
-  type RoleBinding,
-  rbacGroup,
-} from "./http";
+  bindsClusterRole,
+  ownsBinding,
+  subjectHash,
+  subjectSelector,
+  userBinding,
+} from "./binding";
+import { checkKubernetes } from "./check";
+import { type KubernetesConnectorOptions, KubernetesHttp, type RoleBinding } from "./http";
 import {
   createKubernetesConnectorSchema,
   type KubernetesExternalRef,
   kubernetesConnectionSchema,
+  kubernetesObjectLevels,
   scopedNamespace,
 } from "./schema";
 
-const managedByLabel = "app.kubernetes.io/managed-by";
-const subjectLabel = "dopusk.dev/subject";
-const levelLabel = "dopusk.dev/level";
-
-interface NamespaceMemberships {
+interface BindingMemberships {
   readonly members: readonly ExternalMember[];
   readonly groupBindings: readonly { group: string; level: string }[];
   readonly unmanagedBindingCount: number;
-}
-
-function subjectHash(subject: string): string {
-  return new Bun.CryptoHasher("sha256").update(subject).digest("hex").slice(0, 16);
-}
-
-function bindingName(level: string, hash: string): string {
-  return `dopusk-${level}-${hash}`;
-}
-
-function bindsClusterRole(binding: RoleBinding): boolean {
-  return binding.roleRef.kind === "ClusterRole" && binding.roleRef.apiGroup === rbacGroup;
-}
-
-function ownsBinding(binding: RoleBinding, subject: string, hash: string): boolean {
-  const { labels, name } = binding.metadata;
-  const level = binding.roleRef.name;
-  const [principal] = binding.subjects;
-  return (
-    bindsClusterRole(binding) &&
-    labels[managedByLabel] === "dopusk" &&
-    labels[subjectLabel] === hash &&
-    labels[levelLabel] === level &&
-    name === bindingName(level, hash) &&
-    binding.subjects.length === 1 &&
-    principal?.apiGroup === rbacGroup &&
-    principal.kind === "User" &&
-    principal.name === subject
-  );
 }
 
 export function createKubernetesConnector(
@@ -80,7 +50,6 @@ export function createKubernetesConnector(
   const http = new KubernetesHttp(connection, token, options);
   const { claim, prefix } = connection.subject;
   const protectedSubjects = new Set(connection.protectedSubjects);
-  const ladder = new Map(connection.levels.map((level, index) => [level, index]));
 
   function subjectReason(subject: string): "protected_account" | "account_missing" | undefined {
     if (subject.startsWith("system:") || protectedSubjects.has(subject)) return "protected_account";
@@ -97,38 +66,34 @@ export function createKubernetesConnector(
     );
   }
 
-  function requireNamespace(object: string): string {
-    const namespace = scopedNamespace(object, connection);
-    if (namespace === undefined) {
-      throw new ConnectorError(
-        "permanent",
-        "system_denied",
-        "Kubernetes namespace is outside scope",
-      );
+  function requireScope(object: string) {
+    const levels = kubernetesObjectLevels(object, connection);
+    if (!levels) {
+      throw new ConnectorError("permanent", "system_denied", "Kubernetes object is outside scope");
     }
-    return namespace;
+    return { namespace: scopedNamespace(object, connection), levels };
   }
 
-  function mutationNamespace(ref: KubernetesExternalRef, level = ref.level): string {
-    const namespace = requireNamespace(ref.object);
-    if (!ladder.has(ref.level) || !ladder.has(level)) {
+  function mutationScope(ref: KubernetesExternalRef, level = ref.level) {
+    const scope = requireScope(ref.object);
+    if (!scope.levels.includes(ref.level) || !scope.levels.includes(level)) {
       throw new ConnectorError(
         "permanent",
         "system_denied",
         "Kubernetes role is outside the ladder",
       );
     }
-    return namespace;
+    return scope;
   }
 
   async function ownedBindings(
-    namespace: string,
+    namespace: string | undefined,
     subject: string,
     hash: string,
     allowMissingNamespace = false,
   ): Promise<readonly RoleBinding[]> {
-    const bindings = await http.roleBindings(namespace, {
-      labelSelector: `${managedByLabel}=dopusk,${subjectLabel}=${hash}`,
+    const bindings = await http.bindings(namespace, {
+      labelSelector: subjectSelector(hash),
       allowMissingNamespace,
     });
     return bindings.filter((binding) => ownsBinding(binding, subject, hash));
@@ -137,20 +102,28 @@ export function createKubernetesConnector(
   async function removeBindings(bindings: readonly RoleBinding[]): Promise<boolean> {
     let changed = false;
     for (const binding of bindings) {
-      if (await http.deleteRoleBinding(binding)) changed = true;
+      if (await http.deleteBinding(binding)) changed = true;
     }
     return changed;
   }
 
-  function memberships(bindings: readonly RoleBinding[]): NamespaceMemberships {
+  function memberships(
+    bindings: readonly RoleBinding[],
+    levels: readonly string[],
+  ): BindingMemberships {
     const users = new Map<string, { level: string; rank: number; unmanaged: boolean }>();
     const groups = new Map<string, Set<string>>();
     let unmanagedBindingCount = 0;
     for (const binding of bindings) {
+      if (!bindsClusterRole(binding)) continue;
       const { name: level } = binding.roleRef;
-      const rank = ladder.get(level);
-      if (!bindsClusterRole(binding) || rank === undefined) continue;
-      const unmanaged = binding.metadata.labels[managedByLabel] !== "dopusk";
+      const principal = binding.subjects[0];
+      const unmanaged =
+        !principal || !ownsBinding(binding, principal.name, subjectHash(principal.name));
+      const levelRank = levels.indexOf(level);
+      if (levelRank === -1 && unmanaged) continue;
+      // Surface a retired managed level even when the user has a current level too.
+      const rank = levelRank === -1 ? levels.length : levelRank;
       if (unmanaged) unmanagedBindingCount += 1;
       for (const subject of binding.subjects) {
         const { name } = subject;
@@ -180,24 +153,41 @@ export function createKubernetesConnector(
 
   return {
     describe: () => schema,
-    check: () => checkKubernetes(http, connection, token),
+    check: () => checkKubernetes(http, connection, token, options.checkNamespaceFence === true),
     async listObjects(): Promise<readonly ExternalObject[]> {
       const objects: ExternalObject[] = [];
       const accounts = new Set<string>();
-      for (const namespace of new Set(connection.scope.namespaces)) {
-        if (!(await http.namespaceExists(namespace))) continue;
+      async function addObject(
+        externalId: string,
+        name: string,
+        namespace: string | undefined,
+        levels: readonly string[],
+      ) {
         const { members, groupBindings, unmanagedBindingCount } = memberships(
-          await http.roleBindings(namespace),
+          await http.bindings(namespace),
+          levels,
         );
         objects.push({
           kind: "group",
-          externalId: `ns:${namespace}`,
-          name: namespace,
+          externalId,
+          name,
           attrs: { groupBindings, unmanagedBindingCount },
         });
         for (const { account } of members) accounts.add(account.externalId);
       }
-      for (const level of connection.levels) {
+      for (const namespace of new Set(connection.scope.namespaces)) {
+        if (await http.namespaceExists(namespace)) {
+          await addObject(`ns:${namespace}`, namespace, namespace, connection.levels);
+        }
+      }
+      if (connection.scope.cluster === true) {
+        await addObject("cluster", "cluster", undefined, connection.clusterLevels);
+      }
+      const roles =
+        connection.scope.cluster === true
+          ? new Set([...connection.levels, ...connection.clusterLevels])
+          : connection.levels;
+      for (const level of roles) {
         if (await http.clusterRoleExists(level)) {
           objects.push({ kind: "role", externalId: level, name: level, attrs: {} });
         }
@@ -213,7 +203,8 @@ export function createKubernetesConnector(
       return objects;
     },
     async listMembers(object: string): Promise<readonly ExternalMember[]> {
-      return memberships(await http.roleBindings(requireNamespace(object))).members;
+      const { namespace, levels } = requireScope(object);
+      return memberships(await http.bindings(namespace), levels).members;
     },
     async ensureAccount(person) {
       const value = claim === "sub" ? person.externUid : person.email;
@@ -231,7 +222,7 @@ export function createKubernetesConnector(
     },
     async grant({ externalId }, ref, options): Promise<MutationResult> {
       const level = options?.level ?? ref.level;
-      const namespace = mutationNamespace(ref, level);
+      const { namespace } = mutationScope(ref, level);
       const reason = subjectReason(externalId);
       if (reason) throw subjectError(reason);
 
@@ -243,27 +234,20 @@ export function createKubernetesConnector(
         );
       }
       const hash = subjectHash(externalId);
-      const name = bindingName(level, hash);
+      const binding = userBinding(namespace, level, externalId);
+      const { name } = binding.metadata;
       const bindings = await ownedBindings(namespace, externalId, hash);
       let desired = bindings.find((binding) => binding.metadata.name === name);
       let created = false;
       if (!desired) {
-        const result = await http.createRoleBinding({
-          metadata: {
-            name,
-            namespace,
-            labels: { [managedByLabel]: "dopusk", [subjectLabel]: hash, [levelLabel]: level },
-          },
-          roleRef: { apiGroup: rbacGroup, kind: "ClusterRole", name: level },
-          subjects: [{ apiGroup: rbacGroup, kind: "User", name: externalId }],
-        });
+        const result = await http.createBinding(binding);
         desired = result.binding;
         created = result.created;
         if (!ownsBinding(desired, externalId, hash)) {
           throw new ConnectorError(
             "permanent",
             "system_denied",
-            "Kubernetes RoleBinding does not match the grant",
+            "Kubernetes binding does not match the grant",
           );
         }
       }
@@ -271,7 +255,7 @@ export function createKubernetesConnector(
         throw new ConnectorError(
           "retryable",
           "system_unavailable",
-          "Kubernetes RoleBinding is being deleted",
+          "Kubernetes binding is being deleted",
         );
       }
       const removed = await removeBindings(
@@ -280,7 +264,7 @@ export function createKubernetesConnector(
       return { result: created || removed ? "changed" : "already" };
     },
     async revoke({ externalId }, ref): Promise<MutationResult> {
-      const namespace = mutationNamespace(ref);
+      const { namespace, levels } = mutationScope(ref);
       const reason = subjectReason(externalId);
       if (reason === "account_missing") return { result: "already" };
       if (reason) throw subjectError(reason);
@@ -288,11 +272,11 @@ export function createKubernetesConnector(
       const hash = subjectHash(externalId);
       const bindings = await ownedBindings(namespace, externalId, hash, true);
       const removed = await removeBindings(bindings);
-      const remaining = await http.roleBindings(namespace, { allowMissingNamespace: true });
+      const remaining = await http.bindings(namespace, { allowMissingNamespace: true });
       const unmanaged = remaining.filter(
         (binding) =>
           bindsClusterRole(binding) &&
-          ladder.has(binding.roleRef.name) &&
+          levels.includes(binding.roleRef.name) &&
           binding.subjects.some(
             (subject) => subject.kind === "User" && subject.name === externalId,
           ) &&
@@ -302,14 +286,14 @@ export function createKubernetesConnector(
         throw new ConnectorError(
           "permanent",
           "unmanaged_access",
-          `Kubernetes access remains through RoleBindings: ${unmanaged.map(({ metadata }) => metadata.name).join(", ")}`,
+          `Kubernetes access remains through bindings: ${unmanaged.map(({ metadata }) => metadata.name).join(", ")}`,
         );
       }
       if (remaining.some((binding) => ownsBinding(binding, externalId, hash))) {
         throw new ConnectorError(
           "retryable",
           "system_unavailable",
-          "Kubernetes RoleBinding remains after deletion",
+          "Kubernetes binding remains after deletion",
         );
       }
       return { result: removed ? "changed" : "already" };

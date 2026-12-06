@@ -64,7 +64,10 @@ export const systemDetail = {
   "systemDetail.connection.param.scopeProjects": "Проекты",
   "systemDetail.connection.param.kubernetesServer": "Сервер API Kubernetes",
   "systemDetail.connection.param.kubernetesNamespaces": "Разрешённые пространства имён",
+  "systemDetail.connection.param.kubernetesClusterScope": "Доступ ко\u00a0всему кластеру",
   "systemDetail.connection.param.kubernetesLevels": "Уровни доступа по\u00a0возрастанию",
+  "systemDetail.connection.param.kubernetesClusterLevels":
+    "Уровни доступа к\u00a0кластеру по\u00a0возрастанию",
   "systemDetail.connection.param.kubernetesClaim": "Атрибут OIDC для имени пользователя",
   "systemDetail.connection.param.kubernetesPrefix": "Префикс имени пользователя",
   "systemDetail.connection.param.kubernetesDeniedNamespaces": "Исключённые пространства имён",

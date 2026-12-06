@@ -6,6 +6,7 @@ import {
   ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
 import { z } from "zod";
+import { userBinding } from "./binding";
 import { type KubernetesHttp, type ResourceAttributes, type ResourceRule, rbacGroup } from "./http";
 import type { KubernetesConnection } from "./schema";
 
@@ -48,14 +49,23 @@ function hasRule(
   );
 }
 
-function deniedProbes(namespaces: readonly string[]): readonly ResourceAttributes[] {
+function deniedProbes(connection: KubernetesConnection): readonly ResourceAttributes[] {
+  const { cluster, namespaces } = connection.scope;
+  const clusterDenied =
+    cluster === true ? ["update", "patch", "deletecollection"] : ["create", "delete"];
   return [
     { group: rbacGroup, verb: "create", resource: "rolebindings", namespace: "kube-system" },
+    { group: rbacGroup, verb: "delete", resource: "rolebindings", namespace: "kube-system" },
     { group: rbacGroup, verb: "bind", resource: "clusterroles", name: "cluster-admin" },
     { group: rbacGroup, verb: "escalate", resource: "clusterroles" },
     { group: "", verb: "impersonate", resource: "users" },
-    { group: rbacGroup, verb: "create", resource: "clusterrolebindings" },
-    ...namespaces.flatMap((namespace) => [
+    ...clusterDenied.map((verb) => ({ group: rbacGroup, verb, resource: "clusterrolebindings" })),
+    ...(cluster === true
+      ? connection.levels
+          .filter((name) => !connection.clusterLevels.includes(name))
+          .map((name) => ({ group: rbacGroup, verb: "bind", resource: "clusterroles", name }))
+      : []),
+    ...[...new Set(namespaces)].flatMap((namespace) => [
       {
         group: rbacGroup,
         verb: "bind",
@@ -63,7 +73,12 @@ function deniedProbes(namespaces: readonly string[]): readonly ResourceAttribute
         name: "cluster-admin",
         namespace,
       },
-      { group: rbacGroup, verb: "update", resource: "rolebindings", namespace },
+      ...["update", "patch", "deletecollection"].map((verb) => ({
+        group: rbacGroup,
+        verb,
+        resource: "rolebindings",
+        namespace,
+      })),
     ]),
   ];
 }
@@ -89,11 +104,13 @@ export async function checkKubernetes(
   http: KubernetesHttp,
   connection: KubernetesConnection,
   token: string,
+  checkNamespaceFence: boolean,
 ): Promise<ConnectionCheck> {
   const warnings = new Set<ConnectionCheckWarning>();
   const missingPermissions = new Set<ConnectionCheckPermission>();
   const namespaces = [...new Set(connection.scope.namespaces)];
   const required: readonly (ResourceAttributes & { permission: ConnectionCheckPermission })[] = [
+    { verb: "get", resource: "rolebindings", permission: "groups_view_members" },
     { verb: "list", resource: "rolebindings", permission: "groups_view_members" },
     { verb: "create", resource: "rolebindings", permission: "groups_manage_memberships" },
     { verb: "delete", resource: "rolebindings", permission: "groups_manage_memberships" },
@@ -104,8 +121,13 @@ export async function checkKubernetes(
       permission: "roles_bind" as const,
     })),
   ];
+  const clusterEnabled = connection.scope.cluster === true;
+  const roleNames = clusterEnabled
+    ? new Set([...connection.levels, ...connection.clusterLevels])
+    : connection.levels;
   const credentialExpiresAt = credentialExpiry(token);
   let version: string | undefined;
+  let fenceMissing = false;
   try {
     version = await http.version();
     const parsed = /^v(\d+)\.(\d+)\./.exec(version);
@@ -128,14 +150,49 @@ export async function checkKubernetes(
       }
     }
 
-    for (const level of connection.levels) {
+    if (clusterEnabled) {
+      for (const { permission, ...attributes } of [
+        ...required
+          .filter(({ resource }) => resource === "rolebindings")
+          .map((probe) => ({
+            ...probe,
+            resource: "clusterrolebindings",
+          })),
+        ...connection.clusterLevels.map((name) => ({
+          verb: "bind",
+          resource: "clusterroles",
+          name,
+          permission: "roles_bind" as const,
+        })),
+      ]) {
+        if (!(await http.allowed({ ...attributes, group: rbacGroup }))) {
+          missingPermissions.add(permission);
+        }
+      }
+    }
+
+    for (const level of roleNames) {
       const outcome = await probeNamedRead(() => http.clusterRoleExists(level));
       if (outcome === "denied") missingPermissions.add("roles_view");
       if (outcome === "missing") warnings.add("level_roles_missing");
     }
 
-    for (const probe of deniedProbes(namespaces)) {
+    for (const probe of deniedProbes(connection)) {
       if (await http.allowed(probe)) warnings.add("permissions_excessive");
+    }
+    const subject = `${connection.subject.prefix}verify-${crypto.randomUUID()}`;
+    const scopes = [
+      ...(clusterEnabled ? [{ namespace: undefined, levels: connection.clusterLevels }] : []),
+      ...(checkNamespaceFence
+        ? namespaces.map((namespace) => ({ namespace, levels: connection.levels }))
+        : []),
+    ];
+    for (const { namespace, levels } of scopes) {
+      const level = levels[0];
+      if (level && !(await http.fenceActive(userBinding(namespace, level, subject)))) {
+        fenceMissing = true;
+        warnings.add("permissions_excessive");
+      }
     }
   } catch (error) {
     if (!(error instanceof ConnectorError)) throw error;
@@ -166,7 +223,7 @@ export async function checkKubernetes(
     warnings: [...warnings],
     credentialExpiresAt,
   };
-  return missingPermissions.size > 0
+  return missingPermissions.size > 0 || fenceMissing
     ? { ...details, missingPermissions: [...missingPermissions], error: { code: "system_denied" } }
     : { ...details, missingPermissions: [] };
 }
