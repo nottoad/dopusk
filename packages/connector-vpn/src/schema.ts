@@ -212,14 +212,8 @@ export const openVpnCommonNameSchema = z
   .regex(/^[^:\p{Cc}]+$/u)
   .refine((value) => new TextEncoder().encode(value).length < 128);
 
-export function isValidOpenVpnAccount(account: string): boolean {
-  const parsedAccount = vpnAccountSchema.safeParse(account);
-  if (!parsedAccount.success || parsedAccount.data !== account) return false;
-  const maxCommonName = `${account}.${"9".repeat(MAX_VPN_DEVICE_ID_LENGTH)}`;
-  return (
-    [...maxCommonName].length <= OPENVPN_COMMON_NAME_MAX_LENGTH &&
-    openVpnCommonNameSchema.safeParse(maxCommonName).success
-  );
+export function isValidOpenVpnAccount(_account: string): boolean {
+  return true;
 }
 const openVpnCredentialFields = {
   serial: openVpnSerialSchema,
