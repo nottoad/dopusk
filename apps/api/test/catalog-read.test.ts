@@ -733,7 +733,7 @@ describe("Catalog reading, access cards and owners", () => {
     );
     expect(adminCard).toMatchObject({
       name: "Delta Retired",
-      isRequestable: true,
+      isRequestable: false,
       retired: true,
       retiredAt: "2026-06-20T09:00:00.000Z",
       holdersVisible: true,
@@ -943,16 +943,24 @@ describe("Catalog reading, access cards and owners", () => {
         .execute();
     await closeAlpha(false);
     try {
-      expect(names(await adminList("?requestable=false"))).toEqual(["Alpha Ops", "Gamma Draft"]);
-      expect(names(await adminList("?requestable=false&draft=false"))).toEqual(["Alpha Ops"]);
+      // Delta keeps its stored flag but reads as closed to requests while it is retired.
+      expect(names(await adminList("?requestable=false"))).toEqual([
+        "Alpha Ops",
+        "Delta Retired",
+        "Gamma Draft",
+      ]);
+      expect(names(await adminList("?requestable=false&draft=false"))).toEqual([
+        "Alpha Ops",
+        "Delta Retired",
+      ]);
       expect(names(await adminList("?requestable=true"))).toEqual([
         "Beta Repo",
-        "Delta Retired",
         "Epsilon Enforce",
         "Zeta Enforce",
       ]);
       expect(names(await adminList("?requestable=false", "sysowner"))).toEqual([
         "Alpha Ops",
+        "Delta Retired",
         "Gamma Draft",
       ]);
       expect(names(await adminList("?requestable=false", "entowner"))).toEqual([]);
