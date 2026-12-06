@@ -2,6 +2,7 @@ import type {
   ConnectorErrorReason,
   ImportGroupPreviewItem,
   ImportGroupSkipReason,
+  ImportGroupSuggestionReason,
   ImportGroupsApplyResponse,
   ImportMemberOrphan,
   ImportMembersApplyResponse,
@@ -21,7 +22,7 @@ import {
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { type ReactElement, useMemo } from "react";
+import { type ReactElement, type Ref, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
 import { meQueryOptions } from "../../services";
 import { ResourceLink } from "../links";
@@ -82,6 +83,13 @@ export function renderGroupSkipReason(reason: ImportGroupSkipReason, t: Translat
   }
 }
 
+export function renderGroupSuggestionReason(reason: ImportGroupSuggestionReason, t: TranslateFn) {
+  switch (reason) {
+    case "owner_only":
+      return <span className="sm mu">{t("catalogImport.suggestionReason.owner_only")}</span>;
+  }
+}
+
 function renderOrphanReason(reason: ImportOrphanReason, t: TranslateFn): ReactElement {
   return (
     <StatusBadge
@@ -130,12 +138,14 @@ export function TableCheckbox({
   disabled = false,
   ariaLabel,
   mobileLabel,
+  inputRef,
   onToggle,
 }: {
   checked: boolean;
   disabled?: boolean;
   ariaLabel: string;
   mobileLabel?: string;
+  inputRef?: Ref<HTMLInputElement>;
   onToggle: () => void;
 }) {
   return (
@@ -149,6 +159,7 @@ export function TableCheckbox({
         }}
       >
         <input
+          ref={inputRef}
           type="checkbox"
           checked={checked}
           disabled={disabled}

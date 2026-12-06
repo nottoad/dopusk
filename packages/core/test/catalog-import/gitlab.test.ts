@@ -352,3 +352,111 @@ it("normalizes whitespace in scoped paths", async () => {
     ),
   ).toMatchObject({ created: 2, disappeared: [] });
 });
+
+it("reports owner_only suggestionReason when uncovered GitLab members are all owners", async () => {
+  const { db, system, objects, options } = await setup();
+  await applySystemSnapshot(db, {
+    systemId: system.id,
+    systemCode: "gitlab",
+    identitySystemCode: "keycloak",
+    objects,
+    membersByGroup: new Map([
+      [
+        "group:team",
+        [
+          { account: { externalId: "1", login: "pilot-alice" }, attrs: { level: "developer" } },
+          { account: { externalId: "2", login: "pilot-bob" }, attrs: { level: "developer" } },
+          { account: { externalId: "3", login: "pilot-carol" }, attrs: { level: "owner" } },
+        ],
+      ],
+      [
+        "project:team/app",
+        [
+          { account: { externalId: "1", login: "pilot-alice" }, attrs: { level: "owner" } },
+          { account: { externalId: "2", login: "pilot-bob" }, attrs: { level: "developer" } },
+        ],
+      ],
+    ]),
+    clock,
+  });
+
+  const firstPreview = await previewGroupImport(db, actor, "gitlab", options);
+  const teamGroup = firstPreview.groups.find((group) => group.path === "group:team");
+  const appProject = firstPreview.groups.find((group) => group.path === "project:team/app");
+  const emptyGroup = firstPreview.groups.find((group) => group.path === "group:empty");
+
+  expect(teamGroup).toMatchObject({
+    recommended: true,
+    covered: 0,
+    elevated: 0,
+    onlyHere: 3,
+    suggestedAccessLevel: "developer",
+    suggestedMaxLevel: "developer",
+  });
+  expect(teamGroup && "suggestionReason" in teamGroup).toBe(false);
+
+  expect(appProject).toMatchObject({
+    parentPath: "group:team",
+    recommended: true,
+    covered: 1,
+    elevated: 1,
+    onlyHere: 0,
+    suggestedAccessLevel: null,
+    suggestedMaxLevel: null,
+    suggestionReason: "owner_only",
+  });
+
+  expect(emptyGroup).toMatchObject({
+    recommended: true,
+    covered: 0,
+    elevated: 0,
+    onlyHere: 0,
+    suggestedAccessLevel: null,
+    suggestedMaxLevel: null,
+  });
+  expect(emptyGroup && "suggestionReason" in emptyGroup).toBe(false);
+
+  await applySystemSnapshot(db, {
+    systemId: system.id,
+    systemCode: "gitlab",
+    identitySystemCode: "keycloak",
+    objects,
+    membersByGroup: new Map([
+      [
+        "group:team",
+        [{ account: { externalId: "3", login: "pilot-carol" }, attrs: { level: "owner" } }],
+      ],
+    ]),
+    clock,
+  });
+
+  const secondPreview = await previewGroupImport(db, actor, "gitlab", options);
+  expect(secondPreview.groups.find((group) => group.path === "group:team")).toMatchObject({
+    recommended: true,
+    covered: 0,
+    elevated: 0,
+    onlyHere: 1,
+    suggestedAccessLevel: null,
+    suggestedMaxLevel: null,
+    suggestionReason: "owner_only",
+  });
+
+  await applyGroupImport(
+    db,
+    actor,
+    { system: "gitlab", paths: ["group:team"], accessLevels: { "group:team": "owner" } },
+    options,
+  );
+  const thirdPreview = await previewGroupImport(db, actor, "gitlab", options);
+  const existingTeam = thirdPreview.groups.find((group) => group.path === "group:team");
+  expect(existingTeam).toMatchObject({
+    state: "exists",
+    recommended: false,
+    covered: 0,
+    elevated: 0,
+    onlyHere: 1,
+    suggestedAccessLevel: null,
+    suggestedMaxLevel: null,
+  });
+  expect(existingTeam && "suggestionReason" in existingTeam).toBe(false);
+});

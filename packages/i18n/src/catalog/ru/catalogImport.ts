@@ -61,6 +61,13 @@ export const catalogImport = {
   "catalogImport.step1.subgroupsOne": "Доступ к\u00a0{count} подгруппе через {name}",
   "catalogImport.step1.subgroupsFew": "Доступ к\u00a0{count} подгруппам через {name}",
   "catalogImport.step1.subgroupsOther": "Доступ к\u00a0{count} подгруппам через {name}",
+  "catalogImport.step1.autoItemsOne":
+    "Также автоматически выбран {count}\u00a0рекомендованный объект",
+  "catalogImport.step1.autoItemsFew":
+    "Также автоматически выбрано {count}\u00a0рекомендованных объекта",
+  "catalogImport.step1.autoItemsOther":
+    "Также автоматически выбрано {count}\u00a0рекомендованных объектов",
+  "catalogImport.step1.topLevelOnly": "Только верхний уровень",
   "catalogImport.step1.stateNew": "Новая",
   "catalogImport.step1.stateExists": "Уже в\u00a0каталоге",
   "catalogImport.step1.stateExcluded": "Исключена",
@@ -69,6 +76,7 @@ export const catalogImport = {
   "catalogImport.step1.grpExcludedNote": "исключены по\u00a0конфигурации",
   "catalogImport.skipReason.forbidden_role":
     "Не\u00a0импортирована: в\u00a0группе запрещённая роль. Уберите роль в\u00a0системе или добавьте группу в\u00a0список исключений.",
+  "catalogImport.suggestionReason.owner_only": "Уровень Owner выбирается вручную",
   "catalogImport.step1.emptyTitle": "В\u00a0снимке нет объектов",
   "catalogImport.step1.emptyBody": "Обновите снимок или выберите другую систему.",
   "catalogImport.step1.selectionCount": "Выбрано {selected}\u00a0из\u00a0{total}\u00a0доступных",

@@ -59,6 +59,10 @@ export const catalogImport = {
   "catalogImport.step1.subgroupsOne": "Access to {count} subgroup through {name}",
   "catalogImport.step1.subgroupsFew": "Access to {count} subgroups through {name}",
   "catalogImport.step1.subgroupsOther": "Access to {count} subgroups through {name}",
+  "catalogImport.step1.autoItemsOne": "Also selected {count} recommended item automatically",
+  "catalogImport.step1.autoItemsFew": "Also selected {count} recommended items automatically",
+  "catalogImport.step1.autoItemsOther": "Also selected {count} recommended items automatically",
+  "catalogImport.step1.topLevelOnly": "Top level only",
   "catalogImport.step1.stateNew": "New",
   "catalogImport.step1.stateExists": "Already in catalog",
   "catalogImport.step1.stateExcluded": "Excluded",
@@ -67,6 +71,7 @@ export const catalogImport = {
   "catalogImport.step1.grpExcludedNote": "excluded by configuration",
   "catalogImport.skipReason.forbidden_role":
     "Not imported: the group has a forbidden role. Remove the role in the system or add the group to the exclusion list.",
+  "catalogImport.suggestionReason.owner_only": "Owner level is chosen manually",
   "catalogImport.step1.emptyTitle": "No items in the snapshot",
   "catalogImport.step1.emptyBody": "Refresh the snapshot or choose another system.",
   "catalogImport.step1.selectionCount": "{selected} of {total} available selected",

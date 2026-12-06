@@ -147,7 +147,16 @@ async function findPersonByIdentityExternalAccount(
       eb.or([
         eb("external_account.created_by_dopusk", "=", true),
         eb.and([
-          eb("person.email", "is", null),
+          // An address written from this account's confirmed snapshot keeps the link trusted
+          // while the identity provider changes it again and awaits confirmation.
+          eb.or([
+            eb("person.email", "is", null),
+            eb(
+              sql`lower(${sql.ref("person.email")})`,
+              "=",
+              sql.ref("external_account.synced_email"),
+            ),
+          ]),
           eb.exists(
             eb
               .selectFrom("access_grant")

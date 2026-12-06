@@ -3,6 +3,10 @@ export const audit = {
   "audit.field.yes": "Yes",
   "audit.field.no": "No",
   "audit.field.empty": "none",
+  "audit.field.email": "Email",
+  "audit.field.fullName": "Full name",
+  "audit.field.title": "Position",
+  "audit.field.team": "Team",
   // Audit log (/audit)
   "audit.title": "Audit log",
   "audit.readOnlyNote": "Read-only: events cannot be edited or deleted.",

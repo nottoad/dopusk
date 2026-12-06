@@ -1,4 +1,5 @@
 import { createHash, type KeyObject, randomBytes, sign } from "node:crypto";
+import { OPENVPN_COMMON_NAME_MAX_LENGTH } from "./schema";
 
 const basicConstraintsOid = oid(0x55, 0x1d, 0x13);
 const keyUsageOid = oid(0x55, 0x1d, 0x0f);
@@ -33,7 +34,7 @@ export function encodeName(commonName: string): Buffer {
   if (!commonName.trim() || /\p{Cc}/u.test(commonName)) {
     throw new Error("Expected a non-empty certificate common name without control characters");
   }
-  if ([...commonName].length > 64) {
+  if ([...commonName].length > OPENVPN_COMMON_NAME_MAX_LENGTH) {
     throw new Error("Certificate common name must be at most 64 characters");
   }
   return sequence(der(0x31, sequence(oid(0x55, 0x04, 0x03), der(0x0c, Buffer.from(commonName)))));

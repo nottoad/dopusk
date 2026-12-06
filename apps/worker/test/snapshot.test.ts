@@ -264,7 +264,11 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
     await tdb?.stop();
   }, 60_000);
 
-  function buildConfig(interval = "15m", notifications: string[] = []) {
+  function buildConfig(
+    interval = "15m",
+    notifications: string[] = [],
+    connectionExtra: string[] = [],
+  ) {
     return loadConfig(
       {
         DOPUSK_ENV: "test",
@@ -289,6 +293,7 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
           "    type: fake",
           "    connection:",
           `      baseUrl: http://127.0.0.1:${fakeServer.port}`,
+          ...connectionExtra,
           "    secrets:",
           "      tokenEnv: FAKE_SECRET",
           ...notifications,
@@ -1100,4 +1105,77 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
       },
     ]);
   });
+  it("syncs the profile of linked people from the identity account using the connection name format", async () => {
+    const config = buildConfig("15m", [], ["      nameFormat: firstLast"]);
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "sync.worker", full_name: "Old Name", status: "active" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: "worker-sync-1",
+        login: "sync.worker",
+        person_id: person.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    const fake = new FakeConnector({ accounts: [], groups: {}, roles: [], members: {} });
+    const connector: FakeConnector = Object.assign(Object.create(fake), {
+      listObjects: async () => [
+        {
+          kind: "account",
+          externalId: "worker-sync-1",
+          name: "sync.worker",
+          attrs: {
+            login: "sync.worker",
+            email: "Sync.Worker@Example.com",
+            emailVerified: true,
+            firstName: "Anna",
+            lastName: "Ivanova",
+          },
+        },
+      ],
+      listMembers: async () => [],
+    });
+    serverMode = "all-404";
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config,
+      resolveConnector: () => connector,
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    await runner.start();
+    try {
+      const { taskId } = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "fake-sys");
+      const row = await waitForTask(tdb, taskId);
+      expect(row.status).toBe("done");
+      expect(row.result).toMatchObject({ peopleUpdated: 1, peopleEmailConflicts: 0 });
+    } finally {
+      await runner.stop();
+    }
+
+    const synced = await tdb.ownerDb
+      .selectFrom("person")
+      .select(["full_name", "email"])
+      .where("id", "=", person.id)
+      .executeTakeFirstOrThrow();
+    expect(synced).toEqual({ full_name: "Anna Ivanova", email: "sync.worker@example.com" });
+  }, 30_000);
 });

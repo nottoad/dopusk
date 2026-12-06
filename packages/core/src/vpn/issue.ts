@@ -1,12 +1,15 @@
 import { type AppConfig, parseMailbox, redactSecrets } from "@dopusk/config";
 import type { ConnectorAccount, GrantOptions } from "@dopusk/connector-kit";
 import {
+  isValidOpenVpnAccount,
+  renderOpenVpnProfile,
   renderTunnelProfile,
-  tunnelProfileSnapshotSchema,
+  type TunnelProfileEndpoint,
   type VpnExternalRef,
   type VpnProfileEndpoint,
   type VpnProfileSealContext,
   vpnExternalRefSchema,
+  vpnProfileSnapshotSchema,
 } from "@dopusk/connector-vpn/schema";
 import type { DB } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
@@ -68,6 +71,27 @@ interface BrowserProfileOptions {
   ) => Promise<void>;
 }
 
+export interface OpenVpnIssuedCredentials {
+  readonly publicKey: string;
+  readonly privateKey: string;
+  readonly certificate: string;
+  readonly serial: string;
+  readonly notAfter: Date;
+  readonly issuer: string;
+  readonly controlChannelKey: string;
+  readonly fingerprint: string;
+}
+
+export interface OpenVpnProfileOptions {
+  issueCertificate: (input: {
+    systemCode: string;
+    endpoint: string;
+    commonName: string;
+    now: Date;
+    days: number;
+  }) => Promise<OpenVpnIssuedCredentials> | OpenVpnIssuedCredentials;
+}
+
 export interface VpnProfileOptions {
   systems: AppConfig["systems"];
   identitySystem: string;
@@ -75,6 +99,7 @@ export interface VpnProfileOptions {
   secretValues?: readonly string[];
   logger?: AuditLogger;
   generateKeys: () => ProfileKeys;
+  openVpn?: OpenVpnProfileOptions;
   browser?: BrowserProfileOptions;
   apply: (
     systemCode: string,
@@ -172,7 +197,7 @@ async function createDevice(
   task: ProfileTask,
   personId: string,
   target: Awaited<ReturnType<typeof loadTarget>>,
-  settings: VpnProfileEndpoint,
+  settings: TunnelProfileEndpoint,
   publicKey: string,
   clock: Clock,
 ) {
@@ -400,6 +425,11 @@ async function reserveBrowserDevice(
     if (person.status === "disabled" || !vpnGrantIsActive(grant, clock.now())) return;
     const target = await loadTarget(trx, grant.entitlement_id);
     const settings = readProfileSettings(target, options);
+    if (settings.protocol === "openvpn") {
+      throw new TaskError("permanent", "VPN browser delivery is unavailable", {
+        code: "vpn_endpoint_unknown",
+      });
+    }
     const keys = await delivery.generateKeys(payload.devicePublicKey, payload.recipientKey);
     const device = await createDevice(
       trx,
@@ -495,11 +525,11 @@ export async function issueVpnProfile(
       }
       const target = await loadTarget(trx, grant.entitlement_id);
       const settings = readProfileSettings(target, options);
-      const keys = browser?.keys ?? options.generateKeys();
-      const device =
-        reservedDevice ??
-        (await createDevice(trx, task, person.id, target, settings, keys.publicKey, clock));
-      const { id, address } = device;
+      if (browser && settings.protocol === "openvpn") {
+        throw new TaskError("permanent", "VPN browser delivery is unavailable", {
+          code: "vpn_endpoint_unknown",
+        });
+      }
 
       const snapshot = await trx
         .selectFrom("external_object")
@@ -509,42 +539,139 @@ export async function issueVpnProfile(
         .where("parent_external_id", "=", "")
         .where("external_id", "=", target.ref.object)
         .executeTakeFirst();
-      const parsed = tunnelProfileSnapshotSchema.safeParse(snapshot?.attrs);
+      const parsed = vpnProfileSnapshotSchema.safeParse(snapshot?.attrs);
       if (!parsed.success || parsed.data.protocol !== settings.protocol) {
         throw new TaskError("retryable", "VPN server snapshot is unavailable", {
           code: "system_unavailable",
         });
       }
 
-      const secretValues = [...(options.secretValues ?? []), keys.privateKey, keys.presharedKey];
-      const profile = renderTunnelProfile({
-        ...settings,
-        ...keys,
-        address,
-        server: parsed.data.server,
-      });
-      const sealed = browser
-        ? await browser.delivery.seal(profile, browser.payload.recipientKey, {
-            deviceId: id,
-            grantId: task.grantId,
-            taskId: task.id,
-            personId: person.id,
-            deviceKeyFingerprint: keys.fingerprint,
-          })
-        : undefined;
+      const account = await loadAccount(trx, target.id, person);
+      let id: string;
+      let keyFingerprint: string;
+      let secretValues: string[];
+      let profile: string;
+      let sealed: Buffer | undefined;
+      let presharedKey: string | undefined;
+
+      if (settings.protocol === "openvpn" && parsed.data.protocol === "openvpn") {
+        if (!options.openVpn) {
+          throw new TaskError("permanent", "OpenVPN certificate signing is unavailable", {
+            code: "vpn_endpoint_unknown",
+          });
+        }
+        if (!isValidOpenVpnAccount(account.externalId)) {
+          throw new TaskError(
+            "permanent",
+            "VPN account cannot be used for an OpenVPN certificate common name",
+            { code: "vpn_account_unsupported" },
+          );
+        }
+        const activeDevices = await activeVpnDeviceCount(
+          trx,
+          person.id,
+          target.id,
+          target.ref.object,
+        );
+        if (activeDevices >= settings.maxDevicesPerPerson) {
+          throw new TaskError("permanent", "VPN device limit reached", {
+            code: "vpn_device_limit",
+          });
+        }
+
+        const now = clock.now();
+        ({ id } = await trx
+          .selectNoFrom(
+            sql<string>`nextval(pg_get_serial_sequence('vpn_device', 'id'))::text`.as("id"),
+          )
+          .executeTakeFirstOrThrow());
+        const issued = await options.openVpn.issueCertificate({
+          systemCode: target.code,
+          endpoint: target.ref.object,
+          commonName: `${account.externalId}.${id}`,
+          now,
+          days: settings.certLifetimeDays,
+        });
+        secretValues = [
+          ...(options.secretValues ?? []),
+          issued.privateKey,
+          issued.controlChannelKey,
+        ];
+        const inserted = await sql<{ id: string }>`
+          INSERT INTO vpn_device (
+            id, grant_id, person_id, system_id, endpoint, protocol, name, origin,
+            public_key, cert_serial, certificate, cert_not_after, cert_issuer, created_at
+          )
+          OVERRIDING SYSTEM VALUE
+          VALUES (
+            ${id}, ${task.grantId}, ${person.id}, ${target.id}, ${target.ref.object},
+            ${"openvpn"}, ${deviceName(task)}, ${"emailed"},
+            ${issued.publicKey}, ${issued.serial}, ${issued.certificate}, ${issued.notAfter},
+            ${issued.issuer}, ${now}
+          )
+          ON CONFLICT (system_id, endpoint, public_key) WHERE revoked_at IS NULL DO NOTHING
+          RETURNING id::text AS id
+        `.execute(trx);
+        if (!inserted.rows[0]?.id) {
+          throw new TaskError("retryable", "VPN public key is already in use", {
+            code: "vpn_key_in_use",
+          });
+        }
+        keyFingerprint = issued.fingerprint;
+        profile = renderOpenVpnProfile({
+          proto: settings.proto,
+          publicAddress: settings.publicAddress,
+          serverName: settings.serverName,
+          clientOptions: settings.clientOptions,
+          controlChannel: settings.controlChannel,
+          server: parsed.data.server,
+          certificate: issued.certificate,
+          privateKey: issued.privateKey,
+          controlChannelKey: issued.controlChannelKey,
+        });
+      } else if (settings.protocol !== "openvpn" && parsed.data.protocol !== "openvpn") {
+        const keys = browser?.keys ?? options.generateKeys();
+        const device =
+          reservedDevice ??
+          (await createDevice(trx, task, person.id, target, settings, keys.publicKey, clock));
+        id = device.id;
+        keyFingerprint = keys.fingerprint;
+        presharedKey = keys.presharedKey;
+        secretValues = [...(options.secretValues ?? []), keys.privateKey, keys.presharedKey];
+        profile = renderTunnelProfile({
+          ...settings,
+          ...keys,
+          address: device.address,
+          server: parsed.data.server,
+        });
+        sealed = browser
+          ? await browser.delivery.seal(profile, browser.payload.recipientKey, {
+              deviceId: id,
+              grantId: task.grantId,
+              taskId: task.id,
+              personId: person.id,
+              deviceKeyFingerprint: keys.fingerprint,
+            })
+          : undefined;
+      } else {
+        throw new TaskError("retryable", "VPN server snapshot is unavailable", {
+          code: "system_unavailable",
+        });
+      }
 
       const devices = await readActiveGrantDevices(trx, task.grantId);
-      const account = await loadAccount(trx, target.id, person);
       signal.throwIfAborted();
       await applyDevices(
         options,
         target,
         account,
-        devices.map((device) =>
-          device.id === id && device.protocol !== "openvpn"
-            ? { ...device, reserved: undefined, presharedKey: keys.presharedKey }
-            : device,
-        ),
+        presharedKey === undefined
+          ? devices
+          : devices.map((device) =>
+              device.id === id && device.protocol !== "openvpn"
+                ? { ...device, reserved: undefined, presharedKey }
+                : device,
+            ),
         secretValues,
       );
 
@@ -612,7 +739,7 @@ export async function issueVpnProfile(
             taskId: task.id,
             grantId: task.grantId,
             endpoint: target.ref.object,
-            keyFingerprint: keys.fingerprint,
+            keyFingerprint,
             ...(payload.delivery === "download"
               ? { delivery: "download" }
               : { recipientDomain: email?.slice(email.lastIndexOf("@") + 1).toLowerCase() }),

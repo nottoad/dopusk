@@ -45,6 +45,7 @@ import {
   asTermPolicy,
   type CatalogDb,
   capMode,
+  isRequestable,
   loadDetail,
   loadSystem,
   resolveApprovalsRequired,
@@ -146,10 +147,15 @@ function catalogQuery(db: CatalogDb, system?: string) {
   return system === undefined ? builder : builder.where("target_system.code", "=", system);
 }
 
+function requestableFilter(eb: CatalogEb) {
+  return eb.and([
+    eb("entitlement.is_requestable", "=", true),
+    eb("entitlement.retired_at", "is", null),
+  ]);
+}
+
 function requestableCatalogQuery(db: CatalogDb, system?: string) {
-  return catalogQuery(db, system)
-    .where("entitlement.is_requestable", "=", true)
-    .where("entitlement.retired_at", "is", null);
+  return catalogQuery(db, system).where((eb) => requestableFilter(eb));
 }
 
 function tagFilter(tag: string | string[]): RawBuilder<boolean> {
@@ -464,7 +470,7 @@ function toAdminItem(
     ...toCatalogItem(row, owners, settings, config),
     externalObject: externalObject(row.external_ref) ?? "",
     termPolicy: asTermPolicy(row.term_policy),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     draft: isDraft(row),
     reconcileMode,
     effectiveMode: capMode(reconcileMode, ceiling),
@@ -635,7 +641,7 @@ export async function getCatalogItem(
     ...coverage(row.id),
     ...(isDraft(row) && !isPrivileged ? { tags: [] } : {}),
     ...(markers ? markersFor(markers, row.id, true) : {}),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     holdersCount: holdersVisible ? holders : 0,
     holdersVisible,
     retired: row.retired_at !== null,
@@ -691,7 +697,9 @@ export async function listAdminCatalog(
   }
   const requestable = query.requestable;
   if (requestable !== undefined) {
-    builder = builder.where("entitlement.is_requestable", "=", requestable);
+    builder = builder.where((eb) =>
+      requestable ? requestableFilter(eb) : eb.not(requestableFilter(eb)),
+    );
   }
   const noOwners = query.noOwners;
   if (noOwners !== undefined) {

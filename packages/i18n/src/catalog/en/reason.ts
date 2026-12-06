@@ -76,6 +76,9 @@ export const reason = {
   "reason.connector.vpn_address_pool_exhausted": "the VPN address pool has no free addresses",
   "reason.connector.vpn_device_limit": "too many VPN devices",
   "reason.connector.vpn_key_in_use": "the VPN public key is already in use",
+  "reason.connector.vpn_account_unsupported": "the VPN account cannot be used for OpenVPN",
+  "reason.connector.vpn_account_unsupported.action":
+    "Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry",
   "reason.connector.system_unavailable": "the system is unavailable",
   "reason.connector.system_unavailable.action": "Retry later",
   "reason.connector.ssh_grant_inactive": "the selected SSH access is no longer active",
@@ -258,6 +261,8 @@ export const reason = {
   "reason.auth.no_approved_item": "No item is approved yet",
   "reason.auth.account_not_failed": "Account creation can be retried only after it fails",
   "reason.auth.already_requested": "This access is already requested for the recipient",
+  "reason.auth.not_requestable":
+    "This access can no longer be requested. Remove it from the request.",
   "reason.auth.nothing_to_cancel": "Nothing to cancel: the items no longer await a decision",
   "reason.auth.login_taken": "The login is already taken",
   "reason.auth.email_taken": "The email is already taken",

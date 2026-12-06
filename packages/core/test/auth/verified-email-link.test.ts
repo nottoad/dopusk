@@ -501,6 +501,97 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
     ).toEqual({ allowed: false, reason: "registration_closed" });
   });
 
+  it("keeps the first sign-in of an imported linked account when its address is confirmed and then changes", async () => {
+    const importedPerson = await insertPerson("n202.imported", null);
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: keycloakSystemId,
+        code: "kc-n202-imported",
+        name: "KC N202 Imported",
+        external_ref: JSON.stringify({ object: "/n202-imported" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: keycloakSystemId,
+        external_id: "kc-n202-sub",
+        login: "n202.imported",
+        person_id: importedPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    await db
+      .insertInto("access_grant")
+      .values({
+        person_id: importedPerson.id,
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .execute();
+
+    const snapshotWith = (email: string, emailVerified: boolean) =>
+      applySystemSnapshot(db, {
+        systemId: keycloakSystemId,
+        systemCode: "keycloak",
+        identitySystemCode: "keycloak",
+        objects: [
+          {
+            kind: "account",
+            externalId: "kc-n202-sub",
+            name: "n202.imported",
+            attrs: { login: "n202.imported", email, emailVerified, enabled: true },
+          },
+        ],
+        membersByGroup: new Map(),
+        clock,
+      });
+    const signIn = (email: string) =>
+      evaluateOidcSignIn(db, {
+        action: "create-user",
+        sub: "kc-n202-sub",
+        email,
+        emailVerified: false,
+        identitySystem: "keycloak",
+        clock,
+      });
+    const allowed = {
+      allowed: true,
+      matchedStep: "external_account",
+      personId: importedPerson.id,
+    } as const;
+
+    await snapshotWith("n202.first@example.com", false);
+    expect(await signIn("n202.first@example.com")).toEqual(allowed);
+
+    await snapshotWith("n202.first@example.com", true);
+    const confirmed = await db
+      .selectFrom("person")
+      .select("email")
+      .where("id", "=", importedPerson.id)
+      .executeTakeFirstOrThrow();
+    expect(confirmed.email).toBe("n202.first@example.com");
+    expect(await signIn("n202.first@example.com")).toEqual(allowed);
+
+    await snapshotWith("n202.second@example.com", false);
+    expect(await signIn("n202.second@example.com")).toEqual(allowed);
+
+    // An address an admin sets afterwards is not the one the account confirmed: back to refused.
+    await db
+      .updateTable("person")
+      .set({ email: "n202.admin@example.com" })
+      .where("id", "=", importedPerson.id)
+      .execute();
+    expect(await signIn("n202.second@example.com")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+  });
+
   it("allows Step 2 sign-in for accounts linked by real applyMemberImport (F3)", async () => {
     const existingVerified = await insertPerson("f3.existing", "f3.existing@example.com");
     const importEnt = await db

@@ -233,6 +233,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `vpn_address_pool_exhausted` | the VPN address pool has no free addresses | — |
 | `vpn_device_limit` | too many VPN devices | Remove a VPN device before sending a new profile |
 | `vpn_key_in_use` | the VPN public key is already in use | — |
+| `vpn_account_unsupported` | the VPN account cannot be used for OpenVPN | Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |
@@ -400,6 +401,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |
 | `already_requested` | This access is already requested for the recipient | Request step 3 |
+| `not_requestable` | This access can no longer be requested. Remove it from the request. | Onboarding (access list), Request step 3 |
 | `nothing_to_cancel` | Nothing to cancel: the items no longer await a decision | Request progress (toast) |
 | `login_taken` | The login is already taken | Onboarding form field |
 | `email_taken` | The email is already taken | Same |
@@ -416,11 +418,12 @@ Approver rejections carry user comments verbatim rather than system reason codes
 
 ### 4.7. Import
 
-Sources are `skipReason` and `warnings` on `GET /api/admin/catalog/import/preview` and `orphans[].reason` on member import.
+Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/catalog/import/preview` and `orphans[].reason` on member import.
 
 | Code | EN text | Where shown |
 |---|---|---|
 | `forbidden_role` | Not imported: the group has a forbidden role. Remove the role in the system or add the group to the exclusion list. | Import · Groups step |
+| `owner_only` | Owner level is chosen manually | Import · Groups step |
 | `nested_groups` | Indirect members · Observe only | Import · Group warning |
 | `external_members` | External members · Review in Reconciliation | Import · Group warning |
 | `external_member` | External member | Import · Unlinked account reason |

@@ -543,7 +543,8 @@ CREATE TABLE public.external_account (
     person_id bigint,
     created_by_dopusk boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    disabled_at timestamp with time zone
+    disabled_at timestamp with time zone,
+    synced_email text
 );
 
 

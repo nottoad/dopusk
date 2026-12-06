@@ -294,6 +294,12 @@ export function capMode(mode: ReconcileMode, ceiling: ReconcileMode): ReconcileM
   return MODE_RANK[mode] <= MODE_RANK[ceiling] ? mode : ceiling;
 }
 
+// Retirement closes an item for requests without touching its stored flag,
+// so restore re-applies it.
+export function isRequestable(row: Pick<EntitlementRow, "is_requestable" | "retired_at">): boolean {
+  return row.is_requestable && row.retired_at === null;
+}
+
 export function systemCeiling(systemCode: string, config: AppConfig): ReconcileMode {
   const configured = config.systems.find((entry) => entry.code === systemCode);
   return getEffectiveSystemCeiling(
@@ -418,7 +424,7 @@ export async function loadDetail(
     approvalClass,
     approvalsRequired: resolveApprovalsRequired(configuredApprovals, approvalClass, settings),
     ...(configuredApprovals !== null ? { configuredApprovalsRequired: configuredApprovals } : {}),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     draft: !row.is_requestable && row.reconcile_mode === "off",
     managedBy: managedBySchema.parse(row.managed_by),
     reconcileMode,
@@ -626,7 +632,10 @@ export async function updateEntitlement(
             input.approvalsRequired === undefined
               ? current.approvals_required
               : input.approvalsRequired,
-          is_requestable: input.isRequestable ?? current.is_requestable,
+          is_requestable:
+            current.retired_at !== null
+              ? current.is_requestable
+              : (input.isRequestable ?? current.is_requestable),
           managed_by: managedBy,
           reconcile_mode: reconcileMode,
           revision: current.revision + 1,
