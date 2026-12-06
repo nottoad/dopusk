@@ -283,7 +283,15 @@ export function CatalogImportGroupsStep({
   });
 
   const preview = previewQuery.data;
-  const allGroups = preview?.groups ?? [];
+  const allGroups = useMemo(() => {
+    const groups = preview?.groups ?? [];
+    if (selectedSystem?.type !== "kubernetes") return groups;
+    return groups.map((group) =>
+      group.path === "cluster"
+        ? { ...group, name: t("catalogAdmin.form.kubernetesCluster") }
+        : group,
+    );
+  }, [preview, selectedSystem?.type, t]);
 
   const selectablePaths = useMemo(
     () => allGroups.filter(isGroupSelectable).map((g) => g.path),
@@ -615,7 +623,7 @@ function GroupsStepInner({
                   : isGitHub
                     ? "catalogImport.step1.selectGitHubRowAria"
                     : isKubernetes
-                      ? "catalogImport.step2.selectRowAria"
+                      ? "catalogImport.step1.selectKubernetesRowAria"
                       : "catalogImport.step1.selectRowAria",
                 { name: item.name },
               )}
@@ -634,7 +642,7 @@ function GroupsStepInner({
               : isGitHub
                 ? "github.catalog.object"
                 : isKubernetes
-                  ? "catalogAdmin.form.kubernetesNamespace"
+                  ? "catalogAdmin.form.kubernetesObject"
                   : "catalogImport.step1.colGroup",
           ),
         cell: ({ row }) => {

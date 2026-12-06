@@ -1,6 +1,7 @@
 import type { AppConfig } from "@dopusk/config";
 import {
   agentMembersSchema,
+  openVpnSerialSchema,
   tunnelProfileSnapshotSchema,
   tunnelPublicKeySchema,
   VPN_CONNECTOR_TYPE,
@@ -151,9 +152,10 @@ function toDevice(
   );
   const publicKey =
     row.protocol === "openvpn" ? undefined : tunnelPublicKeySchema.safeParse(row.public_key).data;
+  const serial = openVpnSerialSchema.safeParse(row.cert_serial).data;
   const credential = credentials.data?.find((item) =>
     "serial" in item
-      ? row.protocol === "openvpn" && item.serial === row.cert_serial
+      ? row.protocol === "openvpn" && item.serial === serial
       : publicKey !== undefined && item.publicKey === publicKey,
   );
   return {

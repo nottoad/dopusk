@@ -24,7 +24,7 @@ test("Scenario 2: expiry in observe closes the grant and preserves Keycloak memb
 
     const requestId = await submitAccessRequest(
       employeePage,
-      "Keycloak · dev-team-backend",
+      "Dev Team Backend",
       `Need temporary backend access for release hotfix (${employee.username})`,
     );
 

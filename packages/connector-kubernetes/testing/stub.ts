@@ -10,11 +10,15 @@ const token = "stub-kubernetes-token";
 const levels = ["view", "edit", "admin"];
 const roleBindingPath =
   /^\/apis\/rbac\.authorization\.k8s\.io\/v1\/namespaces\/([^/]+)\/rolebindings(?:\/([^/]+))?$/;
+const clusterBindingPath =
+  /^\/apis\/rbac\.authorization\.k8s\.io\/v1\/clusterrolebindings(?:\/([^/]+))?$/;
 const rolesPath = /^\/apis\/rbac\.authorization\.k8s\.io\/v1\/clusterroles\/([^/]+)$/;
 const namespacesPath = /^\/api\/v1\/namespaces\/([^/]+)$/;
 const createBinding = z.object({
+  kind: z.enum(["RoleBinding", "ClusterRoleBinding"]),
   metadata: z.object({
     name: z.string().min(1),
+    namespace: z.string().optional(),
     labels: z.record(z.string(), z.string()).optional(),
   }),
   roleRef: z.object({ name: z.string(), apiGroup: z.string(), kind: z.string() }),
@@ -56,6 +60,8 @@ const defaultBindings: readonly RoleBinding[] = [
 
 interface StubOptions {
   readonly bindings?: readonly RoleBinding[];
+  readonly clusterAccess?: boolean;
+  readonly missingFence?: "namespace" | "cluster";
   readonly clusterRoles?: readonly string[];
   readonly pageSize?: number;
   readonly failOnPage?: number;
@@ -65,9 +71,9 @@ interface StubOptions {
   readonly allowed?: (attributes: ResourceAttributes) => boolean;
 }
 
-function status(code: number, reason: string): Response {
+function status(code: number, reason: string, message?: string): Response {
   return Response.json(
-    { apiVersion: "v1", kind: "Status", status: "Failure", reason, code },
+    { apiVersion: "v1", kind: "Status", status: "Failure", reason, code, message },
     { status: code },
   );
 }
@@ -84,9 +90,11 @@ export function createKubernetesStub(options: StubOptions = {}) {
   const requests: string[] = [];
   let resourceVersion = 1;
 
-  function list(namespace: string, url: URL): Response {
+  function list(namespace: string | undefined, url: URL): Response {
     const selector = url.searchParams.get("labelSelector")?.split(",") ?? [];
-    const items = (namespaces.has(namespace) ? [...bindings.values()] : []).filter(
+    const items = (
+      namespace === undefined || namespaces.has(namespace) ? [...bindings.values()] : []
+    ).filter(
       (binding) =>
         binding.metadata.namespace === namespace &&
         selector.every((match) => {
@@ -110,7 +118,7 @@ export function createKubernetesStub(options: StubOptions = {}) {
     const next = offset + pageSize;
     return Response.json({
       apiVersion: `${rbacGroup}/v1`,
-      kind: "RoleBindingList",
+      kind: namespace === undefined ? "ClusterRoleBindingList" : "RoleBindingList",
       metadata: {
         resourceVersion: String(resourceVersion),
         continue: next < items.length ? `${resourceVersion}:${next}` : "",
@@ -157,14 +165,27 @@ export function createKubernetesStub(options: StubOptions = {}) {
     ) {
       const input = review.safeParse(await request.json().catch(() => undefined));
       if (!input.success) return status(400, "BadRequest");
+      const { name, namespace, resource, verb } = input.data.spec.resourceAttributes;
+      const clusterAllowed =
+        options.clusterAccess === true &&
+        namespace === undefined &&
+        ((resource === "clusterrolebindings" &&
+          ["get", "list", "create", "delete"].includes(verb)) ||
+          (resource === "clusterroles" && verb === "bind" && name === "view"));
       return Response.json({
-        status: { allowed: options.allowed?.(input.data.spec.resourceAttributes) ?? false },
+        status: {
+          allowed: options.allowed?.(input.data.spec.resourceAttributes) ?? clusterAllowed,
+        },
       });
     }
-    const [, namespace, name] = roleBindingPath.exec(pathname) ?? [];
-    if (!namespace) return status(404, "NotFound");
+    const namespaced = roleBindingPath.exec(pathname);
+    const cluster = clusterBindingPath.exec(pathname);
+    if (!namespaced && !cluster) return status(404, "NotFound");
+    if (cluster && !options.clusterAccess) return status(403, "Forbidden");
+    const namespace = namespaced?.[1];
+    const name = namespaced?.[2] ?? cluster?.[1];
     if (method === "GET" && !name) return list(namespace, url);
-    if (!namespaces.has(namespace)) return status(404, "NotFound");
+    if (namespace !== undefined && !namespaces.has(namespace)) return status(404, "NotFound");
     const key = `${namespace}/${name}`;
     if (method === "GET" && name) {
       const binding = bindings.get(key);
@@ -173,9 +194,27 @@ export function createKubernetesStub(options: StubOptions = {}) {
     if (method === "POST" && !name) {
       const input = createBinding.safeParse(await request.json().catch(() => undefined));
       if (!input.success) return status(400, "BadRequest");
+      const kind = cluster ? "ClusterRoleBinding" : "RoleBinding";
+      if (input.data.kind !== kind || input.data.metadata.namespace !== namespace) {
+        return status(400, "BadRequest");
+      }
+      const dryRun = url.searchParams.get("dryRun") === "All";
+      if (
+        options.missingFence !== (cluster ? "cluster" : "namespace") &&
+        !input.data.metadata.name.startsWith("dopusk-")
+      ) {
+        const policy = cluster
+          ? "dopusk-connector-clusterrolebindings"
+          : "dopusk-connector-rolebindings";
+        return status(
+          422,
+          "Invalid",
+          `ValidatingAdmissionPolicy '${policy}' with binding '${policy}' denied request: Invalid name`,
+        );
+      }
       const bindingKey = `${namespace}/${input.data.metadata.name}`;
       if (bindings.has(bindingKey)) return status(409, "AlreadyExists");
-      resourceVersion += 1;
+      if (!dryRun) resourceVersion += 1;
       const binding = {
         metadata: {
           name: input.data.metadata.name,
@@ -187,7 +226,7 @@ export function createKubernetesStub(options: StubOptions = {}) {
         roleRef: input.data.roleRef,
         subjects: input.data.subjects ?? [],
       };
-      bindings.set(bindingKey, binding);
+      if (!dryRun) bindings.set(bindingKey, binding);
       return Response.json(binding, { status: 201 });
     }
     if (method === "DELETE" && name) {

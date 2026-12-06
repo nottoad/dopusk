@@ -23,7 +23,7 @@ test("Scenario 1: employee submits a request, owner approves, member appears in 
 
     const requestId = await submitAccessRequest(
       employeePage,
-      "Keycloak · qa-team",
+      "QA Team",
       `Need QA Team access for release smoke verification (${employee.username})`,
     );
 

@@ -121,7 +121,7 @@ try {
       .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
     await expect(catalogRow.locator('td[data-label="Owners"]')).toBeVisible();
     await expect(catalogRow.locator('td[data-label="Duration"]')).toBeVisible();
-    await expect(catalogRow.locator('td[data-label="Holders"]')).toBeHidden();
+    await expect(catalogRow.locator('td[data-label="Holders"]')).toHaveCount(0);
     console.log("Container widths 1200/900/700 and mobile: passed");
   } finally {
     await browser.close();

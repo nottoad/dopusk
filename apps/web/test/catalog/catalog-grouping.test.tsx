@@ -88,30 +88,304 @@ describe("catalog row metadata", () => {
     mockServer.use(
       http.get("*/api/catalog", () => HttpResponse.json({ items: [item], nextCursor: null })),
     );
-    renderRoute("/catalog");
+    const { container } = renderRoute("/catalog");
     const row = (await screen.findByRole("link", { name: item.name })).closest("tr");
     if (!row) throw new Error("Missing catalog row");
-    return within(row);
+    return { row: within(row), rowEl: row, container };
   }
 
-  it("keeps the system name and hides the group path for a described item with a level tag", async () => {
-    const row = await renderCatalogRow(describedItem);
+  it("keeps the system name, hides the group path for a described item with a level tag, and omits Holders", async () => {
+    const { row, container } = await renderCatalogRow(describedItem);
 
     expect(row.queryByText(describedItem.code, { exact: false })).toBeNull();
     expect(row.getByText(describedItem.system.name)).toBeDefined();
     expect(row.getByText("editor")).toBeDefined();
     expect(row.getByText("Create and edit dashboards")).toBeDefined();
+    expect(screen.queryByRole("columnheader", { name: "Holders" })).toBeNull();
+    expect(container.querySelector("td[data-label='Holders']")).toBeNull();
   });
 
   it.each([
     ["without a description", { description: undefined }],
     ["with a blank description", { description: "  " }],
     ["without a level tag", { nameParts: undefined, tags: ["monitoring"] }],
-    ["with the group code as its title", { name: describedItem.code }],
-  ])("keeps the group path for an item %s", async (_case, overrides) => {
-    const row = await renderCatalogRow({ ...describedItem, ...overrides });
+    [
+      "with extra words in the code",
+      {
+        name: "Corporate VPN",
+        code: "corp-vpn-full",
+        description: "Full VPN access",
+        nameParts: undefined,
+      },
+    ],
+  ])("keeps the group code for an item %s", async (_case, overrides) => {
+    const item = { ...describedItem, ...overrides };
+    const { row } = await renderCatalogRow(item);
 
-    expect(row.queryByText(`${describedItem.system.name} · ${describedItem.code}`)).not.toBeNull();
+    expect(row.queryByText(`${item.system.name} · ${item.code}`)).not.toBeNull();
+  });
+
+  it.each([
+    [
+      "when the title equals the code",
+      { name: "dashboards-editors", code: "dashboards-editors", description: undefined },
+    ],
+    [
+      "when every code word appears in the title",
+      { name: "QA Team", code: "qa-team", description: "QA access", nameParts: undefined },
+    ],
+  ])("hides the group code %s", async (_case, overrides) => {
+    const item = { ...describedItem, ...overrides };
+    const { row } = await renderCatalogRow(item);
+
+    expect(row.queryByText(`${item.system.name} · ${item.code}`)).toBeNull();
+    expect(row.getByText(item.system.name)).toBeDefined();
+  });
+
+  it("hides the level tag when it matches the title case-insensitively", async () => {
+    const { row, rowEl } = await renderCatalogRow(
+      createCatalogItem({
+        name: "Developer",
+        code: "argocd-insight-developer",
+        description: undefined,
+        nameParts: { app: "argocd", team: "insight", role: "developer", rank: 2 },
+      }),
+    );
+
+    expect(rowEl.querySelector(".tag")).toBeNull();
+    expect(row.getByText("Keycloak · argocd-insight-developer")).toBeDefined();
+  });
+
+  it("hides nested-group code under app header and hides system under system header in /catalog", async () => {
+    const kc = createSystemSummaryRef();
+    const gl = createGitLabSystemRef();
+    const items = [
+      createCatalogItem({
+        id: 1,
+        system: kc,
+        name: "developer",
+        code: "argocd-insight-developer",
+        description: undefined,
+        nameParts: { app: "argocd", team: "insight", role: "developer", rank: 2 },
+      }),
+      createCatalogItem({
+        id: 2,
+        system: kc,
+        name: "argocd-insight-admin",
+        code: "argocd-insight-admin",
+        description: undefined,
+        nameParts: { app: "argocd", team: "insight", role: "admin", rank: 3 },
+      }),
+      createCatalogItem({
+        id: 3,
+        system: kc,
+        name: "Corporate VPN",
+        code: "corp-vpn-full",
+        description: undefined,
+        nameParts: undefined,
+      }),
+      createCatalogItem({
+        id: 4,
+        system: kc,
+        name: "Grafana Viewer",
+        code: "grafana-viewer",
+        nameParts: { app: "grafana", role: "viewer", rank: 1 },
+      }),
+      createCatalogItem({
+        id: 5,
+        system: kc,
+        name: "Grafana Editor",
+        code: "grafana-editor",
+        nameParts: { app: "grafana", role: "editor", rank: 2 },
+      }),
+      createCatalogItem({
+        id: 6,
+        system: gl,
+        name: "Platform Maintainer",
+        code: "platform-maintainers",
+        nameParts: undefined,
+      }),
+      createCatalogItem({
+        id: 7,
+        system: kc,
+        name: "QA Team",
+        code: "qa-team",
+        nameParts: undefined,
+      }),
+      createCatalogItem({
+        id: 8,
+        system: kc,
+        name: "Error Tracker",
+        code: "sentry-prod-maintainer",
+        description: undefined,
+        nameParts: { app: "sentry", env: "prod", role: "maintainer", rank: 2 },
+      }),
+    ];
+
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", locale: "en" })),
+      ),
+      http.get("*/api/systems", () => HttpResponse.json({ items: [kc, gl] })),
+      http.get("*/api/catalog", () => HttpResponse.json({ items, nextCursor: null })),
+    );
+
+    renderRoute("/catalog", "en");
+    const devRowEl = (await screen.findByRole("link", { name: "developer" })).closest("tr");
+    const flatRowEl = screen.getByRole("link", { name: "argocd-insight-admin" }).closest("tr");
+    const vpnRowEl = screen.getByRole("link", { name: "Corporate VPN" }).closest("tr");
+    const sentryRowEl = screen.getByRole("link", { name: "Error Tracker" }).closest("tr");
+    if (!devRowEl || !flatRowEl || !vpnRowEl || !sentryRowEl) {
+      throw new Error("Missing catalog rows");
+    }
+
+    expect(devRowEl.querySelector(".tag")).toBeNull();
+    expect(within(devRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(devRowEl).queryByText("argocd-insight-developer", { exact: false })).toBeNull();
+
+    expect(within(flatRowEl).getByText("admin")).toBeDefined();
+    expect(within(flatRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(flatRowEl).queryByText(`${kc.name} · argocd-insight-admin`)).toBeNull();
+
+    expect(within(vpnRowEl).getByText(`${kc.name} · corp-vpn-full`)).toBeDefined();
+
+    expect(within(sentryRowEl).getByText("maintainer")).toBeDefined();
+    expect(within(sentryRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(sentryRowEl).queryByText("sentry-prod-maintainer", { exact: false })).toBeNull();
+
+    const groupFieldset = screen.getByRole("group", { name: "Group by" });
+    fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
+
+    await waitFor(() => {
+      const devSysRow = screen.getByRole("link", { name: "developer" }).closest("tr");
+      expect(devSysRow).not.toBeNull();
+      expect(within(devSysRow as HTMLElement).getByText("argocd-insight-developer")).toBeDefined();
+    });
+
+    const devSysRow = screen.getByRole("link", { name: "developer" }).closest("tr") as HTMLElement;
+    const flatSysRow = screen
+      .getByRole("link", { name: "argocd-insight-admin" })
+      .closest("tr") as HTMLElement;
+    const vpnSysRow = screen
+      .getByRole("link", { name: "Corporate VPN" })
+      .closest("tr") as HTMLElement;
+    const sentrySysRow = screen
+      .getByRole("link", { name: "Error Tracker" })
+      .closest("tr") as HTMLElement;
+
+    expect(within(devSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(within(flatSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(flatSysRow.querySelector("span.sm.mu.mono")).toBeNull();
+    expect(within(vpnSysRow).getByText("corp-vpn-full")).toBeDefined();
+    expect(within(vpnSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(within(sentrySysRow).getByText("sentry-prod-maintainer")).toBeDefined();
+    expect(within(sentrySysRow).queryByText(kc.name, { exact: false })).toBeNull();
+  });
+
+  it("shares row rules, shows descriptions, and omits group notes in /admin/catalog", async () => {
+    const kc = createSystemSummaryRef();
+    const gl = createGitLabSystemRef();
+    const items = [
+      createAdminCatalogItem({
+        id: 1,
+        system: kc,
+        name: "developer",
+        code: "argocd-insight-developer",
+        description: "Deploy insight services",
+        nameParts: { app: "argocd", team: "insight", role: "developer", rank: 2 },
+      }),
+      createAdminCatalogItem({
+        id: 2,
+        system: kc,
+        name: "viewer",
+        code: "argocd-insight-viewer",
+        description: undefined,
+        nameParts: { app: "argocd", team: "insight", role: "viewer", rank: 1 },
+      }),
+      createAdminCatalogItem({
+        id: 3,
+        system: kc,
+        name: "argocd-insight-admin",
+        code: "argocd-insight-admin",
+        description: undefined,
+        nameParts: { app: "argocd", team: "insight", role: "admin", rank: 3 },
+      }),
+      createAdminCatalogItem({
+        id: 4,
+        system: kc,
+        name: "Corporate VPN",
+        code: "corp-vpn-full",
+        description: "Full corporate VPN",
+        nameParts: undefined,
+      }),
+      createAdminCatalogItem({
+        id: 5,
+        system: kc,
+        name: "Grafana Editor",
+        code: "grafana-editor",
+        description: "Edit Grafana dashboards",
+        nameParts: { app: "grafana", role: "editor", rank: 2 },
+      }),
+      createAdminCatalogItem({
+        id: 6,
+        system: gl,
+        name: "Platform Maintainer",
+        code: "platform-maintainers",
+        description: "Maintain platform repositories",
+        nameParts: undefined,
+      }),
+      createAdminCatalogItem({
+        id: 7,
+        system: kc,
+        name: "QA Team",
+        code: "qa-team",
+        description: undefined,
+        nameParts: undefined,
+      }),
+    ];
+
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", locale: "en" })),
+      ),
+      http.get("*/api/systems", () => HttpResponse.json({ items: [kc, gl] })),
+      http.get("*/api/admin/catalog", () => HttpResponse.json({ items, nextCursor: null })),
+    );
+
+    const { container } = renderRoute("/admin/catalog", "en");
+    const devRowEl = (await screen.findByRole("link", { name: "developer" })).closest("tr");
+    const viewerRowEl = screen.getByRole("link", { name: "viewer" }).closest("tr");
+    const vpnRowEl = screen.getByRole("link", { name: "Corporate VPN" }).closest("tr");
+    if (!devRowEl || !viewerRowEl || !vpnRowEl) throw new Error("Missing admin catalog rows");
+
+    expect(getGroupHeaderNotes(container)).toEqual([]);
+
+    expect(devRowEl.querySelector(".tag")).toBeNull();
+    expect(within(devRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(devRowEl).queryByText("argocd-insight-developer", { exact: false })).toBeNull();
+    expect(within(devRowEl).getByText("Deploy insight services")).toBeDefined();
+
+    expect(viewerRowEl.querySelector(".tag")).toBeNull();
+    expect(within(viewerRowEl).getByText(kc.name)).toBeDefined();
+    expect(within(viewerRowEl).queryByText("argocd-insight-viewer", { exact: false })).toBeNull();
+
+    expect(within(vpnRowEl).getByText(`${kc.name} · corp-vpn-full`)).toBeDefined();
+    expect(within(vpnRowEl).getByText("Full corporate VPN")).toBeDefined();
+
+    const groupFieldset = screen.getByRole("group", { name: "Group by" });
+    fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
+
+    await waitFor(() => {
+      const viewerSysRow = screen.getByRole("link", { name: "viewer" }).closest("tr");
+      expect(viewerSysRow).not.toBeNull();
+      expect(within(viewerSysRow as HTMLElement).getByText("argocd-insight-viewer")).toBeDefined();
+    });
+
+    const viewerSysRow = screen.getByRole("link", { name: "viewer" }).closest("tr") as HTMLElement;
+    const devSysRow = screen.getByRole("link", { name: "developer" }).closest("tr") as HTMLElement;
+    expect(within(viewerSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(within(devSysRow).queryByText(kc.name, { exact: false })).toBeNull();
+    expect(within(devSysRow).queryByText("argocd-insight-developer", { exact: false })).toBeNull();
   });
 });
 
@@ -190,7 +464,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     const adminRow = screen.getByRole("link", { name: "airflow-admin" }).closest("tr");
     expect(adminRow).not.toBeNull();
     expect(within(adminRow as HTMLElement).getByText("admin")).toBeDefined();
-    expect(within(adminRow as HTMLElement).getByText(`${kc.name} · airflow-admin`)).toBeDefined();
+    expect(within(adminRow as HTMLElement).getByText(kc.name)).toBeDefined();
+    expect(within(adminRow as HTMLElement).queryByText(`${kc.name} · airflow-admin`)).toBeNull();
 
     const vpnRow = screen.getByRole("link", { name: "Corporate VPN" }).closest("tr");
     expect(vpnRow).not.toBeNull();

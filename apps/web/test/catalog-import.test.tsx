@@ -9,6 +9,7 @@ import {
   createImportGroupsPreviewResponse,
   createMeResponse,
 } from "@dopusk/contract/testing";
+import { translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -403,6 +404,58 @@ describe("@dopusk/web catalog-import groups step", () => {
       "Сопровождающий",
     ]);
     expect(teamMaxLevel.closest("td")?.getAttribute("data-label")).toBe("Наибольший уровень");
+  });
+
+  it("uses the interface language for the Kubernetes cluster object", async () => {
+    const system = "kubernetes";
+    const cluster = "cluster";
+    const namespace = "team-a";
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", locale: "ru" })),
+      ),
+      http.get("*/api/admin/systems", () =>
+        HttpResponse.json({
+          items: [createAdminSystemSummary({ code: system, name: "Kubernetes", type: system })],
+        }),
+      ),
+      http.get("*/api/admin/catalog/import/preview", () =>
+        HttpResponse.json(
+          createImportGroupsPreviewResponse({
+            system,
+            groups: [
+              createImportGroupPreviewItem({
+                path: cluster,
+                name: "Cluster",
+                accessLevels: ["view"],
+                suggestedAccessLevel: "view",
+              }),
+              createImportGroupPreviewItem({ path: `ns:${namespace}`, name: namespace }),
+            ],
+          }),
+        ),
+      ),
+      ...createCatalogAdminDevHandlers(),
+    );
+
+    const history = createMemoryHistory({ initialEntries: [`/admin/import?system=${system}`] });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="ru">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const label = translate("ru", "catalogAdmin.form.kubernetesCluster");
+    const clusterRow = await screen.findByRole("row", { name: new RegExp(label) });
+    expect(within(clusterRow).getByText(label)).toBeDefined();
+    expect(within(clusterRow).getByText(cluster)).toBeDefined();
+    expect(within(clusterRow).getByRole("checkbox", { name: new RegExp(label) })).toBeDefined();
+    expect(
+      within(screen.getByRole("row", { name: /ns:team-a/ })).getByText(namespace),
+    ).toBeDefined();
   });
 });
 

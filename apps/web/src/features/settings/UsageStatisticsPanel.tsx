@@ -1,14 +1,12 @@
-import type { TelemetryStatus } from "@dopusk/contract";
-import { formatDateTime } from "@dopusk/i18n";
 import {
-  Button,
-  Checkbox,
-  Panel,
-  PanelBody,
-  PanelHeader,
-  SettingRow,
-  SlideDrawer,
-} from "@dopusk/ui";
+  type TelemetryStatus,
+  type UsageRange,
+  type UsageReport,
+  usageConnectorSchema,
+  usageReportSchema,
+} from "@dopusk/contract";
+import { formatDateTime, formatNumber, type Locale } from "@dopusk/i18n";
+import { Button, Checkbox, Panel, PanelBody, PanelHeader, SettingRow, SidePanel } from "@dopusk/ui";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -22,15 +20,91 @@ interface UsageStatisticsPanelProps {
 interface UsageReportDrawerProps {
   open: boolean;
   onClose: () => void;
-  body: string;
+  payload: UsageReport | string;
+  date?: string;
   last?: boolean;
   sampleId?: boolean;
 }
 
-export function UsageReportDrawer({ open, onClose, body, last, sampleId }: UsageReportDrawerProps) {
-  const { t } = useI18n();
+function parsePayload(payload: string): unknown {
+  try {
+    return JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+}
+
+function formatRange(range: UsageRange, locale: Locale): string {
+  if (range === "5001+") return `${formatNumber(5001, locale)}+`;
+  return range
+    .split("-")
+    .map((bound) => formatNumber(Number(bound), locale))
+    .join("–");
+}
+
+export function UsageReportDrawer({
+  open,
+  onClose,
+  payload,
+  date,
+  last,
+  sampleId,
+}: UsageReportDrawerProps) {
+  const { t, locale } = useI18n();
+  const raw = typeof payload === "string" ? parsePayload(payload) : payload;
+  const parsed = usageReportSchema.safeParse(raw);
+  const report = parsed.data;
+  const json = raw === undefined ? String(payload) : JSON.stringify(raw, null, 2);
+  const connectors = usageConnectorSchema.options.flatMap((connector) => {
+    const range = report?.connectors[connector];
+    return range === undefined
+      ? []
+      : [[t(`settings.telemetry.report.connector.${connector}`), formatRange(range, locale)]];
+  });
+  const rows = report
+    ? [
+        [t("settings.telemetry.report.schema"), formatNumber(report.schema, locale)],
+        [t("settings.telemetry.report.installationId"), report.installationId],
+        [
+          t("settings.telemetry.report.version"),
+          report.version ?? t("settings.telemetry.report.unknownVersion"),
+        ],
+        [
+          t("settings.telemetry.report.deployment"),
+          t(`settings.telemetry.report.deployment.${report.deployment}`),
+        ],
+        [t("settings.telemetry.report.people"), formatRange(report.size.people, locale)],
+        [t("settings.telemetry.report.systems"), formatRange(report.size.systems, locale)],
+        [
+          t("settings.telemetry.report.catalogItems"),
+          formatRange(report.size.catalogItems, locale),
+        ],
+        [
+          t("settings.telemetry.report.activeGrants"),
+          formatRange(report.size.activeGrants, locale),
+        ],
+        ...(connectors.length > 0
+          ? connectors
+          : [
+              [
+                t("settings.telemetry.report.connectors"),
+                t("settings.telemetry.report.noConnectors"),
+              ],
+            ]),
+        [t("settings.telemetry.report.off"), formatRange(report.reconcile.off, locale)],
+        [t("settings.telemetry.report.observe"), formatRange(report.reconcile.observe, locale)],
+        [t("settings.telemetry.report.enforce"), formatRange(report.reconcile.enforce, locale)],
+      ]
+    : [];
+  if (date) {
+    rows.push([
+      t(last ? "settings.telemetry.report.lastDate" : "settings.telemetry.report.firstDate"),
+      formatDateTime(date, locale),
+    ]);
+  }
+
   return (
-    <SlideDrawer
+    <SidePanel
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -38,13 +112,24 @@ export function UsageReportDrawer({ open, onClose, body, last, sampleId }: Usage
       title={t(last ? "settings.telemetry.lastReport" : "settings.telemetry.preview")}
       closeLabel={t("common.close")}
     >
-      <div className="pad">
-        {sampleId ? <p className="sm mu">{t("settings.telemetry.sampleId")}</p> : null}
-        <pre className="sunk pad mono" style={{ overflowX: "auto" }}>
-          {body}
-        </pre>
+      <div className="col gap-ui-16 min-w-0">
+        {sampleId ? <p className="sm mu m-0">{t("settings.telemetry.sampleId")}</p> : null}
+        {rows.length > 0 ? (
+          <dl className="dl wrap-anywhere">
+            {rows.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        <section className="col gap-ui-8">
+          <h3 className="h3">{t("settings.telemetry.report.json")}</h3>
+          <pre className="sunk mono13 m-0 p-ui-12 whitespace-pre-wrap wrap-anywhere">{json}</pre>
+        </section>
       </div>
-    </SlideDrawer>
+    </SidePanel>
   );
 }
 
@@ -64,7 +149,7 @@ export function UsageStatisticsPanel({
   return (
     <Panel>
       <PanelHeader title={title} />
-      <PanelBody>
+      <PanelBody pad>
         <SettingRow
           label={title}
           description={t("settings.telemetry.description")}
@@ -77,38 +162,44 @@ export function UsageStatisticsPanel({
             onCheckedChange={onChange}
           />
         </SettingRow>
-        {locked ? (
-          <p className="sm mu">
-            {t(
-              telemetry.reason === "stand"
-                ? "settings.telemetry.stand"
-                : "settings.telemetry.config",
-            )}
-          </p>
-        ) : null}
-        <p className="sm mu">{t("settings.telemetry.receiver", { url: telemetry.receiver })}</p>
-        {telemetry.status === "notice" && telemetry.firstSendOn ? (
-          <p className="sm mu">
-            {t("settings.telemetry.first", { date: formatDateTime(telemetry.firstSendOn, locale) })}
-          </p>
-        ) : null}
-        {lastOutcome && lastAttemptOn ? (
-          <p className="sm mu">
-            {t("settings.telemetry.lastAttempt", {
-              date: formatDateTime(lastAttemptOn, locale),
-              outcome: t(`settings.telemetry.outcome.${lastOutcome}`),
-            })}
-          </p>
-        ) : null}
-        <div className="acts">
-          <Button type="button" variant="tertiary" size="sm" onClick={() => setReport("preview")}>
-            {t("settings.telemetry.preview")}
-          </Button>
-          {telemetry.lastPayload ? (
-            <Button type="button" variant="tertiary" size="sm" onClick={() => setReport("last")}>
-              {t("settings.telemetry.lastReport")}
-            </Button>
+        <div className="col gap-ui-8 wrap-anywhere">
+          {locked ? (
+            <p className="sm mu m-0">
+              {t(
+                telemetry.reason === "stand"
+                  ? "settings.telemetry.stand"
+                  : "settings.telemetry.config",
+              )}
+            </p>
           ) : null}
+          <p className="sm mu m-0">
+            {t("settings.telemetry.receiver", { url: telemetry.receiver })}
+          </p>
+          {telemetry.status === "notice" && telemetry.firstSendOn ? (
+            <p className="sm mu m-0">
+              {t("settings.telemetry.first", {
+                date: formatDateTime(telemetry.firstSendOn, locale),
+              })}
+            </p>
+          ) : null}
+          {lastOutcome && lastAttemptOn ? (
+            <p className="sm mu m-0">
+              {t("settings.telemetry.lastAttempt", {
+                date: formatDateTime(lastAttemptOn, locale),
+                outcome: t(`settings.telemetry.outcome.${lastOutcome}`),
+              })}
+            </p>
+          ) : null}
+          <div className="acts">
+            <Button type="button" variant="tertiary" size="sm" onClick={() => setReport("preview")}>
+              {t("settings.telemetry.preview")}
+            </Button>
+            {telemetry.lastPayload ? (
+              <Button type="button" variant="tertiary" size="sm" onClick={() => setReport("last")}>
+                {t("settings.telemetry.lastReport")}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </PanelBody>
 
@@ -117,11 +208,8 @@ export function UsageStatisticsPanel({
         onClose={() => setReport(null)}
         last={report === "last"}
         sampleId={report === "preview" && telemetry.previewUsesSampleId}
-        body={
-          report === "last"
-            ? (telemetry.lastPayload ?? "")
-            : JSON.stringify(telemetry.preview, null, 2)
-        }
+        payload={report === "last" ? (telemetry.lastPayload ?? "") : telemetry.preview}
+        date={report === "last" ? telemetry.lastAttemptOn : telemetry.firstSendOn}
       />
     </Panel>
   );
