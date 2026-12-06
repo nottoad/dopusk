@@ -163,7 +163,7 @@ For browser delivery, `deviceName` is 1–64 characters after trimming. `deviceP
 | GET | `/api/onboarding/check` | admin | `?login=&email=` → `{ takenInDopusk, takenInSnapshot, snapshotAt, snapshotMissing }` |
 | POST | `/api/onboarding/:requestId/retry-account` | admin | retry `ensure_account` → `202 { taskId }` |
 | POST | `/api/people/:id/resend-invite` | admin | → `202 { taskId }` |
-| POST | `/api/people/:id/reactivate` | admin (not self) | Reactivate a disabled person, unblock sign-in and restore disabled accounts → `{ personId, login, previousStatus, userUnblocked, accountsReenabled }`; other statuses → `conflict` |
+| POST | `/api/people/:id/reactivate` | admin (not self) | Reactivate a disabled person, unblock sign-in and queue `enable_account` for each account dopusk disabled where the connector can enable accounts → `{ personId, login, previousStatus, userUnblocked, accountsReenabled }`; other statuses → `conflict` |
 | POST | `/api/people/:id/offboard` | admin (not self, not last admin) | `{ justification }` → `offboarding` request |
 | POST | `/api/people/:id/offboard/retry` | admin | retry failed `disable_account` and revocations → `202 { tasks: taskId[] }` |
 

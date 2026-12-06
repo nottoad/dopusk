@@ -829,7 +829,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ```
 
 - `set-role` grants or removes the administrator role when nobody can do it in the panel: the first administrator when sign-in is impossible, or when no administrator is left.
-- `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked and the accounts are no longer marked as disabled. Grants are not restored: enable the accounts in Keycloak and GitLab by hand and request the access anew.
+- `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked, and a task enables each account dopusk disabled in Keycloak and GitLab. Systems whose connector cannot enable accounts only have the disabled mark cleared. Grants are not restored: request the access anew.
 
 ## Settings reference
 

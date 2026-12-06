@@ -47,7 +47,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ```
 
 - `set-role` assigns or removes `admin` when the web panel cannot be used (for example, when no administrator is left).
-- `reactivate` restores a mistakenly offboarded person to `active`, unblocks dopusk sign-in, and clears the disabled flag on their external accounts in dopusk. It does **not** restore revoked grants: re-enable the accounts manually in Keycloak and GitLab, then submit new access requests.
+- `reactivate` restores a mistakenly offboarded person to `active`, unblocks dopusk sign-in, and queues a task that enables each external account dopusk disabled in Keycloak and GitLab (the same transaction as the status change; the disabled flag clears when the task succeeds). Systems whose connector cannot enable accounts only have the flag cleared in dopusk. A GitLab account blocked by LDAP or banned is not unblocked and its task fails with a reason. It does **not** restore revoked grants: submit new access requests.
 
 ## Initial setup
 
