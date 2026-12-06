@@ -122,6 +122,7 @@ export const audit = {
   "audit.action.firstAdminBootstrapped": "First admin assigned",
   "audit.action.cliCommandExecuted": "CLI command",
   "audit.action.adminSignedIn": "Admin sign-in",
+  "audit.action.authAccountLinked": "Sign-in account linked",
   "audit.action.importApplied": "Catalog imported",
   "audit.action.externalAccountLinked": "Account linked",
   "audit.action.externalAccountUnlinked": "Account unlinked",

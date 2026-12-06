@@ -122,6 +122,7 @@ export const audit = {
   "audit.action.firstAdminBootstrapped": "Назначен первый администратор",
   "audit.action.cliCommandExecuted": "Команда CLI",
   "audit.action.adminSignedIn": "Вход администратора",
+  "audit.action.authAccountLinked": "Учётная запись входа привязана",
   "audit.action.importApplied": "Импорт каталога",
   "audit.action.externalAccountLinked": "Учётная запись привязана",
   "audit.action.externalAccountUnlinked": "Учётная запись отвязана",
