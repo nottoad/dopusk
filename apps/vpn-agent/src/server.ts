@@ -3,7 +3,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import {
   type AgentErrorCode,
-  agentTunnelPutSchema,
   vpnAccountSchema,
   vpnEndpointIdSchema,
 } from "@dopusk/connector-vpn/schema";
@@ -40,7 +39,7 @@ const errorStatus: Record<AgentErrorCode, number> = {
   endpoint_unavailable: 503,
 };
 
-async function readPeerUpdate(request: IncomingMessage) {
+async function readMutationBody(request: IncomingMessage): Promise<unknown> {
   request.setEncoding("utf8");
   let size = 0;
   let body = "";
@@ -51,7 +50,7 @@ async function readPeerUpdate(request: IncomingMessage) {
     body += text;
   }
   try {
-    return agentTunnelPutSchema.parse(JSON.parse(body));
+    return JSON.parse(body);
   } catch {
     throw new AgentError("invalid_request");
   }
@@ -83,9 +82,8 @@ async function route(agent: Agent, request: IncomingMessage): Promise<unknown> {
   if (method !== "PUT" && method !== "DELETE") throw new AgentError("method_not_allowed");
   const account = vpnAccountSchema.safeParse(decodeSegment(match[2]));
   if (!account.success) throw new AgentError("invalid_request");
-  if (method === "DELETE") return agent.replace(endpoint.data, account.data, []);
-  const { credentials, preservePublicKeys } = await readPeerUpdate(request);
-  return agent.replace(endpoint.data, account.data, credentials, preservePublicKeys);
+  if (method === "DELETE") return agent.replace(endpoint.data, account.data);
+  return agent.replace(endpoint.data, account.data, await readMutationBody(request));
 }
 
 export function createAgentServer(

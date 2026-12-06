@@ -9,13 +9,15 @@ Source of `https://dopusk.dev`: one page in English (`/`) and Russian (`/ru/`), 
 - **Copy** lives in `src/messages/en.ts` and `src/messages/ru.ts`, both of the shape in `src/messages/types.ts`, and follows [WRITING.md](../../docs/WRITING.md). Russian copy writes non-breaking spaces as `\u00a0`, like the panel catalogs. Backticks mark inline code.
 - **Pictures:** brand logos come from `docs/design/logo/`, and localized light/dark panel screens live in `public/screens/{en,ru}/{light,dark}/` (captured via `apps/web/screens/site.capture.ts`).
 - **Link previews:** `public/og.png` and `public/og-ru.png` (1200×630, `og:image` and `twitter:image` of each locale) and `social/github.png` (1280×640, the repository's social preview) are rendered from `social/card.ts`: the wordmark, the hero title and steps, and the localized request screen, in the `tokens.css` palette with the bundled fonts and no network. Rebuild them with `bun run --cwd apps/site social` after changing any of these. GitHub does not take the preview from the repository: a maintainer uploads `social/github.png` in **Settings → General → Social preview**.
-- `index.html`, `ru/index.html`, `404.html` and `ru/404.html` are stubs: `vite.config.ts` renders each page with `src/render.ts`.
+- **Static Astro build.** `src/pages/` maps the four routes to a shared layout and section components. `astro.config.ts` uses `build.format: "preserve"` to emit `index.html`, `ru/index.html`, `404.html` and `ru/404.html` for Cloudflare. The generated pages use an external stylesheet and the existing hashed inline scripts. See [ADR-0012](../../docs/adr/0012-static-landing-page.md).
 - **Demo panel** at `/demo/`: the web panel built with `--mode demo` on fictional data ([UI.md](../../docs/UI.md), region rule 9) into `apps/site/dist/demo`. It is a separate app with its own scripts and Content Security Policy; `site:check` checks that everything `demo/index.html` loads and the mock worker are built files under `/demo/`, with a `.js` entry, and skips the rest of its subtree. The workflow builds it from the same commit as the landing page, so a release publishes the demo of its own tag.
 - **Build inputs** are everything above plus `.tool-versions`, the root `package.json`, `bun.lock` and the workflow. The `paths` filter of the workflow's `push` trigger lists the landing page's inputs: a new one joins it in the same pull request, or a change to that input alone waits for the next release or a manual run. The demo's sources (`apps/web` and the packages it uses) are left out of the filter on purpose: a change to them alone reaches the published demo with the next release, a manual run, or a push that also changes a filtered file.
 
 | Command (repository root) | What it does |
 |---|---|
-| `bun run site:dev` | Dev server with the same pages |
-| `bun run site:build` | Builds `apps/site/dist` |
-| `bun run --cwd apps/web build --mode demo --outDir ../site/dist/demo` | Builds the demo panel into `apps/site/dist/demo`; run it after `site:build` and before `site:check` |
+| `bun run site:dev` | Starts Astro's dev server |
+| `bun run site:build` | Runs `astro build` and writes the static pages to `apps/site/dist` |
+| `bun run --cwd apps/web build --mode demo --outDir ../site/dist/demo --emptyOutDir` | Builds the demo panel into `apps/site/dist/demo` after `site:build` and before `site:check` |
+| `bun run --cwd apps/site preview` | Serves the built files with Astro |
+| `bun run --cwd apps/site wrangler dev --local` | Serves the built files with Cloudflare's local routing, including the nearest `404.html` |
 | `bun run site:check` | Checks anchors, local files, sitemap, repository paths and headings behind GitHub links, valid JSON-LD, local resources and inline `<head>` scripts whose SHA-256 hashes match the CSP. Requires a working demo build under `/demo/` and skips its subtree |

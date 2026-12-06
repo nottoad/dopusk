@@ -70,7 +70,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "extra",
       entitlement: {
         id: 10,
-        code: "grafana-editors",
+        code: "grafana-editor",
         name: "Dashboard Editor",
         system: KEYCLOAK_SYS,
       },
@@ -201,7 +201,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "missing",
       entitlement: {
         id: 10,
-        code: "grafana-editors",
+        code: "grafana-editor",
         name: "Dashboard Editor",
         system: KEYCLOAK_SYS,
       },
@@ -259,7 +259,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "object",
       entitlement: {
         id: 10,
-        code: "grafana-editors",
+        code: "grafana-editor",
         name: "Dashboard Editor",
         system: KEYCLOAK_SYS,
       },

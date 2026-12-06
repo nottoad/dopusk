@@ -51,8 +51,7 @@
     max-width: 100%;
   }
 
-  .catalog-grp-row .grp b,
-  .catalog-grp-row .grp .gn {
+  .catalog-grp-row .grp b {
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;

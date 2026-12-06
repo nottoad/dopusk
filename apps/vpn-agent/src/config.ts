@@ -10,15 +10,29 @@ export const interfaceNameSchema = z
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/)
   .refine((value) => value !== "all" && value !== "interfaces");
 
-export const endpointSchema = z.strictObject({
+const tunnelEndpointSchema = z.strictObject({
   id: vpnEndpointIdSchema,
   protocol: tunnelProtocolSchema,
   interface: interfaceNameSchema,
   mode: vpnEndpointModeSchema,
 });
-export type TunnelEndpoint = z.output<typeof endpointSchema>;
+export type TunnelEndpoint = z.output<typeof tunnelEndpointSchema>;
 
 const filePath = z.string().regex(/^\//);
+const openVpnEndpointSchema = z.strictObject({
+  id: vpnEndpointIdSchema,
+  protocol: z.literal("openvpn"),
+  mode: vpnEndpointModeSchema,
+  revocationDir: filePath,
+  management: filePath,
+  serverCaFile: filePath,
+});
+export type OpenVpnEndpoint = z.output<typeof openVpnEndpointSchema>;
+const endpointSchema = z.discriminatedUnion("protocol", [
+  tunnelEndpointSchema,
+  openVpnEndpointSchema,
+]);
+export type Endpoint = z.output<typeof endpointSchema>;
 
 const listenSchema = z
   .string()
@@ -42,11 +56,15 @@ export const configSchema = z
     stateFile: filePath,
     endpoints: z.array(endpointSchema).min(1),
   })
-  .refine(
-    ({ endpoints }) =>
-      new Set(endpoints.map((endpoint) => endpoint.id)).size === endpoints.length &&
-      new Set(endpoints.map((endpoint) => endpoint.interface)).size === endpoints.length,
-    "Endpoint IDs and interfaces must be unique",
-  );
+  .refine(({ endpoints }) => {
+    const tunnels = endpoints.filter((endpoint) => endpoint.protocol !== "openvpn");
+    const openVpn = endpoints.filter((endpoint) => endpoint.protocol === "openvpn");
+    return (
+      new Set(endpoints.map(({ id }) => id)).size === endpoints.length &&
+      new Set(tunnels.map(({ interface: name }) => name)).size === tunnels.length &&
+      new Set(openVpn.map(({ revocationDir }) => revocationDir)).size === openVpn.length &&
+      new Set(openVpn.map(({ management }) => management)).size === openVpn.length
+    );
+  }, "Endpoint IDs, tunnel interfaces, revocation directories and management sockets must be unique");
 
 export type AgentConfig = z.output<typeof configSchema>;

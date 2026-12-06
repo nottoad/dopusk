@@ -14,7 +14,7 @@ Version selection rules:
 |---|---|---|
 | Bun | **1.4.5** (`.tool-versions`, `packageManager`, base image `oven/bun:1.4.5-slim`) | Native runtime, no `bun build --compile` except for the standalone `dopusk-vpn-agent` gateway binary ([ADR-0009](adr/0009-vpn-module.md), built with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`); isolated linker; `--env-file` in scripts |
 | Container image | `linux/amd64` and `linux/arm64`: base image pinned by multi-arch index digest; built via buildx + QEMU (`docker/setup-qemu-action`) | PRs build `arm64` without publishing (`build-arm64` in `image.yml`); layer checks, Trivy, and runtime smoke run on `amd64` |
-| Node | **24.22.3** (`.tool-versions`, CI) | Used by Vitest 5, msw, commitlint, kysely-ctl, Playwright, and the `apps/telemetry` tests (`node --test` with Wrangler) |
+| Node | **24.22.3** (`.tool-versions`, CI) | Used by Astro, Vitest 5, msw, commitlint, kysely-ctl, Playwright, and the `apps/telemetry` tests (`node --test` with Wrangler) |
 | TypeScript | **7.0.2** (`tsgo`) | TanStack Router infers search types from Zod validators |
 | Elysia / Eden | **1.4.32** / **1.4.9** | HTTP API and typed client |
 | Schemas | zod **4.6.7** | DTOs in `packages/contract` |
@@ -28,7 +28,8 @@ Version selection rules:
 | LogTape / OpenTelemetry | **2.4.3** / api **1.10.0**, sdk-node **0.301.2**, exporter-prometheus **0.301.2**, exporter-trace-otlp-http **0.301.2** | Prometheus-format metrics exported through OTel |
 | Prometheus / Grafana | `prom/prometheus:v3.16.0` / `grafana/grafana:13.3.2` | Rule checks (`promtool`), local stand (`observability`), `deploy/compose/full` |
 | Mail catcher | `axllent/mailpit:v1.34.0` | Local stand and `deploy/compose/full` (pinned by digest) for Keycloak and dopusk emails |
-| Frontend | React **19.3.1**, Vite **8.4.0**, `@vitejs/plugin-react` **6.3.0**, TanStack Router **1.170.46** / Query **5.108.4** / Form **1.33.6** / Table **9.3.1**, `@tanstack/router-plugin` **1.170.0**, `@base-ui/react` **1.9.0**, Tailwind **4.3.5** + `@tailwindcss/vite` **4.3.5** | SPA (no SSR); zero-dependency `@dopusk/i18n` for RU/EN; native `Intl` for dates and numbers; the landing page `apps/site` is static HTML built by the same Vite and Tailwind, without React or client script |
+| Frontend | React **19.3.1**, Vite **8.4.0**, `@vitejs/plugin-react` **6.3.0**, TanStack Router **1.170.46** / Query **5.108.4** / Form **1.33.6** / Table **9.3.1**, `@tanstack/router-plugin` **1.170.0**, `@base-ui/react` **1.9.0**, Tailwind **4.3.5** + `@tailwindcss/vite` **4.3.5** | SPA (no SSR); zero-dependency `@dopusk/i18n` for RU/EN; native `Intl` for dates and numbers |
+| Landing page | Astro **7.4.13** | Pre-renders `apps/site` to static HTML using the shared Vite and Tailwind stack. [ADR-0012](adr/0012-static-landing-page.md) |
 | Email | nodemailer **10.6.1** | SMTP delivery for participant emails; `packages/notify` / `worker` only |
 | QR codes | qr **0.7.2** | Zero-dependency, MIT OR Apache-2.0, npm provenance attestation. The worker renders WireGuard and AmneziaWG profile QR codes as PNG via `node:zlib` for email. The download panel renders SVG QR codes from the profile assembled in the tab. Tests use `qr/decode.js`. [ADR-0009](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download) |
 | Testing | `bun test` + `@types/bun` **1.4.5**; `testcontainers` and `@testcontainers/postgresql` **12.2.2**; Vitest **5.1.2** + happy-dom **21.0.4** + `@testing-library/react` **16.3.3** + `@testing-library/dom` **10.4.2** + `msw` **3.0.8**; Playwright **1.65.1** | Test scope per [docs/TESTING.md](TESTING.md) ("Tests — minimum") |
@@ -48,6 +49,7 @@ Version selection rules:
 | Logs, traces, metrics | LogTape + OpenTelemetry | pino, prom-client |
 | Forms and tables | TanStack Form / Table | react-hook-form, AG Grid |
 | UI primitives | Base UI + Tailwind CSS | MUI, Chakra |
+| Static landing page generation | Astro | Next.js, Eleventy, custom HTML generator |
 | SMTP email | nodemailer | emailjs, `@upyo/smtp`, custom SMTP clients, HTTP mail APIs |
 | QR codes | qr | qrcode, lean-qr, uqr, qrcode-generator, custom QR encoders |
 

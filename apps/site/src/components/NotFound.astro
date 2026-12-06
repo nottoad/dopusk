@@ -1,0 +1,39 @@
+---
+import { stateArt } from "@dopusk/ui/art";
+import SiteLayout from "../layouts/SiteLayout.astro";
+import type { Messages } from "../messages/types.ts";
+import Icon from "./Icon.astro";
+import Wordmark from "./Wordmark.astro";
+
+interface Props {
+  m: Messages;
+  fallback?: Messages;
+}
+
+const { m, fallback } = Astro.props;
+const art = stateArt("notfound", { dir: "B", theme: "vars", size: "l" }).replace(
+  /\s+style="[^"]*"/g,
+  "",
+);
+---
+
+<SiteLayout m={m} indexed={false} fallback={fallback}>
+  <header class="site-bar">
+    <div class="site-wrap site-top">
+      <Wordmark home={m.path} />
+      {fallback && (
+        <div class="site-acts site-404-fallback">
+          <a class="site-lang" href={`${fallback.path}404.html`} hreflang={fallback.locale} lang={fallback.locale}><Icon name="globe" /><span>{fallback.languageName}</span></a>
+        </div>
+      )}
+    </div>
+  </header>
+  <main class="site-wrap site-404-main">
+    <div class="site-404-art" set:html={art}></div>
+    <section class="site-404-block">
+      <h1 id="site-404-title" class="site-h2">{m.notFound.title}</h1>
+      <p id="site-404-text" class="site-tx">{m.notFound.text}</p>
+      <div class="site-btns"><a id="site-404-home" class="btn s m" href={m.path}>{m.notFound.home}</a></div>
+    </section>
+  </main>
+</SiteLayout>

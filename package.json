@@ -37,6 +37,7 @@
       "@types/react": "19.3.3",
       "@types/react-dom": "19.3.0",
       "@vitejs/plugin-react": "6.3.0",
+      "astro": "7.4.13",
       "better-auth": "1.7.29",
       "elysia": "1.4.32",
       "happy-dom": "21.0.4",

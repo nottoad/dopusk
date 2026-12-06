@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { ru } from "../src/messages/ru.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
-import { REPO_URL, SITE_URL } from "../src/render.ts";
+import { REPO_URL, SITE_URL } from "../src/site.ts";
 import { themeScript } from "../src/theme.ts";
 
 interface Ref {

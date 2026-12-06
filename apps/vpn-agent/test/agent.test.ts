@@ -71,7 +71,10 @@ describe("VPN tunnel agent", () => {
     const f = await fixture();
     try {
       const credential = peer();
-      await f.agent.replace("wg", "participant", [credential]);
+      await f.agent.replace("wg", "participant", {
+        credentials: [credential],
+        preservePublicKeys: [],
+      });
       expect((await stat(f.stateFile)).mode & 0o777).toBe(0o600);
       const before = await stat(f.stateFile);
       const configFile = join(f.directory, "config.json");
@@ -110,8 +113,14 @@ describe("VPN tunnel agent", () => {
       const managed = peer();
       const revoked = peer("192.0.2.11");
       const extra = peer("192.0.2.12");
-      await f.agent.replace("wg", "participant", [managed, revoked]);
-      await f.agent.replace("wg", "participant", [managed]);
+      await f.agent.replace("wg", "participant", {
+        credentials: [managed, revoked],
+        preservePublicKeys: [],
+      });
+      await f.agent.replace("wg", "participant", {
+        credentials: [managed],
+        preservePublicKeys: [],
+      });
       f.peers.delete(managed.publicKey);
       f.peers.set(revoked.publicKey, {
         publicKey: revoked.publicKey,
@@ -144,17 +153,16 @@ describe("VPN tunnel agent", () => {
     const f = await fixture();
     try {
       const revoked = peer();
-      await f.agent.replace("wg", "participant", [revoked]);
+      const update = { credentials: [revoked], preservePublicKeys: [] };
+      await f.agent.replace("wg", "participant", update);
       f.setResult(1);
-      await expect(f.agent.replace("wg", "participant", [])).rejects.toThrow(
-        "Tunnel update failed",
-      );
+      await expect(f.agent.replace("wg", "participant")).rejects.toThrow("Tunnel update failed");
       expect((await readFile(f.stateFile, "utf8")).includes(revoked.presharedKey)).toBe(false);
       f.setResult(0);
-      await expect(f.agent.replace("wg", "participant", [revoked])).rejects.toThrow(
+      await expect(f.agent.replace("wg", "participant", update)).rejects.toThrow(
         "credential_revoked",
       );
-      await expect(f.agent.replace("wg", "participant", [])).resolves.toEqual({
+      await expect(f.agent.replace("wg", "participant")).resolves.toEqual({
         result: "already",
       });
       expect(f.peers.has(revoked.publicKey)).toBe(false);

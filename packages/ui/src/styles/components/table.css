@@ -65,10 +65,6 @@
     width: var(--size-104);
   }
 
-  .tbl.tbl-fixed .col-holders {
-    width: var(--size-88);
-  }
-
   .tbl.tbl-fixed .col-act {
     width: var(--size-136);
   }

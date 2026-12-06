@@ -1,0 +1,33 @@
+---
+import SiteLayout from "../layouts/SiteLayout.astro";
+import type { Messages } from "../messages/types.ts";
+import Connectors from "./Connectors.astro";
+import Features from "./Features.astro";
+import Hero from "./Hero.astro";
+import HowItRuns from "./HowItRuns.astro";
+import Install from "./Install.astro";
+import Panel from "./Panel.astro";
+import Setup from "./Setup.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+
+interface Props {
+  m: Messages;
+}
+
+const { m } = Astro.props;
+---
+
+<SiteLayout m={m} indexed>
+  <SiteHeader m={m} />
+  <main id="main" class="site-main">
+    <Hero hero={m.hero} />
+    <Panel locale={m.locale} panel={m.panel} />
+    <Features features={m.features} />
+    <Connectors connectors={m.connectors} />
+    <HowItRuns runs={m.runs} />
+    <Install install={m.install} />
+    <Setup locale={m.locale} setup={m.setup} />
+  </main>
+  <SiteFooter m={m} />
+</SiteLayout>

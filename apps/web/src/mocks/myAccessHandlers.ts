@@ -137,7 +137,7 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
     id: 104,
     entitlement: {
       id: 13,
-      code: "grafana-editors",
+      code: "grafana-editor",
       name: "Dashboard Editor",
       approvalClass: "standard",
       term: { perpetual: true },

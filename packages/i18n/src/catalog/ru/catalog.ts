@@ -25,14 +25,11 @@ export const catalog = {
   "catalog.colAccess": "Доступ",
   "catalog.colOwners": "Владельцы",
   "catalog.colDuration": "Срок",
-  "catalog.colHolders": "Держатели",
   "catalog.colActions": "Действия",
   "catalog.approvalsCount": "{count}\u00a0согласования",
   "catalog.ownersAdmins": "Администраторы",
   "catalog.durationDefaultMax": "{defaultDays}\u00a0· максимум {maxDays}",
   "catalog.durationMaxOnly": "До\u00a0{maxDays}",
-  "catalog.holdersRestrictedHint": "Видно владельцам и\u00a0администраторам",
-  "catalog.holdersOpenAria": "Держатели: {count}\u00a0— {resource}",
   "catalog.alreadyGrantedUntil": "уже есть до\u00a0{date}",
   "catalog.removeFromRequestAria": "Убрать из\u00a0заявки: {resource}",
   "catalog.inRequestBtn": "В\u00a0заявке",
@@ -43,10 +40,6 @@ export const catalog = {
   "catalog.footerCountFew": "Показано {count}\u00a0доступа",
   "catalog.footerCountOther": "Показано {count}\u00a0доступов",
   "catalog.footerMore": "Показано: {count}",
-  "catalog.footerNoteAll":
-    "Владельцев и\u00a0число держателей видят все сотрудники\u00a0— так задано в\u00a0настройках.",
-  "catalog.footerNoteRestricted":
-    "Держателей видят владельцы и\u00a0администраторы\u00a0— так задано в\u00a0настройках.",
   "catalog.emptyTitle": "Каталог ещё не\u00a0заполнен",
   "catalog.emptyBody": "Здесь появятся доступы, которые можно запросить.",
   "catalog.emptyAdminAction": "Добавить доступ",
@@ -61,17 +54,4 @@ export const catalog = {
   "catalog.selection.forMe": "для себя",
   "catalog.selection.forPerson": "для {person}",
   "catalog.selection.proceed": "Оформить заявку",
-
-  // Панель держателей доступа
-  "catalog.holders.title": "Держатели доступа",
-  "catalog.holders.countOne": "{count}\u00a0человек",
-  "catalog.holders.countFew": "{count}\u00a0человека",
-  "catalog.holders.countOther": "{count}\u00a0человек",
-  "catalog.holders.openPage": "Открыть карточку",
-  "catalog.holders.empty": "Никто не\u00a0держит этот доступ",
-  "catalog.holders.forbidden": "Держателей видят владельцы и\u00a0администраторы.",
-  "catalog.holders.originRequest": "по\u00a0заявке",
-  "catalog.holders.originImport": "импорт",
-  "catalog.holders.originBootstrap": "начальный",
-  "catalog.holders.until": "до\u00a0{date}",
 } as const;

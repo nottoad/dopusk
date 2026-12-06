@@ -557,7 +557,6 @@ export function AppShell({ productName, children }: AppShellProps) {
       </div>
       {me?.role === "admin" && productName === "dopusk" ? (
         <div className="side-foot-project sm mu">
-          {t("shell.projectName")}{" "}
           <a
             href="https://github.com/nottoad/dopusk"
             target="_blank"

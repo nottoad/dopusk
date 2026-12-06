@@ -1,0 +1,42 @@
+---
+import type { Messages } from "../messages/types.ts";
+import { repoUrl } from "../site.ts";
+import Icon from "./Icon.astro";
+import InlineCode from "./InlineCode.astro";
+import SectionHeading from "./SectionHeading.astro";
+
+interface Props {
+  install: Messages["install"];
+}
+
+const { install } = Astro.props;
+---
+
+<section id="install" class="site-band surface site-cta-band" aria-labelledby="install-h">
+  <div class="site-wrap">
+    <div class="site-inst-box">
+      <SectionHeading id="install" eyebrow={install.eyebrow} title={install.title} lead={install.lead} />
+      <div class="site-inst">
+        {install.methods.map((method, index) => (
+          <input class="site-inst-radio" type="radio" name="install-method" id={`inst-${method.id}`} checked={index === 0}>
+        ))}
+        <div class="site-inst-tabs" role="group" aria-label={install.switcherLabel}>
+          {install.methods.map((method) => (
+            <label class="site-inst-tab" for={`inst-${method.id}`}><Icon name={method.icon} /><span>{method.label}</span></label>
+          ))}
+        </div>
+        <div class="site-inst-stage">
+          {install.methods.map((method) => (
+            <div class="site-inst-panel" data-install={method.id}>
+              <p class="site-inst-sum"><InlineCode text={method.summary} /></p>
+              {method.commands && <pre class="site-pre" tabindex="0"><code>{method.commands.join("\n")}</code></pre>}
+              <div class="site-inst-act">
+                <a class="btn p m" href={"href" in method.link ? method.link.href : repoUrl(method.link.path)}>{method.link.label}{" "}<Icon name="arrowUpRight" size={15} /></a>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

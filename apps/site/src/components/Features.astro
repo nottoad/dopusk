@@ -1,0 +1,32 @@
+---
+import { featureMark } from "@dopusk/ui/art";
+import type { Messages } from "../messages/types.ts";
+import Icon from "./Icon.astro";
+import InlineCode from "./InlineCode.astro";
+import SectionHeading from "./SectionHeading.astro";
+
+interface Props {
+  features: Messages["features"];
+}
+
+const { features } = Astro.props;
+---
+
+<section id="features" class="site-band" aria-labelledby="features-h">
+  <div class="site-wrap site-stack">
+    <SectionHeading id="features" eyebrow={features.eyebrow} title={features.title} lead={features.lead} split />
+    <div class="site-cards">
+      {features.cards.map((card) => (
+        <article class="site-card">
+          {"art" in card ? (
+            <span class="site-art-mark" data-icon-slot={`feature-${card.art}`} aria-hidden="true" set:html={featureMark(card.art, { size: 40, theme: "vars" })}></span>
+          ) : (
+            <span class="site-ic md" aria-hidden="true"><Icon name={card.icon} size={20} /></span>
+          )}
+          <h3 class="site-h3">{card.title}</h3>
+          <p class="site-tx"><InlineCode text={card.text} /></p>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

@@ -120,7 +120,9 @@ const PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
 const KUBERNETES_PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
   ["server", "systemDetail.connection.param.kubernetesServer"],
   ["scope.namespaces", "systemDetail.connection.param.kubernetesNamespaces"],
+  ["scope.cluster", "systemDetail.connection.param.kubernetesClusterScope"],
   ["levels", "systemDetail.connection.param.kubernetesLevels"],
+  ["clusterLevels", "systemDetail.connection.param.kubernetesClusterLevels"],
   ["subject.claim", "systemDetail.connection.param.kubernetesClaim"],
   ["subject.prefix", "systemDetail.connection.param.kubernetesPrefix"],
   ["denyNamespaces", "systemDetail.connection.param.kubernetesDeniedNamespaces"],
