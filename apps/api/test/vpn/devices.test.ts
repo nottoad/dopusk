@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import type { ConnectorAccount, ExternalRef, GrantOptions } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
@@ -189,6 +190,21 @@ describe("VPN device HTTP API", () => {
         .returning("id")
         .executeTakeFirstOrThrow();
       entitlements.set(endpoint, row.id);
+      if (endpoint === "ovpn-mail") {
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: systemId,
+            kind: "group",
+            external_id: endpoint,
+            attrs: {
+              protocol: "openvpn",
+              server: { serverCa: certificate },
+            },
+          })
+          .execute();
+        continue;
+      }
       if (protocol !== "wireguard" && protocol !== "amneziawg") continue;
       await db
         .insertInto("external_object")
@@ -655,8 +671,8 @@ describe("VPN device HTTP API", () => {
     );
   });
 
-  it("queues an OpenVPN profile email order and rejects OpenVPN browser download", async () => {
-    const { id } = await seedGrant("ovpn-mail", "openvpn-email-access");
+  it("queues OpenVPN email and P-384 browser orders and rejects invalid OpenVPN keys", async () => {
+    const { id, personId } = await seedGrant("ovpn-mail", "openvpn-email-access");
     const emailResponse = await call("POST", `/api/grants/${id}/vpn-profile`, {
       delivery: "email",
     });
@@ -673,10 +689,99 @@ describe("VPN device HTTP API", () => {
       payload: { delivery: "email" },
     });
 
-    const downloadResponse = await call("POST", `/api/grants/${id}/vpn-profile`, downloadBody);
-    expect(downloadResponse.status).toBe(409);
-    expect(errorEnvelopeSchema.parse(await downloadResponse.json()).details?.reason).toBe(
+    const p384Spki = generateKeyPairSync("ec", { namedCurve: "secp384r1" }).publicKey.export({
+      format: "der",
+      type: "spki",
+    });
+    const ovpnDownloadBody = {
+      ...downloadBody,
+      deviceName: "OpenVPN laptop",
+      devicePublicKey: p384Spki.toString("base64"),
+    };
+    const downloadResponse = await call("POST", `/api/grants/${id}/vpn-profile`, ovpnDownloadBody);
+    expect(downloadResponse.status).toBe(202);
+    const downloadAccepted = taskAcceptedSchema.parse(await downloadResponse.json());
+    const downloadTask = await db
+      .selectFrom("outbox_task")
+      .select(["operation", "grant_id", "requested_by", "payload"])
+      .where("id", "=", String(downloadAccepted.taskId))
+      .executeTakeFirstOrThrow();
+    expect(downloadTask).toEqual({
+      operation: "issue_vpn_profile",
+      grant_id: id,
+      requested_by: personId,
+      payload: ovpnDownloadBody,
+    });
+
+    const p256Spki = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+      .publicKey.export({ format: "der", type: "spki" })
+      .toString("base64");
+    const badPrefix = Buffer.from(p384Spki);
+    badPrefix[2] = (badPrefix[2] ?? 0) ^ 1;
+    const tasksBefore = await tasksForGrant(id);
+    for (const invalidKey of [encodedKey(5), p256Spki, badPrefix.toString("base64")]) {
+      const invalid = await call("POST", `/api/grants/${id}/vpn-profile`, {
+        ...downloadBody,
+        devicePublicKey: invalidKey,
+      });
+      expect(invalid.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await invalid.json())).toMatchObject({
+        code: "validation",
+        details: { issues: [{ path: "devicePublicKey" }] },
+      });
+    }
+    expect(await tasksForGrant(id)).toEqual(tasksBefore);
+
+    const { id: bareId } = await seedGrant("ovpn", "openvpn-bare-download");
+    const bareDownload = await call("POST", `/api/grants/${bareId}/vpn-profile`, ovpnDownloadBody);
+    expect(bareDownload.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await bareDownload.json()).details?.reason).toBe(
       "vpn_endpoint_unknown",
     );
+    expect(await tasksForGrant(bareId)).toEqual([]);
+
+    const { id: wgId } = await seedGrant("wg", "wg-reject-p384");
+    const wgWithP384 = await call("POST", `/api/grants/${wgId}/vpn-profile`, ovpnDownloadBody);
+    expect(wgWithP384.status).toBe(422);
+    expect(errorEnvelopeSchema.parse(await wgWithP384.json())).toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "devicePublicKey" }] },
+    });
+    expect(await tasksForGrant(wgId)).toEqual([]);
+  });
+
+  it("serves public OpenVPN endpoint metadata and drops invalid OpenVPN snapshots", async () => {
+    const { id } = await seedGrant("ovpn-mail", "metadata-ovpn-mail");
+    const path = `/api/grants/${id}/devices`;
+    const reply = await call("GET", path);
+    expect(reply.status).toBe(200);
+    expect(vpnGrantDevicesResponseSchema.parse(await reply.json())).toMatchObject({
+      items: [],
+      endpoint: {
+        protocol: "openvpn",
+        publicAddress: "vpn.example.test:1194",
+        proto: "udp",
+        controlChannel: "tls-crypt",
+        serverCa: certificate,
+      },
+    });
+
+    const group = db
+      .updateTable("external_object")
+      .where("system_id", "=", systemId)
+      .where("kind", "=", "group")
+      .where("external_id", "=", "ovpn-mail");
+    try {
+      await group.set({ attrs: { protocol: "openvpn", server: { serverCa: pem } } }).execute();
+      const invalid = await call("GET", path);
+      expect(invalid.status).toBe(200);
+      const invalidResult = vpnGrantDevicesResponseSchema.parse(await invalid.json());
+      expect(invalidResult.endpoint === undefined).toBe(true);
+      expect(invalidResult.items).toEqual([]);
+    } finally {
+      await group
+        .set({ attrs: { protocol: "openvpn", server: { serverCa: certificate } } })
+        .execute();
+    }
   });
 });
