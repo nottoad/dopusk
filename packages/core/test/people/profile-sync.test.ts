@@ -1,10 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { loadConfig } from "@dopusk/config";
 import type { ExternalObject } from "@dopusk/connector-kit";
-import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { KyselyPlugin, QueryId } from "kysely";
 import { sql } from "kysely";
-import { applySystemSnapshot, evaluateOidcSignIn, updatePerson } from "../../src/index";
+import {
+  applySystemSnapshot,
+  createOutbox,
+  createRequest,
+  evaluateOidcSignIn,
+  resendInvite,
+  updatePerson,
+} from "../../src/index";
 import { syncPersonProfiles } from "../../src/people/sync";
 import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
@@ -33,6 +41,29 @@ function afterOwnershipCheck(hook: () => Promise<void>): KyselyPlugin {
     },
     async transformResult({ result, queryId }) {
       if (checks.delete(queryId)) {
+        await hook();
+      }
+      return result;
+    },
+  };
+}
+
+function pauseAfterPersonLock(personId: string, hook: () => Promise<void>): KyselyPlugin {
+  const queries = new Set<QueryId>();
+  return {
+    transformQuery({ node, queryId }) {
+      const query = JSON.stringify(node);
+      if (
+        node.kind === "SelectQueryNode" &&
+        query.includes('"name":"person"') &&
+        query.includes('"modifier":"ForUpdate"')
+      ) {
+        queries.add(queryId);
+      }
+      return node;
+    },
+    async transformResult({ result, queryId }) {
+      if (queries.delete(queryId) && result.rows.some((row) => row.id === personId)) {
         await hook();
       }
       return result;
@@ -421,35 +452,175 @@ describe("person profile follows the identity provider account on every snapshot
     expect(stored).toHaveLength(1);
   });
 
-  it("does not wait for a person whose profile is already in sync", async () => {
-    const personId = await seedLinkedPerson("kc-quiet", {
-      login: "quin.quiet",
-      fullName: "Quiet Quin",
-      email: "quin.quiet@example.com",
+  it("does not wait for unrelated people or people in a non-identity system", async () => {
+    const unrelated = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "quiet.unrelated",
+        full_name: "Unrelated Person",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherSystem = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "quiet-other",
+        name: "Other System",
+        connector_type: "gitlab",
+        mark: 0,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "quiet.other",
+        full_name: "Other Person",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: otherSystem.id,
+        external_id: "quiet-other-account",
+        person_id: otherPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    const blockerDb = openNamedDb(tdb.appUrl, "quiet-unrelated-blocker");
+    const snapshotDb = openNamedDb(tdb.appUrl, "quiet-unrelated-snapshot");
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "in", [unrelated.id, otherPerson.id])
+        .orderBy("id")
+        .forUpdate()
+        .execute();
     });
-    const accounts = [
-      account("kc-quiet", {
-        login: "quin.quiet",
-        email: "quin.quiet@example.com",
-        emailVerified: true,
-        firstName: "Quin",
-        lastName: "Quiet",
-      }),
-    ];
+    let pending: ReturnType<typeof applySystemSnapshot> | undefined;
+    try {
+      await blocker.held;
+      for (const [id, code, externalId] of [
+        [systemId, IDENTITY_SYSTEM, "quiet-non-candidate"],
+        [otherSystem.id, "quiet-other", "quiet-other-account"],
+      ] as const) {
+        let settled = false;
+        pending = applySystemSnapshot(snapshotDb, {
+          systemId: id,
+          systemCode: code,
+          identitySystemCode: IDENTITY_SYSTEM,
+          objects: [account(externalId, {})],
+          membersByGroup: new Map(),
+          clock,
+        });
+        void pending.then(
+          () => {
+            settled = true;
+          },
+          () => {
+            settled = true;
+          },
+        );
+        expect(
+          await waitForLockWait({
+            observer: tdb.ownerDb,
+            waiter: "quiet-unrelated-snapshot",
+            blocker: "quiet-unrelated-blocker",
+            settled: () => settled,
+          }),
+        ).toBe("settled");
+        await pending;
+      }
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, pending]);
+      await Promise.all([blockerDb.destroy(), snapshotDb.destroy()]);
+    }
+  }, 30_000);
 
-    let pending: ReturnType<typeof snapshot> | undefined;
-    let outcome: "done" | "blocked" | undefined;
-    await tdb.ownerDb.transaction().execute(async (trx) => {
-      await trx.selectFrom("person").select("id").where("id", "=", personId).forUpdate().execute();
-      pending = snapshot(accounts);
-      outcome = await Promise.race([
-        pending.then(() => "done" as const),
-        Bun.sleep(3000).then(() => "blocked" as const),
+  it("waits for an administrator edit before synchronizing and leaves a repeat unchanged", async () => {
+    const externalId = "kc-admin-first";
+    const personId = await seedLinkedPerson(externalId, {
+      login: "admin.first",
+      fullName: "Idp Name",
+    });
+    const adminDb = openNamedDb(tdb.appUrl, "admin-first-writer");
+    const snapshotDb = openNamedDb(tdb.appUrl, "admin-first-snapshot");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markHeld: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      markHeld = resolve;
+    });
+    const admin = updatePerson(
+      adminDb.withPlugin(
+        pauseAfterPersonLock(personId, async () => {
+          markHeld();
+          await gate;
+        }),
+      ),
+      {
+        kind: "user",
+        userId: "admin-first",
+        personId: 999,
+        login: "admin.first.user",
+        role: "admin",
+      },
+      Number(personId),
+      { fullName: "Admin Edit" },
+      { clock },
+    );
+    let pending: ReturnType<typeof applySystemSnapshot> | undefined;
+    const input = {
+      systemId,
+      systemCode: IDENTITY_SYSTEM,
+      identitySystemCode: IDENTITY_SYSTEM,
+      objects: [account(externalId, { firstName: "Idp", lastName: "Name" })],
+      membersByGroup: new Map(),
+      nameFormat: "firstLast" as const,
+      clock,
+    };
+    try {
+      await Promise.race([held, admin]);
+      let settled = false;
+      pending = applySystemSnapshot(snapshotDb, input);
+      void pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "admin-first-snapshot",
+          blocker: "admin-first-writer",
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      release();
+      await admin;
+      expect((await pending).counts.peopleUpdated).toBe(1);
+      expect((await personOf(personId)).full_name).toBe("Idp Name");
+      expect((await profileEvents(personId)).map((event) => event.actor_kind)).toEqual([
+        "user",
+        "system",
       ]);
-    });
-    await pending;
-
-    expect(outcome).toBe("done");
+      expect((await applySystemSnapshot(snapshotDb, input)).counts.peopleUpdated).toBe(0);
+      expect(await profileEvents(personId)).toHaveLength(2);
+    } finally {
+      release();
+      await Promise.allSettled([admin, pending]);
+      await Promise.all([adminDb.destroy(), snapshotDb.destroy()]);
+    }
   }, 30_000);
 
   it("normalizes mixed-case email on direct syncPersonProfiles calls so imported first sign-in still matches", async () => {
@@ -723,6 +894,208 @@ describe("person profile follows the identity provider account on every snapshot
       releaseRead();
       await Promise.allSettled([pendingSnapshot, pendingAdmin]);
       await Promise.all([snapshotDb.destroy(), adminDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("completes resendInvite while the snapshot waits for its person", async () => {
+    const externalId = "kc-resend-fk";
+    const personId = await seedLinkedPerson(externalId, {
+      login: "resend.fk",
+      fullName: "Resend Fk",
+    });
+    const config = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: IDENTITY_SYSTEM,
+        DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
+        DOPUSK_AUTH_SECRET: "core-resend-session-secret-32bytes",
+        DOPUSK_OIDC_CLIENT_SECRET: "core-resend-oidc-secret-value",
+      },
+      {
+        profile: "api",
+        yaml: `
+env: test
+app:
+  baseUrl: https://dopusk.example.com
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  identitySystem: keycloak-idp
+systems:
+  - code: keycloak-idp
+    name: Keycloak IdP
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+    secrets:
+      clientSecret: KC_RESEND_TEST_SECRET
+    reconcileCeiling: observe
+`,
+      },
+    );
+    const boss = createApiBoss(tdb.url);
+    await boss.start();
+    const writerDb = openNamedDb(tdb.appUrl, "resend-fk-writer");
+    const snapshotDb = openNamedDb(tdb.appUrl, "resend-fk-snapshot");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markHeld: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      markHeld = resolve;
+    });
+    const writer = resendInvite(
+      writerDb.withPlugin(
+        pauseAfterPersonLock(personId, async () => {
+          markHeld();
+          await gate;
+        }),
+      ),
+      {
+        kind: "user",
+        userId: "resend-fk",
+        personId: Number(personId),
+        login: "resend.fk",
+        role: "admin",
+      },
+      Number(personId),
+      { config, outbox: createOutbox({ boss }), clock },
+    );
+    let pending: ReturnType<typeof applySystemSnapshot> | undefined;
+    try {
+      await Promise.race([held, writer]);
+      let settled = false;
+      pending = applySystemSnapshot(snapshotDb, {
+        systemId,
+        systemCode: IDENTITY_SYSTEM,
+        identitySystemCode: IDENTITY_SYSTEM,
+        objects: [account(externalId, {})],
+        membersByGroup: new Map(),
+        clock,
+      });
+      void pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "resend-fk-snapshot",
+          blocker: "resend-fk-writer",
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      release();
+      const [invite, result] = await Promise.all([writer, pending]);
+      expect(invite.taskId).toBeGreaterThan(0);
+      expect(result.counts.peopleUpdated).toBe(0);
+    } finally {
+      release();
+      await Promise.allSettled([writer, pending]);
+      await Promise.all([writerDb.destroy(), snapshotDb.destroy(), boss.stop()]);
+    }
+  }, 30_000);
+
+  it("completes a request while the snapshot holds its author and waits for its beneficiary", async () => {
+    const authorId = await seedLinkedPerson("kc-request-fk-author", {
+      login: "request.fk.author",
+      fullName: "Request Author",
+    });
+    const beneficiaryId = await seedLinkedPerson("kc-request-fk-beneficiary", {
+      login: "request.fk.beneficiary",
+      fullName: "Request Beneficiary",
+    });
+    expect(Number(authorId)).toBeLessThan(Number(beneficiaryId));
+    const entitlement = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: "request-fk-ent",
+        name: "Request FK Entitlement",
+        external_ref: JSON.stringify({ object: "/request-fk-ent" }),
+        is_requestable: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const writerDb = openNamedDb(tdb.appUrl, "request-fk-writer");
+    const snapshotDb = openNamedDb(tdb.appUrl, "request-fk-snapshot");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markHeld: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      markHeld = resolve;
+    });
+    const writer = createRequest(
+      writerDb.withPlugin(
+        pauseAfterPersonLock(beneficiaryId, async () => {
+          markHeld();
+          await gate;
+        }),
+      ),
+      {
+        kind: "user",
+        userId: "request-fk",
+        personId: Number(authorId),
+        login: "request.fk.author",
+        role: "admin",
+      },
+      {
+        beneficiaryId: Number(beneficiaryId),
+        justification: "Project work",
+        items: [{ entitlementId: Number(entitlement.id), perpetual: true }],
+      },
+      { clock, notify: async () => {} },
+    );
+    let pending: ReturnType<typeof applySystemSnapshot> | undefined;
+    try {
+      await Promise.race([held, writer]);
+      let settled = false;
+      pending = applySystemSnapshot(snapshotDb, {
+        systemId,
+        systemCode: IDENTITY_SYSTEM,
+        identitySystemCode: IDENTITY_SYSTEM,
+        objects: [account("kc-request-fk-author", {}), account("kc-request-fk-beneficiary", {})],
+        membersByGroup: new Map(),
+        clock,
+      });
+      void pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "request-fk-snapshot",
+          blocker: "request-fk-writer",
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      release();
+      const [request, result] = await Promise.all([writer, pending]);
+      expect(request.id).toBeGreaterThan(0);
+      expect(result.counts.peopleUpdated).toBe(0);
+    } finally {
+      release();
+      await Promise.allSettled([writer, pending]);
+      await Promise.all([writerDb.destroy(), snapshotDb.destroy()]);
     }
   }, 30_000);
 
