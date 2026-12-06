@@ -755,7 +755,7 @@ export async function enforceAccountDrift(
       const tasks: Array<{ driftId: number; taskId: number }> = [];
       for (const drift of systemOpenDrifts) {
         const task = await enqueueAndPromoteTask(trx, admin.personId, () =>
-          options.outbox.enqueue(trx, {
+          options.outbox.enqueue(db as Transaction<DB>, {
             operation: "resolve_drift",
             driftEventId: drift.id,
             requestedBy: admin.personId,
