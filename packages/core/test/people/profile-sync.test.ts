@@ -822,7 +822,11 @@ describe("person profile follows the identity provider account on every snapshot
           query.includes('"name":"full_name"') &&
           query.includes('"name":"status"')
         ) {
-          reads.set(queryId, query.includes('"modifier":"ForUpdate"'));
+          reads.set(
+            queryId,
+            query.includes('"modifier":"ForUpdate"') ||
+              query.includes('"modifier":"ForNoKeyUpdate"'),
+          );
         }
         return node;
       },

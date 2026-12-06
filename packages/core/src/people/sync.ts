@@ -150,7 +150,7 @@ export async function lockSyncPeople(
     .select(PERSON_SYNC_COLUMNS)
     .where("id", "in", [...new Set(personIds)])
     .orderBy("id")
-    .forUpdate()
+    .forNoKeyUpdate()
     .execute();
   return new Map(locked.map((person) => [person.id, person]));
 }

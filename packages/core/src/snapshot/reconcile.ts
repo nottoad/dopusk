@@ -578,7 +578,7 @@ export async function applySystemSnapshot(
           .selectFrom("target_system")
           .select(["id"])
           .where("id", "=", systemId)
-          .forUpdate()
+          .forNoKeyUpdate()
           .executeTakeFirst();
 
         if (!system) {
