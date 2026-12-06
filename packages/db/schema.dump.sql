@@ -1458,7 +1458,7 @@ CREATE INDEX auth_session_user_idx ON public.auth_session USING btree (user_id);
 -- Name: auth_user_normalized_email_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX auth_user_normalized_email_uq ON public.auth_user USING btree (lower(regexp_replace(normalize(email, 'NFC'::text), '^[ \t\n\r\u00A0]+|[ \t\n\r\u00A0]+$'::text, ''::text, 'g'::text)));
+CREATE UNIQUE INDEX auth_user_normalized_email_uq ON public.auth_user USING btree (email);
 
 
 --

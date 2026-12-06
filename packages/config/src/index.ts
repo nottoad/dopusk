@@ -1,3 +1,5 @@
+export { normalizeEmail } from "./email";
+
 import { readFileSync } from "node:fs";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { z } from "zod";

@@ -1,4 +1,7 @@
-import type { EmailTrust } from "@dopusk/config";
+import { type EmailTrust, normalizeEmail } from "@dopusk/config";
+
+export { normalizeEmail } from "@dopusk/config";
+
 import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import { sql } from "kysely";
@@ -184,16 +187,6 @@ async function findPersonByIdentityExternalAccount(
     .executeTakeFirst();
 }
 
-const EMAIL_EDGE_WHITESPACE_RE = /^[ \t\n\r\u00A0]+|[ \t\n\r\u00A0]+$/g;
-
-export function normalizeEmail(email: string): string {
-  return email.normalize("NFC").replace(EMAIL_EDGE_WHITESPACE_RE, "").toLowerCase();
-}
-
-function normalizedEmailSql(column: "auth_user.email" | "person.email") {
-  return sql<string>`lower(regexp_replace(normalize(${sql.ref(column)}, NFC), '^[ \\t\\n\\r\\u00A0]+|[ \\t\\n\\r\\u00A0]+$', '', 'g'))`;
-}
-
 export async function findEmailIdentity(db: DopuskDatabase, email: string) {
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail) {
@@ -203,13 +196,13 @@ export async function findEmailIdentity(db: DopuskDatabase, email: string) {
     db
       .selectFrom("auth_user")
       .select("id")
-      .where(normalizedEmailSql("auth_user.email"), "=", normalizedEmail)
+      .where("auth_user.email", "=", normalizedEmail)
       .executeTakeFirst(),
     db
       .selectFrom("person")
       .leftJoin("auth_user", "auth_user.person_id", "person.id")
       .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
-      .where(normalizedEmailSql("person.email"), "=", normalizedEmail)
+      .where(sql<string>`lower(${sql.ref("person.email")})`, "=", normalizedEmail)
       .where("person.kind", "in", ["employee", "guest"])
       .executeTakeFirst(),
   ]);
