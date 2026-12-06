@@ -148,7 +148,11 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
                   busyLabel={t("common.sending")}
                   onClick={() => handleSignIn(provider.id)}
                 >
-                  {t("auth.signInProvider", { provider: provider.name })}
+                  {signInMutation.isError &&
+                  !deniedReason &&
+                  signInMutation.variables?.providerId === provider.id
+                    ? `${t("common.retry")} (${provider.name})`
+                    : t("auth.signInProvider", { provider: provider.name })}
                 </Button>
               ))
             )}
