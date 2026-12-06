@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
+import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import {
   acceptDrift,
@@ -13,7 +15,7 @@ import {
   listReconcileRuns,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
-import type { OutboxService } from "../../src/outbox";
+import { createOutbox, type OutboxService } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
 
 const BASE_ENV: Record<string, string> = {
@@ -109,6 +111,8 @@ describe("core drift read, accept, and account linking", () => {
 
   beforeAll(async () => {
     tdb = await createTestDatabase();
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
     const db = tdb.ownerDb;
 
     kcSystemId = (
@@ -1538,7 +1542,7 @@ describe("core drift read, accept, and account linking", () => {
           seen_at: clock.now(),
         })
         .execute();
-      await db
+      const drift = await db
         .insertInto("drift_event")
         .values({
           run_id: glRunId,
@@ -1547,16 +1551,21 @@ describe("core drift read, accept, and account linking", () => {
           external_account_id: acc.id,
           details: "{}",
         })
-        .execute();
-      return acc.id;
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { accountId: acc.id, driftId: drift.id };
     };
 
-    const tokenAccId = await seedRefused("gl-bulk-token", "bulk.token", { tokenAccount: true });
-    const rootAccId = await seedRefused("gl-bulk-root", "root", { enabled: false });
-    const exclLoginAccId = await seedRefused("gl-bulk-excl-login", "bulk.excluded", {
+    const tokenAcc = await seedRefused("gl-bulk-token", "bulk.token", { tokenAccount: true });
+    const botAcc = await seedRefused("gl-bulk-bot", "bulk.project.bot", {
+      bot: true,
       enabled: false,
     });
-    const exclIdAccId = await seedRefused("gl-bulk-excl-id", "other.bulk", { enabled: false });
+    const rootAcc = await seedRefused("gl-bulk-root", "root", { enabled: false });
+    const exclLoginAcc = await seedRefused("gl-bulk-excl-login", "bulk.excluded", {
+      enabled: false,
+    });
+    const exclIdAcc = await seedRefused("gl-bulk-excl-id", "other.bulk", { enabled: false });
 
     // Own account -> 403 own_account.
     await expect(
@@ -1567,16 +1576,25 @@ describe("core drift read, accept, and account linking", () => {
       }),
     ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
 
-    // Protected accounts -> 409 protected_account.
-    for (const accId of [tokenAccId, rootAccId, exclLoginAccId, exclIdAccId]) {
+    // Protected accounts (including snapshot bot: true) -> 409 protected_account.
+    for (const acc of [tokenAcc, botAcc, rootAcc, exclLoginAcc, exclIdAcc]) {
       await expect(
-        enforceAccountDrift(tdb.appDb, adminActor(), Number(accId), {
+        enforceAccountDrift(tdb.appDb, adminActor(), Number(acc.accountId), {
           config: configWithExcluded,
           outbox: failOutbox,
           clock,
         }),
       ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
     }
+
+    // Single-row enforceDrift also rejects an account marked bot: true in the latest snapshot.
+    await expect(
+      enforceDrift(tdb.appDb, adminActor(), Number(botAcc.driftId), {
+        config: configWithExcluded,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
 
     // Account with no open extra drift -> 409 already_resolved.
     const emptyAcc = await db
@@ -1601,17 +1619,116 @@ describe("core drift read, accept, and account linking", () => {
       .selectFrom("audit_event")
       .select("id")
       .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
-      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
-      .where("object_id", "in", [
-        adminGlAccountId,
-        tokenAccId,
-        rootAccId,
-        exclLoginAccId,
-        exclIdAccId,
-        emptyAcc.id,
-      ])
+      .where((eb) =>
+        eb.or([
+          eb.and([
+            eb("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT),
+            eb("object_id", "in", [
+              adminGlAccountId,
+              tokenAcc.accountId,
+              botAcc.accountId,
+              rootAcc.accountId,
+              exclLoginAcc.accountId,
+              exclIdAcc.accountId,
+              emptyAcc.id,
+            ]),
+          ]),
+          eb.and([
+            eb("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT),
+            eb("object_id", "=", botAcc.driftId),
+          ]),
+        ]),
+      )
       .execute();
     expect(refusedAudit).toEqual([]);
+  });
+
+  it("listDrift openExtraCount and enforceAccountDrift share the same account system boundary", async () => {
+    const db = tdb.ownerDb;
+
+    const crossAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-cross-boundary",
+        login: "cross.boundary",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const sameSystemDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: crossAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Artificial cross-system row referencing a Keycloak entitlement for a GitLab account.
+    await db
+      .insertInto("drift_event")
+      .values({
+        run_id: kcRunId,
+        entitlement_id: kcEntId,
+        kind: "extra",
+        external_account_id: crossAcc.id,
+        details: "{}",
+      })
+      .execute();
+
+    const listed = await listDrift(
+      tdb.appDb,
+      adminActor(),
+      { limit: 100, open: true },
+      { config: makeConfig() },
+    );
+    const sameSystemItem = listed.items.find((item) => item.id === Number(sameSystemDrift.id));
+    expect(sameSystemItem?.account?.openExtraCount).toBe(1);
+
+    const enqueuedIds: string[] = [];
+    let nextTaskId = 7500;
+    const countOutbox: OutboxService = {
+      enqueue: async (_trx, input) => {
+        if (input.operation !== "resolve_drift") {
+          throw new Error(`Unexpected operation ${input.operation}`);
+        }
+        nextTaskId += 1;
+        enqueuedIds.push(String(input.driftEventId));
+        return {
+          id: String(nextTaskId),
+          operation: "resolve_drift",
+          grantId: null,
+          personId: null,
+          systemId: null,
+          entitlementId: null,
+          notificationId: null,
+          driftEventId: String(input.driftEventId),
+          payload: {},
+          idempotencyKey: `resolve_drift:${String(input.driftEventId)}`,
+          status: "queued",
+          attempts: 0,
+          lastError: null,
+          result: null,
+          requestedBy: String(adminPersonId),
+          createdAt: clock.now(),
+          finishedAt: null,
+        };
+      },
+    };
+
+    const enforced = await enforceAccountDrift(tdb.appDb, adminActor(), Number(crossAcc.id), {
+      config: makeConfig(),
+      outbox: countOutbox,
+      clock,
+    });
+    expect(enforced.tasks).toHaveLength(1);
+    expect(enforced.tasks[0]?.driftId).toBe(Number(sameSystemDrift.id));
+    expect(enqueuedIds).toEqual([sameSystemDrift.id]);
   });
 
   it("enforceAccountDrift rolls back state, tasks, and audit atomically if enqueueing fails mid-batch", async () => {
@@ -1654,7 +1771,7 @@ describe("core drift read, accept, and account linking", () => {
       })
       .returning("id")
       .executeTakeFirstOrThrow();
-    await db
+    const d2 = await db
       .insertInto("drift_event")
       .values({
         run_id: glRunId,
@@ -1663,59 +1780,68 @@ describe("core drift read, accept, and account linking", () => {
         external_account_id: atomicAcc.id,
         details: "{}",
       })
-      .execute();
-
-    let calls = 0;
-    const flakyOutbox: OutboxService = {
-      enqueue: async (_trx, input) => {
-        calls += 1;
-        if (calls === 2) {
-          throw new Error("simulated queue failure on second item");
-        }
-        return {
-          id: "8001",
-          operation: "resolve_drift",
-          grantId: null,
-          personId: null,
-          systemId: null,
-          entitlementId: null,
-          notificationId: null,
-          driftEventId: input.operation === "resolve_drift" ? String(input.driftEventId) : "0",
-          payload: {},
-          idempotencyKey: `resolve_drift:${input.operation === "resolve_drift" ? String(input.driftEventId) : "0"}`,
-          status: "queued",
-          attempts: 0,
-          lastError: null,
-          result: null,
-          requestedBy: String(adminPersonId),
-          createdAt: clock.now(),
-          finishedAt: null,
-        };
-      },
-    };
-
-    await expect(
-      enforceAccountDrift(tdb.appDb, adminActor(), Number(atomicAcc.id), {
-        config: makeConfig(),
-        outbox: flakyOutbox,
-        clock,
-      }),
-    ).rejects.toThrow("simulated queue failure on second item");
-
-    const d1After = await db
-      .selectFrom("drift_event")
-      .select("last_error")
-      .where("id", "=", d1.id)
+      .returning("id")
       .executeTakeFirstOrThrow();
-    expect(d1After.last_error).toBe("system_unavailable");
 
-    const auditRows = await db
-      .selectFrom("audit_event")
-      .select("id")
-      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
-      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
-      .where("object_id", "=", atomicAcc.id)
-      .execute();
-    expect(auditRows).toEqual([]);
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+
+    try {
+      const realOutbox = createOutbox({ boss: apiBoss });
+      let calls = 0;
+      let firstTaskId: string | undefined;
+      const flakyOutbox: OutboxService = {
+        enqueue: async (trx, input) => {
+          calls += 1;
+          if (calls === 2) {
+            throw new Error("simulated queue failure on second item");
+          }
+          const created = await realOutbox.enqueue(trx, input);
+          firstTaskId = created.id;
+          return created;
+        },
+      };
+
+      await expect(
+        enforceAccountDrift(tdb.appDb, adminActor(), Number(atomicAcc.id), {
+          config: makeConfig(),
+          outbox: flakyOutbox,
+          clock,
+        }),
+      ).rejects.toThrow("simulated queue failure on second item");
+
+      expect(firstTaskId).toBeDefined();
+
+      const d1After = await db
+        .selectFrom("drift_event")
+        .select("last_error")
+        .where("id", "=", d1.id)
+        .executeTakeFirstOrThrow();
+      expect(d1After.last_error).toBe("system_unavailable");
+
+      const outboxRows = await db
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("drift_event_id", "in", [d1.id, d2.id])
+        .execute();
+      expect(outboxRows).toEqual([]);
+
+      const pgBossJobs = await sql<{ id: string }>`
+        SELECT id FROM pgboss.job WHERE name = 'resolve_drift' AND data->>'taskId' = ${firstTaskId ?? ""}
+      `.execute(db);
+      expect(pgBossJobs.rows).toEqual([]);
+
+      const auditRows = await db
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", atomicAcc.id)
+        .execute();
+      expect(auditRows).toEqual([]);
+    } finally {
+      await apiBoss.stop();
+    }
   });
 });

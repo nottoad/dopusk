@@ -1331,4 +1331,165 @@ describe("Drift & Reconcile HTTP API", () => {
       expect(jobs.rows).toEqual([{ count: "1" }]);
     }
   });
+
+  it("POST /api/drift/accounts/:id/enforce refuses accounts marked bot: true in the latest snapshot even with a stale open row", async () => {
+    const glRun = await db
+      .selectFrom("reconcile_run")
+      .select("id")
+      .where("system_id", "=", glSystemId)
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+
+    const botAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-bot-stale",
+        login: "project_42_bot",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const staleDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRun.id,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: botAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-api-bot-stale",
+        name: "project_42_bot",
+        attrs: JSON.stringify({ bot: true, enabled: true }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    currentActor = actors.admin;
+
+    const bulkRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${botAcc.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(bulkRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await bulkRes.json()).details?.reason).toBe(
+      "protected_account",
+    );
+
+    const singleRes = await app.handle(
+      new Request(`http://localhost/api/drift/${staleDrift.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(singleRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await singleRes.json()).details?.reason).toBe(
+      "protected_account",
+    );
+
+    const tasks = await db
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("drift_event_id", "=", staleDrift.id)
+      .execute();
+    expect(tasks).toEqual([]);
+
+    const audits = await db
+      .selectFrom("audit_event")
+      .select("id")
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where((eb) =>
+        eb.or([
+          eb.and([
+            eb("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT),
+            eb("object_id", "=", botAcc.id),
+          ]),
+          eb.and([
+            eb("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT),
+            eb("object_id", "=", staleDrift.id),
+          ]),
+        ]),
+      )
+      .execute();
+    expect(audits).toEqual([]);
+  });
+
+  it("GET /api/drift openExtraCount matches POST /api/drift/accounts/:id/enforce system boundary", async () => {
+    const [glRun, kcRun] = await Promise.all([
+      db
+        .selectFrom("reconcile_run")
+        .select("id")
+        .where("system_id", "=", glSystemId)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("reconcile_run")
+        .select("id")
+        .where("system_id", "=", kcSystemId)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow(),
+    ]);
+
+    const crossAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-cross-sys",
+        login: "api.cross.sys",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const sameSystemDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRun.id,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: crossAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("drift_event")
+      .values({
+        run_id: kcRun.id,
+        entitlement_id: kcEntId,
+        kind: "extra",
+        external_account_id: crossAcc.id,
+        details: "{}",
+      })
+      .execute();
+
+    currentActor = actors.admin;
+
+    const listRes = await app.handle(new Request("http://localhost/api/drift?open=true&limit=100"));
+    expect(listRes.status).toBe(200);
+    const listed = driftListResponseSchema.parse(await listRes.json());
+    const sameSystemItem = listed.items.find((item) => item.id === Number(sameSystemDrift.id));
+    expect(sameSystemItem?.account?.openExtraCount).toBe(1);
+
+    const enforceRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${crossAcc.id}/enforce`, {
+        method: "POST",
+      }),
+    );
+    expect(enforceRes.status).toBe(202);
+    const enforced = driftEnforceAccountResponseSchema.parse(await enforceRes.json());
+    expect(enforced.tasks).toHaveLength(1);
+    expect(enforced.tasks[0]?.driftId).toBe(Number(sameSystemDrift.id));
+  });
 });
