@@ -61,6 +61,16 @@ const connection = {
       keepalive: 25,
     },
     ovpn: { protocol: "openvpn", caCertificate: certificate },
+    "ovpn-mail": {
+      protocol: "openvpn",
+      caCertificate: certificate,
+      publicAddress: "vpn.example.test:1194",
+      proto: "udp",
+      controlChannel: "tls-crypt",
+      certLifetimeDays: 365,
+      maxDevicesPerPerson: 3,
+      clientOptions: [],
+    },
   },
 };
 const env = {
@@ -165,6 +175,7 @@ describe("VPN device HTTP API", () => {
       ["wg", "wireguard"],
       ["awg", "amneziawg"],
       ["ovpn", "openvpn"],
+      ["ovpn-mail", "openvpn"],
       ["identity", "keycloak"],
     ] as const) {
       const row = await db
@@ -641,6 +652,31 @@ describe("VPN device HTTP API", () => {
     );
     expect(gateway.peers.get(`wg:${holder.login}`)).toEqual(
       after.items.flatMap(({ publicKey }) => (publicKey ? [publicKey] : [])),
+    );
+  });
+
+  it("queues an OpenVPN profile email order and rejects OpenVPN browser download", async () => {
+    const { id } = await seedGrant("ovpn-mail", "openvpn-email-access");
+    const emailResponse = await call("POST", `/api/grants/${id}/vpn-profile`, {
+      delivery: "email",
+    });
+    expect(emailResponse.status).toBe(202);
+    const accepted = taskAcceptedSchema.parse(await emailResponse.json());
+    const task = await db
+      .selectFrom("outbox_task")
+      .select(["operation", "grant_id", "payload"])
+      .where("id", "=", String(accepted.taskId))
+      .executeTakeFirstOrThrow();
+    expect(task).toEqual({
+      operation: "issue_vpn_profile",
+      grant_id: id,
+      payload: { delivery: "email" },
+    });
+
+    const downloadResponse = await call("POST", `/api/grants/${id}/vpn-profile`, downloadBody);
+    expect(downloadResponse.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await downloadResponse.json()).details?.reason).toBe(
+      "vpn_endpoint_unknown",
     );
   });
 });

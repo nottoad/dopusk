@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { loadConfig, NOTIFY_EMAIL_CHANNEL } from "@dopusk/config";
 import {
   type ConnectorAccount,
@@ -9,7 +9,7 @@ import {
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
-import { renderProfileQrPng } from "@dopusk/connector-vpn";
+import { createOpenVpnCa, createOpenVpnCaSigner, renderProfileQrPng } from "@dopusk/connector-vpn";
 import {
   openProfile,
   VPN_PRIVATE_KEY_PLACEHOLDER,
@@ -24,6 +24,35 @@ import { createWorker } from "../src/index";
 const clock = new ManualClock("2026-06-01T12:00:00.000Z");
 const certificate = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----";
 const serverPublicKey = Buffer.alloc(32, 3).toString("base64");
+const ovpnCa = createOpenVpnCa({ commonName: "Fixture OpenVPN CA", now: clock.now() });
+const ovpnCaCert = new X509Certificate(ovpnCa.certificate);
+const ovpnCaFingerprint = ovpnCaCert.fingerprint256.replaceAll(":", "").toLowerCase();
+const ovpnCaPassphrase = "fixture-openvpn-ca-passphrase";
+const ovpnCaKeyPem = ovpnCa.privateKey
+  .export({
+    format: "pem",
+    type: "pkcs8",
+    cipher: "aes-256-cbc",
+    passphrase: ovpnCaPassphrase,
+  })
+  .toString();
+const ovpnServerCa = createOpenVpnCa({ commonName: "Fixture OpenVPN Server CA", now: clock.now() });
+const ovpnTlsCryptSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const ovpnTlsCryptKey = [
+  "#",
+  "# 2048 bit OpenVPN static key",
+  "#",
+  "-----BEGIN OpenVPN Static key V1-----",
+  ovpnTlsCryptSecret,
+  "-----END OpenVPN Static key V1-----",
+].join("\n");
+
+function pemBody(pem: string): string {
+  return pem
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0 && !line.startsWith("-----"))
+    .join("\n");
+}
 
 function recipient(login: string): string {
   return `${login}@example.test`;
@@ -60,14 +89,42 @@ async function pickupRecipient(): Promise<VpnProfileRecipient> {
 class Gateway extends FakeConnector {
   readonly applied = new Map<string, (readonly string[])[]>();
   readonly active = new Map<string, Map<string, string>>();
+  readonly openVpnApplied = new Map<string, (readonly string[])[]>();
+  readonly openVpnActive = new Map<string, Map<string, { commonName: string; notAfter: Date }>>();
+  readonly openVpnRevoked = new Set<string>();
   readonly rejected = new Set<string>();
   readonly loseConfirmation = new Set<string>();
   readonly retryBrowser = new Map<string, { id: string; psk: string } | null>();
   readonly offline = new Set<string>();
+  private readonly openVpnSigner = createOpenVpnCaSigner(
+    ovpnCaKeyPem,
+    ovpnCaPassphrase,
+    ovpnCa.certificate,
+  );
+
+  issueOpenVpnCertificate({
+    endpoint,
+    commonName,
+    publicKey,
+    now,
+    days,
+  }: {
+    endpoint: string;
+    commonName: string;
+    publicKey: Uint8Array;
+    now: Date;
+    days?: number;
+  }) {
+    if (endpoint !== "ovpn-profile") {
+      throw new ConnectorError("permanent", "group_missing", "Unknown OpenVPN endpoint");
+    }
+    const signed = this.openVpnSigner.signClient({ commonName, publicKey, now, days });
+    return { ...signed, controlChannelKey: ovpnTlsCryptKey };
+  }
 
   override async grant(
     account: ConnectorAccount,
-    _ref: Parameters<FakeConnector["grant"]>[1],
+    ref: Parameters<FakeConnector["grant"]>[1],
     options?: GrantOptions,
   ): Promise<MutationResult> {
     if (this.rejected.has(account.externalId)) {
@@ -75,6 +132,37 @@ class Gateway extends FakeConnector {
     }
     if (this.offline.has(account.externalId)) {
       throw new ConnectorError("retryable", "system_unavailable", "VPN gateway is offline");
+    }
+    if (ref.object === "ovpn-profile" || ref.object === "ovpn") {
+      const current =
+        this.openVpnActive.get(account.externalId) ??
+        new Map<string, { commonName: string; notAfter: Date }>();
+      const next = new Map<string, { commonName: string; notAfter: Date }>();
+      for (const device of options?.devices ?? []) {
+        if (device.protocol !== "openvpn" || !device.certificate) {
+          throw new Error("Unexpected VPN protocol");
+        }
+        const { serial, notAfter, commonName } = device.certificate;
+        if (this.openVpnRevoked.has(serial)) {
+          throw new ConnectorError("permanent", "system_denied", "credential_revoked");
+        }
+        next.set(serial, {
+          commonName: commonName ?? `${account.externalId}.${device.id}`,
+          notAfter,
+        });
+      }
+      for (const serial of current.keys()) {
+        if (!next.has(serial)) this.openVpnRevoked.add(serial);
+      }
+      this.openVpnActive.set(account.externalId, next);
+      const history = this.openVpnApplied.get(account.externalId) ?? [];
+      history.push([...next.keys()]);
+      this.openVpnApplied.set(account.externalId, history);
+      if (this.loseConfirmation.delete(account.externalId)) {
+        this.offline.add(account.externalId);
+        throw new ConnectorError("retryable", "system_unavailable", "VPN gateway did not confirm");
+      }
+      return { result: "changed" };
     }
     const current = this.active.get(account.externalId) ?? new Map<string, string>();
     const next = new Map<string, string>();
@@ -117,10 +205,27 @@ class Identity extends FakeConnector {
   }
 }
 
-interface Delivery {
-  readonly keys: [string, string];
-  readonly activePskMatches: boolean;
-  readonly qrMatches: boolean;
+type Delivery =
+  | {
+      readonly protocol: "wg" | "awg";
+      readonly keys: [string, string];
+      readonly activePskMatches: boolean;
+      readonly qrMatches: boolean;
+    }
+  | {
+      readonly protocol: "ovpn";
+      readonly profile: string;
+      readonly privateKey: string;
+      readonly certPem: string;
+      readonly serial: string;
+      readonly activeSerialMatches: boolean;
+      readonly hasQr: boolean;
+    };
+
+function extractPemBlock(profile: string, tag: string): string {
+  const match = new RegExp(`<${tag}>\\n([\\s\\S]+?)\\n<\\/${tag}>`).exec(profile);
+  if (!match?.[1]) throw new Error(`Missing <${tag}> block in OpenVPN profile`);
+  return match[1];
 }
 
 describe("VPN profile worker", () => {
@@ -130,6 +235,7 @@ describe("VPN profile worker", () => {
   let entitlementId: string;
   let amneziaEntitlementId: string;
   let openVpnEntitlementId: string;
+  let openVpnEmailEntitlementId: string;
   let systemId: string;
   let identityId: string;
   const gateway = new Gateway({ capabilities: ["devices"] });
@@ -140,15 +246,31 @@ describe("VPN profile worker", () => {
   const logs: [string, unknown][] = [];
 
   async function sendProfile(message: VpnProfileEmail) {
-    const keys = profileKeys(message.profile);
     const login = message.to.slice(0, message.to.indexOf("@"));
     const account = accountNames.get(login) ?? login;
     const history = deliveries.get(message.to) ?? [];
-    history.push({
-      keys,
-      activePskMatches: [...(gateway.active.get(account)?.values() ?? [])].includes(keys[1]),
-      qrMatches: message.qrPng?.equals(renderProfileQrPng(message.profile)) === true,
-    });
+    if (message.protocol === "ovpn") {
+      const certPem = extractPemBlock(message.profile, "cert");
+      const privateKey = extractPemBlock(message.profile, "key");
+      const serial = new X509Certificate(certPem).serialNumber.toLowerCase();
+      history.push({
+        protocol: "ovpn",
+        profile: message.profile,
+        privateKey,
+        certPem,
+        serial,
+        activeSerialMatches: gateway.openVpnActive.get(account)?.has(serial) === true,
+        hasQr: message.qrPng !== undefined,
+      });
+    } else {
+      const keys = profileKeys(message.profile);
+      history.push({
+        protocol: message.protocol,
+        keys,
+        activePskMatches: [...(gateway.active.get(account)?.values() ?? [])].includes(keys[1]),
+        qrMatches: message.qrPng?.equals(renderProfileQrPng(message.profile)) === true,
+      });
+    }
     deliveries.set(message.to, history);
 
     const fail = failures.get(message.to);
@@ -184,6 +306,11 @@ describe("VPN profile worker", () => {
     ({ id: entitlementId } = await addEntitlement("wireguard", "WireGuard", "wg"));
     ({ id: amneziaEntitlementId } = await addEntitlement("amneziawg", "AmneziaWG", "awg"));
     ({ id: openVpnEntitlementId } = await addEntitlement("openvpn", "OpenVPN", "ovpn"));
+    ({ id: openVpnEmailEntitlementId } = await addEntitlement(
+      "openvpn-profile",
+      "OpenVPN Profile",
+      "ovpn-profile",
+    ));
     await tdb.appDb
       .insertInto("external_object")
       .values([
@@ -205,6 +332,15 @@ describe("VPN profile worker", () => {
             server: { publicKey: serverPublicKey, listenPort: 51821, awg: { jc: 4 } },
           },
         },
+        {
+          system_id: systemId,
+          kind: "group",
+          external_id: "ovpn-profile",
+          attrs: {
+            protocol: "openvpn",
+            server: { serverCa: ovpnServerCa.certificate },
+          },
+        },
       ])
       .execute();
 
@@ -215,6 +351,9 @@ describe("VPN profile worker", () => {
         DOPUSK_APP_BASE_URL: "https://dopusk.example.test",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "identity",
         VPN_AGENT_KEY: "test fixture",
+        VPN_OPENVPN_CA_KEY: ovpnCaKeyPem,
+        VPN_OPENVPN_CA_PASSPHRASE: ovpnCaPassphrase,
+        VPN_OPENVPN_TLS_CRYPT: ovpnTlsCryptKey,
         IDENTITY_CLIENT_SECRET: "test fixture",
       },
       {
@@ -262,9 +401,25 @@ describe("VPN profile worker", () => {
                     routes: ["198.51.100.0/24"],
                   },
                   ovpn: { protocol: "openvpn", caCertificate: certificate },
+                  "ovpn-profile": {
+                    protocol: "openvpn",
+                    caCertificate: ovpnCa.certificate,
+                    publicAddress: "vpn.example.test:1194",
+                    proto: "udp",
+                    serverName: "vpn-server.example.test",
+                    clientOptions: ["persist-key", "persist-tun", "data-ciphers AES-256-GCM"],
+                    controlChannel: "tls-crypt",
+                    certLifetimeDays: 30,
+                    maxDevicesPerPerson: 3,
+                  },
                 },
               },
-              secrets: { agentClientKeyEnv: "VPN_AGENT_KEY" },
+              secrets: {
+                agentClientKeyEnv: "VPN_AGENT_KEY",
+                openvpnCaKeyEnv: "VPN_OPENVPN_CA_KEY",
+                openvpnCaKeyPassphraseEnv: "VPN_OPENVPN_CA_PASSPHRASE",
+                openvpnTlsCryptKeyEnv: "VPN_OPENVPN_TLS_CRYPT",
+              },
             },
           ],
           notify: {
@@ -412,6 +567,16 @@ describe("VPN profile worker", () => {
   }
 
   async function expectSecretsAbsent(secrets: readonly string[]) {
+    const expanded = [
+      ...new Set(
+        secrets.flatMap((secret) => {
+          const escaped = JSON.stringify(secret).slice(1, -1);
+          const body = secret.includes("-----BEGIN ") ? pemBody(secret) : "";
+          const escapedBody = body ? JSON.stringify(body).slice(1, -1) : "";
+          return [secret, escaped, body, escapedBody].filter((value) => value.length > 0);
+        }),
+      ),
+    ];
     const { rows } = await tdb.ownerPool.query<{ identifier: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS identifier
         FROM pg_tables WHERE schemaname IN ('public', 'pgboss')`,
@@ -424,19 +589,29 @@ describe("VPN profile worker", () => {
           SELECT 1 FROM unnest($1::text[]) AS secret(value)
           WHERE strpos(row_to_json(record)::text, secret.value) > 0
         )) AS found`,
-        [secrets],
+        [expanded],
       );
       if (result.rows[0]?.found) leakedTables.push(identifier);
     }
     expect(leakedTables).toEqual([]);
     const recorded = JSON.stringify(logs);
-    expect(secrets.some((secret) => recorded.includes(secret))).toBe(false);
+    expect(expanded.some((secret) => recorded.includes(secret))).toBe(false);
   }
 
   function devices(grantId: string) {
     return tdb.appDb
       .selectFrom("vpn_device")
-      .select(["id", "public_key", "revoked_at", "delivered_at"])
+      .select([
+        "id",
+        "public_key",
+        "address",
+        "cert_serial",
+        "certificate",
+        "cert_not_after",
+        "cert_issuer",
+        "revoked_at",
+        "delivered_at",
+      ])
       .where("grant_id", "=", grantId)
       .orderBy("id")
       .execute();
@@ -522,8 +697,10 @@ describe("VPN profile worker", () => {
 
     const mail = deliveries.get(recipient(login)) ?? [];
     expect(mail.length).toBe(1);
-    expect(mail[0]?.activePskMatches).toBe(true);
-    expect(mail[0]?.qrMatches).toBe(true);
+    const sent = mail[0];
+    if (!sent || sent.protocol === "ovpn") throw new Error("Expected tunnel delivery");
+    expect(sent.activePskMatches).toBe(true);
+    expect(sent.qrMatches).toBe(true);
     const [device] = await devices(grantId);
     expect(device?.delivered_at).toEqual(clock.now());
     expect(gateway.applied.get(account)).toEqual([[device?.public_key ?? "missing"]]);
@@ -879,9 +1056,10 @@ describe("VPN profile worker", () => {
     expect(audit.some(({ details }) => JSON.stringify(details).includes("keyFingerprint"))).toBe(
       true,
     );
-    const secrets = [delivered, rejected].flatMap(
-      (login) => deliveries.get(recipient(login))?.[0]?.keys ?? [],
-    );
+    const secrets = [delivered, rejected].flatMap((login) => {
+      const entry = deliveries.get(recipient(login))?.[0];
+      return entry && entry.protocol !== "ovpn" ? entry.keys : [];
+    });
     expect(secrets.length).toBe(4);
 
     await expectSecretsAbsent(secrets);
@@ -910,9 +1088,157 @@ describe("VPN profile worker", () => {
     ]);
 
     const [first, second] = deliveries.get(recipient(login)) ?? [];
-    expect(first?.activePskMatches && second?.activePskMatches).toBe(true);
-    expect(first?.keys[0] !== second?.keys[0]).toBe(true);
-    expect(first?.keys[1] !== second?.keys[1]).toBe(true);
+    if (!first || first.protocol === "ovpn" || !second || second.protocol === "ovpn") {
+      throw new Error("Expected tunnel deliveries");
+    }
+    expect(first.activePskMatches && second.activePskMatches).toBe(true);
+    expect(first.keys[0] !== second.keys[0]).toBe(true);
+    expect(first.keys[1] !== second.keys[1]).toBe(true);
+  });
+
+  it("applies the OpenVPN device before email and revokes the serial on SMTP retry", async () => {
+    const login = "ovpn-retry";
+    const account = "linked-ovpn-retry";
+    accountNames.set(login, account);
+    failures.set(recipient(login), "retryable");
+    const { grantId, taskId } = await issue(
+      login,
+      "active",
+      "active",
+      1,
+      undefined,
+      undefined,
+      openVpnEmailEntitlementId,
+    );
+    const task = await awaitTask(taskId);
+    expect(task.status).toBe("done");
+    expect(task.attempts).toBe(2);
+
+    const [old, replacement] = await devices(grantId);
+    if (!old?.cert_serial || !replacement?.cert_serial || !replacement.certificate) {
+      throw new Error("Expected issued OpenVPN devices");
+    }
+    expect(old.address).toBeNull();
+    expect(old.revoked_at).toEqual(clock.now());
+    expect(old.delivered_at).toBeNull();
+    expect(replacement.address).toBeNull();
+    expect(replacement.revoked_at).toBeNull();
+    expect(replacement.delivered_at).toEqual(clock.now());
+    expect(old.cert_serial).not.toBe(replacement.cert_serial);
+    expect(old.public_key).not.toBe(replacement.public_key);
+    expect(replacement.cert_issuer).toBe(ovpnCaFingerprint);
+    expect(gateway.openVpnApplied.get(account)).toEqual([
+      [old.cert_serial],
+      [],
+      [replacement.cert_serial],
+    ]);
+    expect(gateway.openVpnRevoked.has(old.cert_serial)).toBe(true);
+
+    const [first, second] = deliveries.get(recipient(login)) ?? [];
+    if (first?.protocol !== "ovpn" || second?.protocol !== "ovpn") {
+      throw new Error("Expected OpenVPN deliveries");
+    }
+    expect(first.hasQr).toBe(false);
+    expect(second.hasQr).toBe(false);
+    expect(first.activeSerialMatches && second.activeSerialMatches).toBe(true);
+    expect(first.serial).toBe(old.cert_serial);
+    expect(second.serial).toBe(replacement.cert_serial);
+    expect(first.privateKey).not.toBe(second.privateKey);
+    const issuedCert = new X509Certificate(replacement.certificate);
+    expect(issuedCert.verify(ovpnCaCert.publicKey)).toBe(true);
+    expect(issuedCert.subject).toBe(`CN=${account}.${replacement.id}`);
+    expect(replacement.cert_not_after).toEqual(issuedCert.validToDate);
+    expect(second.profile).toBe(
+      [
+        "client",
+        "dev tun",
+        "proto udp",
+        "remote vpn.example.test 1194",
+        "nobind",
+        "remote-cert-tls server",
+        "verify-x509-name vpn-server.example.test name",
+        "persist-key",
+        "persist-tun",
+        "data-ciphers AES-256-GCM",
+        "<ca>",
+        ovpnServerCa.certificate.trim(),
+        "</ca>",
+        "<cert>",
+        replacement.certificate.trim(),
+        "</cert>",
+        "<key>",
+        second.privateKey.trim(),
+        "</key>",
+        "<tls-crypt>",
+        ovpnTlsCryptKey.trim(),
+        "</tls-crypt>",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps the OpenVPN device key, CA key, passphrase, and tls-crypt out of PostgreSQL, logs, and audit", async () => {
+    const delivered = "ovpn-audit";
+    const rejected = "ovpn-rejected";
+    failures.set(recipient(rejected), "permanent");
+    for (const login of [delivered, rejected]) {
+      const { grantId, taskId } = await issue(
+        login,
+        "active",
+        "active",
+        1,
+        undefined,
+        undefined,
+        openVpnEmailEntitlementId,
+      );
+      const task = await awaitTask(taskId);
+      expect(task.status).toBe(login === delivered ? "done" : "failed");
+      if (login === rejected) {
+        const device = await awaitRevocation(grantId);
+        expect(await awaitFailureNotice(taskId)).toMatchObject({
+          event: "vpn.profile_failed",
+          payload: { reasonCode: "smtp_rejected" },
+        });
+        expect(device.revoked_at).toEqual(clock.now());
+        expect(device.delivered_at).toBeNull();
+        expect(gateway.openVpnActive.get(login)?.size).toBe(0);
+      }
+    }
+    const [deliveredDevice] = await devices(
+      (
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .innerJoin("person", "person.id", "access_grant.person_id")
+          .select("access_grant.id")
+          .where("person.login", "=", delivered)
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    expect(deliveredDevice?.address).toBeNull();
+    expect(deliveredDevice?.cert_serial).toBeTruthy();
+    expect(deliveredDevice?.certificate).toBeTruthy();
+    const auditRows = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "vpn_profile.issued")
+      .where("object_id", "=", deliveredDevice?.id ?? "0")
+      .execute();
+    expect(
+      auditRows.some(({ details }) => JSON.stringify(details).includes("keyFingerprint")),
+    ).toBe(true);
+
+    const openVpnSecrets = [delivered, rejected].flatMap((login) => {
+      const entry = deliveries.get(recipient(login))?.[0];
+      return entry?.protocol === "ovpn" ? [entry.privateKey] : [];
+    });
+    expect(openVpnSecrets.length).toBe(2);
+    await expectSecretsAbsent([
+      ...openVpnSecrets,
+      ovpnCaKeyPem,
+      ovpnCaPassphrase,
+      ovpnTlsCryptKey,
+      ovpnTlsCryptSecret,
+    ]);
   });
 
   it.each([

@@ -18,6 +18,16 @@ const connection = {
       publicAddress: "vpn.example.test:51820",
       routes: ["198.51.100.0/24"],
     },
+    ovpn: {
+      protocol: "openvpn",
+      caCertificate: certificate,
+      publicAddress: "vpn.example.test:1194",
+      proto: "udp",
+      controlChannel: "tls-crypt",
+      certLifetimeDays: 365,
+      maxDevicesPerPerson: 3,
+      clientOptions: [],
+    },
   },
 };
 
@@ -33,7 +43,11 @@ describe("VPN profile on grant activation", () => {
   let outbox: OutboxService;
   let systemId: string;
   let entitlementId: string;
-  const gateway = new Gateway({ groups: { wg: "WireGuard" }, capabilities: ["devices"] });
+  let openVpnEntitlementId: string;
+  const gateway = new Gateway({
+    groups: { wg: "WireGuard", ovpn: "OpenVPN" },
+    capabilities: ["devices"],
+  });
 
   beforeAll(async () => {
     db = await createTestDatabase();
@@ -57,6 +71,16 @@ describe("VPN profile on grant activation", () => {
       })
       .returning("id")
       .executeTakeFirstOrThrow());
+    ({ id: openVpnEntitlementId } = await db.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: "ovpn",
+        name: "OpenVPN",
+        external_ref: { object: "ovpn" },
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow());
   }, 60_000);
 
   afterAll(async () => {
@@ -64,7 +88,7 @@ describe("VPN profile on grant activation", () => {
     await db?.stop();
   });
 
-  async function seed(login: string, linked = true) {
+  async function seed(login: string, linked = true, targetEntitlementId = entitlementId) {
     const { id: personId } = await db.appDb
       .insertInto("person")
       .values({ login, full_name: login, email: `${login}@example.test` })
@@ -81,7 +105,7 @@ describe("VPN profile on grant activation", () => {
       .insertInto("access_grant")
       .values({
         person_id: personId,
-        entitlement_id: entitlementId,
+        entitlement_id: targetEntitlementId,
         origin: "bootstrap",
         status: "pending",
         valid_from: clock.now(),
@@ -133,6 +157,15 @@ describe("VPN profile on grant activation", () => {
 
   it("queues the profile with activation and skips the holder's separate notification", async () => {
     const grant = await seed("auto-profile");
+    expect(await grant.sync()).toMatchObject({ status: "active" });
+    expect(await profileTasks(grant.grantId)).toEqual([{ status: "queued" }]);
+    expect(grant.notify).not.toHaveBeenCalled();
+    await grant.sync();
+    expect(await profileTasks(grant.grantId)).toHaveLength(1);
+  });
+
+  it("queues an OpenVPN profile on activation and skips the holder's separate notification", async () => {
+    const grant = await seed("auto-openvpn-profile", true, openVpnEntitlementId);
     expect(await grant.sync()).toMatchObject({ status: "active" });
     expect(await profileTasks(grant.grantId)).toEqual([{ status: "queued" }]);
     expect(grant.notify).not.toHaveBeenCalled();
