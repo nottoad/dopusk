@@ -23,11 +23,14 @@ db:
   maxConnections: 10
 
 auth:
-  # OIDC issuer of the Keycloak realm used for sign-in.
-  issuer: "https://idp.example.com/realms/main"
-  # Sign-in client. Its redirect URI is {app.baseUrl}/api/auth/callback/keycloak.
-  clientId: "dopusk-web"
-  clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET"
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: "https://idp.example.com/realms/main"
+      clientId: "dopusk-web"
+      clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET"
+      system: keycloak
   sessionSecretEnv: "DOPUSK_AUTH_SECRET"
   # Code of the system from systems[] whose accounts carry the sign-in identifier.
   identitySystem: "keycloak"
@@ -106,7 +109,6 @@ secrets:
     existingSecret: "dopusk-api-secrets"
     databaseUrlKey: "DOPUSK_DATABASE_URL"
     sessionSecretKey: "DOPUSK_AUTH_SECRET"
-    oidcClientSecretKey: "DOPUSK_OIDC_CLIENT_SECRET"
   worker:
     existingSecret: "dopusk-worker-secrets"
     databaseUrlKey: "DOPUSK_DATABASE_URL"

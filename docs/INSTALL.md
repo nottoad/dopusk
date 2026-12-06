@@ -105,11 +105,39 @@ Keycloak 26.8.2 or newer: the service client is configured through fine-grained 
 3. User profile: the `email` attribute is read-only for users; only administrators edit it.
 4. SMTP: configured. A new account receives its password by the "set password" email of the realm; without SMTP, onboarding fails.
 
-**Sign-in client.** A confidential client (for example `dopusk-web`) with the standard flow enabled and the redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Its ID goes to `auth.clientId`, its secret to `DOPUSK_OIDC_CLIENT_SECRET`, the issuer of the realm to `auth.issuer`.
+**Sign-in client.** A confidential client (for example `dopusk-web`) with the standard flow enabled and the redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Its ID goes to `auth.providers[].clientId`, its secret to `DOPUSK_OIDC_CLIENT_SECRET`, the issuer of the realm to `auth.providers[].issuer`.
 
-For another OIDC issuer, set `auth.issuer`, `auth.clientId` and a stable `auth.providerId`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{auth.providerId}` with the issuer. Keep the provider ID stable for existing installations because it is part of each stored sign-in account's identity.
+For another OIDC issuer, set `auth.providers[].issuer`, `auth.providers[].clientId` and a stable `auth.providers[].id`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` with the issuer. Keep the provider ID stable for existing installations because it is part of each stored sign-in account's identity.
 
-To require a Google Workspace domain, set `auth.hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
+To require a Google Workspace domain, set `auth.providers[].hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
+
+Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding. Existing users cannot implicitly link a second provider by email.
+
+When upgrading an existing installation, move the old single-provider fields into the list and preserve the exact former `auth.providerId` as `id` (`keycloak` was the default). Stored sign-in accounts use this ID, so changing it prevents their owners from signing in. The old fields and `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` are rejected at startup. The API warns when stored sign-in accounts reference providers missing from the list.
+
+For example, add GitLab as another OIDC provider next to Keycloak:
+
+```yaml
+auth:
+  identitySystem: keycloak
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
+      system: gitlab
+```
+
+Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`, `profile` and `email`, and make its secret available to API. Any SSO system exposing OIDC can be configured the same way. Add each issuer and its discovery, token, user-info and JWKS endpoints to API egress; in Helm use `networkPolicy.api.additionalIdps` for further destinations.
 
 **Service client of the connector.** The recipe with every policy and permission is in [`adr/0002-keycloak-service-client.md`](adr/0002-keycloak-service-client.md); in short:
 
@@ -245,9 +273,9 @@ domain. `scope.groups` and `forbiddenGroups` contain group email addresses.
 connector must preserve. Allow the worker to reach `oauth2.googleapis.com` and
 `admin.googleapis.com` over HTTPS through its egress policy.
 
-For Google sign-in, set `auth.issuer: https://accounts.google.com`,
-`auth.providerId: google`, `auth.hostedDomain: example.com` and
-`auth.identitySystem: workspace`. Set `auth.clientId` and the API's OAuth client
+For Google sign-in, add a provider with `issuer: https://accounts.google.com`,
+`id: google`, `hostedDomain: example.com` and `system: workspace`. Set its
+`clientId`, `clientSecretEnv` and the API's OAuth client
 secret from a separate web application OAuth client. Register
 `{app.baseUrl}/api/auth/callback/google` as its redirect URI. Allow API egress to
 the issuer and the token, user-info and JWKS endpoints in its discovery document.
@@ -320,8 +348,8 @@ Copy `deploy/chart/values.example.yaml` into the repository of the installation 
 |---|---|---|
 | `dopusk.example.com` | Public HTTPS address of the panel | `app.baseUrl`, `httpRoute.hostnames[]` |
 | `admin@example.com` | Email of the first administrator | `bootstrapAdmin` |
-| `idp.example.com`, `main` | Host and realm of Keycloak | `auth.issuer`, `connection.baseUrl` and `connection.realm` of the Keycloak system |
-| `dopusk-web`, `dopusk-service` | IDs of the sign-in client and of the service client | `auth.clientId`, `connection.clientId` of the Keycloak system |
+| `idp.example.com`, `main` | Host and realm of Keycloak | `auth.providers[].issuer`, `connection.baseUrl` and `connection.realm` of the Keycloak system |
+| `dopusk-web`, `dopusk-service` | IDs of the sign-in client and of the service client | `auth.providers[].clientId`, `connection.clientId` of the Keycloak system |
 | `git.example.com` | Host of GitLab | `connection.baseUrl` of the GitLab system |
 | `keycloak` | OIDC provider name on GitLab accounts | `connection.oidcProvider` of the GitLab system |
 | `example/tooling` | Groups the connector may manage | `connection.scope.groups` of the GitLab system |
@@ -741,7 +769,7 @@ worker:
 - `extraEnvFrom` exposes every key of the named Secret or ConfigMap to that process as a variable. Name only objects whose keys the process may see: a Secret with connector tokens never belongs to `api`.
 - The chart renders `DOPUSK_ENV`, `DOPUSK_CONFIG` and `DOPUSK_CLOCK_FILE` itself and refuses them in `extraEnv`: the installation always runs in production without a clock offset. The chart cannot see the keys behind `extraEnvFrom`; keep these three out of there as well.
 - The volume names `config` and `tmp` are taken by the chart.
-- A `DOPUSK_*` variable overrides the same setting of the config file for the process that gets it. Only scalar settings have one; the `systems` list has none. Set the variable for every process that reads the setting: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_ISSUER`, `DOPUSK_AUTH_CLIENT_ID`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. Most of them have a chart value; prefer the value.
+- A `DOPUSK_*` variable overrides the same setting of the config file for the process that gets it. Only scalar settings have one; the `systems` list has none. Set the variable for every process that reads the setting: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. Most of them have a chart value; prefer the value.
 - Four process runtime variables configure HTTP binding and static assets outside the YAML config: `DOPUSK_HOST` (bind address, default `0.0.0.0`, falls back to `HOST`), `DOPUSK_PORT` (HTTP port of `api`, default `3000`, falls back to `PORT`; the container image sets `DOPUSK_PORT=3000`), `DOPUSK_WORKER_PORT` (HTTP probe port of `worker`, default `3001`, falls back to `DOPUSK_PORT` then `PORT` — set `DOPUSK_WORKER_PORT` explicitly when running `worker` from the container image so it does not bind `3000`), and `DOPUSK_STATIC_DIR` (directory with built web assets served by `api`, set to `/app/apps/web/dist` in the container image).
 - `extraVolumes` and `extraVolumeMounts` are not checked beyond their names; a mistake in a volume source shows when Kubernetes admits the pod.
 
@@ -842,18 +870,18 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 
 | Key | Default | Sets |
 |---|---|---|
-| `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel, used for links in notifications and the OIDC redirect URI `{app.baseUrl}/api/auth/callback/{auth.providerId}` |
+| `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel, used for links in notifications and the OIDC redirect URI `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | empty | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | empty | Emergency switch of reconciliation: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems. `enforce` is rejected: it is set per system |
 | `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](TELEMETRY.md). Set it to `false` to disable reporting for the installation |
-| `auth.issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
-| `auth.providerId` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
-| `auth.hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
-| `auth.scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
-| `auth.clientId` | `dopusk-web` | OIDC sign-in client |
-| `auth.clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
+| `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
+| `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
+| `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
+| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
-| `auth.identitySystem` | `keycloak` | Code of the system whose accounts carry the sign-in identifier; must match a `systems[].code` |
+| `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding; must match a `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
@@ -886,7 +914,7 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `secrets.api.existingSecret` | `dopusk-api-secrets` | Secret of `api`; the name of the Secret the chart creates with `secrets.create` |
 | `secrets.api.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |
 | `secrets.api.sessionSecretKey` | `DOPUSK_AUTH_SECRET` | Key with the session secret |
-| `secrets.api.oidcClientSecretKey` | `DOPUSK_OIDC_CLIENT_SECRET` | Key with the secret of the sign-in client |
+| API Secret keys | provider `clientSecretEnv` | Each provider secret uses its environment variable name as the Secret key |
 | `secrets.api.stringData` | `{}` | Key to value of the Secret of `api`; only with `secrets.create: true` |
 | `secrets.worker.existingSecret` | `dopusk-worker-secrets` | Secret of `worker` |
 | `secrets.worker.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |

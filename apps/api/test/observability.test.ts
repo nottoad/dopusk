@@ -19,8 +19,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://dopusk:secret-db-pass-abc@127.0.0.1:1/dopusk",
   DOPUSK_AUTH_SECRET: "secret-session-key-xyz",
@@ -52,7 +50,10 @@ afterEach(async () => {
 
 describe("API observability integration", () => {
   it("links API logs and spans by request_id and trace_id, scrubs secrets, and exposes /metrics", async () => {
-    const config = loadConfig(TEST_ENV, { profile: "api" });
+    const config = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    });
     const lines: string[] = [];
     const spans: Array<{ name: string; traceId: string; spanId: string; requestId?: unknown }> = [];
     const processor: SpanProcessorLike = {
@@ -299,7 +300,10 @@ describe("API observability integration", () => {
   }, 20_000);
 
   it("computes admin_count at scrape time with a short cache rather than a replica-local counter", async () => {
-    const config = loadConfig(TEST_ENV, { profile: "api" });
+    const config = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+    });
     activeRuntime = await initObservability({
       component: "api",
       config,

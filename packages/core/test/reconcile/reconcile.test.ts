@@ -632,8 +632,6 @@ describe("core reconcile run", () => {
           {
             DOPUSK_ENV: "test",
             DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-            DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-            DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
             DOPUSK_AUTH_IDENTITY_SYSTEM: "recon-sys",
             DOPUSK_DATABASE_URL: tdb.appUrl,
             ...(override ? { DOPUSK_RECONCILE_CEILING: override } : {}),
@@ -644,8 +642,7 @@ describe("core reconcile run", () => {
               "app:",
               "  baseUrl: https://dopusk.example.com",
               "auth:",
-              "  issuer: https://idp.example.com/realms/main",
-              "  clientId: dopusk-web",
+              "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
               "  identitySystem: recon-sys",
               "systems:",
               "  - code: recon-sys",

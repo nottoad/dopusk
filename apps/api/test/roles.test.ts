@@ -186,8 +186,6 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
     const env: Record<string, string> = {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: opts.baseUrl,
-      DOPUSK_AUTH_ISSUER: `${kc.baseUrl}/realms/${kc.realm}`,
-      DOPUSK_AUTH_CLIENT_ID: kc.signInClient.clientId,
       DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
       ...(opts.bootstrapAdmin ? { DOPUSK_BOOTSTRAP_ADMIN: opts.bootstrapAdmin } : {}),
       DOPUSK_DATABASE_URL: testDb.appUrl,
@@ -198,6 +196,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
     return loadConfig(env, {
       profile: "api",
       yaml: [
+        `auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: ${kc.baseUrl}/realms/${kc.realm}, clientId: ${kc.signInClient.clientId}, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET, system: keycloak }] }`,
         "systems:",
         "  - code: keycloak",
         "    name: Keycloak",

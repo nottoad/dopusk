@@ -58,12 +58,11 @@ describe("MCP Streamable HTTP", () => {
   const configEnv = {
     DOPUSK_ENV: "test",
     DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-    DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-    DOPUSK_AUTH_CLIENT_ID: "dopusk",
     DOPUSK_AUTH_IDENTITY_SYSTEM: "directory",
   };
   const config = loadConfig(configEnv, {
     yaml: `
+auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }
 systems:
   - code: directory
     name: Directory

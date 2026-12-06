@@ -1,0 +1,92 @@
+env: stand
+
+app:
+  baseUrl: http://localhost:3000
+
+db:
+  urlEnv: DOPUSK_DATABASE_URL
+  maxConnections: 10
+
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: http://keycloak:8080/realms/dopusk-test
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+  sessionSecretEnv: DOPUSK_AUTH_SECRET
+  identitySystem: keycloak
+  sessionLifetime: 12h
+
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: http://keycloak:8080
+      realm: dopusk-test
+      clientId: dopusk-connector
+      # Mirrors the FGAP of the realm fixture: realm-admin-custom and the composites containing it.
+      forbiddenRoles:
+        realm:
+          - realm-admin-custom
+          - composite-forbidden
+          - composite-forbidden-nested
+        clients:
+          sample-app:
+            - sample-composite-forbidden
+    secrets:
+      clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
+    mark: 0
+    reconcileCeiling: observe
+  - code: kubernetes
+    name: Kubernetes
+    type: kubernetes
+    connection:
+      server: http://kubernetes-stub:8094
+      subject: { claim: sub, prefix: "oidc:" }
+      levels: [view, edit, admin]
+      scope: { namespaces: [team-a, team-b] }
+      denyNamespaces: [ingress]
+    secrets:
+      tokenEnv: DOPUSK_KUBERNETES_TOKEN
+    reconcileCeiling: enforce
+
+  # Optional for a worker running on the host against the Headscale profile.
+  # Provision the key on that stand and set DOPUSK_HEADSCALE_API_KEY only for the worker.
+  # - code: headscale
+  #   name: Headscale
+  #   type: headscale
+  #   connection:
+  #     baseUrl: http://127.0.0.1:8090
+  #     scope:
+  #       groups: [staff]
+  #   secrets:
+  #     apiKeyEnv: DOPUSK_HEADSCALE_API_KEY
+  #   reconcileCeiling: observe
+
+lifecycle:
+  expiryEvery: 1m
+
+snapshot:
+  interval: 15m
+
+outbox:
+  retryLimit: 10
+  retryDelay: 30s
+  retryDelayMax: 10m
+
+# Participant emails go to Mailpit: plain SMTP, no authentication.
+notify:
+  email:
+    enabled: true
+    from: noreply@example.com
+    smtp:
+      host: mailpit
+      port: 1025
+      security: none
+
+bootstrapAdmin: admin@example.com
+clockFile: /var/lib/dopusk/clock/offset

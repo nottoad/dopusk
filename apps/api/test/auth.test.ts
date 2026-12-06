@@ -22,14 +22,14 @@ it("normalizes the configured OIDC issuer while preserving the realm path", () =
   const config = loadConfig(
     {
       DOPUSK_APP_BASE_URL: "https://panel.example.test",
-      DOPUSK_AUTH_ISSUER: "https://idp.example.test/keycloak/realms/main///",
-      DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
       DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
     },
-    { yaml: "systems: [{ code: keycloak, name: Keycloak, type: keycloak }]" },
+    {
+      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.test/keycloak/realms/main///, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET, system: keycloak }] }\nsystems: [{ code: keycloak, name: Keycloak, type: keycloak }]",
+    },
   );
 
-  expect(config.auth.issuer).toBe("https://idp.example.test/keycloak/realms/main");
+  expect(config.auth.providers[0]?.issuer).toBe("https://idp.example.test/keycloak/realms/main");
 });
 
 const EXPECTED_DISABLED_ADMIN_PATHS = [
@@ -333,74 +333,58 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     hostedDomain?: string;
     secondSystem?: boolean;
   }) {
-    const env: Record<string, string> = {
-      DOPUSK_ENV: "test",
-      DOPUSK_APP_BASE_URL: opts.baseUrl,
-      DOPUSK_AUTH_ISSUER: opts.workspaceIssuer ?? `${kc.baseUrl}/realms/${kc.realm}`,
-      DOPUSK_AUTH_CLIENT_ID: opts.workspaceIssuer ? WORKSPACE_CLIENT_ID : kc.signInClient.clientId,
-      DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
-      DOPUSK_DATABASE_URL: appUrlString,
-      DOPUSK_AUTH_SECRET: TEST_SESSION_SECRET,
-      DOPUSK_OIDC_CLIENT_SECRET: opts.workspaceIssuer
-        ? "workspace-test-client-secret"
-        : kc.signInClient.clientSecret,
-    };
-
-    const config = loadConfig(env, {
-      profile: "api",
-      yaml: [
-        "systems:",
-        "  - code: keycloak",
-        "    name: Keycloak",
-        "    type: keycloak",
-        ...(opts.multiple ? ["  - code: second", "    name: Second", "    type: keycloak"] : []),
+    const providers = [
+      {
+        id: opts.workspaceIssuer ? "google" : "keycloak",
+        name: opts.workspaceIssuer ? "Google" : "Keycloak",
+        type: "oidc",
+        issuer: opts.workspaceIssuer ?? `${kc.baseUrl}/realms/${kc.realm}`,
+        clientId: opts.workspaceIssuer ? WORKSPACE_CLIENT_ID : kc.signInClient.clientId,
+        clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+        system: "keycloak",
         ...(opts.workspaceIssuer
-          ? [
-              "auth:",
-              "  providerId: google",
-              "  hostedDomain: EXAMPLE.COM",
-              "  scopes: [openid, email]",
-            ]
-          : []),
-      ].join("\n"),
-    });
-    if (!opts.multiple) return config;
-    return {
-      ...config,
-      auth: {
-        ...config.auth,
-        providers: [
-          {
-            id: "keycloak",
-            name: "Keycloak",
-            type: "oidc",
-            issuer: `${kc.baseUrl}/realms/${kc.realm}`,
-            clientId: kc.signInClient.clientId,
-            clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
-            system: "keycloak",
-            scopes: ["openid", "profile", "email"],
-            ...(opts.hostedDomain ? { hostedDomain: opts.hostedDomain } : {}),
-          },
-          {
-            id: "second",
-            name: "Second",
-            type: "oidc",
-            issuer: `${kc.baseUrl}/realms/${secondKc.realm}`,
-            clientId: kc.signInClient.clientId,
-            clientSecretEnv: "DOPUSK_SECOND_CLIENT_SECRET",
-            scopes: ["openid", "profile", "email"],
-            ...(opts.secondSystem ? { system: "second" } : {}),
-          },
-        ],
+          ? { hostedDomain: "EXAMPLE.COM", scopes: ["openid", "email"] }
+          : {}),
+        ...(opts.hostedDomain ? { hostedDomain: opts.hostedDomain } : {}),
       },
-      secrets: {
-        ...config.secrets,
-        oidcClientSecrets: {
-          keycloak: kc.signInClient.clientSecret,
-          second: kc.signInClient.clientSecret,
-        },
+      ...(opts.multiple
+        ? [
+            {
+              id: "second",
+              name: "Second",
+              type: "oidc",
+              issuer: `${kc.baseUrl}/realms/${secondKc.realm}`,
+              clientId: kc.signInClient.clientId,
+              clientSecretEnv: "DOPUSK_SECOND_CLIENT_SECRET",
+              ...(opts.secondSystem ? { system: "second" } : {}),
+            },
+          ]
+        : []),
+    ];
+    return loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: opts.baseUrl,
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
+        DOPUSK_DATABASE_URL: appUrlString,
+        DOPUSK_AUTH_SECRET: TEST_SESSION_SECRET,
+        DOPUSK_OIDC_CLIENT_SECRET: opts.workspaceIssuer
+          ? "workspace-test-client-secret"
+          : kc.signInClient.clientSecret,
+        DOPUSK_SECOND_CLIENT_SECRET: kc.signInClient.clientSecret,
       },
-    };
+      {
+        profile: "api",
+        yaml: [
+          `auth: { providers: ${JSON.stringify(providers)} }`,
+          "systems:",
+          "  - code: keycloak",
+          "    name: Keycloak",
+          "    type: keycloak",
+          ...(opts.multiple ? ["  - code: second", "    name: Second", "    type: keycloak"] : []),
+        ].join("\n"),
+      },
+    );
   }
 
   async function startTestServer(opts: {
@@ -808,10 +792,12 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     try {
       const srv = await startTestServer({ registration: "open", workspaceIssuer: provider.issuer });
       try {
-        const providerResponse = await fetch(`${srv.baseUrl}/api/auth/provider`);
+        const providerResponse = await fetch(`${srv.baseUrl}/api/auth/providers`);
         expect(providerResponse.status).toBe(200);
-        const providerConfig = (await providerResponse.json()) as { providerId: string };
-        expect(providerConfig).toEqual({ providerId: "google" });
+        const providerConfig = (await providerResponse.json()) as {
+          providers: Array<{ id: string; name: string }>;
+        };
+        expect(providerConfig).toEqual({ providers: [{ id: "google", name: "Google" }] });
 
         const signIn = async (profile: WorkspaceProfile | null) => {
           const jar = new CookieJar();
@@ -819,7 +805,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
             method: "POST",
             headers: { "content-type": "application/json", origin: srv.baseUrl },
             body: JSON.stringify({
-              provider: providerConfig.providerId,
+              provider: providerConfig.providers[0]?.id,
               callbackURL: "/",
               errorCallbackURL: "/login",
             }),

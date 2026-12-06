@@ -134,3 +134,7 @@ Remove the isolated Compose project and its fixture data after checking.
 ```sh
 docker compose -p dopusk-headscale-check -f deploy/compose/docker-compose.dev.yml --profile headscale down -v
 ```
+
+## OIDC provider tests — minimum
+
+- OIDC provider list: sign-in creates a session through each of two Keycloak realms; provider subjects are matched and written only in their configured system; hosted-domain checks apply only to their provider; offboarded people are refused through either provider; a provider without a system creates no external account;

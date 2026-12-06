@@ -13,8 +13,8 @@ import {
   metricsReportResponseSchema,
 } from "./schemas/audit";
 import {
-  type AuthProviderResponse,
-  authProviderResponseSchema,
+  type AuthProvidersResponse,
+  authProvidersResponseSchema,
   type MeResponse,
   meResponseSchema,
   type TaskResponse,
@@ -272,7 +272,7 @@ type RouteHandlerWithRawResponse<TCtx extends HandlerBaseContext, TRes> = (
 ) => TRes | Promise<TRes> | Response | Promise<Response>;
 
 export interface ContractHandlers {
-  "auth.provider": RouteHandler<HandlerBaseContext, AuthProviderResponse>;
+  "auth.providers": RouteHandler<HandlerBaseContext, AuthProvidersResponse>;
   "auth.handler": RouteHandler<HandlerBaseContext, Response>;
   "me.get": RouteHandler<HandlerBaseContext, MeResponse>;
   "me.update": RouteHandler<HandlerBaseContext & { body: UpdateMeBody }, MeResponse>;
@@ -597,10 +597,10 @@ function registerRoutes(
   return new Elysia({ prefix: "/api" })
     .model("ErrorEnvelope", errorEnvelopeSchema)
     .get(
-      "/auth/provider",
-      ({ request, headers }) => getHandler("auth.provider")({ request, headers }),
+      "/auth/providers",
+      ({ request, headers }) => getHandler("auth.providers")({ request, headers }),
       {
-        response: withErrors(200, authProviderResponseSchema),
+        response: withErrors(200, authProvidersResponseSchema),
       },
     )
     .all("/auth/*", ({ request, headers }) => getHandler("auth.handler")({ request, headers }), {
