@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { statSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { request } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -282,6 +282,41 @@ test("repairs an unreadable marker and continues revoking other certificates", a
     await chmod(f.marker, 0o600);
     expect((await f.delete()).status).toBe(200);
     expect(statSync(f.marker).mode & 0o777).toBe(0o644);
+    expect(statSync(join(f.endpoint.revocationDir, "176")).isFile()).toBe(true);
+    expect(f.calls.some(({ command }) => command === 'kill "participant.laptop"')).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("disconnects again after repairing a confirmed unreadable marker", async () => {
+  const f = await fixture();
+  try {
+    expect((await f.put([credential])).status).toBe(200);
+    expect((await f.delete()).status).toBe(200);
+    await chmod(f.marker, 0o600);
+    await f.agent.reconcileAll(() => {
+      throw new Error("reconcile failed");
+    });
+    expect(statSync(f.marker).mode & 0o777).toBe(0o644);
+    expect(f.calls.filter(({ command }) => command.startsWith("kill "))).toEqual([
+      { command: String.raw`kill "participant \"mobile\" \\"`, marked: true },
+      { command: String.raw`kill "participant \"mobile\" \\"`, marked: true },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("continues revoking other certificates when a marker cannot be repaired", async () => {
+  const f = await fixture();
+  try {
+    const second = { ...credential, serial: "b0", commonName: "participant.laptop" };
+    expect((await f.put([credential, second])).status).toBe(200);
+    expect((await f.put([second])).status).toBe(200);
+    await unlink(f.marker);
+    await symlink("missing", f.marker);
+    expect((await f.delete()).status).toBe(503);
     expect(statSync(join(f.endpoint.revocationDir, "176")).isFile()).toBe(true);
     expect(f.calls.some(({ command }) => command === 'kill "participant.laptop"')).toBe(true);
   } finally {

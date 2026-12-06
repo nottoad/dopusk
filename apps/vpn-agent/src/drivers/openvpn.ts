@@ -25,17 +25,22 @@ export function createOpenVpnDriver(endpoint: OpenVpnEndpoint) {
     await access(endpoint.revocationDir, constants.R_OK | constants.W_OK | constants.X_OK);
   }
 
+  async function markerStats(serial: string) {
+    return lstat(marker(serial)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  }
+
   return {
     ...management,
     checkDirectory,
     async hasRevocation(serial: string) {
-      return lstat(marker(serial)).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        },
-      );
+      return (await markerStats(serial)) !== null;
+    },
+    async hasReadableRevocation(serial: string) {
+      const stats = await markerStats(serial);
+      return stats?.isFile() === true && (stats.mode & 0o004) !== 0;
     },
     async ensureRevocations(serials: readonly string[]) {
       await checkDirectory();
@@ -79,7 +84,7 @@ export function createOpenVpnDriver(endpoint: OpenVpnEndpoint) {
             }
           }
         }
-        await directory.sync();
+        if (changed) await directory.sync();
       } finally {
         await directory.close();
       }

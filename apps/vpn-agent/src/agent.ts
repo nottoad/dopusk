@@ -101,7 +101,7 @@ async function reconcileOpenVpn(
   let failure: unknown;
   for (const revoked of state.revoked) {
     try {
-      if (revoked.disconnectConfirmed && !(await driver.hasRevocation(revoked.serial))) {
+      if (revoked.disconnectConfirmed && !(await driver.hasReadableRevocation(revoked.serial))) {
         revoked.disconnectConfirmed = false;
         await persist();
       }
