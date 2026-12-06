@@ -11,6 +11,7 @@ export const OUTBOX_OPERATIONS = [
   "notify",
   "resolve_drift",
   "issue_ssh_certificate",
+  "enable_account",
 ] as const;
 
 export type OutboxOperation = (typeof OUTBOX_OPERATIONS)[number];

@@ -248,6 +248,7 @@ const keycloakExternalRefSchema: z.ZodType<KeycloakExternalRef> = createKeycloak
 const KEYCLOAK_CONNECTOR_CAPABILITIES = [
   "ensureAccount",
   "disableAccount",
+  "enableAccount",
   "ensureEntitlement",
 ] as const;
 

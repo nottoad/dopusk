@@ -92,7 +92,7 @@ export type GitLabExternalRef = z.output<typeof gitlabExternalRefSchema>;
 
 export const GITLAB_CONNECTOR_TYPE = "gitlab";
 
-const GITLAB_CONNECTOR_CAPABILITIES = ["ensureAccount", "disableAccount"] as const;
+const GITLAB_CONNECTOR_CAPABILITIES = ["ensureAccount", "disableAccount", "enableAccount"] as const;
 
 export const DEFAULT_GITLAB_PROTECTED_ACCOUNTS = ["root"] as const;
 

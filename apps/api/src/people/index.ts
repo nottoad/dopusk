@@ -11,6 +11,7 @@ import {
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { getAuditCorrelationId } from "../audit";
+import { buildConnectorSchemaMap } from "../catalog/schemas";
 
 export { createPeopleReadHandlers } from "./read";
 
@@ -33,6 +34,7 @@ export type PeopleHandlerKeys =
 export function createPeopleHandlers(
   deps: PeopleHandlersDeps,
 ): Pick<ContractHandlers, PeopleHandlerKeys> {
+  const connectorSchemas = buildConnectorSchemaMap(deps.config.systems);
   const manualLinkContext = () => ({
     identitySystem: deps.config.auth.identitySystem,
     clock: deps.clock,
@@ -70,6 +72,8 @@ export function createPeopleHandlers(
         clock: deps.clock,
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,
+        outbox: deps.outbox,
+        connectorSchemas,
       }),
     "people.resendInvite": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);
