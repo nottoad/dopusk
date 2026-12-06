@@ -548,6 +548,203 @@ describe("@dopusk/web catalog-import groups step", () => {
       within(screen.getByRole("row", { name: /ns:team-a/ })).getByText(namespace),
     ).toBeDefined();
   });
+
+  it("announces auto-selected recommended subgroups on a top-level group and offers Top level only without clearing manual selections", async () => {
+    const root = "group:eng";
+    const core = "group:eng/core";
+    const frontend = "group:eng/frontend";
+    const portal = "project:eng/frontend/portal";
+    const isolatedRoot = "group:ops";
+    const isolatedChild = "group:ops/alerts";
+    const submissions: ImportGroupsApplyBody[] = [];
+
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/systems", () =>
+        HttpResponse.json({
+          items: [createAdminSystemSummary({ code: "gitlab", name: "GitLab", type: "gitlab" })],
+        }),
+      ),
+      http.get("*/api/admin/catalog/import/preview", () =>
+        HttpResponse.json(
+          createImportGroupsPreviewResponse({
+            system: "gitlab",
+            groups: [
+              createImportGroupPreviewItem({
+                path: root,
+                name: "Engineering",
+                roles: [],
+                members: 8,
+                parentPath: null,
+                covered: 0,
+                elevated: 0,
+                onlyHere: 8,
+                recommended: true,
+                suggestedAccessLevel: "developer",
+              }),
+              createImportGroupPreviewItem({
+                path: core,
+                name: "Core",
+                roles: [],
+                members: 4,
+                parentPath: root,
+                covered: 2,
+                elevated: 1,
+                onlyHere: 1,
+                recommended: true,
+                suggestedAccessLevel: "maintainer",
+              }),
+              createImportGroupPreviewItem({
+                path: frontend,
+                name: "Frontend",
+                roles: [],
+                members: 6,
+                parentPath: root,
+                covered: 6,
+                elevated: 0,
+                onlyHere: 0,
+                recommended: false,
+                suggestedAccessLevel: "reporter",
+              }),
+              createImportGroupPreviewItem({
+                path: portal,
+                name: "Portal",
+                roles: [],
+                members: 5,
+                parentPath: frontend,
+                covered: 2,
+                elevated: 1,
+                onlyHere: 2,
+                recommended: true,
+                suggestedAccessLevel: "developer",
+              }),
+              createImportGroupPreviewItem({
+                path: isolatedRoot,
+                name: "Operations",
+                roles: [],
+                members: 3,
+                parentPath: null,
+                covered: 0,
+                elevated: 0,
+                onlyHere: 3,
+                recommended: true,
+                suggestedAccessLevel: "developer",
+              }),
+              createImportGroupPreviewItem({
+                path: isolatedChild,
+                name: "Alerts",
+                roles: [],
+                members: 2,
+                parentPath: isolatedRoot,
+                covered: 2,
+                elevated: 0,
+                onlyHere: 0,
+                recommended: false,
+                suggestedAccessLevel: null,
+              }),
+            ],
+          }),
+        ),
+      ),
+      http.post("*/api/admin/catalog/import/apply", async ({ request }) => {
+        submissions.push(importGroupsApplyBodySchema.parse(await request.json()));
+        return HttpResponse.json({ created: 3, skipped: 0, disappeared: [] });
+      }),
+      ...createCatalogAdminDevHandlers(),
+    );
+
+    const history = createMemoryHistory({ initialEntries: ["/admin/import?system=gitlab"] });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const rootRow = await screen.findByRole("row", { name: /Engineering/ });
+    const isolatedRow = screen.getByRole("row", { name: /Operations/ });
+    const rootCheckbox = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Select GitLab object: Engineering",
+    });
+    const coreCheckbox = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Select GitLab object: Core",
+    });
+    const frontendCheckbox = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Select GitLab object: Frontend",
+    });
+    const portalCheckbox = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Select GitLab object: Portal",
+    });
+
+    expect([
+      rootCheckbox.checked,
+      coreCheckbox.checked,
+      frontendCheckbox.checked,
+      portalCheckbox.checked,
+    ]).toEqual([true, true, false, true]);
+    expect(within(rootRow).getByText("Also selected 2 recommended subgroups")).toBeDefined();
+    expect(within(isolatedRow).queryByRole("button", { name: "Top level only" })).toBeNull();
+
+    // Manually selecting a non-recommended subgroup stays intact when clearing auto-selections.
+    fireEvent.click(frontendCheckbox);
+    expect(frontendCheckbox.checked).toBe(true);
+    expect(within(rootRow).getByText("Also selected 2 recommended subgroups")).toBeDefined();
+
+    fireEvent.click(within(rootRow).getByRole("button", { name: "Top level only" }));
+    expect([
+      rootCheckbox.checked,
+      coreCheckbox.checked,
+      frontendCheckbox.checked,
+      portalCheckbox.checked,
+    ]).toEqual([true, false, true, false]);
+    expect(within(rootRow).queryByText(/Also selected/)).toBeNull();
+    expect(within(rootRow).queryByRole("button", { name: "Top level only" })).toBeNull();
+
+    // Unchecking and re-checking the top-level group re-selects recommended subgroups and announces them.
+    fireEvent.click(rootCheckbox);
+    expect(rootCheckbox.checked).toBe(false);
+    fireEvent.click(rootCheckbox);
+    expect([
+      rootCheckbox.checked,
+      coreCheckbox.checked,
+      frontendCheckbox.checked,
+      portalCheckbox.checked,
+    ]).toEqual([true, true, true, true]);
+    expect(within(rootRow).getByText("Also selected 2 recommended subgroups")).toBeDefined();
+
+    // Unchecking one auto-selected subgroup updates the count; unchecking the top-level group clears only remaining auto-selections.
+    fireEvent.click(coreCheckbox);
+    expect(within(rootRow).getByText("Also selected 1 recommended subgroup")).toBeDefined();
+    fireEvent.click(rootCheckbox);
+    expect([
+      rootCheckbox.checked,
+      coreCheckbox.checked,
+      frontendCheckbox.checked,
+      portalCheckbox.checked,
+    ]).toEqual([false, false, true, false]);
+    expect(within(rootRow).queryByRole("button", { name: "Top level only" })).toBeNull();
+
+    // Re-checking Engineering and clicking Top level only leaves only the top-level group, manual subgroup, and Operations.
+    fireEvent.click(rootCheckbox);
+    expect(within(rootRow).getByText("Also selected 2 recommended subgroups")).toBeDefined();
+    fireEvent.click(within(rootRow).getByRole("button", { name: "Top level only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() =>
+      expect(submissions).toEqual([
+        {
+          system: "gitlab",
+          paths: [isolatedRoot, frontend, root],
+          accessLevels: {
+            [isolatedRoot]: "developer",
+            [frontend]: "reporter",
+            [root]: "developer",
+          },
+        },
+      ]),
+    );
+  });
 });
 
 describe("@dopusk/web catalog-import members step", () => {

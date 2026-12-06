@@ -54,7 +54,7 @@ import {
   SnapshotRefreshStatus,
   TableCheckbox,
 } from "./CatalogImportShared";
-import { buildImportTree } from "./importTree";
+import { buildImportTree, type ImportTreeRow } from "./importTree";
 
 export interface CatalogImportGroupsStepProps {
   systems: readonly AdminSystemSummary[];
@@ -139,6 +139,13 @@ function importAccessLevelLabel(
   return accessLevelLabel(level, t);
 }
 
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
 export function CatalogImportGroupsStep({
   systems,
   selectedSystemCode,
@@ -165,6 +172,9 @@ export function CatalogImportGroupsStep({
   const applyMutation = useMutation(importGroupsApplyMutationOptions());
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [autoSelectedByRoot, setAutoSelectedByRoot] = useState<Record<string, readonly string[]>>(
+    {},
+  );
   const initializedKeyRef = useRef<string | null>(null);
 
   const groupsFormSchema = useMemo(
@@ -294,6 +304,27 @@ export function CatalogImportGroupsStep({
     );
   }, [preview, selectedSystem?.type, t]);
 
+  const tree = useMemo(() => (isGitLab ? buildImportTree(allGroups) : null), [allGroups, isGitLab]);
+
+  const recommendedDescendantsByRoot = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (!tree) return map;
+    for (const row of tree.values()) {
+      const { group, depth, rootPath } = row;
+      if (
+        depth > 0 &&
+        group.state === "new" &&
+        isGroupSelectable(group) &&
+        group.recommended === true
+      ) {
+        const list = map.get(rootPath) ?? [];
+        list.push(group.path);
+        map.set(rootPath, list);
+      }
+    }
+    return map;
+  }, [tree]);
+
   const selectablePaths = useMemo(
     () => allGroups.filter(isGroupSelectable).map((g) => g.path),
     [allGroups],
@@ -318,12 +349,26 @@ export function CatalogImportGroupsStep({
           return g.recommended ?? hasLevelChoice;
         })
         .map((g) => g.path);
+      const defaultSet = new Set(defaultSelected);
+      const nextAutoSelected: Record<string, readonly string[]> = {};
+      if (tree) {
+        for (const [rootPath, row] of tree.entries()) {
+          if (row.depth !== 0 || !defaultSet.has(rootPath)) continue;
+          const autoChildren = (recommendedDescendantsByRoot.get(rootPath) ?? []).filter((p) =>
+            defaultSet.has(p),
+          );
+          if (autoChildren.length > 0) {
+            nextAutoSelected[rootPath] = autoChildren;
+          }
+        }
+      }
       form.setFieldValue("paths", defaultSelected);
       form.setFieldValue("accessLevels", {});
       form.setFieldValue("maxAccessLevels", {});
+      setAutoSelectedByRoot(nextAutoSelected);
       setFormError(null);
     }
-  }, [form, isGitLab, preview, selectedSystemCode]);
+  }, [form, isGitLab, preview, recommendedDescendantsByRoot, selectedSystemCode, tree]);
 
   const queryText = (search.q ?? "").trim().toLowerCase();
   const stateFilter: ImportGroupStateFilter = search.state ?? "all";
@@ -366,6 +411,15 @@ export function CatalogImportGroupsStep({
               "paths",
               selectedPaths.filter((p) => !visibleSet.has(p)),
             );
+            setAutoSelectedByRoot((prev) => {
+              const next: Record<string, readonly string[]> = {};
+              for (const [rootPath, autoPaths] of Object.entries(prev)) {
+                if (visibleSet.has(rootPath)) continue;
+                const remaining = autoPaths.filter((p) => !visibleSet.has(p));
+                if (remaining.length > 0) next[rootPath] = remaining;
+              }
+              return next;
+            });
             return;
           }
           const next = new Set(selectedPaths);
@@ -377,14 +431,59 @@ export function CatalogImportGroupsStep({
 
         const toggleOne = (path: string) => {
           setFormError(null);
+          const treeRow = tree?.get(path);
           if (selectedSet.has(path)) {
+            if (treeRow?.depth === 0) {
+              const autoSet = new Set(autoSelectedByRoot[path] ?? []);
+              form.setFieldValue(
+                "paths",
+                selectedPaths.filter((p) => p !== path && !autoSet.has(p)),
+              );
+              setAutoSelectedByRoot((prev) => omitKey(prev, path));
+              return;
+            }
             form.setFieldValue(
               "paths",
               selectedPaths.filter((p) => p !== path),
             );
-          } else {
-            form.setFieldValue("paths", [...selectedPaths, path]);
+            if (treeRow) {
+              setAutoSelectedByRoot((prev) => {
+                const existing = prev[treeRow.rootPath];
+                if (!existing?.includes(path)) return prev;
+                const remaining = existing.filter((p) => p !== path);
+                return remaining.length === 0
+                  ? omitKey(prev, treeRow.rootPath)
+                  : { ...prev, [treeRow.rootPath]: remaining };
+              });
+            }
+            return;
           }
+
+          if (treeRow?.depth === 0) {
+            const newlyAutoSelected = (recommendedDescendantsByRoot.get(path) ?? []).filter(
+              (descendantPath) => !selectedSet.has(descendantPath),
+            );
+            form.setFieldValue("paths", [...selectedPaths, path, ...newlyAutoSelected]);
+            setAutoSelectedByRoot((prev) =>
+              newlyAutoSelected.length === 0
+                ? omitKey(prev, path)
+                : { ...prev, [path]: newlyAutoSelected },
+            );
+            return;
+          }
+
+          form.setFieldValue("paths", [...selectedPaths, path]);
+        };
+
+        const clearAutoSubgroups = (rootPath: string) => {
+          setFormError(null);
+          const autoSet = new Set(autoSelectedByRoot[rootPath] ?? []);
+          if (autoSet.size === 0) return;
+          form.setFieldValue(
+            "paths",
+            selectedPaths.filter((p) => !autoSet.has(p)),
+          );
+          setAutoSelectedByRoot((prev) => omitKey(prev, rootPath));
         };
 
         return (
@@ -397,6 +496,8 @@ export function CatalogImportGroupsStep({
             previewQuery={previewQuery}
             allGroups={allGroups}
             filteredGroups={filteredGroups}
+            tree={tree}
+            autoSelectedByRoot={autoSelectedByRoot}
             selectableCount={selectablePaths.length}
             selectedSet={selectedSet}
             allVisibleSelected={allVisibleSelected}
@@ -408,6 +509,7 @@ export function CatalogImportGroupsStep({
             onRefreshSnapshot={onRefreshSnapshot}
             onToggleAllVisible={toggleAllVisible}
             onToggleOne={toggleOne}
+            onTopLevelOnly={clearAutoSubgroups}
             accessLevels={accessLevels}
             maxAccessLevels={maxAccessLevels}
             onAccessLevelChange={(path, level) => {
@@ -450,6 +552,8 @@ function GroupsStepInner({
   previewQuery,
   allGroups,
   filteredGroups,
+  tree,
+  autoSelectedByRoot,
   selectableCount,
   selectedSet,
   allVisibleSelected,
@@ -461,6 +565,7 @@ function GroupsStepInner({
   onRefreshSnapshot,
   onToggleAllVisible,
   onToggleOne,
+  onTopLevelOnly,
   accessLevels,
   maxAccessLevels,
   onAccessLevelChange,
@@ -479,6 +584,8 @@ function GroupsStepInner({
   previewQuery: ReturnType<typeof useQuery<import("@dopusk/contract").ImportGroupsPreviewResponse>>;
   allGroups: readonly ImportGroupPreviewItem[];
   filteredGroups: readonly ImportGroupPreviewItem[];
+  tree: ReadonlyMap<string, ImportTreeRow> | null;
+  autoSelectedByRoot: Readonly<Record<string, readonly string[]>>;
   selectableCount: number;
   selectedSet: ReadonlySet<string>;
   allVisibleSelected: boolean;
@@ -490,6 +597,7 @@ function GroupsStepInner({
   onRefreshSnapshot: () => void;
   onToggleAllVisible: () => void;
   onToggleOne: (path: string) => void;
+  onTopLevelOnly: (rootPath: string) => void;
   accessLevels: Readonly<Record<string, string>>;
   maxAccessLevels: Readonly<Record<string, string>>;
   onAccessLevelChange: (path: string, level: string) => void;
@@ -514,7 +622,6 @@ function GroupsStepInner({
     showAccessLevels ? "catalogImport.step1.colAccessLevel" : "catalogImport.step1.colRoles",
   );
   const maxLevelHeader = t("catalogImport.step1.colMaxAccessLevel");
-  const tree = useMemo(() => (isGitLab ? buildImportTree(allGroups) : null), [allGroups, isGitLab]);
   const hasTree = tree !== null;
   const tableGroups = useMemo(() => {
     if (!tree) return filteredGroups;
@@ -601,41 +708,102 @@ function GroupsStepInner({
       </div>
     );
   };
+  const renderSelectCell = (item: ImportGroupPreviewItem) => {
+    if (!isGroupSelectable(item)) {
+      return null;
+    }
+    return (
+      <TableCheckbox
+        checked={selectedSet.has(item.path)}
+        ariaLabel={t(
+          isGitLab
+            ? "catalogImport.step1.selectGitLabRowAria"
+            : isGitHub
+              ? "catalogImport.step1.selectGitHubRowAria"
+              : isKubernetes
+                ? "catalogImport.step1.selectKubernetesRowAria"
+                : "catalogImport.step1.selectRowAria",
+          { name: item.name },
+        )}
+        mobileLabel={t("catalogImport.selectRowLabel")}
+        onToggle={() => onToggleOne(item.path)}
+      />
+    );
+  };
+
+  const renderGroupCell = (item: ImportGroupPreviewItem) => {
+    const treeRow = tree?.get(item.path);
+    const subgroups = treeRow?.subgroups ?? 0;
+    const subgroupParams = { count: formatNumber(subgroups, locale), name: item.name };
+    const autoSubgroupsCount =
+      treeRow?.depth === 0 && selectedSet.has(item.path)
+        ? (autoSelectedByRoot[item.path] ?? []).filter((p) => selectedSet.has(p)).length
+        : 0;
+    const autoSubgroupParams = { count: formatNumber(autoSubgroupsCount, locale) };
+    return (
+      <div
+        className={treeRow ? "cell-cut import-tree-object" : "cell-cut"}
+        style={treeRow ? ({ "--depth": treeRow.depth } as CSSProperties) : undefined}
+      >
+        <div className="col min-w-0">
+          <span className="b cut" title={item.name}>
+            {item.name}
+          </span>
+          <span className="sm mu mono cut" title={item.path}>
+            {item.path}
+          </span>
+          {treeRow && item.recommended ? (
+            <span className="tag self-start">{t("catalogImport.step1.recommended")}</span>
+          ) : null}
+          {subgroups > 0 ? (
+            <span className="sm mu">
+              {selectPlural(subgroups, locale, {
+                one: t("catalogImport.step1.subgroupsOne", subgroupParams),
+                few: t("catalogImport.step1.subgroupsFew", subgroupParams),
+                other: t("catalogImport.step1.subgroupsOther", subgroupParams),
+              })}
+            </span>
+          ) : null}
+          {autoSubgroupsCount > 0 ? (
+            <div className="row flex-wrap gap-ui-8">
+              <span className="sm mu">
+                {selectPlural(autoSubgroupsCount, locale, {
+                  one: t("catalogImport.step1.autoSubgroupsOne", autoSubgroupParams),
+                  few: t("catalogImport.step1.autoSubgroupsFew", autoSubgroupParams),
+                  other: t("catalogImport.step1.autoSubgroupsOther", autoSubgroupParams),
+                })}
+              </span>
+              <Button
+                variant="tertiary"
+                size="sm"
+                inline
+                disabled={isSubmitting}
+                onClick={() => onTopLevelOnly(item.path)}
+              >
+                {t("catalogImport.step1.topLevelOnly")}
+              </Button>
+            </div>
+          ) : null}
+          {item.warnings?.map((warning) => (
+            <span key={warning} className="sm text-warn">
+              {t(
+                warning === "nested_groups"
+                  ? "catalogImport.warning.nested_groups"
+                  : "catalogImport.warning.external_members",
+              )}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const columns = useMemo(
     () => [
       columnHelper.display({
         id: "select",
-        header: () => (
-          <TableCheckbox
-            checked={allVisibleSelected}
-            disabled={visibleSelectableCount === 0}
-            ariaLabel={t("catalogImport.step1.selectAllAria")}
-            onToggle={onToggleAllVisible}
-          />
-        ),
-        cell: ({ row }) => {
-          const item = row.original;
-          if (!isGroupSelectable(item)) {
-            return null;
-          }
-          return (
-            <TableCheckbox
-              checked={selectedSet.has(item.path)}
-              ariaLabel={t(
-                isGitLab
-                  ? "catalogImport.step1.selectGitLabRowAria"
-                  : isGitHub
-                    ? "catalogImport.step1.selectGitHubRowAria"
-                    : isKubernetes
-                      ? "catalogImport.step1.selectKubernetesRowAria"
-                      : "catalogImport.step1.selectRowAria",
-                { name: item.name },
-              )}
-              mobileLabel={t("catalogImport.selectRowLabel")}
-              onToggle={() => onToggleOne(item.path)}
-            />
-          );
-        },
+        header: () => null,
+        cell: () => null,
       }),
       columnHelper.display({
         id: "group",
@@ -649,48 +817,7 @@ function GroupsStepInner({
                   ? "catalogAdmin.form.kubernetesObject"
                   : "catalogImport.step1.colGroup",
           ),
-        cell: ({ row }) => {
-          const item = row.original;
-          const treeRow = tree?.get(item.path);
-          const subgroups = treeRow?.subgroups ?? 0;
-          const subgroupParams = { count: formatNumber(subgroups, locale), name: item.name };
-          return (
-            <div
-              className={treeRow ? "cell-cut import-tree-object" : "cell-cut"}
-              style={treeRow ? ({ "--depth": treeRow.depth } as CSSProperties) : undefined}
-            >
-              <div className="col min-w-0">
-                <span className="b cut" title={item.name}>
-                  {item.name}
-                </span>
-                <span className="sm mu mono cut" title={item.path}>
-                  {item.path}
-                </span>
-                {treeRow && item.recommended ? (
-                  <span className="tag self-start">{t("catalogImport.step1.recommended")}</span>
-                ) : null}
-                {subgroups > 0 ? (
-                  <span className="sm mu">
-                    {selectPlural(subgroups, locale, {
-                      one: t("catalogImport.step1.subgroupsOne", subgroupParams),
-                      few: t("catalogImport.step1.subgroupsFew", subgroupParams),
-                      other: t("catalogImport.step1.subgroupsOther", subgroupParams),
-                    })}
-                  </span>
-                ) : null}
-                {item.warnings?.map((warning) => (
-                  <span key={warning} className="sm text-warn">
-                    {t(
-                      warning === "nested_groups"
-                        ? "catalogImport.warning.nested_groups"
-                        : "catalogImport.warning.external_members",
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        },
+        cell: () => null,
       }),
       columnHelper.display({
         id: "state",
@@ -751,21 +878,15 @@ function GroupsStepInner({
       ),
     ],
     [
-      allVisibleSelected,
       isGitHub,
       isGitLab,
       isKubernetes,
       locale,
       maxLevelHeader,
       memberColumns,
-      onToggleAllVisible,
-      onToggleOne,
       rolesHeader,
-      selectedSet,
       showMaxAccessLevels,
       t,
-      tree,
-      visibleSelectableCount,
     ],
   );
 
@@ -799,7 +920,11 @@ function GroupsStepInner({
         const rowLevels = itemAccessLevels(row.original, isGitLab);
         return (
           <td key={cell.id} className={columnClass(colId)} data-label={label}>
-            {colId === "roles" && rowLevels.length > 0 ? (
+            {colId === "select" ? (
+              renderSelectCell(row.original)
+            ) : colId === "group" ? (
+              renderGroupCell(row.original)
+            ) : colId === "roles" && rowLevels.length > 0 ? (
               renderAccessLevel(row.original, rowLevels)
             ) : colId === "maxAccessLevel" ? (
               renderMaxAccessLevel(row.original, rowLevels)
@@ -1053,7 +1178,16 @@ function GroupsStepInner({
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
                         <th key={header.id} className={columnClass(header.id)}>
-                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                          {header.isPlaceholder ? null : header.id === "select" ? (
+                            <TableCheckbox
+                              checked={allVisibleSelected}
+                              disabled={visibleSelectableCount === 0}
+                              ariaLabel={t("catalogImport.step1.selectAllAria")}
+                              onToggle={onToggleAllVisible}
+                            />
+                          ) : (
+                            <table.FlexRender header={header} />
+                          )}
                         </th>
                       ))}
                     </tr>
