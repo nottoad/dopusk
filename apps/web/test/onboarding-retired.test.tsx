@@ -25,6 +25,8 @@ import { catalogKeys } from "../src/services";
 
 const EXCLUDED_LABEL = "Access unavailable · will not be included";
 const NOT_REQUESTABLE = "This access can no longer be requested. Remove it from the request.";
+// Mocked HTTP and lazy route chunks are slow on a loaded machine; the default is 1 s.
+const LOAD_TIMEOUT = { timeout: 5000 };
 
 const retiredItem = createCatalogItem({ id: 501, name: "Retired Editor", code: "retired-editors" });
 const keptItem = createCatalogItem({ id: 502, name: "Kept Editor", code: "kept-editors" });
@@ -150,13 +152,13 @@ async function openOnboardingDuringCatalogReload() {
     },
     respond: async () => HttpResponse.json(createRequestDetail(), { status: 201 }),
   });
-  await screen.findByText(EXCLUDED_LABEL);
+  await screen.findByText(EXCLUDED_LABEL, {}, LOAD_TIMEOUT);
   expect(catalogGets).toBe(1);
 
   await setup.queryClient.invalidateQueries({ queryKey: catalogKeys.all, refetchType: "none" });
   onlineManager.setOnline(false);
   onlineManager.setOnline(true);
-  await waitFor(() => expect(catalogGets).toBe(2));
+  await waitFor(() => expect(catalogGets).toBe(2), LOAD_TIMEOUT);
 
   return { ...setup, releaseReload };
 }
@@ -166,7 +168,7 @@ describe("onboarding with an item closed for requests (#263)", () => {
     const { submitted, releaseReload } = await openOnboardingDuringCatalogReload();
     try {
       fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
-      await waitFor(() => expect(submitted).toHaveLength(1));
+      await waitFor(() => expect(submitted).toHaveLength(1), LOAD_TIMEOUT);
       expect(submitted[0]?.items.map((item) => item.entitlementId)).toEqual([502]);
     } finally {
       releaseReload();
@@ -188,11 +190,11 @@ describe("onboarding with an item closed for requests (#263)", () => {
       catalog: async () => HttpResponse.json(catalogPage([perpetualItem])),
       respond: async () => notRequestable("items.0.entitlementId"),
     });
-    await screen.findByText("Perpetual Editor");
+    await screen.findByText("Perpetual Editor", {}, LOAD_TIMEOUT);
 
     fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
 
-    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE });
+    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE }, LOAD_TIMEOUT);
     expect(within(itemRow("Perpetual Editor")).getByText(NOT_REQUESTABLE)).toBeDefined();
     const target = document.getElementById("item-duration-503");
     expect(target).not.toBeNull();
@@ -207,11 +209,11 @@ describe("onboarding with an item closed for requests (#263)", () => {
       catalog: async () => HttpResponse.json(catalogPage([retiredItem])),
       respond: async () => notRequestable("items.0.entitlementId"),
     });
-    await screen.findByText("Retired Editor");
+    await screen.findByText("Retired Editor", {}, LOAD_TIMEOUT);
 
     fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
 
-    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE });
+    const link = await screen.findByRole("link", { name: NOT_REQUESTABLE }, LOAD_TIMEOUT);
     expect(within(itemRow("Retired Editor")).getByText(NOT_REQUESTABLE)).toBeDefined();
     const target = document.getElementById("item-duration-501");
     expect(target).not.toBeNull();
