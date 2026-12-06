@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { loadConfig } from "@dopusk/config";
 import {
   KeycloakAdminClient,
@@ -9,9 +11,16 @@ import {
 } from "@dopusk/connector-keycloak/testing";
 import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
 import { createOutbox, offboardPerson, requireAdmin, requireOwnerOf } from "@dopusk/core";
-import { type DopuskDatabase, migrateToLatest, syncTargetSystems } from "@dopusk/db";
+import {
+  createKysely,
+  createServicePool,
+  type DopuskDatabase,
+  migrateToLatest,
+  syncTargetSystems,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
+import { FileMigrationProvider, Migrator } from "kysely/migration";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
 import { startHttpTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
@@ -320,9 +329,10 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   async function setRegistration(
     mode: "domain" | "closed" | "open",
     allowedDomains: string[] = [],
+    db: DopuskDatabase = ownerDb,
   ) {
     const value = JSON.stringify({ mode, allowedDomains });
-    await ownerDb
+    await db
       .insertInto("setting")
       .values({ key: "registration", value, revision: 1, updated_at: clock.now() })
       .onConflict((oc) => oc.column("key").doUpdateSet({ value }))
@@ -406,8 +416,10 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     secondSystem?: boolean;
     secondEmailTrust?: "claim" | "always" | "never";
     bootstrapAdmin?: string;
+    database?: TestDatabase;
   }) {
-    await setRegistration(opts.registration, opts.allowedDomains);
+    const database = opts.database ?? testDb;
+    await setRegistration(opts.registration, opts.allowedDomains, database.ownerDb);
     return startHttpTestApp((baseUrl) => {
       const config = buildConfig({
         baseUrl,
@@ -427,12 +439,12 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           );
         },
       };
-      const auth = createApiAuth({ config, db: appDb, clock, logger });
-      const resolveActor = createAuthSessionResolver(auth, appDb, clock);
+      const auth = createApiAuth({ config, db: database.appDb, clock, logger });
+      const resolveActor = createAuthSessionResolver(auth, database.appDb, clock);
       const app = createApp({
-        boss: createTestBoss(testDb),
+        boss: createTestBoss(database),
         config,
-        db: appDb,
+        db: database.appDb,
         clock,
         auth,
         resolveActor,
@@ -445,7 +457,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
             })
             .get("/test/owner-only/:entitlementId", async ({ request, params }) => {
               const actor = assertUserActor(await resolveActor(request));
-              await requireOwnerOf(appDb, actor, Number(params.entitlementId));
+              await requireOwnerOf(database.appDb, actor, Number(params.entitlementId));
               return { ok: true, personId: actor.personId };
             }),
       });
@@ -453,21 +465,21 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     });
   }
 
-  async function countAuthTableRows() {
+  async function countAuthTableRows(db: DopuskDatabase = appDb) {
     const [person, authUser, authAccount, authSession] = await Promise.all([
-      appDb
+      db
         .selectFrom("person")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .executeTakeFirstOrThrow(),
-      appDb
+      db
         .selectFrom("auth_user")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .executeTakeFirstOrThrow(),
-      appDb
+      db
         .selectFrom("auth_account")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .executeTakeFirstOrThrow(),
-      appDb
+      db
         .selectFrom("auth_session")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .executeTakeFirstOrThrow(),
@@ -478,6 +490,45 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       authAccount: Number(authAccount.count),
       authSession: Number(authSession.count),
     };
+  }
+
+  // Stops right before 022, so that migration still runs here after later ones are added.
+  async function createDatabaseBeforeEmailMigration() {
+    await sql`CREATE DATABASE auth_email_upgrade`.execute(testDb.ownerDb);
+    const inUpgradeDatabase = (connectionString: string) => {
+      const url = new URL(connectionString);
+      url.pathname = "/auth_email_upgrade";
+      return url.toString();
+    };
+    const url = inUpgradeDatabase(testDb.url);
+    const appUrl = inUpgradeDatabase(testDb.appUrl);
+    const ownerPool = createServicePool({ connectionString: url });
+    const appPool = createServicePool({ connectionString: appUrl });
+    const database = {
+      url,
+      appUrl,
+      ownerPool,
+      appPool,
+      ownerDb: createKysely(ownerPool),
+      appDb: createKysely(appPool),
+      stop: async () => {
+        await database.appDb.destroy();
+        await database.ownerDb.destroy();
+      },
+    };
+    const migrator = new Migrator({
+      db: database.ownerDb,
+      provider: new FileMigrationProvider({
+        fs,
+        path,
+        migrationFolder: path.join(
+          path.dirname(Bun.resolveSync("@dopusk/db", import.meta.dir)),
+          "migrations",
+        ),
+      }),
+    });
+    expect((await migrator.migrateTo("021_external_account_synced_email")).error).toBeUndefined();
+    return { database, migrator };
   }
 
   beforeAll(async () => {
@@ -694,17 +745,14 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         email: "legacy.callback.untrusted@example.com",
       },
     ] as const;
-    await sql`DROP INDEX auth_user_normalized_email_uq`.execute(ownerDb);
-    await sql`DELETE FROM kysely_migration WHERE name = '022_auth_user_email_identity'`.execute(
-      ownerDb,
-    );
+    const { database, migrator } = await createDatabaseBeforeEmailMigration();
     for (const item of cases) {
-      const person = await ownerDb
+      const person = await database.ownerDb
         .insertInto("person")
         .values({ login: `migrated-${item.id}`, full_name: "Migrated User" })
         .returning("id")
         .executeTakeFirstOrThrow();
-      await ownerDb
+      await database.ownerDb
         .insertInto("auth_user")
         .values({
           id: `migrated-${item.id}`,
@@ -715,7 +763,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           locale: "en",
         })
         .execute();
-      await ownerDb
+      await database.ownerDb
         .insertInto("auth_account")
         .values({
           id: `old-account-${item.id}`,
@@ -725,7 +773,12 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         })
         .execute();
     }
-    await migrateToLatest(ownerDb);
+    expect((await migrator.migrateTo("022_auth_user_email_identity")).error).toBeUndefined();
+    // Anything numbered after 022, so the server meets the current schema.
+    await migrateToLatest(database.ownerDb);
+    const { systems } = buildConfig({ baseUrl: "http://127.0.0.1:3000", multiple: true });
+    await syncTargetSystems(database.ownerDb, systems);
+    await prepareTestQueue(database);
     const provider = startWorkspaceProvider();
     try {
       const srv = await startTestServer({
@@ -733,10 +786,11 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         multiple: true,
         secondIssuer: provider.issuer,
         secondEmailTrust: "claim",
+        database,
       });
       try {
         for (const item of cases) {
-          const before = await countAuthTableRows();
+          const before = await countAuthTableRows(database.appDb);
           const jar = new CookieJar();
           const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
             method: "POST",
@@ -769,18 +823,18 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
                 srv.baseUrl,
               ).searchParams.get("error"),
             ).toBe("account_not_linked");
-            expect(await countAuthTableRows()).toEqual(before);
+            expect(await countAuthTableRows(database.appDb)).toEqual(before);
             continue;
           }
           expect(jar.has("better-auth.session_token"), item.id).toBe(true);
-          const user = await ownerDb
+          const user = await database.ownerDb
             .selectFrom("auth_user")
             .select(["id", "email"])
             .where("id", "=", `migrated-${item.id}`)
             .executeTakeFirstOrThrow();
           expect(user.email).toBe(item.email);
-          expect((await countAuthTableRows()).authUser).toBe(before.authUser);
-          const accounts = await ownerDb
+          expect((await countAuthTableRows(database.appDb)).authUser).toBe(before.authUser);
+          const accounts = await database.ownerDb
             .selectFrom("auth_account")
             .select(["provider_id", "account_id"])
             .where("user_id", "=", user.id)
@@ -790,7 +844,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
             { provider_id: "keycloak", account_id: `old-sub-${item.id}` },
             { provider_id: "second", account_id: `migrated-second-${item.id}` },
           ]);
-          const audits = await ownerDb
+          const audits = await database.ownerDb
             .selectFrom("audit_event")
             .select("details")
             .where("action", "=", "auth_account.linked")
@@ -811,6 +865,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       }
     } finally {
       provider.stop();
+      await database.stop();
     }
   }, 60_000);
 

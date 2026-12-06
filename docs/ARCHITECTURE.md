@@ -89,7 +89,7 @@ The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`
 - [`019_vpn_profile_pickup.ts`](../packages/db/src/migrations/019_vpn_profile_pickup.ts) allows `browser` as a peer device origin and creates the `UNLOGGED` pickup table.
 - [`020_enable_account_operation.ts`](../packages/db/src/migrations/020_enable_account_operation.ts) accepts `enable_account` in the outbox with `person_id` and `system_id` as its subject.
 - [`021_external_account_synced_email.ts`](../packages/db/src/migrations/021_external_account_synced_email.ts) adds the nullable `external_account.synced_email`, the address the profile sync wrote to the linked person.
-- [`022_auth_user_email_identity.ts`](../packages/db/src/migrations/022_auth_user_email_identity.ts) canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, and lowercasing; it refuses canonical duplicates and adds the plain unique index `auth_user_normalized_email_uq` on the stored value.
+- [`022_auth_user_email_identity.ts`](../packages/db/src/migrations/022_auth_user_email_identity.ts) canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, lowercasing, and NFC again; it refuses canonical duplicates and adds no index, as `auth_user_email_key` from migration 002 already keeps the stored value unique.
 
 Assign each new migration its number when merging it into the delivery branch. Leave gaps below the latest applied migration unused.
 

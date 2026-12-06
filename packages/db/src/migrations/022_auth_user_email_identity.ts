@@ -27,9 +27,7 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
       await sql`UPDATE auth_user SET email = ${email} WHERE id = ${row.id}`.execute(db);
     }
   }
-  await sql`CREATE UNIQUE INDEX auth_user_normalized_email_uq ON auth_user (email)`.execute(db);
 }
 
-export async function down<T>(db: Kysely<T>): Promise<void> {
-  await sql`DROP INDEX auth_user_normalized_email_uq`.execute(db);
-}
+// The rewrite is one-way: the original spelling of an address is not kept.
+export async function down(): Promise<void> {}
