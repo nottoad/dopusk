@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { parseCertificateBundle } from "../src/certificate-bundle";
-import { createVpnConnectorSchema, vpnConnectionSchema } from "../src/schema";
+import {
+  createVpnConnectorSchema,
+  vpnConnectionSchema,
+  vpnProfileEndpointSchema,
+  vpnProfileSnapshotSchema,
+} from "../src/schema";
 
 const beginMarker = "-----BEGIN CERTIFICATE-----";
 const certificate = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----";
@@ -118,3 +123,92 @@ test("returns undefined for repeated unclosed PEM headers in linear time", () =>
   expect(result).toBeUndefined();
   expect(elapsed).toBeLessThan(200);
 }, 60_000);
+
+test("validates OpenVPN profile endpoint options, defaults, and disallowed directives", () => {
+  const parsed = vpnProfileEndpointSchema.parse({
+    protocol: "openvpn",
+    caCertificate: certificate,
+    publicAddress: "vpn.example.com:1194",
+    proto: "udp",
+    serverName: "vpn-server.example.com",
+    clientOptions: ["persist-key", "tls-groups X25519MLKEM768:X25519", "data-ciphers AES-256-GCM"],
+    controlChannel: "tls-auth",
+    certLifetimeDays: 180,
+    maxDevicesPerPerson: 5,
+  });
+  expect(parsed).toMatchObject({
+    protocol: "openvpn",
+    publicAddress: "vpn.example.com:1194",
+    proto: "udp",
+    serverName: "vpn-server.example.com",
+    controlChannel: "tls-auth",
+    certLifetimeDays: 180,
+    maxDevicesPerPerson: 5,
+  });
+
+  const defaults = vpnProfileEndpointSchema.parse({
+    protocol: "openvpn",
+    caCertificate: certificate,
+    publicAddress: "vpn.example.com:1194",
+  });
+  expect(defaults).toMatchObject({
+    proto: "udp",
+    maxDevicesPerPerson: 3,
+    certLifetimeDays: 365,
+    clientOptions: [],
+    controlChannel: "tls-crypt",
+  });
+
+  expect(
+    vpnProfileEndpointSchema.safeParse({ protocol: "openvpn", caCertificate: certificate }).success,
+  ).toBe(false);
+
+  for (const forbidden of [
+    "up /bin/sh",
+    "down /bin/sh",
+    "script-security 2",
+    "plugin /usr/lib/evil.so",
+    "management 127.0.0.1 7505",
+    "fragment 1400",
+    "persist-key\nup /bin/sh",
+    "<ca>",
+    "remote evil.example.com 1194",
+  ]) {
+    expect(
+      vpnConnectionSchema.safeParse({
+        ...connection,
+        endpoints: {
+          ovpn: {
+            protocol: "openvpn",
+            caCertificate: certificate,
+            publicAddress: "vpn.example.com:1194",
+            clientOptions: [forbidden],
+          },
+        },
+      }).success,
+    ).toBe(false);
+  }
+});
+
+test("distinguishes WireGuard, AmneziaWG, and OpenVPN profile snapshots", () => {
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "openvpn",
+      mode: "enforce",
+      server: { serverCa: certificate },
+      health: { revocationDir: "ok", management: "ok" },
+    }).success,
+  ).toBe(true);
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "openvpn",
+      server: { serverCa: "not-a-pem" },
+    }).success,
+  ).toBe(false);
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "wireguard",
+      server: { publicKey: `${"A".repeat(42)}E=`, listenPort: 51820 },
+    }).success,
+  ).toBe(true);
+});

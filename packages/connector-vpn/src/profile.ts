@@ -1,5 +1,12 @@
 import type { z } from "zod";
-import { awgParameterNames, type TunnelServer, type tunnelProtocolSchema } from "./schema";
+import {
+  awgParameterNames,
+  type OpenVpnServer,
+  type openVpnControlChannelSchema,
+  type openVpnProtoSchema,
+  type TunnelServer,
+  type tunnelProtocolSchema,
+} from "./schema";
 
 export interface TunnelProfileInput {
   protocol: z.output<typeof tunnelProtocolSchema>;
@@ -11,6 +18,60 @@ export interface TunnelProfileInput {
   routes: readonly string[];
   dns?: readonly string[];
   keepalive?: number;
+}
+
+export interface OpenVpnProfileInput {
+  proto: z.output<typeof openVpnProtoSchema>;
+  publicAddress: string;
+  serverName?: string;
+  clientOptions?: readonly string[];
+  controlChannel: z.output<typeof openVpnControlChannelSchema>;
+  server: OpenVpnServer;
+  certificate: string;
+  privateKey: string;
+  controlChannelKey: string;
+}
+
+function splitHostPort(publicAddress: string): { host: string; port: string } {
+  const separator = publicAddress.lastIndexOf(":");
+  const rawHost = publicAddress.slice(0, separator);
+  const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  return { host, port: publicAddress.slice(separator + 1) };
+}
+
+export function renderOpenVpnProfile(input: OpenVpnProfileInput): string {
+  const { host, port } = splitHostPort(input.publicAddress);
+  const lines = [
+    "client",
+    "dev tun",
+    `proto ${input.proto}`,
+    `remote ${host} ${port}`,
+    "nobind",
+    "remote-cert-tls server",
+  ];
+  if (input.serverName !== undefined) {
+    lines.push(`verify-x509-name ${input.serverName} name`);
+  }
+  for (const option of input.clientOptions ?? []) {
+    lines.push(option);
+  }
+  lines.push(
+    "<ca>",
+    input.server.serverCa.trim(),
+    "</ca>",
+    "<cert>",
+    input.certificate.trim(),
+    "</cert>",
+    "<key>",
+    input.privateKey.trim(),
+    "</key>",
+  );
+  if (input.controlChannel === "tls-auth") {
+    lines.push("<tls-auth>", input.controlChannelKey.trim(), "</tls-auth>", "key-direction 1");
+  } else {
+    lines.push("<tls-crypt>", input.controlChannelKey.trim(), "</tls-crypt>");
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 export function renderTunnelProfile(input: TunnelProfileInput): string {

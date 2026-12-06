@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { runConnectorContract } from "@dopusk/connector-kit/testing";
-import { createVpnConnector } from "@dopusk/connector-vpn";
+import { createOpenVpnCa, createVpnConnector } from "@dopusk/connector-vpn";
 import type { AgentInfo } from "@dopusk/connector-vpn/schema";
 import { vpnConnectorContext } from "@dopusk/connector-vpn/testing";
 import { createAgentServer } from "../src/server";
@@ -82,11 +82,21 @@ test("exposes VPN health warnings and reports the gateway version", async () => 
       },
     ],
   }));
+  const ovpnCa = createOpenVpnCa({ commonName: "Fixture OpenVPN CA", now: new Date() });
   const connector = createVpnConnector(
-    vpnConnectorContext(url, gateway.cert, client, {
-      wg: { protocol: "wireguard" },
-      ovpn: { protocol: "openvpn", caCertificate: gateway.cert },
-    }),
+    vpnConnectorContext(
+      url,
+      gateway.cert,
+      client,
+      {
+        wg: { protocol: "wireguard" },
+        ovpn: { protocol: "openvpn", caCertificate: ovpnCa.certificate },
+      },
+      {
+        openvpnCaKeyEnv: ovpnCa.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+        openvpnTlsCryptKeyEnv: "fixture-tls-crypt-key",
+      },
+    ),
     "2026.12.3",
   );
   expect(await connector.check()).toEqual({

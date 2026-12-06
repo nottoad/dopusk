@@ -6,6 +6,7 @@ export function vpnConnectorContext(
   agentServerCertificates: string,
   client: { cert: string; key: string },
   endpoints: VpnConnectionConfig["endpoints"] = { wg: { protocol: "wireguard" } },
+  extraSecrets: Record<string, string> = {},
 ): ConnectorContext {
   return {
     connection: {
@@ -14,6 +15,6 @@ export function vpnConnectorContext(
       agentClientCertificate: client.cert,
       endpoints,
     },
-    secrets: { agentClientKeyEnv: client.key },
+    secrets: { agentClientKeyEnv: client.key, ...extraSecrets },
   };
 }

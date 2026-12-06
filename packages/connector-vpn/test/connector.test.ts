@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { ConnectorSecretRejectedError } from "@dopusk/connector-kit";
+import { createOpenVpnCa, createVpnConnector } from "../src/index";
+import { vpnConnectorContext } from "../testing/index";
+
+function selfSignedLeafCert(): string {
+  const { exitCode, stdout } = Bun.spawnSync([
+    "openssl",
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:secp384r1",
+    "-nodes",
+    "-days",
+    "1",
+    "-subj",
+    "/CN=gateway.example.test",
+    "-addext",
+    "basicConstraints=critical,CA:FALSE",
+    "-addext",
+    "keyUsage=digitalSignature",
+    "-keyout",
+    "/dev/null",
+  ]);
+  if (exitCode !== 0) throw new Error("Unable to create leaf certificate fixture");
+  return stdout.toString();
+}
+
+test("builds OpenVPN CA signer on connector creation and validates required secrets", () => {
+  const now = new Date();
+  const ca = createOpenVpnCa({ commonName: "Fixture OpenVPN CA", now });
+  const otherCa = createOpenVpnCa({ commonName: "Other OpenVPN CA", now });
+  const passphrase = "fixture-passphrase";
+  const caKeyPem = ca.privateKey
+    .export({ format: "pem", type: "pkcs8", cipher: "aes-256-cbc", passphrase })
+    .toString();
+  const agentPin = selfSignedLeafCert();
+  const clientTlsContext = { cert: agentPin, key: "client-key" };
+
+  const endpoints = {
+    ovpn: {
+      protocol: "openvpn" as const,
+      caCertificate: ca.certificate,
+      publicAddress: "vpn.example.test:1194",
+      proto: "udp" as const,
+      controlChannel: "tls-crypt" as const,
+      certLifetimeDays: 90,
+      maxDevicesPerPerson: 3,
+      clientOptions: [],
+    },
+  };
+
+  expect(() =>
+    createVpnConnector(
+      vpnConnectorContext("https://gateway.example.test", agentPin, clientTlsContext, endpoints, {
+        openvpnCaKeyEnv: caKeyPem,
+        openvpnCaKeyPassphraseEnv: passphrase,
+      }),
+    ),
+  ).toThrow(ConnectorSecretRejectedError);
+
+  expect(() =>
+    createVpnConnector(
+      vpnConnectorContext("https://gateway.example.test", agentPin, clientTlsContext, endpoints, {
+        openvpnTlsCryptKeyEnv: "tls-crypt-fixture",
+      }),
+    ),
+  ).toThrow(ConnectorSecretRejectedError);
+
+  expect(() =>
+    createVpnConnector(
+      vpnConnectorContext("https://gateway.example.test", agentPin, clientTlsContext, endpoints, {
+        openvpnCaKeyEnv: otherCa.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+        openvpnTlsCryptKeyEnv: "tls-crypt-fixture",
+      }),
+    ),
+  ).toThrow(ConnectorSecretRejectedError);
+
+  expect(() =>
+    createVpnConnector(
+      vpnConnectorContext(
+        "https://gateway.example.test",
+        agentPin,
+        clientTlsContext,
+        {
+          ovpn: {
+            ...endpoints.ovpn,
+            caCertificate: agentPin,
+          },
+        },
+        {
+          openvpnCaKeyEnv: caKeyPem,
+          openvpnCaKeyPassphraseEnv: passphrase,
+          openvpnTlsCryptKeyEnv: "tls-crypt-fixture",
+        },
+      ),
+    ),
+  ).toThrow(ConnectorSecretRejectedError);
+
+  const connector = createVpnConnector(
+    vpnConnectorContext("https://gateway.example.test", agentPin, clientTlsContext, endpoints, {
+      openvpnCaKeyEnv: caKeyPem,
+      openvpnCaKeyPassphraseEnv: passphrase,
+      openvpnTlsCryptKeyEnv: "tls-crypt-fixture",
+    }),
+  );
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const issued = connector.issueOpenVpnCertificate({
+    endpoint: "ovpn",
+    commonName: "alice.42",
+    publicKey: spki,
+    now,
+    days: 90,
+  });
+  expect(issued.controlChannelKey).toBe("tls-crypt-fixture");
+  const cert = new X509Certificate(issued.certificate);
+  expect(cert.verify(new X509Certificate(ca.certificate).publicKey)).toBe(true);
+  expect(cert.subject).toBe("CN=alice.42");
+});
