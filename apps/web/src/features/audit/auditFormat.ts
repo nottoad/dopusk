@@ -481,6 +481,10 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   defaultDays: "settings.terms.colDefault",
   maxDays: "settings.terms.colMax",
   reminderDays: "settings.terms.colReminders",
+  email: "audit.field.email",
+  fullName: "audit.field.fullName",
+  title: "audit.field.title",
+  team: "audit.field.team",
 };
 
 function detailRecord(value: unknown): Record<string, unknown> | undefined {
