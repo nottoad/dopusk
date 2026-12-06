@@ -1,4 +1,5 @@
 import { systemClock } from "@dopusk/config";
+import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import type { AdminUser, UserRole } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
@@ -7,6 +8,7 @@ import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction }
 import { isUserBanned, requireAdmin } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import type { OutboxService } from "../outbox";
 import { loadAdminUserById, queryAllUsers } from "./users";
 
 type CliNotifierEvent =
@@ -49,7 +51,13 @@ export interface CliSetUserRoleResult {
   previousRole: UserRole;
 }
 
-export interface CliReactivatePersonParams extends CliRoleOptions {
+// Accounts that dopusk disabled are enabled again by tasks of the connectors that can do it.
+export interface ReactivateOptions extends CliRoleOptions {
+  outbox: OutboxService;
+  connectorSchemas: ConnectorSchemaMap;
+}
+
+export interface CliReactivatePersonParams extends ReactivateOptions {
   login: string;
 }
 
@@ -217,7 +225,7 @@ export async function reactivatePerson(
   db: DopuskDatabase,
   actor: Actor | null,
   personId: number,
-  options: CliRoleOptions = {},
+  options: ReactivateOptions,
 ): Promise<CliReactivatePersonResult> {
   const admin = requireAdmin(actor);
   if (admin.personId === personId) {
@@ -232,7 +240,7 @@ async function reactivate(
   db: DopuskDatabase,
   actor: Actor,
   target: { login: string } | { personId: number },
-  params: CliRoleOptions,
+  params: ReactivateOptions,
   cli: boolean,
 ): Promise<CliReactivatePersonResult> {
   const clock = params.clock ?? systemClock;
@@ -307,15 +315,45 @@ async function reactivate(
         }
       }
 
-      const clearedAccounts = await trx
-        .updateTable("external_account")
-        .set({ disabled_at: null })
-        .where("person_id", "=", person.id)
-        .where("disabled_at", "is not", null)
-        .returning("id")
+      const disabledAccounts = await trx
+        .selectFrom("external_account")
+        .innerJoin("target_system", "target_system.id", "external_account.system_id")
+        .select(["external_account.id", "external_account.system_id", "target_system.code"])
+        .where("external_account.person_id", "=", person.id)
+        .where("external_account.disabled_at", "is not", null)
+        .orderBy("external_account.id", "asc")
+        .forUpdate("external_account")
         .execute();
 
-      const accountsReenabled = clearedAccounts.length;
+      // `disabled_at` stays until the enable task succeeds, so that a new offboarding
+      // before the task runs does not leave the account half-restored.
+      const accountsToClear: string[] = [];
+      let enableTasks = 0;
+      for (const account of disabledAccounts) {
+        const schema = Object.hasOwn(params.connectorSchemas, account.code)
+          ? params.connectorSchemas[account.code]
+          : undefined;
+        if (schema?.capabilities.includes("enableAccount")) {
+          await params.outbox.enqueue(trx, {
+            operation: "enable_account",
+            personId: person.id,
+            systemId: account.system_id,
+            requestedBy: actor.kind === "user" ? actor.personId : null,
+          });
+          enableTasks += 1;
+        } else {
+          accountsToClear.push(account.id);
+        }
+      }
+      if (accountsToClear.length > 0) {
+        await trx
+          .updateTable("external_account")
+          .set({ disabled_at: null })
+          .where("id", "in", accountsToClear)
+          .execute();
+      }
+
+      const accountsReenabled = disabledAccounts.length;
       const personId = Number(person.id);
 
       const reactivateReceipt = await record({
@@ -334,7 +372,7 @@ async function reactivate(
             status: "active",
             disabledAt: null,
             userBanned: false,
-            disabledAccounts: 0,
+            disabledAccounts: enableTasks,
           },
         },
       });

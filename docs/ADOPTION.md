@@ -61,7 +61,7 @@ Membership import processes parents before their descendants. A direct membershi
 
 [GitLab group trees in Russian](ru/ADOPTION.md)
 
-For GitHub, the import API accepts organization and team objects from the configured snapshot scope. Use `connection.import.excludeTeams` to skip specified teams and `connection.import.excludeAccounts` to skip specified members. Team memberships retain their observed `member` or `maintainer` level when allowed by the catalog item. Pending invitations are out of the membership import.
+For GitHub, the import API accepts organization and team objects from the configured snapshot scope. Use `connection.import.excludeTeams` to skip specified teams and `connection.import.excludeAccounts` to skip specified members; the same list also applies to reconciliation and manual **Enforce** (see [ADMIN.md](ADMIN.md)). Team memberships retain their observed `member` or `maintainer` level when allowed by the catalog item. Pending invitations are out of the membership import.
 
 For GitHub Enterprise Cloud with organization-level SAML SSO, the GitHub App reads linked SAML identities with its **Members: read** permission. If the SAML `nameId` is an email address, the snapshot can link the GitHub account to a person with a unique matching email. [GitHub's documentation on external identities](https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-membership-in-your-organization/exporting-member-information-for-your-organization)
 

@@ -27,9 +27,13 @@ db:
   maxConnections: 10
 
 auth:
-  issuer: "https://idp.example.com/realms/main"
-  clientId: "dopusk-web"
-  clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET"
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: "https://idp.example.com/realms/main"
+      clientId: "dopusk-web"
+      clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET"
   sessionSecretEnv: "DOPUSK_AUTH_SECRET"
   identitySystem: "keycloak"
   sessionLifetime: "12h"
@@ -76,7 +80,6 @@ secrets:
     existingSecret: "dopusk-api-secrets"
     databaseUrlKey: "DOPUSK_DATABASE_URL"
     sessionSecretKey: "DOPUSK_AUTH_SECRET"
-    oidcClientSecretKey: "DOPUSK_OIDC_CLIENT_SECRET"
     stringData: {}
   worker:
     existingSecret: "dopusk-worker-secrets"
@@ -237,6 +240,7 @@ networkPolicy:
       namespaceSelector: {}
       podSelector: {}
       ipBlock: {}
+    additionalIdps: []
   worker:
     database:
       ports:

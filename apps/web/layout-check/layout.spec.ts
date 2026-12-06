@@ -1,5 +1,5 @@
-import { en } from "@dopusk/i18n";
-import { expect, type Page, test } from "@playwright/test";
+import { en, ru, type TranslationKey } from "@dopusk/i18n";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FileRouteTypes } from "../src/routeTree.gen";
 
 // Each detail route uses a record served by the demo mock handlers.
@@ -30,10 +30,15 @@ const routes = {
   "/systems/$code": "/systems/keycloak",
 } satisfies Record<Exclude<FileRouteTypes["to"], "/__kit" | "/login">, string>;
 
-async function openDemoPage(page: Page, path: string, width: number) {
+async function openDemoPage(
+  page: Page,
+  path: string,
+  width: number,
+  catalog: Readonly<Record<TranslationKey, string>> = en,
+) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto(`/demo/#${path}`);
-  const persona = path === "/" ? en["demo.persona.employee"] : en["demo.persona.admin"];
+  const persona = path === "/" ? catalog["demo.persona.employee"] : catalog["demo.persona.admin"];
   await page.getByRole("button", { name: persona, exact: true }).click();
   await expect(page).toHaveURL((url) => url.hash.split("?")[0] === `#${path.split("?")[0]}`);
   await expect(page.getByRole("main").getByRole("heading", { level: 1 }).first()).toBeVisible();
@@ -144,6 +149,31 @@ async function measureLayout(page: Page) {
   });
 }
 
+function measureDialogFooter(dialog: Locator) {
+  return dialog.locator(".dialog-actions").evaluate((footer) => {
+    const tolerance = 1;
+    const buttons = [...footer.querySelectorAll<HTMLElement>(".btn")];
+    const [lead, ...rest] = buttons.map((button) => ({
+      label: button.textContent?.trim() || button.className,
+      box: button.getBoundingClientRect(),
+    }));
+    if (!lead || rest.length === 0) return ["Dialog footer has fewer than two buttons"];
+    return rest.flatMap(({ label, box }) => {
+      const metrics = [
+        ["top", box.top - lead.box.top],
+        ["bottom", box.bottom - lead.box.bottom],
+        ["height", box.height - lead.box.height],
+      ] as const;
+      const offsets = metrics.filter(([, offset]) => Math.abs(offset) > tolerance);
+      return offsets.length
+        ? [
+            `${label}: ${offsets.map(([name, offset]) => `${name} ${offset > 0 ? "+" : ""}${offset}px`).join(", ")} from the first button`,
+          ]
+        : [];
+    });
+  });
+}
+
 for (const width of [360, 768, 1280]) {
   for (const path of Object.values(routes)) {
     if (width === 768 && path !== "/admin/settings") continue;
@@ -242,5 +272,38 @@ for (const [width, titleLength] of [
     expect(metrics.primaryWidth).toBeGreaterThanOrEqual(metrics.primaryMinWidth - 1);
     expect(metrics.labelWidth).toBeGreaterThan(0);
     expect(metrics.labelScrollWidth).toBeLessThanOrEqual(metrics.labelClientWidth + 1);
+  });
+}
+
+for (const [locale, catalog] of [
+  ["en-US", en],
+  ["ru-RU", ru],
+] as const) {
+  test.describe(locale, () => {
+    test.use({ locale });
+
+    for (const width of [360, 1280]) {
+      test(`${width}px /access change level dialog footer buttons share one row`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/access", width, catalog);
+        await page
+          .getByRole("button", { name: catalog["myAccess.level.action"], exact: true })
+          .first()
+          .click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByRole("combobox")).toBeVisible();
+        await expect(
+          dialog.getByRole("button", { name: catalog["common.back"], exact: true }),
+        ).toBeEnabled();
+        await expect(
+          dialog.getByRole("button", { name: catalog["myAccess.level.action"], exact: true }),
+        ).toBeDisabled();
+        expect(
+          await measureDialogFooter(dialog),
+          "Dialog footer buttons share one height and row",
+        ).toEqual([]);
+      });
+    }
   });
 }

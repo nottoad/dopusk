@@ -85,7 +85,7 @@ export class ConfigError extends Error {
 interface ProcessSecrets {
   dbUrl?: string;
   sessionSecret?: string;
-  oidcClientSecret?: string;
+  oidcClientSecrets?: Record<string, string>;
   connectors: Record<string, Record<string, string>>;
   notifyWebhooks?: Record<string, string>;
   smtpPassword?: string;
@@ -197,8 +197,16 @@ function collectDeclaredSecretEnvNames(rawObj: Record<string, unknown>): string[
 
   const auth = rawObj.auth;
   if (auth && typeof auth === "object") {
-    if ("clientSecretEnv" in auth && typeof auth.clientSecretEnv === "string") {
-      names.add(auth.clientSecretEnv);
+    if ("providers" in auth && Array.isArray(auth.providers)) {
+      for (const provider of auth.providers) {
+        if (
+          provider &&
+          typeof provider === "object" &&
+          "clientSecretEnv" in provider &&
+          typeof provider.clientSecretEnv === "string"
+        )
+          names.add(provider.clientSecretEnv);
+      }
     }
     if ("sessionSecretEnv" in auth && typeof auth.sessionSecretEnv === "string") {
       names.add(auth.sessionSecretEnv);
@@ -312,19 +320,10 @@ function applyEnvOverrides(
     db.maxConnections = Number.isNaN(parsedNum) ? dbMaxConn : parsedNum;
   }
 
-  const authIssuer = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_ISSUER`);
-  const authClientId = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_CLIENT_ID`);
   const authIdentitySystem = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_IDENTITY_SYSTEM`);
   const authSessionLifetime = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_SESSION_LIFETIME`);
-  if (
-    authIssuer !== undefined ||
-    authClientId !== undefined ||
-    authIdentitySystem !== undefined ||
-    authSessionLifetime !== undefined
-  ) {
+  if (authIdentitySystem !== undefined || authSessionLifetime !== undefined) {
     const auth = ensureSection(merged, "auth");
-    if (authIssuer !== undefined) auth.issuer = authIssuer;
-    if (authClientId !== undefined) auth.clientId = authClientId;
     if (authIdentitySystem !== undefined) auth.identitySystem = authIdentitySystem;
     if (authSessionLifetime !== undefined) auth.sessionLifetime = authSessionLifetime;
   }
@@ -446,7 +445,10 @@ function resolveProfileSecrets(
 
   const dbUrl = trackEnv(parsed.db.urlEnv);
   const sessionSecret = trackEnv(parsed.auth.sessionSecretEnv);
-  const oidcClientSecret = trackEnv(parsed.auth.clientSecretEnv);
+  const oidcClientSecrets = parsed.auth.providers.map((provider) => ({
+    provider,
+    value: trackEnv(provider.clientSecretEnv),
+  }));
 
   const connectorEntries: Array<{
     systemCode: string;
@@ -520,13 +522,16 @@ function resolveProfileSecrets(
       secrets.sessionSecret = sessionSecret;
     }
 
-    if (oidcClientSecret === undefined) {
-      issues.push({
-        path: "auth.clientSecretEnv",
-        message: `Missing required OIDC client secret in env var ${parsed.auth.clientSecretEnv}`,
-      });
-    } else {
-      secrets.oidcClientSecret = oidcClientSecret;
+    secrets.oidcClientSecrets = {};
+    for (const [idx, entry] of oidcClientSecrets.entries()) {
+      if (entry.value === undefined) {
+        issues.push({
+          path: `auth.providers.${idx}.clientSecretEnv`,
+          message: `Missing required OIDC client secret in env var ${entry.provider.clientSecretEnv}`,
+        });
+      } else {
+        secrets.oidcClientSecrets[entry.provider.id] = entry.value;
+      }
     }
 
     for (const entry of connectorEntries) {
@@ -637,6 +642,22 @@ export function loadConfig(
 
   const initialSecrets = collectCandidateSecretValues(env, []);
   const rawYaml = readRawYamlObject(env, options, initialSecrets);
+  const auth = rawYaml.auth;
+  const legacyKeys = [
+    "issuer",
+    "clientId",
+    "providerId",
+    "hostedDomain",
+    "scopes",
+    "clientSecretEnv",
+  ];
+  const legacy = auth && typeof auth === "object" ? legacyKeys.filter((key) => key in auth) : [];
+  if (getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_ISSUER`)) legacy.push("DOPUSK_AUTH_ISSUER");
+  if (getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_CLIENT_ID`)) legacy.push("DOPUSK_AUTH_CLIENT_ID");
+  if (legacy.length)
+    throw new ConfigError(
+      `Invalid configuration: ${legacy.join(", ")} moved to auth.providers[]. Preserve the former auth.providerId as the provider id to retain existing sign-ins.`,
+    );
   const declaredEnvNames = collectDeclaredSecretEnvNames(rawYaml);
   const secretValues = collectCandidateSecretValues(env, declaredEnvNames);
 
@@ -672,7 +693,7 @@ export function getConfigSecretValues(config: AppConfig): string[] {
   const secretValueSet = new Set<string>(configRedactionValues.get(config) ?? []);
   if (config.secrets.dbUrl) secretValueSet.add(config.secrets.dbUrl);
   if (config.secrets.sessionSecret) secretValueSet.add(config.secrets.sessionSecret);
-  if (config.secrets.oidcClientSecret) secretValueSet.add(config.secrets.oidcClientSecret);
+  for (const val of Object.values(config.secrets.oidcClientSecrets ?? {})) secretValueSet.add(val);
   for (const map of Object.values(config.secrets.connectors)) {
     for (const val of Object.values(map)) {
       if (val) secretValueSet.add(val);

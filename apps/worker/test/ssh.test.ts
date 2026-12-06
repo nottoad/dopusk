@@ -53,8 +53,6 @@ describe("SSH certificate issuance", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: defaultSystem,
         DOPUSK_DATABASE_URL: tdb.appUrl,
         SSH_CA_TEST_KEY: ca.privateKey,
@@ -62,6 +60,18 @@ describe("SSH certificate issuance", () => {
       {
         profile: "worker",
         yaml: JSON.stringify({
+          auth: {
+            providers: [
+              {
+                id: "keycloak",
+                name: "Keycloak",
+                type: "oidc",
+                issuer: "https://idp.example.com/realms/main",
+                clientId: "dopusk-web",
+                clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+              },
+            ],
+          },
           systems: [
             [defaultSystem, ca.publicKey],
             [mismatchSystem, other.publicKey],

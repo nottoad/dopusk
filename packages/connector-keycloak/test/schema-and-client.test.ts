@@ -50,6 +50,7 @@ describe("Keycloak connector schema", () => {
     expect(KEYCLOAK_CONNECTOR_SCHEMA.capabilities).toEqual([
       "ensureAccount",
       "disableAccount",
+      "enableAccount",
       "ensureEntitlement",
     ]);
 
@@ -841,7 +842,7 @@ describe("Keycloak connector client behavior", () => {
     });
   });
 
-  it("validates account-related connection options and enforces ensureAccount/disableAccount rules", async () => {
+  it("validates account-related connection options and enforces ensureAccount, disableAccount and enableAccount rules", async () => {
     expect(
       keycloakConnectionSchema.parse({
         baseUrl: "https://idp.example.com",
@@ -912,12 +913,20 @@ describe("Keycloak connector client behavior", () => {
               { status: 200 },
             );
           }
-          if (
-            /^\/admin\/realms\/main\/users\/[^/]+\/role-mappings\/clients\/realm-management-id\/composite$/.test(
+          const compositeMatch =
+            /^\/admin\/realms\/main\/users\/([^/]+)\/role-mappings\/clients\/realm-management-id\/composite$/.exec(
               url.pathname,
-            )
-          ) {
-            return new Response("[]", { status: 200 });
+            );
+          if (compositeMatch?.[1]) {
+            if (compositeMatch[1] === "u-role-denied") {
+              return new Response("Forbidden", { status: 403 });
+            }
+            return new Response(
+              compositeMatch[1] === "u-service-account"
+                ? JSON.stringify([{ id: "view-realm-id", name: "view-realm" }])
+                : "[]",
+              { status: 200 },
+            );
           }
           if (url.pathname === "/admin/realms/main/users" && method === "GET") {
             const username = url.searchParams.get("username");
@@ -1086,6 +1095,59 @@ describe("Keycloak connector client behavior", () => {
     expect(requests.filter((r) => r.path.includes("execute-actions-email")).length).toBe(
       emailAttemptsBeforeProtected,
     );
+
+    // enableAccount: the account Keycloak returns is protected -> protected_account, no PUT
+    users.set("u-protected-disabled", {
+      id: "u-protected-disabled",
+      username: "break-glass",
+      email: "bg@example.org",
+      enabled: false,
+    });
+    const protectedEnableStart = requests.length;
+    await expect(
+      connector.enableAccount({ externalId: "u-protected-disabled" }),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+    expect(requests.slice(protectedEnableStart).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /admin/realms/main/users/u-protected-disabled",
+    ]);
+
+    // The service account holds a realm-management role -> protected_account, no PUT
+    users.set("u-service-account", {
+      id: "u-service-account",
+      username: "service-account-dopusk-service",
+      enabled: false,
+    });
+    const serviceEnableStart = requests.length;
+    await expect(
+      connector.enableAccount({ externalId: "u-service-account" }),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+    expect(requests.slice(serviceEnableStart).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /admin/realms/main/users/u-service-account",
+      "GET /admin/realms/main/clients?clientId=realm-management",
+      "GET /admin/realms/main/users/u-service-account/role-mappings/clients/realm-management-id/composite",
+    ]);
+
+    // Roles that cannot be read -> system_denied, no PUT
+    users.set("u-role-denied", { id: "u-role-denied", username: "dopusk-admin", enabled: false });
+    const deniedEnableStart = requests.length;
+    await expect(connector.enableAccount({ externalId: "u-role-denied" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(requests.slice(deniedEnableStart).some((r) => r.method !== "GET")).toBe(false);
+
+    // Ordinary disabled account -> PUT enabled: true once, then already without a second PUT
+    const enableStart = requests.length;
+    await expect(connector.enableAccount({ externalId: "u-1", login: "ivanov" })).resolves.toEqual({
+      result: "changed",
+    });
+    expect(users.get("u-1")?.enabled).toBe(true);
+    await expect(connector.enableAccount({ externalId: "u-1", login: "ivanov" })).resolves.toEqual({
+      result: "already",
+    });
+    expect(requests.slice(enableStart).filter((r) => r.method !== "GET")).toEqual([
+      { method: "PUT", path: "/admin/realms/main/users/u-1", body: { enabled: true } },
+    ]);
 
     // Email failure after user creation rolls back user so retry creates user and sends email
     failNextActionEmail = true;

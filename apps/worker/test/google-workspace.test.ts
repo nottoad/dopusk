@@ -91,11 +91,18 @@ it("runs the Google Workspace group lifecycle through the worker and catalog imp
           env: "test",
           app: { baseUrl: "https://panel.example.com" },
           auth: {
-            issuer: "https://accounts.google.com",
-            clientId: "dopusk",
+            providers: [
+              {
+                id: "google",
+                name: "Google",
+                type: "oidc",
+                issuer: "https://accounts.google.com",
+                clientId: "dopusk",
+                clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+                hostedDomain: "example.com",
+              },
+            ],
             identitySystem: SYSTEM,
-            providerId: "google",
-            hostedDomain: "example.com",
           },
           systems: [
             {

@@ -26,7 +26,7 @@ import {
 import type { DopuskDatabase, Json } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
 import { toTaskError } from "./common";
-import { loadDefaultProtectedAccounts } from "./reconcile";
+import { isDriftAccountProtected, loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
   Parameters<ReturnType<DopuskDatabase["transaction"]>["execute"]>[0]
@@ -160,10 +160,14 @@ export function registerResolveDriftHandler(
           .where("entitlement.id", "=", drift.entitlement_id)
           .executeTakeFirstOrThrow();
 
+        const systemConfig = deps.config.systems.find(
+          (entry) => entry.code === entitlement.system_code,
+        );
+        const connection =
+          systemConfig?.type === entitlement.connector_type ? systemConfig.connection : undefined;
+        const schema = getConnectorSchema(entitlement.connector_type, connection);
+
         if (requestedBy === null) {
-          const systemConfig = deps.config.systems.find(
-            (entry) => entry.code === entitlement.system_code,
-          );
           const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
           const effective = resolveEffectiveReconcileMode({
             entitlementMode: entitlement.reconcile_mode,
@@ -238,9 +242,13 @@ export function registerResolveDriftHandler(
         ]);
         const snapshotEmail = extractSnapshotEmail(snapshotAccount?.attrs);
         if (
-          defaults.tokenAccountExternalIds.has(account.external_id) ||
-          (entitlement.connector_type === "gitlab" &&
-            isProtectedAccount(account, snapshotEmail, normalizeProtectedAccounts(["root"])))
+          isDriftAccountProtected({
+            account,
+            snapshotEmail,
+            defaults,
+            schema,
+            connection,
+          })
         ) {
           throw new TaskError(
             "permanent",

@@ -68,8 +68,6 @@ describe("core snapshot storage, reconciliation, and queries", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_AUTH_SECRET: "test-session-secret-value",
         DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-client-secret",
@@ -81,8 +79,7 @@ describe("core snapshot storage, reconciliation, and queries", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",
@@ -238,8 +235,6 @@ describe("core snapshot storage, reconciliation, and queries", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_AUTH_SECRET: "test-session-secret-value",
         DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-client-secret",
@@ -251,8 +246,7 @@ describe("core snapshot storage, reconciliation, and queries", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",
@@ -666,8 +660,6 @@ describe("core snapshot storage, reconciliation, and queries", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_AUTH_SECRET: "test-session-secret-value",
         DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-client-secret",
@@ -680,8 +672,7 @@ describe("core snapshot storage, reconciliation, and queries", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",
@@ -765,8 +756,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak-idp
 systems:
   - code: keycloak-idp
@@ -830,8 +826,6 @@ systems:
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_AUTH_SECRET: "test-session-secret-value",
         DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-client-secret",
@@ -843,8 +837,7 @@ systems:
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",

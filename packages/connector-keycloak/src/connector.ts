@@ -957,6 +957,33 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     return { result: "changed" };
   }
 
+  async enableAccount(account: ConnectorAccount): Promise<MutationResult> {
+    if (!account.externalId || account.externalId.trim() === "") {
+      throw new ConnectorError("permanent", "account_missing", "Keycloak user ID is required");
+    }
+    this.assertNotProtected(
+      [account.externalId, account.login],
+      account.login ?? account.externalId,
+    );
+
+    const user = await this.realmRequestJson<KeycloakUserRep>(
+      `/users/${encodeURIComponent(account.externalId)}`,
+      { method: "GET", notFoundReason: "account_missing" },
+    );
+    this.assertNotProtected([user.id, user.username, user.email], user.username);
+    await this.assertNotPrivileged(user);
+    if (user.enabled !== false) {
+      return { result: "already" };
+    }
+
+    await this.realmRequestVoid(`/users/${encodeURIComponent(user.id)}`, {
+      method: "PUT",
+      body: { enabled: true },
+      notFoundReason: "account_missing",
+    });
+    return { result: "changed" };
+  }
+
   async ensureEntitlement(ref: KeycloakExternalRef): Promise<MutationResult> {
     const validated = this.validateEntitlementRef(ref);
     const desired = await this.resolveDesiredRoles(validated);

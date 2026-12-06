@@ -40,6 +40,7 @@ class StubAccountConnector implements ResendEmailConnector {
   ensureCalls = 0;
   resendCalls = 0;
   disableCalls = 0;
+  enableCalls = 0;
   // Next ensureAccount creates the account and stops before the email, like a worker that
   // did not get that far.
   interruptBeforeEmail = false;
@@ -162,6 +163,22 @@ class StubAccountConnector implements ResendEmailConnector {
     state.enabled = false;
     return { result: "changed" as const };
   }
+
+  async enableAccount(account: { externalId: string; login?: string }) {
+    this.enableCalls += 1;
+    if (account.login && this.protectedLogins.has(account.login)) {
+      throw new ConnectorError("permanent", "protected_account", "Protected account");
+    }
+    const state = this.accountsById.get(account.externalId);
+    if (!state) {
+      throw new ConnectorError("permanent", "account_missing", "Account missing");
+    }
+    if (state.enabled) {
+      return { result: "already" as const };
+    }
+    state.enabled = true;
+    return { result: "changed" as const };
+  }
 }
 
 async function waitForTaskDoneOrFailed(tdb: TestDatabase, taskId: string, timeoutMs = 10_000) {
@@ -271,8 +288,6 @@ describe("worker ensure_account and disable_account handlers", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         KC_IDP_SECRET: "idp-secret-value",
@@ -285,8 +300,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: keycloak-idp",
           "systems:",
           "  - code: keycloak-idp",
@@ -840,6 +854,212 @@ describe("worker ensure_account and disable_account handlers", () => {
       .executeTakeFirstOrThrow();
     expect(protectedExtAfter.disabled_at).toBeNull();
   }, 15_000);
+
+  it("disable_account closes the step when the account is already gone from the system", async () => {
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "gone-target",
+        full_name: "Gone Target",
+        email: "gone-target@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: "kc-deleted-in-source",
+        login: "gone-target",
+        person_id: person.id,
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const task = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+        retryLimit: 3,
+        retryDelaySeconds: 1,
+      }),
+    );
+    const result = await waitForTaskDoneOrFailed(tdb, task.id);
+    expect(result.status).toBe("done");
+    expect(result.result).toEqual({
+      result: "already",
+      externalId: "kc-deleted-in-source",
+      accountMissing: true,
+    });
+
+    const after = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("id", "=", ext.id)
+      .executeTakeFirstOrThrow();
+    expect(after.disabled_at?.toISOString()).toBe(clock.now().toISOString());
+  }, 15_000);
+
+  it("enable_account enables a disabled account, clears disabled_at, audits, repeats as already, and keeps protected and offboarded accounts untouched", async () => {
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "returning-target",
+        full_name: "Returning Target",
+        email: "returning-target@example.com",
+        status: "pending",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const ensureTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "ensure_account",
+        personId: person.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const ensureResult = await waitForTaskDoneOrFailed(tdb, ensureTask.id);
+    expect(ensureResult.status).toBe("done");
+    const extId = (ensureResult.result as { externalId: string }).externalId;
+    const extRow = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["id"])
+      .where("system_id", "=", idpSystemId)
+      .where("person_id", "=", person.id)
+      .executeTakeFirstOrThrow();
+
+    const disableTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+      }),
+    );
+    expect((await waitForTaskDoneOrFailed(tdb, disableTask.id)).status).toBe("done");
+    expect(idpConnector.accountsById.get(extId)?.enabled).toBe(false);
+
+    const enableTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "enable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const enableResult = await waitForTaskDoneOrFailed(tdb, enableTask.id);
+    expect(enableResult.status).toBe("done");
+    expect(enableResult.result).toEqual({ result: "changed", externalId: extId });
+    expect(idpConnector.accountsById.get(extId)?.enabled).toBe(true);
+    const enabledExt = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("id", "=", extRow.id)
+      .executeTakeFirstOrThrow();
+    expect(enabledExt.disabled_at).toBeNull();
+
+    const enableAudit = await tdb.appDb
+      .selectFrom("audit_event")
+      .selectAll()
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", extRow.id)
+      .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    expect(enableAudit.details).toMatchObject({
+      operation: "enable_account",
+      result: "changed",
+      systemCode: "keycloak-idp",
+      personId: person.id,
+      externalId: extId,
+    });
+
+    // Repeat reaches the connector (the account may have been disabled outside) and reports already.
+    const callsBeforeRepeat = idpConnector.enableCalls;
+    const repeatTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "enable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const repeatResult = await waitForTaskDoneOrFailed(tdb, repeatTask.id);
+    expect(repeatResult.status).toBe("done");
+    expect(repeatResult.result).toEqual({ result: "already", externalId: extId });
+    expect(idpConnector.enableCalls).toBe(callsBeforeRepeat + 1);
+
+    // Offboarded again before the task ran -> skipped, the account stays disabled
+    await tdb.appDb
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", person.id)
+      .execute();
+    const stateBefore = idpConnector.accountsById.get(extId);
+    if (!stateBefore) throw new Error("account state missing");
+    stateBefore.enabled = false;
+    await tdb.appDb
+      .updateTable("external_account")
+      .set({ disabled_at: clock.now() })
+      .where("id", "=", extRow.id)
+      .execute();
+    const callsBeforeSkip = idpConnector.enableCalls;
+    const skippedTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "enable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const skippedResult = await waitForTaskDoneOrFailed(tdb, skippedTask.id);
+    expect(skippedResult.status).toBe("done");
+    expect(skippedResult.result).toEqual({ result: "skipped" });
+    expect(idpConnector.enableCalls).toBe(callsBeforeSkip);
+    expect(stateBefore.enabled).toBe(false);
+
+    // Protected account -> permanent failure, nothing changes
+    const protectedPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "break-glass-two",
+        full_name: "Break Glass Two",
+        email: "break-glass-two@example.org",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const protectedExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: "kc-break-glass-enable",
+        login: "break-glass",
+        person_id: protectedPerson.id,
+        created_by_dopusk: false,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const protectedTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "enable_account",
+        personId: protectedPerson.id,
+        systemId: idpSystemId,
+        retryLimit: 3,
+        retryDelaySeconds: 1,
+      }),
+    );
+    const protectedResult = await waitForTaskDoneOrFailed(tdb, protectedTask.id);
+    expect(protectedResult.status).toBe("failed");
+    expect(protectedResult.attempts).toBe(1);
+    expect(protectedResult.last_error).toContain("Protected");
+    const protectedAfter = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("id", "=", protectedExt.id)
+      .executeTakeFirstOrThrow();
+    expect(protectedAfter.disabled_at).not.toBeNull();
+  }, 30_000);
 
   it("gitlab ensure_account retries when identity account is missing, links OIDC identity, audits without secrets, and supports grant + disable_account", async () => {
     const person = await tdb.appDb

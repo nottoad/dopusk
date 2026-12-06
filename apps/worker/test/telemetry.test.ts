@@ -57,7 +57,7 @@ describe("worker usage reports", () => {
         yaml: [
           "env: production",
           "app: { baseUrl: 'https://dopusk.example.com' }",
-          "auth: { issuer: 'https://idp.example.com', clientId: dopusk, identitySystem: directory }",
+          "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: 'https://idp.example.com', clientId: dopusk, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }], identitySystem: directory }",
         ].join("\n"),
       },
     );

@@ -1,5 +1,7 @@
 export const auth = {
   "auth.tagline": "Доступы, которые запрашивают, согласуют, выдают и\u00a0отзывают вовремя.",
+  "auth.signInProvider": "Войти через SSO ({provider})",
+  "auth.retryProvider": "Повторить ({provider})",
   "auth.signInSso": "Войти через SSO",
   "auth.sessionExpiredTitle": "Сессия истекла",
   "auth.sessionExpiredBody":

@@ -1,6 +1,11 @@
 import type { z } from "zod";
 
-type ConnectorCapability = "ensureAccount" | "disableAccount" | "ensureEntitlement" | "devices";
+type ConnectorCapability =
+  | "ensureAccount"
+  | "disableAccount"
+  | "enableAccount"
+  | "ensureEntitlement"
+  | "devices";
 
 // Canonical identifier of an external object; `entitlement.external_ref` of every connector has it.
 export interface ExternalRef {
@@ -194,5 +199,6 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
   ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
+  enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
 }

@@ -588,7 +588,11 @@ describe("GitLab connector", () => {
   });
 
   it("validates createAccounts requires oidcProvider with field path and advertises account capabilities", () => {
-    expect(GITLAB_CONNECTOR_SCHEMA.capabilities).toEqual(["ensureAccount", "disableAccount"]);
+    expect(GITLAB_CONNECTOR_SCHEMA.capabilities).toEqual([
+      "ensureAccount",
+      "disableAccount",
+      "enableAccount",
+    ]);
 
     const parsed = gitlabConnectionSchema.safeParse({
       baseUrl: "https://git.example.com",
@@ -1127,6 +1131,148 @@ describe("GitLab connector", () => {
         protectedAccounts: ["ci-bot"],
       }).success,
     ).toBe(true);
+  });
+
+  it("unblocks only blocked users, reports active as already, and refuses ldap_blocked, banned and protected accounts without an unblock call", async () => {
+    const secretToken = "glpat-unblock-secret-12345";
+    const makeUser = (
+      id: number,
+      username: string,
+      state: "active" | "blocked" | "ldap_blocked" | "banned",
+    ) => ({
+      id,
+      username,
+      name: username,
+      state,
+      email: `${username}@example.com`,
+      identities: [],
+    });
+    const stub = makeStub({
+      token: secretToken,
+      users: [
+        makeUser(1, "root", "blocked"),
+        makeUser(401, "ci-bot", "blocked"),
+        makeUser(402, "target-user", "blocked"),
+        makeUser(403, "ldap-user", "ldap_blocked"),
+        makeUser(404, "banned-user", "banned"),
+        makeUser(405, "active-user", "active"),
+      ],
+    });
+    const connector = createGitLabConnector({
+      connection: {
+        baseUrl: stub.url,
+        oidcProvider: "openid_connect",
+        protectedAccounts: ["ci-bot"],
+      },
+      secrets: { tokenEnv: secretToken },
+    });
+    const isMutation = (req: { method: string }) => req.method !== "GET";
+
+    // Blocked -> changed, then already without a second unblock call
+    await expect(
+      connector.enableAccount({ externalId: "402", login: "target-user" }),
+    ).resolves.toEqual({ result: "changed" });
+    expect(stub.state.users.get(402)?.state).toBe("active");
+    stub.clearRequests();
+    await expect(
+      connector.enableAccount({ externalId: "402", login: "target-user" }),
+    ).resolves.toEqual({ result: "already" });
+    expect(stub.requests.some(isMutation)).toBe(false);
+
+    // Active from the start -> already without any mutating call
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "405" })).resolves.toEqual({
+      result: "already",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+
+    // ldap_blocked and banned -> permanent error with the reason, no unblock call, state unchanged
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "403" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_ldap_blocked",
+    });
+    await expect(connector.enableAccount({ externalId: "404" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_banned",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+    expect(stub.state.users.get(403)?.state).toBe("ldap_blocked");
+    expect(stub.state.users.get(404)?.state).toBe("banned");
+
+    // Protected default `root` and configured `ci-bot` -> protected_account, no mutating call
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "1", login: "root" })).rejects.toMatchObject(
+      { kind: "permanent", reason: "protected_account" },
+    );
+    await expect(connector.enableAccount({ externalId: "401" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+    expect(stub.state.users.get(1)?.state).toBe("blocked");
+    expect(stub.state.users.get(401)?.state).toBe("blocked");
+
+    // Missing user -> permanent account_missing
+    await expect(connector.enableAccount({ externalId: "9999" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_missing",
+    });
+  });
+
+  it("refuses the token account in enableAccount without a mutating call", async () => {
+    const tokenUser = {
+      id: 77,
+      username: "gl-token-svc",
+      name: "Token Service",
+      state: "blocked" as const,
+      email: "gl-token-svc@example.com",
+      identities: [],
+    };
+    const stub = makeStub({ tokenUser, users: [tokenUser] });
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+
+    await expect(connector.enableAccount({ externalId: "77" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+    expect(stub.requests.some((req) => req.method !== "GET")).toBe(false);
+    expect(stub.state.users.get(77)?.state).toBe("blocked");
+  });
+
+  it("refuses to unblock when Admin Mode is enabled and the token lacks admin_mode", async () => {
+    const stub = makeStub({
+      adminModeEnabled: true,
+      tokenScopes: ["api"],
+      users: [
+        {
+          id: 402,
+          username: "target-user",
+          name: "Target User",
+          state: "blocked",
+          email: "target@example.com",
+          identities: [],
+        },
+      ],
+    });
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+
+    await expect(connector.enableAccount({ externalId: "402" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(stub.requests.map((req) => `${req.method} ${req.path}`)).toEqual([
+      "GET /api/v4/users/402",
+      "GET /api/v4/user",
+      "POST /api/v4/users/402/unblock",
+    ]);
+    expect(stub.state.users.get(402)?.state).toBe("blocked");
   });
 
   it("identifies the token account via GET /user without protectedAccounts config and refuses disableAccount and revoke", async () => {
