@@ -1091,7 +1091,7 @@ describe("core member import: people resolution", () => {
         await waitForLockWait({
           observer: tdb.ownerDb,
           waiter: "member-snapshot-import",
-          blocker: "member-snapshot-blocker",
+          blocker: "member-snapshot",
           settled: () => importSettled,
         }),
       ).toBe("waited");
