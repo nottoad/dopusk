@@ -22874,6 +22874,61 @@
                                   "ssh_ca_algorithm_unavailable",
                                   "unknown"
                                 ]
+                              },
+                              "removedMemberships": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "remainingMemberships": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "object": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "enum": [
+                                        "account_missing",
+                                        "group_missing",
+                                        "role_missing",
+                                        "level_not_allowed",
+                                        "system_denied",
+                                        "protected_account",
+                                        "unmanaged_access",
+                                        "email_missing",
+                                        "email_mismatch",
+                                        "mail_not_configured",
+                                        "account_ldap_blocked",
+                                        "account_banned",
+                                        "system_unavailable",
+                                        "vpn_endpoint_unknown",
+                                        "vpn_address_pool_exhausted",
+                                        "vpn_device_limit",
+                                        "vpn_key_in_use",
+                                        "vpn_account_unsupported",
+                                        "ssh_grant_inactive",
+                                        "ssh_key_unsupported",
+                                        "ssh_ca_algorithm_unavailable",
+                                        "unknown"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "object",
+                                    "reason"
+                                  ],
+                                  "additionalProperties": false
+                                }
                               }
                             },
                             "required": [

@@ -408,6 +408,39 @@ export function OffboardingProgressView({
                     const subtitle = account.login
                       ? `${t("offboarding.step.accountRole")} · ${account.login}`
                       : t("offboarding.step.accountRole");
+                    const removedCount = account.removedMemberships?.length ?? 0;
+                    const remainingMemberships = account.remainingMemberships ?? [];
+                    const removedLabel =
+                      removedCount > 0
+                        ? selectPlural(removedCount, locale, {
+                            one: t("offboarding.step.membershipsRemovedOne", {
+                              count: removedCount,
+                            }),
+                            few: t("offboarding.step.membershipsRemovedFew", {
+                              count: removedCount,
+                            }),
+                            other: t("offboarding.step.membershipsRemovedOther", {
+                              count: removedCount,
+                            }),
+                          })
+                        : undefined;
+                    const remainingLabel =
+                      remainingMemberships.length > 0
+                        ? selectPlural(remainingMemberships.length, locale, {
+                            one: t("offboarding.step.membershipsRemainingOne", {
+                              count: remainingMemberships.length,
+                            }),
+                            few: t("offboarding.step.membershipsRemainingFew", {
+                              count: remainingMemberships.length,
+                            }),
+                            other: t("offboarding.step.membershipsRemainingOther", {
+                              count: remainingMemberships.length,
+                            }),
+                          })
+                        : undefined;
+                    const membershipSummary = [removedLabel, remainingLabel]
+                      .filter((part): part is string => part !== undefined)
+                      .join(" · ");
 
                     return (
                       <div
@@ -427,7 +460,21 @@ export function OffboardingProgressView({
                             <span className="sm mu cut" title={subtitle}>
                               {subtitle}
                             </span>
-                            {isFailed ? (
+                            {membershipSummary ? (
+                              <span className="sm mu">{membershipSummary}</span>
+                            ) : null}
+                            {remainingMemberships.length > 0 ? (
+                              <div className="col gap-ui-4">
+                                {remainingMemberships.map((item) => (
+                                  <span key={item.object} className="hint err-tx">
+                                    {t("offboarding.step.remainingItem", {
+                                      object: item.name ?? item.object,
+                                      reason: getReasonText(locale, "connector", item.reason),
+                                    })}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : isFailed ? (
                               <span className="hint err-tx">
                                 {getReasonText(locale, "connector", account.error ?? "unknown")}
                               </span>

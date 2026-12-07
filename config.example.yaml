@@ -53,6 +53,7 @@ systems:
     secretExpiresAt: "2027-06-01"
     mark: 0
     reconcileCeiling: observe
+    # offboardingUnmanagedAccess: remove  # Set to keep to leave unmanaged memberships/roles in place on offboarding.
 
   - code: gitlab
     name: GitLab

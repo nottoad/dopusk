@@ -141,13 +141,25 @@ export {
   parseBaselineSearchParams,
 } from "./metrics-report";
 export {
+  buildMembershipRevokeRef,
   DISABLE_ACCOUNT_PRIORITY,
+  extractOffboardingMembershipResult,
+  filterInScopeSnapshotMemberships,
+  isSnapshotMembershipInScope,
+  loadAccountSnapshotMemberships,
   loadOffboardingProgress,
+  mergeRemovedMemberships,
+  type OffboardingMembershipSummary,
   type OffboardingNotifier,
+  type OffboardingRemainingMembership,
   type OffboardOptions,
   offboardPerson,
+  type RemoveAccountSnapshotMembershipsInput,
+  type RemoveAccountSnapshotMembershipsResult,
   recalculateOffboardingStatus,
+  removeAccountSnapshotMemberships,
   retryOffboarding,
+  type SnapshotAccountMembership,
 } from "./offboarding";
 export {
   checkOnboardingAvailability,

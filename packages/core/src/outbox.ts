@@ -36,16 +36,18 @@ export type TaskFailureKind = "retryable" | "permanent";
 export class TaskError extends Error {
   readonly kind: TaskFailureKind;
   readonly code?: string;
+  readonly details?: Record<string, JsonValue>;
 
   constructor(
     kind: TaskFailureKind,
     message: string,
-    options?: { code?: string; cause?: unknown },
+    options?: { code?: string; cause?: unknown; details?: Record<string, JsonValue> },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "TaskError";
     this.kind = kind;
     this.code = options?.code;
+    this.details = options?.details;
   }
 }
 
@@ -657,6 +659,7 @@ export interface OutboxFailureInfo {
   kind: TaskFailureKind;
   message: string;
   code?: string;
+  details?: Record<string, JsonValue>;
 }
 
 type OutboxOperationHandler<Op extends OutboxOperation = OutboxOperation> = (
@@ -899,7 +902,43 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
     }
     return code ? redactSecrets(code, secretValues) : undefined;
   };
+  const redactJsonValue = (value: JsonValue): JsonValue => {
+    if (typeof value === "string") {
+      return redactSecrets(value, secretValues);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => redactJsonValue(item));
+    }
+    if (value !== null && typeof value === "object") {
+      const out: Record<string, JsonValue> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (entry !== undefined) {
+          out[key] = redactJsonValue(entry);
+        }
+      }
+      return out;
+    }
+    return value;
+  };
+  const sanitizeFailureDetails = (value: unknown): Record<string, JsonValue> | undefined => {
+    if (
+      value === null ||
+      value === undefined ||
+      typeof value !== "object" ||
+      Array.isArray(value)
+    ) {
+      return undefined;
+    }
+    const out: Record<string, JsonValue> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, JsonValue | undefined>)) {
+      if (entry !== undefined) {
+        out[key] = redactJsonValue(entry);
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
   const toFailureResult = (failure: OutboxFailureInfo): Json => ({
+    ...(failure.details ?? {}),
     kind: failure.kind,
     ...(failure.code !== undefined ? { code: failure.code } : {}),
   });
@@ -913,10 +952,11 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       kind: string | null;
       message: string | null;
       code: string | null;
+      details: Json | null;
     }>`
       SELECT t.id::text AS task_id, t.operation, t.status, t.last_error,
              failed.output->>'kind' AS kind, failed.output->>'message' AS message,
-             failed.output->>'code' AS code
+             failed.output->>'code' AS code, failed.output->'details' AS details
       FROM outbox_task t
       LEFT JOIN LATERAL (
         SELECT j.output FROM pgboss.job j
@@ -968,19 +1008,23 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
           job.operation,
           "code" in stored && typeof stored.code === "string" ? stored.code : undefined,
         );
+        const details = "details" in stored ? sanitizeFailureDetails(stored.details) : undefined;
         failure = {
           kind: stored.kind,
           message: safeFailureMessage(stored.message),
           ...(code !== undefined ? { code } : {}),
+          ...(details !== undefined ? { details } : {}),
         };
       } else {
         const code = failureCode(job.operation, job.code);
+        const details = sanitizeFailureDetails(job.details);
         failure = {
           kind: job.kind === "permanent" ? "permanent" : "retryable",
           message: safeFailureMessage(
             job.message ?? job.last_error ?? "Task failed after its final attempt",
           ),
           ...(code !== undefined ? { code } : {}),
+          ...(details !== undefined ? { details } : {}),
         };
       }
       const pendingValue = pendingFailurePrefix + JSON.stringify(failure);
@@ -1167,6 +1211,8 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       }
       const kind: TaskFailureKind = error instanceof TaskError ? error.kind : "retryable";
       const code = failureCode(operation, error instanceof TaskError ? error.code : undefined);
+      const details =
+        error instanceof TaskError ? sanitizeFailureDetails(error.details) : undefined;
       const rawMessage = error instanceof Error ? error.message : String(error);
       const safeMessage = safeFailureMessage(rawMessage);
       const isTerminal = kind === "permanent" || job.retryCount >= job.retryLimit;
@@ -1186,6 +1232,7 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
                     kind,
                     message: safeMessage,
                     ...(code ? { code } : {}),
+                    ...(details ? { details } : {}),
                   }),
                 }),
           })
@@ -1195,7 +1242,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
           .execute();
 
         deps.metrics?.onOutcome?.(operation, "retry");
-        const output = { kind, message: safeMessage, ...(code ? { code } : {}) };
+        const output = {
+          kind,
+          message: safeMessage,
+          ...(code ? { code } : {}),
+          ...(details ? { details } : {}),
+        };
         const retryAfterMs = retryAfterMsOf(error);
         const retryAfterSeconds =
           retryAfterMs === undefined ? undefined : Math.ceil(retryAfterMs / 1000);
@@ -1234,7 +1286,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
         return { id: job.id, status: "failed", output };
       }
 
-      const failure: OutboxFailureInfo = { kind, message: safeMessage, ...(code ? { code } : {}) };
+      const failure: OutboxFailureInfo = {
+        kind,
+        message: safeMessage,
+        ...(code ? { code } : {}),
+        ...(details ? { details } : {}),
+      };
       const failed = await deps.db
         .updateTable("outbox_task")
         .set({
@@ -1254,7 +1311,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       return {
         id: job.id,
         status: kind === "permanent" ? "deadletter" : "failed",
-        output: { kind, message: safeMessage, ...(code ? { code } : {}) },
+        output: {
+          kind,
+          message: safeMessage,
+          ...(code ? { code } : {}),
+          ...(details ? { details } : {}),
+        },
       };
     }
   };

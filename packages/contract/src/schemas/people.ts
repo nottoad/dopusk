@@ -145,6 +145,13 @@ const personHistoryEntrySchema = z.object({
 });
 export type PersonHistoryEntry = z.infer<typeof personHistoryEntrySchema>;
 
+const offboardingRemainingMembershipSchema = z.object({
+  object: z.string().min(1),
+  name: z.string().min(1).optional(),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingMembership = z.infer<typeof offboardingRemainingMembershipSchema>;
+
 const offboardingProgressSchema = z.object({
   requestId: positiveIdSchema,
   status: requestStatusSchema,
@@ -157,6 +164,8 @@ const offboardingProgressSchema = z.object({
       login: z.string().optional(),
       status: outboxStatusSchema,
       error: connectorErrorReasonSchema.optional(),
+      removedMemberships: z.array(z.string().min(1)).optional(),
+      remainingMemberships: z.array(offboardingRemainingMembershipSchema).optional(),
     }),
   ),
   grants: z.array(

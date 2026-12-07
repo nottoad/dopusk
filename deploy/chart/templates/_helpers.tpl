@@ -125,6 +125,9 @@ systems:
     mark: {{ .mark }}
     {{- end }}
     reconcileCeiling: {{ .reconcileCeiling | default "observe" | quote }}
+    {{- if .offboardingUnmanagedAccess }}
+    offboardingUnmanagedAccess: {{ .offboardingUnmanagedAccess | quote }}
+    {{- end }}
   {{- end }}
   {{- else }} []
   {{- end }}

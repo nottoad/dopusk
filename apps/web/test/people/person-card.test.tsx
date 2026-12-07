@@ -436,7 +436,7 @@ describe("@dopusk/web Person card (#63)", () => {
 
     expect(screen.getByText(/2 memberships removed/)).toBeDefined();
     expect(screen.getByText(/1 membership removed/)).toBeDefined();
-    expect(screen.getByText(/Payments/)).toBeDefined();
-    expect(screen.getByText(/Target system denied the operation/)).toBeDefined();
+    expect(screen.getByText(/1 membership left/)).toBeDefined();
+    expect(screen.getByText(/Payments: the system denied the operation/)).toBeDefined();
   });
 });

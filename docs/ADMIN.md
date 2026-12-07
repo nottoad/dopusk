@@ -307,6 +307,15 @@ Open a person's page (`/people/:id`) and click **Offboard person**:
 3. Track progress on `/people/:id?tab=offboarding`. If one target system is temporarily unavailable, the others still complete; click **Retry** on failed steps once the system recovers.
 4. For accidental offboarding, see [First administrator and emergency CLI](#first-administrator-and-emergency-cli).
 
+Offboarding keeps the external account for history and audit and never deletes it: Keycloak disables the user and ends active sessions, and GitLab blocks the user. After disabling an account, dopusk removes all of that account's memberships from the latest snapshot within the system's configured scope, including memberships not granted through dopusk. This cleanup is part of the explicit offboarding action and is not affected by `systems[].reconcileCeiling` or `DOPUSK_RECONCILE_CEILING`. The account step on `/people/:id?tab=offboarding` shows how many memberships were removed and lists any group that failed to be removed with its reason; clicking **Retry** on the already-disabled account removes the remaining memberships.
+
+To leave unmanaged memberships and direct roles in place during offboarding for a system (for example, where GitOps or Terraform owns policy), set `systems[].offboardingUnmanagedAccess: keep` in the installation configuration. Even with the default `remove`, the following remain untouched:
+
+- memberships outside the system's configured scope (such as groups or projects outside `connection.scope` or roles outside PostgreSQL `connection.roles`),
+- memberships of protected accounts, the connector's own account, bots, and accounts listed in `connection.import.excludeAccounts`,
+- direct Keycloak user roles not tied to a revoked catalog item (including the realm default role),
+- systems whose connector does not disable accounts, and any group whose removal failed (visible on the offboarding step until retried).
+
 For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN`, and ends its sessions. To allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
