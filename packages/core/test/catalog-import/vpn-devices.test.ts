@@ -1,0 +1,758 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { type AppConfig, loadConfig } from "@dopusk/config";
+import type { GrantOptions } from "@dopusk/connector-kit";
+import { FakeConnector } from "@dopusk/connector-kit/testing";
+import {
+  createApiBoss,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+  syncTargetSystems,
+} from "@dopusk/db";
+import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import {
+  type Actor,
+  applyMemberImport,
+  applySystemSnapshot,
+  createOutbox,
+  decideRequestItemWithExtension,
+  executeSyncGrant,
+  issueVpnProfile,
+  type OutboxService,
+  type OutboxTaskFor,
+  requestExtension,
+  requestVpnProfile,
+  type UserActor,
+} from "../../src/index";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const clock = new ManualClock("2026-10-01T10:00:00.000Z");
+
+const FIXTURE_CERT = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----";
+const LEGACY_ISSUER = "a".repeat(64);
+const NEW_CA_ISSUER = "b".repeat(64);
+
+const TEST_YAML = `
+app:
+  baseUrl: https://dopusk.example.test
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.test/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  identitySystem: keycloak
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.test
+      realm: main
+  - code: gateway
+    name: VPN Gateway
+    type: vpn
+    reconcileCeiling: enforce
+    connection:
+      agentUrl: https://gateway.example.test
+      agentServerCertificates: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      agentClientCertificate: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      endpoints:
+        ovpn:
+          protocol: openvpn
+          caCertificate: |
+            -----BEGIN CERTIFICATE-----
+            Zml4dHVyZQ==
+            -----END CERTIFICATE-----
+          publicAddress: vpn.example.test:1194
+          proto: udp
+          controlChannel: tls-crypt
+          certLifetimeDays: 365
+          maxDevicesPerPerson: 5
+          clientOptions: []
+        wg:
+          protocol: wireguard
+          addressPool: 192.0.2.0/24
+          publicAddress: vpn.example.test:51820
+          routes:
+            - 198.51.100.0/24
+          maxDevicesPerPerson: 5
+        awg:
+          protocol: amneziawg
+          addressPool: 198.51.100.0/24
+          publicAddress: vpn.example.test:51821
+          routes:
+            - 203.0.113.0/24
+          maxDevicesPerPerson: 5
+`;
+
+class VpnGatewayConnector extends FakeConnector {
+  readonly sentDeviceSets: Array<NonNullable<GrantOptions["devices"]>> = [];
+  readonly installedSerials = new Set<string>();
+  readonly revokedSerials = new Set<string>();
+
+  override describe(): ReturnType<FakeConnector["describe"]> {
+    return { ...super.describe(), type: "vpn", accountDirectory: "derived" };
+  }
+
+  override async grant(
+    account: Parameters<FakeConnector["grant"]>[0],
+    ref: Parameters<FakeConnector["grant"]>[1],
+    options?: GrantOptions,
+  ) {
+    const devices = options?.devices ?? [];
+    this.sentDeviceSets.push(devices);
+    if (ref.object === "ovpn") {
+      const next = new Set(
+        devices.flatMap((device) =>
+          device.protocol === "openvpn" && device.certificate ? [device.certificate.serial] : [],
+        ),
+      );
+      for (const serial of this.installedSerials) {
+        if (!next.has(serial)) {
+          this.revokedSerials.add(serial);
+        }
+      }
+      this.installedSerials.clear();
+      for (const serial of next) {
+        this.installedSerials.add(serial);
+      }
+    }
+    return super.grant(account, ref, options);
+  }
+}
+
+describe("VPN member import device adoption", () => {
+  let tdb: TestDatabase;
+  let db: DopuskDatabase;
+  let boss: ReturnType<typeof createApiBoss>;
+  let outbox: OutboxService;
+  let config: AppConfig;
+  let gatewaySystemId: string;
+  let adminActor: UserActor;
+  let ownerActor: UserActor;
+
+  const insertPerson = (login: string, email: string) =>
+    db
+      .insertInto("person")
+      .values({ login, full_name: login, email, kind: "employee", status: "active" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+  const insertVpnAccess = async (code: string, endpoint: "ovpn" | "wg" | "awg") => {
+    const row = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: gatewaySystemId,
+        code,
+        name: code,
+        external_ref: JSON.stringify({ object: endpoint }),
+        reconcile_mode: "off",
+        term_policy: "custom",
+        default_term_days: 10,
+        max_term_days: 90,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: row.id, person_id: String(ownerActor.personId) })
+      .execute();
+    return Number(row.id);
+  };
+
+  beforeAll(async () => {
+    tdb = await createTestDatabase();
+    db = tdb.appDb;
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
+    boss = createApiBoss(tdb.appUrl);
+    await boss.start();
+    outbox = createOutbox({ boss });
+    config = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.test",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        DOPUSK_AUTH_SECRET: "vpn-devices-import-session-secret-32-bytes",
+        DOPUSK_OIDC_CLIENT_SECRET: "vpn-devices-import-oidc-secret-value",
+      },
+      { profile: "api", yaml: TEST_YAML },
+    );
+    await syncTargetSystems(db, config.systems);
+    gatewaySystemId = (
+      await db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "gateway")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const adminPerson = await insertPerson("vpn.admin", "vpn.admin@example.test");
+    const ownerPerson = await insertPerson("vpn.owner", "vpn.owner@example.test");
+    adminActor = {
+      kind: "user",
+      userId: "vpn-import-admin",
+      personId: Number(adminPerson.id),
+      login: "vpn.admin",
+      role: "admin",
+      locale: "en",
+    };
+    ownerActor = {
+      kind: "user",
+      userId: "vpn-import-owner",
+      personId: Number(ownerPerson.id),
+      login: "vpn.owner",
+      role: "user",
+      locale: "en",
+    };
+  }, 60_000);
+
+  afterAll(async () => {
+    await boss?.stop();
+    await tdb?.stop();
+  });
+
+  it("imports OpenVPN, WireGuard, and AmneziaWG devices in the same transaction as the grant", async () => {
+    const alice = await insertPerson("alice", "alice@example.test");
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: gatewaySystemId,
+        external_id: "alice",
+        login: "alice",
+        person_id: alice.id,
+      })
+      .execute();
+
+    const ovpnId = await insertVpnAccess("vpn-ovpn-import", "ovpn");
+    const wgId = await insertVpnAccess("vpn-wg-import", "wg");
+    const awgId = await insertVpnAccess("vpn-awg-import", "awg");
+
+    const wgKey = Buffer.alloc(32, 7).toString("base64");
+    const awgKey = Buffer.alloc(32, 8).toString("base64");
+    const notAfterA = "2030-01-02T03:04:05.000Z";
+    const notAfterB = "2030-06-01T00:00:00.000Z";
+
+    await applySystemSnapshot(db, {
+      systemId: gatewaySystemId,
+      systemCode: "gateway",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "group",
+          externalId: "ovpn",
+          name: "ovpn",
+          attrs: {
+            protocol: "openvpn",
+            mode: "readOnly",
+            server: { serverCa: FIXTURE_CERT },
+            health: { revocationDir: "ok", management: "ok" },
+          },
+        },
+        {
+          kind: "group",
+          externalId: "wg",
+          name: "wg",
+          attrs: {
+            protocol: "wireguard",
+            mode: "readOnly",
+            server: { publicKey: Buffer.alloc(32, 9).toString("base64"), listenPort: 51820 },
+            health: { interface: "ok" },
+          },
+        },
+        {
+          kind: "group",
+          externalId: "awg",
+          name: "awg",
+          attrs: {
+            protocol: "amneziawg",
+            mode: "readOnly",
+            server: { publicKey: Buffer.alloc(32, 10).toString("base64"), listenPort: 51821 },
+            health: { interface: "ok" },
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [
+          "ovpn",
+          [
+            {
+              account: { externalId: "alice", login: "alice" },
+              attrs: {
+                devices: [
+                  {
+                    serial: "00AF",
+                    commonName: "alice.laptop",
+                    notAfter: notAfterA,
+                    issuer: LEGACY_ISSUER,
+                  },
+                  {
+                    serial: "b0",
+                    commonName: "alice.phone",
+                    notAfter: notAfterB,
+                    issuer: LEGACY_ISSUER,
+                  },
+                ],
+              },
+            },
+            {
+              account: { externalId: "unmanaged b9" },
+              attrs: {
+                unmanaged: true,
+                devices: [
+                  {
+                    serial: "b9",
+                    commonName: "legacy.orphan",
+                    notAfter: notAfterA,
+                    issuer: LEGACY_ISSUER,
+                  },
+                ],
+              },
+            },
+          ],
+        ],
+        [
+          "wg",
+          [
+            {
+              account: { externalId: "alice", login: "alice" },
+              attrs: {
+                devices: [{ publicKey: wgKey, address: "192.0.2.10", hasPsk: true }],
+              },
+            },
+          ],
+        ],
+        [
+          "awg",
+          [
+            {
+              account: { externalId: "alice", login: "alice" },
+              attrs: {
+                devices: [{ publicKey: awgKey, address: "198.51.100.10", hasPsk: true }],
+              },
+            },
+          ],
+        ],
+      ]),
+      clock,
+    });
+
+    const report = await applyMemberImport(db, adminActor, [ovpnId, wgId, awgId], {
+      config,
+      clock,
+    });
+    expect(report.created).toBe(3);
+
+    const devices = await db
+      .selectFrom("vpn_device")
+      .select([
+        "endpoint",
+        "protocol",
+        "origin",
+        "name",
+        "public_key",
+        "address",
+        "cert_serial",
+        "certificate",
+        "cert_not_after",
+        "cert_issuer",
+        "delivered_at",
+        "revoked_at",
+      ])
+      .where("person_id", "=", alice.id)
+      .orderBy("id", "asc")
+      .execute();
+
+    expect(devices).toEqual([
+      {
+        endpoint: "ovpn",
+        protocol: "openvpn",
+        origin: "imported",
+        name: "alice.laptop",
+        public_key: null,
+        address: null,
+        cert_serial: "af",
+        certificate: null,
+        cert_not_after: new Date(notAfterA),
+        cert_issuer: LEGACY_ISSUER,
+        delivered_at: null,
+        revoked_at: null,
+      },
+      {
+        endpoint: "ovpn",
+        protocol: "openvpn",
+        origin: "imported",
+        name: "alice.phone",
+        public_key: null,
+        address: null,
+        cert_serial: "b0",
+        certificate: null,
+        cert_not_after: new Date(notAfterB),
+        cert_issuer: LEGACY_ISSUER,
+        delivered_at: null,
+        revoked_at: null,
+      },
+      {
+        endpoint: "wg",
+        protocol: "wireguard",
+        origin: "imported",
+        name: expect.any(String),
+        public_key: wgKey,
+        address: "192.0.2.10",
+        cert_serial: null,
+        certificate: null,
+        cert_not_after: null,
+        cert_issuer: null,
+        delivered_at: null,
+        revoked_at: null,
+      },
+      {
+        endpoint: "awg",
+        protocol: "amneziawg",
+        origin: "imported",
+        name: expect.any(String),
+        public_key: awgKey,
+        address: "198.51.100.10",
+        cert_serial: null,
+        certificate: null,
+        cert_not_after: null,
+        cert_issuer: null,
+        delivered_at: null,
+        revoked_at: null,
+      },
+    ]);
+
+    // Repeat import skips existing grants and does not duplicate devices.
+    expect(
+      await applyMemberImport(db, adminActor, [ovpnId, wgId, awgId], { config, clock }),
+    ).toMatchObject({ created: 0 });
+    expect(
+      await db.selectFrom("vpn_device").select("id").where("person_id", "=", alice.id).execute(),
+    ).toHaveLength(4);
+  });
+
+  it("rolls back the grant when an imported snapshot device is incomplete", async () => {
+    const bob = await insertPerson("bob", "bob@example.test");
+    await db
+      .insertInto("external_account")
+      .values({ system_id: gatewaySystemId, external_id: "bob", login: "bob", person_id: bob.id })
+      .execute();
+    const ovpnId = await insertVpnAccess("vpn-ovpn-bad-device", "ovpn");
+
+    await applySystemSnapshot(db, {
+      systemId: gatewaySystemId,
+      systemCode: "gateway",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "group",
+          externalId: "ovpn",
+          name: "ovpn",
+          attrs: {
+            protocol: "openvpn",
+            mode: "readOnly",
+            server: { serverCa: FIXTURE_CERT },
+            health: { revocationDir: "ok", management: "ok" },
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [
+          "ovpn",
+          [
+            {
+              account: { externalId: "bob", login: "bob" },
+              attrs: {
+                devices: [
+                  {
+                    serial: "11aa",
+                    commonName: "bob.missing-issuer",
+                    notAfter: "2030-01-02T03:04:05.000Z",
+                  },
+                ],
+              },
+            },
+          ],
+        ],
+      ]),
+      clock,
+    });
+
+    await expect(applyMemberImport(db, adminActor, [ovpnId], { config, clock })).rejects.toThrow();
+    expect(
+      await db.selectFrom("access_grant").select("id").where("person_id", "=", bob.id).execute(),
+    ).toEqual([]);
+    expect(
+      await db.selectFrom("vpn_device").select("id").where("person_id", "=", bob.id).execute(),
+    ).toEqual([]);
+  });
+
+  it("preserves imported OpenVPN serials on grant extension and new device issuance without revoking any", async () => {
+    const carol = await insertPerson("carol", "carol@example.test");
+    const carolActor: Actor = {
+      kind: "user",
+      userId: "vpn-import-carol",
+      personId: Number(carol.id),
+      login: "carol",
+      role: "user",
+      locale: "en",
+    };
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: gatewaySystemId,
+        external_id: "carol",
+        login: "carol",
+        person_id: carol.id,
+      })
+      .execute();
+
+    const ovpnId = await insertVpnAccess("vpn-ovpn-invariant", "ovpn");
+    const notAfterA = "2030-03-04T05:06:07.000Z";
+    const notAfterB = "2030-09-10T11:12:13.000Z";
+
+    await applySystemSnapshot(db, {
+      systemId: gatewaySystemId,
+      systemCode: "gateway",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "group",
+          externalId: "ovpn",
+          name: "ovpn",
+          attrs: {
+            protocol: "openvpn",
+            mode: "readOnly",
+            server: { serverCa: FIXTURE_CERT },
+            health: { revocationDir: "ok", management: "ok" },
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [
+          "ovpn",
+          [
+            {
+              account: { externalId: "carol", login: "carol" },
+              attrs: {
+                devices: [
+                  {
+                    serial: "20af",
+                    commonName: "carol.workstation",
+                    notAfter: notAfterA,
+                    issuer: LEGACY_ISSUER,
+                  },
+                  {
+                    serial: "20b0",
+                    commonName: "carol.tablet",
+                    notAfter: notAfterB,
+                    issuer: LEGACY_ISSUER,
+                  },
+                ],
+              },
+            },
+          ],
+        ],
+      ]),
+      clock,
+    });
+
+    await applyMemberImport(db, adminActor, [ovpnId], { config, clock });
+
+    const grant = await db
+      .selectFrom("access_grant")
+      .select(["id", "status", "expires_at"])
+      .where("person_id", "=", carol.id)
+      .where("entitlement_id", "=", String(ovpnId))
+      .executeTakeFirstOrThrow();
+
+    // Switch entitlement to enforce after adoption.
+    await db
+      .updateTable("entitlement")
+      .set({ reconcile_mode: "enforce" })
+      .where("id", "=", String(ovpnId))
+      .execute();
+
+    const connector = new VpnGatewayConnector({
+      groups: { ovpn: "OpenVPN" },
+      capabilities: ["devices"],
+    });
+    connector.accounts.set("carol", "carol");
+    connector.installedSerials.add("20af");
+    connector.installedSerials.add("20b0");
+
+    // 1. Extend the imported grant and execute the enqueued sync_grant task.
+    const extRequest = await requestExtension(
+      db,
+      carolActor,
+      Number(grant.id),
+      {
+        requestedUntil: new Date(clock.now().getTime() + 45 * DAY_MS).toISOString(),
+        justification: "Continue VPN work",
+      },
+      { clock, notify: async () => {} },
+    );
+    const extItem = extRequest.items[0];
+    if (!extItem) throw new Error("Expected extension item");
+    await decideRequestItemWithExtension(
+      db,
+      ownerActor,
+      extItem.id,
+      { decision: "approved" },
+      { clock, outbox, notify: async () => {} },
+      async () => {},
+    );
+
+    const syncRow = await db
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("grant_id", "=", grant.id)
+      .where("operation", "=", "sync_grant")
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    const syncTask: OutboxTaskFor<"sync_grant"> = {
+      id: syncRow.id,
+      operation: "sync_grant",
+      grantId: grant.id,
+      personId: syncRow.person_id,
+      systemId: syncRow.system_id,
+      entitlementId: syncRow.entitlement_id,
+      notificationId: syncRow.notification_id,
+      driftEventId: syncRow.drift_event_id,
+      idempotencyKey: syncRow.idempotency_key,
+      payload: syncRow.payload,
+      status: "queued",
+      attempts: syncRow.attempts,
+      lastError: syncRow.last_error,
+      result: syncRow.result,
+      requestedBy: syncRow.requested_by,
+      createdAt: syncRow.created_at,
+      finishedAt: syncRow.finished_at,
+    };
+    await executeSyncGrant(
+      {
+        db,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 3,
+      },
+      syncTask,
+      {
+        reconcileConfig: {
+          systems: [
+            {
+              code: "gateway",
+              reconcileCeiling: "enforce",
+              connection: config.systems[1]?.connection,
+            },
+          ],
+        },
+        resolveConnector: () => connector,
+        outbox,
+        notify: async () => {},
+      },
+    );
+
+    expect(connector.revokedSerials.size).toBe(0);
+    expect([...connector.installedSerials].sort()).toEqual(["20af", "20b0"]);
+
+    // 2. Issue a new OpenVPN device on the imported grant and verify imported serials are sent too.
+    const ordered = await requestVpnProfile(
+      db,
+      carolActor,
+      Number(grant.id),
+      { delivery: "email" },
+      { systems: config.systems, outbox, clock },
+    );
+    await db
+      .updateTable("outbox_task")
+      .set({ attempts: 1 })
+      .where("id", "=", String(ordered.taskId))
+      .execute();
+    const profileRow = await db
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("id", "=", String(ordered.taskId))
+      .executeTakeFirstOrThrow();
+    const profileTask: OutboxTaskFor<"issue_vpn_profile"> = {
+      id: profileRow.id,
+      operation: "issue_vpn_profile",
+      grantId: grant.id,
+      personId: profileRow.person_id,
+      systemId: profileRow.system_id,
+      entitlementId: profileRow.entitlement_id,
+      notificationId: profileRow.notification_id,
+      driftEventId: profileRow.drift_event_id,
+      idempotencyKey: profileRow.idempotency_key,
+      payload: { delivery: "email" },
+      status: "queued",
+      attempts: profileRow.attempts,
+      lastError: profileRow.last_error,
+      result: profileRow.result,
+      requestedBy: profileRow.requested_by,
+      createdAt: profileRow.created_at,
+      finishedAt: profileRow.finished_at,
+    };
+
+    const newSerial = "20c1";
+    const sentEmails: string[] = [];
+    await issueVpnProfile(
+      profileTask,
+      {
+        db,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 3,
+      },
+      {
+        systems: config.systems,
+        identitySystem: "keycloak",
+        outbox,
+        generateKeys: () => {
+          throw new Error("Unexpected tunnel key generation");
+        },
+        openVpn: {
+          issueCertificate: () => ({
+            publicKey: `MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE${"A".repeat(128)}`,
+            privateKey: "-----BEGIN PRIVATE KEY-----\nZml4dHVyZQ==\n-----END PRIVATE KEY-----",
+            certificate: FIXTURE_CERT,
+            serial: newSerial,
+            notAfter: new Date("2027-10-01T10:00:00.000Z"),
+            issuer: NEW_CA_ISSUER,
+            controlChannelKey: "fixture-tls-crypt-key",
+            fingerprint: "fixture-fingerprint",
+          }),
+        },
+        apply: async (_systemCode, account, ref, devices) => {
+          await connector.grant(account, ref, { devices });
+        },
+        send: async (delivery) => {
+          sentEmails.push(delivery.to);
+        },
+      },
+    );
+
+    expect(sentEmails).toEqual(["carol@example.test"]);
+    expect(connector.revokedSerials.size).toBe(0);
+    expect([...connector.installedSerials].sort()).toEqual(["20af", "20b0", newSerial]);
+    expect(connector.sentDeviceSets).toHaveLength(2);
+    expect(
+      connector.sentDeviceSets[1]?.map((device) =>
+        device.protocol === "openvpn" ? device.certificate?.serial : undefined,
+      ),
+    ).toEqual(["20af", "20b0", newSerial]);
+  });
+});
