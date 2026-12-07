@@ -96,7 +96,29 @@ describe("OIDC required ID-token claim evaluation", () => {
         expect(queries).toHaveLength(0);
       }
 
-      // Prototype keys must never satisfy a claim check.
+      // Inherited properties from the prototype chain must never satisfy a claim check.
+      const inheritedStringClaims = Object.create({
+        groups_direct: "platform/dopusk",
+      }) as Record<string, unknown>;
+      const inheritedArrayClaims = Object.create({
+        groups_direct: ["platform/dopusk"],
+      }) as Record<string, unknown>;
+      for (const inheritedClaims of [inheritedStringClaims, inheritedArrayClaims]) {
+        queries.length = 0;
+        const decision = await evaluateOidcSignIn(db, {
+          action: "create-user",
+          providerId: "gitlab",
+          sub: "sub-1",
+          email: "alice@example.com",
+          emailVerified: true,
+          clock,
+          requiredClaim,
+          idTokenClaims: inheritedClaims,
+        });
+        expect(decision).toEqual({ allowed: false, reason: "membership_required" });
+        expect(queries).toHaveLength(0);
+      }
+
       for (const protoClaim of ["toString", "constructor", "__proto__"]) {
         queries.length = 0;
         const decision = await evaluateOidcSignIn(db, {
