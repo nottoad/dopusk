@@ -577,7 +577,14 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
         indexFile,
         [
           "V\t300102030405Z\t\t00AF\tunknown\t/CN=alice.managed",
-          'V\t300102030405Z\t\t00B1\tunknown\t/CN=legacy "unmanaged" \\\\box',
+          indexLine(
+            "V",
+            "300102030405Z",
+            "",
+            "00B1",
+            "unknown",
+            String.raw`/CN=legacy "unmanaged" \box`,
+          ),
         ].join("\n"),
       );
       await writeFile(accountsFile, "alice,00AF\n");
