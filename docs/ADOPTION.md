@@ -105,7 +105,7 @@ Keep the dopusk ServiceAccount, its RBAC, and the admission policy in Git. Hand 
 Adopting an existing OpenVPN gateway preserves active client profiles and moves certificate revocation onto the gateway agent with one planned OpenVPN restart. Keep every gateway endpoint in `readOnly` mode in the agent configuration and keep `reconcileCeiling: observe` in `dopusk` until drift reaches zero.
 
 > [!IMPORTANT]
-> Never switch an OpenVPN endpoint out of `readOnly` before all active grants and devices are imported and reconciliation shows zero drift. Every mutating grant sync (grant extension, issuing an additional device, or `enforce` reconciliation) sends the full active device set stored in `dopusk` to the agent, and the agent revokes any managed serial omitted from that set.
+> Never switch an OpenVPN endpoint out of `readOnly` before all active grants and devices are imported and reconciliation shows zero drift. Every mutating grant sync (grant extension, issuing an additional device, or `enforce` reconciliation) sends the full active device set stored in `dopusk` to the agent, and the agent revokes any managed serial omitted from that set. Reconciliation compares people and endpoints, not devices: before switching, confirm with `dopusk-vpn-agent status` that every serial listed for an account is stored on that person's grant.
 
 ### OpenVPN CA and existing profiles
 
@@ -126,7 +126,9 @@ Adopting an existing OpenVPN gateway preserves active client profiles and moves 
    - Revoked (`R`) rows and any extra hex serials listed in `--revoked` (for serials present in `crl.pem` but missing from `index.txt`) are persisted as monotonic revocation tombstones in `state.json` and written as `0644` decimal marker files in `revocationDir`.
    - Expired (`E`) rows are validated and skipped. The command reads only public metadata and prints no keys or passphrases. You can re-run `import` after updating `accounts.csv` to assign previously unmanaged serials before switching modes.
 4. **Import grants and devices in `dopusk`.** Refresh the VPN system snapshot, link any unlinked VPN accounts to their people, and run catalog member import. Member import creates `origin: import` grants and `origin: 'imported'` `vpn_device` records (serial, expiry, and legacy CA issuer fingerprint for OpenVPN; public key and tunnel IPv4 address for WireGuard and AmneziaWG) in the same database transaction. If any snapshot device entry is incomplete, the transaction rolls back rather than creating a grant without its devices.
-5. **Reach zero drift in `observe` mode.** Review **Reconciliation** (`/drift`) while the endpoint remains `readOnly`. Resolve every `extra` item (assign its serial in `accounts.csv` and re-import, or add unwanted serials to `--revoked` and re-import) and every `missing` item until drift is zero.
+
+   Two snapshot states cannot be imported and make the whole member import fail with `conflict` and roll back: a device without an `issuer` (a serial `dopusk` issued while the endpoint still accepted writes, typically for a grant that is now revoked) and a serial stored on a revoked device of an import grant that expired while the endpoint was `readOnly`. Resolve both first: let `dopusk` apply its pending revocations before the endpoint is set to `readOnly`, and extend import grants before they expire. A serial of an already expired import grant cannot be adopted again: the person requests access anew, and member import leaves an account alone once its new grant is open.
+5. **Reach zero drift in `observe` mode.** Review **Reconciliation** (`/drift`) while the endpoint remains `readOnly`. Resolve every `extra` item until drift is zero. To keep the access, assign its serial in `accounts.csv`, run the agent `import` again, refresh the snapshot, and run catalog member import again: the import adds the serial to the person's existing `origin: import` grant and leaves the devices already stored untouched. To remove the access, add the serial to `--revoked` and run the agent `import` again. Resolve every `missing` item as well. Serials of an account whose open grant was issued through a request rather than import are not added to that grant.
 6. **Switch OpenVPN in one planned IaC rollout.** Update `server.conf` once:
    - replace `crl-verify crl.pem` with `crl-verify <revocationDir> dir`;
    - add `management <unix-socket> unix` and restrict socket access with `management-client-user root` (or a dedicated group);
@@ -143,7 +145,7 @@ Once OpenVPN uses `crl-verify <revocationDir> dir`, easy-rsa `crl.pem` is no lon
 dopusk-vpn-agent revoke --endpoint ovpn --serial <hex-serial>
 ```
 
-The command refuses to revoke serials managed by `dopusk` (revoke those through the person or grant page instead). For unmanaged serials it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
+The command refuses to revoke serials managed by `dopusk` (revoke those through the person or grant page instead). It also refuses while the endpoint is in `readOnly`: until OpenVPN reads `crl-verify <revocationDir> dir`, a marker does not close access, so run `revoke` only after the switch. For unmanaged serials it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
 
 ### WireGuard and AmneziaWG
 
