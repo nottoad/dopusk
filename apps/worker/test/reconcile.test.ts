@@ -434,6 +434,7 @@ describe("worker reconcile run after snapshot refresh", () => {
         extraCount: 2,
         missingCount: 2,
         objectCount: 0,
+        accountCount: 0,
       });
 
       // open drift per system is exported for every system, including the one without drift
