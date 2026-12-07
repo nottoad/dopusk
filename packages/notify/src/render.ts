@@ -293,6 +293,44 @@ function renderByEvent<K extends NotificationEventName>(
         link: buildUiLink(baseUrl, p.driftEventId ? `/drift?item=${p.driftEventId}` : "/drift"),
       };
     }
+    case "drift.account_enabled": {
+      const p = payload as NotificationPayloadMap["drift.account_enabled"];
+      return {
+        title: translate(locale, "notify.drift.account_enabled.title", { person: p.personName }),
+        body: renderBody(locale, "notify.drift.account_enabled.body", {
+          date: formatDate(p.resolvedAt, locale, "long"),
+          system: p.systemName,
+        }),
+        linkLabel: translate(locale, "notify.link.openReconciliation"),
+        link: buildUiLink(baseUrl, "/drift"),
+      };
+    }
+    case "drift.account_disabled": {
+      const p = payload as NotificationPayloadMap["drift.account_disabled"];
+      return {
+        title: translate(locale, "notify.drift.account_disabled.title", { person: p.personName }),
+        body: renderBody(locale, "notify.drift.account_disabled.body", {
+          date: formatDate(p.resolvedAt, locale, "long"),
+          system: p.systemName,
+        }),
+        linkLabel: translate(locale, "notify.link.openReconciliation"),
+        link: buildUiLink(baseUrl, "/drift"),
+      };
+    }
+    case "drift.account_failed": {
+      const p = payload as NotificationPayloadMap["drift.account_failed"];
+      return {
+        title: translate(locale, "notify.drift.account_failed.title", { person: p.personName }),
+        body: renderBody(locale, "notify.drift.account_failed.body", {
+          date: formatDate(p.occurredAt, locale, "long"),
+          reason: getReasonText(locale, "connector", p.reasonCode),
+          system: p.systemName,
+          action: resolveReasonAction(locale, "connector", p.reasonCode),
+        }),
+        linkLabel: translate(locale, "notify.link.openDrift"),
+        link: buildUiLink(baseUrl, p.driftEventId ? `/drift?item=${p.driftEventId}` : "/drift"),
+      };
+    }
     case "secret.expiring": {
       const p = payload as NotificationPayloadMap["secret.expiring"];
       return {

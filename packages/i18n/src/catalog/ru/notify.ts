@@ -65,6 +65,18 @@ export const notify = {
   "notify.drift.regrant_failed.body":
     "Сверка {date}: {reason} ({system}). Доступ остаётся действующим, автоповтора нет. {action}.",
 
+  "notify.drift.account_enabled.title": "Учётная запись включена: {person}",
+  "notify.drift.account_enabled.body":
+    "Сверка {date} включила учётную запись в\u00a0системе {system}.",
+
+  "notify.drift.account_disabled.title": "Учётная запись отключена: {person}",
+  "notify.drift.account_disabled.body":
+    "Сверка {date} отключила учётную запись в\u00a0системе {system}.",
+
+  "notify.drift.account_failed.title": "Состояние учётной записи не\u00a0изменено: {person}",
+  "notify.drift.account_failed.body":
+    "Сверка {date}: {reason} ({system}). Автоповтора нет. {action}.",
+
   "notify.secret.expiring.title": "Срок секрета истекает через {days}: {system}",
   "notify.secret.expiring.body":
     "Секрет {credentialName} действует до\u00a0{date}. Обновите его до\u00a0истечения срока.",

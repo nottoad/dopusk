@@ -64,6 +64,17 @@ export const notify = {
   "notify.drift.regrant_failed.body":
     "Reconciliation on {date}: {reason} in {system}. The access stays active, there is no automatic retry. {action}.",
 
+  "notify.drift.account_enabled.title": "Account enabled: {person}",
+  "notify.drift.account_enabled.body": "Reconciliation on {date} enabled the account in {system}.",
+
+  "notify.drift.account_disabled.title": "Account disabled: {person}",
+  "notify.drift.account_disabled.body":
+    "Reconciliation on {date} disabled the account in {system}.",
+
+  "notify.drift.account_failed.title": "Account state not updated: {person}",
+  "notify.drift.account_failed.body":
+    "Reconciliation on {date}: {reason} in {system}. There is no automatic retry. {action}.",
+
   "notify.secret.expiring.title": "Secret expires in {days}: {system}",
   "notify.secret.expiring.body":
     "Credential {credentialName} expires on {date}. Rotate it before expiry.",

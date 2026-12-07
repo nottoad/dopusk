@@ -11,7 +11,7 @@ import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
-import type { OutboxService, WorkerLogger } from "../outbox";
+import { type OutboxService, outboxIdempotencyKey, type WorkerLogger } from "../outbox";
 import {
   type AccountStateDetails,
   type AccountStateObservation,
@@ -58,6 +58,7 @@ export interface ReconcileRunOptions {
   readonly outbox?: OutboxService;
   readonly notify?: ReconcileNotifier;
   readonly secretValues?: readonly string[];
+  readonly logger?: WorkerLogger;
 }
 
 export type ReconcileRunResult =
@@ -827,6 +828,123 @@ async function enqueueEnforceTasks(
   return enforced;
 }
 
+async function enqueueAccountEnforceTasks(
+  trx: Trx,
+  input: {
+    outbox: OutboxService;
+    system: { readonly id: string; readonly code: string; readonly name: string };
+    schema?: ConnectorSchema;
+    observations: ReadonlyMap<string, AccountStateObservation>;
+    inFlightAccountIds: ReadonlySet<string>;
+    clock: Clock;
+    secretValues: readonly string[];
+  },
+): Promise<number> {
+  if (input.observations.size === 0) {
+    return 0;
+  }
+  const canEnable = input.schema?.capabilities.includes("enableAccount") ?? false;
+  const canDisable = input.schema?.capabilities.includes("disableAccount") ?? false;
+  if (!canEnable && !canDisable) {
+    return 0;
+  }
+
+  const openAccountDrifts = await trx
+    .selectFrom("drift_event")
+    .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+    .select([
+      "drift_event.id",
+      "drift_event.external_account_id",
+      "drift_event.last_error",
+      "external_account.person_id",
+    ])
+    .where("drift_event.resolved_at", "is", null)
+    .where("drift_event.kind", "=", "account")
+    .where("external_account.system_id", "=", input.system.id)
+    .orderBy("drift_event.id", "asc")
+    .execute();
+
+  const enqueuedAudits: {
+    readonly driftId: string;
+    readonly operation: "enable_account" | "disable_account";
+    readonly taskId: string;
+    readonly accountId: string;
+    readonly personId: string;
+  }[] = [];
+
+  for (const drift of openAccountDrifts) {
+    // Pause automatic enforcement after a permanent/exhausted failure until observation changes.
+    if (drift.last_error !== null) {
+      continue;
+    }
+    const accountId = drift.external_account_id;
+    const personId = drift.person_id;
+    if (accountId === null || personId === null || input.inFlightAccountIds.has(accountId)) {
+      continue;
+    }
+    const observed = input.observations.get(accountId);
+    if (!observed) {
+      continue;
+    }
+
+    const { actualEnabled, expectedEnabled } = observed.details.accountState;
+    let operation: "enable_account" | "disable_account" | undefined;
+    if (expectedEnabled && !actualEnabled) {
+      operation = canEnable ? "enable_account" : undefined;
+    } else if (!expectedEnabled && actualEnabled) {
+      operation = canDisable ? "disable_account" : undefined;
+    }
+    if (operation === undefined) {
+      continue;
+    }
+
+    const idempotencyKey =
+      operation === "disable_account"
+        ? outboxIdempotencyKey.disableAccount(personId, input.system.id, drift.id)
+        : outboxIdempotencyKey.enableAccount(personId, input.system.id, drift.id);
+    const task = await input.outbox.enqueue(trx, {
+      operation,
+      personId,
+      systemId: input.system.id,
+      idempotencyKey,
+      payload: { driftEventId: Number(drift.id) },
+      requestedBy: null,
+    });
+
+    enqueuedAudits.push({
+      driftId: drift.id,
+      operation,
+      taskId: task.id,
+      accountId,
+      personId,
+    });
+  }
+
+  for (const entry of enqueuedAudits) {
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
+        objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+        objectId: Number(entry.driftId),
+        details: {
+          mode: "automatic",
+          operation: entry.operation,
+          taskId: Number(entry.taskId),
+          systemCode: input.system.code,
+          systemName: input.system.name,
+          accountId: Number(entry.accountId),
+          personId: Number(entry.personId),
+        },
+      },
+      { clock: input.clock, secretValues: input.secretValues },
+    );
+  }
+
+  return enqueuedAudits.length;
+}
+
 export async function runSystemReconcile(
   db: DopuskDatabase,
   systemId: string,
@@ -838,12 +956,14 @@ export async function runSystemReconcile(
 
   const now = options.clock.now();
   const secretValues = options.secretValues ?? [];
+  let committedTrx: Trx | undefined;
 
   try {
-    return await db.transaction().execute(async (trx): Promise<ReconcileRunResult> => {
+    const result = await db.transaction().execute(async (trx): Promise<ReconcileRunResult> => {
+      committedTrx = trx;
       const system = await trx
         .selectFrom("target_system")
-        .select(["id", "name"])
+        .select(["id", "code", "name"])
         .where("id", "=", systemId)
         .forUpdate()
         .executeTakeFirst();
@@ -905,28 +1025,41 @@ export async function runSystemReconcile(
       });
 
       let enforced = 0;
-      if (targets.length > 0 && options.outbox) {
-        const enforceTargets = targets.filter(
-          (target) =>
-            resolveEffectiveReconcileMode({
-              entitlementMode: target.reconcileMode,
-              systemCeiling: options.ceiling,
-            }).mode === "enforce" &&
-            !groupEnforceBlock(
-              options.schema,
-              target.object === null ? undefined : observedEntitlements.groups.get(target.object),
-            ),
-        );
-        const applyTargets = options.schema?.capabilities.includes("ensureEntitlement")
-          ? enforceTargets.filter((target) => target.objectRef !== undefined)
-          : [];
-        enforced = await enqueueEnforceTasks(
-          trx,
-          options.outbox,
-          enforceTargets.map((target) => target.id),
-          new Map(applyTargets.map((target) => [target.id, target.revision])),
-          observedEntitlements.objects,
-        );
+      if (options.outbox) {
+        if (targets.length > 0) {
+          const enforceTargets = targets.filter(
+            (target) =>
+              resolveEffectiveReconcileMode({
+                entitlementMode: target.reconcileMode,
+                systemCeiling: options.ceiling,
+              }).mode === "enforce" &&
+              !groupEnforceBlock(
+                options.schema,
+                target.object === null ? undefined : observedEntitlements.groups.get(target.object),
+              ),
+          );
+          const applyTargets = options.schema?.capabilities.includes("ensureEntitlement")
+            ? enforceTargets.filter((target) => target.objectRef !== undefined)
+            : [];
+          enforced += await enqueueEnforceTasks(
+            trx,
+            options.outbox,
+            enforceTargets.map((target) => target.id),
+            new Map(applyTargets.map((target) => [target.id, target.revision])),
+            observedEntitlements.objects,
+          );
+        }
+        if (options.ceiling === "enforce") {
+          enforced += await enqueueAccountEnforceTasks(trx, {
+            outbox: options.outbox,
+            system,
+            schema: options.schema,
+            observations: observedAccounts.observations,
+            inFlightAccountIds: observedAccounts.inFlightAccountIds,
+            clock: options.clock,
+            secretValues,
+          });
+        }
       }
 
       await trx
@@ -969,6 +1102,10 @@ export async function runSystemReconcile(
 
       return { status: "done", runId: run.id, ...runCounts, enforced };
     });
+    if (committedTrx) {
+      flushTransactionAuditLogs(committedTrx, options.logger);
+    }
+    return result;
   } catch (error) {
     // There is no system to attach a failed run to.
     if (error instanceof AppError && error.code === "not_found") {

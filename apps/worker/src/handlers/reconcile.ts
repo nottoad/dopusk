@@ -199,6 +199,7 @@ export function withReconcileAfterSnapshot(
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
       secretValues,
+      logger: deps.logger,
     });
     if (result.status === "failed") {
       deps.logger?.error("reconcile run failed", { system: system.code, error: result.error });

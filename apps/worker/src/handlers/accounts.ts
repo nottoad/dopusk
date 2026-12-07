@@ -1,8 +1,10 @@
 import { type AppConfig, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
+  CONNECTOR_ERROR_REASONS,
   type Connector,
   type ConnectorAccount,
   ConnectorError,
+  type ConnectorErrorReason,
   type ConnectorSchema,
   ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
@@ -13,6 +15,7 @@ import {
   AUDIT_OBJECT_TYPE,
   type AuditDetails,
   audit,
+  type Clock,
   extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,
@@ -25,15 +28,18 @@ import {
   normalizeAccountIdentifiers,
   type OffboardingRemainingDirectRole,
   type OffboardingRemainingMembership,
+  type OutboxFailureInfo,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
   removeAccountSnapshotMemberships,
+  resolveEffectiveReconcileMode,
   supportsDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
 import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
+import type { Notifier } from "@dopusk/notify";
 import { classifyConnectorFailureKind, recordConnectorError } from "../metrics";
 import { resolveSystemAndConnector, toTaskError } from "./common";
 import { collectMembershipProtectedAccounts, loadDefaultProtectedAccounts } from "./reconcile";
@@ -43,6 +49,14 @@ type DbTransaction = Parameters<
 >[0];
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
+const CONNECTOR_REASON_SET: ReadonlySet<string> = new Set(CONNECTOR_ERROR_REASONS);
+
+function normalizeFailureReason(error: OutboxFailureInfo): ConnectorErrorReason {
+  if (error.code !== undefined && CONNECTOR_REASON_SET.has(error.code)) {
+    return error.code as ConnectorErrorReason;
+  }
+  return error.kind === "retryable" ? "system_unavailable" : "unknown";
+}
 
 export interface ResendEmailConnector extends Connector {
   resendUpdatePasswordEmail(account: ConnectorAccount): Promise<void>;
@@ -51,6 +65,7 @@ export interface ResendEmailConnector extends Connector {
 export interface AccountHandlerDeps {
   config: AppConfig;
   resolveConnector: (systemCode: string) => Connector;
+  notifier?: Notifier;
   secretValues?: readonly string[];
   logger?: WorkerLogger;
   onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
@@ -86,17 +101,102 @@ function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boole
   );
 }
 
-function isDriftAccountTask(
+function extractDriftEventId(
   task: OutboxTaskFor<"disable_account"> | OutboxTaskFor<"enable_account">,
-): boolean {
+): string | null {
   if (!isPlainRecord(task.payload)) {
-    return false;
+    return null;
   }
   const driftEventId = task.payload.driftEventId;
-  return (
-    (typeof driftEventId === "number" && Number.isFinite(driftEventId)) ||
-    (typeof driftEventId === "string" && driftEventId.trim().length > 0)
-  );
+  if (typeof driftEventId === "number" && Number.isSafeInteger(driftEventId) && driftEventId > 0) {
+    return String(driftEventId);
+  }
+  if (typeof driftEventId === "string") {
+    const trimmed = driftEventId.trim();
+    if (/^[1-9]\d*$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+async function recordAccountDriftFailure(
+  trx: DbTransaction,
+  task: OutboxTaskFor<"disable_account"> | OutboxTaskFor<"enable_account">,
+  error: OutboxFailureInfo,
+  deps: AccountHandlerDeps,
+  ctx: { clock: Clock },
+): Promise<void> {
+  const driftEventId = extractDriftEventId(task);
+  if (driftEventId === null) {
+    return;
+  }
+
+  const newerTask = await trx
+    .selectFrom("outbox_task")
+    .select("id")
+    .where("person_id", "=", task.personId)
+    .where("system_id", "=", task.systemId)
+    .where("operation", "=", task.operation)
+    .where("id", ">", task.id)
+    .limit(1)
+    .executeTakeFirst();
+  if (newerTask) {
+    return;
+  }
+
+  const reasonCode = normalizeFailureReason(error);
+  const updated = await trx
+    .updateTable("drift_event")
+    .set({ last_error: reasonCode })
+    .where("id", "=", driftEventId)
+    .where("kind", "=", "account")
+    .where("resolved_at", "is", null)
+    .returning(["id", "external_account_id"])
+    .executeTakeFirst();
+  if (!updated || !deps.notifier) {
+    return;
+  }
+
+  const [person, system, account] = await Promise.all([
+    trx
+      .selectFrom("person")
+      .select(["full_name", "login"])
+      .where("id", "=", task.personId)
+      .executeTakeFirst(),
+    trx
+      .selectFrom("target_system")
+      .select(["name"])
+      .where("id", "=", task.systemId)
+      .executeTakeFirst(),
+    updated.external_account_id !== null
+      ? trx
+          .selectFrom("external_account")
+          .select(["login", "external_id"])
+          .where("id", "=", updated.external_account_id)
+          .executeTakeFirst()
+      : Promise.resolve(undefined),
+  ]);
+  if (!system) {
+    return;
+  }
+
+  await deps.notifier.notify(trx, {
+    event: "drift.account_failed",
+    dedupeKey: `drift.account_failed:${task.id}`,
+    payload: {
+      driftEventId: updated.id,
+      personName:
+        person?.full_name ??
+        person?.login ??
+        account?.login ??
+        account?.external_id ??
+        task.personId,
+      systemName: system.name,
+      occurredAt: ctx.clock.now().toISOString(),
+      reasonCode,
+    },
+  });
 }
 
 interface TokenAccountConnector {
@@ -792,13 +892,89 @@ export function registerAccountHandlers(
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
+        const now = ctx.clock.now();
         const person = await trx
           .selectFrom("person")
-          .select(["id", "status", "email"])
+          .select(["id", "login", "full_name", "status", "email"])
           .where("id", "=", task.personId)
           .forShare()
           .executeTakeFirst();
-        const isDriftTask = isDriftAccountTask(task);
+        const driftEventId = extractDriftEventId(task);
+        const isDriftTask = driftEventId !== null;
+        let drift:
+          | { id: string; kind: string; resolved_at: Date | null; last_error: string | null }
+          | undefined;
+        let requestedBy: string | null = task.requestedBy;
+        let systemName = systemConfig?.name ?? systemCode;
+        if (driftEventId !== null) {
+          const [driftRow, currentTask, systemRow] = await Promise.all([
+            trx
+              .selectFrom("drift_event")
+              .select(["id", "kind", "resolved_at", "last_error"])
+              .where("id", "=", driftEventId)
+              .forUpdate()
+              .executeTakeFirst(),
+            trx
+              .selectFrom("outbox_task")
+              .select("requested_by")
+              .where("id", "=", task.id)
+              .executeTakeFirst(),
+            trx
+              .selectFrom("target_system")
+              .select("name")
+              .where("id", "=", systemId)
+              .executeTakeFirst(),
+          ]);
+          drift = driftRow;
+          if (currentTask !== undefined) {
+            requestedBy = currentTask.requested_by;
+          }
+          if (systemRow) {
+            systemName = systemRow.name;
+          }
+          if (drift !== undefined && drift.resolved_at !== null) {
+            return { taskResult: { result: "skipped" as const } };
+          }
+          if (requestedBy === null) {
+            const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
+            const effective = resolveEffectiveReconcileMode({
+              entitlementMode: "enforce",
+              systemCeiling,
+              globalCeiling: deps.config.reconcileCeiling,
+            });
+            if (effective.mode !== "enforce") {
+              if (drift && drift.kind === "account") {
+                await audit(
+                  trx,
+                  SYSTEM_ACTOR,
+                  {
+                    action: AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
+                    objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                    objectId: Number(drift.id),
+                    details: {
+                      mode: "automatic",
+                      skipReason: effective.reason,
+                      operation: task.operation,
+                      taskId: Number(task.id),
+                      systemCode,
+                      systemName,
+                      systemCeiling,
+                      effectiveMode: effective.mode,
+                      ...(deps.config.reconcileCeiling !== undefined
+                        ? { globalCeiling: deps.config.reconcileCeiling }
+                        : {}),
+                    },
+                  },
+                  { clock: ctx.clock, secretValues },
+                );
+              }
+              return { taskResult: { result: "skipped" as const } };
+            }
+            if (drift && drift.last_error !== null) {
+              return { taskResult: { result: "skipped" as const } };
+            }
+          }
+        }
         if ((isOffboardingDisableTask(task) || isDriftTask) && person?.status !== "disabled") {
           // Reactivated before this offboarding/drift task (or its retry) ran: leave account active.
           return {
@@ -1043,7 +1219,7 @@ export function registerAccountHandlers(
 
         await trx
           .updateTable("external_account")
-          .set({ disabled_at: ctx.clock.now() })
+          .set({ disabled_at: now })
           .where("id", "=", account.id)
           .execute();
 
@@ -1126,6 +1302,56 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
+        if (drift && drift.kind === "account" && drift.resolved_at === null) {
+          await trx
+            .updateTable("drift_event")
+            .set({ resolved_at: now, resolution: "enforced", last_error: null })
+            .where("id", "=", drift.id)
+            .where("resolved_at", "is", null)
+            .execute();
+
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.DRIFT_RESOLVED,
+              objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+              objectId: Number(drift.id),
+              details: {
+                reason: "reconcile_enforced",
+                operation: "disable_account",
+                result: finalResult,
+                systemCode,
+                systemName,
+                accountId: Number(account.id),
+                externalId: account.external_id,
+                ...(account.login !== null ? { accountLogin: account.login } : {}),
+                ...(person
+                  ? {
+                      personId: Number(person.id),
+                      personLogin: person.login,
+                      personName: person.full_name,
+                    }
+                  : { personId: Number(task.personId) }),
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          if (deps.notifier) {
+            await deps.notifier.notify(trx, {
+              event: "drift.account_disabled",
+              dedupeKey: `drift.account_disabled:${drift.id}`,
+              payload: {
+                personName: person?.full_name ?? account.login ?? account.external_id,
+                systemName,
+                resolvedAt: now.toISOString(),
+              },
+            });
+          }
+        }
+
         if (
           remainingMemberships.length > 0 ||
           remainingDirectRoles.length > 0 ||
@@ -1172,6 +1398,7 @@ export function registerAccountHandlers(
 
       return outcome.taskResult;
     },
+    onFailure: (trx, task, error, ctx) => recordAccountDriftFailure(trx, task, error, deps, ctx),
   });
 
   registry.register("enable_account", {
@@ -1199,9 +1426,10 @@ export function registerAccountHandlers(
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
+        const now = ctx.clock.now();
         const person = await trx
           .selectFrom("person")
-          .select(["id", "status", "email"])
+          .select(["id", "login", "full_name", "status", "email"])
           .where("id", "=", task.personId)
           .forUpdate()
           .executeTakeFirst();
@@ -1209,6 +1437,82 @@ export function registerAccountHandlers(
           throw new TaskError("permanent", `Person ${task.personId} not found`, {
             code: "unknown",
           });
+        }
+        const driftEventId = extractDriftEventId(task);
+        const isDriftTask = driftEventId !== null;
+        let drift:
+          | { id: string; kind: string; resolved_at: Date | null; last_error: string | null }
+          | undefined;
+        let requestedBy: string | null = task.requestedBy;
+        let systemName = systemConfig?.name ?? systemCode;
+        if (driftEventId !== null) {
+          const [driftRow, currentTask, systemRow] = await Promise.all([
+            trx
+              .selectFrom("drift_event")
+              .select(["id", "kind", "resolved_at", "last_error"])
+              .where("id", "=", driftEventId)
+              .forUpdate()
+              .executeTakeFirst(),
+            trx
+              .selectFrom("outbox_task")
+              .select("requested_by")
+              .where("id", "=", task.id)
+              .executeTakeFirst(),
+            trx
+              .selectFrom("target_system")
+              .select("name")
+              .where("id", "=", systemId)
+              .executeTakeFirst(),
+          ]);
+          drift = driftRow;
+          if (currentTask !== undefined) {
+            requestedBy = currentTask.requested_by;
+          }
+          if (systemRow) {
+            systemName = systemRow.name;
+          }
+          if (drift !== undefined && drift.resolved_at !== null) {
+            return { result: "skipped" as const };
+          }
+          if (requestedBy === null) {
+            const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
+            const effective = resolveEffectiveReconcileMode({
+              entitlementMode: "enforce",
+              systemCeiling,
+              globalCeiling: deps.config.reconcileCeiling,
+            });
+            if (effective.mode !== "enforce") {
+              if (drift && drift.kind === "account") {
+                await audit(
+                  trx,
+                  SYSTEM_ACTOR,
+                  {
+                    action: AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
+                    objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                    objectId: Number(drift.id),
+                    details: {
+                      mode: "automatic",
+                      skipReason: effective.reason,
+                      operation: task.operation,
+                      taskId: Number(task.id),
+                      systemCode,
+                      systemName,
+                      systemCeiling,
+                      effectiveMode: effective.mode,
+                      ...(deps.config.reconcileCeiling !== undefined
+                        ? { globalCeiling: deps.config.reconcileCeiling }
+                        : {}),
+                    },
+                  },
+                  { clock: ctx.clock, secretValues },
+                );
+              }
+              return { result: "skipped" as const };
+            }
+            if (drift && drift.last_error !== null) {
+              return { result: "skipped" as const };
+            }
+          }
         }
         // Offboarded again before the task ran: the account must stay disabled.
         if (person.status === "disabled") {
@@ -1242,7 +1546,6 @@ export function registerAccountHandlers(
           person.email,
         );
         // Offboarding disables excluded and bot accounts too, so only drift enforcement keeps them disabled.
-        const isDriftTask = isDriftAccountTask(task);
         if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError(
             "permanent",
@@ -1287,6 +1590,52 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
+        if (drift && drift.kind === "account" && drift.resolved_at === null) {
+          await trx
+            .updateTable("drift_event")
+            .set({ resolved_at: now, resolution: "enforced", last_error: null })
+            .where("id", "=", drift.id)
+            .where("resolved_at", "is", null)
+            .execute();
+
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.DRIFT_RESOLVED,
+              objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+              objectId: Number(drift.id),
+              details: {
+                reason: "reconcile_enforced",
+                operation: "enable_account",
+                result: enabled.result,
+                systemCode,
+                systemName,
+                accountId: Number(account.id),
+                externalId: account.external_id,
+                ...(account.login !== null ? { accountLogin: account.login } : {}),
+                personId: Number(person.id),
+                personLogin: person.login,
+                personName: person.full_name,
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          if (deps.notifier) {
+            await deps.notifier.notify(trx, {
+              event: "drift.account_enabled",
+              dedupeKey: `drift.account_enabled:${drift.id}`,
+              payload: {
+                personName: person.full_name,
+                systemName,
+                resolvedAt: now.toISOString(),
+              },
+            });
+          }
+        }
+
         return { result: enabled.result, externalId: account.external_id };
       });
 
@@ -1296,6 +1645,7 @@ export function registerAccountHandlers(
 
       return outcome;
     },
+    onFailure: (trx, task, error, ctx) => recordAccountDriftFailure(trx, task, error, deps, ctx),
   });
 
   return registry;

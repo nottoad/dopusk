@@ -1425,4 +1425,230 @@ describe("worker reconcile run after snapshot refresh", () => {
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
     }
   }, 60_000);
+
+  it("auto-enforces account state (A2 enable, B2 disable) under enforce and enqueues zero tasks when DOPUSK_RECONCILE_CEILING=observe overrides system enforce", async () => {
+    const source = config.systems.find((system) => system.code === "fake-sys");
+    if (!source) {
+      throw new Error("Missing system fixture");
+    }
+    const enfSystem = {
+      ...source,
+      code: "acct-enf-sys",
+      name: "Account Enforce System",
+      type: "keycloak",
+      reconcileCeiling: "enforce" as const,
+      connection: {
+        baseUrl: "https://idp.example.com",
+        realm: "acct-enf",
+      },
+    };
+    const enfConfig: AppConfig = { ...config, systems: [...config.systems, enfSystem] };
+    const globalObserveConfig: AppConfig = { ...enfConfig, reconcileCeiling: "observe" };
+    await syncTargetSystems(tdb.appDb, enfConfig.systems);
+    const sysRow = await tdb.appDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", enfSystem.code)
+      .executeTakeFirstOrThrow();
+
+    const a2Person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "enf.a2.person",
+        full_name: "Enforce A2 Person",
+        email: "enf.a2.person@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const b2Person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "enf.b2.person",
+        full_name: "Enforce B2 Person",
+        email: "enf.b2.person@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const a2Acc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "kc-enf-a2",
+        login: "enf.a2.person",
+        person_id: a2Person.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const b2Acc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "kc-enf-b2",
+        login: "enf.b2.person",
+        person_id: b2Person.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const accountEnabled = new Map<string, boolean>([
+      ["kc-enf-a2", false],
+      ["kc-enf-b2", true],
+    ]);
+    const enfConnector = new (class extends SnapshotConnector {
+      override async listObjects(): Promise<readonly ExternalObject[]> {
+        return [
+          {
+            kind: "account",
+            externalId: "kc-enf-a2",
+            name: "enf.a2.person",
+            attrs: {
+              email: "enf.a2.person@example.com",
+              enabled: accountEnabled.get("kc-enf-a2") ?? false,
+            },
+          },
+          {
+            kind: "account",
+            externalId: "kc-enf-b2",
+            name: "enf.b2.person",
+            attrs: {
+              email: "enf.b2.person@example.com",
+              enabled: accountEnabled.get("kc-enf-b2") ?? true,
+            },
+          },
+        ];
+      }
+
+      async enableAccount(account: { externalId: string }) {
+        const prev = accountEnabled.get(account.externalId);
+        accountEnabled.set(account.externalId, true);
+        return { result: prev ? ("already" as const) : ("changed" as const) };
+      }
+
+      async disableAccount(account: { externalId: string }) {
+        const prev = accountEnabled.get(account.externalId);
+        accountEnabled.set(account.externalId, false);
+        return { result: prev === false ? ("already" as const) : ("changed" as const) };
+      }
+    })({
+      accounts: [],
+      groups: {},
+      members: {},
+      capabilities: ["enableAccount", "disableAccount"],
+    });
+
+    // 1. Global DOPUSK_RECONCILE_CEILING=observe overrides system enforce -> zero tasks enqueued.
+    const observeWorker = await startWorker(globalObserveConfig, () => enfConnector);
+    try {
+      expect((await refresh(enfSystem.code)).status).toBe("done");
+      const runs = await runRows(enfSystem.code);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ ceiling: "observe", account_found: 2, enforced: 0 });
+      const tasks = await tdb.appDb
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("system_id", "=", sysRow.id)
+        .where("operation", "in", ["enable_account", "disable_account"])
+        .execute();
+      expect(tasks).toEqual([]);
+    } finally {
+      await observeWorker.stop();
+    }
+
+    // 2. Effective enforce -> full worker enqueues and executes enable_account + disable_account,
+    // closes both drift rows as enforced, and emits notifications.
+    const enforceWorker = createWorker({
+      config: enfConfig,
+      db: tdb.appDb,
+      clock,
+      boss,
+      resolveConnector: () => enfConnector,
+      port: 0,
+      hostname: "127.0.0.1",
+      pollingIntervalSeconds: 0.5,
+      schedules: [],
+    });
+    await enforceWorker.start();
+    try {
+      clock.advanceBy(60_000);
+      expect((await refresh(enfSystem.code)).status).toBe("done");
+
+      const runs = await runRows(enfSystem.code);
+      expect(runs[runs.length - 1]).toMatchObject({
+        ceiling: "enforce",
+        account_found: 2,
+        enforced: 2,
+      });
+
+      const tasks = await tdb.appDb
+        .selectFrom("outbox_task")
+        .select(["id", "operation", "person_id"])
+        .where("system_id", "=", sysRow.id)
+        .where("operation", "in", ["enable_account", "disable_account"])
+        .orderBy("id")
+        .execute();
+      expect(tasks).toHaveLength(2);
+      for (const task of tasks) {
+        const completed = await waitForTask(tdb, Number(task.id));
+        expect(completed.status).toBe("done");
+      }
+
+      expect(accountEnabled.get("kc-enf-a2")).toBe(true);
+      expect(accountEnabled.get("kc-enf-b2")).toBe(false);
+
+      const drifts = await tdb.appDb
+        .selectFrom("drift_event")
+        .select(["id", "external_account_id", "resolution", "resolved_at"])
+        .where("external_account_id", "in", [a2Acc.id, b2Acc.id])
+        .where("kind", "=", "account")
+        .execute();
+      expect(drifts).toHaveLength(2);
+      expect(drifts.every((d) => d.resolution === "enforced" && d.resolved_at !== null)).toBe(true);
+
+      const notifs = await tdb.appDb
+        .selectFrom("notification")
+        .select(["event", "dedupe_key"])
+        .where("event", "in", ["drift.account_enabled", "drift.account_disabled"])
+        .execute();
+      expect(notifs.map((n) => n.event).sort()).toEqual([
+        "drift.account_disabled",
+        "drift.account_enabled",
+      ]);
+    } finally {
+      await enforceWorker.stop();
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where(
+          "notification_id",
+          "in",
+          tdb.ownerDb
+            .selectFrom("notification")
+            .select("id")
+            .where("event", "in", ["drift.account_enabled", "drift.account_disabled"]),
+        )
+        .execute();
+      await tdb.ownerDb
+        .deleteFrom("notification")
+        .where("event", "in", ["drift.account_enabled", "drift.account_disabled"])
+        .execute();
+      await tdb.ownerDb.deleteFrom("outbox_task").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("drift_event")
+        .where("external_account_id", "in", [a2Acc.id, b2Acc.id])
+        .execute();
+      await tdb.ownerDb.deleteFrom("reconcile_run").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_object").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_account").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("person")
+        .where("id", "in", [a2Person.id, b2Person.id])
+        .execute();
+      await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
+    }
+  }, 60_000);
 });

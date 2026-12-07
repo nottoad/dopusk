@@ -188,6 +188,35 @@ function makeSampleEvents(): NotifyEventInput[] {
       },
     },
     {
+      event: "drift.account_enabled",
+      dedupeKey: "evt-account-enabled",
+      payload: {
+        personName: "Elena Sokolova",
+        systemName: "Keycloak",
+        resolvedAt: SAMPLE_DATE,
+      },
+    },
+    {
+      event: "drift.account_disabled",
+      dedupeKey: "evt-account-disabled",
+      payload: {
+        personName: "Elena Sokolova",
+        systemName: "GitLab",
+        resolvedAt: SAMPLE_DATE,
+      },
+    },
+    {
+      event: "drift.account_failed",
+      dedupeKey: "evt-account-failed",
+      payload: {
+        driftEventId: "77",
+        personName: "Elena Sokolova",
+        systemName: "GitLab",
+        occurredAt: SAMPLE_DATE,
+        reasonCode: "account_ldap_blocked",
+      },
+    },
+    {
       event: "secret.expiring",
       dedupeKey: "evt-15",
       payload: {
@@ -577,6 +606,61 @@ describe("@dopusk/notify templates and adapters", () => {
     });
     expect(unknownFailureEn.body).toContain("cause not identified");
     expect(unknownFailureEn.body).not.toContain("raw_internal_sql_error");
+  });
+
+  it("renders drift.account_enabled, drift.account_disabled, and drift.account_failed in EN and RU", () => {
+    for (const locale of ["en", "ru"] as const) {
+      const enabled = renderNotification({
+        event: "drift.account_enabled",
+        payload: {
+          personName: "Elena Sokolova",
+          systemName: "Keycloak",
+          resolvedAt: SAMPLE_DATE,
+        },
+        channel: "access-ops",
+        baseUrl: "https://dopusk.example.com",
+        locale,
+        occurredAt: new Date(SAMPLE_DATE),
+      });
+      expect(enabled.title).toContain("Elena Sokolova");
+      expect(enabled.body).toContain("Keycloak");
+      expect(enabled.link).toBe("https://dopusk.example.com/drift");
+
+      const disabled = renderNotification({
+        event: "drift.account_disabled",
+        payload: {
+          personName: "Elena Sokolova",
+          systemName: "GitLab",
+          resolvedAt: SAMPLE_DATE,
+        },
+        channel: "access-ops",
+        baseUrl: "https://dopusk.example.com",
+        locale,
+        occurredAt: new Date(SAMPLE_DATE),
+      });
+      expect(disabled.title).toContain("Elena Sokolova");
+      expect(disabled.body).toContain("GitLab");
+      expect(disabled.link).toBe("https://dopusk.example.com/drift");
+
+      const failed = renderNotification({
+        event: "drift.account_failed",
+        payload: {
+          driftEventId: "77",
+          personName: "Elena Sokolova",
+          systemName: "GitLab",
+          occurredAt: SAMPLE_DATE,
+          reasonCode: "account_ldap_blocked",
+        },
+        channel: "access-ops",
+        baseUrl: "https://dopusk.example.com",
+        locale,
+        occurredAt: new Date(SAMPLE_DATE),
+      });
+      expect(failed.title).toContain("Elena Sokolova");
+      expect(failed.body).toContain("GitLab");
+      expect(failed.body).not.toContain("account_ldap_blocked");
+      expect(failed.link).toBe("https://dopusk.example.com/drift?item=77");
+    }
   });
 
   it("delivers via pachka, webhook, log, and none adapters and redacts webhook URLs on failure", async () => {

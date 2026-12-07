@@ -276,6 +276,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
       {
         config: deps.config,
         resolveConnector,
+        notifier,
         secretValues,
         logger,
         onSecretRejected: (systemCode, error) =>
