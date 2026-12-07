@@ -1337,6 +1337,24 @@ describe("core drift read, accept, and account linking", () => {
     secrets:
       agentClientKeyEnv: VPN_DRIFT_MTLS_KEY
     reconcileCeiling: observe
+  - code: tailscale
+    name: Tailscale
+    type: tailscale
+    connection:
+      oauthClientId: example-client
+      scope:
+        groups: [staff]
+    secrets:
+      oauthClientSecretEnv: TS_DRIFT_SECRET
+    reconcileCeiling: observe
+  - code: gitlab-empty
+    name: GitLab Empty
+    type: gitlab
+    connection:
+      baseUrl: https://gitlab-empty.example.com
+    secrets:
+      token: GL_EMPTY_SECRET
+    reconcileCeiling: observe
 `,
     });
 
@@ -1489,6 +1507,169 @@ describe("core drift read, accept, and account linking", () => {
       .returning("id")
       .executeTakeFirstOrThrow();
 
+    // Derived-directory system (Tailscale) whose snapshot DOES contain kind='account' objects,
+    // plus a missing drift row for an account absent from both accounts and memberships.
+    const tsSys = await db
+      .insertInto("target_system")
+      .values({ code: "tailscale", name: "Tailscale", connector_type: "tailscale", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tsEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: tsSys.id,
+        code: "ts-staff",
+        name: "Tailscale Staff",
+        external_ref: JSON.stringify({ object: "group:staff" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tsRun = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: tsSys.id,
+        ceiling: "observe",
+        status: "done",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: tsSys.id,
+        kind: "account",
+        external_id: "other@example.com",
+        name: "other@example.com",
+        attrs: JSON.stringify({ login: "other@example.com", status: "active" }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const tsGoneAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: tsSys.id,
+        external_id: "gone@example.com",
+        login: "gone@example.com",
+        person_id: carolPersonId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tsGrant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: carolPersonId,
+        entitlement_id: tsEnt.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tsMissingDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: tsRun.id,
+        entitlement_id: tsEnt.id,
+        kind: "missing",
+        grant_id: tsGrant.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // External-directory system with no kind='account' snapshot rows yet -> must not report not_in_system.
+    const emptyGlSys = await db
+      .insertInto("target_system")
+      .values({ code: "gitlab-empty", name: "GitLab Empty", connector_type: "gitlab", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const emptyGlEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: emptyGlSys.id,
+        code: "gl-empty-ent",
+        name: "GitLab Empty Ent",
+        external_ref: JSON.stringify({ object: "group:empty/core" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const emptyGlRun = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: emptyGlSys.id,
+        ceiling: "observe",
+        status: "done",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const emptyGlAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: emptyGlSys.id,
+        external_id: "gl-empty-acc",
+        login: "empty.user",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const emptyGlDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: emptyGlRun.id,
+        entitlement_id: emptyGlEnt.id,
+        kind: "extra",
+        external_account_id: emptyGlAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Account with disabled_at set and no kind='account' snapshot object (on a system without account snapshot)
+    // still reports disabled_by_dopusk.
+    const vpnDisabledAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: vpnSys.id,
+        external_id: "vpn.disabled@example.com",
+        login: "vpn.disabled@example.com",
+        person_id: null,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnDisabledDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: vpnRun.id,
+        entitlement_id: vpnEnt.id,
+        kind: "extra",
+        external_account_id: vpnDisabledAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
     const listed = await listDrift(
       tdb.appDb,
       adminActor(),
@@ -1508,6 +1689,18 @@ describe("core drift read, accept, and account linking", () => {
     const glMemberRow = listed.items.find((item) => item.id === Number(glMemberOnlyDrift.id));
     expect(glMemberRow?.account?.id).toBe(Number(glMemberOnlyAcc.id));
     expect(glMemberRow?.account?.sourceState).toBeUndefined();
+
+    const tsMissingRow = listed.items.find((item) => item.id === Number(tsMissingDrift.id));
+    expect(tsMissingRow?.account?.id).toBe(Number(tsGoneAcc.id));
+    expect(tsMissingRow?.account?.sourceState).toBeUndefined();
+
+    const emptyGlRow = listed.items.find((item) => item.id === Number(emptyGlDrift.id));
+    expect(emptyGlRow?.account?.id).toBe(Number(emptyGlAcc.id));
+    expect(emptyGlRow?.account?.sourceState).toBeUndefined();
+
+    const vpnDisabledRow = listed.items.find((item) => item.id === Number(vpnDisabledDrift.id));
+    expect(vpnDisabledRow?.account?.id).toBe(Number(vpnDisabledAcc.id));
+    expect(vpnDisabledRow?.account?.sourceState).toBe("disabled_by_dopusk");
   });
 
   it("listDrift clears disabled_by_dopusk when a newer snapshot reports enabled: true and keeps it while the snapshot is older", async () => {

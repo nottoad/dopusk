@@ -58,6 +58,8 @@ describe("drift disabled account state and bulk removal", () => {
       disabledByDopusk: "Disabled by dopusk",
       notInSystem: "Not in system",
       removeAllBtn: "Remove all access (2)",
+      dialogDescription:
+        "All 2 open extra access items in GitLab for former.dev will be removed. No link to a person is required.",
       observeHint: "In observe mode, dopusk does not remove access automatically",
       unlinkedHint: "link it to a person first",
     },
@@ -67,6 +69,8 @@ describe("drift disabled account state and bulk removal", () => {
       disabledByDopusk: "Отключена dopusk",
       notInSystem: "Нет в системе",
       removeAllBtn: "Снять все доступы (2)",
+      dialogDescription:
+        "У former.dev в GitLab будут сняты все 2 открытых лишних доступа. Привязка к сотруднику не требуется.",
       observeHint: "В режиме наблюдения dopusk сам не снимает доступ",
       unlinkedHint: "сначала привяжите к сотруднику",
     },
@@ -78,6 +82,7 @@ describe("drift disabled account state and bulk removal", () => {
       disabledByDopusk,
       notInSystem,
       removeAllBtn,
+      dialogDescription,
       observeHint,
       unlinkedHint,
     }) => {
@@ -202,9 +207,9 @@ describe("drift disabled account state and bulk removal", () => {
       const actionButton = screen.getByRole("button", { name: removeAllBtn });
       fireEvent.click(actionButton);
 
-      const dialogButtons = await screen.findAllByRole("button", { name: removeAllBtn });
-      const confirmButton = dialogButtons[dialogButtons.length - 1];
-      if (!confirmButton) throw new Error("Expected confirmation button");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).getByText(dialogDescription)).toBeTruthy();
+      const confirmButton = within(dialog).getByRole("button", { name: removeAllBtn });
       fireEvent.click(confirmButton);
 
       await waitFor(() => {
@@ -218,15 +223,23 @@ describe("drift disabled account state and bulk removal", () => {
       locale: "en" as const,
       moreActions: "More actions",
       removeAllOne: "Remove all access (1)",
+      singularDescriptions: [
+        "1 open extra access item in GitLab for active.unlinked will be removed. No link to a person is required.",
+        "1 open extra access item in GitLab for active.linked will be removed. No link to a person is required.",
+      ],
     },
     {
       locale: "ru" as const,
       moreActions: "Ещё действия",
       removeAllOne: "Снять все доступы (1)",
+      singularDescriptions: [
+        "У active.unlinked в GitLab будет снят 1 открытый лишний доступ. Привязка к сотруднику не требуется.",
+        "У active.linked в GitLab будет снят 1 открытый лишний доступ. Привязка к сотруднику не требуется.",
+      ],
     },
   ])(
     "exposes Remove all access (1) for active accounts with N=1 and sends bulk POST in $locale",
-    async ({ locale, moreActions, removeAllOne }) => {
+    async ({ locale, moreActions, removeAllOne, singularDescriptions }) => {
       const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
       const enforcedAccountIds: string[] = [];
       const polledTaskIds: number[] = [];
@@ -333,6 +346,9 @@ describe("drift disabled account state and bulk removal", () => {
         fireEvent.click(menuItem);
 
         const dialog = await screen.findByRole("alertdialog");
+        const expectedDescription = singularDescriptions[index];
+        if (!expectedDescription) throw new Error("Expected singular description");
+        expect(within(dialog).getByText(expectedDescription)).toBeTruthy();
         const confirmButton = within(dialog).getByRole("button", { name: removeAllOne });
         fireEvent.click(confirmButton);
 

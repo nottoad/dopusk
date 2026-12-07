@@ -13,6 +13,7 @@ import {
   createWorkerRunner,
   getTaskStatus,
   listAdminSystems,
+  listDrift,
   listSnapshotObjects,
   requestSystemCheck,
   requestSystemRefresh,
@@ -1177,5 +1178,127 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
       .where("id", "=", person.id)
       .executeTakeFirstOrThrow();
     expect(synced).toEqual({ full_name: "Anna Ivanova", email: "sync.worker@example.com" });
+  }, 30_000);
+
+  it("refresh_snapshot stamps seen_at with read-start time so a disable during listing keeps disabled_by_dopusk", async () => {
+    const config = buildConfig();
+    const raceClock = new ManualClock("2026-11-10T10:00:00.000Z");
+    const readStartedAt = raceClock.now();
+
+    const ent = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: "snap-race-ent",
+        name: "Snap Race Ent",
+        external_ref: JSON.stringify({ object: "/snap-race" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: systemId,
+        ceiling: "observe",
+        status: "done",
+        started_at: readStartedAt,
+        finished_at: readStartedAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const acc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: "snap-race-user",
+        login: "snap.race",
+        person_id: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const drift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: ent.id,
+        kind: "extra",
+        external_account_id: acc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const fake = new FakeConnector({ accounts: [], groups: {}, roles: [], members: {} });
+    const connector: FakeConnector = Object.assign(Object.create(fake), {
+      listObjects: async () => {
+        // Simulate disable_account completing after listObjects started, before applySystemSnapshot runs.
+        raceClock.set("2026-11-10T10:00:05.000Z");
+        await tdb.ownerDb
+          .updateTable("external_account")
+          .set({ disabled_at: raceClock.now() })
+          .where("id", "=", acc.id)
+          .execute();
+        raceClock.set("2026-11-10T10:00:30.000Z");
+        return [
+          {
+            kind: "account",
+            externalId: "snap-race-user",
+            name: "snap.race",
+            attrs: { login: "snap.race", enabled: true },
+          },
+        ];
+      },
+      listMembers: async () => [],
+    });
+
+    serverMode = "all-404";
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config,
+      resolveConnector: () => connector,
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock: raceClock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    await runner.start();
+    try {
+      const { taskId } = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "fake-sys");
+      const row = await waitForTask(tdb, taskId);
+      expect(row.status).toBe("done");
+    } finally {
+      await runner.stop();
+    }
+
+    const snapObj = await tdb.ownerDb
+      .selectFrom("external_object")
+      .select("seen_at")
+      .where("system_id", "=", systemId)
+      .where("kind", "=", "account")
+      .where("external_id", "=", "snap-race-user")
+      .executeTakeFirstOrThrow();
+    expect(snapObj.seen_at.toISOString()).toBe(readStartedAt.toISOString());
+
+    const listed = await listDrift(tdb.appDb, actor, { open: true, limit: 100 }, { config });
+    const driftRow = listed.items.find((item) => item.id === Number(drift.id));
+    expect(driftRow?.account?.sourceState).toBe("disabled_by_dopusk");
   }, 30_000);
 });
