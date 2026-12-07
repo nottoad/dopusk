@@ -1,4 +1,5 @@
 import { type AppConfig, getEffectiveSystemCeiling, systemClock } from "@dopusk/config";
+import type { Connector } from "@dopusk/connector-kit";
 import {
   type Clock,
   createOutbox,
@@ -23,6 +24,7 @@ export type WorkerReconcileDb = DopuskDatabase | DbTransaction;
 export interface ReconcileHandlerDeps {
   config: AppConfig;
   boss: PgBoss;
+  resolveConnector?: (systemCode: string) => Connector;
   secretValues?: readonly string[];
   logger?: WorkerLogger;
 }
@@ -173,7 +175,14 @@ export function withReconcileAfterSnapshot(
     }
 
     const defaults = await loadDefaultProtectedAccounts(ctx.db, deps.config, systemId, ctx.clock);
-    const schema = getConnectorSchema(systemConfig.type, systemConfig.connection);
+    let schema = getConnectorSchema(systemConfig.type, systemConfig.connection);
+    if (!schema && deps.resolveConnector) {
+      try {
+        schema = deps.resolveConnector(systemConfig.code).describe();
+      } catch {
+        schema = undefined;
+      }
+    }
     const membershipProtectedAccounts = collectMembershipProtectedAccounts({
       defaults,
       schema,
@@ -199,6 +208,7 @@ export function withReconcileAfterSnapshot(
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
       secretValues,
+      logger: deps.logger,
     });
     if (result.status === "failed") {
       deps.logger?.error("reconcile run failed", { system: system.code, error: result.error });

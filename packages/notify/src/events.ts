@@ -16,6 +16,9 @@ export const NOTIFICATION_EVENTS = [
   "drift.detected",
   "drift.extra_removed",
   "drift.regrant_failed",
+  "drift.account_enabled",
+  "drift.account_disabled",
+  "drift.account_failed",
   "secret.expiring",
   "secret.rejected",
   "vpn.device_created",
@@ -144,6 +147,23 @@ export const notificationPayloadSchemas = {
   "drift.regrant_failed": z.object({
     driftEventId: idString.optional(),
     resource: nonEmptyString,
+    systemName: nonEmptyString,
+    occurredAt: isoString,
+    reasonCode: nonEmptyString,
+  }),
+  "drift.account_enabled": z.object({
+    personName: nonEmptyString,
+    systemName: nonEmptyString,
+    resolvedAt: isoString,
+  }),
+  "drift.account_disabled": z.object({
+    personName: nonEmptyString,
+    systemName: nonEmptyString,
+    resolvedAt: isoString,
+  }),
+  "drift.account_failed": z.object({
+    driftEventId: idString.optional(),
+    personName: nonEmptyString,
     systemName: nonEmptyString,
     occurredAt: isoString,
     reasonCode: nonEmptyString,

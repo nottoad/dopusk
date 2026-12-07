@@ -2,8 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { PgBoss } from "pg-boss";
+import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import { getConnectorSchema } from "../../src/connector-schemas";
-import { createOutbox } from "../../src/outbox";
+import { createOutbox, outboxIdempotencyKey } from "../../src/outbox";
 import { type ReconcileNotifierEvent, runSystemReconcile } from "../../src/reconcile";
 import type { ReconcileRunOptions } from "../../src/reconcile/run";
 
@@ -503,5 +504,244 @@ describe("account state drift observation", () => {
     });
     expect({ ...derivedResult }).toMatchObject({ status: "done", accountFound: 0 });
     expect(await accountDriftRows()).toEqual([]);
+  });
+
+  it("enqueues enable_account (A2) and disable_account (B2) with audit and enforced count under ceiling enforce, and deduplicates while queued", async () => {
+    const activePersonId = await seedPerson("enforce.active.disabled", "active");
+    const activeAccountId = await seedLinkedAccount({
+      externalId: "kc-enf-a2",
+      login: "enforce.active.disabled",
+      personId: activePersonId,
+      snapshotAttrs: { email: "enforce.active.disabled@example.com", enabled: false },
+    });
+
+    const disabledPersonId = await seedPerson("enforce.disabled.enabled", "disabled");
+    const disabledAccountId = await seedLinkedAccount({
+      externalId: "kc-enf-b2",
+      login: "enforce.disabled.enabled",
+      personId: disabledPersonId,
+      disabledAt: new Date("2026-10-01T09:00:00.000Z"),
+      snapshotAttrs: { email: "enforce.disabled.enabled@example.com", enabled: true },
+    });
+
+    const first = await run({ ceiling: "enforce" });
+    expect({ ...first }).toMatchObject({
+      status: "done",
+      accountFound: 2,
+      newAccountFound: 2,
+      enforced: 2,
+    });
+
+    const drifts = await accountDriftRows();
+    expect(drifts).toHaveLength(2);
+    const a2Drift = drifts.find((row) => row.external_account_id === activeAccountId);
+    const b2Drift = drifts.find((row) => row.external_account_id === disabledAccountId);
+    if (!a2Drift || !b2Drift) {
+      throw new Error("Expected both A2 and B2 account drift rows");
+    }
+
+    const tasks = await tdb.appDb
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("system_id", "=", systemId)
+      .where("operation", "in", ["enable_account", "disable_account"])
+      .orderBy("id")
+      .execute();
+    expect(tasks).toHaveLength(2);
+    const enableTask = tasks.find((task) => task.operation === "enable_account");
+    const disableTask = tasks.find((task) => task.operation === "disable_account");
+    expect(enableTask).toMatchObject({
+      person_id: activePersonId,
+      system_id: systemId,
+      requested_by: null,
+      idempotency_key: outboxIdempotencyKey.enableAccount(activePersonId, systemId, a2Drift.id),
+      payload: { driftEventId: Number(a2Drift.id) },
+    });
+    expect(disableTask).toMatchObject({
+      person_id: disabledPersonId,
+      system_id: systemId,
+      requested_by: null,
+      idempotency_key: outboxIdempotencyKey.disableAccount(disabledPersonId, systemId, b2Drift.id),
+      payload: { driftEventId: Number(b2Drift.id) },
+    });
+
+    const runRow = await tdb.appDb
+      .selectFrom("reconcile_run")
+      .select(["enforced", "account_found"])
+      .where("id", "=", first.status === "done" ? first.runId : "")
+      .executeTakeFirstOrThrow();
+    expect(runRow).toEqual({ enforced: 2, account_found: 2 });
+
+    const auditRows = await tdb.appDb
+      .selectFrom("audit_event")
+      .select(["action", "object_type", "object_id", "details"])
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT)
+      .where("object_id", "in", [a2Drift.id, b2Drift.id])
+      .orderBy("id")
+      .execute();
+    expect(auditRows).toHaveLength(2);
+    expect(auditRows.map((row) => row.details)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          mode: "automatic",
+          operation: "enable_account",
+          accountId: Number(activeAccountId),
+          personId: Number(activePersonId),
+        }),
+        expect.objectContaining({
+          mode: "automatic",
+          operation: "disable_account",
+          accountId: Number(disabledAccountId),
+          personId: Number(disabledPersonId),
+        }),
+      ]),
+    );
+
+    // Repeat run while tasks are queued: zero new tasks enqueued.
+    const second = await run({ ceiling: "enforce" });
+    expect({ ...second }).toMatchObject({ status: "done", enforced: 0 });
+    const tasksAfter = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("system_id", "=", systemId)
+      .where("operation", "in", ["enable_account", "disable_account"])
+      .execute();
+    expect(tasksAfter).toHaveLength(2);
+  });
+
+  it("enqueues zero account tasks under observe or when the connector lacks enable/disable capabilities", async () => {
+    const activePersonId = await seedPerson("observe.active", "active");
+    await seedLinkedAccount({
+      externalId: "kc-obs-a2",
+      login: "observe.active",
+      personId: activePersonId,
+      snapshotAttrs: { email: "observe.active@example.com", enabled: false },
+    });
+    const disabledPersonId = await seedPerson("observe.disabled", "disabled");
+    await seedLinkedAccount({
+      externalId: "kc-obs-b2",
+      login: "observe.disabled",
+      personId: disabledPersonId,
+      disabledAt: new Date("2026-10-01T09:00:00.000Z"),
+      snapshotAttrs: { email: "observe.disabled@example.com", enabled: true },
+    });
+
+    const observeResult = await run({ ceiling: "observe" });
+    expect({ ...observeResult }).toMatchObject({
+      status: "done",
+      accountFound: 2,
+      newAccountFound: 2,
+      enforced: 0,
+    });
+    expect(
+      await tdb.appDb
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("system_id", "=", systemId)
+        .where("operation", "in", ["enable_account", "disable_account"])
+        .execute(),
+    ).toEqual([]);
+
+    // Unsupported connector (Google Workspace cannot enable or disable accounts) even under enforce.
+    const unsupportedResult = await run({
+      ceiling: "enforce",
+      schema: getConnectorSchema("google-workspace"),
+    });
+    expect({ ...unsupportedResult }).toMatchObject({
+      status: "done",
+      accountFound: 2,
+      enforced: 0,
+    });
+    expect(
+      await tdb.appDb
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("system_id", "=", systemId)
+        .where("operation", "in", ["enable_account", "disable_account"])
+        .execute(),
+    ).toEqual([]);
+  });
+
+  it("suppresses automatic re-enqueue while last_error is set for unchanged observation and resumes when observation changes", async () => {
+    const personId = await seedPerson("err.suppress", "active");
+    await seedLinkedAccount({
+      externalId: "kc-err-sup",
+      login: "err.suppress",
+      personId,
+      snapshotAttrs: { email: "err.suppress@example.com", enabled: false },
+    });
+
+    // Open the drift row under observe, then simulate a permanent worker failure recording last_error.
+    await run({ ceiling: "observe" });
+    const [drift] = await accountDriftRows();
+    if (!drift) {
+      throw new Error("Expected open account drift row");
+    }
+    await tdb.ownerDb
+      .updateTable("drift_event")
+      .set({ last_error: "account_ldap_blocked" })
+      .where("id", "=", drift.id)
+      .execute();
+
+    // Unchanged observation under enforce -> suppressed, zero tasks, last_error preserved.
+    const suppressed = await run({ ceiling: "enforce" });
+    expect({ ...suppressed }).toMatchObject({
+      status: "done",
+      accountFound: 1,
+      enforced: 0,
+    });
+    const [afterSuppress] = await accountDriftRows();
+    expect(afterSuppress?.last_error).toBe("account_ldap_blocked");
+    expect(
+      await tdb.appDb
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("system_id", "=", systemId)
+        .where("operation", "in", ["enable_account", "disable_account"])
+        .execute(),
+    ).toEqual([]);
+
+    // Observation changes (person disabled, snapshot now enabled: true) -> clears last_error and enqueues disable_account.
+    await tdb.ownerDb
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", personId)
+      .execute();
+    await tdb.ownerDb
+      .updateTable("external_object")
+      .set({
+        attrs: JSON.stringify({ email: "err.suppress@example.com", enabled: true }),
+        seen_at: new Date("2026-10-01T10:15:00.000Z"),
+      })
+      .where("system_id", "=", systemId)
+      .where("external_id", "=", "kc-err-sup")
+      .execute();
+
+    clock.advanceBy(15 * 60_000);
+    const resumed = await run({
+      ceiling: "enforce",
+      snapshotTime: new Date("2026-10-01T10:15:00.000Z"),
+    });
+    expect({ ...resumed }).toMatchObject({
+      status: "done",
+      accountFound: 1,
+      enforced: 1,
+    });
+    const [afterResume] = await accountDriftRows();
+    expect(afterResume?.last_error).toBeNull();
+    const tasks = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select(["operation", "person_id", "payload"])
+      .where("system_id", "=", systemId)
+      .where("operation", "in", ["enable_account", "disable_account"])
+      .execute();
+    expect(tasks).toEqual([
+      {
+        operation: "disable_account",
+        person_id: personId,
+        payload: { driftEventId: Number(drift.id) },
+      },
+    ]);
   });
 });

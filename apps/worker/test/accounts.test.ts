@@ -18,6 +18,7 @@ import {
   enqueueOutboxTask,
 } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, type Json, migratePgBoss } from "@dopusk/db";
+import { createNotifier } from "@dopusk/notify";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { registerAccountHandlers } from "../src/handlers/accounts";
 import {
@@ -2715,7 +2716,7 @@ describe("worker ensure_account and disable_account handlers", () => {
         attempts: 1,
         last_error: null,
         result: null,
-        requested_by: null,
+        requested_by: "1",
         created_at: clock.now(),
         finished_at: null,
       },
@@ -2838,7 +2839,7 @@ describe("worker ensure_account and disable_account handlers", () => {
         attempts: 1,
         last_error: null,
         result: null,
-        requested_by: null,
+        requested_by: "1",
         created_at: clock.now(),
         finished_at: null,
       },
@@ -2894,7 +2895,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           attempts: 1,
           last_error: null,
           result: null,
-          requested_by: null,
+          requested_by: "1",
           created_at: clock.now(),
           finished_at: null,
         },
@@ -3002,7 +3003,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           attempts: 1,
           last_error: null,
           result: null,
-          requested_by: null,
+          requested_by: "1",
           created_at: clock.now(),
           finished_at: null,
         },
@@ -3064,7 +3065,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           attempts: 1,
           last_error: null,
           result: null,
-          requested_by: null,
+          requested_by: "1",
           created_at: clock.now(),
           finished_at: null,
         },
@@ -3188,4 +3189,448 @@ describe("worker ensure_account and disable_account handlers", () => {
       .executeTakeFirstOrThrow();
     expect(extAfter.disabled_at).toBeNull();
   }, 15_000);
+
+  it("drift enable_account and disable_account close drift as enforced with audit + notification, record last_error on permanent failure, and enforce ceiling on automatic tasks", async () => {
+    const enforceConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    reconcileCeiling: enforce",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "notify:",
+          "  channels:",
+          "    - name: ops-log",
+          "      adapter: log",
+          "  routes:",
+          '    "*": ops-log',
+          "",
+        ].join("\n"),
+      },
+    );
+    const observeOverrideConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        DOPUSK_RECONCILE_CEILING: "observe",
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    reconcileCeiling: enforce",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "notify:",
+          "  channels:",
+          "    - name: ops-log",
+          "      adapter: log",
+          "  routes:",
+          '    "*": ops-log',
+          "",
+        ].join("\n"),
+      },
+    );
+
+    const notifier = createNotifier({ boss: apiBoss, config: enforceConfig });
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: idpSystemId,
+        started_at: clock.now(),
+        finished_at: clock.now(),
+        status: "done",
+        ceiling: "enforce",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const makeDriftRow = async (
+      accountId: string,
+      actualEnabled: boolean,
+      expectedEnabled: boolean,
+    ) =>
+      (
+        await tdb.ownerDb
+          .insertInto("drift_event")
+          .values({
+            run_id: run.id,
+            entitlement_id: null,
+            kind: "account",
+            external_account_id: accountId,
+            grant_id: null,
+            detected_at: clock.now(),
+            details: JSON.stringify({ accountState: { actualEnabled, expectedEnabled } }),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+    const ctx = {
+      db: tdb.appDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 0,
+    };
+
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: enforceConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      notifier,
+      onSecretRejected: async () => {},
+    });
+    const enableHandler = registry.getInternal("enable_account");
+    const disableHandler = registry.getInternal("disable_account");
+    if (!enableHandler || !disableHandler) {
+      throw new Error("Missing enable_account or disable_account handler");
+    }
+
+    // 1. A2 enable_account (already enabled -> still closes drift as enforced + audit + notify)
+    const activePerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift14-a2-user",
+        full_name: "Drift14 A2 User",
+        email: "drift14-a2-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const a2Acc = idpConnector.seedAccount("drift14-a2-user", "drift14-a2-user@example.com");
+    a2Acc.enabled = true; // triggers `already` from connector
+    const a2Ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: a2Acc.externalId,
+        login: a2Acc.login,
+        person_id: activePerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const a2DriftId = await makeDriftRow(a2Ext.id, false, true);
+
+    clock.advanceBy(60_000);
+    const a2Res = await enableHandler.execute(
+      {
+        id: "999101",
+        operation: "enable_account",
+        grant_id: null,
+        person_id: activePerson.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: { driftEventId: Number(a2DriftId) },
+        idempotency_key: `enable_account:${activePerson.id}:${idpSystemId}:drift:${a2DriftId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      ctx,
+    );
+    expect(a2Res).toEqual({ result: "already", externalId: a2Acc.externalId });
+
+    const a2DriftAfter = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolution", "resolved_at", "last_error"])
+      .where("id", "=", a2DriftId)
+      .executeTakeFirstOrThrow();
+    expect(a2DriftAfter).toEqual({
+      resolution: "enforced",
+      resolved_at: clock.now(),
+      last_error: null,
+    });
+    const a2Audit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select(["action", "details"])
+      .where("action", "=", AUDIT_ACTION.DRIFT_RESOLVED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT)
+      .where("object_id", "=", a2DriftId)
+      .executeTakeFirst();
+    expect(a2Audit?.details).toMatchObject({
+      reason: "reconcile_enforced",
+      operation: "enable_account",
+      result: "already",
+    });
+    const a2Notif = await tdb.appDb
+      .selectFrom("notification")
+      .select(["event", "payload"])
+      .where("dedupe_key", "=", `drift.account_enabled:${a2DriftId}`)
+      .executeTakeFirst();
+    expect(a2Notif).toMatchObject({
+      event: "drift.account_enabled",
+      payload: {
+        personName: "Drift14 A2 User",
+        systemName: "Keycloak IdP",
+        resolvedAt: clock.now().toISOString(),
+      },
+    });
+
+    // 2. B2 disable_account closes drift as enforced + audit + notification
+    const disabledPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift14-b2-user",
+        full_name: "Drift14 B2 User",
+        email: "drift14-b2-user@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const b2Acc = idpConnector.seedAccount("drift14-b2-user", "drift14-b2-user@example.com");
+    b2Acc.enabled = true;
+    const b2Ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: b2Acc.externalId,
+        login: b2Acc.login,
+        person_id: disabledPerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const b2DriftId = await makeDriftRow(b2Ext.id, true, false);
+
+    clock.advanceBy(60_000);
+    const b2Res = await disableHandler.execute(
+      {
+        id: "999102",
+        operation: "disable_account",
+        grant_id: null,
+        person_id: disabledPerson.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: { driftEventId: Number(b2DriftId) },
+        idempotency_key: `disable_account:${disabledPerson.id}:${idpSystemId}:drift:${b2DriftId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      ctx,
+    );
+    expect(b2Res).toEqual({ result: "changed", externalId: b2Acc.externalId });
+
+    const b2DriftAfter = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolution", "resolved_at", "last_error"])
+      .where("id", "=", b2DriftId)
+      .executeTakeFirstOrThrow();
+    expect(b2DriftAfter).toEqual({
+      resolution: "enforced",
+      resolved_at: clock.now(),
+      last_error: null,
+    });
+    const b2Audit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select(["action", "details"])
+      .where("action", "=", AUDIT_ACTION.DRIFT_RESOLVED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT)
+      .where("object_id", "=", b2DriftId)
+      .executeTakeFirst();
+    expect(b2Audit?.details).toMatchObject({
+      reason: "reconcile_enforced",
+      operation: "disable_account",
+      result: "changed",
+    });
+    const b2Notif = await tdb.appDb
+      .selectFrom("notification")
+      .select(["event", "payload"])
+      .where("dedupe_key", "=", `drift.account_disabled:${b2DriftId}`)
+      .executeTakeFirst();
+    expect(b2Notif).toMatchObject({
+      event: "drift.account_disabled",
+      payload: {
+        personName: "Drift14 B2 User",
+        systemName: "Keycloak IdP",
+        resolvedAt: clock.now().toISOString(),
+      },
+    });
+
+    // 3. Permanent failure records drift_event.last_error and emits drift.account_failed
+    const failPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift14-fail-user",
+        full_name: "Drift14 Fail User",
+        email: "drift14-fail-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const failAcc = idpConnector.seedAccount("drift14-fail-user", "drift14-fail-user@example.com");
+    failAcc.enabled = false;
+    const failExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: failAcc.externalId,
+        login: failAcc.login,
+        person_id: failPerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const failDriftId = await makeDriftRow(failExt.id, false, true);
+
+    const onFailure = enableHandler.onFailure;
+    if (!onFailure) {
+      throw new Error("Expected enable_account onFailure handler");
+    }
+    await tdb.appDb.transaction().execute((trx) =>
+      onFailure(
+        trx,
+        {
+          id: "999103",
+          operation: "enable_account",
+          grant_id: null,
+          person_id: failPerson.id,
+          system_id: idpSystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: { driftEventId: Number(failDriftId) },
+          idempotency_key: `enable_account:${failPerson.id}:${idpSystemId}:drift:${failDriftId}`,
+          status: "failed",
+          attempts: 1,
+          last_error: "LDAP blocked",
+          result: null,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: clock.now(),
+        },
+        { kind: "permanent", code: "account_ldap_blocked", message: "LDAP blocked" },
+        { clock },
+      ),
+    );
+    const failDriftAfter = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolution", "resolved_at", "last_error"])
+      .where("id", "=", failDriftId)
+      .executeTakeFirstOrThrow();
+    expect(failDriftAfter).toEqual({
+      resolution: null,
+      resolved_at: null,
+      last_error: "account_ldap_blocked",
+    });
+    const failNotif = await tdb.appDb
+      .selectFrom("notification")
+      .select(["event", "payload"])
+      .where("dedupe_key", "=", "drift.account_failed:999103")
+      .executeTakeFirst();
+    expect(failNotif).toMatchObject({
+      event: "drift.account_failed",
+      payload: {
+        driftEventId: failDriftId,
+        personName: "Drift14 Fail User",
+        systemName: "Keycloak IdP",
+        reasonCode: "account_ldap_blocked",
+      },
+    });
+
+    // 4. Worker ceiling guard skips automatic (requested_by: null) drift task when global ceiling is observe
+    const observeRegistry = registerAccountHandlers(createOutboxRegistry(), {
+      config: observeOverrideConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      notifier,
+      onSecretRejected: async () => {},
+    });
+    const observeEnableHandler = observeRegistry.getInternal("enable_account");
+    if (!observeEnableHandler) {
+      throw new Error("Missing observe enable_account handler");
+    }
+    const callsBeforeSkip = idpConnector.enableCalls;
+    const skippedRes = await observeEnableHandler.execute(
+      {
+        id: "999104",
+        operation: "enable_account",
+        grant_id: null,
+        person_id: failPerson.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: { driftEventId: Number(failDriftId) },
+        idempotency_key: `enable_account:${failPerson.id}:${idpSystemId}:drift:${failDriftId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      ctx,
+    );
+    expect(skippedRes).toEqual({ result: "skipped" });
+    expect(idpConnector.enableCalls).toBe(callsBeforeSkip);
+    const skipAudit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT)
+      .where("object_id", "=", failDriftId)
+      .executeTakeFirst();
+    expect(skipAudit?.details).toMatchObject({
+      mode: "automatic",
+      skipReason: "global_ceiling",
+      operation: "enable_account",
+    });
+  }, 20_000);
 });

@@ -83,7 +83,7 @@ Migration 010 carries saved GitLab membership levels forward with the catalog re
 Switch entitlements from `observe` to `enforce` (and raise `systems[].reconcileCeiling` to `enforce`) only after all open drift on those items is resolved. Start with low-impact entitlements before enabling `enforce` on sensitive access.
 
 > [!WARNING]
-> `enforce` mode has no safety brake, threshold limit, or delayed execution: on every reconciliation run, `worker` automatically removes all `extra` memberships and re-grants all `missing` memberships for entitlements whose effective mode is `enforce`.
+> `enforce` mode has no safety brake, threshold limit, or delayed execution: on every reconciliation run, `worker` automatically removes all `extra` memberships, re-grants all `missing` memberships for entitlements whose effective mode is `enforce`, and enforces the enabled state of linked accounts on capable connectors (re-enabling active people's externally disabled accounts and re-disabling offboarded people's externally enabled accounts). To block an active person, offboard them in dopusk rather than disabling their account directly in the target system.
 
 To halt automatic enforcement across all systems immediately without editing individual catalog items or system settings, set `DOPUSK_RECONCILE_CEILING=observe` (or `off`) and restart `worker`.
 
