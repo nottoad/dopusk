@@ -9,7 +9,13 @@ import type { Selectable, Transaction } from "kysely";
 import { sql } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
-import { identityLinkTrustedFor, normalizeEmail, requireAdmin, type UserActor } from "../auth";
+import {
+  addressKeepsIdentityLinkTrusted,
+  identityLinkTrustedFor,
+  normalizeEmail,
+  requireAdmin,
+  type UserActor,
+} from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 
@@ -430,6 +436,12 @@ async function addressFreeFor(
   return holder === undefined;
 }
 
+// Only employees and guests carry an address eligible for sign-in; legacy and service rows do
+// not donate an address to a kept person with an empty email.
+function canDonateEmail(source: MergePerson): boolean {
+  return source.kind === "employee" || source.kind === "guest";
+}
+
 async function resolveKeptEmail(
   db: MergeDb,
   target: MergePerson,
@@ -438,21 +450,23 @@ async function resolveKeptEmail(
   if (target.email !== null) {
     return target.email;
   }
-  if (source.email !== null && (await addressFreeFor(db, target, source, source.email))) {
+  if (
+    source.email !== null &&
+    canDonateEmail(source) &&
+    (await addressFreeFor(db, target, source, source.email))
+  ) {
     return source.email;
   }
   return null;
 }
 
 // The identity account that will belong to the kept person and whose sign-in trust rests on the
-// address of its current holder and would drop under the kept person's final address. Read before
-// any row moves.
+// address of its current holder. Read before any row moves so `synced_email` follows A's address.
 async function trustedIdentityLink(
   trx: Transaction<DB>,
   identitySystem: string,
   targetId: string,
   sourceId: string,
-  keptEmail: string | null,
 ): Promise<{ id: string; synced_email: string | null } | undefined> {
   return trx
     .selectFrom("external_account")
@@ -462,18 +476,10 @@ async function trustedIdentityLink(
     .where("target_system.code", "=", identitySystem)
     .where("external_account.person_id", "in", [targetId, sourceId])
     .where((eb) =>
-      eb.and([
-        identityLinkTrustedFor(eb, {
-          personIds: [sql.ref("external_account.person_id")],
-          email: sql.ref("person.email"),
-        }),
-        eb.not(
-          identityLinkTrustedFor(eb, {
-            personIds: [sql.val(targetId), sql.val(sourceId)],
-            email: sql.val(keptEmail),
-          }),
-        ),
-      ]),
+      addressKeepsIdentityLinkTrusted(eb, {
+        personIds: [sql.ref("external_account.person_id")],
+        email: sql.ref("person.email"),
+      }),
     )
     .executeTakeFirst();
 }
@@ -520,6 +526,7 @@ export async function mergePersons(
       if (
         target.email === null &&
         source.email !== null &&
+        canDonateEmail(source) &&
         (target.kind === "employee" || target.kind === "guest")
       ) {
         const lockEmail = normalizeEmail(source.email);
@@ -537,13 +544,7 @@ export async function mergePersons(
           blockers,
         });
       }
-      const link = await trustedIdentityLink(
-        trx,
-        options.identitySystem,
-        target.id,
-        source.id,
-        keptEmail,
-      );
+      const link = await trustedIdentityLink(trx, options.identitySystem, target.id, source.id);
       const moved = await moveRows(trx, target, source, clock.now());
 
       const profile: Partial<Record<ProfileField, string>> = {};

@@ -32,6 +32,7 @@ type PersonSeed = {
 const connectorSchemas: ConnectorSchemaMap = {
   "merge-ext-a": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "external" },
   "merge-ext-b": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "external" },
+  "merge-ssh": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "derived" },
   "merge-vpn": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "derived" },
 };
 
@@ -261,6 +262,7 @@ describe("admin merges one person into another", () => {
     kind: "account" | "group" | "membership",
     externalId: string,
     parentExternalId = "",
+    attrs: string | Record<string, unknown> = "{}",
   ): Promise<void> {
     await db
       .insertInto("external_object")
@@ -270,7 +272,7 @@ describe("admin merges one person into another", () => {
         parent_external_id: parentExternalId,
         external_id: externalId,
         name: externalId,
-        attrs: "{}",
+        attrs: typeof attrs === "string" ? attrs : JSON.stringify(attrs),
         seen_at: clock.now(),
       })
       .execute();
@@ -656,7 +658,7 @@ describe("admin merges one person into another", () => {
       systemOwners: 1,
       notifications: 1,
       outboxPeople: 2,
-      outboxRequesters: 2,
+      outboxRequesters: 3,
       settings: 1,
       covers: 1,
       vpnDevices: 1,
@@ -743,6 +745,27 @@ describe("admin merges one person into another", () => {
     expect(await personRow(kept)).toMatchObject({ email: null, status: "active" });
     expect(await personRow(legacy)).toMatchObject({ email: null, merged_into: kept });
     expect((await personRow(holder)).email).toBe("holder.third@example.com");
+
+    // Even when nobody holds the address, a legacy or service source never fills A's empty email.
+    for (const kind of ["legacy", "service"] as const) {
+      const address = `${kind}.only@example.com`;
+      const noEmail = await seedPerson(`merge.kept.${kind}-no-fill`);
+      const nonEmployee = await seedPerson(`merge.source.${kind}-no-fill`, {
+        email: address,
+        kind,
+      });
+      await mergePersons(tdb.appDb, admin, Number(noEmail), Number(nonEmployee), options());
+      expect(await personRow(noEmail)).toMatchObject({ email: null, status: "active" });
+      expect(await personRow(nonEmployee)).toMatchObject({ email: null, merged_into: noEmail });
+      expect(
+        await evaluateOidcSignIn(tdb.appDb, {
+          action: "create-user",
+          email: address,
+          emailVerified: true,
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "registration_closed" });
+    }
   });
 
   it("refuses when both people have an account in one system and lists each shared system", async () => {
@@ -765,7 +788,7 @@ describe("admin merges one person into another", () => {
     const second = await seedEntitlement(systems.extB, "conflict-second");
     const closed = await seedEntitlement(systems.extA, "conflict-closed");
     await seedGrant(target, first, "active");
-    await seedGrant(source, first, "revoking");
+    const sourceFirst = await seedGrant(source, first, "revoking");
     await seedGrant(target, second, "pending");
     await seedGrant(source, second, "active");
     await seedGrant(target, closed, "revoked");
@@ -773,6 +796,7 @@ describe("admin merges one person into another", () => {
     await expectRefused({ target, source }, [
       { reason: "merge_open_grant_conflict", entitlementId: Number(first) },
       { reason: "merge_open_grant_conflict", entitlementId: Number(second) },
+      { reason: "merge_in_progress", grantId: Number(sourceFirst) },
     ]);
   });
 
@@ -918,21 +942,26 @@ describe("admin merges one person into another", () => {
   it("lists every broken rule of one pair in rule order and changes nothing", async () => {
     const target = String(adminPersonId);
     const source = await seedPerson("merge.source.everything", {
+      kind: "legacy",
       status: "disabled",
       email: "everything.source@example.com",
     });
     const third = await seedPerson("merge.third.everything");
     await seedAccount(systems.extA, "everything:kept", target);
     await seedAccount(systems.extA, "everything:source", source);
+    const derivedAccount = await seedAccount(systems.ssh, "ssh:everything", source);
     const conflict = await seedEntitlement(systems.extA, "everything-conflict");
     const inFlight = await seedEntitlement(systems.extA, "everything-in-flight");
     const derived = await seedEntitlement(systems.vpn, "everything-derived");
     const owned = await seedEntitlement(systems.extB, "everything-owned");
     const decidedEntitlement = await seedEntitlement(systems.extA, "everything-decided");
+    const identityImported = await seedEntitlement(systems.identity, "everything-identity");
     await seedGrant(target, conflict, "active");
     await seedGrant(source, conflict, "active");
     const inFlightGrant = await seedGrant(source, inFlight, "pending");
     const derivedGrant = await seedGrant(source, derived, "active");
+    await seedGrant(source, identityImported, "active");
+    const untrustedAccount = await seedAccount(systems.identity, "idp:everything", source);
     const personTask = await seedTask(
       "ensure_account",
       { personId: source, systemId: systems.extA },
@@ -958,7 +987,9 @@ describe("admin merges one person into another", () => {
       { reason: "merge_open_request", requestId: Number(openRequest.requestId) },
       { reason: "merge_same_item_decision", requestItemId: Number(decided.itemId) },
       { reason: "merge_derived_account_grant", grantId: Number(derivedGrant) },
+      { reason: "merge_derived_account_row", accountId: Number(derivedAccount) },
       { reason: "merge_owner_request_conflict", requestId: Number(ownedRequest.requestId) },
+      { reason: "merge_identity_link_untrusted", accountId: Number(untrustedAccount) },
       { reason: "merge_person_disabled", personId: Number(source) },
       { reason: "own_account", personId: adminPersonId },
     ]);
@@ -976,8 +1007,10 @@ describe("admin merges one person into another", () => {
     await seedRequest(source, source, read);
     const foreign = await seedRequest(third, third, read);
     const keptForeign = await seedRequest(third, third, owned);
+    const keptForeignExtra = await seedRequest(third, third, read);
     await seedApproval(foreign.itemId, source, 1);
     await seedApproval(keptForeign.itemId, target, 1);
+    await seedApproval(keptForeignExtra.itemId, target, 1);
     await db
       .insertInto("entitlement_owner")
       .values([
@@ -1076,6 +1109,44 @@ describe("admin merges one person into another", () => {
         personId: target,
       });
     }
+
+    // (3) Even when the snapshot also confirmed the address, the mark is updated so later
+    // unconfirmed address changes keep working.
+    const verifiedTarget = await seedPerson("merge.kept.link-verified-and-marked", {
+      email: "link.verified.kept@example.com",
+    });
+    const verifiedSource = await seedPerson("merge.source.link-verified-and-marked", {
+      email: "link.verified.source@example.com",
+    });
+    const verifiedImport = await seedEntitlement(systems.identity, "link-verified-import");
+    await seedGrant(verifiedSource, verifiedImport, "active");
+    await seedAccount(
+      systems.identity,
+      "idp:link-verified-and-marked",
+      verifiedSource,
+      "link.verified.source@example.com",
+    );
+    await seedSnapshotObject(systems.identity, "account", "idp:link-verified-and-marked", "", {
+      emailVerified: true,
+    });
+
+    await mergePersons(tdb.appDb, admin, Number(verifiedTarget), Number(verifiedSource), options());
+
+    expect((await syncedEmailOf("idp:link-verified-and-marked")).synced_email).toBe(
+      "link.verified.kept@example.com",
+    );
+    await db
+      .updateTable("external_object")
+      .set({ attrs: "{}" })
+      .where("system_id", "=", systems.identity)
+      .where("kind", "=", "account")
+      .where("external_id", "=", "idp:link-verified-and-marked")
+      .execute();
+    expect(await signIn("idp:link-verified-and-marked")).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: verifiedTarget,
+    });
   });
 
   it("never makes a sign-in link trusted that was untrusted before the merge", async () => {

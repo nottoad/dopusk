@@ -131,6 +131,27 @@ export function isUserBanned(
   return expiresAt.getTime() > now.getTime();
 }
 
+// Whether an imported identity link is trusted through its holder's address (`null` or equal to
+// `synced_email`) and an imported grant in the system.
+export function addressKeepsIdentityLinkTrusted(
+  eb: ExpressionBuilder<DB, "external_account">,
+  holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
+): RawBuilder<boolean> {
+  const address = sql`${holder.email}::text`;
+  return sql<boolean>`coalesce((
+    (${address} is null or lower(${address}) = ${eb.ref("external_account.synced_email")})
+    and ${eb.exists(
+      eb
+        .selectFrom("access_grant")
+        .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+        .select("access_grant.id")
+        .where("access_grant.person_id", "in", holder.personIds)
+        .whereRef("entitlement.system_id", "=", "external_account.system_id")
+        .where("access_grant.origin", "=", "import"),
+    )}
+  ), false)`;
+}
+
 // Whether sign-in may land on the holder of an identity account: dopusk created the account, the
 // snapshot confirms its address, or the holder has no address other than the one this account's
 // confirmed snapshot wrote into `synced_email` and holds an imported grant in the system.
@@ -140,19 +161,9 @@ export function identityLinkTrustedFor(
   eb: ExpressionBuilder<DB, "external_account">,
   holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
 ): RawBuilder<boolean> {
-  const address = sql`${holder.email}::text`;
   return sql<boolean>`coalesce((
     ${eb.ref("external_account.created_by_dopusk")}
-    or ((${address} is null or lower(${address}) = ${eb.ref("external_account.synced_email")})
-      and ${eb.exists(
-        eb
-          .selectFrom("access_grant")
-          .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-          .select("access_grant.id")
-          .where("access_grant.person_id", "in", holder.personIds)
-          .whereRef("entitlement.system_id", "=", "external_account.system_id")
-          .where("access_grant.origin", "=", "import"),
-      )})
+    or ${addressKeepsIdentityLinkTrusted(eb, holder)}
     or ${eb.exists(
       eb
         .selectFrom("external_object")
