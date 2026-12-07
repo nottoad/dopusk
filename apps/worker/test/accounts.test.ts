@@ -2489,8 +2489,10 @@ describe("worker ensure_account and disable_account handlers", () => {
   it("disable_account keeps disabled_at and the disable audit event when removeAccountDirectRoles throws a permanent error", async () => {
     const rejectedSystems: string[] = [];
     const { handlerConfig, disableHandler, runDisable, seedAccount } =
-      createDirectRoleDisableHarness(async (code) => {
-        rejectedSystems.push(code);
+      createDirectRoleDisableHarness(async (code, error) => {
+        if (error instanceof ConnectorSecretRejectedError) {
+          rejectedSystems.push(code);
+        }
       });
     secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
     secondaryConnector.refusedDirectRoles.clear();
@@ -2546,6 +2548,7 @@ describe("worker ensure_account and disable_account handlers", () => {
         result: "changed",
         directRolesError: "system_denied",
       });
+      expect(rejectedSystems).toEqual([]);
 
       // Secret rejection still rolls back the transaction and reports the rejected secret.
       const rejectedAcc = await seedAccount("offb-direct-roles-secret-rej", ["realm:app-viewer"]);
