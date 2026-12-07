@@ -21,6 +21,10 @@ const peopleSearchSchema = z.object({
     .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
     .optional()
     .catch(undefined),
+  showMerged: z
+    .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
+    .optional()
+    .catch(undefined),
 });
 
 export const Route = createFileRoute("/people/")({
@@ -35,6 +39,7 @@ function PeopleDirectoryRoute() {
   const statusFilter: PeopleStatusFilter = search.status ?? "all";
   const kindFilter: PeopleKindFilter = search.kind ?? "all";
   const showOffboarded = Boolean(search.showOffboarded);
+  const showMerged = Boolean(search.showMerged);
 
   return (
     <PeopleDirectoryView
@@ -42,6 +47,7 @@ function PeopleDirectoryRoute() {
       statusFilter={statusFilter}
       kindFilter={kindFilter}
       showOffboarded={showOffboarded}
+      showMerged={showMerged}
       onQueryChange={(nextQ) =>
         void navigate({
           search: (prev) => ({
@@ -72,6 +78,14 @@ function PeopleDirectoryRoute() {
           search: (prev) => ({
             ...prev,
             showOffboarded: nextShow ? true : undefined,
+          }),
+        })
+      }
+      onShowMergedChange={(nextShow) =>
+        void navigate({
+          search: (prev) => ({
+            ...prev,
+            showMerged: nextShow ? true : undefined,
           }),
         })
       }

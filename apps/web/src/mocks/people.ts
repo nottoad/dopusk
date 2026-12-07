@@ -132,6 +132,18 @@ const PERSON_9 = createPersonDirectoryItem({
   email: "svetlana.lebedeva@example.com",
 });
 
+const PERSON_16 = createPersonDirectoryItem({
+  id: 16,
+  login: "oleg.kuznetsov.old",
+  fullName: "Oleg Kuznetsov (legacy)",
+  kind: "legacy",
+  status: "disabled",
+  title: "Engineering Manager",
+  team: "Platform",
+  email: undefined,
+  mergedInto: createSecondPersonSummary(),
+});
+
 export const MOCK_PEOPLE_DIRECTORY: readonly PersonDirectoryItem[] = [
   PERSON_1,
   PERSON_2,
@@ -142,6 +154,7 @@ export const MOCK_PEOPLE_DIRECTORY: readonly PersonDirectoryItem[] = [
   PERSON_7,
   PERSON_8,
   PERSON_9,
+  PERSON_16,
 ];
 
 export function getMockPeopleDirectory(): readonly PersonDirectoryItem[] {
@@ -281,6 +294,22 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
           createdByDopusk: false,
         }),
       ],
+    });
+  }
+
+  if (item.mergedInto) {
+    return createPersonCard({
+      person: {
+        ...item,
+        createdAt: "2026-07-01T09:00:00Z",
+        disabledAt: "2026-11-10T12:00:00Z",
+      },
+      owns: [],
+      grants: [],
+      history: [],
+      authUser: undefined,
+      accounts: [],
+      offboarding: undefined,
     });
   }
 
@@ -700,6 +729,7 @@ export const devPeopleHandlers = [
     const q = search.get("q")?.trim().toLowerCase() ?? "";
     const status = search.get("status");
     const kind = search.get("kind");
+    const includeMerged = search.get("includeMerged") === "true";
 
     const items = getMockPeopleDirectory().map((base) => {
       const card = statefulCards.get(base.id);
@@ -710,12 +740,14 @@ export const devPeopleHandlers = [
             title: card.person.title,
             team: card.person.team,
             status: card.person.status,
+            ...(card.person.mergedInto ? { mergedInto: card.person.mergedInto } : {}),
           }
         : base;
     });
 
     const filtered = items
       .filter((item) => {
+        if (!includeMerged && item.mergedInto) return false;
         if (status && item.status !== status) return false;
         if (kind && item.kind !== kind) return false;
         return (

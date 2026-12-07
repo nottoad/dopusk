@@ -17,6 +17,7 @@ import {
   grantOriginSchema,
   grantStatusSchema,
   isoDatetimeSchema,
+  optionalQueryBoolean,
   optionalQueryString,
   outboxStatusSchema,
   paramIdSchema,
@@ -38,12 +39,14 @@ export const peopleListQuerySchema = createListQuerySchema({
     status: personStatusSchema.optional(),
     kind: personKindSchema.optional(),
     email: optionalQueryString,
+    includeMerged: optionalQueryBoolean,
   },
 });
 export type PeopleListQuery = z.infer<typeof peopleListQuerySchema>;
 
 export const personDirectoryItemSchema = personSummarySchema.extend({
   email: z.string().optional(),
+  mergedInto: personSummarySchema.optional(),
 });
 export type PersonDirectoryItem = z.infer<typeof personDirectoryItemSchema>;
 

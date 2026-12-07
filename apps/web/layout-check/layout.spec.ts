@@ -595,6 +595,38 @@ for (const [locale, catalog] of [
 
         expect(await measurePanel()).toEqual({ badSurfaces: 0, clippedButtons: 0 });
       });
+
+      test(`${width}px /people/16 merged person banner fits without horizontal overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/people/16", width, catalog);
+        const banner = page.locator("main .ban.warn");
+        await expect(banner).toBeVisible();
+        const targetName = locale === "ru-RU" ? "Олег Кузнецов" : "Theo Georgiou";
+        await expect(banner.getByRole("link", { name: targetName })).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+        const bannerOverflow = await banner.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return {
+            scrollOverflow: el.scrollWidth > el.clientWidth + 1,
+            viewportOverflow: box.right > document.documentElement.clientWidth + 1,
+          };
+        });
+        expect(bannerOverflow).toEqual({ scrollOverflow: false, viewportOverflow: false });
+      });
+
+      test(`${width}px /people show merged toggle fits without horizontal overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/people", width, catalog);
+        await page.getByRole("checkbox", { name: catalog["people.showMerged"] }).click();
+        await expect(
+          page
+            .locator("main table.tbl tbody tr:not(.grp-row)")
+            .getByText(catalog["people.mergedTag"]),
+        ).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+      });
     }
 
     for (const width of [360, 1280]) {

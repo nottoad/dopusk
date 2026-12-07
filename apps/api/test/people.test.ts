@@ -1285,5 +1285,54 @@ describe("People directory, person cards and access holders API", () => {
         await call("GET", `/api/people/999999/merge-preview?sourceId=${other}`, "admin"),
       ).toMatchObject({ status: 404, body: { code: "not_found" } });
     });
+
+    it("hides merged people from GET /api/people unless includeMerged=true and exposes mergedInto on list and card", async () => {
+      const hiddenDefault = await call("GET", "/api/people?q=merge.source", "admin");
+      expect(hiddenDefault.status).toBe(200);
+      expect(
+        peopleListResponseSchema.parse(hiddenDefault.body).items.map((item) => item.id),
+      ).toEqual([keptId]);
+
+      const hiddenDisabled = await call(
+        "GET",
+        "/api/people?q=merge.source&status=disabled&includeMerged=false",
+        "admin",
+      );
+      expect(hiddenDisabled.status).toBe(200);
+      expect(peopleListResponseSchema.parse(hiddenDisabled.body).items).toEqual([]);
+
+      const shownMerged = await call(
+        "GET",
+        "/api/people?q=merge.source&includeMerged=true",
+        "admin",
+      );
+      expect(shownMerged.status).toBe(200);
+      const parsedList = peopleListResponseSchema.parse(shownMerged.body);
+      const mergedItem = parsedList.items.find((item) => item.id === sourceId);
+      expect(mergedItem).toMatchObject({
+        id: sourceId,
+        login: "merge.source",
+        status: "disabled",
+        mergedInto: {
+          id: keptId,
+          login: "merge.kept",
+          fullName: "Merge Kept",
+          kind: "employee",
+          status: "active",
+        },
+      });
+
+      const adminCardRes = await call("GET", `/api/people/${sourceId}`, "admin");
+      expect(adminCardRes.status).toBe(200);
+      expect(personCardSchema.parse(adminCardRes.body).person.mergedInto).toEqual(
+        mergedItem?.mergedInto,
+      );
+
+      const userCardRes = await call("GET", `/api/people/${sourceId}`, "alice");
+      expect(userCardRes.status).toBe(200);
+      expect(personCardSchema.parse(userCardRes.body).person.mergedInto).toEqual(
+        mergedItem?.mergedInto,
+      );
+    });
   });
 });
