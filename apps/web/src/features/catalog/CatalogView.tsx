@@ -466,6 +466,7 @@ export function CatalogView({
         <Button
           variant="secondary"
           size="sm"
+          className="catalog-cart-btn"
           aria-label={t("catalog.removeFromRequestAria", { resource: item.name })}
           onClick={() => handleRemoveFromCart(item.id)}
         >
@@ -489,6 +490,7 @@ export function CatalogView({
         <Button
           variant="secondary"
           size="sm"
+          className="catalog-cart-btn"
           aria-label={t("catalog.addToRequestAria", { resource: item.name })}
           aria-describedby={item.covered ? `catalog-coverage-${item.id}` : undefined}
           onClick={() => handleAddToCart(item)}
@@ -941,6 +943,7 @@ export function CatalogView({
                       <Button
                         variant="secondary"
                         size="sm"
+                        className="catalog-cart-btn"
                         aria-label={t("catalog.removeFromRequestAria", { resource: item.name })}
                         onClick={() => picker.onToggleItem(item)}
                       >
@@ -950,6 +953,7 @@ export function CatalogView({
                       <Button
                         variant="secondary"
                         size="sm"
+                        className="catalog-cart-btn"
                         aria-label={t("catalog.addToRequestAria", { resource: item.name })}
                         onClick={() => picker.onToggleItem(item)}
                       >
@@ -1013,6 +1017,7 @@ export function CatalogView({
           <Button
             variant="secondary"
             size="sm"
+            className="catalog-cart-btn"
             onClick={() =>
               onUpdateSearch((prev) => ({
                 ...prev,
