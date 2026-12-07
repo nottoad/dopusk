@@ -5,6 +5,7 @@ import {
   ConnectorValidationError,
   validateExternalRef,
 } from "@dopusk/connector-kit";
+import { configureLogging } from "@dopusk/observability";
 import {
   createKeycloakConnector,
   createKeycloakConnectorSchema,
@@ -1818,5 +1819,397 @@ describe("Keycloak connector client behavior", () => {
     expect(finalGroup?.clientMappings["sample-app"]?.mappings.map((r) => r.name)).toEqual([
       "sample-writer",
     ]);
+  });
+
+  describe("revoke direct role removal (unit)", () => {
+    interface StubRole {
+      id: string;
+      name: string;
+      composite?: boolean;
+      clientRole?: boolean;
+      containerId?: string;
+    }
+
+    interface StubState {
+      memberships: Set<string>;
+      realmMappings: StubRole[];
+      clientMappings: Record<string, { id: string; client: string; mappings: StubRole[] }>;
+      denyDeleteRoleStatus?: number;
+      groupExists?: boolean;
+    }
+
+    function createRevokeStub(
+      state: StubState,
+      options: {
+        directRoles?: { mode?: "remove" | "ignore"; keep?: string[] };
+        defaultRole?: StubRole;
+        defaultComposites?: Record<string, StubRole[]>;
+      } = {},
+    ) {
+      const requests: Array<{ method: string; path: string }> = [];
+      const defaultRole = options.defaultRole ?? {
+        id: "r-default-1",
+        name: "default-roles-main-1",
+        composite: true,
+        clientRole: false,
+      };
+      const defaultComposites = options.defaultComposites ?? {
+        [defaultRole.id]: [
+          { id: "r-offline", name: "offline_access", composite: false, clientRole: false },
+          {
+            id: "r-manage-account",
+            name: "manage-account",
+            composite: true,
+            clientRole: true,
+            containerId: "c-account",
+          },
+        ],
+        "r-manage-account": [
+          {
+            id: "r-manage-account-links",
+            name: "manage-account-links",
+            composite: false,
+            clientRole: true,
+            containerId: "c-account",
+          },
+        ],
+      };
+
+      const connector = createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: "https://idp.example.com",
+            realm: "main",
+            clientId: "dopusk-service",
+            ...(options.directRoles ? { directRoles: options.directRoles } : {}),
+          },
+          secrets: { clientSecretEnv: "kc-revoke-direct-unit-secret" },
+        },
+        {
+          fetch: async (input, init) => {
+            const url = new URL(String(input));
+            const method = init?.method ?? "GET";
+            requests.push({ method, path: url.pathname + url.search });
+
+            if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+              return new Response(JSON.stringify({ access_token: "tok-rev", expires_in: 300 }), {
+                status: 200,
+              });
+            }
+
+            if (url.pathname === "/admin/realms/main" && method === "GET") {
+              return new Response(JSON.stringify({ adminPermissionsEnabled: true, defaultRole }), {
+                status: 200,
+              });
+            }
+
+            if (url.pathname === "/admin/realms/main/clients" && method === "GET") {
+              const clientId = url.searchParams.get("clientId");
+              if (clientId === "dopusk-service") {
+                return new Response(JSON.stringify([{ id: "c-svc", clientId: "dopusk-service" }]), {
+                  status: 200,
+                });
+              }
+              return new Response("[]", { status: 200 });
+            }
+
+            if (
+              url.pathname === "/admin/realms/main/clients/c-svc/service-account-user" &&
+              method === "GET"
+            ) {
+              return new Response(
+                JSON.stringify({ id: "u-svc", username: "service-account-dopusk-service" }),
+                { status: 200 },
+              );
+            }
+
+            if (url.pathname === "/admin/realms/main/group-by-path/dev-team" && method === "GET") {
+              if (state.groupExists === false) {
+                return new Response("Group not found", { status: 404 });
+              }
+              return new Response(
+                JSON.stringify({ id: "g-dev", name: "dev-team", path: "/dev-team" }),
+                { status: 200 },
+              );
+            }
+
+            if (url.pathname === "/admin/realms/main/users/u-1/groups" && method === "GET") {
+              const groups = state.memberships.has("g-dev")
+                ? [{ id: "g-dev", name: "dev-team", path: "/dev-team" }]
+                : [];
+              return new Response(JSON.stringify(groups), { status: 200 });
+            }
+
+            if (
+              url.pathname === "/admin/realms/main/users/u-1/groups/g-dev" &&
+              method === "DELETE"
+            ) {
+              state.memberships.delete("g-dev");
+              return new Response("", { status: 204 });
+            }
+
+            if (url.pathname === "/admin/realms/main/users/u-1/role-mappings" && method === "GET") {
+              return new Response(
+                JSON.stringify({
+                  realmMappings: state.realmMappings,
+                  clientMappings: state.clientMappings,
+                }),
+                { status: 200 },
+              );
+            }
+
+            const compositeMatch = /^\/admin\/realms\/main\/roles-by-id\/([^/]+)\/composites$/.exec(
+              url.pathname,
+            );
+            if (compositeMatch?.[1] && method === "GET") {
+              const roleId = decodeURIComponent(compositeMatch[1]);
+              return new Response(JSON.stringify(defaultComposites[roleId] ?? []), { status: 200 });
+            }
+
+            if (
+              url.pathname === "/admin/realms/main/users/u-1/role-mappings/realm" &&
+              method === "DELETE"
+            ) {
+              if (state.denyDeleteRoleStatus !== undefined) {
+                return new Response("Forbidden", { status: state.denyDeleteRoleStatus });
+              }
+              const items = JSON.parse(String(init?.body)) as Array<{ id: string; name: string }>;
+              const removeIds = new Set(items.map((item) => item.id));
+              state.realmMappings = state.realmMappings.filter((role) => !removeIds.has(role.id));
+              return new Response("", { status: 204 });
+            }
+
+            const clientRoleDeleteMatch =
+              /^\/admin\/realms\/main\/users\/u-1\/role-mappings\/clients\/([^/]+)$/.exec(
+                url.pathname,
+              );
+            if (clientRoleDeleteMatch?.[1] && method === "DELETE") {
+              if (state.denyDeleteRoleStatus !== undefined) {
+                return new Response("Forbidden", { status: state.denyDeleteRoleStatus });
+              }
+              const clientUuid = decodeURIComponent(clientRoleDeleteMatch[1]);
+              const items = JSON.parse(String(init?.body)) as Array<{ id: string; name: string }>;
+              const removeIds = new Set(items.map((item) => item.id));
+              for (const entry of Object.values(state.clientMappings)) {
+                if (entry.id === clientUuid) {
+                  entry.mappings = entry.mappings.filter((role) => !removeIds.has(role.id));
+                }
+              }
+              return new Response("", { status: 204 });
+            }
+
+            return new Response("Not found", { status: 404 });
+          },
+        },
+      );
+
+      return { connector, requests };
+    }
+
+    it("removes membership and direct roles, returning and logging the removed role list", async () => {
+      const state: StubState = {
+        memberships: new Set(["g-dev"]),
+        realmMappings: [
+          { id: "r-default-1", name: "default-roles-main-1", composite: true },
+          { id: "r-viewer", name: "app-viewer" },
+        ],
+        clientMappings: {
+          "sample-app": {
+            id: "c-sample",
+            client: "sample-app",
+            mappings: [{ id: "cr-reader", name: "sample-reader" }],
+          },
+        },
+      };
+      const { connector } = createRevokeStub(state);
+
+      const logLines: string[] = [];
+      const disposeLogging = await configureLogging({
+        component: "test",
+        writeLine: (line) => logLines.push(line),
+      });
+      try {
+        const result = await connector.revoke(
+          { externalId: "u-1", login: "alice" },
+          {
+            object: "/dev-team",
+            realmRoles: ["app-viewer"],
+            clientRoles: [{ client: "sample-app", role: "sample-reader" }],
+          },
+        );
+        expect(result).toEqual({
+          result: "changed",
+          details: {
+            removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+          },
+        });
+      } finally {
+        await disposeLogging();
+      }
+
+      expect(state.memberships.size).toBe(0);
+      expect(state.realmMappings.map((r) => r.name)).toEqual(["default-roles-main-1"]);
+      expect(state.clientMappings["sample-app"]?.mappings).toEqual([]);
+
+      const records = logLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(
+        records.some(
+          (record) =>
+            record.userId === "u-1" &&
+            JSON.stringify(record.removedDirectRoles) ===
+              JSON.stringify(["client:sample-app:sample-reader", "realm:app-viewer"]),
+        ),
+      ).toBe(true);
+    });
+
+    it("removes direct roles without membership (and even when group is missing) then returns already on repeat", async () => {
+      const state: StubState = {
+        memberships: new Set(),
+        groupExists: false,
+        realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+        clientMappings: {},
+      };
+      const { connector } = createRevokeStub(state);
+      const ref = { object: "/dev-team", realmRoles: ["app-viewer"] };
+
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).resolves.toEqual({
+        result: "changed",
+        details: { removedDirectRoles: ["realm:app-viewer"] },
+      });
+      expect(state.realmMappings).toEqual([]);
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).resolves.toEqual({
+        result: "already",
+      });
+    });
+
+    it("keeps suffixed defaultRole and nested composite members, directRoles.keep, and other item roles", async () => {
+      const state: StubState = {
+        memberships: new Set(),
+        realmMappings: [
+          { id: "r-default-1", name: "default-roles-main-1", composite: true },
+          { id: "r-offline", name: "offline_access" },
+          { id: "r-viewer", name: "app-viewer" },
+          { id: "r-editor", name: "app-editor" },
+          { id: "r-other", name: "other-item-role" },
+        ],
+        clientMappings: {
+          account: {
+            id: "c-account",
+            client: "account",
+            mappings: [{ id: "r-manage-account-links", name: "manage-account-links" }],
+          },
+          "sample-app": {
+            id: "c-sample",
+            client: "sample-app",
+            mappings: [
+              { id: "cr-reader", name: "sample-reader" },
+              { id: "cr-writer", name: "sample-writer" },
+            ],
+          },
+        },
+      };
+      const { connector } = createRevokeStub(state, {
+        directRoles: {
+          mode: "remove",
+          keep: ["realm:app-editor", "client:sample-app:sample-reader"],
+        },
+      });
+
+      const result = await connector.revoke(
+        { externalId: "u-1" },
+        {
+          object: "/dev-team",
+          realmRoles: ["app-viewer", "app-editor", "default-roles-main-1", "offline_access"],
+          clientRoles: [
+            { client: "sample-app", role: "sample-reader" },
+            { client: "account", role: "manage-account-links" },
+          ],
+        },
+      );
+
+      expect(result).toEqual({
+        result: "changed",
+        details: { removedDirectRoles: ["realm:app-viewer"] },
+      });
+      expect(state.realmMappings.map((r) => r.name).sort()).toEqual([
+        "app-editor",
+        "default-roles-main-1",
+        "offline_access",
+        "other-item-role",
+      ]);
+      expect(state.clientMappings.account?.mappings.map((r) => r.name)).toEqual([
+        "manage-account-links",
+      ]);
+      expect(state.clientMappings["sample-app"]?.mappings.map((r) => r.name).sort()).toEqual([
+        "sample-reader",
+        "sample-writer",
+      ]);
+    });
+
+    it("removes membership then fails with permanent unmanaged_access on 403 and retryable system_unavailable on 503", async () => {
+      const state403: StubState = {
+        memberships: new Set(["g-dev"]),
+        realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+        clientMappings: {},
+        denyDeleteRoleStatus: 403,
+      };
+      const stub403 = createRevokeStub(state403);
+      await expect(
+        stub403.connector.revoke(
+          { externalId: "u-1" },
+          { object: "/dev-team", realmRoles: ["app-viewer"] },
+        ),
+      ).rejects.toMatchObject({ kind: "permanent", reason: "unmanaged_access" });
+      expect(state403.memberships.size).toBe(0);
+      expect(state403.realmMappings.map((r) => r.name)).toEqual(["app-viewer"]);
+
+      const state503: StubState = {
+        memberships: new Set(),
+        realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+        clientMappings: {},
+        denyDeleteRoleStatus: 503,
+      };
+      const stub503 = createRevokeStub(state503);
+      await expect(
+        stub503.connector.revoke(
+          { externalId: "u-1" },
+          { object: "/dev-team", realmRoles: ["app-viewer"] },
+        ),
+      ).rejects.toMatchObject({ kind: "retryable", reason: "system_unavailable" });
+    });
+
+    it("makes zero user role requests and keeps prior responses when directRoles.mode is ignore", async () => {
+      const state: StubState = {
+        memberships: new Set(["g-dev"]),
+        realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+        clientMappings: {
+          "sample-app": {
+            id: "c-sample",
+            client: "sample-app",
+            mappings: [{ id: "cr-reader", name: "sample-reader" }],
+          },
+        },
+      };
+      const { connector, requests } = createRevokeStub(state, {
+        directRoles: { mode: "ignore" },
+      });
+      const ref = {
+        object: "/dev-team",
+        realmRoles: ["app-viewer"],
+        clientRoles: [{ client: "sample-app", role: "sample-reader" }],
+      };
+
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).resolves.toEqual({
+        result: "changed",
+      });
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).resolves.toEqual({
+        result: "already",
+      });
+      expect(requests.filter((r) => r.path.includes("/role-mappings"))).toEqual([]);
+      expect(state.realmMappings.map((r) => r.name)).toEqual(["app-viewer"]);
+      expect(state.clientMappings["sample-app"]?.mappings.map((r) => r.name)).toEqual([
+        "sample-reader",
+      ]);
+    });
   });
 });
