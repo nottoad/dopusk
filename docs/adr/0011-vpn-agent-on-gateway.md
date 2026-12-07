@@ -69,5 +69,8 @@ marker on disk rejects reissue even after a loss of agent state. If a marker app
 continue accepting clients while the agent is down.
 
 Build the agent from the checkout with `bun run --cwd apps/vpn-agent build`.
-Peer import and packaging the service unit remain planned.
+OpenVPN endpoints also support `import` for easy-rsa `index.txt` adoption and
+`revoke --endpoint <id> --serial <hex>` for local revocation of an unmanaged serial,
+which is refused in `readOnly`. Live peer import for WireGuard and AmneziaWG and
+packaging the service unit remain planned.
 [OpenVPN adoption design](0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
