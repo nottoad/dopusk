@@ -94,8 +94,6 @@ interface PlannedMember {
   level: string | null;
   memberAttrs: Json | undefined;
   orphanReason?: ImportMemberOrphan["reason"];
-  // Set when the person already holds an open grant on the access item.
-  openGrant?: OpenGrant;
 }
 
 interface OpenGrant {
@@ -645,7 +643,6 @@ async function loadPlans(
         level: policy !== undefined ? actualLevel : null,
         memberAttrs: member.member_attrs,
         orphanReason: levelAllowed ? undefined : "level_not_allowed",
-        openGrant,
       });
     }
 
