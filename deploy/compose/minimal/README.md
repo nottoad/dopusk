@@ -59,7 +59,7 @@ The database lives in the volume `postgres_data`; `docker compose down -v` delet
 docker compose exec -T postgres pg_dump --no-unlogged-table-data -U dopusk -Fc dopusk > "dopusk-$(date +%F).dump"
 ```
 
-The planned VPN browser download will store sealed profile remainders awaiting pickup in `vpn_profile_pickup`. This `UNLOGGED` table will be empty after restoring a dump made with the command above or after PostgreSQL crash recovery. Its rows will also be absent on replicas. Losing pending pickups is expected. [Backup requirements](../../../docs/runbooks/README.md#requirements)
+VPN browser download stores sealed profile remainders awaiting pickup in `vpn_profile_pickup`. This `UNLOGGED` table is empty after restoring a dump made with the command above or after PostgreSQL crash recovery. Its rows are also absent on replicas. Losing pending pickups is expected. [Backup requirements](../../../docs/runbooks/README.md#requirements)
 
 Restore by following [database-restore.md](../../../docs/runbooks/database-restore.md): `docker compose stop api worker` stands in for `worker.replicas: 0`, then restore the dump with `pg_restore`, inspect the unfinished jobs and the grants past their expiry, and `docker compose up -d`. If a system reconciles in `enforce`, add `reconcileCeiling: observe` to the configuration for that first start.
 

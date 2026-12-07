@@ -14,7 +14,7 @@ dopusk поставляется как один образ контейнера,
 
 CI рендерит и валидирует все три файла вместе с chart; `bun run neutral:check` не даёт им содержать имена, адреса и секреты реальной инсталляции.
 
-Без Kubernetes [`deploy/compose/minimal`](../../deploy/compose/minimal/README.md) запускает те же три процесса на одном хосте в Docker Compose — PostgreSQL, одноразовый `migrate`, `api` и `worker` — с публичными адресами и идентификаторами клиентов в `config.yaml` и секретами в `.env`. Шаги [2](#2-realm-keycloak), [3](#3-токен-gitlab) и [8](#8-первый-вход) подходят для обоих вариантов; всё остальное на этой странице описывает chart. [`deploy/compose/full`](../../deploy/compose/full/README.md) добавляет Keycloak с демо-realm, Mailpit, Prometheus и Grafana, чтобы попробовать всё на одном хосте; это демо, не для продакшена.
+Без Kubernetes [`deploy/compose/minimal`](../../deploy/compose/minimal/README.md) запускает те же три процесса на одном хосте в Docker Compose — PostgreSQL, одноразовый `migrate`, `api` и `worker` — с публичными адресами и идентификаторами клиентов в `config.yaml` и секретами в `.env`. Для подключения шлюзов WireGuard, AmneziaWG и OpenVPN используйте [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) (см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose)); Helm chart по-прежнему отклоняет `type: vpn`. Шаги [2](#2-realm-keycloak), [3](#3-токен-gitlab) и [8](#8-первый-вход) подходят для обоих вариантов; всё остальное на этой странице описывает chart. [`deploy/compose/full`](../../deploy/compose/full/README.md) добавляет Keycloak с демо-realm, Mailpit, Prometheus и Grafana, чтобы попробовать всё на одном хосте; это демо, не для продакшена.
 
 ## Попробовать в GitHub Codespaces
 
@@ -80,6 +80,8 @@ Chart создаёт для `worker` отдельный ServiceAccount с име
 | `dopusk-migrate-secrets` | `DOPUSK_DATABASE_URL` | `migrate` | Строка подключения владельца схемы |
 
 Имена Secret, их ключей и переменных коннекторов — это values (`secrets.*`, `systems[].secrets`); в таблице — значения по умолчанию, которые сохраняют примеры. База не хранит секретов.
+
+Сами значения секретов в `systems[].connection` запрещены (ключи `agentClientKey`, `openvpnCaKey`, `openvpnTlsCryptKey`, `presharedKey`, `tlsCryptKey`, `passphrase` и подобные отклоняются при загрузке конфигурации); в `systems[].secrets` указываются только имена переменных окружения. Только `worker` читает и требует каждую переменную из `systems[].secrets` — передача секретов коннекторов в окружение `api` вызывает предупреждение при запуске, а `migrate` их не читает. Для VPN-шлюзов (включая OpenVPN) см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose) и [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml).
 
 ## Порядок установки
 
@@ -617,6 +619,34 @@ HTTPS-подключения к `api.tailscale.com` и к настроенном
 окружении `worker`. Выполните штатный шаг миграции для регистрации систем,
 затем проверьте связь и обновите снимок каждой системы в панели.
 
+## Подключение VPN-шлюза (Compose)
+
+В Helm chart поддержка VPN не включена: поле `systems[].type` в [`deploy/chart/values.schema.json`](../../deploy/chart/values.schema.json) по-прежнему отклоняет `vpn`. Разворачивайте dopusk с VPN-шлюзами (WireGuard, AmneziaWG и OpenVPN) через Docker Compose с файлами [`deploy/compose/minimal/compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`deploy/compose/minimal/config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) либо другим способом, который передаёт `config.yaml` и переменные окружения `worker` напрямую.
+
+В каталоге `deploy/compose/minimal/`:
+
+```sh
+install -m 644 config.vpn.example.yaml config.yaml
+# Задайте в .env DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD,
+# а для OpenVPN также DOPUSK_VPN_OPENVPN_CA_KEY и DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY
+docker compose -f compose.yaml -f compose.vpn.yaml config -q
+docker compose -f compose.yaml -f compose.vpn.yaml up -d
+```
+
+Файл `compose.vpn.yaml` передаёт переменные VPN и SMTP **только** в `worker` (`api` и `migrate` их не получают):
+
+| Переменная окружения | Ключ в `systems[].secrets` | Обязательность | Содержимое |
+|---|---|---|---|
+| `DOPUSK_VPN_CLIENT_KEY` | `agentClientKeyEnv` | Всегда (`type: vpn`) | Закрытый ключ mTLS-клиента `worker` в PEM |
+| `DOPUSK_VPN_OPENVPN_CA_KEY` | `openvpnCaKeyEnv` | При наличии точки `openvpn` | Закрытый ключ клиентского УЦ OpenVPN в PEM (`PKCS#1`, `PKCS#8` или `SEC1`; RSA, P-256 или P-384) |
+| `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY` | `openvpnTlsCryptKeyEnv` | При наличии точки `openvpn` | Статический ключ канала управления OpenVPN в PEM (`tls-crypt` или `tls-auth`) |
+| `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` | `openvpnCaKeyPassphraseEnv` | Только для зашифрованного принятого ключа УЦ | Парольная фраза к `openvpnCaKeyEnv` |
+| `DOPUSK_SMTP_USER`, `DOPUSK_SMTP_PASSWORD` | — | Всегда в штатном `compose.vpn.yaml` (`:?`), см. ниже | Учётные данные SMTP-релея для писем с профилями |
+
+Многострочные PEM-ключи в `.env` записываются одной строкой в двойных кавычках с экранированными переводами `\n` (например, `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`). Поле `openvpnCaKeyPassphraseEnv` в `config.yaml` оставляйте закомментированным, если ключ `openvpnCaKeyEnv` не зашифрован: `worker` требует, чтобы каждая переменная, перечисленная в `systems[].secrets`, была задана и не пуста при старте. В `compose.vpn.yaml` три переменные OpenVPN по умолчанию пусты (`:-`), чтобы установки только с WireGuard или AmneziaWG могли их не задавать. Штатный `compose.vpn.yaml` требует `DOPUSK_SMTP_USER` и `DOPUSK_SMTP_PASSWORD` через `:?`: Compose останавливается на подстановке переменных, если они не заданы или пусты. Для SMTP-релея без аутентификации уберите `userEnv` и `passwordEnv` в `config.yaml` и эти две строки из `compose.vpn.yaml`.
+
+Сборка и установка `dopusk-vpn-agent`, инициализация отдельного УЦ командой `dopusk vpn-ca init`, настройка `server.conf` и проверка описаны в [руководстве администратора](ADMIN.md#подключение-vpn-шлюза). Принятие существующего шлюза OpenVPN описано в [руководстве по внедрению](ADOPTION.md#внедрение-существующих-vpn-шлюзов).
+
 ## Публикация панели
 
 Chart публикует Service `api` (`service.port`, по умолчанию 80). Встроены два способа, оба выключены по умолчанию и не зависят друг от друга: включите тот, что есть в кластере, или ни один, если инсталляция приносит свой объект.
@@ -866,8 +896,10 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ## Справочник настроек
 
-Подключение VPN-шлюза и возможности агента этого выпуска описаны в
-[руководстве администратора](ADMIN.md#подключение-vpn-шлюза).
+Подключение VPN-шлюза и возможности агента этого выпуска описаны в разделе
+[Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose),
+[руководстве администратора](ADMIN.md#подключение-vpn-шлюза) и
+[руководстве по внедрению](ADOPTION.md#внедрение-существующих-vpn-шлюзов).
 
 Поведение и ключи секретов [`deploy/chart/values.yaml`](../../deploy/chart/values.yaml) со значениями по умолчанию; остальные ключи — в [README chart](../../deploy/chart/README.md#values). Длительности записываются как `30s`, `10m`, `12h`, `14d`.
 
@@ -893,9 +925,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
 | `systems[].code` | — | Код системы, уникальный среди систем |
 | `systems[].name` | — | Имя системы в панели |
-| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale` и `ssh-ca`. Настраивайте `kubernetes` и `vpn` в конфигурации приложения при развёртывании без этого chart |
+| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)) |
 | `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true`), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv` |
+| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | День истечения секретов; предупреждения за 30 и 7 дней |
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
 | `systems[].reconcileCeiling` | `observe` | Потолок режима сверки системы: `off`, `observe` или `enforce` |

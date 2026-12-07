@@ -12,7 +12,7 @@ The examples in [`deploy/examples/`](../deploy/examples/) are the starting point
 
 CI renders and validates the three files together with the chart; `bun run neutral:check` keeps them free of names, addresses and secrets of a real installation.
 
-Without Kubernetes, [`deploy/compose/minimal`](../deploy/compose/minimal/README.md) runs the same three processes on one host with Docker Compose — PostgreSQL, a one-shot `migrate`, `api` and `worker` — with public URLs and client IDs in `config.yaml` and secrets in `.env`. Steps [2](#2-keycloak-realm), [3](#3-gitlab-token) and [8](#8-first-sign-in) apply to both; everything else on this page describes the chart. [`deploy/compose/full`](../deploy/compose/full/README.md) adds Keycloak with a demo realm, Mailpit, Prometheus and Grafana to try everything on one host; it is a demo, not for production.
+Without Kubernetes, [`deploy/compose/minimal`](../deploy/compose/minimal/README.md) runs the same three processes on one host with Docker Compose — PostgreSQL, a one-shot `migrate`, `api` and `worker` — with public URLs and client IDs in `config.yaml` and secrets in `.env`. To connect a WireGuard, AmneziaWG, or OpenVPN gateway, use [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml) (see [Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose)); the Helm chart still rejects `type: vpn`. Steps [2](#2-keycloak-realm), [3](#3-gitlab-token) and [8](#8-first-sign-in) apply to both; everything else on this page describes the chart. [`deploy/compose/full`](../deploy/compose/full/README.md) adds Keycloak with a demo realm, Mailpit, Prometheus and Grafana to try everything on one host; it is a demo, not for production.
 
 ## Try it in GitHub Codespaces
 
@@ -78,6 +78,8 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | `dopusk-migrate-secrets` | `DOPUSK_DATABASE_URL` | `migrate` | Connection string of the schema owner |
 
 The names of the Secrets, of their keys and of the connector variables are values (`secrets.*`, `systems[].secrets`); the table shows the defaults that the examples keep. The database stores no secret.
+
+Raw secret values are forbidden inside `systems[].connection` (keys such as `agentClientKey`, `openvpnCaKey`, `openvpnTlsCryptKey`, `presharedKey`, `tlsCryptKey`, or `passphrase` are rejected at config load); `systems[].secrets` stores only environment variable names. Only `worker` reads and requires every variable named in `systems[].secrets` — setting connector secrets in `api`'s environment triggers a startup warning, and `migrate` does not read them. For VPN gateways (including OpenVPN), see [Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose) and [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml).
 
 ## Installation order
 
@@ -675,6 +677,34 @@ name. When running without Helm, set the variables in the worker's
 environment. Run the normal migration step to register the systems, then
 check each connection and refresh its snapshot in the panel.
 
+## Connecting a VPN gateway (Compose)
+
+The Helm chart does not include VPN support: `systems[].type` in [`deploy/chart/values.schema.json`](../deploy/chart/values.schema.json) still rejects `vpn`. Install VPN gateways (WireGuard, AmneziaWG, and OpenVPN) with Docker Compose using [`deploy/compose/minimal/compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`deploy/compose/minimal/config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml), or another deployment that passes `config.yaml` and `worker` environment variables directly.
+
+From `deploy/compose/minimal/`:
+
+```sh
+install -m 644 config.vpn.example.yaml config.yaml
+# Set DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD, and
+# for OpenVPN DOPUSK_VPN_OPENVPN_CA_KEY and DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY in .env
+docker compose -f compose.yaml -f compose.vpn.yaml config -q
+docker compose -f compose.yaml -f compose.vpn.yaml up -d
+```
+
+`compose.vpn.yaml` injects VPN and SMTP variables into `worker` alone (`api` and `migrate` receive none):
+
+| Environment variable | `systems[].secrets` key | Required | Content |
+|---|---|---|---|
+| `DOPUSK_VPN_CLIENT_KEY` | `agentClientKeyEnv` | Always (`type: vpn`) | Worker's pinned self-signed mTLS client private key PEM |
+| `DOPUSK_VPN_OPENVPN_CA_KEY` | `openvpnCaKeyEnv` | When an `openvpn` endpoint is configured | OpenVPN client CA private key PEM (`PKCS#1`, `PKCS#8`, or `SEC1`; RSA, P-256, or P-384) |
+| `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY` | `openvpnTlsCryptKeyEnv` | When an `openvpn` endpoint is configured | OpenVPN static control-channel key PEM (`tls-crypt` or `tls-auth`) |
+| `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` | `openvpnCaKeyPassphraseEnv` | Only for an encrypted adopted CA key | Passphrase for `openvpnCaKeyEnv` |
+| `DOPUSK_SMTP_USER`, `DOPUSK_SMTP_PASSWORD` | — | Always with the stock `compose.vpn.yaml` (`:?`), see below | SMTP relay credentials for profile emails |
+
+Format multiline PEM keys in `.env` as a single double-quoted line with `\n` escapes (for example `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`). Keep `openvpnCaKeyPassphraseEnv` commented out in `config.yaml` unless `openvpnCaKeyEnv` is encrypted and `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` is non-empty: `worker` requires every variable listed in `systems[].secrets` to be set and non-empty at startup. In `compose.vpn.yaml`, the three OpenVPN variables default to empty (`:-`) so WireGuard/AmneziaWG-only Compose deployments can omit them. The stock `compose.vpn.yaml` requires `DOPUSK_SMTP_USER` and `DOPUSK_SMTP_PASSWORD` through `:?`, so Compose fails on variable substitution when they are unset or empty. For an SMTP relay without authentication, remove `userEnv` and `passwordEnv` from `config.yaml` and these two lines from `compose.vpn.yaml`.
+
+For building and installing `dopusk-vpn-agent`, generating a dedicated OpenVPN client CA (`dopusk vpn-ca init`), configuring `server.conf`, and verifying issuance and revocation, see [Connecting a VPN gateway](ADMIN.md#connecting-a-vpn-gateway). To adopt an existing OpenVPN PKI, see [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways).
+
 ## Exposing the panel
 
 The chart publishes the `api` Service (`service.port`, 80 by default). Two ways are built in, both off by default and independent of each other: turn on the one the cluster has, or neither when the installation brings its own object.
@@ -923,7 +953,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ## Settings reference
 
 For VPN gateway connection and the current agent's scope, see
-[Connecting a VPN gateway](ADMIN.md#connecting-a-vpn-gateway).
+[Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose),
+[Connecting a VPN gateway](ADMIN.md#connecting-a-vpn-gateway), and
+[Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways).
 
 The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/chart/values.yaml) with their defaults; every other key is in the [README of the chart](../deploy/chart/README.md#values). Durations are written as `30s`, `10m`, `12h`, `14d`.
 
@@ -949,9 +981,9 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
-| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. Configure `kubernetes` and `vpn` only in application configuration outside this chart |
+| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
 | `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv` |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |
