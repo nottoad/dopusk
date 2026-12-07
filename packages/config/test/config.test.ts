@@ -1064,4 +1064,78 @@ describe("strict config keys and schedule intervals", () => {
       ),
     ).toThrow(/auth\.providers\.0\.emailTrust/);
   });
+
+  it("validates optional provider require.claim and require.anyOf", () => {
+    const withoutRequire = loadConfig({}, { yaml: BASE_YAML });
+    expect(withoutRequire.auth.providers[0]?.require).toBeUndefined();
+
+    const withRequire = loadConfig(
+      {},
+      {
+        yaml: BASE_YAML.replace(
+          "      system: keycloak",
+          [
+            "      system: keycloak",
+            "      require:",
+            "        claim: groups_direct",
+            "        anyOf:",
+            "          - platform/dopusk",
+            "          - platform/ops",
+          ].join("\n"),
+        ),
+      },
+    );
+    expect(withRequire.auth.providers[0]?.require).toEqual({
+      claim: "groups_direct",
+      anyOf: ["platform/dopusk", "platform/ops"],
+    });
+
+    const invalidCases: Array<[string, RegExp]> = [
+      ["      require: {}", /auth\.providers\.0\.require\.(claim|anyOf)/],
+      ["      require:\n        claim: groups", /auth\.providers\.0\.require\.anyOf/],
+      [
+        "      require:\n        anyOf:\n          - platform/dopusk",
+        /auth\.providers\.0\.require\.claim/,
+      ],
+      [
+        "      require:\n        claim: '   '\n        anyOf:\n          - platform/dopusk",
+        /auth\.providers\.0\.require\.claim/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf: []",
+        /auth\.providers\.0\.require\.anyOf/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf: platform/dopusk",
+        /auth\.providers\.0\.require\.anyOf/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - ''",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - '   '",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - 123",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - platform/dopusk\n        extra: true",
+        /auth\.providers\.0\.require.*extra/,
+      ],
+    ];
+
+    for (const [snippet, expectedPath] of invalidCases) {
+      expect(() =>
+        loadConfig(
+          {},
+          {
+            yaml: BASE_YAML.replace("      system: keycloak", `      system: keycloak\n${snippet}`),
+          },
+        ),
+      ).toThrow(expectedPath);
+    }
+  });
 });

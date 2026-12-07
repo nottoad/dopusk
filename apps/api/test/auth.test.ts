@@ -278,6 +278,142 @@ function startWorkspaceProvider() {
   };
 }
 
+interface ClaimOidcExchangeProfile {
+  sub: string;
+  email: string;
+  emailVerified?: boolean;
+  idTokenClaims?: Record<string, unknown>;
+  accessTokenClaims?: Record<string, unknown>;
+  userInfoClaims?: Record<string, unknown>;
+  omitIdToken?: boolean;
+  wrongSigningKey?: boolean;
+}
+
+function startClaimOidcProvider() {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const { privateKey: wrongPrivateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const exchanges = new Map<string, { nonce: string; profile: ClaimOidcExchangeProfile }>();
+  const userInfoByToken = new Map<string, Record<string, unknown>>();
+  let userInfoCalls = 0;
+
+  const signJwt = (payload: Record<string, unknown>, key: typeof privateKey) => {
+    const header = Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url");
+    const content = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const jws = `${header}.${content}`;
+    const signature = sign("RSA-SHA256", Buffer.from(jws), key).toString("base64url");
+    return `${jws}.${signature}`;
+  };
+
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request, server) {
+      switch (new URL(request.url).pathname) {
+        case "/.well-known/openid-configuration":
+          return Response.json({
+            issuer: server.url.origin,
+            authorization_endpoint: new URL("/authorize", server.url),
+            token_endpoint: new URL("/token", server.url),
+            userinfo_endpoint: new URL("/userinfo", server.url),
+            jwks_uri: new URL("/jwks", server.url),
+            id_token_signing_alg_values_supported: ["RS256"],
+          });
+        case "/jwks":
+          return Response.json({ keys: [publicKey.export({ format: "jwk" })] });
+        case "/token": {
+          const body = new URLSearchParams(await request.text());
+          const code = body.get("code") ?? "";
+          const exchange = exchanges.get(code);
+          if (!exchange) return new Response(null, { status: 400 });
+          exchanges.delete(code);
+          const { profile, nonce } = exchange;
+          const issuedAt = Math.floor(Date.now() / 1000);
+          const accessToken = signJwt(
+            {
+              ...(profile.accessTokenClaims ?? {}),
+              sub: profile.sub,
+              email: profile.email,
+              iss: server.url.origin,
+              iat: issuedAt,
+              exp: issuedAt + 120,
+            },
+            privateKey,
+          );
+          userInfoByToken.set(accessToken, {
+            ...(profile.userInfoClaims ?? {}),
+            sub: profile.sub,
+            email: profile.email,
+            email_verified: profile.emailVerified ?? true,
+            name: "Claim UserInfo User",
+          });
+          if (profile.omitIdToken) {
+            return Response.json({ access_token: accessToken, token_type: "Bearer" });
+          }
+          const idToken = signJwt(
+            {
+              ...(profile.idTokenClaims ?? {}),
+              sub: profile.sub,
+              email: profile.email,
+              email_verified: profile.emailVerified ?? true,
+              iss: server.url.origin,
+              aud: WORKSPACE_CLIENT_ID,
+              iat: issuedAt,
+              exp: issuedAt + 120,
+              nonce,
+              name: "Claim Test User",
+            },
+            profile.wrongSigningKey ? wrongPrivateKey : privateKey,
+          );
+          return Response.json({
+            id_token: idToken,
+            access_token: accessToken,
+            token_type: "Bearer",
+          });
+        }
+        case "/userinfo": {
+          userInfoCalls += 1;
+          const authHeader = request.headers.get("authorization") ?? "";
+          const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+          const record = userInfoByToken.get(token);
+          if (!record) return new Response(null, { status: 401 });
+          return Response.json(record);
+        }
+        default:
+          return new Response(null, { status: 404 });
+      }
+    },
+  });
+
+  return {
+    issuer: server.url.origin,
+    getUserInfoCalls: () => userInfoCalls,
+    stop: () => server.stop(true),
+    callbackUrl(
+      authorizeUrl: URL,
+      profile: ClaimOidcExchangeProfile,
+      extraQueryParams?: Record<string, string>,
+    ): URL {
+      const code = crypto.randomUUID();
+      const nonce = requireValue(authorizeUrl.searchParams.get("nonce"), "OIDC nonce");
+      exchanges.set(code, { nonce, profile });
+      const callbackUrl = new URL(
+        requireValue(authorizeUrl.searchParams.get("redirect_uri"), "OIDC redirect URI"),
+      );
+      callbackUrl.searchParams.set("code", code);
+      callbackUrl.searchParams.set(
+        "state",
+        requireValue(authorizeUrl.searchParams.get("state"), "OIDC state"),
+      );
+      if (extraQueryParams) {
+        for (const [key, value] of Object.entries(extraQueryParams)) {
+          callbackUrl.searchParams.set(key, value);
+        }
+      }
+      return callbackUrl;
+    },
+  };
+}
+
 async function createKeycloakUser(
   kc: KeycloakFixture,
   user: {
@@ -342,26 +478,33 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   function buildConfig(opts: {
     baseUrl: string;
     workspaceIssuer?: string;
+    customIssuer?: string;
     multiple?: boolean;
     hostedDomain?: string;
+    require?: { claim: string; anyOf: string[] };
     secondIssuer?: string;
     secondSystem?: boolean;
     secondEmailTrust?: "claim" | "always" | "never";
+    secondRequire?: { claim: string; anyOf: string[] };
     bootstrapAdmin?: string;
   }) {
+    const primaryIssuer = opts.workspaceIssuer ?? opts.customIssuer;
     const providers = [
       {
-        id: opts.workspaceIssuer ? "google" : "keycloak",
-        name: opts.workspaceIssuer ? "Google" : "Keycloak",
+        id: opts.workspaceIssuer ? "google" : opts.customIssuer ? "custom" : "keycloak",
+        name: opts.workspaceIssuer ? "Google" : opts.customIssuer ? "Custom OIDC" : "Keycloak",
         type: "oidc",
-        issuer: opts.workspaceIssuer ?? `${kc.baseUrl}/realms/${kc.realm}`,
-        clientId: opts.workspaceIssuer ? WORKSPACE_CLIENT_ID : kc.signInClient.clientId,
+        issuer: primaryIssuer ?? `${kc.baseUrl}/realms/${kc.realm}`,
+        clientId: primaryIssuer ? WORKSPACE_CLIENT_ID : kc.signInClient.clientId,
         clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
         system: "keycloak",
         ...(opts.workspaceIssuer
           ? { hostedDomain: "EXAMPLE.COM", scopes: ["openid", "email"] }
-          : {}),
+          : opts.customIssuer
+            ? { scopes: ["openid", "email"] }
+            : {}),
         ...(opts.hostedDomain ? { hostedDomain: opts.hostedDomain } : {}),
+        ...(opts.require ? { require: opts.require } : {}),
       },
       ...(opts.multiple
         ? [
@@ -375,6 +518,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
               ...(opts.secondIssuer ? { scopes: ["openid", "email"] } : {}),
               ...(opts.secondSystem ? { system: "second" } : {}),
               ...(opts.secondEmailTrust ? { emailTrust: opts.secondEmailTrust } : {}),
+              ...(opts.secondRequire ? { require: opts.secondRequire } : {}),
             },
           ]
         : []),
@@ -386,7 +530,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
         DOPUSK_DATABASE_URL: appUrlString,
         DOPUSK_AUTH_SECRET: TEST_SESSION_SECRET,
-        DOPUSK_OIDC_CLIENT_SECRET: opts.workspaceIssuer
+        DOPUSK_OIDC_CLIENT_SECRET: primaryIssuer
           ? "workspace-test-client-secret"
           : kc.signInClient.clientSecret,
         DOPUSK_SECOND_CLIENT_SECRET: kc.signInClient.clientSecret,
@@ -410,11 +554,14 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     registration: "domain" | "closed" | "open";
     allowedDomains?: string[];
     workspaceIssuer?: string;
+    customIssuer?: string;
     multiple?: boolean;
     hostedDomain?: string;
+    require?: { claim: string; anyOf: string[] };
     secondIssuer?: string;
     secondSystem?: boolean;
     secondEmailTrust?: "claim" | "always" | "never";
+    secondRequire?: { claim: string; anyOf: string[] };
     bootstrapAdmin?: string;
     database?: TestDatabase;
   }) {
@@ -424,11 +571,14 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       const config = buildConfig({
         baseUrl,
         workspaceIssuer: opts.workspaceIssuer,
+        customIssuer: opts.customIssuer,
         multiple: opts.multiple,
         hostedDomain: opts.hostedDomain,
+        require: opts.require,
         secondIssuer: opts.secondIssuer,
         secondSystem: opts.secondSystem,
         secondEmailTrust: opts.secondEmailTrust,
+        secondRequire: opts.secondRequire,
         bootstrapAdmin: opts.bootstrapAdmin,
       });
       const capturedLogs: string[] = [];
@@ -2651,6 +2801,311 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     } finally {
       await dropAuditTrigger();
       await srv.stop();
+    }
+  }, 60_000);
+
+  it("enforces require claim on first and repeat Keycloak sign-in without affecting another provider", async () => {
+    const countAuditEvents = async () => {
+      const row = await appDb
+        .selectFrom("audit_event")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow();
+      return Number(row.count);
+    };
+
+    const clients = await kc.adminApi.expectOk<Array<{ id: string }>>(
+      `/clients?clientId=${encodeURIComponent(kc.signInClient.clientId)}`,
+    );
+    const signInClientUuid = requireValue(clients[0], "Keycloak sign-in client").id;
+
+    await kc.adminApi.expectOk("/groups", {
+      method: "POST",
+      body: JSON.stringify({ name: "require-allowed" }),
+    });
+    const groups = await kc.adminApi.expectOk<Array<{ id: string; name: string }>>(
+      "/groups?search=require-allowed&exact=true",
+    );
+    const groupId = requireValue(
+      groups.find((group) => group.name === "require-allowed"),
+      "Keycloak require-allowed group",
+    ).id;
+
+    await kc.adminApi.expectOk(`/clients/${signInClientUuid}/protocol-mappers/models`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: "require-groups-id-token",
+        protocol: "openid-connect",
+        protocolMapper: "oidc-group-membership-mapper",
+        consentRequired: false,
+        config: {
+          "claim.name": "groups",
+          "full.path": "true",
+          "id.token.claim": "true",
+          "access.token.claim": "false",
+          "userinfo.token.claim": "false",
+        },
+      }),
+    });
+    const mappers = await kc.adminApi.expectOk<Array<{ id: string; name: string }>>(
+      `/clients/${signInClientUuid}/protocol-mappers/models`,
+    );
+    const mapperId = requireValue(
+      mappers.find((mapper) => mapper.name === "require-groups-id-token"),
+      "Keycloak groups protocol mapper",
+    ).id;
+
+    const kcUserId = await createKeycloakUser(kc, {
+      username: "requirekc",
+      email: "requirekc@example.com",
+      emailVerified: true,
+      firstName: "Require",
+      lastName: "First",
+    });
+    await createKeycloakUser(secondKc, {
+      username: "requiresecond",
+      email: "requiresecond@example.com",
+      emailVerified: true,
+      firstName: "Require",
+      lastName: "Second",
+    });
+
+    try {
+      const srv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        require: { claim: "groups", anyOf: ["/require-allowed", "/require-alt"] },
+      });
+      try {
+        const beforeCounts = await countAuthTableRows();
+        const beforeAudits = await countAuditEvents();
+
+        // First sign-in without the required group is refused and creates no rows or audit entries.
+        const firstDenied = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider: "keycloak",
+          username: "requirekc",
+          password: TEST_USER_PASSWORD,
+        });
+        expect(firstDenied.hasSessionCookie).toBe(false);
+        expect(
+          new URL(
+            requireValue(firstDenied.redirectLocation, "firstDenied redirect"),
+            srv.baseUrl,
+          ).searchParams.get("error"),
+        ).toBe("membership_required");
+        expect(await countAuthTableRows()).toEqual(beforeCounts);
+        expect(await countAuditEvents()).toBe(beforeAudits);
+
+        // Adding the user to the required group allows sign-in.
+        await kc.adminApi.expectOk(`/users/${kcUserId}/groups/${groupId}`, { method: "PUT" });
+        const allowed = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider: "keycloak",
+          username: "requirekc",
+          password: TEST_USER_PASSWORD,
+        });
+        expect(allowed.hasSessionCookie).toBe(true);
+        expect(allowed.redirectLocation).toBe("/");
+
+        const afterAllowedCounts = await countAuthTableRows();
+        expect(afterAllowedCounts.authUser).toBe(beforeCounts.authUser + 1);
+        expect(afterAllowedCounts.authAccount).toBe(beforeCounts.authAccount + 1);
+        expect(afterAllowedCounts.person).toBe(beforeCounts.person + 1);
+
+        // Removing the group denies repeat sign-in even though auth_account already exists.
+        await kc.adminApi.expectOk(`/users/${kcUserId}/groups/${groupId}`, { method: "DELETE" });
+        const repeatDenied = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider: "keycloak",
+          username: "requirekc",
+          password: TEST_USER_PASSWORD,
+        });
+        expect(repeatDenied.hasSessionCookie).toBe(false);
+        expect(
+          new URL(
+            requireValue(repeatDenied.redirectLocation, "repeatDenied redirect"),
+            srv.baseUrl,
+          ).searchParams.get("error"),
+        ).toBe("membership_required");
+        expect(await countAuthTableRows()).toEqual(afterAllowedCounts);
+
+        // The second provider (second Keycloak realm) has no require condition and signs in normally.
+        const otherProvider = await signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          provider: "second",
+          username: "requiresecond",
+          password: TEST_USER_PASSWORD,
+        });
+        expect(otherProvider.hasSessionCookie).toBe(true);
+        expect(otherProvider.redirectLocation).toBe("/");
+      } finally {
+        await srv.stop();
+      }
+    } finally {
+      await kc.adminApi.expectOk(
+        `/clients/${signInClientUuid}/protocol-mappers/models/${mapperId}`,
+        { method: "DELETE" },
+      );
+    }
+  }, 60_000);
+
+  it("reads require claim only from the verified ID token and matches string or array values", async () => {
+    const countAuditEvents = async () => {
+      const row = await appDb
+        .selectFrom("audit_event")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow();
+      return Number(row.count);
+    };
+
+    const provider = startClaimOidcProvider();
+    try {
+      const srv = await startTestServer({
+        registration: "open",
+        customIssuer: provider.issuer,
+        require: { claim: "groups_direct", anyOf: ["platform/dopusk", "platform/ops"] },
+        bootstrapAdmin: "boot-req@example.com",
+      });
+      try {
+        const signIn = async (
+          profile: ClaimOidcExchangeProfile,
+          extraQueryParams?: Record<string, string>,
+        ) => {
+          const jar = new CookieJar();
+          const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: srv.baseUrl },
+            body: JSON.stringify({
+              provider: "custom",
+              callbackURL: "/",
+              errorCallbackURL: "/login",
+            }),
+            redirect: "manual",
+          });
+          expect(init.status).toBe(200);
+          jar.updateFromResponse(init);
+          const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+          const callbackUrl = provider.callbackUrl(authorizeUrl, profile, extraQueryParams);
+          const callback = await fetch(callbackUrl, {
+            headers: { cookie: jar.header() },
+            redirect: "manual",
+          });
+          expect(callback.status).toBe(302);
+          jar.updateFromResponse(callback);
+          return {
+            location: requireValue(callback.headers.get("location"), "Sign-in redirect"),
+            hasSession: jar.has("better-auth.session_token"),
+          };
+        };
+
+        const beforeCounts = await countAuthTableRows();
+        const beforeAudits = await countAuditEvents();
+
+        // Claim present only in access_token, /userinfo, and callback query must be refused.
+        const untrustedSources = await signIn(
+          {
+            sub: "claim-untrusted-1",
+            email: "claim.untrusted@example.com",
+            idTokenClaims: {},
+            accessTokenClaims: { groups_direct: ["platform/dopusk"] },
+            userInfoClaims: { groups_direct: ["platform/dopusk"] },
+          },
+          {
+            groups_direct: "platform/dopusk",
+            user: JSON.stringify({ groups_direct: ["platform/dopusk"] }),
+          },
+        );
+        const untrustedUrl = new URL(untrustedSources.location, srv.baseUrl);
+        expect(untrustedUrl.pathname).toBe("/login");
+        expect(untrustedUrl.searchParams.get("error")).toBe("membership_required");
+        expect(untrustedSources.hasSession).toBe(false);
+        expect(provider.getUserInfoCalls()).toBe(0);
+        expect(await countAuthTableRows()).toEqual(beforeCounts);
+        expect(await countAuditEvents()).toBe(beforeAudits);
+
+        // bootstrapAdmin cannot bypass require.
+        const bootDenied = await signIn({
+          sub: "claim-boot-1",
+          email: "boot-req@example.com",
+          idTokenClaims: { groups_direct: ["other/team"] },
+        });
+        expect(new URL(bootDenied.location, srv.baseUrl).searchParams.get("error")).toBe(
+          "membership_required",
+        );
+        expect(bootDenied.hasSession).toBe(false);
+        expect(await countAuthTableRows()).toEqual(beforeCounts);
+
+        // Missing ID token (userinfo-only) is refused and creates no rows.
+        const noIdToken = await signIn({
+          sub: "claim-no-idtoken",
+          email: "claim.noid@example.com",
+          omitIdToken: true,
+          accessTokenClaims: { groups_direct: ["platform/dopusk"] },
+          userInfoClaims: { groups_direct: ["platform/dopusk"] },
+        });
+        expect(new URL(noIdToken.location, srv.baseUrl).pathname).toBe("/login");
+        expect(noIdToken.hasSession).toBe(false);
+        expect(await countAuthTableRows()).toEqual(beforeCounts);
+
+        // Unverified ID token (signed with wrong key) carrying the required claim is refused.
+        const wrongKey = await signIn({
+          sub: "claim-wrong-key",
+          email: "claim.wrongkey@example.com",
+          wrongSigningKey: true,
+          idTokenClaims: { groups_direct: ["platform/dopusk"] },
+        });
+        expect(new URL(wrongKey.location, srv.baseUrl).pathname).toBe("/login");
+        expect(wrongKey.hasSession).toBe(false);
+        expect(await countAuthTableRows()).toEqual(beforeCounts);
+
+        // Non-string claim values in the verified ID token are refused.
+        for (const badValue of [{ name: "platform/dopusk" }, 123, true]) {
+          const badClaim = await signIn({
+            sub: "claim-bad-type",
+            email: "claim.badtype@example.com",
+            idTokenClaims: { groups_direct: badValue },
+          });
+          expect(new URL(badClaim.location, srv.baseUrl).searchParams.get("error")).toBe(
+            "membership_required",
+          );
+          expect(badClaim.hasSession).toBe(false);
+          expect(await countAuthTableRows()).toEqual(beforeCounts);
+        }
+
+        // Verified ID token with matching array entry succeeds.
+        const arrayMatch = await signIn({
+          sub: "claim-array-user",
+          email: "claim.array@example.com",
+          idTokenClaims: { groups_direct: ["other/team", "platform/ops"] },
+        });
+        expect(arrayMatch).toEqual({ location: "/", hasSession: true });
+
+        // Losing the claim in the verified ID token refuses repeat sign-in even if access_token/userinfo keep it.
+        const lostClaim = await signIn({
+          sub: "claim-array-user",
+          email: "claim.array@example.com",
+          idTokenClaims: { groups_direct: ["other/team"] },
+          accessTokenClaims: { groups_direct: ["platform/ops"] },
+          userInfoClaims: { groups_direct: ["platform/ops"] },
+        });
+        expect(new URL(lostClaim.location, srv.baseUrl).searchParams.get("error")).toBe(
+          "membership_required",
+        );
+        expect(lostClaim.hasSession).toBe(false);
+
+        // Verified ID token with matching single-string claim succeeds.
+        const stringMatch = await signIn({
+          sub: "claim-string-user",
+          email: "claim.string@example.com",
+          idTokenClaims: { groups_direct: "platform/dopusk" },
+        });
+        expect(stringMatch).toEqual({ location: "/", hasSession: true });
+        expect(provider.getUserInfoCalls()).toBe(0);
+      } finally {
+        await srv.stop();
+      }
+    } finally {
+      await provider.stop();
     }
   }, 60_000);
 });

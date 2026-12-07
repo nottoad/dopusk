@@ -14,6 +14,10 @@ auth:
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
       system: keycloak
+      # Optional verified ID-token claim check evaluated on every sign-in:
+      # require:
+      #   claim: groups
+      #   anyOf: ["/dopusk-users"]
   sessionSecretEnv: DOPUSK_AUTH_SECRET
   identitySystem: keycloak
   sessionLifetime: 12h
