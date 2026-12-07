@@ -367,7 +367,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
     await tdb?.stop();
   }, 60_000);
 
-  it("enumerates all 6 disableAccount connectors and clears disabled_by_dopusk after external re-enable except Headscale", async () => {
+  it("enumerates all 6 disableAccount connectors, keeps disabled_by_dopusk while disabled, and clears it after external re-enable except Headscale", async () => {
     const registry = createDefaultConnectorRegistry();
     const disableCapableTypes = Object.keys(registry)
       .filter((type) => {
@@ -486,6 +486,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
       readonly targetLogin: string;
       readonly connector: Connector;
       readonly reenableExternally: () => Promise<void>;
+      readonly stateAfterDisableSnapshot: "disabled_by_dopusk" | "not_in_system";
       readonly clearsOnReenable: boolean;
     }
 
@@ -499,6 +500,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
         reenableExternally: async () => {
           kcStub.targetUser.enabled = true;
         },
+        stateAfterDisableSnapshot: "disabled_by_dopusk",
         clearsOnReenable: true,
       },
       {
@@ -512,6 +514,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
           if (!user) throw new Error("Missing GitLab stub user");
           user.state = "active";
         },
+        stateAfterDisableSnapshot: "disabled_by_dopusk",
         clearsOnReenable: true,
       },
       {
@@ -523,6 +526,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
         reenableExternally: async () => {
           ghBobReadded = true;
         },
+        stateAfterDisableSnapshot: "not_in_system",
         clearsOnReenable: true,
       },
       {
@@ -534,6 +538,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
         reenableExternally: async () => {
           await pgAdminPool.query("ALTER ROLE db_offboard LOGIN");
         },
+        stateAfterDisableSnapshot: "disabled_by_dopusk",
         clearsOnReenable: true,
       },
       {
@@ -545,6 +550,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
         reenableExternally: async () => {
           tsStub.user.status = "active";
         },
+        stateAfterDisableSnapshot: "disabled_by_dopusk",
         clearsOnReenable: true,
       },
       {
@@ -558,6 +564,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
             hsStub.nodes[0].expiry = "2028-01-01T00:00:00Z";
           }
         },
+        stateAfterDisableSnapshot: "disabled_by_dopusk",
         clearsOnReenable: false,
       },
     ];
@@ -638,7 +645,29 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
         );
         expect(staleRow?.account?.sourceState).toBe("disabled_by_dopusk");
 
-        // Re-enable outside dopusk, then take a newer snapshot at T2 > T1.
+        // Newer snapshot at T1.5 > T1 while still disabled keeps disabled_by_dopusk (not_in_system on GitHub).
+        clock.set("2026-11-10T10:30:00.000Z");
+        await snapshotFromConnector(tdb.appDb, {
+          systemId,
+          systemCode: scenario.code,
+          identitySystemCode: "keycloak",
+          connector: scenario.connector,
+          clock,
+        });
+
+        const whileDisabled = await listDrift(
+          tdb.appDb,
+          adminActor,
+          { system: scenario.code, open: true, limit: 100 },
+          { config },
+        );
+        const disabledRow = whileDisabled.items.find(
+          (item) => item.account?.id === Number(accountRow.id),
+        );
+        expect(disabledRow?.account?.id).toBe(Number(accountRow.id));
+        expect(disabledRow?.account?.sourceState).toBe(scenario.stateAfterDisableSnapshot);
+
+        // Re-enable outside dopusk, then take a newer snapshot at T2 > T1.5.
         await scenario.reenableExternally();
         clock.set("2026-11-10T11:00:00.000Z");
         await snapshotFromConnector(tdb.appDb, {
