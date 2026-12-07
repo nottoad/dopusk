@@ -79,13 +79,13 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
   2. revocation on expiry;
   3. offboarding.
 
-  Remaining scenarios and heavy checks (chart install, restore from backup, dark theme and widths, page load times, notification copy, alert rules) are checked manually on the stand during PR review.
+  For other scenarios and heavy checks (chart install, restore from backup, dark theme and widths, page load times, notification copy, alert rules), use the stand when relevant to the change.
 - **Not doing:** mutation testing, coverage thresholds (the coverage number from `bun test --coverage` is printed in the CI summary with no threshold), visual snapshots, load tests, repeated "three times in a row" runs, `kind` cluster installs in CI.
-- **How to read acceptance criteria.** A criterion marked "— test" requires an automated test. Without the marker, it is verified on the stand during PR review.
+- **How to read acceptance criteria.** A criterion marked "— test" requires an automated test. Verify other criteria during review. Use the stand for checks that need manual inspection or interaction.
 
 ---
 
-## Test Rules and Local Commands
+## Test rules and commands
 
 - Tests live outside `src/` (`<pkg>/test/*.test.ts` or `<pkg>/*.test.ts`); `@dopusk/testing` is a `devDependency` imported only from tests, never from `src/`.
 - A new test counts only if it fails on its own defect; an import error or a timeout is not a failure.
@@ -100,15 +100,24 @@ The [CI workflow](../.github/workflows/ci.yml) runs four independent jobs:
 
 The required **Check, typecheck, and test** check passes only when all four jobs succeed.
 
+Run these checks and the tests affected by your change before opening or updating a pull request. For backend tests, pass the affected files to `bun test`. For web tests, pass them to `bun run --cwd apps/web test`. A bare `bun test` also discovers the Vitest and telemetry receiver files.
+
 ```sh
 bun run check          # Biome, layer boundaries, i18n checks, and web token lint
 bun run neutral:check  # verify no installation-specific names, addresses, or paths
 bun run typecheck      # TypeScript checks across workspaces
+```
+
+CI runs the full backend suite with testcontainers, telemetry tests, web tests, and E2E on the pull request. Use these commands for local debugging as needed.
+
+```sh
 bun run test           # backend, package, and telemetry suites (Docker and Node.js required)
 bun run test:telemetry # local Worker and D1 integration suite (Node.js)
 bun run test:web       # Vitest suite for apps/web
 bun run e2e            # three Playwright scenarios against the local stand
 ```
+
+For manual review, start the stand with `bun run stand:up` only when you need to inspect or try a change. Stop it with `bun run stand:down` when done.
 
 ## Headscale local stand
 

@@ -20,32 +20,34 @@ Do **not** open a public issue or pull request for security vulnerabilities; rep
 Requirements:
 
 - [Bun](https://bun.sh/) and [Node.js](https://nodejs.org/) matching [.tool-versions](.tool-versions)
-- Docker with Compose v2 (`docker compose version`)
+- Docker with Compose v2 (`docker compose version`) for the local stand or tests that use containers
 
-Clone your fork and start the local stand (PostgreSQL, Keycloak fixture realm, Mailpit, GitLab stub, `api` and `worker`):
+Clone your fork and install dependencies.
 
 ```sh
 git clone https://github.com/<your-account>/dopusk.git
 cd dopusk
 git remote add upstream https://github.com/nottoad/dopusk.git
 bun install
+```
+
+Start the local stand (PostgreSQL, Keycloak fixture realm, Mailpit, GitLab stub, `api` and `worker`) only when you need to inspect or try a change by hand.
+
+```sh
 bun run stand:up
 bun run stand:seed
 ```
 
-The first `bun run stand:up` builds the container image and configures the Keycloak fixture realm. Run `bun run stand:seed` as well so sample catalog items and test accounts are loaded. See [deploy/compose/README.md](deploy/compose/README.md) and [README.md](README.md#quick-start) for ports, test accounts and reset commands (`bun run stand:down`, `bun run stand:reset`).
+The first `bun run stand:up` builds the container image and configures the Keycloak fixture realm. `bun run stand:seed` loads sample catalog items and test accounts. Stop the stand with `bun run stand:down` when done. See [deploy/compose/README.md](deploy/compose/README.md) and [README.md](README.md#quick-start) for ports, test accounts and `bun run stand:reset`.
 
 ## Local checks
 
-Run these checks before opening or updating a pull request:
+Before opening or updating a pull request, run these checks and the tests affected by your change.
 
 ```sh
 bun run check          # Biome lint/format, layer boundaries, i18n keys, web lint
 bun run neutral:check  # no secrets, personal emails or org-specific data in tracked files
 bun run typecheck      # TypeScript checks across workspace packages
-bun run test           # backend suites and the telemetry receiver (Docker required for testcontainers)
-bun run test:telemetry # run only the telemetry receiver through Node.js and Wrangler
-bun run test:web       # web unit/component tests
 ```
 
 The [CI workflow](.github/workflows/ci.yml) runs static checks and schema
@@ -61,7 +63,9 @@ suites. Use
 
 Optionally set `DOPUSK_NEUTRAL_WORDS_FILE` to a file outside the repository (one word per line) to also check for organization-specific words during `bun run neutral:check`.
 
-Run `bun run db:schema:check` if your change affects the database schema, and `bun run e2e` when UI end-to-end flows are affected.
+Run `bun run db:schema:check` if your change affects the database schema.
+
+CI runs the full backend suite with testcontainers, telemetry tests, web tests, and E2E on the pull request. You can also run the suites locally for debugging with `bun run test` (backend suites and the telemetry receiver), `bun run test:telemetry` (only the telemetry receiver, through Node.js and Wrangler), `bun run test:web` (web), and `bun run e2e` (Playwright). See [docs/TESTING.md](docs/TESTING.md) for test commands.
 
 ## Commit format and DCO
 

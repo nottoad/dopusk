@@ -50,7 +50,7 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 
 **Nothing installation-specific.** Connections, domains, channels and thresholds are configuration; working rules are settings in the database; secrets are environment variables. No names, addresses or paths of a real organization in code, fixtures, examples or docs (`bun run neutral:check`). Test data is fictional.
 
-**Tests — minimum.** An automated test is required only for a criterion marked "— test" (canonical list in `docs/TESTING.md`). Everything else is checked on the stand during review. E2E is only the three scenarios in `apps/web/e2e/` (`docs/TESTING.md`). Do not write: mutation tests, coverage thresholds, visual snapshots, load tests, tests on literals or on `.md` text. A new test counts only if it fails on its own defect; an import error or a timeout is not a failure. Tests never hit the network: PostgreSQL and Keycloak run in testcontainers, GitLab is a stub.
+**Tests — minimum.** An automated test is required only for a criterion marked "— test" (canonical list in `docs/TESTING.md`). Verify other criteria during review. Use the stand for checks that need manual inspection or interaction. E2E is only the three scenarios in `apps/web/e2e/` (`docs/TESTING.md`). Do not write: mutation tests, coverage thresholds, visual snapshots, load tests, tests on literals or on `.md` text. A new test counts only if it fails on its own defect; an import error or a timeout is not a failure. Tests never hit the network: PostgreSQL and Keycloak run in testcontainers, GitLab is a stub.
 
 **Comments — minimal, in English.** Prefer none. Write one only where the "why" is not obvious from the code. No narration of the work, no restating the code, no commented-out code.
 
@@ -84,11 +84,13 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 ## Self-check before opening a pull request
 
 1. Every acceptance criterion is met and verified by a command or on the stand.
-2. `bun run check`, `bun run typecheck`, `bun run test` pass locally.
+2. `bun run check`, `bun run typecheck`, and the tests affected by the change pass locally. CI runs the full suites on the pull request.
 3. `bun run neutral:check` passes; the diff has no secrets and nothing organization-specific.
 4. The diff has nothing extra: unrelated edits, debug output, commented-out code.
 5. API change — `docs/API.md` and the DTOs in `packages/contract` are updated in the same PR; decision change — `docs/` in the same PR.
 6. New connector or user-facing feature — `README.md`, `README.ru.md`, and the site (`apps/site`, EN and RU) are updated in the same PR.
+
+Gate levels: L0 — touched tests locally; L2 — full suites in CI on the pull request (L2=CI).
 
 ## Pull request description
 
@@ -96,9 +98,19 @@ Fill in `.github/PULL_REQUEST_TEMPLATE.md`. Keep the summary short, without emoj
 
 ## Commands
 
-- `bun install` — dependencies.
-- `bun run check` — Biome and `layers:check`; `bun run typecheck` — types.
-- `bun run test` — the CI backend suites plus `apps/mcp`, followed by the telemetry receiver suite. Docker is required for backend testcontainers and Node.js for the receiver. A bare `bun test` also discovers the Vitest and telemetry receiver files. Run those suites with `bun run test:web` and `bun run test:telemetry` respectively.
-- `bun run neutral:check` — no installation-specific data.
-- `bun run stand:up` — local stand (PostgreSQL, Keycloak, mail); `bun run db:migrate` — migrations.
-- `bun run e2e` — the three Playwright scenarios in `apps/web/e2e/`.
+Run the local checks and affected tests before opening or updating a pull request.
+Pull request CI runs the full suites, so they are not repeated locally. See [the testing policy](docs/TESTING.md) for local debugging commands.
+
+- `bun install` installs dependencies locally. Pull request CI uses `bun install --frozen-lockfile`.
+- `bun run check` runs Biome, layer and i18n checks, and web lint locally and in pull request CI.
+- `bun run typecheck` checks TypeScript types locally and in pull request CI.
+- `bun run neutral:check` checks for installation-specific data locally and in pull request CI.
+- `bun test` with affected backend test files runs them locally. A bare `bun test` also discovers the Vitest and telemetry receiver files. Run those suites with `bun run test:web` and `bun run test:telemetry` respectively.
+- `bun run --cwd apps/web test` with affected web test files runs them locally in Vitest.
+- `bun run test` runs the CI backend suites plus `apps/mcp`, followed by the telemetry receiver suite, for local debugging. Docker is required for backend testcontainers and Node.js for the receiver. Pull request CI runs the same suites with coverage for the backend.
+- `bun run test:telemetry` runs the telemetry receiver suite through Node.js and Wrangler in pull request CI.
+- `bun run test:web` runs the full Vitest suite for `apps/web` in pull request CI.
+- `bun run e2e` runs the three Playwright scenarios in `apps/web/e2e/` in pull request CI.
+- Run `bun run stand:up` only to inspect or try a change by hand. It starts the local stand (PostgreSQL, Keycloak, Mailpit, GitLab stub, `api`, and `worker`).
+- Run `bun run stand:down` to stop the local stand when done.
+- `bun run db:migrate` runs migrations against the local database.
