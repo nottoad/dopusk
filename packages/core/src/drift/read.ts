@@ -202,7 +202,7 @@ function extractSnapshotAccountEnabled(
   const record = attrs as Record<string, unknown>;
   switch (connectorType) {
     case "postgres":
-      return typeof record.canLogin === "boolean" ? record.canLogin : undefined;
+      return typeof record.canLogin === "boolean" ? true : undefined;
     case "tailscale": {
       if (typeof record.status !== "string") {
         return undefined;
