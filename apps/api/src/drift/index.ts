@@ -6,6 +6,7 @@ import {
   acceptDrift,
   type Clock,
   type DriftNotifier,
+  enforceAccountDrift,
   enforceDrift,
   getReconcileSummary,
   linkExternalAccount,
@@ -30,6 +31,7 @@ export interface DriftHandlersDeps {
 export type DriftHandlerKeys =
   | "drift.accept"
   | "drift.enforce"
+  | "drift.enforceAccount"
   | "drift.list"
   | "externalAccounts.link"
   | "reconcile.runs"
@@ -80,6 +82,20 @@ export function createDriftHandlers(
         throw new AppError("internal", "Queue is unavailable");
       }
       return enforceDrift(deps.db, actor, params.id, {
+        config: deps.config,
+        outbox: deps.outbox,
+        schemas,
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+      });
+    },
+    "drift.enforceAccount": async ({ request, params }) => {
+      const actor = await deps.resolveRequestActor(request);
+      if (!deps.outbox) {
+        throw new AppError("internal", "Queue is unavailable");
+      }
+      return enforceAccountDrift(deps.db, actor, params.id, {
         config: deps.config,
         outbox: deps.outbox,
         schemas,

@@ -63,6 +63,10 @@ export const drift = {
   "drift.note.noSuchAccess": "no such access in dopusk",
   "drift.unlinkedAccount": "Unlinked account",
   "drift.unlinkedHint": "link it to a person first",
+  "drift.accountState.disabledInSource": "Disabled in {system}",
+  "drift.accountState.disabledByDopusk": "Disabled by dopusk",
+  "drift.accountState.notInSystem": "Not in system",
+  "drift.observeNoAutoRemove": "In observe mode, dopusk does not remove access automatically",
   "drift.ownAccountCaption": "another admin decides",
   "drift.status.inProgress": "In progress",
   "drift.status.notEnforced": "not enforced",
@@ -75,6 +79,7 @@ export const drift = {
 
   "drift.action.accept": "Accept",
   "drift.action.enforce": "Enforce",
+  "drift.action.removeAllAccess": "Remove all access ({count})",
   "drift.action.grantAgain": "Grant again",
   "drift.action.link": "Link to person",
 
@@ -89,6 +94,15 @@ export const drift = {
     "Access will be removed in {system} for {account}. dopusk has no such access — if it is needed, the person can send a request.",
   "drift.enforceExtra.confirm": "Remove access",
   "drift.enforceExtra.toast": "Enforced: {resource}",
+
+  "drift.enforceAccount.title": "Remove all extra access for {account}?",
+  "drift.enforceAccount.descriptionOne":
+    "{count} open extra access item in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionFew":
+    "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionOther":
+    "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.toast": "Removal queued for {account} ({count})",
 
   "drift.enforceMissing.title": "Grant {access} again for {target}?",
   "drift.enforceMissing.description": "Access will be granted again in {system} for {account}.",

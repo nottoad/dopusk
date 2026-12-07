@@ -21,6 +21,8 @@ export interface ApplySystemSnapshotInput {
   membersByGroup: ReadonlyMap<string, readonly ExternalMember[]>;
   // How the identity system writes a full name into first and last name; defaults to "lastFirst".
   nameFormat?: PersonNameFormat;
+  // Timestamp captured before reading from the target system; defaults to clock.now().
+  observedAt?: Date;
   clock: Clock;
   logger?: AuditLogger;
   secretValues?: readonly string[];
@@ -554,7 +556,7 @@ export async function applySystemSnapshot(
   input: ApplySystemSnapshotInput,
 ): Promise<ApplySystemSnapshotResult> {
   const systemId = String(input.systemId);
-  const snapshotAt = input.clock.now();
+  const snapshotAt = input.observedAt ?? input.clock.now();
   const isIdentitySystem = input.systemCode === input.identitySystemCode;
   const { rows, accountObjects, counts } = buildSnapshotRows(input.objects, input.membersByGroup);
   const accountsContext: ReconcileAccountsContext = {

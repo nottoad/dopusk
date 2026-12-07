@@ -1,4 +1,5 @@
 import type { DriftItem, PersonDirectoryItem } from "@dopusk/contract";
+import { selectPlural } from "@dopusk/i18n";
 import { Avatar, Button, ConfirmDialog, FormDialog, SkeletonRows, useToast } from "@dopusk/ui";
 import { useForm } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,12 +11,18 @@ import { useI18n } from "../../lib/i18n";
 import {
   acceptDriftMutationOptions,
   driftKeys,
+  enforceAccountDriftMutationOptions,
   enforceDriftMutationOptions,
   linkExternalAccountMutationOptions,
   meQueryOptions,
   peopleListQueryOptions,
 } from "../../services";
-import { getAccountLabel, getDriftLevelText, getTargetDisplayName } from "./driftHelpers";
+import {
+  getAccountLabel,
+  getDriftLevelText,
+  getOpenExtraCountForAccount,
+  getTargetDisplayName,
+} from "./driftHelpers";
 
 export interface AcceptDriftDialogProps {
   item: DriftItem | null;
@@ -174,6 +181,84 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
       onConfirm={handleConfirm}
     >
       {levelNote ? <p className="hint">{levelNote}</p> : null}
+    </ConfirmDialog>
+  );
+}
+
+export interface EnforceAccountDriftDialogProps {
+  item: DriftItem | null;
+  items: readonly DriftItem[];
+  onOpenChange: (open: boolean) => void;
+  onTasksStarted: (
+    tasks: ReadonlyArray<{ driftId: number; taskId: number }>,
+    item: DriftItem,
+  ) => void;
+}
+
+export function EnforceAccountDriftDialog({
+  item,
+  items,
+  onOpenChange,
+  onTasksStarted,
+}: EnforceAccountDriftDialogProps) {
+  const { t, locale } = useI18n();
+  const enforceAccountMutation = useMutation(enforceAccountDriftMutationOptions());
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+  }, [item?.account?.id, item?.id]);
+
+  const accountId = item?.account?.id;
+  const accountLabel = item ? getAccountLabel(item) : "";
+  const systemName = item?.entitlement.system.name ?? "";
+  const count = item ? getOpenExtraCountForAccount(item, items) : 0;
+  const descriptionParams = {
+    count,
+    system: systemName,
+    account: accountLabel,
+  };
+  const description = selectPlural(count, locale, {
+    one: t("drift.enforceAccount.descriptionOne", descriptionParams),
+    few: t("drift.enforceAccount.descriptionFew", descriptionParams),
+    other: t("drift.enforceAccount.descriptionOther", descriptionParams),
+  });
+
+  const handleConfirm = () => {
+    if (!item || accountId === undefined) return;
+    setError(null);
+    enforceAccountMutation.mutate(accountId, {
+      onSuccess: (accepted) => {
+        onTasksStarted(accepted.tasks, item);
+        onOpenChange(false);
+      },
+      onError: (err) => {
+        setError(getErrorDisplay(err, locale).description);
+      },
+    });
+  };
+
+  return (
+    <ConfirmDialog
+      open={item !== null && accountId !== undefined}
+      onOpenChange={(next) => {
+        if (!enforceAccountMutation.isPending) {
+          onOpenChange(next);
+        }
+      }}
+      title={t("drift.enforceAccount.title", { account: accountLabel })}
+      description={description}
+      confirmLabel={t("drift.action.removeAllAccess", { count })}
+      cancelLabel={t("common.keep")}
+      intent="destructive"
+      busy={enforceAccountMutation.isPending}
+      busyLabel={t("common.sending")}
+      error={error ?? undefined}
+      onConfirm={handleConfirm}
+    >
+      {item?.effectiveMode === "observe" ? (
+        <p className="hint">{t("drift.observeNoAutoRemove")}</p>
+      ) : null}
     </ConfirmDialog>
   );
 }
