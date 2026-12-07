@@ -5,7 +5,9 @@ import {
   type Clock,
   changeManualAccountLink,
   lookupExternalAccounts,
+  mergePersons,
   type OutboxService,
+  previewPersonMerge,
   reactivatePerson,
   resendInvite,
 } from "@dopusk/core";
@@ -28,6 +30,8 @@ export type PeopleHandlerKeys =
   | "adminExternalAccounts.lookup"
   | "adminExternalAccounts.link"
   | "adminExternalAccounts.unlink"
+  | "people.merge"
+  | "people.mergePreview"
   | "people.resendInvite"
   | "people.reactivate";
 
@@ -74,6 +78,28 @@ export function createPeopleHandlers(
         secretValues: deps.secretValues,
         outbox: deps.outbox,
         connectorSchemas,
+      }),
+    "people.mergePreview": async ({ request, params, query }) =>
+      previewPersonMerge(
+        deps.db,
+        await deps.resolveRequestActor(request),
+        params.id,
+        query.sourceId,
+        {
+          clock: deps.clock,
+          correlationId: getAuditCorrelationId(),
+          secretValues: deps.secretValues,
+          connectorSchemas,
+          identitySystem: deps.config.auth.identitySystem,
+        },
+      ),
+    "people.merge": async ({ request, params, body }) =>
+      mergePersons(deps.db, await deps.resolveRequestActor(request), params.id, body.sourceId, {
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+        connectorSchemas,
+        identitySystem: deps.config.auth.identitySystem,
       }),
     "people.resendInvite": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);

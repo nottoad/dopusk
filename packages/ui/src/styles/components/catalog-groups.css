@@ -56,4 +56,9 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+
+  /* Keeps cart toggle and header buttons at the width of their widest label across EN/RU so columns and header do not shift. */
+  .catalog-cart-btn {
+    min-width: var(--size-124);
+  }
 }

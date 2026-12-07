@@ -48,10 +48,6 @@ export const notify = {
   "notify.request.auto_cancelled.title": "Request cancelled: #{request}",
   "notify.request.auto_cancelled.body": "Requester: {person}, {date}: {reason}. {action}.",
 
-  "notify.request.auto_cancel_warning.title": "Item will cancel in {days}: {resource}",
-  "notify.request.auto_cancel_warning.body":
-    "Request #{request} awaits approval since {date}. Send a reminder to approvers.",
-
   "notify.offboarding.completed.title": "Person offboarded: {person}",
   "notify.offboarding.completed.body":
     "Completed on {date}: revoked access items: {revokedCount}, failed: {failedCount}.",

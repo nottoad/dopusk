@@ -160,11 +160,17 @@ import {
   type PeopleListResponse,
   type PersonCard,
   type PersonDirectoryItem,
+  type PersonMergeBody,
+  type PersonMergePreviewQuery,
+  type PersonMergePreviewResponse,
   peopleListQuerySchema,
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
   personIdParamsSchema,
+  personMergeBodySchema,
+  personMergePreviewQuerySchema,
+  personMergePreviewResponseSchema,
   type ReactivatePersonResponse,
   reactivatePersonResponseSchema,
   type UnlinkExternalAccountQuery,
@@ -431,6 +437,14 @@ export interface ContractHandlers {
   "people.reactivate": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
     ReactivatePersonResponse
+  >;
+  "people.mergePreview": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; query: PersonMergePreviewQuery },
+    PersonMergePreviewResponse
+  >;
+  "people.merge": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: PersonMergeBody },
+    PersonMergePreviewResponse
   >;
   "onboarding.create": RouteHandler<
     HandlerBaseContext & { body: OnboardingCreateBody },
@@ -1047,6 +1061,26 @@ function registerRoutes(
       ({ request, headers, params }) =>
         getHandler("people.reactivate")({ request, headers, params }),
       { params: personIdParamsSchema, response: withErrors(200, reactivatePersonResponseSchema) },
+    )
+    .get(
+      "/people/:id/merge-preview",
+      ({ request, headers, params, query }) =>
+        getHandler("people.mergePreview")({ request, headers, params, query }),
+      {
+        params: personIdParamsSchema,
+        query: personMergePreviewQuerySchema,
+        response: withErrors(200, personMergePreviewResponseSchema),
+      },
+    )
+    .post(
+      "/people/:id/merge",
+      ({ request, headers, params, body }) =>
+        getHandler("people.merge")({ request, headers, params, body }),
+      {
+        params: personIdParamsSchema,
+        body: personMergeBodySchema,
+        response: withErrors(200, personMergePreviewResponseSchema),
+      },
     )
     .post(
       "/people/:id/resend-invite",

@@ -211,7 +211,10 @@ export {
   getPersonCard,
   listEntitlementHolders,
   listPeople,
+  type MergePersonOptions,
+  mergePersons,
   type PersonNameFormat,
+  previewPersonMerge,
   resendInvite,
   updatePerson,
 } from "./people";

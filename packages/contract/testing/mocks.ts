@@ -931,6 +931,28 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         })
       );
     }),
+    "people.mergePreview": http.get(url("people.mergePreview"), () => {
+      const err = maybeScenarioError("people.mergePreview");
+      return (
+        err ??
+        HttpResponse.json({
+          canMerge: true,
+          blockers: [],
+          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
+        })
+      );
+    }),
+    "people.merge": http.post(url("people.merge"), () => {
+      const err = maybeScenarioError("people.merge");
+      return (
+        err ??
+        HttpResponse.json({
+          canMerge: true,
+          blockers: [],
+          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
+        })
+      );
+    }),
     "people.resendInvite": http.post(url("people.resendInvite"), () => {
       const err = maybeScenarioError("people.resendInvite");
       if (err) return err;

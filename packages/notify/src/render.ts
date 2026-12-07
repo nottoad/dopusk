@@ -238,21 +238,6 @@ function renderByEvent<K extends NotificationEventName>(
         link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
       };
     }
-    case "request.auto_cancel_warning": {
-      const p = payload as NotificationPayloadMap["request.auto_cancel_warning"];
-      return {
-        title: translate(locale, "notify.request.auto_cancel_warning.title", {
-          days: formatUnitDays(p.daysRemaining, locale),
-          resource: p.resource,
-        }),
-        body: renderBody(locale, "notify.request.auto_cancel_warning.body", {
-          request: String(p.requestId),
-          date: formatDate(p.requestedAt, locale, "long"),
-        }),
-        linkLabel: translate(locale, "notify.link.openRequest"),
-        link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
-      };
-    }
     case "offboarding.completed": {
       const p = payload as NotificationPayloadMap["offboarding.completed"];
       return {

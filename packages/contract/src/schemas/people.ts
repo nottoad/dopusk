@@ -220,6 +220,53 @@ export const personCardSchema = z.object({
 });
 export type PersonCard = z.infer<typeof personCardSchema>;
 
+// One row per rule of a refused merge, pointing at what breaks it.
+export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
+  z.object({ reason: z.literal("merge_same_system_account"), systemCode: z.string().min(1) }),
+  z.object({ reason: z.literal("merge_open_grant_conflict"), entitlementId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_source_has_sign_in") }),
+  z.object({
+    reason: z.literal("merge_in_progress"),
+    grantId: positiveIdSchema.optional(),
+    taskId: positiveIdSchema.optional(),
+  }),
+  z.object({ reason: z.literal("merge_open_request"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_same_item_decision"), requestItemId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_derived_account_grant"), grantId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_derived_account_row"), accountId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_owner_request_conflict"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_identity_link_untrusted"), accountId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_person_disabled"), personId: positiveIdSchema }),
+  z.object({ reason: z.literal("own_account"), personId: positiveIdSchema }),
+]);
+export type PersonMergeBlocker = z.infer<typeof personMergeBlockerSchema>;
+
+export const personMergeMovesSchema = z.object({
+  accounts: z.number().int().nonnegative(),
+  grants: z.number().int().nonnegative(),
+  requests: z.number().int().nonnegative(),
+  approvals: z.number().int().nonnegative(),
+  owners: z.number().int().nonnegative(),
+});
+export type PersonMergeMoves = z.infer<typeof personMergeMovesSchema>;
+
+export const personMergePreviewQuerySchema = z.object({
+  sourceId: z.coerce.number().int().positive(),
+});
+export type PersonMergePreviewQuery = z.infer<typeof personMergePreviewQuerySchema>;
+
+export const personMergeBodySchema = z.object({
+  sourceId: positiveIdSchema,
+});
+export type PersonMergeBody = z.infer<typeof personMergeBodySchema>;
+
+export const personMergePreviewResponseSchema = z.object({
+  canMerge: z.boolean(),
+  blockers: z.array(personMergeBlockerSchema),
+  moves: personMergeMovesSchema,
+});
+export type PersonMergePreviewResponse = z.infer<typeof personMergePreviewResponseSchema>;
+
 export const onboardingCreateBodySchema = z.object({
   login: z.string().min(1),
   fullName: z.string().min(1),

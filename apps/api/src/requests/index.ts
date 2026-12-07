@@ -37,7 +37,11 @@ export type RequestHandlerKeys =
 export function createRequestHandlers(
   deps: RequestHandlersDeps,
 ): Pick<ContractHandlers, RequestHandlerKeys> {
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
   const outbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
   // Job enqueue shares the write transaction, so the queue must be up before the write starts.
   const mutationOptions = async (): Promise<RequestOptions> => {

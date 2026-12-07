@@ -20,6 +20,9 @@ async function readTlsKey(path: string) {
   }
 }
 
+const USAGE =
+  "Usage: dopusk-vpn-agent {serve|restore <interface>|status [--json]|import --endpoint <id> --index <file> --ca <file> [--accounts <csv>] [--revoked <file>] [--json]|revoke --endpoint <id> --serial <hex> [--json]|--version} [--config <file>]";
+
 export async function runCli(
   args: string[],
   version: string,
@@ -33,27 +36,55 @@ export async function runCli(
       config: { type: "string" },
       json: { type: "boolean" },
       version: { type: "boolean" },
+      endpoint: { type: "string" },
+      index: { type: "string" },
+      accounts: { type: "string" },
+      revoked: { type: "string" },
+      ca: { type: "string" },
+      serial: { type: "string" },
     },
   });
+  const hasImportOptions =
+    values.index !== undefined ||
+    values.accounts !== undefined ||
+    values.revoked !== undefined ||
+    values.ca !== undefined;
+  const hasRevokeOptions = values.serial !== undefined;
+  const hasEndpointOption = values.endpoint !== undefined;
+
   if (values.version) {
-    if (positionals.length !== 0 || values.config !== undefined || values.json) {
-      throw new Error(
-        "Usage: dopusk-vpn-agent {serve|restore <interface>|status [--json]|--version} [--config <file>]",
-      );
+    if (
+      positionals.length !== 0 ||
+      values.config !== undefined ||
+      values.json ||
+      hasImportOptions ||
+      hasRevokeOptions ||
+      hasEndpointOption
+    ) {
+      throw new Error(USAGE);
     }
     io.write(version);
     return;
   }
   const [command, name, extra] = positionals;
+  const isKnownCommand =
+    command === "serve" ||
+    command === "restore" ||
+    command === "status" ||
+    command === "import" ||
+    command === "revoke";
   if (
     extra !== undefined ||
-    (command !== "serve" && command !== "restore" && command !== "status") ||
-    (command !== "status" && values.json) ||
-    (command === "restore" ? !interfaceNameSchema.safeParse(name).success : name !== undefined)
+    !isKnownCommand ||
+    (command !== "status" && command !== "import" && command !== "revoke" && values.json) ||
+    (command === "restore" ? !interfaceNameSchema.safeParse(name).success : name !== undefined) ||
+    (command !== "import" && hasImportOptions) ||
+    (command !== "revoke" && hasRevokeOptions) ||
+    (command !== "import" && command !== "revoke" && hasEndpointOption) ||
+    (command === "import" && (!values.endpoint || !values.index || !values.ca)) ||
+    (command === "revoke" && (!values.endpoint || !values.serial))
   ) {
-    throw new Error(
-      "Usage: dopusk-vpn-agent {serve|restore <interface>|status [--json]|--version} [--config <file>]",
-    );
+    throw new Error(USAGE);
   }
   const config = configSchema.parse(
     JSON.parse(await readFile(values.config ?? "/etc/dopusk-vpn-agent/config.json", "utf8")),
@@ -68,6 +99,33 @@ export async function runCli(
 
   if (command === "restore" && name !== undefined) {
     await agent.restore(name);
+    return;
+  }
+  if (command === "import" && values.endpoint && values.index && values.ca) {
+    const [indexContent, caPem, accountsContent, revokedContent] = await Promise.all([
+      readFile(values.index, "utf8"),
+      readFile(values.ca, "utf8"),
+      values.accounts === undefined ? undefined : readFile(values.accounts, "utf8"),
+      values.revoked === undefined ? undefined : readFile(values.revoked, "utf8"),
+    ]);
+    const summary = await agent.importOpenVpn(values.endpoint, {
+      indexContent,
+      caPem,
+      accountsContent,
+      revokedContent,
+    });
+    if (values.json) io.write(JSON.stringify(summary));
+    else {
+      io.write(
+        `${values.endpoint}: managed=${summary.managed} unmanaged=${summary.unmanaged} revoked=${summary.revoked} expired=${summary.expired}`,
+      );
+    }
+    return;
+  }
+  if (command === "revoke" && values.endpoint && values.serial) {
+    const outcome = await agent.revokeSerial(values.endpoint, values.serial);
+    if (values.json) io.write(JSON.stringify(outcome));
+    else io.write(`${values.endpoint}: ${outcome.serial} ${outcome.result}`);
     return;
   }
   if (command === "status") {

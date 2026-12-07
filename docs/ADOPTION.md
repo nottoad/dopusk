@@ -98,7 +98,60 @@ Keep the dopusk ServiceAccount, its RBAC, and the admission policy in Git. Hand 
 3. If GitOps manages an existing binding, coordinate the removal in Git. Keep the binding in place until the replacement is verified, then remove the transferred subjects from the manifest and sync. Preserve any other subjects on a shared binding. For a manually managed binding, remove just the transferred subjects or delete the binding if every subject was transferred.
 4. Refresh the snapshot and check **Reconciliation** in `observe` mode. Later revocations remove the dopusk RoleBinding. If `unmanaged_access` is reported, review the remaining direct bindings and remove any that should no longer grant access. Review Group and ClusterRoleBinding access separately because it can still grant permissions independently.
 
-## 4. Close Access Paths Outside dopusk
+## 4. Adopt Existing VPN Gateways
+
+[Русская версия](ru/ADOPTION.md#внедрение-существующих-vpn-шлюзов)
+
+Adopting an existing OpenVPN gateway preserves active client profiles and moves certificate revocation onto the gateway agent with one planned OpenVPN restart. Keep every gateway endpoint in `readOnly` mode in the agent configuration and keep `reconcileCeiling: observe` in `dopusk` until drift reaches zero.
+
+> [!IMPORTANT]
+> Never switch an OpenVPN endpoint out of `readOnly` before all active grants and devices are imported and reconciliation shows zero drift. Every mutating grant sync (grant extension, issuing an additional device, or `enforce` reconciliation) sends the full active device set stored in `dopusk` to the agent, and the agent revokes any managed serial omitted from that set. Reconciliation compares people and endpoints, not devices: before switching, confirm with `dopusk-vpn-agent status` that every serial listed for an account is stored on that person's grant.
+
+### OpenVPN CA and existing profiles
+
+1. **Choose the CA mode.** By default, initialize a dedicated client CA with `dopusk vpn-ca init --cn "<name>" --key-out <path>` and keep the legacy CA for existing clients and the server certificate (a compromised `worker` then cannot forge the VPN server certificate). Alternatively, you can adopt the existing easy-rsa CA key via `secrets.openvpnCaKeyEnv` (and `secrets.openvpnCaKeyPassphraseEnv` if encrypted), though sharing one CA between clients and the server carries that broader signing blast radius.
+2. **Configure the agent in `readOnly`.** Add the `openvpn` endpoint to `/etc/dopusk-vpn-agent/config.json` with `mode: "readOnly"`, `revocationDir`, `management`, and `serverCaFile`, and create `revocationDir` with mode `0755` so the OpenVPN user can search it after dropping privileges.
+3. **Import existing certificates and revocations on the gateway host:**
+
+   ```sh
+   dopusk-vpn-agent import \
+     --endpoint ovpn \
+     --index /etc/easy-rsa/pki/index.txt \
+     --accounts /root/accounts.csv \
+     --revoked /root/crl-serials.txt \
+     --ca /etc/easy-rsa/pki/ca.crt
+   ```
+
+   - `accounts.csv` contains `account,serial` pairs mapping active (`V`) certificates to `dopusk` VPN accounts. Valid (`V`) rows omitted from `accounts.csv` are recorded as unmanaged credentials and surface as `extra` drift.
+   - Revoked (`R`) rows and any extra hex serials listed in `--revoked` (for serials present in `crl.pem` but missing from `index.txt`) are persisted as monotonic revocation tombstones in `state.json` and written as `0644` decimal marker files in `revocationDir`.
+   - Expired (`E`) rows are validated and skipped. The command reads only public metadata and prints no keys or passphrases. You can re-run `import` after updating `accounts.csv` to assign previously unmanaged serials before switching modes.
+4. **Import grants and devices in `dopusk`.** Refresh the VPN system snapshot, link any unlinked VPN accounts to their people, and run catalog member import. Member import creates `origin: import` grants and `origin: 'imported'` `vpn_device` records (serial, expiry, and legacy CA issuer fingerprint for OpenVPN; public key and tunnel IPv4 address for WireGuard and AmneziaWG) in the same database transaction. If any snapshot device entry is incomplete, the transaction rolls back rather than creating a grant without its devices.
+
+   Two snapshot states cannot be imported, and either one rolls back the whole member import. A device without an `issuer` (a serial `dopusk` issued while the endpoint still accepted writes, typically for a grant that is now revoked) fails with `conflict`; a serial stored on a revoked device of an import grant that expired while the endpoint was `readOnly` fails with an internal error, because the serial is unique. Resolve both first: let `dopusk` apply its pending revocations before the endpoint is set to `readOnly`, and extend import grants before they expire. A serial of an already expired import grant cannot be adopted again: the person requests access anew, and member import leaves an account alone once its new grant is open.
+5. **Reach zero drift in `observe` mode.** Review **Reconciliation** (`/drift`) while the endpoint remains `readOnly`. Resolve every `extra` item until drift is zero. To keep the access, assign its serial in `accounts.csv`, run the agent `import` again, refresh the snapshot, and run catalog member import again: the import adds the serial to the person's existing `origin: import` grant and leaves the devices already stored untouched. To remove the access, add the serial to `--revoked` and run the agent `import` again. Resolve every `missing` item as well. Serials of an account whose open grant was issued through a request rather than import are not added to that grant.
+6. **Switch OpenVPN in one planned IaC rollout.** Update `server.conf` once:
+   - replace `crl-verify crl.pem` with `crl-verify <revocationDir> dir`;
+   - add `management <unix-socket> unix` and restrict socket access with `management-client-user root` (or a dedicated group);
+   - in dedicated-CA mode, set `ca` to a PEM bundle containing both the legacy CA and the new `dopusk` client CA.
+
+   Restart OpenVPN once. Existing clients reconnect with unchanged profiles, and subsequent revocations require no restarts.
+7. **Enable `enforce` and retire legacy issuance.** Switch the endpoint in `/etc/dopusk-vpn-agent/config.json` from `readOnly` to `enforce`, reload the agent, and raise the entitlement and system `reconcileCeiling` to `enforce`. Stop issuing certificates with easy-rsa or the legacy CA immediately after the switch.
+
+### Revoking an unmanaged serial after the switch
+
+Once OpenVPN uses `crl-verify <revocationDir> dir`, easy-rsa `crl.pem` is no longer consulted. To revoke an unmanaged or stray legacy serial without restarting OpenVPN, run:
+
+```sh
+dopusk-vpn-agent revoke --endpoint ovpn --serial <hex-serial>
+```
+
+The command refuses to revoke serials managed by `dopusk` (revoke those through the person or grant page instead). It also refuses while the endpoint is in `readOnly`: until OpenVPN reads `crl-verify <revocationDir> dir`, a marker does not close access, so run `revoke` only after the switch. For unmanaged serials it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
+
+### WireGuard and AmneziaWG
+
+Catalog member import already adopts WireGuard and AmneziaWG snapshot devices (`public_key` and IPv4 `address`) as `origin: 'imported'` records in the same transaction as the grant, and address allocation skips imported addresses. Keep WireGuard and AmneziaWG endpoints in `readOnly` until drift is zero; live peer import (`dopusk-vpn-agent import --peers`) is planned separately.
+
+## 5. Close Access Paths Outside dopusk
 
 Restrict direct grants after membership import and before switching to `enforce`.
 Reconciliation runs after a successful snapshot refresh. Scheduled refreshes
@@ -128,6 +181,12 @@ Review these access paths on the platforms before enabling enforcement.
   matching account. Review pending invitations in GitHub as well.
   [Organization invitations](https://docs.github.com/en/organizations/managing-membership-in-your-organization/inviting-users-to-join-your-organization),
   [repository collaborators](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-outside-collaborators/adding-outside-collaborators-to-repositories-in-your-organization)
+- **VPN (OpenVPN):** Because the legacy CA remains in the server's `ca` bundle
+  while adopted profiles live, any certificate still issued by easy-rsa outside
+  dopusk is accepted by the server without appearing in dopusk's inventory.
+  Retire legacy CA issuance as soon as the switch completes, restrict the
+  management Unix socket with `management-client-user`, and revoke stray legacy
+  serials with `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>`.
 
 ### Keycloak
 

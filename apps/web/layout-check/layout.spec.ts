@@ -275,12 +275,202 @@ for (const [width, titleLength] of [
   });
 }
 
+interface RectSnapshot {
+  left: number;
+  right: number;
+  width: number;
+  top: number;
+  height: number;
+}
+
+function expectRectsClose(
+  actual: readonly RectSnapshot[],
+  expected: readonly RectSnapshot[],
+  label: string,
+) {
+  expect(actual.length, `${label}: element count`).toBe(expected.length);
+  for (let i = 0; i < expected.length; i += 1) {
+    const a = actual[i];
+    const b = expected[i];
+    if (!a || !b) continue;
+    for (const key of ["left", "right", "width", "top", "height"] as const) {
+      expect(Math.abs(a[key] - b[key]), `${label} [${i}].${key}`).toBeLessThanOrEqual(1);
+    }
+  }
+}
+
+async function measureCatalogStabilityTargets(page: Page) {
+  return page.evaluate(() => {
+    const toRect = (el: Element): RectSnapshot => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, top: r.top, height: r.height };
+    };
+    const headers = [...document.querySelectorAll("main table.tbl thead th")].map(toRect);
+    const headerButton = document.querySelector("main .page-head .ph-acts button");
+    const summary = document.querySelector("main .page-head .summary");
+    return {
+      headers,
+      headerButton: headerButton ? [toRect(headerButton)] : [],
+      summary: summary ? [toRect(summary)] : [],
+    };
+  });
+}
+
+async function measurePickerRowTargets(row: Locator) {
+  return row.evaluate((el) => {
+    const toRect = (node: Element): RectSnapshot => {
+      const r = node.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, top: r.top, height: r.height };
+    };
+    const content = el.querySelector(":scope > div");
+    const button = el.querySelector(":scope > button");
+    return {
+      content: content ? [toRect(content)] : [],
+      button: button ? [toRect(button)] : [],
+    };
+  });
+}
+
+async function findFirstAddRowIndex(page: Page, addLabel: string) {
+  return page.evaluate((label) => {
+    const rows = [...document.querySelectorAll("main table.tbl tbody tr:not(.grp-row)")];
+    return rows.findIndex((row) =>
+      [...row.querySelectorAll("td.act button")].some((btn) => btn.textContent?.includes(label)),
+    );
+  }, addLabel);
+}
+
 for (const [locale, catalog] of [
   ["en-US", en],
   ["ru-RU", ru],
 ] as const) {
   test.describe(locale, () => {
     test.use({ locale });
+
+    test("1280px /catalog adding and removing item keeps table columns and header stable", async ({
+      page,
+    }) => {
+      await openDemoPage(page, "/catalog", 1280, catalog);
+      const firstAdd = page
+        .locator("main table.tbl tbody tr:not(.grp-row) td.act button")
+        .filter({ hasText: catalog["catalog.addBtn"] })
+        .first();
+      await expect(firstAdd).toBeVisible();
+      const rowIndex = await findFirstAddRowIndex(page, catalog["catalog.addBtn"]);
+      expect(rowIndex).toBeGreaterThanOrEqual(0);
+      const rowButton = page
+        .locator("main table.tbl tbody tr:not(.grp-row)")
+        .nth(rowIndex)
+        .locator("td.act button");
+      const headerButton = page.locator("main .page-head .ph-acts button");
+
+      const baseline = await measureCatalogStabilityTargets(page);
+      expect(baseline.headers.length).toBeGreaterThan(0);
+      expect(baseline.headerButton.length).toBe(1);
+
+      await rowButton.click();
+      await expect(rowButton).toContainText(catalog["catalog.inRequestBtn"]);
+      await expect(headerButton).toHaveText(catalog["catalog.openCart"].replace("{count}", "1"));
+
+      const afterAdd = await measureCatalogStabilityTargets(page);
+      expectRectsClose(afterAdd.headers, baseline.headers, "columns after add");
+      expectRectsClose(afterAdd.headerButton, baseline.headerButton, "header button after add");
+      expectRectsClose(afterAdd.summary, baseline.summary, "header summary after add");
+      expect(await measureLayout(page)).toEqual([]);
+
+      await rowButton.click();
+      await expect(rowButton).toContainText(catalog["catalog.addBtn"]);
+      await expect(headerButton).toHaveText(catalog["catalog.openCartEmpty"]);
+
+      const afterRemove = await measureCatalogStabilityTargets(page);
+      expectRectsClose(afterRemove.headers, baseline.headers, "columns after remove");
+      expectRectsClose(
+        afterRemove.headerButton,
+        baseline.headerButton,
+        "header button after remove",
+      );
+      expectRectsClose(afterRemove.summary, baseline.summary, "header summary after remove");
+    });
+
+    test("1280px /onboarding picker adding and removing item keeps row layout stable", async ({
+      page,
+    }) => {
+      await openDemoPage(page, "/onboarding", 1280, catalog);
+      await page
+        .getByRole("button", { name: catalog["onboarding.chooseInCatalog"], exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: catalog["onboarding.catalogPanelTitle"] });
+      await expect(dialog).toBeVisible();
+
+      const pickerRow = dialog.locator(".li").first();
+      await expect(pickerRow).toBeVisible();
+      const rowButton = pickerRow.locator(":scope > button");
+      await expect(rowButton).toContainText(catalog["catalog.addBtn"]);
+
+      const baseline = await measurePickerRowTargets(pickerRow);
+      expect(baseline.content.length).toBe(1);
+      expect(baseline.button.length).toBe(1);
+
+      await rowButton.click();
+      await expect(rowButton).toContainText(catalog["catalog.inRequestBtn"]);
+
+      const afterAdd = await measurePickerRowTargets(pickerRow);
+      expectRectsClose(afterAdd.content, baseline.content, "picker content after add");
+      expectRectsClose(afterAdd.button, baseline.button, "picker button after add");
+
+      await rowButton.click();
+      await expect(rowButton).toContainText(catalog["catalog.addBtn"]);
+
+      const afterRemove = await measurePickerRowTargets(pickerRow);
+      expectRectsClose(afterRemove.content, baseline.content, "picker content after remove");
+      expectRectsClose(afterRemove.button, baseline.button, "picker button after remove");
+    });
+
+    test("360px /catalog buttons fit without horizontal overflow", async ({ page }) => {
+      await openDemoPage(page, "/catalog", 360, catalog);
+      const firstAdd = page
+        .locator("main table.tbl tbody tr:not(.grp-row) td.act button")
+        .filter({ hasText: catalog["catalog.addBtn"] })
+        .first();
+      await expect(firstAdd).toBeVisible();
+      const rowIndex = await findFirstAddRowIndex(page, catalog["catalog.addBtn"]);
+      expect(rowIndex).toBeGreaterThanOrEqual(0);
+      const rowButton = page
+        .locator("main table.tbl tbody tr:not(.grp-row)")
+        .nth(rowIndex)
+        .locator("td.act button");
+      await rowButton.click();
+      await expect(rowButton).toContainText(catalog["catalog.inRequestBtn"]);
+      expect(await measureLayout(page)).toEqual([]);
+    });
+
+    test("360px /onboarding picker buttons fit without horizontal overflow", async ({ page }) => {
+      await openDemoPage(page, "/onboarding", 360, catalog);
+      await page
+        .getByRole("button", { name: catalog["onboarding.chooseInCatalog"], exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: catalog["onboarding.catalogPanelTitle"] });
+      await expect(dialog).toBeVisible();
+      const pickerRow = dialog.locator(".li").first();
+      await expect(pickerRow).toBeVisible();
+      const pickerButton = pickerRow.locator(":scope > button");
+      await expect(pickerButton).toContainText(catalog["catalog.addBtn"]);
+      await pickerButton.click();
+      await expect(pickerButton).toContainText(catalog["catalog.inRequestBtn"]);
+
+      const overflow = await dialog.evaluate((panel) => {
+        const surfaces = [document.documentElement, panel, ...panel.querySelectorAll(".pnl-b")];
+        const badSurfaces = surfaces.filter((s) => s.scrollWidth > s.clientWidth + 1).length;
+        const panelBox = panel.getBoundingClientRect();
+        const buttons = [...panel.querySelectorAll<HTMLElement>(".li > button")];
+        const clippedButtons = buttons.filter((btn) => {
+          const r = btn.getBoundingClientRect();
+          return r.left < panelBox.left - 1 || r.right > panelBox.right + 1;
+        }).length;
+        return { badSurfaces, clippedButtons };
+      });
+      expect(overflow).toEqual({ badSurfaces: 0, clippedButtons: 0 });
+    });
 
     for (const width of [360, 1280]) {
       test(`${width}px /access change level dialog footer buttons share one row`, async ({
