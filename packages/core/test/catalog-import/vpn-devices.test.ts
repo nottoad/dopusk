@@ -137,6 +137,9 @@ describe("VPN member import device adoption", () => {
   let outbox: OutboxService;
   let config: AppConfig;
   let gatewaySystemId: string;
+  let ovpnId: number;
+  let wgId: number;
+  let awgId: number;
   let adminActor: UserActor;
   let ownerActor: UserActor;
 
@@ -214,6 +217,9 @@ describe("VPN member import device adoption", () => {
       role: "user",
       locale: "en",
     };
+    ovpnId = await insertVpnAccess("vpn-ovpn-import", "ovpn");
+    wgId = await insertVpnAccess("vpn-wg-import", "wg");
+    awgId = await insertVpnAccess("vpn-awg-import", "awg");
   }, 60_000);
 
   afterAll(async () => {
@@ -232,10 +238,6 @@ describe("VPN member import device adoption", () => {
         person_id: alice.id,
       })
       .execute();
-
-    const ovpnId = await insertVpnAccess("vpn-ovpn-import", "ovpn");
-    const wgId = await insertVpnAccess("vpn-wg-import", "wg");
-    const awgId = await insertVpnAccess("vpn-awg-import", "awg");
 
     const wgKey = Buffer.alloc(32, 7).toString("base64");
     const awgKey = Buffer.alloc(32, 8).toString("base64");
@@ -446,7 +448,6 @@ describe("VPN member import device adoption", () => {
       .insertInto("external_account")
       .values({ system_id: gatewaySystemId, external_id: "bob", login: "bob", person_id: bob.id })
       .execute();
-    const ovpnId = await insertVpnAccess("vpn-ovpn-bad-device", "ovpn");
 
     await applySystemSnapshot(db, {
       systemId: gatewaySystemId,
@@ -516,7 +517,6 @@ describe("VPN member import device adoption", () => {
       })
       .execute();
 
-    const ovpnId = await insertVpnAccess("vpn-ovpn-invariant", "ovpn");
     const notAfterA = "2030-03-04T05:06:07.000Z";
     const notAfterB = "2030-09-10T11:12:13.000Z";
 
