@@ -1835,6 +1835,8 @@ describe("Keycloak connector client behavior", () => {
       realmMappings: StubRole[];
       clientMappings: Record<string, { id: string; client: string; mappings: StubRole[] }>;
       denyDeleteRoleStatus?: number;
+      failNextGetRoleMappingsStatus?: number;
+      failNextClientRoleDeleteStatus?: number;
       groupExists?: boolean;
     }
 
@@ -1949,6 +1951,11 @@ describe("Keycloak connector client behavior", () => {
             }
 
             if (url.pathname === "/admin/realms/main/users/u-1/role-mappings" && method === "GET") {
+              if (state.failNextGetRoleMappingsStatus !== undefined) {
+                const status = state.failNextGetRoleMappingsStatus;
+                state.failNextGetRoleMappingsStatus = undefined;
+                return new Response("Temporarily unavailable", { status });
+              }
               return new Response(
                 JSON.stringify({
                   realmMappings: state.realmMappings,
@@ -1984,6 +1991,11 @@ describe("Keycloak connector client behavior", () => {
                 url.pathname,
               );
             if (clientRoleDeleteMatch?.[1] && method === "DELETE") {
+              if (state.failNextClientRoleDeleteStatus !== undefined) {
+                const status = state.failNextClientRoleDeleteStatus;
+                state.failNextClientRoleDeleteStatus = undefined;
+                return new Response("Temporarily unavailable", { status });
+              }
               if (state.denyDeleteRoleStatus !== undefined) {
                 return new Response("Forbidden", { status: state.denyDeleteRoleStatus });
               }
@@ -2210,6 +2222,95 @@ describe("Keycloak connector client behavior", () => {
       expect(state.clientMappings["sample-app"]?.mappings.map((r) => r.name)).toEqual([
         "sample-reader",
       ]);
+    });
+
+    it("reads direct roles before removing membership so retry returns changed after a 503 role-read failure", async () => {
+      const state: StubState = {
+        memberships: new Set(["g-dev"]),
+        realmMappings: [],
+        clientMappings: {},
+        failNextGetRoleMappingsStatus: 503,
+      };
+      const { connector } = createRevokeStub(state);
+      const ref = { object: "/dev-team", realmRoles: ["app-viewer"] };
+
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).rejects.toMatchObject({
+        kind: "retryable",
+        reason: "system_unavailable",
+      });
+      expect(state.memberships.has("g-dev")).toBe(true);
+
+      await expect(connector.revoke({ externalId: "u-1" }, ref)).resolves.toEqual({
+        result: "changed",
+      });
+      expect(state.memberships.size).toBe(0);
+    });
+
+    it("logs already removed direct roles even when a later role deletion throws", async () => {
+      const state: StubState = {
+        memberships: new Set(),
+        realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+        clientMappings: {
+          "sample-app": {
+            id: "c-sample",
+            client: "sample-app",
+            mappings: [{ id: "cr-reader", name: "sample-reader" }],
+          },
+        },
+        failNextClientRoleDeleteStatus: 503,
+      };
+      const { connector } = createRevokeStub(state);
+      const ref = {
+        object: "/dev-team",
+        realmRoles: ["app-viewer"],
+        clientRoles: [{ client: "sample-app", role: "sample-reader" }],
+      };
+
+      const logLines: string[] = [];
+      const disposeLogging = await configureLogging({
+        component: "test",
+        writeLine: (line) => logLines.push(line),
+      });
+      try {
+        await expect(connector.revoke({ externalId: "u-1" }, ref)).rejects.toMatchObject({
+          kind: "retryable",
+          reason: "system_unavailable",
+        });
+
+        expect(state.realmMappings).toEqual([]);
+        expect(state.clientMappings["sample-app"]?.mappings.map((r) => r.name)).toEqual([
+          "sample-reader",
+        ]);
+
+        const firstAttemptRecords = logLines.map(
+          (line) => JSON.parse(line) as Record<string, unknown>,
+        );
+        expect(
+          firstAttemptRecords.some(
+            (record) =>
+              record.userId === "u-1" &&
+              JSON.stringify(record.removedDirectRoles) === JSON.stringify(["realm:app-viewer"]),
+          ),
+        ).toBe(true);
+
+        const retry = await connector.revoke({ externalId: "u-1" }, ref);
+        expect(retry).toEqual({
+          result: "changed",
+          details: { removedDirectRoles: ["client:sample-app:sample-reader"] },
+        });
+      } finally {
+        await disposeLogging();
+      }
+
+      const allRecords = logLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(
+        allRecords.some(
+          (record) =>
+            record.userId === "u-1" &&
+            JSON.stringify(record.removedDirectRoles) ===
+              JSON.stringify(["client:sample-app:sample-reader"]),
+        ),
+      ).toBe(true);
     });
   });
 });
