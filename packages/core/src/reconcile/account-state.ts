@@ -23,6 +23,39 @@ export interface ActiveAdminProtection {
   readonly adminEmails: ReadonlySet<string>;
 }
 
+export type AccountOutboxOperation = "ensure_account" | "enable_account" | "disable_account";
+
+export async function loadInFlightAccountPersonIds(
+  trx: Transaction<DB>,
+  input: {
+    readonly systemId: string;
+    readonly operations: readonly AccountOutboxOperation[];
+    readonly snapshotAt?: Date;
+    readonly personIds?: readonly string[];
+  },
+): Promise<ReadonlySet<string>> {
+  if (input.personIds !== undefined && input.personIds.length === 0) {
+    return new Set();
+  }
+  let query = trx
+    .selectFrom("outbox_task")
+    .select("person_id")
+    .distinct()
+    .where("system_id", "=", input.systemId)
+    .where("operation", "in", [...input.operations])
+    .where("person_id", "is not", null)
+    .where((eb) =>
+      input.snapshotAt
+        ? eb.or([eb("status", "=", "queued"), eb("finished_at", ">", input.snapshotAt)])
+        : eb("status", "=", "queued"),
+    );
+  if (input.personIds !== undefined) {
+    query = query.where("person_id", "in", [...input.personIds]);
+  }
+  const rows = await query.execute();
+  return new Set(rows.map((row) => row.person_id).filter((id): id is string => id !== null));
+}
+
 function isPlainRecord(value: Json | undefined): value is { [key: string]: Json | undefined } {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -123,7 +156,7 @@ export async function observeAccountStateDrift(
     return { observations: new Map(), inFlightAccountIds: new Set() };
   }
 
-  const [snapshotRows, accountRows, inFlightRows, activeAdmins] = await Promise.all([
+  const [snapshotRows, accountRows, inFlightPersonIds, activeAdmins] = await Promise.all([
     trx
       .selectFrom("external_object")
       .select(["external_id", "attrs"])
@@ -144,26 +177,15 @@ export async function observeAccountStateDrift(
       ])
       .where("external_account.system_id", "=", input.systemId)
       .execute(),
-    trx
-      .selectFrom("outbox_task")
-      .select("person_id")
-      .distinct()
-      .where("system_id", "=", input.systemId)
-      .where("operation", "in", ["enable_account", "disable_account"])
-      .where("person_id", "is not", null)
-      .where((eb) =>
-        input.snapshotAt
-          ? eb.or([eb("status", "=", "queued"), eb("finished_at", ">", input.snapshotAt)])
-          : eb("status", "=", "queued"),
-      )
-      .execute(),
+    loadInFlightAccountPersonIds(trx, {
+      systemId: input.systemId,
+      operations: ["enable_account", "disable_account"],
+      snapshotAt: input.snapshotAt,
+    }),
     loadActiveAdminProtection(trx, input.now),
   ]);
 
   const snapshotByExternalId = new Map(snapshotRows.map((row) => [row.external_id, row.attrs]));
-  const inFlightPersonIds = new Set(
-    inFlightRows.map((row) => row.person_id).filter((id): id is string => id !== null),
-  );
   const protectedSet = normalizeAccountIdentifiers([
     ...(input.protectedAccounts ?? []),
     ...(input.membershipProtectedAccounts ?? []),

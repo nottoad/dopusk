@@ -7,6 +7,7 @@ import { getConnectorSchema } from "../../src/connector-schemas";
 import { createOutbox, outboxIdempotencyKey } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
 import type { ReconcileRunOptions } from "../../src/reconcile/run";
+import { openNamedDb, waitForLockWait } from "../locks";
 
 describe("reconcile auto-restore of deleted external accounts under enforce", () => {
   const snapshotAt = new Date("2026-10-01T10:00:00.000Z");
@@ -395,4 +396,99 @@ describe("reconcile auto-restore of deleted external accounts under enforce", ()
       expect(row.person_id).not.toBeNull();
     }
   });
+
+  it("does not deadlock or unlink when concurrent offboarding disables the person and enqueues disable_account", async () => {
+    const { personId, accountId, grantId } = await seedPersonWithDeletedAccount({
+      login: "race.offboard",
+    });
+    const outbox = createOutbox({ boss });
+    const offboardDb = openNamedDb(tdb.appUrl, "restore-race-offboard", { lockTimeoutMs: 5_000 });
+    const reconcileDb = openNamedDb(tdb.appUrl, "restore-race-reconcile", { lockTimeoutMs: 5_000 });
+
+    let releaseOffboard: () => void = () => {};
+    const offboardGate = new Promise<void>((resolve) => {
+      releaseOffboard = resolve;
+    });
+    let markLocked: () => void = () => {};
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    let reconcileSettled = false;
+    let offboardPromise: Promise<void> | undefined;
+    let reconcilePromise: ReturnType<typeof runSystemReconcile> | undefined;
+
+    try {
+      offboardPromise = offboardDb.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("person")
+          .select("id")
+          .where("id", "=", personId)
+          .forNoKeyUpdate()
+          .executeTakeFirstOrThrow();
+        markLocked();
+        await offboardGate;
+
+        await trx
+          .updateTable("person")
+          .set({ status: "disabled", disabled_at: clock.now() })
+          .where("id", "=", personId)
+          .execute();
+        await trx
+          .updateTable("access_grant")
+          .set({ status: "revoking" })
+          .where("id", "=", grantId ?? "")
+          .execute();
+        await outbox.enqueue(trx, {
+          operation: "disable_account",
+          systemId,
+          personId,
+          requestedBy: null,
+        });
+      });
+
+      const offboardOutcome = Promise.allSettled([offboardPromise]);
+      await Promise.race([locked, offboardOutcome]);
+
+      reconcilePromise = runSystemReconcile(reconcileDb, systemId, {
+        clock,
+        ceiling: "enforce",
+        accountDirectory: "external",
+        schema: getConnectorSchema("gitlab"),
+        snapshotAt,
+        outbox,
+        identitySystem: "keycloak",
+      }).finally(() => {
+        reconcileSettled = true;
+      });
+      const reconcileOutcome = Promise.allSettled([reconcilePromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "restore-race-reconcile",
+          blocker: "restore-race-offboard",
+          settled: () => reconcileSettled,
+        }),
+      ).toBe("waited");
+
+      releaseOffboard();
+      expect(await offboardOutcome).toMatchObject([{ status: "fulfilled" }]);
+      const [reconcileSettledResult] = await reconcileOutcome;
+      expect(reconcileSettledResult?.status).toBe("fulfilled");
+      if (reconcileSettledResult?.status === "fulfilled") {
+        expect(reconcileSettledResult.value.status).toBe("done");
+      }
+
+      const account = await tdb.appDb
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", accountId)
+        .executeTakeFirstOrThrow();
+      expect(account.person_id).toBe(personId);
+    } finally {
+      releaseOffboard();
+      await Promise.allSettled([offboardPromise, reconcilePromise]);
+      await Promise.all([offboardDb.destroy(), reconcileDb.destroy()]);
+    }
+  }, 30_000);
 });

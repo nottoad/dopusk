@@ -29,3 +29,58 @@ export async function setExternalAccountPerson(
     throw error;
   }
 }
+
+export async function unlinkExternalAccount(
+  trx: Transaction<DB>,
+  input: {
+    readonly accountId: string;
+    readonly personId: string;
+    readonly systemId: string;
+    readonly now: Date;
+    readonly missingInSnapshot: boolean;
+    readonly entitlementIds?: readonly string[];
+  },
+): Promise<void> {
+  await setExternalAccountPerson(trx, input.accountId, null);
+
+  let closeAccountDrifts = trx
+    .updateTable("drift_event")
+    .set({ resolved_at: input.now, resolution: "disappeared", last_error: null })
+    .where("external_account_id", "=", input.accountId)
+    .where("resolved_at", "is", null);
+  if (!input.missingInSnapshot) {
+    // When the account still exists in the snapshot, extra membership drift remains actionable once re-linked.
+    closeAccountDrifts = closeAccountDrifts.where("kind", "=", "account");
+  }
+  await closeAccountDrifts.execute();
+
+  if (input.entitlementIds !== undefined && input.entitlementIds.length === 0) {
+    return;
+  }
+  const clearMissingErrors = trx
+    .updateTable("drift_event")
+    .set({ last_error: null })
+    .where("kind", "=", "missing")
+    .where("resolved_at", "is", null)
+    .where("last_error", "=", "account_missing")
+    .where(
+      "grant_id",
+      "in",
+      trx
+        .selectFrom("access_grant")
+        .select("id")
+        .where("person_id", "=", input.personId)
+        .where("status", "=", "active"),
+    );
+  if (input.entitlementIds !== undefined) {
+    await clearMissingErrors.where("entitlement_id", "in", [...input.entitlementIds]).execute();
+    return;
+  }
+  await clearMissingErrors
+    .where(
+      "entitlement_id",
+      "in",
+      trx.selectFrom("entitlement").select("id").where("system_id", "=", input.systemId),
+    )
+    .execute();
+}

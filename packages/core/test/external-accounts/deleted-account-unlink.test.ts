@@ -392,4 +392,271 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
     expect(ensureTasks).toHaveLength(1);
     expect(ensureTasks[0]?.status).toBe("queued");
   });
+
+  it("closes open drift on unlinked account and clears stale account_missing errors on active grants", async () => {
+    const [person] = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "dave.cleanup",
+        full_name: "Dave Cleanup",
+        email: "dave.cleanup@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .execute();
+    const daveId = Number(person?.id ?? "0");
+
+    const entitlement = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: gitlabId,
+        code: "eng-cleanup",
+        name: "Engineering Cleanup",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "group:eng-cleanup" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grant = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: String(daveId),
+        entitlement_id: entitlement.id,
+        status: "active",
+        origin: "import",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherSysEntitlement = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: emptySysId,
+        code: "eng-cleanup-other",
+        name: "Engineering Cleanup Other",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "group:eng" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherSysGrant = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: String(daveId),
+        entitlement_id: otherSysEntitlement.id,
+        status: "active",
+        origin: "import",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const priorRun = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: gitlabId,
+        started_at: new Date("2026-12-07T09:00:00.000Z"),
+        finished_at: new Date("2026-12-07T09:01:00.000Z"),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // 1. manual_missing unlink: closes open account + extra drift on account, clears account_missing on same system only.
+    const missingAccount = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabId,
+        external_id: "gl-dave-deleted",
+        login: "dave.cleanup",
+        person_id: String(daveId),
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const missingAccDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: priorRun.id,
+        entitlement_id: null,
+        kind: "account",
+        external_account_id: missingAccount.id,
+        grant_id: null,
+        detected_at: clock.now(),
+        details: JSON.stringify({ accountState: { actualEnabled: false, expectedEnabled: true } }),
+        last_error: "some_error",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const missingGrantDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: priorRun.id,
+        entitlement_id: entitlement.id,
+        kind: "missing",
+        external_account_id: null,
+        grant_id: grant.id,
+        detected_at: clock.now(),
+        details: JSON.stringify({ account_missing: true }),
+        last_error: "account_missing",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const otherSysMissingDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: priorRun.id,
+        entitlement_id: otherSysEntitlement.id,
+        kind: "missing",
+        external_account_id: null,
+        grant_id: otherSysGrant.id,
+        detected_at: clock.now(),
+        details: JSON.stringify({ account_missing: true }),
+        last_error: "account_missing",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await changeManualAccountLink(
+      tdb.appDb,
+      adminActor,
+      Number(missingAccount.id),
+      daveId,
+      "unlink",
+      {
+        identitySystem: "keycloak",
+        clock,
+      },
+    );
+
+    const closedMissingAccDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "resolution", "last_error"])
+      .where("id", "=", missingAccDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(closedMissingAccDrift.resolved_at).toEqual(clock.now());
+    expect(closedMissingAccDrift.resolution).toBe("disappeared");
+    expect(closedMissingAccDrift.last_error).toBeNull();
+
+    const clearedGrantDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "last_error"])
+      .where("id", "=", missingGrantDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(clearedGrantDrift.resolved_at).toBeNull();
+    expect(clearedGrantDrift.last_error).toBeNull();
+
+    const untouchedOtherSysDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "last_error"])
+      .where("id", "=", otherSysMissingDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(untouchedOtherSysDrift.resolved_at).toBeNull();
+    expect(untouchedOtherSysDrift.last_error).toBe("account_missing");
+
+    // 2. manual unlink (in-snapshot account): closes account drift, clears account_missing on grant, keeps extra drift open.
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: gitlabId,
+        kind: "account",
+        external_id: "gl-dave-present",
+        parent_external_id: "",
+        name: "dave.cleanup",
+        attrs: JSON.stringify({ login: "dave.cleanup", enabled: true }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const manualAccount = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabId,
+        external_id: "gl-dave-present",
+        login: "dave.cleanup",
+        person_id: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await changeManualAccountLink(tdb.appDb, adminActor, Number(manualAccount.id), daveId, "link", {
+      identitySystem: "keycloak",
+      clock,
+    });
+
+    const manualAccDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: priorRun.id,
+        entitlement_id: null,
+        kind: "account",
+        external_account_id: manualAccount.id,
+        grant_id: null,
+        detected_at: clock.now(),
+        details: JSON.stringify({ accountState: { actualEnabled: false, expectedEnabled: true } }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const manualExtraDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: priorRun.id,
+        entitlement_id: entitlement.id,
+        kind: "extra",
+        external_account_id: manualAccount.id,
+        grant_id: null,
+        detected_at: clock.now(),
+        details: JSON.stringify({}),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.ownerDb
+      .updateTable("drift_event")
+      .set({ last_error: "account_missing" })
+      .where("id", "=", missingGrantDrift.id)
+      .execute();
+
+    await changeManualAccountLink(
+      tdb.appDb,
+      adminActor,
+      Number(manualAccount.id),
+      daveId,
+      "unlink",
+      {
+        identitySystem: "keycloak",
+        clock,
+      },
+    );
+
+    const closedManualAccDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "resolution"])
+      .where("id", "=", manualAccDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(closedManualAccDrift.resolved_at).toEqual(clock.now());
+    expect(closedManualAccDrift.resolution).toBe("disappeared");
+
+    const openManualExtraDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "resolution"])
+      .where("id", "=", manualExtraDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(openManualExtraDrift.resolved_at).toBeNull();
+    expect(openManualExtraDrift.resolution).toBeNull();
+
+    const clearedManualGrantDrift = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolved_at", "last_error"])
+      .where("id", "=", missingGrantDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(clearedManualGrantDrift.resolved_at).toBeNull();
+    expect(clearedManualGrantDrift.last_error).toBeNull();
+  });
 });

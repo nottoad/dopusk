@@ -8,7 +8,7 @@ import { requireAdmin } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { hasManualAccountLink } from "./manual-link";
-import { setExternalAccountPerson } from "./set-person";
+import { setExternalAccountPerson, unlinkExternalAccount } from "./set-person";
 import {
   accountInSnapshot,
   hasAccountDirectory,
@@ -82,6 +82,7 @@ async function currentAccount(trx: Transaction<DB>, id: number) {
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select([
       "external_account.id",
+      "external_account.system_id",
       "external_account.person_id",
       "external_account.external_id",
       "external_account.login",
@@ -119,7 +120,7 @@ export async function changeManualAccountLink(
   return auditedTransaction(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
-    async ({ trx, audit }) => {
+    async ({ trx, audit, clock }) => {
       // Lock person before external_account to match snapshot, member import, and offboarding.
       const person = await trx
         .selectFrom("person")
@@ -129,6 +130,7 @@ export async function changeManualAccountLink(
         .executeTakeFirst();
       const account = await currentAccount(trx, accountId);
       let auditMethod: "manual" | "manual_missing" = "manual";
+      let missingInSnapshot = false;
       if (change === "link") {
         requireLinkableSystem(account.system_code, options.identitySystem);
         if (account.person_id !== null) {
@@ -146,7 +148,7 @@ export async function changeManualAccountLink(
           .select(hasManualAccountLink.as("manual"))
           .where("id", "=", account.id)
           .executeTakeFirstOrThrow();
-        const missingInSnapshot = isAccountMissingInSnapshot({
+        missingInSnapshot = isAccountMissingInSnapshot({
           hasAccountDirectory: hasAccountDirectory(
             account.connector_type,
             account.system_code,
@@ -169,7 +171,17 @@ export async function changeManualAccountLink(
           reason: "person_disabled",
         });
       }
-      await setExternalAccountPerson(trx, account.id, change === "link" ? person.id : null);
+      if (change === "link") {
+        await setExternalAccountPerson(trx, account.id, person.id);
+      } else {
+        await unlinkExternalAccount(trx, {
+          accountId: account.id,
+          personId: person.id,
+          systemId: account.system_id,
+          now: clock.now(),
+          missingInSnapshot,
+        });
+      }
       const receipt = await audit({
         action:
           change === "link"

@@ -6,17 +6,20 @@ import {
 } from "@dopusk/config";
 import type { ConnectorSchema, ExternalRef } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
-import { sql, type Transaction } from "kysely";
+import { type SelectQueryBuilder, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
-import { setExternalAccountPerson } from "../external-accounts/set-person";
+import { unlinkExternalAccount } from "../external-accounts/set-person";
 import { type OutboxService, outboxIdempotencyKey, type WorkerLogger } from "../outbox";
 import {
+  type AccountOutboxOperation,
   type AccountStateDetails,
   type AccountStateObservation,
+  type ActiveAdminProtection,
   loadActiveAdminProtection,
+  loadInFlightAccountPersonIds,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   observeAccountStateDrift,
@@ -949,6 +952,64 @@ async function enqueueAccountEnforceTasks(
   return enqueuedAudits.length;
 }
 
+const RESTORE_IN_FLIGHT_OPERATIONS: readonly AccountOutboxOperation[] = [
+  "ensure_account",
+  "enable_account",
+  "disable_account",
+];
+
+function whereActiveUnexpiredEnforceGrant<O>(
+  qb: SelectQueryBuilder<DB, "access_grant", O>,
+  enforceTargetIds: readonly string[],
+  now: Date,
+): SelectQueryBuilder<DB, "access_grant", O> {
+  return qb
+    .where("access_grant.status", "=", "active")
+    .where("access_grant.entitlement_id", "in", [...enforceTargetIds])
+    .where((grantEb) =>
+      grantEb.or([
+        grantEb("access_grant.expires_at", "is", null),
+        grantEb("access_grant.expires_at", ">", now),
+      ]),
+    );
+}
+
+async function loadPersonIdsWithActiveEnforceGrants(
+  trx: Trx,
+  personIds: readonly string[],
+  enforceTargetIds: readonly string[],
+  now: Date,
+): Promise<ReadonlySet<string>> {
+  if (personIds.length === 0 || enforceTargetIds.length === 0) {
+    return new Set();
+  }
+  const rows = await whereActiveUnexpiredEnforceGrant(
+    trx.selectFrom("access_grant").select("person_id").distinct(),
+    enforceTargetIds,
+    now,
+  )
+    .where("access_grant.person_id", "in", [...personIds])
+    .execute();
+  return new Set(rows.map((row) => row.person_id));
+}
+
+function isRestoreCandidateProtected(input: {
+  readonly personId: string;
+  readonly personEmail: string | null;
+  readonly account: { readonly external_id: string; readonly login: string | null };
+  readonly activeAdmins: ActiveAdminProtection;
+  readonly protectedSet: ReadonlySet<string>;
+  readonly excludedSet: ReadonlySet<string>;
+}): boolean {
+  const personEmail = input.personEmail?.trim() || undefined;
+  return (
+    input.activeAdmins.adminPersonIds.has(input.personId) ||
+    matchesAccountIdentifierSet(input.account, personEmail, input.activeAdmins.adminEmails) ||
+    matchesAccountIdentifierSet(input.account, personEmail, input.protectedSet) ||
+    matchesAccountIdentifierSet(input.account, undefined, input.excludedSet)
+  );
+}
+
 async function restoreDeletedAccounts(
   trx: Trx,
   input: {
@@ -985,7 +1046,7 @@ async function restoreDeletedAccounts(
     return;
   }
 
-  const [candidates, inFlightRows, activeAdmins] = await Promise.all([
+  const [candidates, inFlightPersonIds, activeAdmins] = await Promise.all([
     trx
       .selectFrom("external_account")
       .innerJoin("person", "person.id", "external_account.person_id")
@@ -995,8 +1056,6 @@ async function restoreDeletedAccounts(
         "external_account.login",
         "external_account.person_id",
         "external_account.created_at",
-        "person.login as person_login",
-        "person.full_name as person_full_name",
         "person.email as person_email",
       ])
       .where("external_account.system_id", "=", system.id)
@@ -1031,35 +1090,23 @@ async function restoreDeletedAccounts(
       )
       .where((eb) =>
         eb.exists(
-          eb
-            .selectFrom("access_grant")
-            .select("access_grant.id")
-            .whereRef("access_grant.person_id", "=", "external_account.person_id")
-            .where("access_grant.status", "=", "active")
-            .where("access_grant.entitlement_id", "in", [...enforceTargetIds])
-            .where((grantEb) =>
-              grantEb.or([
-                grantEb("access_grant.expires_at", "is", null),
-                grantEb("access_grant.expires_at", ">", now),
-              ]),
-            ),
+          whereActiveUnexpiredEnforceGrant(
+            eb
+              .selectFrom("access_grant")
+              .select("access_grant.id")
+              .whereRef("access_grant.person_id", "=", "external_account.person_id"),
+            enforceTargetIds,
+            now,
+          ),
         ),
       )
       .orderBy("external_account.id", "asc")
       .execute(),
-    trx
-      .selectFrom("outbox_task")
-      .select("person_id")
-      .distinct()
-      .where("system_id", "=", system.id)
-      .where("operation", "in", ["ensure_account", "enable_account", "disable_account"])
-      .where("person_id", "is not", null)
-      .where((eb) =>
-        options.snapshotAt
-          ? eb.or([eb("status", "=", "queued"), eb("finished_at", ">", options.snapshotAt)])
-          : eb("status", "=", "queued"),
-      )
-      .execute(),
+    loadInFlightAccountPersonIds(trx, {
+      systemId: system.id,
+      operations: RESTORE_IN_FLIGHT_OPERATIONS,
+      snapshotAt: options.snapshotAt,
+    }),
     loadActiveAdminProtection(trx, now),
   ]);
 
@@ -1067,9 +1114,6 @@ async function restoreDeletedAccounts(
     return;
   }
 
-  const inFlightPersonIds = new Set(
-    inFlightRows.map((row) => row.person_id).filter((id): id is string => id !== null),
-  );
   const protectedSet = normalizeAccountIdentifiers([
     ...(options.protectedAccounts ?? []),
     ...(options.membershipProtectedAccounts ?? []),
@@ -1083,16 +1127,14 @@ async function restoreDeletedAccounts(
     if (options.snapshotAt && account.created_at.getTime() > options.snapshotAt.getTime()) {
       return false;
     }
-    const personEmail = account.person_email?.trim() || undefined;
-    if (
-      activeAdmins.adminPersonIds.has(account.person_id) ||
-      matchesAccountIdentifierSet(account, personEmail, activeAdmins.adminEmails) ||
-      matchesAccountIdentifierSet(account, personEmail, protectedSet) ||
-      matchesAccountIdentifierSet(account, undefined, excludedSet)
-    ) {
-      return false;
-    }
-    return true;
+    return !isRestoreCandidateProtected({
+      personId: account.person_id,
+      personEmail: account.person_email,
+      account,
+      activeAdmins,
+      protectedSet,
+      excludedSet,
+    });
   });
 
   if (qualifying.length === 0) {
@@ -1103,17 +1145,18 @@ async function restoreDeletedAccounts(
   const personIds = [
     ...new Set(qualifying.map((row) => row.person_id).filter((id): id is string => id !== null)),
   ].sort((a, b) => Number(a) - Number(b));
-  await trx
+  const lockedPeople = await trx
     .selectFrom("person")
-    .select("id")
+    .select(["id", "status", "merged_into", "email", "login", "full_name"])
     .where("id", "in", personIds)
     .orderBy("id", "asc")
     .forShare()
     .execute();
+  const lockedPersonById = new Map(lockedPeople.map((row) => [row.id, row]));
 
   const lockedAccounts = await trx
     .selectFrom("external_account")
-    .select(["id", "person_id"])
+    .select(["id", "person_id", "disabled_at", "external_id", "login", "created_at"])
     .where(
       "id",
       "in",
@@ -1122,39 +1165,68 @@ async function restoreDeletedAccounts(
     .orderBy("id", "asc")
     .forUpdate()
     .execute();
-  const lockedPersonByAccountId = new Map(lockedAccounts.map((row) => [row.id, row.person_id]));
+  const lockedAccountById = new Map(lockedAccounts.map((row) => [row.id, row]));
 
-  for (const account of qualifying) {
+  const lockedEligible = qualifying.flatMap((candidate) => {
+    if (candidate.person_id === null) {
+      return [];
+    }
+    const lockedPerson = lockedPersonById.get(candidate.person_id);
+    const lockedAccount = lockedAccountById.get(candidate.id);
     if (
-      account.person_id === null ||
-      lockedPersonByAccountId.get(account.id) !== account.person_id
+      !lockedPerson ||
+      !lockedAccount ||
+      lockedPerson.status !== "active" ||
+      lockedPerson.merged_into !== null ||
+      lockedAccount.person_id !== candidate.person_id ||
+      lockedAccount.disabled_at !== null ||
+      (options.snapshotAt && lockedAccount.created_at.getTime() > options.snapshotAt.getTime())
+    ) {
+      return [];
+    }
+    return [{ person: lockedPerson, account: lockedAccount }];
+  });
+
+  if (lockedEligible.length === 0) {
+    return;
+  }
+
+  const lockedPersonIds = [...new Set(lockedEligible.map((entry) => entry.person.id))];
+  const [freshInFlightPersonIds, freshActiveAdmins, activeGrantPersonIds] = await Promise.all([
+    loadInFlightAccountPersonIds(trx, {
+      systemId: system.id,
+      operations: RESTORE_IN_FLIGHT_OPERATIONS,
+      snapshotAt: options.snapshotAt,
+      personIds: lockedPersonIds,
+    }),
+    loadActiveAdminProtection(trx, now),
+    loadPersonIdsWithActiveEnforceGrants(trx, lockedPersonIds, enforceTargetIds, now),
+  ]);
+
+  for (const { person, account } of lockedEligible) {
+    if (
+      freshInFlightPersonIds.has(person.id) ||
+      !activeGrantPersonIds.has(person.id) ||
+      isRestoreCandidateProtected({
+        personId: person.id,
+        personEmail: person.email,
+        account,
+        activeAdmins: freshActiveAdmins,
+        protectedSet,
+        excludedSet,
+      })
     ) {
       continue;
     }
-    await setExternalAccountPerson(trx, account.id, null);
-    await trx
-      .updateTable("drift_event")
-      .set({ resolved_at: now, resolution: "disappeared", last_error: null })
-      .where("external_account_id", "=", account.id)
-      .where("resolved_at", "is", null)
-      .execute();
-    await trx
-      .updateTable("drift_event")
-      .set({ last_error: null })
-      .where("kind", "=", "missing")
-      .where("resolved_at", "is", null)
-      .where("last_error", "=", "account_missing")
-      .where("entitlement_id", "in", [...enforceTargetIds])
-      .where(
-        "grant_id",
-        "in",
-        trx
-          .selectFrom("access_grant")
-          .select("id")
-          .where("person_id", "=", account.person_id)
-          .where("status", "=", "active"),
-      )
-      .execute();
+
+    await unlinkExternalAccount(trx, {
+      accountId: account.id,
+      personId: person.id,
+      systemId: system.id,
+      now,
+      missingInSnapshot: true,
+      entitlementIds: enforceTargetIds,
+    });
     await audit(
       trx,
       SYSTEM_ACTOR,
@@ -1168,9 +1240,9 @@ async function restoreDeletedAccounts(
           systemName: system.name,
           externalId: account.external_id,
           accountLogin: account.login ?? undefined,
-          personId: Number(account.person_id),
-          personLogin: account.person_login,
-          personName: account.person_full_name,
+          personId: Number(person.id),
+          personLogin: person.login,
+          personName: person.full_name,
         },
       },
       { clock: options.clock, secretValues },
@@ -1198,7 +1270,7 @@ export async function runSystemReconcile(
         .selectFrom("target_system")
         .select(["id", "code", "name"])
         .where("id", "=", systemId)
-        .forUpdate()
+        .forNoKeyUpdate()
         .executeTakeFirst();
       if (!system) {
         throw new AppError("not_found", `Target system ${systemId} not found`);
