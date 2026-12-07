@@ -7,6 +7,7 @@ const personCardSearchSchema = z.object({
     .enum(["access", "history", "owns", "accounts", "sign-in", "offboarding"])
     .optional()
     .catch(undefined),
+  panel: z.enum(["merge", "sessions"]).optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/people/$id")({
@@ -26,6 +27,15 @@ function PersonCardRoute() {
     <PersonCardView
       personId={parsedId}
       tab={activeTab}
+      mergeOpen={search.panel === "merge"}
+      onMergeOpenChange={(open) =>
+        void navigate({
+          search: (prev) => ({
+            ...prev,
+            panel: open ? "merge" : prev.panel === "merge" ? undefined : prev.panel,
+          }),
+        })
+      }
       onTabChange={(nextTab) =>
         void navigate({
           search: (prev) => ({

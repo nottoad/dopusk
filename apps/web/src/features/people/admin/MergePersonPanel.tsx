@@ -192,6 +192,7 @@ export function MergePersonPanel({
   const [sourcePerson, setSourcePerson] = useState<PersonDirectoryItem | null>(null);
   const [raceBlockers, setRaceBlockers] = useState<readonly PersonMergeBlocker[] | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [completed, setCompleted] = useState(false);
 
   const mergeMutation = useMutation(mergePersonMutationOptions());
   const { reset: resetMergeMutation } = mergeMutation;
@@ -206,6 +207,7 @@ export function MergePersonPanel({
       setSourcePerson(null);
       setRaceBlockers(null);
       setSubmitError(null);
+      setCompleted(false);
       resetMergeMutation();
     }
   }, [open, resetMergeMutation]);
@@ -219,26 +221,31 @@ export function MergePersonPanel({
   }, [searchText]);
 
   const trimmedSearch = searchText.trim();
-  const searchEnabled = open && sourcePerson === null && debouncedQuery.length >= 2;
+  const searchEnabled = open && !completed && sourcePerson === null && debouncedQuery.length >= 2;
 
   const searchQuery = useQuery({
-    ...peopleListQueryOptions({ q: debouncedQuery, limit: 8 }),
+    ...peopleListQueryOptions({ q: debouncedQuery, limit: 20 }),
     enabled: searchEnabled,
   });
 
   const candidates = useMemo(
-    () => (searchQuery.data?.items ?? []).filter((item) => item.id !== card.person.id),
-    [searchQuery.data?.items, card.person.id],
+    () =>
+      (searchQuery.data?.items ?? []).filter(
+        (item) =>
+          item.id !== card.person.id && item.id !== me?.person.id && item.status !== "disabled",
+      ),
+    [searchQuery.data?.items, card.person.id, me?.person.id],
   );
+  const hasMoreSearchResults = Boolean(searchQuery.data?.nextCursor);
 
   const previewQuery = useQuery({
     ...personMergePreviewQueryOptions(card.person.id, sourcePerson?.id ?? 1),
-    enabled: open && sourcePerson !== null,
+    enabled: open && !completed && sourcePerson !== null,
   });
 
   const sourceDetailQuery = useQuery({
     ...personDetailQueryOptions(sourcePerson?.id ?? 1),
-    enabled: open && sourcePerson !== null,
+    enabled: open && !completed && sourcePerson !== null,
   });
 
   const systemsQuery = useQuery({
@@ -274,6 +281,11 @@ export function MergePersonPanel({
   };
 
   const handleClearSource = () => {
+    if (sourcePerson) {
+      queryClient.removeQueries({
+        queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+      });
+    }
     setSourcePerson(null);
     setRaceBlockers(null);
     setSubmitError(null);
@@ -287,6 +299,7 @@ export function MergePersonPanel({
 
   const canConfirm =
     sourcePerson !== null &&
+    !completed &&
     previewQuery.isSuccess &&
     previewQuery.data.canMerge &&
     activeBlockers.length === 0 &&
@@ -302,7 +315,10 @@ export function MergePersonPanel({
         targetId: card.person.id,
         body: { sourceId: sourcePerson.id },
       });
-      await queryClient.invalidateQueries({ queryKey: peopleKeys.all });
+      setCompleted(true);
+      queryClient.removeQueries({
+        queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+      });
       onOpenChange(false);
       const movedCount =
         result.moves.accounts +
@@ -313,11 +329,15 @@ export function MergePersonPanel({
       toast.showSuccess(
         t("people.admin.merge.toast", { person: card.person.fullName, count: movedCount }),
       );
+      void queryClient.invalidateQueries({ queryKey: peopleKeys.all });
     } catch (err) {
       if (err instanceof ApiError && err.is("conflict") && err.reason === "merge_blocked") {
         const parsed = blockersListSchema.safeParse(err.details?.blockers);
         if (parsed.success && parsed.data.length > 0) {
           setRaceBlockers(parsed.data);
+          void queryClient.invalidateQueries({
+            queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+          });
           return;
         }
       }
@@ -328,11 +348,18 @@ export function MergePersonPanel({
   const keptBadge = getPersonStatusBadge(card.person.status);
   const sourceBadge = sourcePerson ? getPersonStatusBadge(sourcePerson.status) : null;
 
+  const isBusy = mergeMutation.isPending || completed;
+
   return (
     <SidePanel
       open={open}
       onOpenChange={(next) => {
-        if (!mergeMutation.isPending) {
+        if (!isBusy) {
+          if (!next && sourcePerson) {
+            queryClient.removeQueries({
+              queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+            });
+          }
           onOpenChange(next);
         }
       }}
@@ -350,7 +377,7 @@ export function MergePersonPanel({
             <Button
               variant="secondary"
               size="md"
-              disabled={mergeMutation.isPending}
+              disabled={isBusy}
               onClick={() => onOpenChange(false)}
             >
               {t("common.back")}
@@ -359,7 +386,7 @@ export function MergePersonPanel({
               variant="primary"
               size="md"
               disabled={!canConfirm}
-              busy={mergeMutation.isPending}
+              busy={isBusy}
               busyLabel={t("people.admin.merge.busy")}
               onClick={() => {
                 void handleConfirm();
@@ -424,41 +451,50 @@ export function MergePersonPanel({
                 onRetry={() => void searchQuery.refetch()}
               />
             ) : candidates.length === 0 ? (
-              <p className="hint">{t("people.admin.merge.searchEmpty")}</p>
+              <p className="hint">
+                {hasMoreSearchResults
+                  ? t("people.admin.merge.searchMoreHint")
+                  : t("people.admin.merge.searchEmpty")}
+              </p>
             ) : (
-              <div className="sunk col p-ui-8 gap-ui-4">
-                {candidates.map((candidate) => {
-                  const candidateBadge = getPersonStatusBadge(candidate.status);
-                  return (
-                    <button
-                      key={candidate.id}
-                      type="button"
-                      className="picker-opt"
-                      onClick={() => handleSelectSource(candidate)}
-                    >
-                      <Avatar
-                        seed={candidate.login}
-                        kind={mapPersonAvatarKind(candidate.kind)}
-                        size={24}
-                      />
-                      <div className="col min-w-0 flex-1">
-                        <span className="b cut" title={candidate.fullName}>
-                          {candidate.fullName}
-                        </span>
-                        <span className="sm mu mono cut" title={candidate.login}>
-                          {candidate.login} · {t(getPersonKindLabelKey(candidate.kind))}
-                        </span>
-                      </div>
-                      {candidate.status !== "active" ? (
-                        <StatusBadge
-                          label={t(candidateBadge.labelKey)}
-                          tone={candidateBadge.tone}
-                          shape={candidateBadge.shape}
+              <div className="col gap-ui-8">
+                <div className="sunk col p-ui-8 gap-ui-4">
+                  {candidates.map((candidate) => {
+                    const candidateBadge = getPersonStatusBadge(candidate.status);
+                    return (
+                      <button
+                        key={candidate.id}
+                        type="button"
+                        className="picker-opt"
+                        onClick={() => handleSelectSource(candidate)}
+                      >
+                        <Avatar
+                          seed={candidate.login}
+                          kind={mapPersonAvatarKind(candidate.kind)}
+                          size={24}
                         />
-                      ) : null}
-                    </button>
-                  );
-                })}
+                        <div className="col min-w-0 flex-1">
+                          <span className="b cut" title={candidate.fullName}>
+                            {candidate.fullName}
+                          </span>
+                          <span className="sm mu mono cut" title={candidate.login}>
+                            {candidate.login} · {t(getPersonKindLabelKey(candidate.kind))}
+                          </span>
+                        </div>
+                        {candidate.status !== "active" ? (
+                          <StatusBadge
+                            label={t(candidateBadge.labelKey)}
+                            tone={candidateBadge.tone}
+                            shape={candidateBadge.shape}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+                {hasMoreSearchResults ? (
+                  <p className="hint">{t("people.admin.merge.searchMoreHint")}</p>
+                ) : null}
               </div>
             )}
           </div>
@@ -520,7 +556,7 @@ export function MergePersonPanel({
                     target: card.person.fullName,
                   })}
                 </span>
-                <dl className="dl col gap-ui-8 m-0">
+                <dl className="col gap-ui-8 m-0">
                   <div className="row justify-between gap-ui-12">
                     <dt className="sm mu">{t("people.admin.merge.countAccounts")}</dt>
                     <dd className="m-0 mono b">{previewQuery.data.moves.accounts}</dd>

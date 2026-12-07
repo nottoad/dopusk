@@ -506,7 +506,7 @@ for (const [locale, catalog] of [
             const input = args[0];
             const url =
               typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-            if (url.includes("/merge-preview") && url.includes("sourceId=6")) {
+            if (url.includes("/merge-preview") && url.includes("sourceId=9")) {
               return new Response(
                 JSON.stringify({
                   canMerge: false,
@@ -514,7 +514,7 @@ for (const [locale, catalog] of [
                     { reason: "merge_same_system_account", systemCode: "gitlab" },
                     { reason: "merge_open_grant_conflict", entitlementId: 10 },
                     { reason: "merge_open_request", requestId: 214 },
-                    { reason: "merge_person_disabled", personId: 6 },
+                    { reason: "merge_person_disabled", personId: 9 },
                   ],
                   moves: { accounts: 1, grants: 2, requests: 1, approvals: 0, owners: 0 },
                 }),
@@ -537,10 +537,30 @@ for (const [locale, catalog] of [
 
         await dialog.getByPlaceholder(catalog["people.searchPlaceholder"]).fill("maria");
         await dialog.locator("button.picker-opt").first().click();
-        await expect(dialog.getByText(catalog["people.admin.merge.countAccounts"])).toBeVisible();
+        await expect(
+          dialog.locator("dt", { hasText: catalog["people.admin.merge.countAccounts"] }),
+        ).toBeVisible();
         await expect(
           dialog.getByRole("button", { name: catalog["people.admin.merge.confirm"], exact: true }),
         ).toBeEnabled();
+
+        const moveRowGeometry = await dialog.evaluate((panel) => {
+          const rows = [...panel.querySelectorAll<HTMLElement>("dl > div")];
+          return rows.map((row) => {
+            const dt = row.querySelector("dt")?.getBoundingClientRect();
+            const dd = row.querySelector("dd")?.getBoundingClientRect();
+            return {
+              flexDirection: getComputedStyle(row).flexDirection,
+              sideBySide: Boolean(
+                dt && dd && dt.right <= dd.left && Math.abs(dt.top - dd.top) <= 4,
+              ),
+            };
+          });
+        });
+        expect(moveRowGeometry).toHaveLength(5);
+        for (const row of moveRowGeometry) {
+          expect(row).toEqual({ flexDirection: "row", sideBySide: true });
+        }
 
         const measurePanel = () =>
           dialog.evaluate((panel) => {
@@ -566,7 +586,7 @@ for (const [locale, catalog] of [
           .click();
         await dialog
           .getByPlaceholder(catalog["people.searchPlaceholder"])
-          .fill(locale === "ru-RU" ? "timur" : "emil");
+          .fill(locale === "ru-RU" ? "svetlana" : "ines");
         await dialog.locator("button.picker-opt").first().click();
         await expect(dialog.getByText(catalog["reason.auth.merge_blocked"])).toBeVisible();
         await expect(

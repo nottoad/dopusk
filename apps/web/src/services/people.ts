@@ -16,7 +16,7 @@ export const peopleKeys = {
   list: (query?: PeopleListQuery) => ["people", "list", query ?? {}] as const,
   detail: (id: number) => ["people", "detail", id] as const,
   mergePreview: (targetId: number, sourceId: number) =>
-    ["people", "mergePreview", targetId, sourceId] as const,
+    ["people-merge-preview", targetId, sourceId] as const,
   onboardingCheck: (query: OnboardingCheckQuery) => ["people", "onboardingCheck", query] as const,
 };
 
@@ -108,6 +108,7 @@ export function reactivatePersonMutationOptions() {
 export function personMergePreviewQueryOptions(targetId: number, sourceId: number) {
   return queryOptions({
     queryKey: peopleKeys.mergePreview(targetId, sourceId),
+    staleTime: 0,
     queryFn: async () =>
       unwrapEden(
         await api.api.people({ id: targetId })["merge-preview"].get({ query: { sourceId } }),

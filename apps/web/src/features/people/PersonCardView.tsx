@@ -125,6 +125,8 @@ export interface PersonCardViewProps {
   personId: number;
   tab: PersonTab;
   onTabChange: (nextTab: PersonTab) => void;
+  mergeOpen?: boolean;
+  onMergeOpenChange?: (open: boolean) => void;
 }
 
 type OwnedResource = PersonCard["owns"][number];
@@ -875,14 +877,22 @@ function AccountsTable({
   );
 }
 
-export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewProps) {
+export function PersonCardView({
+  personId,
+  tab,
+  onTabChange,
+  mergeOpen: controlledMergeOpen,
+  onMergeOpenChange,
+}: PersonCardViewProps) {
   const { t, locale } = useI18n();
   const isCompact = useIsCompactViewport();
   const isValidId = Number.isInteger(personId) && personId > 0;
   const [revokeTarget, setRevokeTarget] = useState<PersonGrant | null>(null);
   const [levelTarget, setLevelTarget] = useState<PersonGrant | null>(null);
   const [editOpen, setEditOpen] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState(false);
+  const [localMergeOpen, setLocalMergeOpen] = useState(false);
+  const mergeOpen = controlledMergeOpen ?? localMergeOpen;
+  const setMergeOpen = onMergeOpenChange ?? setLocalMergeOpen;
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [offboardOpen, setOffboardOpen] = useState(false);
   const meQuery = useQuery(meQueryOptions());
@@ -969,6 +979,7 @@ export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewPro
   const viewer = { me: meQuery.data, settings: settingsQuery.data };
   const isAdmin = meQuery.data?.role === "admin";
   const isOwnPage = meQuery.data?.person.id === person.id;
+  const canMergePerson = isAdmin && !isOwnPage && person.status !== "disabled" && !card.offboarding;
   const firstName = getFirstName(person.fullName);
   const statusBadge = getPersonStatusBadge(person.status);
 
@@ -1471,13 +1482,16 @@ export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewPro
             isOwnPage={isOwnPage}
             onOpenChange={setEditOpen}
           />
-          <MergePersonPanel
-            open={mergeOpen}
-            card={card}
-            me={meQuery.data}
-            settings={settingsQuery.data}
-            onOpenChange={setMergeOpen}
-          />
+          {canMergePerson ? (
+            <MergePersonPanel
+              key={person.id}
+              open={mergeOpen}
+              card={card}
+              me={meQuery.data}
+              settings={settingsQuery.data}
+              onOpenChange={setMergeOpen}
+            />
+          ) : null}
           <ReactivatePersonDialog
             open={reactivateOpen}
             card={card}
