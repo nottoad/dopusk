@@ -373,4 +373,70 @@ describe("@dopusk/web Person card (#63)", () => {
     expect(ownsTable?.querySelector("th.col-fit")).not.toBeNull();
     expect(ownsTable?.querySelector("td.col-fit[data-label='Ownership']")).not.toBeNull();
   });
+
+  it("shows removed membership counts and remaining memberships with reasons on offboarding account steps", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/6", () =>
+        HttpResponse.json({
+          person: {
+            id: 6,
+            login: "timur.akhmetov",
+            fullName: "Timur Akhmetov",
+            email: "timur.akhmetov@example.com",
+            kind: "employee",
+            status: "disabled",
+            createdAt: "2026-01-10T09:00:00.000Z",
+            disabledAt: "2026-03-01T10:00:00.000Z",
+          },
+          owns: [],
+          accessVisible: true,
+          grants: [],
+          historyVisible: true,
+          history: [],
+          offboarding: {
+            requestId: 42,
+            status: "failed",
+            startedAt: "2026-03-01T10:00:00.000Z",
+            accounts: [
+              {
+                accountId: 101,
+                system: { code: "keycloak", name: "Keycloak", mark: 0 },
+                login: "timur.akhmetov",
+                status: "done",
+                removedMemberships: ["/eng", "/ops"],
+              },
+              {
+                accountId: 102,
+                system: { code: "gitlab", name: "GitLab", mark: 1 },
+                login: "timur.akhmetov",
+                status: "failed",
+                error: "system_denied",
+                removedMemberships: ["group:platform/core"],
+                remainingMemberships: [
+                  {
+                    object: "group:platform/payments",
+                    name: "Payments",
+                    reason: "system_denied",
+                  },
+                ],
+              },
+            ],
+            grants: [],
+          },
+        }),
+      ),
+    );
+
+    renderPeopleApp("/people/6?tab=offboarding");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+    });
+
+    expect(screen.getByText(/2 memberships removed/)).toBeDefined();
+    expect(screen.getByText(/1 membership removed/)).toBeDefined();
+    expect(screen.getByText(/1 membership left/)).toBeDefined();
+    expect(screen.getByText(/Payments: the system denied the operation/)).toBeDefined();
+  });
 });

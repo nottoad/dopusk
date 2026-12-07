@@ -214,6 +214,10 @@
           "reconcileCeiling": {
             "type": "string",
             "enum": ["off", "observe", "enforce"]
+          },
+          "offboardingUnmanagedAccess": {
+            "type": "string",
+            "enum": ["remove", "keep"]
           }
         },
         "allOf": [

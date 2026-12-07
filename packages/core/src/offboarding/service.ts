@@ -21,6 +21,7 @@ import { AppError } from "../errors";
 import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { OutboxService } from "../outbox";
 import { buildRequestDetail } from "../requests/read";
+import { extractOffboardingMembershipResult, mergeRemovedMemberships } from "./memberships";
 
 export const DISABLE_ACCOUNT_PRIORITY = 100;
 
@@ -59,7 +60,6 @@ export interface OffboardOptions {
 }
 
 export interface OffboardingRecalculateOptions {
-  completedTaskId?: string;
   notify?: OffboardingNotifier;
   onOffboardingDuration?: (durationSeconds: number) => void;
 }
@@ -193,11 +193,14 @@ function selectLatestTasksByKey<T extends { id: string }>(
   return latest;
 }
 
-async function loadRequestDisableTasks(
+async function loadRequestDisableTaskHistory(
   db: DopuskDatabase | Transaction<DB>,
   personId: string,
   requestId: string,
-): Promise<Map<string, DisableTaskSummary>> {
+): Promise<{
+  latestBySystem: Map<string, DisableTaskSummary>;
+  allBySystem: Map<string, DisableTaskSummary[]>;
+}> {
   const rows = await db
     .selectFrom("outbox_task")
     .select(["id", "system_id", "status", "result", "payload"])
@@ -212,7 +215,26 @@ async function loadRequestDisableTasks(
     return reqId === requestId || reqId === null;
   });
 
-  return selectLatestTasksByKey(matching, (row) => row.system_id);
+  const allBySystem = new Map<string, DisableTaskSummary[]>();
+  for (const row of matching) {
+    const list = allBySystem.get(row.system_id) ?? [];
+    list.push(row);
+    allBySystem.set(row.system_id, list);
+  }
+
+  return {
+    latestBySystem: selectLatestTasksByKey(matching, (row) => row.system_id),
+    allBySystem,
+  };
+}
+
+async function loadRequestDisableTasks(
+  db: DopuskDatabase | Transaction<DB>,
+  personId: string,
+  requestId: string,
+): Promise<Map<string, DisableTaskSummary>> {
+  const { latestBySystem } = await loadRequestDisableTaskHistory(db, personId, requestId);
+  return latestBySystem;
 }
 
 async function loadLatestSyncTasksForGrants(
@@ -267,17 +289,12 @@ export async function recalculateOffboardingStatus(
     return undefined;
   }
 
-  const [revokingGrants, accounts, disableTaskBySystem] = await Promise.all([
+  const [revokingGrants, disableTaskBySystem] = await Promise.all([
     trx
       .selectFrom("access_grant")
       .select(["id"])
       .where("person_id", "=", personId)
       .where("status", "=", "revoking")
-      .execute(),
-    trx
-      .selectFrom("external_account")
-      .select(["id", "system_id", "disabled_at"])
-      .where("person_id", "=", personId)
       .execute(),
     loadRequestDisableTasks(trx, personId, request.id),
   ]);
@@ -287,15 +304,11 @@ export async function recalculateOffboardingStatus(
     revokingGrants.map((g) => g.id),
   );
 
-  const disabledAtBySystem = new Map(accounts.map((a) => [a.system_id, a.disabled_at]));
-
   let queuedCount = 0;
   let failedCount = 0;
 
-  for (const [systemId, task] of disableTaskBySystem.entries()) {
-    const isCompletedNow =
-      task.id === options.completedTaskId || disabledAtBySystem.get(systemId) !== null;
-    if (isCompletedNow || task.status === "done") {
+  for (const task of disableTaskBySystem.values()) {
+    if (task.status === "done") {
       continue;
     }
     if (task.status === "failed") {
@@ -398,7 +411,7 @@ export async function loadOffboardingProgress(
     return undefined;
   }
 
-  const [accountRows, disableTasksBySystem, grantRows] = await Promise.all([
+  const [accountRows, disableTaskHistory, grantRows] = await Promise.all([
     db
       .selectFrom("external_account")
       .innerJoin("target_system", "target_system.id", "external_account.system_id")
@@ -416,7 +429,7 @@ export async function loadOffboardingProgress(
       .orderBy("target_system.code", "asc")
       .orderBy("external_account.id", "asc")
       .execute(),
-    loadRequestDisableTasks(db, personId, request.id),
+    loadRequestDisableTaskHistory(db, personId, request.id),
     db
       .selectFrom("access_grant")
       .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
@@ -449,16 +462,27 @@ export async function loadOffboardingProgress(
 
   const accounts: OffboardingProgress["accounts"] = [];
   for (const row of accountRows) {
-    const task = disableTasksBySystem.get(row.system_id);
+    const task = disableTaskHistory.latestBySystem.get(row.system_id);
     if (!task && row.disabled_at === null) {
       continue;
     }
-    const status: "queued" | "done" | "failed" =
-      row.disabled_at !== null || task?.status === "done"
+    const status: "queued" | "done" | "failed" = task
+      ? task.status === "done"
         ? "done"
-        : task?.status === "failed"
+        : task.status === "failed"
           ? "failed"
-          : "queued";
+          : "queued"
+      : "done";
+
+    const systemTasks = disableTaskHistory.allBySystem.get(row.system_id) ?? [];
+    const removedMemberships = mergeRemovedMemberships(
+      ...systemTasks.map(
+        (entry) => extractOffboardingMembershipResult(entry.result).removedMemberships,
+      ),
+    );
+    const latestMembershipSummary = extractOffboardingMembershipResult(task?.result ?? null);
+    const remainingMemberships =
+      status === "failed" ? latestMembershipSummary.remainingMemberships : [];
 
     accounts.push({
       accountId: Number(row.account_id),
@@ -471,6 +495,10 @@ export async function loadOffboardingProgress(
       ...(row.login !== null ? { login: row.login } : {}),
       status,
       ...(status === "failed" ? { error: extractTaskErrorReason(task?.result ?? null) } : {}),
+      ...(removedMemberships.length > 0 ? { removedMemberships } : {}),
+      ...(remainingMemberships.length > 0
+        ? { remainingMemberships: [...remainingMemberships] }
+        : {}),
     });
   }
 
@@ -1066,7 +1094,6 @@ export async function retryOffboarding(
             .selectFrom("external_account")
             .select(["id", "system_id", "disabled_at"])
             .where("person_id", "=", person.id)
-            .where("disabled_at", "is", null)
             .orderBy("id", "asc")
             .forUpdate()
             .execute(),

@@ -1,4 +1,18 @@
 export {
+  buildMembershipRevokeRef,
+  extractOffboardingMembershipResult,
+  filterInScopeSnapshotMemberships,
+  isSnapshotMembershipInScope,
+  loadAccountSnapshotMemberships,
+  mergeRemovedMemberships,
+  type OffboardingMembershipSummary,
+  type OffboardingRemainingMembership,
+  type RemoveAccountSnapshotMembershipsInput,
+  type RemoveAccountSnapshotMembershipsResult,
+  removeAccountSnapshotMemberships,
+  type SnapshotAccountMembership,
+} from "./memberships";
+export {
   DISABLE_ACCOUNT_PRIORITY,
   loadOffboardingProgress,
   type OffboardingNotifier,

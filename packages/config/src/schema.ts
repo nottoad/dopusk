@@ -9,6 +9,9 @@ export type ReconcileMode = (typeof RECONCILE_MODES)[number];
 const RECONCILE_OVERRIDES = ["off", "observe"] as const;
 export type ReconcileOverride = (typeof RECONCILE_OVERRIDES)[number];
 
+export const OFFBOARDING_UNMANAGED_ACCESS_MODES = ["remove", "keep"] as const;
+export type OffboardingUnmanagedAccess = (typeof OFFBOARDING_UNMANAGED_ACCESS_MODES)[number];
+
 const PROCESS_PROFILES = ["api", "worker", "migrate", "none"] as const;
 export type ProcessProfile = (typeof PROCESS_PROFILES)[number];
 
@@ -264,10 +267,16 @@ const systemConfigSchema = z
     secretExpiresAt: isoDateOrDatetimeSchema.optional(),
     mark: z.number().int().min(0).max(11).optional(),
     reconcileCeiling: z.enum(RECONCILE_MODES).default("observe"),
+    offboardingUnmanagedAccess: z.enum(OFFBOARDING_UNMANAGED_ACCESS_MODES).default("remove"),
   })
   .strict();
 
-export type SystemConfig = z.infer<typeof systemConfigSchema>;
+export type SystemConfig = Omit<
+  z.infer<typeof systemConfigSchema>,
+  "offboardingUnmanagedAccess"
+> & {
+  offboardingUnmanagedAccess?: OffboardingUnmanagedAccess;
+};
 
 const notifyChannelConfigSchema = z
   .object({
@@ -576,4 +585,6 @@ export const rawConfigSchema = z
     }
   });
 
-export type ParsedRawConfig = z.infer<typeof rawConfigSchema>;
+export type ParsedRawConfig = Omit<z.infer<typeof rawConfigSchema>, "systems"> & {
+  systems: SystemConfig[];
+};
