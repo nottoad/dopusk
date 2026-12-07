@@ -121,6 +121,32 @@ export function getTargetDisplayName(item: DriftItem): string {
   return item.person?.fullName ?? getAccountLabel(item);
 }
 
+export function getAccountStateNote(
+  item: DriftItem,
+  t: ReturnType<typeof useI18n>["t"],
+): string | undefined {
+  if (item.kind !== "account" || !item.accountState) return undefined;
+  if (item.accountState.expectedEnabled && !item.accountState.actualEnabled) {
+    return t("drift.note.accountDisabledInSystem", { system: item.system.name });
+  }
+  if (!item.accountState.expectedEnabled && item.accountState.actualEnabled) {
+    return t("drift.note.accountEnabledOutside");
+  }
+  return undefined;
+}
+
+export function getAccountDriftActionKey(item: DriftItem): TranslationKey {
+  return item.accountState?.expectedEnabled === false
+    ? "drift.action.disableAccount"
+    : "drift.action.enableAccount";
+}
+
+export function getOwnAccountActionKey(item: DriftItem): TranslationKey {
+  if (item.kind === "missing") return "drift.action.grantAgain";
+  if (item.kind === "account") return getAccountDriftActionKey(item);
+  return "drift.action.accept";
+}
+
 export function matchesDriftQuery(item: DriftItem, normalizedQuery: string): boolean {
   if (!normalizedQuery) return true;
   const haystacks = [
@@ -197,6 +223,15 @@ export function getClosedResolutionText(
   }
   if (item.kind === "object") {
     return getReasonText(locale, "drift", "settings_restored");
+  }
+  if (item.kind === "account") {
+    if (item.accountState?.expectedEnabled === false) {
+      return t("drift.resolution.accountDisabled");
+    }
+    if (item.accountState?.expectedEnabled === true) {
+      return t("drift.resolution.accountEnabled");
+    }
+    return t("drift.resolution.accountEnforced");
   }
   if (item.level) {
     return getReasonText(locale, "drift", "level_restored", {

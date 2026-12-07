@@ -18,6 +18,7 @@ import {
   peopleListQueryOptions,
 } from "../../services";
 import {
+  getAccountDriftActionKey,
   getAccountLabel,
   getDriftLevelText,
   getOpenExtraCountForAccount,
@@ -184,6 +185,89 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
     >
       {levelNote ? <p className="hint">{levelNote}</p> : null}
     </ConfirmDialog>
+  );
+}
+
+export interface AccountStateDriftDialogProps {
+  item: DriftItem | null;
+  onOpenChange: (open: boolean) => void;
+  onTaskStarted: (driftId: number, taskId: number) => void;
+}
+
+export function AccountStateDriftDialog({
+  item,
+  onOpenChange,
+  onTaskStarted,
+}: AccountStateDriftDialogProps) {
+  const { t, locale } = useI18n();
+  const enforceMutation = useMutation(enforceDriftMutationOptions());
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+  }, [item?.id]);
+
+  const isDisable = item?.accountState?.expectedEnabled === false;
+  const accountLabel = item ? getAccountLabel(item) : "";
+  const targetLabel = item ? getTargetDisplayName(item) : "";
+  const systemName = item?.system.name ?? "";
+
+  const title = !item
+    ? ""
+    : isDisable
+      ? t("drift.enforceAccountState.disableTitle", { target: targetLabel })
+      : t("drift.enforceAccountState.enableTitle", { target: targetLabel });
+
+  const description = !item
+    ? ""
+    : isDisable
+      ? t("drift.enforceAccountState.disableDescription", {
+          account: accountLabel,
+          system: systemName,
+        })
+      : t("drift.enforceAccountState.enableDescription", {
+          account: accountLabel,
+          system: systemName,
+        });
+
+  const confirmLabel = item?.lastError
+    ? t("common.retry")
+    : item
+      ? t(getAccountDriftActionKey(item))
+      : t("drift.action.enableAccount");
+
+  const handleConfirm = () => {
+    if (!item) return;
+    setError(null);
+    enforceMutation.mutate(item.id, {
+      onSuccess: (accepted) => {
+        onTaskStarted(item.id, accepted.taskId);
+        onOpenChange(false);
+      },
+      onError: (err) => {
+        setError(getErrorDisplay(err, locale).description);
+      },
+    });
+  };
+
+  return (
+    <ConfirmDialog
+      open={item !== null}
+      onOpenChange={(next) => {
+        if (!enforceMutation.isPending) {
+          onOpenChange(next);
+        }
+      }}
+      title={title}
+      description={description}
+      confirmLabel={confirmLabel}
+      cancelLabel={isDisable ? t("common.keep") : t("common.back")}
+      intent={isDisable ? "destructive" : "default"}
+      busy={enforceMutation.isPending}
+      busyLabel={t("common.sending")}
+      error={error ?? undefined}
+      onConfirm={handleConfirm}
+    />
   );
 }
 

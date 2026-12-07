@@ -42,6 +42,7 @@ import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/S
 import { useJobPoll } from "../tasks/useJobPoll";
 import {
   AcceptDriftDialog,
+  AccountStateDriftDialog,
   EnforceAccountDriftDialog,
   EnforceDriftDialog,
   LinkPersonDialog,
@@ -314,7 +315,14 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
           ? t("drift.enforceExtra.toast", { resource: resourceName })
           : item.kind === "object"
             ? t("drift.enforceObject.toast", { resource: resourceName })
-            : t("drift.enforceMissing.toast", { resource: resourceName }),
+            : item.kind === "account"
+              ? t(
+                  item.accountState?.expectedEnabled === false
+                    ? "drift.enforceAccountState.disableToast"
+                    : "drift.enforceAccountState.enableToast",
+                  { account: getAccountLabel(item) },
+                )
+              : t("drift.enforceMissing.toast", { resource: resourceName }),
       );
     }
     void queryClient.invalidateQueries({ queryKey: driftKeys.all });
@@ -412,6 +420,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
   const extraOpenCount = openUnfilteredItems.filter((i) => i.kind === "extra").length;
   const missingOpenCount = openUnfilteredItems.filter((i) => i.kind === "missing").length;
   const objectOpenCount = openUnfilteredItems.filter((i) => i.kind === "object").length;
+  const accountOpenCount = openUnfilteredItems.filter((i) => i.kind === "account").length;
 
   const showSummaryFigure =
     !summaryQuery.isLoading &&
@@ -540,7 +549,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   tone: "warn",
                   segments:
                     !openUnfilteredQuery.data?.nextCursor &&
-                    extraOpenCount + missingOpenCount + objectOpenCount > 0
+                    extraOpenCount + missingOpenCount + objectOpenCount + accountOpenCount > 0
                       ? [
                           { tone: "warn", value: extraOpenCount, label: t("drift.summary.extra") },
                           {
@@ -554,6 +563,15 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                                   tone: "now" as const,
                                   value: objectOpenCount,
                                   label: t("drift.summary.object"),
+                                },
+                              ]
+                            : []),
+                          ...(accountOpenCount > 0
+                            ? [
+                                {
+                                  tone: "now" as const,
+                                  value: accountOpenCount,
+                                  label: t("drift.summary.account"),
                                 },
                               ]
                             : []),
@@ -655,6 +673,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 { value: "extra", label: t("drift.filterExtra") },
                 { value: "missing", label: t("drift.filterMissing") },
                 { value: "object", label: t("drift.filterObject") },
+                { value: "account", label: t("drift.filterAccount") },
               ]}
             />
           ) : null}
@@ -873,7 +892,19 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
       />
 
       <EnforceDriftDialog
-        item={enforceTarget}
+        item={enforceTarget?.kind === "account" ? null : enforceTarget}
+        onOpenChange={(next) => {
+          if (!next) setEnforceTarget(null);
+        }}
+        onTaskStarted={(driftId, taskId) => {
+          if (enforceTarget && enforceTarget.id === driftId) {
+            handleTaskStarted(enforceTarget, taskId);
+          }
+        }}
+      />
+
+      <AccountStateDriftDialog
+        item={enforceTarget?.kind === "account" ? enforceTarget : null}
         onOpenChange={(next) => {
           if (!next) setEnforceTarget(null);
         }}
