@@ -1150,7 +1150,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     }
   }, 40_000);
 
-  it("completes offboarding when concurrent disable_account tasks interleave before outbox marks done (I1)", async () => {
+  it("completes offboarding when concurrent disable_account tasks interleave before outbox marks done", async () => {
     kcConnector.failRevoke = undefined;
     kcConnector.failDisable = undefined;
     kcConnector.failRevokeByObject.clear();
@@ -1292,7 +1292,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     }
   }, 40_000);
 
-  it("keeps offboarding in_progress during retryable membership failure and preserves priorRemoved across automatic retry (M3)", async () => {
+  it("keeps offboarding in_progress during retryable membership failure and preserves priorRemoved across automatic retry", async () => {
     kcConnector.failRevoke = undefined;
     kcConnector.failDisable = undefined;
     kcConnector.failRevokeByObject.clear();
@@ -1425,7 +1425,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
         const [kcTask, glTask] = await Promise.all([
           db
             .selectFrom("outbox_task")
-            .select(["status", "attempts"])
+            .select(["status", "last_error"])
             .where("operation", "=", "disable_account")
             .where("person_id", "=", person.id)
             .where("system_id", "=", kcSystemId)
@@ -1439,28 +1439,16 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
             .executeTakeFirst(),
         ]);
         return (
-          glTask?.status === "done" &&
-          kcTask !== undefined &&
-          kcTask.attempts >= 1 &&
-          (kcTask.status === "queued" || kcTask.status === "done")
+          glTask?.status === "done" && kcTask?.status === "queued" && kcTask.last_error !== null
         );
       }, 20_000);
 
-      const kcMidTask = await db
-        .selectFrom("outbox_task")
-        .select(["status"])
-        .where("operation", "=", "disable_account")
-        .where("person_id", "=", person.id)
-        .where("system_id", "=", kcSystemId)
+      const midReq = await db
+        .selectFrom("request")
+        .select("status")
+        .where("id", "=", String(reqDetail.id))
         .executeTakeFirstOrThrow();
-      if (kcMidTask.status === "queued") {
-        const midReq = await db
-          .selectFrom("request")
-          .select("status")
-          .where("id", "=", String(reqDetail.id))
-          .executeTakeFirstOrThrow();
-        expect(midReq.status).toBe("in_progress");
-      }
+      expect(midReq.status).toBe("in_progress");
 
       // Automatic retry of the same outbox_task succeeds and merges attempt 1's removedMemberships with attempt 2's.
       await waitUntil(async () => {

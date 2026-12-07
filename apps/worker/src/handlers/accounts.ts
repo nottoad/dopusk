@@ -696,7 +696,7 @@ export function registerAccountHandlers(
           .selectFrom("person")
           .select(["id", "status", "email"])
           .where("id", "=", task.personId)
-          .forUpdate()
+          .forShare()
           .executeTakeFirst();
         if (isOffboardingDisableTask(task) && person?.status !== "disabled") {
           // Reactivated before this offboarding task (or its retry) ran: leave account active.

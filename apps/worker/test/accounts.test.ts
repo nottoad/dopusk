@@ -1969,7 +1969,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     );
   }, 15_000);
 
-  it("disable_account for an offboarding request skips when the person was reactivated (M1)", async () => {
+  it("disable_account for an offboarding request skips when the person was reactivated", async () => {
     const person = await tdb.appDb
       .insertInto("person")
       .values({
@@ -2048,7 +2048,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     expect(extAfter.disabled_at).toBeNull();
   }, 15_000);
 
-  it("disable_account retry branch wraps getTokenAccount errors with onSecretRejected, permanent kind, and remainingMemberships (M2)", async () => {
+  it("disable_account retry branch wraps getTokenAccount errors with onSecretRejected, permanent kind, and remainingMemberships", async () => {
     const tokenErrConfig = loadConfig(
       {
         DOPUSK_ENV: "test",
