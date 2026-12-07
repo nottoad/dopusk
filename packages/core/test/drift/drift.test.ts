@@ -1309,6 +1309,299 @@ describe("core drift read, accept, and account linking", () => {
     expect(activeAccount).toMatchObject({ openExtraCount: 1 });
   });
 
+  it("listDrift omits not_in_system for derived-directory snapshots without account objects and for accounts present as memberships", async () => {
+    const db = tdb.ownerDb;
+
+    const vpnConfig = loadConfig(BASE_ENV, {
+      profile: "api",
+      yaml: `${BASE_YAML}
+  - code: vpn
+    name: VPN
+    type: vpn
+    connection:
+      agentUrl: https://gateway.example.com
+      agentServerCertificates: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      agentClientCertificate: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      endpoints:
+        wg:
+          protocol: wireguard
+          addressPool: 192.0.2.0/24
+          publicAddress: vpn.example.com:51820
+          routes: [198.51.100.0/24]
+    secrets:
+      agentClientKeyEnv: VPN_DRIFT_MTLS_KEY
+    reconcileCeiling: observe
+`,
+    });
+
+    const vpnSys = await db
+      .insertInto("target_system")
+      .values({ code: "vpn", name: "VPN", connector_type: "vpn", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: vpnSys.id,
+        code: "vpn-wg",
+        name: "VPN WireGuard",
+        external_ref: JSON.stringify({ object: "wg" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnRun = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: vpnSys.id,
+        ceiling: "observe",
+        status: "done",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Snapshot has groups and memberships only, with no kind='account' objects (as VPN emits).
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: vpnSys.id,
+          kind: "group",
+          external_id: "wg",
+          name: "wg",
+          attrs: "{}",
+          seen_at: clock.now(),
+        },
+        {
+          system_id: vpnSys.id,
+          kind: "membership",
+          parent_external_id: "wg",
+          external_id: "vpn.holder@example.com",
+          attrs: "{}",
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const vpnHolderAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: vpnSys.id,
+        external_id: "vpn.holder@example.com",
+        login: "vpn.holder@example.com",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnWaitingAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: vpnSys.id,
+        external_id: "vpn.waiting@example.com",
+        login: "vpn.waiting@example.com",
+        person_id: bobPersonId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnGrant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: bobPersonId,
+        entitlement_id: vpnEnt.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnExtraDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: vpnRun.id,
+        entitlement_id: vpnEnt.id,
+        kind: "extra",
+        external_account_id: vpnHolderAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const vpnMissingDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: vpnRun.id,
+        entitlement_id: vpnEnt.id,
+        kind: "missing",
+        grant_id: vpnGrant.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Even in an external-directory system, an account visible via membership is not absent.
+    const glMemberOnlyAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-member-only",
+        login: "member.only",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "membership",
+        parent_external_id: "group:platform/core",
+        external_id: "gl-member-only",
+        attrs: "{}",
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const glMemberOnlyDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: glMemberOnlyAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const listed = await listDrift(
+      tdb.appDb,
+      adminActor(),
+      { limit: 100, open: true },
+      { config: vpnConfig },
+    );
+
+    const extraRow = listed.items.find((item) => item.id === Number(vpnExtraDrift.id));
+    expect(extraRow?.account?.id).toBe(Number(vpnHolderAcc.id));
+    expect(extraRow?.account?.sourceState).toBeUndefined();
+    expect(extraRow?.account?.openExtraCount).toBe(1);
+
+    const missingRow = listed.items.find((item) => item.id === Number(vpnMissingDrift.id));
+    expect(missingRow?.account?.id).toBe(Number(vpnWaitingAcc.id));
+    expect(missingRow?.account?.sourceState).toBeUndefined();
+
+    const glMemberRow = listed.items.find((item) => item.id === Number(glMemberOnlyDrift.id));
+    expect(glMemberRow?.account?.id).toBe(Number(glMemberOnlyAcc.id));
+    expect(glMemberRow?.account?.sourceState).toBeUndefined();
+  });
+
+  it("listDrift clears disabled_by_dopusk when a newer snapshot reports enabled: true and keeps it while the snapshot is older", async () => {
+    const db = tdb.ownerDb;
+
+    const disabledAt = new Date("2026-11-10T10:00:00.000Z");
+    const olderSnapshotAt = new Date("2026-11-10T09:00:00.000Z");
+    const newerSnapshotAt = new Date("2026-11-10T11:00:00.000Z");
+
+    const staleSnapAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-disabled-stale-snap",
+        login: "disabled.stale.snap",
+        person_id: null,
+        disabled_at: disabledAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const reenabledAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-reenabled-in-source",
+        login: "reenabled.in.source",
+        person_id: null,
+        disabled_at: disabledAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: glSystemId,
+          kind: "account",
+          external_id: "gl-disabled-stale-snap",
+          name: "disabled.stale.snap",
+          attrs: JSON.stringify({ enabled: true }),
+          seen_at: olderSnapshotAt,
+        },
+        {
+          system_id: glSystemId,
+          kind: "account",
+          external_id: "gl-reenabled-in-source",
+          name: "reenabled.in.source",
+          attrs: JSON.stringify({ enabled: true }),
+          seen_at: newerSnapshotAt,
+        },
+      ])
+      .execute();
+
+    const staleSnapDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: staleSnapAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const reenabledDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: reenabledAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const listed = await listDrift(
+      tdb.appDb,
+      adminActor(),
+      { limit: 100, open: true },
+      { config: makeConfig() },
+    );
+
+    const staleRow = listed.items.find((item) => item.id === Number(staleSnapDrift.id));
+    expect(staleRow?.account?.sourceState).toBe("disabled_by_dopusk");
+
+    const reenabledRow = listed.items.find((item) => item.id === Number(reenabledDrift.id));
+    expect(reenabledRow?.account?.id).toBe(Number(reenabledAcc.id));
+    expect(reenabledRow?.account?.sourceState).toBeUndefined();
+  });
+
   it("enforceAccountDrift enqueues resolve_drift for every open extra drift of an unlinked account in any mode with one audit event", async () => {
     const db = tdb.ownerDb;
 
