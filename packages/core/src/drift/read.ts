@@ -27,6 +27,7 @@ import { sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { requireAdmin } from "../auth";
 import { asReconcileMode, capMode, systemCeiling } from "../catalog/service";
+import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { parseDriftDetails } from "../reconcile";
 import { getSystemSnapshotMeta } from "../snapshot";
@@ -65,6 +66,7 @@ interface DriftRow {
   reconcile_mode: string;
   system_code: string;
   system_name: string;
+  connector_type: string;
   system_mark: number;
   system_icon_at: Date | null;
   extra_account_id: string | null;
@@ -86,7 +88,9 @@ interface DriftRow {
   person_team: string | null;
   snapshot_account_id: string | null;
   snapshot_attrs: Json | null;
-  system_has_snapshot: boolean | number;
+  snapshot_seen_at: Date | null;
+  system_has_account_snapshot: boolean | number;
+  snapshot_has_membership: boolean | number;
 }
 
 interface ReconcileRunRow {
@@ -189,17 +193,31 @@ function resolveAccountSourceState(
   row: DriftRow,
   accountId: string | null,
   accountDisabledAt: Date | null,
+  hasAccountDirectory: boolean,
 ): DriftAccountState | undefined {
   if (accountId === null) {
     return undefined;
   }
   if (row.snapshot_account_id === null) {
-    return row.system_has_snapshot ? "not_in_system" : undefined;
+    if (hasAccountDirectory && row.system_has_account_snapshot && !row.snapshot_has_membership) {
+      return "not_in_system";
+    }
+    return accountDisabledAt !== null ? "disabled_by_dopusk" : undefined;
   }
+  const snapshotEnabled = extractSnapshotEnabled(row.snapshot_attrs);
   if (accountDisabledAt !== null) {
+    const snapshotSeenAt = row.snapshot_seen_at !== null ? toDate(row.snapshot_seen_at) : null;
+    const disabledAt = toDate(accountDisabledAt);
+    if (
+      snapshotEnabled === true &&
+      snapshotSeenAt !== null &&
+      snapshotSeenAt.getTime() > disabledAt.getTime()
+    ) {
+      return undefined;
+    }
     return "disabled_by_dopusk";
   }
-  if (extractSnapshotEnabled(row.snapshot_attrs) === false) {
+  if (snapshotEnabled === false) {
     return "disabled_in_source";
   }
   return undefined;
@@ -319,7 +337,15 @@ function mapDriftRow(
   const accountPersonId = row.extra_account_person_id ?? row.grant_account_person_id;
   const accountDisabledAt = row.extra_account_disabled_at ?? row.grant_account_disabled_at;
   const accountEmail = extractSnapshotEmail(row.snapshot_attrs);
-  const sourceState = resolveAccountSourceState(row, accountId, accountDisabledAt);
+  const connection = findSystemConnection(config.systems, row.system_code, row.connector_type);
+  const schema = getConnectorSchema(row.connector_type, connection);
+  const hasAccountDirectory = schema?.accountDirectory !== "derived";
+  const sourceState = resolveAccountSourceState(
+    row,
+    accountId,
+    accountDisabledAt,
+    hasAccountDirectory,
+  );
   const openExtraCount = accountId !== null ? openExtraCounts.get(accountId) : undefined;
 
   const account =
@@ -420,6 +446,7 @@ function driftBaseQuery(db: DriftDb) {
       "entitlement.reconcile_mode",
       "target_system.code as system_code",
       "target_system.name as system_name",
+      "target_system.connector_type as connector_type",
       "target_system.mark as system_mark",
       "target_system.icon_at as system_icon_at",
       "extra_account.id as extra_account_id",
@@ -441,27 +468,33 @@ function driftBaseQuery(db: DriftDb) {
       "person.team as person_team",
       "external_object.id as snapshot_account_id",
       "external_object.attrs as snapshot_attrs",
+      "external_object.seen_at as snapshot_seen_at",
     ])
-    .select((eb) =>
+    .select((eb) => [
       eb
-        .or([
-          eb.exists(
-            eb
-              .selectFrom("external_object as snap_obj")
-              .select("snap_obj.id")
-              .whereRef("snap_obj.system_id", "=", "entitlement.system_id"),
-          ),
-          eb.exists(
-            eb
-              .selectFrom("outbox_task as snap_task")
-              .select("snap_task.id")
-              .whereRef("snap_task.system_id", "=", "entitlement.system_id")
-              .where("snap_task.operation", "=", "refresh_snapshot")
-              .where("snap_task.status", "=", "done"),
-          ),
-        ])
-        .as("system_has_snapshot"),
-    );
+        .exists(
+          eb
+            .selectFrom("external_object as snap_acc")
+            .select("snap_acc.id")
+            .whereRef("snap_acc.system_id", "=", "entitlement.system_id")
+            .where("snap_acc.kind", "=", "account"),
+        )
+        .as("system_has_account_snapshot"),
+      eb
+        .exists(
+          eb
+            .selectFrom("external_object as snap_mem")
+            .select("snap_mem.id")
+            .whereRef("snap_mem.system_id", "=", "entitlement.system_id")
+            .where("snap_mem.kind", "=", "membership")
+            .where(
+              "snap_mem.external_id",
+              "=",
+              sql<string>`coalesce(${sql.ref("extra_account.external_id")}, ${sql.ref("grant_account.external_id")})`,
+            ),
+        )
+        .as("snapshot_has_membership"),
+    ]);
 }
 
 export async function loadDriftItemById(

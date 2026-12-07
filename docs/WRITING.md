@@ -551,8 +551,8 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | снять право | Remove access | Drift | Removes external membership (`"removed"`); `"revoke"` is for dopusk grants |
 | «Снять все доступы (N)» | Remove all access (N) | Drift | Bulk removal of all open extra drift items for one external account in a system without linking |
 | отключена в ‹системе› | Disabled in ‹system› | Drift | Account has `enabled: false` in the latest snapshot without dopusk offboarding (`sourceState: disabled_in_source`) |
-| отключена dopusk | Disabled by dopusk | Drift | Account was disabled by dopusk offboarding (`sourceState: disabled_by_dopusk`) |
-| нет в системе | Not in system | Drift | Account is absent from the latest system snapshot (`sourceState: not_in_system`) |
+| отключена dopusk | Disabled by dopusk | Drift | Account was disabled by dopusk offboarding (`sourceState: disabled_by_dopusk`; cleared once a newer snapshot reports `enabled: true`) |
+| нет в системе | Not in system | Drift | Account is absent from the latest account-directory snapshot and memberships (`sourceState: not_in_system`; omitted on derived-directory systems such as VPN or Kubernetes) |
 | «не выдано: …» | Not granted: … | Drift | Text from §4.4 by code; never expose raw code |
 | прогон | run | Drift, API `reconcile/runs` | `"Last run 12:40"` |
 | снимок | snapshot | Shell, Systems | `"Data as of 12:40"`, `"Refresh"` |

@@ -48,16 +48,12 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
     expect(
       isDriftAccountProtected({
         account: { external_id: "ex-1", login: "excl.login" },
-        tokenAccountExternalIds: defaults.tokenAccountExternalIds,
-        botAccountExternalIds: defaults.botAccountExternalIds,
         connection,
       }),
     ).toBe(true);
     expect(
       isDriftAccountProtected({
         account: { external_id: "EX-ID-2", login: "other.login" },
-        tokenAccountExternalIds: defaults.tokenAccountExternalIds,
-        botAccountExternalIds: defaults.botAccountExternalIds,
         protectedAccounts: gitlabSchema?.membershipProtectedAccounts,
         connection,
       }),

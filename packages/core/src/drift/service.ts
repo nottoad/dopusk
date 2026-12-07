@@ -138,8 +138,6 @@ export interface DriftAccountProtectionInput {
   account: { external_id: string; login: string | null };
   snapshotAttrs?: Json | null;
   snapshotEmail?: string;
-  tokenAccountExternalIds?: ReadonlySet<string>;
-  botAccountExternalIds?: ReadonlySet<string>;
   protectedAccounts?: readonly string[];
   connection?: Readonly<Record<string, unknown>>;
 }
@@ -147,9 +145,7 @@ export interface DriftAccountProtectionInput {
 export function isDriftAccountProtected(input: DriftAccountProtectionInput): boolean {
   if (
     isSnapshotAccountFlag(input.snapshotAttrs, "tokenAccount") ||
-    isSnapshotAccountFlag(input.snapshotAttrs, "bot") ||
-    input.tokenAccountExternalIds?.has(input.account.external_id) ||
-    input.botAccountExternalIds?.has(input.account.external_id)
+    isSnapshotAccountFlag(input.snapshotAttrs, "bot")
   ) {
     return true;
   }
