@@ -2422,6 +2422,27 @@ describe("Keycloak connector client behavior", () => {
         ]);
       });
 
+      it("reports HTTP 400 on direct role deletion as unmanaged_access without stopping", async () => {
+        const state: StubState = {
+          memberships: new Set(),
+          realmMappings: [
+            { id: "r-viewer", name: "app-viewer" },
+            { id: "r-editor", name: "app-editor" },
+          ],
+          clientMappings: {},
+          failOnceRoleDelete: { id: "r-editor", status: 400 },
+        };
+        const { connector } = createRevokeStub(state);
+
+        await expect(
+          connector.removeAccountDirectRoles({ externalId: "u-1", login: "alice" }),
+        ).resolves.toEqual({
+          removedDirectRoles: ["realm:app-viewer"],
+          remainingDirectRoles: [{ role: "realm:app-editor", reason: "unmanaged_access" }],
+          hasRetryableFailure: false,
+        });
+      });
+
       it("reports a failed request as retryable and removes that role on a repeat, then finds nothing left", async () => {
         const state: StubState = {
           memberships: new Set(),

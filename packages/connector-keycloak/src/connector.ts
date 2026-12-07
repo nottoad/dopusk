@@ -1394,11 +1394,23 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     try {
       for (const { path, role, key } of removals) {
         try {
-          await this.realmRequestVoid(path, {
+          const res = await this.realmFetch(path, {
             method: "DELETE",
-            body: [{ id: role.id, name: role.name }],
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify([{ id: role.id, name: role.name }]),
           });
-          removed.push(key);
+          if (res.ok) {
+            await res.body?.cancel().catch(() => {});
+            removed.push(key);
+            continue;
+          }
+          const rawBody = await res.text().catch(() => "");
+          if (res.status === 400) {
+            // Keycloak returns 400 when an external user store (such as read-only LDAP) rejects removal.
+            remaining.push({ role: key, reason: "unmanaged_access" });
+            continue;
+          }
+          this.throwForHttpError("DELETE", path, res.status, rawBody);
         } catch (error) {
           if (error instanceof ConnectorSecretRejectedError) {
             throw error;

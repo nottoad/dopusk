@@ -71,7 +71,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 2. **Журнал аудита.** Каждый шаг учётной записи записывает одно событие `connector.service_account` для `external_account` с `details.operation = 'disable_account'`, `details.removedDirectRoles` и, если какие-то роли остались, `details.remainingDirectRoles`:
 
    ```sql
-   SELECT a.created_at,
+   SELECT a.occurred_at,
           a.details ->> 'systemCode' AS system,
           a.details -> 'removedDirectRoles' AS removed_direct_roles,
           a.details -> 'remainingDirectRoles' AS remaining_direct_roles

@@ -78,7 +78,7 @@ The list of removed roles is kept in three places:
 2. **Audit log.** Each account step writes one `connector.service_account` event for the `external_account` with `details.operation = 'disable_account'`, `details.removedDirectRoles` and, when some roles stayed, `details.remainingDirectRoles`:
 
    ```sql
-   SELECT a.created_at,
+   SELECT a.occurred_at,
           a.details ->> 'systemCode' AS system,
           a.details -> 'removedDirectRoles' AS removed_direct_roles,
           a.details -> 'remainingDirectRoles' AS remaining_direct_roles

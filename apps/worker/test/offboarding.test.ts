@@ -101,6 +101,7 @@ class StubSystemConnector implements Connector {
   // Direct roles held by external ID; the refused ones stay and are reported with a reason.
   readonly directRoles = new Map<string, string[]>();
   readonly refusedDirectRoles = new Set<string>();
+  readonly directRoleRemovalAccountDisabledStates: boolean[] = [];
   failRevoke: ConnectorError | undefined;
   readonly failRevokeByObject = new Map<string, ConnectorError>();
   readonly failRevokeOnceByObject = new Map<string, ConnectorError>();
@@ -215,6 +216,14 @@ class StubSystemConnector implements Connector {
 
   async removeAccountDirectRoles(account: ConnectorAccount) {
     this.removeDirectRolesCalls += 1;
+    const entry = [...this.accounts.values()].find(
+      (item) => item.externalId === account.externalId,
+    );
+    const isDisabled = entry ? entry.disabled : true;
+    this.directRoleRemovalAccountDisabledStates.push(isDisabled);
+    if (!isDisabled) {
+      throw new Error("removeAccountDirectRoles called before account was disabled");
+    }
     const roles = this.directRoles.get(account.externalId) ?? [];
     const removed = roles.filter((role) => !this.refusedDirectRoles.has(role)).sort();
     const remainingRoles = roles.filter((role) => this.refusedDirectRoles.has(role));
@@ -1505,6 +1514,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     kcConnector.failDisable = undefined;
     kcConnector.failRevokeByObject.clear();
     kcConnector.failRevokeOnceByObject.clear();
+    kcConnector.directRoleRemovalAccountDisabledStates.length = 0;
 
     const person = await db
       .insertInto("person")
@@ -1603,6 +1613,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
 
       expect(kcConnector.directRoles.get("kc-gina")).toEqual([]);
       expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+      expect(kcConnector.directRoleRemovalAccountDisabledStates).toEqual([true, true]);
 
       const retryTaskRow = await db
         .selectFrom("outbox_task")
@@ -1635,6 +1646,7 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
       ).toBeUndefined();
     } finally {
       kcConnector.refusedDirectRoles.clear();
+      kcConnector.directRoleRemovalAccountDisabledStates.length = 0;
     }
   }, 40_000);
 });
