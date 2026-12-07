@@ -1,4 +1,12 @@
 export {
+  type AccountDirectRoleRemoval,
+  type DirectRoleRemovalConnector,
+  extractOffboardingDirectRoleResult,
+  type OffboardingDirectRoleSummary,
+  type OffboardingRemainingDirectRole,
+  supportsDirectRoleRemoval,
+} from "./direct-roles";
+export {
   buildMembershipRevokeRef,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,

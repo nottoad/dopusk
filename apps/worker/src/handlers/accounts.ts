@@ -1,16 +1,19 @@
-import type { AppConfig, SystemConfig } from "@dopusk/config";
+import { type AppConfig, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
   type Connector,
   type ConnectorAccount,
   ConnectorError,
   type ConnectorSchema,
+  ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
 import {
+  type AccountDirectRoleRemoval,
   type Actor,
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
   type AuditDetails,
   audit,
+  extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,
   flushTransactionAuditLogs,
@@ -20,15 +23,18 @@ import {
   loadAccountSnapshotMemberships,
   mergeRemovedMemberships,
   normalizeProtectedAccounts,
+  type OffboardingRemainingDirectRole,
   type OffboardingRemainingMembership,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
   removeAccountSnapshotMemberships,
+  supportsDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
 import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
+import { classifyConnectorFailureKind, recordConnectorError } from "../metrics";
 import { resolveSystemAndConnector, toTaskError } from "./common";
 import { collectMembershipProtectedAccounts, loadDefaultProtectedAccounts } from "./reconcile";
 
@@ -152,25 +158,130 @@ function serializeRemainingMemberships(
   }));
 }
 
-function buildMembershipCleanupError(
+function serializeRemainingDirectRoles(
+  items: readonly OffboardingRemainingDirectRole[],
+): JsonValue[] {
+  return items.map((item) => ({ role: item.role, reason: item.reason }));
+}
+
+interface UnmanagedAccessCleanup {
+  readonly removedMemberships: readonly string[];
+  readonly removedDirectRoles: readonly string[];
+  readonly remainingMemberships: readonly OffboardingRemainingMembership[];
+  readonly remainingDirectRoles: readonly OffboardingRemainingDirectRole[];
+}
+
+interface DirectRoleFailure {
+  readonly code: string;
+  readonly message: string;
+  readonly retryable: boolean;
+}
+
+interface DirectRoleRemovalOutcome extends AccountDirectRoleRemoval {
+  readonly error?: DirectRoleFailure;
+}
+
+function buildUnmanagedAccessCleanupError(
   accountLabel: string,
   externalId: string,
-  removedMemberships: readonly string[],
-  remainingMemberships: readonly OffboardingRemainingMembership[],
+  cleanup: UnmanagedAccessCleanup,
   hasRetryableFailure: boolean,
+  directRolesError?: DirectRoleFailure,
 ): TaskError {
-  return new TaskError(
-    hasRetryableFailure ? "retryable" : "permanent",
-    `Failed to remove ${remainingMemberships.length} membership(s) for account "${accountLabel}"`,
-    {
-      code: remainingMemberships[0]?.reason ?? "unknown",
-      details: {
-        externalId,
-        ...(removedMemberships.length > 0 ? { removedMemberships: [...removedMemberships] } : {}),
-        remainingMemberships: serializeRemainingMemberships(remainingMemberships),
-      },
+  const parts = [
+    ...(cleanup.remainingMemberships.length > 0
+      ? [`${cleanup.remainingMemberships.length} membership(s)`]
+      : []),
+    ...(cleanup.remainingDirectRoles.length > 0
+      ? [`${cleanup.remainingDirectRoles.length} direct role(s)`]
+      : []),
+  ];
+  const message =
+    parts.length > 0
+      ? `Failed to remove ${parts.join(" and ")} for account "${accountLabel}"`
+      : (directRolesError?.message ?? `Failed to remove access for account "${accountLabel}"`);
+  return new TaskError(hasRetryableFailure ? "retryable" : "permanent", message, {
+    code:
+      cleanup.remainingMemberships[0]?.reason ??
+      cleanup.remainingDirectRoles[0]?.reason ??
+      directRolesError?.code ??
+      "unknown",
+    details: {
+      externalId,
+      ...(cleanup.removedMemberships.length > 0
+        ? { removedMemberships: [...cleanup.removedMemberships] }
+        : {}),
+      ...(cleanup.remainingMemberships.length > 0
+        ? { remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships) }
+        : {}),
+      ...(cleanup.removedDirectRoles.length > 0
+        ? { removedDirectRoles: [...cleanup.removedDirectRoles] }
+        : {}),
+      ...(cleanup.remainingDirectRoles.length > 0
+        ? { remainingDirectRoles: serializeRemainingDirectRoles(cleanup.remainingDirectRoles) }
+        : {}),
+      ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
     },
-  );
+  });
+}
+
+const NO_DIRECT_ROLE_REMOVAL: DirectRoleRemovalOutcome = {
+  removedDirectRoles: [],
+  remainingDirectRoles: [],
+  hasRetryableFailure: false,
+};
+
+// Connectors that cannot map user roles keep their accounts' direct roles. Once an account is
+// disabled, failures other than a rejected secret become a failed step so disabled_at and the
+// disable audit event stay committed.
+async function removeAccountDirectRoles(input: {
+  readonly connector: Connector;
+  readonly account: ConnectorAccount;
+  readonly systemCode: string;
+  readonly secretValues: readonly string[];
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<DirectRoleRemovalOutcome> {
+  if (!supportsDirectRoleRemoval(input.connector)) {
+    return NO_DIRECT_ROLE_REMOVAL;
+  }
+  try {
+    return await input.connector.removeAccountDirectRoles(input.account);
+  } catch (error) {
+    await input.onSecretRejected(input.systemCode, error);
+    if (error instanceof ConnectorSecretRejectedError) {
+      toTaskError(error, input.secretValues, input.systemCode);
+    }
+    recordConnectorError(input.systemCode, classifyConnectorFailureKind(error));
+    if (error instanceof ConnectorError) {
+      return {
+        ...NO_DIRECT_ROLE_REMOVAL,
+        error: {
+          code: error.reason,
+          message: redactSecrets(error.message, input.secretValues),
+          retryable: error.kind === "retryable",
+        },
+      };
+    }
+    if (error instanceof TaskError) {
+      return {
+        ...NO_DIRECT_ROLE_REMOVAL,
+        error: {
+          code: error.code ?? "unknown",
+          message: redactSecrets(error.message, input.secretValues),
+          retryable: error.kind === "retryable",
+        },
+      };
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ...NO_DIRECT_ROLE_REMOVAL,
+      error: {
+        code: "unknown",
+        message: redactSecrets(message, input.secretValues),
+        retryable: true,
+      },
+    };
+  }
 }
 
 type TokenLookupOutcome =
@@ -758,16 +869,29 @@ export function registerAccountHandlers(
           }
 
           const priorRemoved = extractOffboardingMembershipResult(task.result).removedMemberships;
+          const priorRemovedDirectRoles = extractOffboardingDirectRoleResult(
+            task.result,
+          ).removedDirectRoles;
           if (protection.membershipsSkipped) {
             return {
               taskResult: {
                 result: "already" as const,
                 externalId: account.external_id,
                 ...(priorRemoved.length > 0 ? { removedMemberships: [...priorRemoved] } : {}),
+                ...(priorRemovedDirectRoles.length > 0
+                  ? { removedDirectRoles: [...priorRemovedDirectRoles] }
+                  : {}),
               },
             };
           }
 
+          const directRoles = await removeAccountDirectRoles({
+            connector,
+            account: connectorAccount,
+            systemCode,
+            secretValues,
+            onSecretRejected: deps.onSecretRejected,
+          });
           const cleanup = await cleanupAccountSnapshotMemberships({
             trx,
             systemId,
@@ -787,23 +911,40 @@ export function registerAccountHandlers(
           }
 
           const mergedRemoved = mergeRemovedMemberships(priorRemoved, cleanup.removedMemberships);
+          const mergedRemovedDirectRoles = mergeRemovedMemberships(
+            priorRemovedDirectRoles,
+            directRoles.removedDirectRoles,
+          );
+          const hasRetryableFailure =
+            cleanup.hasRetryableFailure ||
+            directRoles.hasRetryableFailure ||
+            (directRoles.error?.retryable ?? false);
 
           if (
             cleanup.removedMemberships.length === 0 &&
-            cleanup.remainingMemberships.length === 0
+            cleanup.remainingMemberships.length === 0 &&
+            directRoles.removedDirectRoles.length === 0 &&
+            directRoles.remainingDirectRoles.length === 0 &&
+            directRoles.error === undefined
           ) {
             return {
               taskResult: {
                 result: "already" as const,
                 externalId: account.external_id,
                 ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+                ...(mergedRemovedDirectRoles.length > 0
+                  ? { removedDirectRoles: mergedRemovedDirectRoles }
+                  : {}),
               },
             };
           }
 
           const details: AuditDetails = {
             operation: "disable_account",
-            result: cleanup.removedMemberships.length > 0 ? "changed" : "already",
+            result:
+              cleanup.removedMemberships.length > 0 || directRoles.removedDirectRoles.length > 0
+                ? "changed"
+                : "already",
             systemCode,
             personId: task.personId,
             externalId: account.external_id,
@@ -814,6 +955,19 @@ export function registerAccountHandlers(
               ? {
                   remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships),
                 }
+              : {}),
+            ...(directRoles.removedDirectRoles.length > 0
+              ? { removedDirectRoles: [...directRoles.removedDirectRoles] }
+              : {}),
+            ...(directRoles.remainingDirectRoles.length > 0
+              ? {
+                  remainingDirectRoles: serializeRemainingDirectRoles(
+                    directRoles.remainingDirectRoles,
+                  ),
+                }
+              : {}),
+            ...(directRoles.error !== undefined
+              ? { directRolesError: directRoles.error.code }
               : {}),
           };
           await audit(
@@ -828,14 +982,23 @@ export function registerAccountHandlers(
             { clock: ctx.clock, secretValues },
           );
 
-          if (cleanup.remainingMemberships.length > 0) {
+          if (
+            cleanup.remainingMemberships.length > 0 ||
+            directRoles.remainingDirectRoles.length > 0 ||
+            directRoles.error !== undefined
+          ) {
             return {
-              failure: buildMembershipCleanupError(
+              failure: buildUnmanagedAccessCleanupError(
                 accountLabel,
                 account.external_id,
-                mergedRemoved,
-                cleanup.remainingMemberships,
-                cleanup.hasRetryableFailure,
+                {
+                  removedMemberships: mergedRemoved,
+                  removedDirectRoles: mergedRemovedDirectRoles,
+                  remainingMemberships: cleanup.remainingMemberships,
+                  remainingDirectRoles: directRoles.remainingDirectRoles,
+                },
+                hasRetryableFailure,
+                directRoles.error,
               ),
             };
           }
@@ -844,7 +1007,10 @@ export function registerAccountHandlers(
             taskResult: {
               result: "changed" as const,
               externalId: account.external_id,
-              removedMemberships: mergedRemoved,
+              ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+              ...(mergedRemovedDirectRoles.length > 0
+                ? { removedDirectRoles: mergedRemovedDirectRoles }
+                : {}),
             },
           };
         }
@@ -893,9 +1059,25 @@ export function registerAccountHandlers(
 
         let removedMemberships: readonly string[] = [];
         let remainingMemberships: readonly OffboardingRemainingMembership[] = [];
+        let removedDirectRoles: readonly string[] = [];
+        let remainingDirectRoles: readonly OffboardingRemainingDirectRole[] = [];
+        let directRolesError: DirectRoleFailure | undefined;
         let hasRetryableFailure = false;
 
         if (!accountMissing && removeUnmanagedAccess && !protection.membershipsSkipped) {
+          const directRoles = await removeAccountDirectRoles({
+            connector,
+            account: connectorAccount,
+            systemCode,
+            secretValues,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          removedDirectRoles = directRoles.removedDirectRoles;
+          remainingDirectRoles = directRoles.remainingDirectRoles;
+          directRolesError = directRoles.error;
+          hasRetryableFailure =
+            directRoles.hasRetryableFailure || (directRoles.error?.retryable ?? false);
+
           const cleanup = await cleanupAccountSnapshotMemberships({
             trx,
             systemId,
@@ -910,11 +1092,15 @@ export function registerAccountHandlers(
           });
           removedMemberships = cleanup.removedMemberships;
           remainingMemberships = cleanup.remainingMemberships;
-          hasRetryableFailure = cleanup.hasRetryableFailure;
+          hasRetryableFailure = hasRetryableFailure || cleanup.hasRetryableFailure;
         }
 
         const finalResult: "changed" | "already" =
-          disabled.result === "changed" || removedMemberships.length > 0 ? "changed" : "already";
+          disabled.result === "changed" ||
+          removedMemberships.length > 0 ||
+          removedDirectRoles.length > 0
+            ? "changed"
+            : "already";
 
         const details: AuditDetails = {
           operation: "disable_account",
@@ -927,6 +1113,11 @@ export function registerAccountHandlers(
           ...(remainingMemberships.length > 0
             ? { remainingMemberships: serializeRemainingMemberships(remainingMemberships) }
             : {}),
+          ...(removedDirectRoles.length > 0 ? { removedDirectRoles: [...removedDirectRoles] } : {}),
+          ...(remainingDirectRoles.length > 0
+            ? { remainingDirectRoles: serializeRemainingDirectRoles(remainingDirectRoles) }
+            : {}),
+          ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
         };
         await audit(
           trx,
@@ -940,14 +1131,23 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
-        if (remainingMemberships.length > 0) {
+        if (
+          remainingMemberships.length > 0 ||
+          remainingDirectRoles.length > 0 ||
+          directRolesError !== undefined
+        ) {
           return {
-            failure: buildMembershipCleanupError(
+            failure: buildUnmanagedAccessCleanupError(
               accountLabel,
               account.external_id,
-              removedMemberships,
-              remainingMemberships,
+              {
+                removedMemberships,
+                removedDirectRoles,
+                remainingMemberships,
+                remainingDirectRoles,
+              },
               hasRetryableFailure,
+              directRolesError,
             ),
           };
         }
@@ -959,6 +1159,9 @@ export function registerAccountHandlers(
             ...(accountMissing ? { accountMissing: true } : {}),
             ...(removedMemberships.length > 0
               ? { removedMemberships: [...removedMemberships] }
+              : {}),
+            ...(removedDirectRoles.length > 0
+              ? { removedDirectRoles: [...removedDirectRoles] }
               : {}),
           },
         };

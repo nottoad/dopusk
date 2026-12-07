@@ -6,8 +6,10 @@ import { KEYCLOAK_CONNECTOR_SCHEMA, type KeycloakExternalRef } from "@dopusk/con
 import {
   type Connector,
   ConnectorError,
+  type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
+  ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
 import {
   AUDIT_ACTION,
@@ -15,7 +17,7 @@ import {
   createOutboxRegistry,
   enqueueOutboxTask,
 } from "@dopusk/core";
-import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { createApiBoss, grantAppRolePrivileges, type Json, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { registerAccountHandlers } from "../src/handlers/accounts";
 import {
@@ -43,6 +45,12 @@ class StubAccountConnector implements ResendEmailConnector {
   readonly accountsById = new Map<string, StubAccountState>();
   readonly protectedLogins = new Set<string>(["break-glass"]);
   readonly memberships = new Map<string, Set<string>>();
+  // Direct roles held by external ID; the refused ones stay and are reported with a reason.
+  readonly directRoles = new Map<string, string[]>();
+  readonly refusedDirectRoles = new Set<string>();
+  readonly retryableFailedDirectRoles = new Set<string>();
+  readonly directRoleRemovalAccountDisabledStates: boolean[] = [];
+  failRemoveDirectRoles: ConnectorError | undefined;
   readonly revokeCalls: Array<{ externalId: string; object: string }> = [];
   readonly failRevokeByObject = new Map<string, ConnectorError>();
   smtpConfigured = true;
@@ -50,6 +58,7 @@ class StubAccountConnector implements ResendEmailConnector {
   resendCalls = 0;
   disableCalls = 0;
   enableCalls = 0;
+  removeDirectRolesCalls = 0;
   // Next ensureAccount creates the account and stops before the email, like a worker that
   // did not get that far.
   interruptBeforeEmail = false;
@@ -181,6 +190,43 @@ class StubAccountConnector implements ResendEmailConnector {
     }
     state.enabled = false;
     return { result: "changed" as const };
+  }
+
+  async removeAccountDirectRoles(account: { externalId: string; login?: string }) {
+    this.removeDirectRolesCalls += 1;
+    const state = this.accountsById.get(account.externalId);
+    const isDisabled = state ? !state.enabled : true;
+    this.directRoleRemovalAccountDisabledStates.push(isDisabled);
+    if (!isDisabled) {
+      throw new Error("removeAccountDirectRoles called before account was disabled");
+    }
+    if (this.failRemoveDirectRoles) {
+      throw this.failRemoveDirectRoles;
+    }
+    const roles = this.directRoles.get(account.externalId) ?? [];
+    const removed = roles
+      .filter(
+        (role) => !this.refusedDirectRoles.has(role) && !this.retryableFailedDirectRoles.has(role),
+      )
+      .sort();
+    const remainingRoles = roles.filter(
+      (role) => this.refusedDirectRoles.has(role) || this.retryableFailedDirectRoles.has(role),
+    );
+    this.directRoles.set(account.externalId, remainingRoles);
+    const remainingDirectRoles: Array<{ role: string; reason: ConnectorErrorReason }> =
+      remainingRoles
+        .map((role) => ({
+          role,
+          reason: (this.retryableFailedDirectRoles.has(role)
+            ? "system_unavailable"
+            : "system_denied") as ConnectorErrorReason,
+        }))
+        .sort((a, b) => a.role.localeCompare(b.role));
+    return {
+      removedDirectRoles: removed,
+      remainingDirectRoles,
+      hasRetryableFailure: remainingRoles.some((role) => this.retryableFailedDirectRoles.has(role)),
+    };
   }
 
   async enableAccount(account: { externalId: string; login?: string }) {
@@ -2208,5 +2254,378 @@ describe("worker ensure_account and disable_account handlers", () => {
         ],
       },
     });
+  }, 15_000);
+
+  function createDirectRoleDisableHarness(
+    onSecretRejected: (code: string, error: unknown) => Promise<void> = async () => {},
+  ) {
+    const handlerConfig = (unmanagedAccess: "remove" | "keep") =>
+      loadConfig(
+        {
+          DOPUSK_ENV: "test",
+          DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+          DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+          DOPUSK_DATABASE_URL: tdb.appUrl,
+          KC_IDP_SECRET: "idp-secret-value",
+          KC_SEC_SECRET: "sec-secret-value",
+        },
+        {
+          profile: "worker",
+          yaml: [
+            "app:",
+            "  baseUrl: https://dopusk.example.com",
+            "auth:",
+            "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+            "  identitySystem: keycloak-idp",
+            "systems:",
+            "  - code: keycloak-idp",
+            "    name: Keycloak IdP",
+            "    type: keycloak",
+            "    connection:",
+            "      baseUrl: https://idp.example.com",
+            "      realm: main",
+            "      clientId: dopusk-connector",
+            "    secrets:",
+            "      clientSecretEnv: KC_IDP_SECRET",
+            "  - code: keycloak-secondary",
+            "    name: Keycloak Secondary",
+            "    type: keycloak",
+            ...(unmanagedAccess === "keep" ? ["    offboardingUnmanagedAccess: keep"] : []),
+            "    connection:",
+            "      baseUrl: https://idp2.example.com",
+            "      realm: secondary",
+            "      clientId: dopusk-connector",
+            "    secrets:",
+            "      clientSecretEnv: KC_SEC_SECRET",
+            "",
+          ].join("\n"),
+        },
+      );
+    const disableHandler = (config: ReturnType<typeof loadConfig>) => {
+      const registry = registerAccountHandlers(createOutboxRegistry(), {
+        config,
+        resolveConnector: (code) => {
+          if (code === "keycloak-secondary") return secondaryConnector;
+          throw new Error(`Unexpected system ${code}`);
+        },
+        onSecretRejected,
+      });
+      const handler = registry.getInternal("disable_account");
+      if (!handler) throw new Error("Missing disable_account handler");
+      return handler;
+    };
+    const runDisable = (
+      handler: NonNullable<ReturnType<typeof disableHandler>>,
+      personId: string,
+      // The result of the task's previous attempt, as the outbox stores it.
+      result: Json | null,
+    ) =>
+      handler.execute(
+        {
+          id: "999003",
+          operation: "disable_account",
+          grant_id: null,
+          person_id: personId,
+          system_id: secondarySystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: {},
+          idempotency_key: `disable_account:${personId}:${secondarySystemId}`,
+          status: "queued",
+          attempts: 1,
+          last_error: null,
+          result,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: null,
+        },
+        {
+          db: tdb.appDb,
+          clock,
+          signal: new AbortController().signal,
+          attempt: 1,
+          retryCount: 0,
+          retryLimit: 1,
+        },
+      );
+    const seedAccount = async (login: string, roles: string[]) => {
+      const person = await tdb.appDb
+        .insertInto("person")
+        .values({
+          login,
+          full_name: login,
+          email: `${login}@example.com`,
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const acc = secondaryConnector.seedAccount(login, `${login}@example.com`);
+      secondaryConnector.directRoles.set(acc.externalId, roles);
+      const ext = await tdb.appDb
+        .insertInto("external_account")
+        .values({
+          system_id: secondarySystemId,
+          external_id: acc.externalId,
+          login: acc.login,
+          person_id: person.id,
+          created_by_dopusk: false,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { personId: person.id, acc, extId: ext.id };
+    };
+    return { handlerConfig, disableHandler, runDisable, seedAccount };
+  }
+
+  it("disable_account removes direct roles after disabling, shows a refused role on the step, and repeats on the disabled account", async () => {
+    const { handlerConfig, disableHandler, runDisable, seedAccount } =
+      createDirectRoleDisableHarness();
+    secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    secondaryConnector.refusedDirectRoles.clear();
+    secondaryConnector.retryableFailedDirectRoles.clear();
+    secondaryConnector.failRemoveDirectRoles = undefined;
+
+    try {
+      const handler = disableHandler(handlerConfig("remove"));
+      const { personId, acc, extId } = await seedAccount("offb-direct-roles", [
+        "realm:app-viewer",
+        "client:sample-app:sample-reader",
+        "realm:app-editor",
+      ]);
+      secondaryConnector.refusedDirectRoles.add("realm:app-editor");
+
+      // 1. The account is disabled and the two allowed roles are removed; the refused one fails
+      //    the step with its reason.
+      const disableCallsBefore = secondaryConnector.disableCalls;
+      let caught: unknown;
+      try {
+        await runDisable(handler, personId, null);
+      } catch (error) {
+        caught = error;
+      }
+      expect(secondaryConnector.disableCalls).toBe(disableCallsBefore + 1);
+      expect(secondaryConnector.accountsById.get(acc.externalId)?.enabled).toBe(false);
+      expect(secondaryConnector.directRoleRemovalAccountDisabledStates).toEqual([true]);
+      expect(secondaryConnector.directRoles.get(acc.externalId)).toEqual(["realm:app-editor"]);
+      expect(caught).toMatchObject({
+        name: "TaskError",
+        kind: "permanent",
+        code: "system_denied",
+        details: {
+          externalId: acc.externalId,
+          removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+          remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+        },
+      });
+      const disabledExt = await tdb.appDb
+        .selectFrom("external_account")
+        .select("disabled_at")
+        .where("id", "=", extId)
+        .executeTakeFirstOrThrow();
+      expect(disabledExt.disabled_at?.toISOString()).toBe(clock.now().toISOString());
+      const firstAudit = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", extId)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(firstAudit.details).toMatchObject({
+        operation: "disable_account",
+        result: "changed",
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+      });
+
+      // 2. The repeated task removes the role that was refused and keeps the roles removed before.
+      secondaryConnector.refusedDirectRoles.clear();
+      await expect(
+        runDisable(handler, personId, {
+          kind: "permanent",
+          code: "system_denied",
+          externalId: acc.externalId,
+          removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+          remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+        }),
+      ).resolves.toEqual({
+        result: "changed",
+        externalId: acc.externalId,
+        removedDirectRoles: [
+          "client:sample-app:sample-reader",
+          "realm:app-editor",
+          "realm:app-viewer",
+        ],
+      });
+      expect(secondaryConnector.disableCalls).toBe(disableCallsBefore + 1);
+      expect(secondaryConnector.directRoleRemovalAccountDisabledStates).toEqual([true, true]);
+
+      // 3. Nothing is left: already, without disabling again.
+      await expect(runDisable(handler, personId, null)).resolves.toEqual({
+        result: "already",
+        externalId: acc.externalId,
+      });
+      expect(secondaryConnector.disableCalls).toBe(disableCallsBefore + 1);
+      expect(secondaryConnector.directRoleRemovalAccountDisabledStates).toEqual([true, true, true]);
+
+      // 4. offboardingUnmanagedAccess: keep leaves the roles in place and asks nothing about them.
+      const keep = await seedAccount("offb-direct-roles-keep", ["realm:app-viewer"]);
+      const removalCallsBefore = secondaryConnector.removeDirectRolesCalls;
+      await expect(
+        runDisable(disableHandler(handlerConfig("keep")), keep.personId, null),
+      ).resolves.toEqual({ result: "changed", externalId: keep.acc.externalId });
+      expect(secondaryConnector.removeDirectRolesCalls).toBe(removalCallsBefore);
+      expect(secondaryConnector.directRoles.get(keep.acc.externalId)).toEqual(["realm:app-viewer"]);
+      expect(secondaryConnector.accountsById.get(keep.acc.externalId)?.enabled).toBe(false);
+    } finally {
+      secondaryConnector.refusedDirectRoles.clear();
+      secondaryConnector.retryableFailedDirectRoles.clear();
+      secondaryConnector.failRemoveDirectRoles = undefined;
+      secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    }
+  }, 15_000);
+
+  it("disable_account keeps disabled_at and the disable audit event when removeAccountDirectRoles throws a permanent error", async () => {
+    const rejectedSystems: string[] = [];
+    const { handlerConfig, disableHandler, runDisable, seedAccount } =
+      createDirectRoleDisableHarness(async (code, error) => {
+        if (error instanceof ConnectorSecretRejectedError) {
+          rejectedSystems.push(code);
+        }
+      });
+    secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    secondaryConnector.refusedDirectRoles.clear();
+    secondaryConnector.retryableFailedDirectRoles.clear();
+    secondaryConnector.failRemoveDirectRoles = undefined;
+
+    try {
+      const handler = disableHandler(handlerConfig("remove"));
+      const { personId, acc, extId } = await seedAccount("offb-direct-roles-throw", [
+        "realm:app-viewer",
+      ]);
+      secondaryConnector.failRemoveDirectRoles = new ConnectorError(
+        "permanent",
+        "system_denied",
+        "Role mapping lookup denied",
+      );
+
+      let caught: unknown;
+      try {
+        await runDisable(handler, personId, null);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({
+        name: "TaskError",
+        kind: "permanent",
+        code: "system_denied",
+        details: {
+          externalId: acc.externalId,
+          directRolesError: "system_denied",
+        },
+      });
+      expect(secondaryConnector.accountsById.get(acc.externalId)?.enabled).toBe(false);
+      expect(secondaryConnector.directRoleRemovalAccountDisabledStates).toEqual([true]);
+
+      const disabledExt = await tdb.appDb
+        .selectFrom("external_account")
+        .select("disabled_at")
+        .where("id", "=", extId)
+        .executeTakeFirstOrThrow();
+      expect(disabledExt.disabled_at?.toISOString()).toBe(clock.now().toISOString());
+
+      const disableAudit = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", extId)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(disableAudit.details).toMatchObject({
+        operation: "disable_account",
+        result: "changed",
+        directRolesError: "system_denied",
+      });
+      expect(rejectedSystems).toEqual([]);
+
+      // Secret rejection still rolls back the transaction and reports the rejected secret.
+      const rejectedAcc = await seedAccount("offb-direct-roles-secret-rej", ["realm:app-viewer"]);
+      secondaryConnector.failRemoveDirectRoles = new ConnectorSecretRejectedError(
+        "Connector token rejected",
+      );
+      let secretCaught: unknown;
+      try {
+        await runDisable(handler, rejectedAcc.personId, null);
+      } catch (error) {
+        secretCaught = error;
+      }
+      expect(secretCaught).toMatchObject({
+        name: "TaskError",
+        kind: "permanent",
+        code: "system_denied",
+      });
+      expect(rejectedSystems).toEqual(["keycloak-secondary"]);
+      const rolledBackExt = await tdb.appDb
+        .selectFrom("external_account")
+        .select("disabled_at")
+        .where("id", "=", rejectedAcc.extId)
+        .executeTakeFirstOrThrow();
+      expect(rolledBackExt.disabled_at).toBeNull();
+    } finally {
+      secondaryConnector.refusedDirectRoles.clear();
+      secondaryConnector.retryableFailedDirectRoles.clear();
+      secondaryConnector.failRemoveDirectRoles = undefined;
+      secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    }
+  }, 15_000);
+
+  it("disable_account marks the step retryable when direct role removal reports a retryable failure", async () => {
+    const { handlerConfig, disableHandler, runDisable, seedAccount } =
+      createDirectRoleDisableHarness();
+    secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    secondaryConnector.refusedDirectRoles.clear();
+    secondaryConnector.retryableFailedDirectRoles.clear();
+    secondaryConnector.failRemoveDirectRoles = undefined;
+
+    try {
+      const handler = disableHandler(handlerConfig("remove"));
+      const { personId, acc, extId } = await seedAccount("offb-direct-roles-retryable", [
+        "realm:app-viewer",
+        "realm:app-editor",
+      ]);
+      secondaryConnector.retryableFailedDirectRoles.add("realm:app-editor");
+
+      let caught: unknown;
+      try {
+        await runDisable(handler, personId, null);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({
+        name: "TaskError",
+        kind: "retryable",
+        code: "system_unavailable",
+        details: {
+          externalId: acc.externalId,
+          removedDirectRoles: ["realm:app-viewer"],
+          remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_unavailable" }],
+        },
+      });
+      expect(secondaryConnector.directRoleRemovalAccountDisabledStates).toEqual([true]);
+
+      const disabledExt = await tdb.appDb
+        .selectFrom("external_account")
+        .select("disabled_at")
+        .where("id", "=", extId)
+        .executeTakeFirstOrThrow();
+      expect(disabledExt.disabled_at?.toISOString()).toBe(clock.now().toISOString());
+    } finally {
+      secondaryConnector.refusedDirectRoles.clear();
+      secondaryConnector.retryableFailedDirectRoles.clear();
+      secondaryConnector.failRemoveDirectRoles = undefined;
+      secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    }
   }, 15_000);
 });

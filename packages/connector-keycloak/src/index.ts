@@ -1,4 +1,8 @@
-export type { FetchLike } from "./connector";
+export type {
+  FetchLike,
+  KeycloakDirectRoleRemovalResult,
+  KeycloakRemainingDirectRole,
+} from "./connector";
 export {
   createKeycloakConnector,
   KeycloakConnector,

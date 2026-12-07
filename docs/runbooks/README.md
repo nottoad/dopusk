@@ -17,7 +17,7 @@ The PostgreSQL 18 database is external to the dopusk Helm chart; backups and rec
 | dopusk is unavailable | [dopusk-unavailable.md](dopusk-unavailable.md) | Web panel or `api`/`worker` is down; handle urgent requests and revocations manually |
 | Restoring the database from a backup | [database-restore.md](database-restore.md) | Point-in-time or snapshot recovery without running stale jobs or reverting offboardings |
 | Changing the sign-in realm | [realm-change.md](realm-change.md) | Moving from a test realm to a production realm or changing the OIDC realm |
-| Mistaken offboarding | [mistaken-offboarding.md](mistaken-offboarding.md) | A person was offboarded by mistake and must be reactivated |
+| Mistaken offboarding | [mistaken-offboarding.md](mistaken-offboarding.md) · [Русский](../ru/runbooks/mistaken-offboarding.md) | A person was offboarded by mistake and must be reactivated; lists where the direct Keycloak roles removed by offboarding are recorded |
 | Admin assigned or removed | [admin-role-change.md](admin-role-change.md) | Updating the Keycloak targeted deny policy after changing dopusk `admin` roles |
 | Service account or token compromise | [credential-compromise.md](credential-compromise.md) · [Русский](../ru/runbooks/credential-compromise.md) | Rotating leaked or rejected connector, OIDC, or session secrets and auditing impact |
 | SSH CA key compromise | [Remove trust in the compromised CA](credential-compromise.md#compromised-ssh-certificate-authority) | Remove a stolen signing key from host trust and check certificates and sessions |

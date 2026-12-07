@@ -439,4 +439,58 @@ describe("@dopusk/web Person card (#63)", () => {
     expect(screen.getByText(/1 membership left/)).toBeDefined();
     expect(screen.getByText(/Payments: the system denied the operation/)).toBeDefined();
   });
+
+  it("shows removed and remaining direct roles next to memberships on offboarding account steps", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/7", () =>
+        HttpResponse.json({
+          person: {
+            id: 7,
+            login: "timur.akhmetov",
+            fullName: "Timur Akhmetov",
+            email: "timur.akhmetov@example.com",
+            kind: "employee",
+            status: "disabled",
+            createdAt: "2026-01-10T09:00:00.000Z",
+            disabledAt: "2026-03-01T10:00:00.000Z",
+          },
+          owns: [],
+          accessVisible: true,
+          grants: [],
+          historyVisible: true,
+          history: [],
+          offboarding: {
+            requestId: 43,
+            status: "failed",
+            startedAt: "2026-03-01T10:00:00.000Z",
+            accounts: [
+              {
+                accountId: 103,
+                system: { code: "keycloak", name: "Keycloak", mark: 0 },
+                login: "timur.akhmetov",
+                status: "failed",
+                error: "system_denied",
+                removedMemberships: ["/eng"],
+                removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+                remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+              },
+            ],
+            grants: [],
+          },
+        }),
+      ),
+    );
+
+    renderPeopleApp("/people/7?tab=offboarding");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+    });
+
+    expect(screen.getByText(/1 membership removed/)).toBeDefined();
+    expect(screen.getByText(/2 direct roles removed/)).toBeDefined();
+    expect(screen.getByText(/1 direct role left/)).toBeDefined();
+    expect(screen.getByText(/realm:app-editor: the system denied the operation/)).toBeDefined();
+  });
 });

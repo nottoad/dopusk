@@ -144,16 +144,21 @@ export {
   parseBaselineSearchParams,
 } from "./metrics-report";
 export {
+  type AccountDirectRoleRemoval,
   buildMembershipRevokeRef,
   DISABLE_ACCOUNT_PRIORITY,
+  type DirectRoleRemovalConnector,
+  extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,
   isSnapshotMembershipInScope,
   loadAccountSnapshotMemberships,
   loadOffboardingProgress,
   mergeRemovedMemberships,
+  type OffboardingDirectRoleSummary,
   type OffboardingMembershipSummary,
   type OffboardingNotifier,
+  type OffboardingRemainingDirectRole,
   type OffboardingRemainingMembership,
   type OffboardOptions,
   offboardPerson,
@@ -163,6 +168,7 @@ export {
   removeAccountSnapshotMemberships,
   retryOffboarding,
   type SnapshotAccountMembership,
+  supportsDirectRoleRemoval,
 } from "./offboarding";
 export {
   checkOnboardingAvailability,

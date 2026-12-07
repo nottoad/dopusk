@@ -66,6 +66,19 @@ export class KeycloakSecretRejectedError extends ConnectorSecretRejectedError {
   }
 }
 
+export interface KeycloakRemainingDirectRole {
+  // Role key in the form of `directRoles.keep` entries: `realm:<name>`, `client:<client>:<name>`.
+  readonly role: string;
+  readonly reason: ConnectorErrorReason;
+}
+
+export interface KeycloakDirectRoleRemovalResult {
+  readonly removedDirectRoles: readonly string[];
+  readonly remainingDirectRoles: readonly KeycloakRemainingDirectRole[];
+  // A remaining role may disappear on retry: its request failed instead of being refused.
+  readonly hasRetryableFailure: boolean;
+}
+
 interface TokenCacheEntry {
   readonly token: string;
   readonly refreshAtMs: number;
@@ -1292,6 +1305,141 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       notFoundReason: "account_missing",
     });
     return { result: "changed" };
+  }
+
+  // Offboarding calls it once the account is disabled. Every direct role goes except the realm
+  // default role with its composition and `directRoles.keep`; each role is its own request, so
+  // one refusal leaves the others removable.
+  async removeAccountDirectRoles(
+    account: ConnectorAccount,
+  ): Promise<KeycloakDirectRoleRemovalResult> {
+    const nothingRemoved: KeycloakDirectRoleRemovalResult = {
+      removedDirectRoles: [],
+      remainingDirectRoles: [],
+      hasRetryableFailure: false,
+    };
+    if (!account.externalId || account.externalId.trim() === "") {
+      throw new ConnectorError("permanent", "account_missing", "Keycloak user ID is required");
+    }
+    if (this.directRolesMode === "ignore") {
+      return nothingRemoved;
+    }
+    await this.assertNotTokenAccount(account);
+    this.assertNotProtected(
+      [account.externalId, account.login],
+      account.login ?? account.externalId,
+    );
+
+    const encodedUserId = encodeURIComponent(account.externalId);
+    let user: KeycloakUserRep;
+    try {
+      user = await this.realmRequestJson<KeycloakUserRep>(`/users/${encodedUserId}`, {
+        method: "GET",
+        notFoundReason: "account_missing",
+      });
+    } catch (error) {
+      // An account that is gone holds no direct roles.
+      if (error instanceof ConnectorError && error.reason === "account_missing") {
+        return nothingRemoved;
+      }
+      throw error;
+    }
+    this.assertNotProtected([user.id, user.username, user.email], user.username);
+    await this.assertNotPrivileged(user);
+
+    const mappings = await this.realmRequestJson<KeycloakRoleMappingsRep>(
+      `/users/${encodedUserId}/role-mappings`,
+      { method: "GET", notFoundReason: "account_missing" },
+    );
+    const defaultRoleIds = await this.resolveDefaultRoleIds();
+    // Without the default role's ID nothing tells it from an ordinary role, and removing it locks
+    // the person out of their account console for good.
+    if (defaultRoleIds.size === 0) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        this.scrub(`Keycloak realm "${this.realm}" reports no default role`),
+      );
+    }
+    const isKept = (role: KeycloakRoleRep, key: string) =>
+      defaultRoleIds.has(role.id) || this.directRolesKeep.has(key);
+
+    const removals: Array<{ path: string; role: KeycloakRoleRep; key: string }> = [];
+    for (const role of mappings.realmMappings ?? []) {
+      const key = roleKey({ kind: "realm", name: role.name });
+      if (!isKept(role, key)) {
+        removals.push({ path: `/users/${encodedUserId}/role-mappings/realm`, role, key });
+      }
+    }
+    for (const [clientKey, entry] of Object.entries(mappings.clientMappings ?? {})) {
+      const clientId = entry?.client ?? clientKey;
+      if (!entry?.id || !clientId) {
+        continue;
+      }
+      for (const role of entry.mappings ?? []) {
+        const key = roleKey({ kind: "client", client: clientId, name: role.name });
+        if (!isKept(role, key)) {
+          removals.push({
+            path: `/users/${encodedUserId}/role-mappings/clients/${encodeURIComponent(entry.id)}`,
+            role,
+            key,
+          });
+        }
+      }
+    }
+
+    const removed: string[] = [];
+    const remaining: KeycloakRemainingDirectRole[] = [];
+    let hasRetryableFailure = false;
+    try {
+      for (const { path, role, key } of removals) {
+        try {
+          const res = await this.realmFetch(path, {
+            method: "DELETE",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify([{ id: role.id, name: role.name }]),
+          });
+          if (res.ok) {
+            await res.body?.cancel().catch(() => {});
+            removed.push(key);
+            continue;
+          }
+          const rawBody = await res.text().catch(() => "");
+          if (res.status === 400) {
+            // Keycloak returns 400 when an external user store (such as read-only LDAP) rejects removal.
+            remaining.push({ role: key, reason: "unmanaged_access" });
+            continue;
+          }
+          this.throwForHttpError("DELETE", path, res.status, rawBody);
+        } catch (error) {
+          if (error instanceof ConnectorSecretRejectedError) {
+            throw error;
+          }
+          if (!(error instanceof ConnectorError) || error.kind === "retryable") {
+            hasRetryableFailure = true;
+          }
+          remaining.push({
+            role: key,
+            reason: error instanceof ConnectorError ? error.reason : "unknown",
+          });
+        }
+      }
+    } finally {
+      if (removed.length > 0) {
+        const removedDirectRoles = [...new Set(removed)].sort();
+        getAppLogger("connector-keycloak").info("Removed direct Keycloak roles on offboarding", {
+          realm: this.realm,
+          userId: user.id,
+          removedDirectRoles,
+        });
+      }
+    }
+
+    return {
+      removedDirectRoles: [...new Set(removed)].sort(),
+      remainingDirectRoles: remaining.sort((a, b) => a.role.localeCompare(b.role)),
+      hasRetryableFailure,
+    };
   }
 
   async enableAccount(account: ConnectorAccount): Promise<MutationResult> {
