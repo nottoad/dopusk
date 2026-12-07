@@ -100,6 +100,15 @@ export const catalogImport = {
     "These accounts will not be imported. Enable the account, fix its email, or match the access level in the source system.",
   "catalogImport.step2.kubernetesOrphansNote":
     "Check that the accounts are linked to people in dopusk and that the catalog item allows their levels.",
+  "catalogImport.step2.peopleTitle": "People",
+  "catalogImport.step2.newPeople": "People to create",
+  "catalogImport.step2.heldBack": "Held back as possible duplicates",
+  "catalogImport.step2.createDuplicates": "Create separate people for possible duplicates",
+  "catalogImport.step2.createDuplicatesHint":
+    "Each gets a numbered login, such as name-2. To keep one person, link the account on the candidate’s card, or confirm its email in the identity provider for the sign-in system, then import again.",
+  "catalogImport.step2.loginTakenBy": "Login taken by",
+  "catalogImport.step2.duplicatesNote":
+    "A possible duplicate has a login that another person already uses. Link the account to that person, or confirm the email in the identity provider for the sign-in system, then import again.",
   "catalogImport.step2.colAccount": "Account",
   "catalogImport.step2.colReason": "Reason",
   "catalogImport.orphanReason.disabled": "Disabled in source",
@@ -109,6 +118,7 @@ export const catalogImport = {
   "catalogImport.warning.external_members": "External members · Review in Reconciliation",
   "catalogImport.orphanReason.external_member": "External member",
   "catalogImport.orphanReason.level_not_allowed": "Access level not allowed",
+  "catalogImport.orphanReason.possible_duplicate": "Possible duplicate",
   "catalogImport.step2.noSelectionTitle": "No resources selected",
   "catalogImport.step2.noSelectionBody":
     "Select items in step 1 to preview and import memberships.",

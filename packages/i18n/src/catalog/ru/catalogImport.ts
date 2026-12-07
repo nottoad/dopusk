@@ -105,6 +105,15 @@ export const catalogImport = {
     "Эти учётные записи не\u00a0будут импортированы. Включите учётку, исправьте почту или проверьте уровень доступа в\u00a0системе.",
   "catalogImport.step2.kubernetesOrphansNote":
     "Проверьте, что учётные записи связаны с\u00a0людьми в\u00a0dopusk, а\u00a0их уровни доступа разрешены в\u00a0позиции каталога.",
+  "catalogImport.step2.peopleTitle": "Сотрудники",
+  "catalogImport.step2.newPeople": "Будет создано сотрудников",
+  "catalogImport.step2.heldBack": "Отложено как возможные дубли",
+  "catalogImport.step2.createDuplicates": "Создать отдельных сотрудников для возможных дублей",
+  "catalogImport.step2.createDuplicatesHint":
+    "Каждый получит логин с\u00a0номером, например name-2. Чтобы остался один сотрудник, привяжите учётку на\u00a0карточке кандидата, а\u00a0для системы входа подтвердите её почту у\u00a0провайдера. Затем повторите импорт.",
+  "catalogImport.step2.loginTakenBy": "Логин занят:",
+  "catalogImport.step2.duplicatesNote":
+    "Возможный дубль: такой логин уже есть у\u00a0другого сотрудника. Привяжите учётку к\u00a0нему, а\u00a0для системы входа подтвердите почту у\u00a0провайдера, затем повторите импорт.",
   "catalogImport.step2.colAccount": "Учётная запись",
   "catalogImport.step2.colReason": "Причина",
   "catalogImport.orphanReason.disabled": "Отключена в\u00a0источнике",
@@ -114,6 +123,7 @@ export const catalogImport = {
   "catalogImport.warning.external_members": "Внешние участники · Проверьте в разделе «Сверка»",
   "catalogImport.orphanReason.external_member": "Внешний участник",
   "catalogImport.orphanReason.level_not_allowed": "Недопустимый уровень доступа",
+  "catalogImport.orphanReason.possible_duplicate": "Возможный дубль",
   "catalogImport.step2.noSelectionTitle": "Ресурсы не\u00a0выбраны",
   "catalogImport.step2.noSelectionBody":
     "Выберите объекты на\u00a0шаге 1, чтобы посмотреть и\u00a0импортировать участников.",
