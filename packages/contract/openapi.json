@@ -29183,6 +29183,11 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "possibleDuplicates": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "perpetual": {
                             "type": "boolean"
                           },
@@ -29225,8 +29230,32 @@
                               "no_email",
                               "unlinked_account",
                               "level_not_allowed",
-                              "external_member"
+                              "external_member",
+                              "possible_duplicate"
                             ]
+                          },
+                          "candidate": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "login",
+                              "fullName"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -29236,6 +29265,11 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "newPeople": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "termRange": {
                       "type": "object",
@@ -29380,6 +29414,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29401,6 +29438,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29422,6 +29462,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29509,8 +29552,32 @@
                               "no_email",
                               "unlinked_account",
                               "level_not_allowed",
-                              "external_member"
+                              "external_member",
+                              "possible_duplicate"
                             ]
+                          },
+                          "candidate": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "login",
+                              "fullName"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
