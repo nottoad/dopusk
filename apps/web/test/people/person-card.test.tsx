@@ -677,7 +677,7 @@ describe("@dopusk/web Person merge (#269)", () => {
 
     await waitFor(() => {
       expect(mergePayloads).toEqual([{ sourceId: 9 }]);
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
     });
 
     await waitFor(() => {

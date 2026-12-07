@@ -70,6 +70,7 @@ import {
 } from "../shell/StateScreens";
 import {
   EditPersonDialog,
+  MergePersonPanel,
   PersonAdminActions,
   ReactivatePersonDialog,
   RevokeGrantDialog,
@@ -881,6 +882,7 @@ export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewPro
   const [revokeTarget, setRevokeTarget] = useState<PersonGrant | null>(null);
   const [levelTarget, setLevelTarget] = useState<PersonGrant | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [offboardOpen, setOffboardOpen] = useState(false);
   const meQuery = useQuery(meQueryOptions());
@@ -1055,6 +1057,7 @@ export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewPro
             me={meQuery.data}
             isOwnPage={isOwnPage}
             onEditClick={() => setEditOpen(true)}
+            onMergeClick={() => setMergeOpen(true)}
             onReactivateClick={() => setReactivateOpen(true)}
             onOffboardClick={() => setOffboardOpen(true)}
             onOpenOffboardingTab={() => onTabChange("offboarding")}
@@ -1467,6 +1470,13 @@ export function PersonCardView({ personId, tab, onTabChange }: PersonCardViewPro
             person={person}
             isOwnPage={isOwnPage}
             onOpenChange={setEditOpen}
+          />
+          <MergePersonPanel
+            open={mergeOpen}
+            card={card}
+            me={meQuery.data}
+            settings={settingsQuery.data}
+            onOpenChange={setMergeOpen}
           />
           <ReactivatePersonDialog
             open={reactivateOpen}
