@@ -1,6 +1,9 @@
 import type { MeResponse, PersonMergeBody, UpdatePersonBody } from "@dopusk/contract";
 import {
   createMeResponse,
+  createOffboardingProgress,
+  createPersonCard,
+  createPersonDirectoryItem,
   createPersonMergePreviewResponse,
   createPersonSummary,
 } from "@dopusk/contract/testing";
@@ -1022,5 +1025,68 @@ describe("@dopusk/web Person merge (#269)", () => {
     expect(
       (within(dialog).getByRole("button", { name: "Merge people" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on admin's own card", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(...devPeopleHandlers);
+
+    renderPeopleApp("/people/1?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Elena Sokolova/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on a disabled person's card", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(...devPeopleHandlers);
+
+    renderPeopleApp("/people/6?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on a person with active offboarding", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(
+      http.get("*/api/people/2", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 2,
+                login: "oleg.kuznetsov",
+                fullName: "Oleg Kuznetsov",
+                email: "oleg.kuznetsov@example.com",
+              }),
+              createdAt: "2026-10-02T09:00:00Z",
+            },
+            offboarding: createOffboardingProgress(),
+          }),
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
   });
 });
