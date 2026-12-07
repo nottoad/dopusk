@@ -21,11 +21,11 @@ import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
-import type { OutboxService, OutboxTaskRecord } from "../outbox";
+import { type OutboxService, type OutboxTaskRecord, outboxIdempotencyKey } from "../outbox";
 import {
-  isProtectedAccount,
   loadActiveAdminProtection,
-  normalizeProtectedAccounts,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
 } from "../reconcile";
 import { getSettings } from "../settings";
 import { requireDriftAdmin } from "./access";
@@ -164,9 +164,9 @@ export function isDriftAccountProtected(input: DriftAccountProtectionInput): boo
     return true;
   }
   const snapshotEmail = input.snapshotEmail ?? extractSnapshotEmail(input.snapshotAttrs);
-  const protectedSet = normalizeProtectedAccounts(input.protectedAccounts ?? []);
+  const protectedSet = normalizeAccountIdentifiers(input.protectedAccounts ?? []);
   return (
-    isProtectedAccount(input.account, snapshotEmail, protectedSet) ||
+    matchesAccountIdentifierSet(input.account, snapshotEmail, protectedSet) ||
     isExcludedImportAccount(input.connection, input.account)
   );
 }
@@ -662,7 +662,9 @@ export async function enforceDrift(
             .where("id", "=", account.person_id)
             .forShare()
             .executeTakeFirst(),
-          loadActiveAdminProtection(trx, clock.now()),
+          loadActiveAdminProtection(trx, clock.now(), {
+            bootstrapAdmin: options.config.bootstrapAdmin,
+          }),
         ]);
         if (!personRow) {
           throw new AppError("not_found", "Person not found");
@@ -758,10 +760,15 @@ export async function enforceDrift(
           if (!account || account.person_id === null || accountOperation === undefined) {
             throw new AppError("internal", "Account drift item is missing person");
           }
+          const idempotencyKey =
+            accountOperation === "disable_account"
+              ? outboxIdempotencyKey.disableAccount(account.person_id, system.id, drift.id)
+              : outboxIdempotencyKey.enableAccount(account.person_id, system.id, drift.id);
           return options.outbox.enqueue(trx, {
             operation: accountOperation,
             personId: account.person_id,
             systemId: system.id,
+            idempotencyKey,
             payload: { driftEventId: Number(drift.id) },
             requestedBy: admin.personId,
           });

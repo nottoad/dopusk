@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
   getConnectorSchema,
   isDriftAccountProtected,
-  isProtectedAccount,
-  normalizeProtectedAccounts,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
 } from "@dopusk/core";
 import { collectMembershipProtectedAccounts } from "../src/handlers/reconcile";
 
@@ -15,21 +15,29 @@ describe("worker excluded accounts in reconcile and resolve-drift", () => {
 
   it("keeps connector-protected accounts in reconcile membershipProtectedAccounts", () => {
     const schema = getConnectorSchema("gitlab", { baseUrl: "https://git.example.com" });
-    const protectedSet = normalizeProtectedAccounts(
+    const protectedSet = normalizeAccountIdentifiers(
       collectMembershipProtectedAccounts({ defaults, schema }),
     );
 
     expect(
-      isProtectedAccount({ external_id: "token-1", login: "tok" }, undefined, protectedSet),
+      matchesAccountIdentifierSet(
+        { external_id: "token-1", login: "tok" },
+        undefined,
+        protectedSet,
+      ),
     ).toBe(true);
     expect(
-      isProtectedAccount({ external_id: "bot-1", login: "bot" }, undefined, protectedSet),
+      matchesAccountIdentifierSet({ external_id: "bot-1", login: "bot" }, undefined, protectedSet),
     ).toBe(true);
-    expect(isProtectedAccount({ external_id: "u-1", login: "root" }, undefined, protectedSet)).toBe(
-      true,
-    );
     expect(
-      isProtectedAccount({ external_id: "u-20", login: "regular.user" }, undefined, protectedSet),
+      matchesAccountIdentifierSet({ external_id: "u-1", login: "root" }, undefined, protectedSet),
+    ).toBe(true);
+    expect(
+      matchesAccountIdentifierSet(
+        { external_id: "u-20", login: "regular.user" },
+        undefined,
+        protectedSet,
+      ),
     ).toBe(false);
   });
 

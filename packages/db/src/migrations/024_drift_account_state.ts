@@ -28,7 +28,8 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
 export async function down<T>(db: Kysely<T>): Promise<void> {
   await sql`
     DELETE FROM outbox_task
-    WHERE drift_event_id IN (SELECT id FROM drift_event WHERE kind = 'account')
+    WHERE operation IN ('enable_account', 'disable_account')
+      AND payload->>'driftEventId' IN (SELECT id::text FROM drift_event WHERE kind = 'account')
   `.execute(db);
   await sql`DELETE FROM drift_event WHERE kind = 'account'`.execute(db);
   await sql`DROP INDEX drift_event_open_account_uq`.execute(db);

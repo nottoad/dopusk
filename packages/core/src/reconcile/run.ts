@@ -15,7 +15,6 @@ import type { OutboxService, WorkerLogger } from "../outbox";
 import {
   type AccountStateDetails,
   type AccountStateObservation,
-  loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   observeAccountStateDrift,
@@ -244,10 +243,6 @@ function missingDetails(
   return { level: { actual, expected: expectedLevel } };
 }
 
-export const normalizeProtectedAccounts = normalizeAccountIdentifiers;
-export const isProtectedAccount = matchesAccountIdentifierSet;
-export { loadActiveAdminProtection };
-
 function pairKey(personId: string, entitlementId: string): string {
   return `${personId}:${entitlementId}`;
 }
@@ -382,10 +377,10 @@ async function observeDrift(
   const snapshotEmails = new Map(
     snapshotAccountRows.map((row) => [row.external_id, stringAttribute(row.attrs, "email")]),
   );
-  const excludedSet = normalizeProtectedAccounts(options.excludedAccounts ?? []);
+  const excludedSet = normalizeAccountIdentifiers(options.excludedAccounts ?? []);
   const isSkipped = (account: { external_id: string; login: string | null }): boolean =>
-    isProtectedAccount(account, snapshotEmails.get(account.external_id), protectedSet) ||
-    isProtectedAccount(account, undefined, excludedSet);
+    matchesAccountIdentifierSet(account, snapshotEmails.get(account.external_id), protectedSet) ||
+    matchesAccountIdentifierSet(account, undefined, excludedSet);
   const accountByExternalId = new Map(accountRows.map((row) => [row.external_id, row]));
   const accountByPersonId = new Map<string, (typeof accountRows)[number]>();
   for (const account of accountRows) {
@@ -875,7 +870,7 @@ export async function runSystemReconcile(
           .where("reconcile_mode", "!=", "off")
           .execute()
       ).map((row) => parseTarget(row, options));
-      const protectedSet = normalizeProtectedAccounts(options.membershipProtectedAccounts ?? []);
+      const protectedSet = normalizeAccountIdentifiers(options.membershipProtectedAccounts ?? []);
 
       const [observedEntitlements, observedAccounts] = await Promise.all([
         targets.length > 0

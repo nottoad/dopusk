@@ -1,4 +1,4 @@
-import type { DB, Json } from "@dopusk/db";
+import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import { isUserBanned } from "../auth";
 
@@ -64,10 +64,11 @@ export function matchesAccountIdentifierSet(
 }
 
 export async function loadActiveAdminProtection(
-  trx: Transaction<DB>,
+  db: DopuskDatabase | Transaction<DB>,
   now: Date,
+  options?: { readonly bootstrapAdmin?: string | null },
 ): Promise<ActiveAdminProtection> {
-  const adminRows = await trx
+  const adminRows = await db
     .selectFrom("auth_user")
     .leftJoin("person", "person.id", "auth_user.person_id")
     .select([
@@ -95,6 +96,12 @@ export async function loadActiveAdminProtection(
       if (normalized) {
         adminEmails.add(normalized);
       }
+    }
+  }
+  if (adminRows.length === 0 && options?.bootstrapAdmin) {
+    const bootstrap = options.bootstrapAdmin.trim().toLowerCase();
+    if (bootstrap.length > 0) {
+      adminEmails.add(bootstrap);
     }
   }
   return { adminPersonIds, adminEmails };

@@ -2560,4 +2560,241 @@ describe("core drift read, accept, and account linking", () => {
       await apiBoss.stop();
     }
   });
+
+  it("rejects account drift enforce for active admins, protectedAccounts, and unsupported connectors", async () => {
+    const db = tdb.ownerDb;
+    const cfg = makeConfig();
+    const { getConnectorSchema } = await import("../../src/connector-schemas");
+    const gitlabSchema = getConnectorSchema("gitlab");
+    if (!gitlabSchema) {
+      throw new Error("Expected gitlab connector schema");
+    }
+    const failOutbox: OutboxService = {
+      enqueue: async () => Promise.reject(new Error("should not enqueue")),
+    };
+
+    const seedOpenAccountDrift = async (input: {
+      login: string;
+      email: string | null;
+      externalId: string;
+    }) => {
+      const person = await db
+        .insertInto("person")
+        .values({
+          login: input.login,
+          full_name: input.login,
+          email: input.email,
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: input.externalId,
+          login: input.login,
+          person_id: person.id,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "account",
+          external_id: input.externalId,
+          name: input.login,
+          attrs: JSON.stringify({ enabled: false }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      const drift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: null,
+          kind: "account",
+          external_account_id: account.id,
+          grant_id: null,
+          detected_at: clock.now(),
+          details: JSON.stringify({
+            accountState: { actualEnabled: false, expectedEnabled: true },
+          }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { personId: person.id, accountId: account.id, driftId: Number(drift.id) };
+    };
+
+    // Active admin with null person.email and distinct auth_user.email:
+    // only adminPersonIds protects this account (exercises M10 directly).
+    const otherAdmin = await seedOpenAccountDrift({
+      login: "acct.other.admin",
+      email: null,
+      externalId: "gl-other-admin",
+    });
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: "core-drift-other-admin",
+        person_id: otherAdmin.personId,
+        name: "Other Active Admin",
+        email: "other-admin-auth@example.com",
+        locale: "en",
+        role: "admin",
+      })
+      .execute();
+    await expect(
+      enforceDrift(tdb.appDb, adminActor(), otherAdmin.driftId, {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "protected_account" },
+    });
+
+    // Non-admin listed in connection.protectedAccounts (exercises M12).
+    const cfgProtected = await seedOpenAccountDrift({
+      login: "acct.cfg.protected",
+      email: "acct.cfg.protected@example.com",
+      externalId: "gl-cfg-protected",
+    });
+    const cfgWithProtected = loadConfig(BASE_ENV, {
+      profile: "api",
+      yaml: BASE_YAML.replace(
+        "      baseUrl: https://gitlab.example.com",
+        "      baseUrl: https://gitlab.example.com\n      protectedAccounts: [acct.cfg.protected]",
+      ),
+    });
+    await expect(
+      enforceDrift(tdb.appDb, adminActor(), cfgProtected.driftId, {
+        config: cfgWithProtected,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "protected_account" },
+    });
+
+    // Connector without enableAccount capability (exercises M11).
+    const unsupported = await seedOpenAccountDrift({
+      login: "acct.unsupported",
+      email: "acct.unsupported@example.com",
+      externalId: "gl-unsupported",
+    });
+    await expect(
+      enforceDrift(tdb.appDb, adminActor(), unsupported.driftId, {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+        schemas: {
+          gitlab: {
+            ...gitlabSchema,
+            capabilities: [],
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "account_action_not_supported" },
+    });
+  });
+
+  it("enqueues drift disable_account with a distinct idempotency key so it coexists with offboarding disable_account", async () => {
+    const db = tdb.ownerDb;
+    const cfg = makeConfig();
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "acct.coexist.disable",
+        full_name: "Account Coexist Disable",
+        email: "acct.coexist.disable@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const account = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-coexist-disable",
+        login: "acct.coexist.disable",
+        person_id: person.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const drift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: null,
+        kind: "account",
+        external_account_id: account.id,
+        grant_id: null,
+        detected_at: clock.now(),
+        details: JSON.stringify({ accountState: { actualEnabled: true, expectedEnabled: false } }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const outbox = createOutbox({ boss: apiBoss });
+      const offboardingTask = await tdb.appDb.transaction().execute((trx) =>
+        outbox.enqueue(trx, {
+          operation: "disable_account",
+          personId: person.id,
+          systemId: glSystemId,
+          payload: { requestId: 901 },
+        }),
+      );
+
+      const driftEnforce = await enforceDrift(tdb.appDb, adminActor(), Number(drift.id), {
+        config: cfg,
+        outbox,
+        clock,
+      });
+      expect(driftEnforce.taskId).not.toBe(Number(offboardingTask.id));
+
+      const repeatEnforce = await enforceDrift(tdb.appDb, adminActor(), Number(drift.id), {
+        config: cfg,
+        outbox,
+        clock,
+      });
+      expect(repeatEnforce.taskId).toBe(driftEnforce.taskId);
+
+      const tasks = await db
+        .selectFrom("outbox_task")
+        .select(["id", "operation", "idempotency_key", "payload", "status"])
+        .where("id", "in", [offboardingTask.id, String(driftEnforce.taskId)])
+        .orderBy("id", "asc")
+        .execute();
+      expect(tasks).toMatchObject([
+        {
+          id: offboardingTask.id,
+          operation: "disable_account",
+          idempotency_key: `disable_account:${person.id}:${glSystemId}`,
+          payload: { requestId: 901 },
+          status: "queued",
+        },
+        {
+          id: String(driftEnforce.taskId),
+          operation: "disable_account",
+          idempotency_key: `disable_account:${person.id}:${glSystemId}:drift:${drift.id}`,
+          payload: { driftEventId: Number(drift.id) },
+          status: "queued",
+        },
+      ]);
+    } finally {
+      await apiBoss.stop();
+    }
+  });
 });

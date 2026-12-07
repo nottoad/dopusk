@@ -389,6 +389,10 @@ Open **Reconciliation** (`/drift`) to inspect system summaries and open drift it
 
 For PostgreSQL, `protectedAccounts` prevents new grants and excludes the accounts from automatic reconciliation. A scheduled or manual revoke can still remove a membership that dopusk issued before an account became protected or privileged. List service roles in `protectedAccounts` before enabling enforcement. The snapshot reports direct memberships, including nested groups as direct members. The connector must be the sole grantor for memberships it manages. If another grantor's membership remains after a revoke, dopusk reports an error and a database administrator must remove the remaining grant at the source. Retire the access item and revoke its outstanding grants before removing its group from `connection.roles`.
 
+If a JIT revoke removes the final dopusk-issued membership and only outside memberships remain in `roles`, the grant stays in `revoking`. The error identifies the remaining roles and grantors. Remove those memberships in PostgreSQL, then retry with `POST /api/grants/:id/retry` to disable sign-in and end the sessions.
+
+If a JIT revoke reports a protection error or insufficient role administration after removing the final membership, a database administrator must set the account to `NOLOGIN` and terminate its sessions. Retry the revoke once both are done. The account can stay on the protected list.
+
 ### Account state
 
 After each snapshot on a system whose reconciliation ceiling is not `off` and whose connector reports an account enabled state (`attrs.enabled`, outside derived-directory systems such as VPN or Kubernetes), dopusk compares every linked account against the person's status in dopusk:
@@ -396,14 +400,10 @@ After each snapshot on a system whose reconciliation ceiling is not `off` and wh
 - If a person is active (`pending` or `active`) in dopusk while their linked account is disabled in the snapshot (`enabled: false`), or if a person is `disabled` in dopusk while their linked account is enabled in the snapshot (`enabled: true`), reconciliation opens one `account` drift item for that account. Repeated runs keep the single open item without creating duplicates or sending another notification.
 - Once a later snapshot reports the matching state, reconciliation closes the open drift item with resolution `disappeared`.
 - Account state drift is not recorded for unlinked accounts, active dopusk administrators, accounts matching `systems[].connection.protectedAccounts`, bots (`bot: true`), token accounts (`tokenAccount: true`), accounts listed in `connection.import.excludeAccounts`, accounts with a queued `enable_account` or `disable_account` task (or one completed after the snapshot started), or systems whose snapshots carry no enabled state.
-- **Observation and manual actions:** in the current release, account state drift is recorded in observation mode only (no automatic re-enabling or re-disabling). An administrator can queue `enable_account` or `disable_account` manually from the drift item via `POST /api/drift/:id/enforce` in any non-off mode (except on their own account, `403 own_account`, protected accounts, `409 protected_account`, or unsupported connectors, `409 account_action_not_supported`). When manually disabling a re-enabled account, dopusk reaches the target system even if `disabled_at` was already set during earlier offboarding.
+- **Observation and manual actions:** in the current release, account state drift is recorded in observation mode only (no automatic re-enabling or re-disabling). An administrator can queue `enable_account` or `disable_account` manually from the drift item via `POST /api/drift/:id/enforce` in any mode (except on their own account, `403 own_account`, protected accounts, `409 protected_account`, or unsupported connectors, `409 account_action_not_supported`). When manually disabling a re-enabled account, dopusk reaches the target system even if `disabled_at` was already set during earlier offboarding.
 
 > [!WARNING]
 > Once automatic enforcement (`enforce`) is enabled for account state, disabling an account directly in the target system while the person remains active in dopusk will be reverted by dopusk (enabled again on reconciliation). To block a person and disable their external accounts, offboard the person in dopusk rather than disabling the account in the external system.
-
-If a JIT revoke removes the final dopusk-issued membership and only outside memberships remain in `roles`, the grant stays in `revoking`. The error identifies the remaining roles and grantors. Remove those memberships in PostgreSQL, then retry with `POST /api/grants/:id/retry` to disable sign-in and end the sessions.
-
-If a JIT revoke reports a protection error or insufficient role administration after removing the final membership, a database administrator must set the account to `NOLOGIN` and terminate its sessions. Retry the revoke once both are done. The account can stay on the protected list.
 
 ## Kubernetes access
 

@@ -2740,4 +2740,338 @@ describe("worker ensure_account and disable_account handlers", () => {
       .executeTakeFirstOrThrow();
     expect(extAfter.disabled_at?.toISOString()).toBe(clock.now().toISOString());
   }, 15_000);
+
+  it("drift disable_account skips when person is not disabled and refuses excluded accounts", async () => {
+    const driftConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "      import:",
+          "        excludeAccounts: [drift-excluded-disable]",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: driftConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async () => {},
+    });
+    const disableHandler = registry.getInternal("disable_account");
+    if (!disableHandler) throw new Error("Missing disable_account handler");
+
+    const ctx = {
+      db: tdb.appDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 1,
+    };
+
+    // Active person -> skipped without touching connector (exercises M9).
+    const activePerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift-reactivated",
+        full_name: "Drift Reactivated",
+        email: "drift-reactivated@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const activeAcc = idpConnector.seedAccount(
+      "drift-reactivated",
+      "drift-reactivated@example.com",
+    );
+    activeAcc.enabled = true;
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: activeAcc.externalId,
+        login: activeAcc.login,
+        person_id: activePerson.id,
+        disabled_at: null,
+      })
+      .execute();
+
+    const callsBeforeSkip = idpConnector.disableCalls;
+    const skipRes = await disableHandler.execute(
+      {
+        id: "999005",
+        operation: "disable_account",
+        grant_id: null,
+        person_id: activePerson.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: { driftEventId: 2 },
+        idempotency_key: `disable_account:${activePerson.id}:${idpSystemId}:drift:2`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      ctx,
+    );
+    expect(skipRes).toEqual({ result: "skipped" });
+    expect(idpConnector.disableCalls).toBe(callsBeforeSkip);
+    expect(activeAcc.enabled).toBe(true);
+
+    // Excluded account (membershipsSkipped = true, accountProtected = false) -> permanent protected_account (exercises M14).
+    const excludedPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift-excluded-disable",
+        full_name: "Drift Excluded Disable",
+        email: "drift-excluded-disable@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const excludedAcc = idpConnector.seedAccount(
+      "drift-excluded-disable",
+      "drift-excluded-disable@example.com",
+    );
+    excludedAcc.enabled = true;
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: excludedAcc.externalId,
+        login: excludedAcc.login,
+        person_id: excludedPerson.id,
+        disabled_at: null,
+      })
+      .execute();
+
+    const callsBeforeExcluded = idpConnector.disableCalls;
+    await expect(
+      disableHandler.execute(
+        {
+          id: "999006",
+          operation: "disable_account",
+          grant_id: null,
+          person_id: excludedPerson.id,
+          system_id: idpSystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: { driftEventId: 3 },
+          idempotency_key: `disable_account:${excludedPerson.id}:${idpSystemId}:drift:3`,
+          status: "queued",
+          attempts: 1,
+          last_error: null,
+          result: null,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: null,
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ kind: "permanent", code: "protected_account" });
+    expect(idpConnector.disableCalls).toBe(callsBeforeExcluded);
+    expect(excludedAcc.enabled).toBe(true);
+  }, 15_000);
+
+  it("enable_account refuses excluded and bot accounts via membershipsSkipped", async () => {
+    const driftConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "      import:",
+          "        excludeAccounts: [enable-excluded-user]",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: driftConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async () => {},
+    });
+    const enableHandler = registry.getInternal("enable_account");
+    if (!enableHandler) throw new Error("Missing enable_account handler");
+
+    const ctx = {
+      db: tdb.appDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 1,
+    };
+
+    const excludedPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "enable-excluded-user",
+        full_name: "Enable Excluded User",
+        email: "enable-excluded-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const excludedAcc = idpConnector.seedAccount(
+      "enable-excluded-user",
+      "enable-excluded-user@example.com",
+    );
+    excludedAcc.enabled = false;
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: excludedAcc.externalId,
+        login: excludedAcc.login,
+        person_id: excludedPerson.id,
+        disabled_at: clock.now(),
+      })
+      .execute();
+
+    const enableCallsBeforeExcluded = idpConnector.enableCalls;
+    await expect(
+      enableHandler.execute(
+        {
+          id: "999007",
+          operation: "enable_account",
+          grant_id: null,
+          person_id: excludedPerson.id,
+          system_id: idpSystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: { driftEventId: 4 },
+          idempotency_key: `enable_account:${excludedPerson.id}:${idpSystemId}:drift:4`,
+          status: "queued",
+          attempts: 1,
+          last_error: null,
+          result: null,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: null,
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ kind: "permanent", code: "protected_account" });
+    expect(idpConnector.enableCalls).toBe(enableCallsBeforeExcluded);
+    expect(excludedAcc.enabled).toBe(false);
+
+    const botPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "enable-bot-user",
+        full_name: "Enable Bot User",
+        email: "enable-bot-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const botAcc = idpConnector.seedAccount("enable-bot-user", "enable-bot-user@example.com");
+    botAcc.enabled = false;
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: botAcc.externalId,
+        login: botAcc.login,
+        person_id: botPerson.id,
+        disabled_at: clock.now(),
+      })
+      .execute();
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: idpSystemId,
+        kind: "account",
+        external_id: botAcc.externalId,
+        name: botAcc.login,
+        attrs: JSON.stringify({ bot: true, enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const enableCallsBeforeBot = idpConnector.enableCalls;
+    await expect(
+      enableHandler.execute(
+        {
+          id: "999008",
+          operation: "enable_account",
+          grant_id: null,
+          person_id: botPerson.id,
+          system_id: idpSystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: { driftEventId: 5 },
+          idempotency_key: `enable_account:${botPerson.id}:${idpSystemId}:drift:5`,
+          status: "queued",
+          attempts: 1,
+          last_error: null,
+          result: null,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: null,
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ kind: "permanent", code: "protected_account" });
+    expect(idpConnector.enableCalls).toBe(enableCallsBeforeBot);
+    expect(botAcc.enabled).toBe(false);
+  }, 15_000);
 });

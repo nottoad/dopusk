@@ -19,10 +19,10 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isDriftAccountProtected,
-  isProtectedAccount,
   loadAccountSnapshotMemberships,
+  matchesAccountIdentifierSet,
   mergeRemovedMemberships,
-  normalizeProtectedAccounts,
+  normalizeAccountIdentifiers,
   type OffboardingRemainingDirectRole,
   type OffboardingRemainingMembership,
   type OutboxHandlerContext,
@@ -151,11 +151,11 @@ function matchesAnyProtectedEmail(
   if (protectedSet.size === 0) {
     return false;
   }
-  if (isProtectedAccount(account, undefined, protectedSet)) {
+  if (matchesAccountIdentifierSet(account, undefined, protectedSet)) {
     return true;
   }
   return emails.some(
-    (email) => email !== undefined && isProtectedAccount(account, email, protectedSet),
+    (email) => email !== undefined && matchesAccountIdentifierSet(account, email, protectedSet),
   );
 }
 
@@ -317,7 +317,7 @@ async function checkConnectorTokenAccount(input: {
       matchesAnyProtectedEmail(
         input.account,
         input.emails,
-        normalizeProtectedAccounts(tokenIdentifiers),
+        normalizeAccountIdentifiers(tokenIdentifiers),
       );
     return { kind: "ok", isTokenAccount };
   } catch (error) {
@@ -460,8 +460,8 @@ async function resolveAccountProtection(
   const personEmail = personRow?.email?.trim() || undefined;
   const snapshotEmail = readSnapshotEmail(snapshotAccount?.attrs);
   const emails = [personEmail, snapshotEmail];
-  const defaultProtectedSet = normalizeProtectedAccounts(defaults.identifiers);
-  const configuredProtectedSet = normalizeProtectedAccounts(
+  const defaultProtectedSet = normalizeAccountIdentifiers(defaults.identifiers);
+  const configuredProtectedSet = normalizeAccountIdentifiers(
     readConnectionProtectedAccounts(connection),
   );
   const hasAdminEmail = emails.some(
@@ -495,30 +495,6 @@ async function resolveAccountProtection(
       }));
 
   return { accountProtected, membershipsSkipped, emails };
-}
-
-async function isAccountProtected(
-  trx: DbTransaction,
-  deps: AccountHandlerDeps,
-  ctx: OutboxHandlerContext,
-  systemId: string,
-  personId: string,
-  account: { external_id: string; login: string | null },
-  connection?: SystemConfig["connection"],
-  knownPersonEmail?: string | null,
-): Promise<boolean> {
-  const state = await resolveAccountProtection(
-    trx,
-    deps,
-    ctx,
-    systemId,
-    personId,
-    account,
-    connection,
-    undefined,
-    knownPersonEmail,
-  );
-  return state.accountProtected;
 }
 
 export function registerAccountHandlers(
@@ -1212,13 +1188,18 @@ export function registerAccountHandlers(
         );
       }
       const enableAccount = connector.enableAccount.bind(connector);
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      const connection = systemConfig?.connection;
+      const schema =
+        connector.describe() ??
+        (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
 
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
         const person = await trx
           .selectFrom("person")
-          .select(["id", "status"])
+          .select(["id", "status", "email"])
           .where("id", "=", task.personId)
           .forUpdate()
           .executeTakeFirst();
@@ -1247,7 +1228,18 @@ export function registerAccountHandlers(
           );
         }
 
-        if (await isAccountProtected(trx, deps, ctx, systemId, task.personId, account)) {
+        const protection = await resolveAccountProtection(
+          trx,
+          deps,
+          ctx,
+          systemId,
+          task.personId,
+          account,
+          connection,
+          schema,
+          person.email,
+        );
+        if (protection.accountProtected || protection.membershipsSkipped) {
           throw new TaskError(
             "permanent",
             `Account "${account.login ?? account.external_id}" is protected`,

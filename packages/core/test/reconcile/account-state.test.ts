@@ -381,6 +381,98 @@ describe("account state drift observation", () => {
     expect(await accountDriftRows()).toEqual([]);
   });
 
+  it("skips accounts with a task finished after snapshotAt, but opens drift when finished_at is at or before snapshotAt", async () => {
+    const afterPersonId = await seedPerson("done.after.snapshot", "active");
+    await seedLinkedAccount({
+      externalId: "kc-done-after",
+      login: "done.after.snapshot",
+      personId: afterPersonId,
+      snapshotAttrs: { enabled: false },
+    });
+    const beforePersonId = await seedPerson("done.before.snapshot", "active");
+    const beforeAccountId = await seedLinkedAccount({
+      externalId: "kc-done-before",
+      login: "done.before.snapshot",
+      personId: beforePersonId,
+      snapshotAttrs: { enabled: false },
+    });
+
+    await tdb.ownerDb
+      .insertInto("outbox_task")
+      .values([
+        {
+          operation: "enable_account",
+          person_id: afterPersonId,
+          system_id: systemId,
+          status: "done",
+          finished_at: new Date("2026-10-01T10:01:00.000Z"),
+          idempotency_key: `enable_account:${afterPersonId}:${systemId}:after`,
+        },
+        {
+          operation: "enable_account",
+          person_id: beforePersonId,
+          system_id: systemId,
+          status: "done",
+          finished_at: snapshotAt,
+          idempotency_key: `enable_account:${beforePersonId}:${systemId}:before`,
+        },
+      ])
+      .execute();
+
+    const result = await run();
+    expect({ ...result }).toMatchObject({
+      status: "done",
+      accountFound: 1,
+      newAccountFound: 1,
+    });
+    expect(await accountDriftRows()).toMatchObject([
+      {
+        external_account_id: beforeAccountId,
+        resolved_at: null,
+        details: { accountState: { actualEnabled: false, expectedEnabled: true } },
+      },
+    ]);
+  });
+
+  it("keeps an existing open account drift row untouched while an enable_account or disable_account task is in flight", async () => {
+    const personId = await seedPerson("inflight.open", "active");
+    const accountId = await seedLinkedAccount({
+      externalId: "kc-inflight-open",
+      login: "inflight.open",
+      personId,
+      snapshotAttrs: { email: "inflight.open@example.com", enabled: false },
+    });
+
+    const first = await run();
+    expect({ ...first }).toMatchObject({ status: "done", accountFound: 1, newAccountFound: 1 });
+    const opened = await accountDriftRows();
+    expect(opened).toHaveLength(1);
+
+    await tdb.ownerDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "enable_account",
+        person_id: personId,
+        system_id: systemId,
+        status: "queued",
+        idempotency_key: `enable_account:${personId}:${systemId}:drift:${opened[0]?.id}`,
+      })
+      .execute();
+
+    clock.advanceBy(5 * 60_000);
+    const second = await run({ snapshotTime: new Date("2026-10-01T10:05:00.000Z") });
+    expect({ ...second }).toMatchObject({ status: "done", accountFound: 0, newAccountFound: 0 });
+    expect(await accountDriftRows()).toMatchObject([
+      {
+        id: opened[0]?.id,
+        external_account_id: accountId,
+        resolved_at: null,
+        resolution: null,
+        details: { accountState: { actualEnabled: false, expectedEnabled: true } },
+      },
+    ]);
+  });
+
   it("creates no row when the connector does not report enabled state", async () => {
     const pgPersonId = await seedPerson("pg.nologin", "active");
     await seedLinkedAccount({
@@ -390,6 +482,13 @@ describe("account state drift observation", () => {
       snapshotAttrs: { canLogin: false },
     });
 
+    const pgResult = await run({
+      schema: getConnectorSchema("postgres"),
+      accountDirectory: "external",
+    });
+    expect({ ...pgResult }).toMatchObject({ status: "done", accountFound: 0 });
+    expect(await accountDriftRows()).toEqual([]);
+
     const derivedPersonId = await seedPerson("derived.user", "active");
     await seedLinkedAccount({
       externalId: "derived-user",
@@ -397,12 +496,6 @@ describe("account state drift observation", () => {
       personId: derivedPersonId,
       snapshotAttrs: { enabled: false },
     });
-
-    const pgResult = await run({
-      schema: getConnectorSchema("postgres"),
-      accountDirectory: "external",
-    });
-    expect({ ...pgResult }).toMatchObject({ status: "done", accountFound: 0 });
 
     const derivedResult = await run({
       schema: getConnectorSchema("ssh-ca"),

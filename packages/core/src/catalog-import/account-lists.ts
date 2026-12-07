@@ -1,4 +1,4 @@
-import { isProtectedAccount, normalizeProtectedAccounts } from "../reconcile";
+import { matchesAccountIdentifierSet, normalizeAccountIdentifiers } from "../reconcile";
 
 export type ImportAccountListKey =
   | "excludeAccounts"
@@ -20,7 +20,7 @@ export function parseImportAccountList(
   const strings = (Array.isArray(values) ? values : []).filter(
     (value): value is string => typeof value === "string",
   );
-  return new Set(normalizeProtectedAccounts(strings));
+  return new Set(normalizeAccountIdentifiers(strings));
 }
 
 export function excludedImportAccounts(
@@ -34,5 +34,5 @@ export function isExcludedImportAccount(
   connection: Readonly<Record<string, unknown>> | undefined,
   account: { external_id: string; login: string | null },
 ): boolean {
-  return isProtectedAccount(account, undefined, excludedImportAccounts(connection));
+  return matchesAccountIdentifierSet(account, undefined, excludedImportAccounts(connection));
 }

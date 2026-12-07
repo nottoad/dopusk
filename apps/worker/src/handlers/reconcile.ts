@@ -4,7 +4,7 @@ import {
   createOutbox,
   excludedImportAccounts,
   getConnectorSchema,
-  isUserBanned,
+  loadActiveAdminProtection,
   type OutboxHandlerContext,
   type OutboxRegistry,
   runSystemReconcile,
@@ -78,20 +78,8 @@ export async function loadDefaultProtectedAccounts(
   clock: Clock = systemClock,
 ): Promise<DefaultProtectedAccounts> {
   const now = clock.now();
-  const [adminRows, snapshotAccountRows] = await Promise.all([
-    db
-      .selectFrom("auth_user")
-      .leftJoin("person", "person.id", "auth_user.person_id")
-      .select([
-        "auth_user.email as auth_email",
-        "auth_user.person_id as person_id",
-        "auth_user.banned as banned",
-        "auth_user.ban_expires as ban_expires",
-        "person.email as person_email",
-        "person.status as person_status",
-      ])
-      .where("auth_user.role", "=", "admin")
-      .execute(),
+  const [activeAdmins, snapshotAccountRows] = await Promise.all([
+    loadActiveAdminProtection(db, now, { bootstrapAdmin: config.bootstrapAdmin }),
     db
       .selectFrom("external_object")
       .select(["external_id", "name", "attrs"])
@@ -101,36 +89,8 @@ export async function loadDefaultProtectedAccounts(
       .execute(),
   ]);
 
-  const adminPersonIds = new Set<string>();
-  const adminEmails = new Set<string>();
-  const identifiers: string[] = [];
-
-  for (const row of adminRows) {
-    if (row.person_status === "disabled") {
-      continue;
-    }
-    if (isUserBanned(row.banned, row.ban_expires, now)) {
-      continue;
-    }
-    if (row.person_id !== null) {
-      adminPersonIds.add(row.person_id);
-    }
-    for (const email of [row.auth_email, row.person_email]) {
-      const normalized = email?.trim().toLowerCase();
-      if (normalized) {
-        adminEmails.add(normalized);
-        identifiers.push(normalized);
-      }
-    }
-  }
-
-  if (adminRows.length === 0 && config.bootstrapAdmin) {
-    const bootstrap = config.bootstrapAdmin.trim().toLowerCase();
-    if (bootstrap.length > 0) {
-      adminEmails.add(bootstrap);
-      identifiers.push(bootstrap);
-    }
-  }
+  const { adminPersonIds, adminEmails } = activeAdmins;
+  const identifiers: string[] = [...adminEmails];
 
   if (adminPersonIds.size > 0) {
     const adminExtAccounts = await db

@@ -34,7 +34,7 @@ import {
   parseImportedVpnDevices,
 } from "../grants/devices";
 import type { OutboxService } from "../outbox";
-import { normalizeProtectedAccounts } from "../reconcile";
+import { normalizeAccountIdentifiers } from "../reconcile";
 import { getSettings } from "../settings";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { parseImportAccountList } from "./account-lists";
@@ -212,7 +212,7 @@ function importRules(accesses: LoadedAccesses, config: AppConfig): ImportRules {
   }
   const excluded = parseImportAccountList(system?.connection, "excludeAccounts");
   if (linkedScope && !schema?.importLoginAllowed) {
-    for (const name of normalizeProtectedAccounts(schema?.membershipProtectedAccounts ?? [])) {
+    for (const name of normalizeAccountIdentifiers(schema?.membershipProtectedAccounts ?? [])) {
       excluded.add(name);
     }
   }
