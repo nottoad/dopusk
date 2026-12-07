@@ -1968,4 +1968,245 @@ describe("worker ensure_account and disable_account handlers", () => {
       true,
     );
   }, 15_000);
+
+  it("disable_account for an offboarding request skips when the person was reactivated (M1)", async () => {
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "reactivated-offb-user",
+        full_name: "Reactivated Offb User",
+        email: "reactivated-offb-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const acc = idpConnector.seedAccount(
+      "reactivated-offb-user",
+      "reactivated-offb-user@example.com",
+    );
+    idpConnector.memberships.set("/kc-reactivated-group", new Set([acc.externalId]));
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: acc.externalId,
+        login: acc.login,
+        person_id: person.id,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: idpSystemId,
+          kind: "group",
+          external_id: "/kc-reactivated-group",
+          parent_external_id: "",
+          name: "KC Reactivated Group",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: acc.externalId,
+          parent_external_id: "/kc-reactivated-group",
+          name: acc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const disableCallsBefore = idpConnector.disableCalls;
+    const revokeCallsBefore = idpConnector.revokeCalls.length;
+    const task = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+        payload: { requestId: 99_999 },
+      }),
+    );
+    const res = await waitForTaskDoneOrFailed(tdb, task.id);
+
+    expect(res.status).toBe("done");
+    expect(res.result).toEqual({ result: "skipped" });
+    expect(idpConnector.disableCalls).toBe(disableCallsBefore);
+    expect(idpConnector.revokeCalls.slice(revokeCallsBefore)).toEqual([]);
+    expect(idpConnector.accountsById.get(acc.externalId)?.enabled).toBe(true);
+    expect(idpConnector.memberships.get("/kc-reactivated-group")?.has(acc.externalId)).toBe(true);
+    const extAfter = await tdb.appDb
+      .selectFrom("external_account")
+      .select("disabled_at")
+      .where("id", "=", ext.id)
+      .executeTakeFirstOrThrow();
+    expect(extAfter.disabled_at).toBeNull();
+  }, 15_000);
+
+  it("disable_account retry branch wraps getTokenAccount errors with onSecretRejected, permanent kind, and remainingMemberships (M2)", async () => {
+    const tokenErrConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+        KC_SEC_SECRET: "sec-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "  - code: keycloak-secondary",
+          "    name: Keycloak Secondary",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp2.example.com",
+          "      realm: secondary",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_SEC_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "token-err-retry-user",
+        full_name: "Token Err Retry User",
+        email: "token-err-retry-user@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: secondarySystemId,
+        external_id: "kc-token-err-1",
+        login: "token-err-retry-user",
+        person_id: person.id,
+        created_by_dopusk: false,
+        disabled_at: clock.now(),
+      })
+      .execute();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: secondarySystemId,
+          kind: "group",
+          external_id: "/kc-token-err-group",
+          parent_external_id: "",
+          name: "Token Err Group",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: secondarySystemId,
+          kind: "membership",
+          external_id: "kc-token-err-1",
+          parent_external_id: "/kc-token-err-group",
+          name: "token-err-retry-user",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const rejectedCalls: string[] = [];
+    const failingTokenConnector = Object.assign(new StubAccountConnector(), {
+      async getTokenAccount() {
+        throw new ConnectorError("permanent", "system_denied", "Token lookup denied");
+      },
+    });
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: tokenErrConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-secondary") return failingTokenConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async (code) => {
+        rejectedCalls.push(code);
+      },
+    });
+    const handler = registry.getInternal("disable_account");
+    if (!handler) throw new Error("Missing disable_account handler");
+
+    let caught: unknown;
+    try {
+      await handler.execute(
+        {
+          id: "999002",
+          operation: "disable_account",
+          grant_id: null,
+          person_id: person.id,
+          system_id: secondarySystemId,
+          entitlement_id: null,
+          notification_id: null,
+          drift_event_id: null,
+          payload: {},
+          idempotency_key: `disable_account:${person.id}:${secondarySystemId}`,
+          status: "queued",
+          attempts: 1,
+          last_error: null,
+          result: null,
+          requested_by: null,
+          created_at: clock.now(),
+          finished_at: null,
+        },
+        {
+          db: tdb.appDb,
+          clock,
+          signal: new AbortController().signal,
+          attempt: 1,
+          retryCount: 0,
+          retryLimit: 1,
+        },
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(rejectedCalls).toEqual(["keycloak-secondary"]);
+    expect(caught).toMatchObject({
+      name: "TaskError",
+      kind: "permanent",
+      code: "system_denied",
+      details: {
+        externalId: "kc-token-err-1",
+        remainingMemberships: [
+          {
+            object: "/kc-token-err-group",
+            name: "Token Err Group",
+            reason: "system_denied",
+          },
+        ],
+      },
+    });
+  }, 15_000);
 });
