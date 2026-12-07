@@ -916,9 +916,7 @@ export function registerAccountHandlers(
             directRoles.removedDirectRoles,
           );
           const hasRetryableFailure =
-            cleanup.hasRetryableFailure ||
-            directRoles.hasRetryableFailure ||
-            (directRoles.error?.retryable ?? false);
+            cleanup.hasRetryableFailure;
 
           if (
             cleanup.removedMemberships.length === 0 &&
@@ -1075,8 +1073,7 @@ export function registerAccountHandlers(
           removedDirectRoles = directRoles.removedDirectRoles;
           remainingDirectRoles = directRoles.remainingDirectRoles;
           directRolesError = directRoles.error;
-          hasRetryableFailure =
-            directRoles.hasRetryableFailure || (directRoles.error?.retryable ?? false);
+          hasRetryableFailure = false;
 
           const cleanup = await cleanupAccountSnapshotMemberships({
             trx,
