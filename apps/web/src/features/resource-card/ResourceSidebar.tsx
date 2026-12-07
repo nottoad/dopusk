@@ -201,7 +201,7 @@ export function ResourceSidebar({
         setLifecycleConfirm(null);
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         toast.showSuccess(t("catalogAdmin.toast.deleted", { name: adminDetail.name }));
-        void navigate({ to: "/admin/catalog" as "/" });
+        void navigate({ to: "/catalog", search: { tab: "manage" } });
       },
       onError: (err) => {
         const message = getErrorDisplay(err, locale).description;

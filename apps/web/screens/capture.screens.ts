@@ -123,7 +123,7 @@ async function captureStand(
   await capture(adminPage, "13-onboarding.png");
   await visit(adminPage, "/audit", t("audit.title"), "14-audit.png");
   await visit(adminPage, "/drift", t("drift.title"), "15-drift.png");
-  await visit(adminPage, "/admin/catalog", t("catalogAdmin.title"), "16-catalog-admin.png");
+  await visit(adminPage, "/catalog?tab=manage", t("catalogAdmin.title"), "16-catalog-admin.png");
 
   await adminPage.goto(`/admin/catalog/${stand.devTeam.id}`);
   await expect(adminPage.locator("main h1")).toBeVisible();

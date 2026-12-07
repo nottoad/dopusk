@@ -6,7 +6,6 @@ import {
   CheckSquareIcon,
   CountBadge,
   FileTextIcon,
-  FolderIcon,
   GitCompareIcon,
   GlobeIcon,
   GridIcon,
@@ -85,8 +84,6 @@ function renderNavIcon(name: NavIconName) {
       return <GitCompareIcon />;
     case "audit":
       return <FileTextIcon />;
-    case "catalogAdmin":
-      return <FolderIcon />;
     case "users":
       return <UserCogIcon />;
     case "systems":

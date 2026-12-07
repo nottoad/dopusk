@@ -285,7 +285,7 @@ export function SetupSummaryStep({
                     count: formatNumber(state.catalog.notRequestable, locale),
                   })}{" "}
                   ·{" "}
-                  <Link to="/admin/catalog" search={{ notRequestable: true }}>
+                  <Link to="/catalog" search={{ tab: "manage", notRequestable: true }}>
                     {t("nav.catalogAdmin")}
                   </Link>
                 </>

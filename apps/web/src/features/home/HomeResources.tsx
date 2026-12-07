@@ -190,7 +190,7 @@ export function HomeResources({
                     {t("myAccess.emptyAction")}
                   </Link>
                   {isAdmin ? (
-                    <Link to="/admin/catalog" className="btn t">
+                    <Link to="/catalog" search={{ tab: "manage" }} className="btn t">
                       {t("nav.catalogAdmin")}
                     </Link>
                   ) : null}

@@ -890,7 +890,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         setPendingConfirm(null);
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         toast.showSuccess(t("catalogAdmin.toast.deleted", { name: detail.name }));
-        void navigate({ to: "/admin/catalog" as "/" });
+        void navigate({ to: "/catalog", search: { tab: "manage" } });
       },
       onError: (err) => {
         const message = getErrorDisplay(err, locale).description;
@@ -904,7 +904,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       <PageHead
         crumbs={
           <>
-            <Link to={"/admin/catalog" as "/"}>{t("catalogAdmin.form.crumbsCatalog")}</Link>
+            <Link to="/catalog" search={{ tab: "manage" }}>
+              {t("catalogAdmin.form.crumbsCatalog")}
+            </Link>
             <span aria-hidden="true">/</span>
             <span>
               {mode === "create" ? t("catalogAdmin.form.crumbsNew") : (detail?.name ?? "")}
@@ -1596,7 +1598,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                   ? t("catalogAdmin.form.createBtn")
                   : t("catalogAdmin.form.saveBtn")}
               </Button>
-              <Link to={"/admin/catalog" as "/"} className="btn t m">
+              <Link to="/catalog" search={{ tab: "manage" }} className="btn t m">
                 {t("common.cancel")}
               </Link>
               {mode === "create" ? (

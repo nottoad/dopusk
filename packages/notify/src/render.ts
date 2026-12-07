@@ -487,7 +487,7 @@ function renderByEvent<K extends NotificationEventName>(
           date: formatDate(p.changedAt, locale, "long"),
         }),
         linkLabel: translate(locale, "notify.link.openCatalog"),
-        link: buildUiLink(baseUrl, "/admin/catalog"),
+        link: buildUiLink(baseUrl, "/catalog?tab=manage"),
       };
     }
     case "settings.changed": {

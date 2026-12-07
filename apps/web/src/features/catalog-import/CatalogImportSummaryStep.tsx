@@ -118,7 +118,7 @@ export function CatalogImportSummaryStep({
               <Button variant="primary" size="sm" onClick={onStartOver}>
                 {t("catalogImport.summary.newImport")}
               </Button>
-              <Link to="/admin/catalog" search={{ draft: true }} className="btn s">
+              <Link to="/catalog" search={{ tab: "manage", draft: true }} className="btn s">
                 {t("kit.state.doneAction")}
               </Link>
             </div>
@@ -171,8 +171,8 @@ export function CatalogImportSummaryStep({
                 </Link>
               ) : null}
               <Link
-                to="/admin/catalog"
-                search={{ draft: true }}
+                to="/catalog"
+                search={{ tab: "manage", draft: true }}
                 className={returnToSetup ? "btn s" : "btn p"}
               >
                 {t("kit.state.doneAction")}

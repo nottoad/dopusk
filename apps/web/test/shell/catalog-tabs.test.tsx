@@ -70,7 +70,9 @@ it.each([
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(manageTitle);
   });
   expect(router.state.location.search).toEqual({ tab: "manage" });
-  expect(screen.getByRole("tab", { name: manageTab }).getAttribute("aria-selected")).toBe("true");
+  const selected = screen.getByRole("tab", { name: manageTab });
+  expect(selected.getAttribute("aria-selected")).toBe("true");
+  await waitFor(() => expect(document.activeElement).toBe(selected));
 });
 
 it.each(["/catalog", "/catalog?tab=manage", "/admin/catalog"])(

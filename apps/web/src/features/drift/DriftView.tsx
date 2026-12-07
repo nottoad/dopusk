@@ -797,7 +797,9 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   {t("drift.footerOr")}
                   <Link to={"/catalog" as "/"}>{t("drift.footerCatalogLink")}</Link>
                   {t("drift.footerNoteMiddle")}
-                  <Link to="/admin/catalog">{t("drift.footerCatalogAdminLink")}</Link>
+                  <Link to="/catalog" search={{ tab: "manage" }}>
+                    {t("drift.footerCatalogAdminLink")}
+                  </Link>
                   {t("drift.footerNoteSuffix")}
                 </>
               )

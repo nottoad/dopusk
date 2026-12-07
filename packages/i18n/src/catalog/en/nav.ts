@@ -8,7 +8,6 @@ export const nav = {
   "nav.people": "People",
   "nav.group.owners": "For owners",
   "nav.approvals": "Approvals",
-  "nav.myResources": "My resources",
   "nav.group.admin": "Administration",
   "nav.setup": "Initial setup",
   "nav.onboarding": "Onboarding",

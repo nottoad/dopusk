@@ -600,7 +600,8 @@ const PeopleRouteChildren: PeopleRouteChildren = {
   PeopleIndexRoute: PeopleIndexRoute,
 };
 
-const PeopleRouteWithChildren = PeopleRoute._addFileChildren(PeopleRouteChildren);
+const PeopleRouteWithChildren =
+  PeopleRoute._addFileChildren(PeopleRouteChildren);
 
 interface AdminCatalogRouteChildren {
   AdminCatalogIdRoute: typeof AdminCatalogIdRoute;
@@ -614,7 +615,9 @@ const AdminCatalogRouteChildren: AdminCatalogRouteChildren = {
   AdminCatalogIndexRoute: AdminCatalogIndexRoute,
 };
 
-const AdminCatalogRouteWithChildren = AdminCatalogRoute._addFileChildren(AdminCatalogRouteChildren);
+const AdminCatalogRouteWithChildren = AdminCatalogRoute._addFileChildren(
+  AdminCatalogRouteChildren,
+);
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
