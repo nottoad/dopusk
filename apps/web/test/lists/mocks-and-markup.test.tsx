@@ -107,6 +107,12 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     if (details) expect(compact?.textContent).not.toContain(details);
   });
 
+  it("keeps drift weeks in the default metrics period", async () => {
+    renderWithBrowserMocks("/admin/metrics");
+    await screen.findByText("Request to grant");
+    expect(screen.queryByText("Week of 01/03/2027: extra access")).not.toBeNull();
+  });
+
   it("keeps decided approval comments with their decision", async () => {
     const { container } = renderWithBrowserMocks("/approvals?tab=decided");
     await screen.findByRole("columnheader", { name: "Decision" });
