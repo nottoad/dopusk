@@ -1,4 +1,4 @@
-import { systemClock } from "@dopusk/config";
+import { type EmailTrust, systemClock } from "@dopusk/config";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
 import {
@@ -12,8 +12,11 @@ import {
 import {
   type EvaluateOidcSignInParams,
   evaluateOidcSignIn,
+  findEmailIdentity,
   isUserBanned,
+  normalizeEmail,
   type OidcSignInDecision,
+  resolveTrustedEmailVerified,
   type SignInMatchStep,
 } from "../auth";
 import type { Clock } from "../clock";
@@ -36,6 +39,7 @@ export interface BootstrapFirstAdminParams {
   bootstrapAdmin?: string;
   userId?: string;
   email?: string;
+  emailTrust?: EmailTrust;
   clock?: Clock;
   correlationId?: string;
   logger?: AuditLogger;
@@ -80,16 +84,19 @@ export async function evaluateOidcSignInWithBootstrap(
     return baseDecision;
   }
 
+  const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
   if (
     params.action !== "create-user" ||
-    !params.emailVerified ||
+    !emailVerified ||
     (baseDecision.reason !== "registration_closed" && baseDecision.reason !== "domain_not_allowed")
   ) {
     return baseDecision;
   }
 
-  const bootstrapEmail = params.bootstrapAdmin?.trim().toLowerCase() || null;
-  const normalizedEmail = params.email?.trim().toLowerCase() || null;
+  const bootstrapEmail = params.bootstrapAdmin
+    ? normalizeEmail(params.bootstrapAdmin) || null
+    : null;
+  const normalizedEmail = params.email ? normalizeEmail(params.email) || null : null;
   if (!bootstrapEmail || normalizedEmail !== bootstrapEmail) {
     return baseDecision;
   }
@@ -98,15 +105,8 @@ export async function evaluateOidcSignInWithBootstrap(
     return baseDecision;
   }
 
-  // Ensure an existing person/user with this email does not already own an auth_user.
-  const existingPersonWithAuth = await db
-    .selectFrom("person")
-    .innerJoin("auth_user", "auth_user.person_id", "person.id")
-    .select(["person.id"])
-    .where(sql`lower(${sql.ref("person.email")})`, "=", normalizedEmail)
-    .where("person.kind", "in", ["employee", "guest"])
-    .executeTakeFirst();
-  if (existingPersonWithAuth) {
+  const identity = await findEmailIdentity(db, normalizedEmail);
+  if (identity.user || identity.person?.auth_user_id) {
     return baseDecision;
   }
 
@@ -117,11 +117,16 @@ export async function bootstrapFirstAdmin(
   db: DopuskDatabase,
   params: BootstrapFirstAdminParams,
 ): Promise<BootstrapFirstAdminResult> {
-  const bootstrapEmail = params.bootstrapAdmin?.trim().toLowerCase() || null;
+  if (params.emailTrust === "never") {
+    return { bootstrapped: false };
+  }
+  const bootstrapEmail = params.bootstrapAdmin
+    ? normalizeEmail(params.bootstrapAdmin) || null
+    : null;
   if (!bootstrapEmail) {
     return { bootstrapped: false };
   }
-  if (params.email && params.email.trim().toLowerCase() !== bootstrapEmail) {
+  if (params.email && normalizeEmail(params.email) !== bootstrapEmail) {
     return { bootstrapped: false };
   }
 
@@ -156,13 +161,15 @@ export async function bootstrapFirstAdmin(
       if (params.userId) {
         query = query.where("id", "=", params.userId);
       } else {
-        query = query.where(sql`lower(${sql.ref("email")})`, "=", bootstrapEmail);
+        const identity = await findEmailIdentity(trx, bootstrapEmail);
+        if (!identity.user) return { bootstrapped: false } as const;
+        query = query.where("id", "=", identity.user.id);
       }
 
       const user = await query.executeTakeFirst();
       if (
         !user?.email_verified ||
-        user.email.trim().toLowerCase() !== bootstrapEmail ||
+        normalizeEmail(user.email) !== bootstrapEmail ||
         user.role === "admin" ||
         isUserBanned(user.banned, user.ban_expires, now)
       ) {

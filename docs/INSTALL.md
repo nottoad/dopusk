@@ -111,7 +111,15 @@ For another OIDC issuer, set `auth.providers[].issuer`, `auth.providers[].client
 
 To require a Google Workspace domain, set `auth.providers[].hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
 
-Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding. Existing users cannot implicitly link a second provider by email.
+Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
+
+Optional `emailTrust` sets whether dopusk trusts email addresses from the provider (`claim` by default):
+
+- `claim` (default for `type: oidc`): trusts email only when the provider reports `email_verified: true`.
+- `always`: treats email from the provider as verified without requiring `email_verified` (use only for trusted corporate directories such as Entra ID when the claim is omitted).
+- `never`: never trusts email for `person` matching, `domain` registration, `bootstrapAdmin`, or account linking (use for public services where users choose their own email).
+
+When a user with an existing `auth_user` signs in through a second provider whose `emailTrust` trusts the email (and the existing user's email is also verified), dopusk links the second provider account (`auth_account`) to the existing user and records `auth_account.linked` in the audit log. Keep `claim` or `always` limited to corporate identity providers: overall sign-in security depends on the weakest provider allowed to link by email.
 
 When upgrading an existing installation, move the old single-provider fields into the list and preserve the exact former `auth.providerId` as `id` (`keycloak` was the default). Stored sign-in accounts use this ID, so changing it prevents their owners from signing in. The old fields and `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` are rejected at startup. The API warns when stored sign-in accounts reference providers missing from the list.
 
@@ -128,6 +136,7 @@ auth:
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
       system: keycloak
+      emailTrust: claim
     - id: gitlab
       name: GitLab
       type: oidc
@@ -135,6 +144,7 @@ auth:
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
       system: gitlab
+      emailTrust: claim
 ```
 
 Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`, `profile` and `email`, and make its secret available to API. Any SSO system exposing OIDC can be configured the same way. Add each issuer and its discovery, token, user-info and JWKS endpoints to API egress; in Helm use `networkPolicy.api.additionalIdps` for further destinations.

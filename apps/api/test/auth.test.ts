@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { loadConfig } from "@dopusk/config";
 import {
   KeycloakAdminClient,
@@ -9,8 +11,16 @@ import {
 } from "@dopusk/connector-keycloak/testing";
 import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
 import { createOutbox, offboardPerson, requireAdmin, requireOwnerOf } from "@dopusk/core";
-import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
+import {
+  createKysely,
+  createServicePool,
+  type DopuskDatabase,
+  migrateToLatest,
+  syncTargetSystems,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
+import { FileMigrationProvider, Migrator } from "kysely/migration";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
 import { startHttpTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
@@ -183,6 +193,7 @@ const WORKSPACE_CLIENT_ID = "workspace-test-client";
 interface WorkspaceProfile {
   sub: string;
   email: string;
+  emailVerified?: boolean;
   hd?: string;
 }
 
@@ -216,14 +227,15 @@ function startWorkspaceProvider() {
             return Response.json({ access_token: "userinfo-only", token_type: "Bearer" });
           }
           const issuedAt = Math.floor(Date.now() / 1000);
+          const { emailVerified, ...profileClaims } = profile;
           const payload = {
-            ...profile,
+            ...profileClaims,
             iss: server.url.origin,
             aud: WORKSPACE_CLIENT_ID,
             iat: issuedAt,
             exp: issuedAt + 120,
             nonce,
-            email_verified: true,
+            email_verified: emailVerified ?? true,
             name: "Workspace Test User",
           };
           const header = Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url");
@@ -317,9 +329,10 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
   async function setRegistration(
     mode: "domain" | "closed" | "open",
     allowedDomains: string[] = [],
+    db: DopuskDatabase = ownerDb,
   ) {
     const value = JSON.stringify({ mode, allowedDomains });
-    await ownerDb
+    await db
       .insertInto("setting")
       .values({ key: "registration", value, revision: 1, updated_at: clock.now() })
       .onConflict((oc) => oc.column("key").doUpdateSet({ value }))
@@ -331,7 +344,10 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     workspaceIssuer?: string;
     multiple?: boolean;
     hostedDomain?: string;
+    secondIssuer?: string;
     secondSystem?: boolean;
+    secondEmailTrust?: "claim" | "always" | "never";
+    bootstrapAdmin?: string;
   }) {
     const providers = [
       {
@@ -353,10 +369,12 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
               id: "second",
               name: "Second",
               type: "oidc",
-              issuer: `${kc.baseUrl}/realms/${secondKc.realm}`,
-              clientId: kc.signInClient.clientId,
+              issuer: opts.secondIssuer ?? `${kc.baseUrl}/realms/${secondKc.realm}`,
+              clientId: opts.secondIssuer ? WORKSPACE_CLIENT_ID : kc.signInClient.clientId,
               clientSecretEnv: "DOPUSK_SECOND_CLIENT_SECRET",
+              ...(opts.secondIssuer ? { scopes: ["openid", "email"] } : {}),
               ...(opts.secondSystem ? { system: "second" } : {}),
+              ...(opts.secondEmailTrust ? { emailTrust: opts.secondEmailTrust } : {}),
             },
           ]
         : []),
@@ -372,6 +390,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           ? "workspace-test-client-secret"
           : kc.signInClient.clientSecret,
         DOPUSK_SECOND_CLIENT_SECRET: kc.signInClient.clientSecret,
+        ...(opts.bootstrapAdmin ? { DOPUSK_BOOTSTRAP_ADMIN: opts.bootstrapAdmin } : {}),
       },
       {
         profile: "api",
@@ -393,16 +412,24 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     workspaceIssuer?: string;
     multiple?: boolean;
     hostedDomain?: string;
+    secondIssuer?: string;
     secondSystem?: boolean;
+    secondEmailTrust?: "claim" | "always" | "never";
+    bootstrapAdmin?: string;
+    database?: TestDatabase;
   }) {
-    await setRegistration(opts.registration, opts.allowedDomains);
+    const database = opts.database ?? testDb;
+    await setRegistration(opts.registration, opts.allowedDomains, database.ownerDb);
     return startHttpTestApp((baseUrl) => {
       const config = buildConfig({
         baseUrl,
         workspaceIssuer: opts.workspaceIssuer,
         multiple: opts.multiple,
         hostedDomain: opts.hostedDomain,
+        secondIssuer: opts.secondIssuer,
         secondSystem: opts.secondSystem,
+        secondEmailTrust: opts.secondEmailTrust,
+        bootstrapAdmin: opts.bootstrapAdmin,
       });
       const capturedLogs: string[] = [];
       const logger = {
@@ -412,12 +439,12 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           );
         },
       };
-      const auth = createApiAuth({ config, db: appDb, clock, logger });
-      const resolveActor = createAuthSessionResolver(auth, appDb, clock);
+      const auth = createApiAuth({ config, db: database.appDb, clock, logger });
+      const resolveActor = createAuthSessionResolver(auth, database.appDb, clock);
       const app = createApp({
-        boss: createTestBoss(testDb),
+        boss: createTestBoss(database),
         config,
-        db: appDb,
+        db: database.appDb,
         clock,
         auth,
         resolveActor,
@@ -430,12 +457,78 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
             })
             .get("/test/owner-only/:entitlementId", async ({ request, params }) => {
               const actor = assertUserActor(await resolveActor(request));
-              await requireOwnerOf(appDb, actor, Number(params.entitlementId));
+              await requireOwnerOf(database.appDb, actor, Number(params.entitlementId));
               return { ok: true, personId: actor.personId };
             }),
       });
       return { app, auth, config, capturedLogs };
     });
+  }
+
+  async function countAuthTableRows(db: DopuskDatabase = appDb) {
+    const [person, authUser, authAccount, authSession] = await Promise.all([
+      db
+        .selectFrom("person")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("auth_user")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("auth_account")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("auth_session")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .executeTakeFirstOrThrow(),
+    ]);
+    return {
+      person: Number(person.count),
+      authUser: Number(authUser.count),
+      authAccount: Number(authAccount.count),
+      authSession: Number(authSession.count),
+    };
+  }
+
+  // Stops right before 022, so that migration still runs here after later ones are added.
+  async function createDatabaseBeforeEmailMigration() {
+    await sql`CREATE DATABASE auth_email_upgrade`.execute(testDb.ownerDb);
+    const inUpgradeDatabase = (connectionString: string) => {
+      const url = new URL(connectionString);
+      url.pathname = "/auth_email_upgrade";
+      return url.toString();
+    };
+    const url = inUpgradeDatabase(testDb.url);
+    const appUrl = inUpgradeDatabase(testDb.appUrl);
+    const ownerPool = createServicePool({ connectionString: url });
+    const appPool = createServicePool({ connectionString: appUrl });
+    const database = {
+      url,
+      appUrl,
+      ownerPool,
+      appPool,
+      ownerDb: createKysely(ownerPool),
+      appDb: createKysely(appPool),
+      stop: async () => {
+        await database.appDb.destroy();
+        await database.ownerDb.destroy();
+      },
+    };
+    const migrator = new Migrator({
+      db: database.ownerDb,
+      provider: new FileMigrationProvider({
+        fs,
+        path,
+        migrationFolder: path.join(
+          path.dirname(Bun.resolveSync("@dopusk/db", import.meta.dir)),
+          "migrations",
+        ),
+      }),
+    });
+    expect((await migrator.migrateTo("021_external_account_synced_email")).error).toBeUndefined();
+    return { database, migrator };
   }
 
   beforeAll(async () => {
@@ -510,6 +603,35 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         firstName: "Multi",
         lastName: username,
       });
+    }
+
+    for (const [fixture, username, emailVerified] of [
+      [kc, "linkverified", true],
+      [secondKc, "linkverified", true],
+      [kc, "linkunverified", true],
+      [secondKc, "linkunverified", false],
+      [kc, "linknever", true],
+      [secondKc, "linknever", true],
+      [kc, "linkalways", true],
+      [secondKc, "linkalways", false],
+      [secondKc, "firstalways", false],
+      [secondKc, "bootnever", true],
+      [kc, "linkbanned", true],
+      [secondKc, "linkbanned", true],
+      [kc, "linkdisabled", true],
+      [secondKc, "linkdisabled", true],
+      [kc, "spacescase", true],
+      [kc, "linkauditfail", true],
+      [secondKc, "linkauditfail", true],
+    ] as const) {
+      const id = await createKeycloakUser(fixture, {
+        username,
+        email: `${username}@example.com`,
+        emailVerified,
+        firstName: "Link",
+        lastName: username,
+      });
+      if (username === "spacescase") extraUsers[username] = id;
     }
 
     extraUsers.outsider = await createKeycloakUser(kc, {
@@ -593,6 +715,158 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
 
   afterAll(async () => {
     await Promise.all([kc?.stop().catch(() => {}), testDb?.stop().catch(() => {})]);
+  }, 60_000);
+
+  it("links migrated legacy emails on a trusted HTTP callback and rejects untrusted email", async () => {
+    const cases = [
+      {
+        id: "space",
+        legacy: " Legacy.Callback.Space@Example.COM ",
+        email: "legacy.callback.space@example.com",
+      },
+      {
+        id: "tab",
+        legacy: "\tLegacy.Callback.Tab@Example.COM\t",
+        email: "legacy.callback.tab@example.com",
+      },
+      {
+        id: "nbsp",
+        legacy: "\u00A0Legacy.Callback.Nbsp@Example.COM\u00A0",
+        email: "legacy.callback.nbsp@example.com",
+      },
+      {
+        id: "nfd",
+        legacy: "Legacy.Callback.Jose\u0301@Example.COM",
+        email: "legacy.callback.jos\u00E9@example.com",
+      },
+      {
+        id: "untrusted",
+        legacy: " Legacy.Callback.Untrusted@Example.COM ",
+        email: "legacy.callback.untrusted@example.com",
+      },
+    ] as const;
+    const { database, migrator } = await createDatabaseBeforeEmailMigration();
+    for (const item of cases) {
+      const person = await database.ownerDb
+        .insertInto("person")
+        .values({ login: `migrated-${item.id}`, full_name: "Migrated User" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await database.ownerDb
+        .insertInto("auth_user")
+        .values({
+          id: `migrated-${item.id}`,
+          name: "Migrated User",
+          email: item.legacy,
+          email_verified: true,
+          person_id: person.id,
+          locale: "en",
+        })
+        .execute();
+      await database.ownerDb
+        .insertInto("auth_account")
+        .values({
+          id: `old-account-${item.id}`,
+          user_id: `migrated-${item.id}`,
+          provider_id: "keycloak",
+          account_id: `old-sub-${item.id}`,
+        })
+        .execute();
+    }
+    expect((await migrator.migrateTo("022_auth_user_email_identity")).error).toBeUndefined();
+    // Anything numbered after 022, so the server meets the current schema.
+    await migrateToLatest(database.ownerDb);
+    const { systems } = buildConfig({ baseUrl: "http://127.0.0.1:3000", multiple: true });
+    await syncTargetSystems(database.ownerDb, systems);
+    await prepareTestQueue(database);
+    const provider = startWorkspaceProvider();
+    try {
+      const srv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: provider.issuer,
+        secondEmailTrust: "claim",
+        database,
+      });
+      try {
+        for (const item of cases) {
+          const before = await countAuthTableRows(database.appDb);
+          const jar = new CookieJar();
+          const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: srv.baseUrl },
+            body: JSON.stringify({
+              provider: "second",
+              callbackURL: "/",
+              errorCallbackURL: "/login",
+            }),
+            redirect: "manual",
+          });
+          expect(init.status).toBe(200);
+          jar.updateFromResponse(init);
+          const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+          const callback = await fetch(
+            provider.callbackUrl(authorizeUrl, {
+              sub: `migrated-second-${item.id}`,
+              email: item.email,
+              emailVerified: item.id !== "untrusted",
+            }),
+            { headers: { cookie: jar.header() }, redirect: "manual" },
+          );
+          expect(callback.status).toBe(302);
+          jar.updateFromResponse(callback);
+          if (item.id === "untrusted") {
+            expect(jar.has("better-auth.session_token")).toBe(false);
+            expect(
+              new URL(
+                requireValue(callback.headers.get("location"), "redirect"),
+                srv.baseUrl,
+              ).searchParams.get("error"),
+            ).toBe("account_not_linked");
+            expect(await countAuthTableRows(database.appDb)).toEqual(before);
+            continue;
+          }
+          expect(jar.has("better-auth.session_token"), item.id).toBe(true);
+          const user = await database.ownerDb
+            .selectFrom("auth_user")
+            .select(["id", "email"])
+            .where("id", "=", `migrated-${item.id}`)
+            .executeTakeFirstOrThrow();
+          expect(user.email).toBe(item.email);
+          expect((await countAuthTableRows(database.appDb)).authUser).toBe(before.authUser);
+          const accounts = await database.ownerDb
+            .selectFrom("auth_account")
+            .select(["provider_id", "account_id"])
+            .where("user_id", "=", user.id)
+            .orderBy("provider_id")
+            .execute();
+          expect(accounts).toEqual([
+            { provider_id: "keycloak", account_id: `old-sub-${item.id}` },
+            { provider_id: "second", account_id: `migrated-second-${item.id}` },
+          ]);
+          const audits = await database.ownerDb
+            .selectFrom("audit_event")
+            .select("details")
+            .where("action", "=", "auth_account.linked")
+            .execute();
+          expect(
+            audits.some(
+              ({ details }) =>
+                typeof details === "object" &&
+                details !== null &&
+                !Array.isArray(details) &&
+                details.userId === user.id &&
+                details.providerId === "second",
+            ),
+          ).toBe(true);
+        }
+      } finally {
+        await srv.stop();
+      }
+    } finally {
+      provider.stop();
+      await database.stop();
+    }
   }, 60_000);
 
   it("lists both providers and creates a session through each realm", async () => {
@@ -1635,6 +1909,747 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       expect(allLogs).not.toContain(kc.signInClient.clientSecret);
       expect(allLogs).not.toContain(TEST_SESSION_SECRET);
     } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("links a second provider account by trusted verified email, writes an audit event, and stores no tokens", async () => {
+    const srv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "claim",
+    });
+    try {
+      const firstSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "keycloak",
+        username: "linkverified",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(firstSignIn.hasSessionCookie).toBe(true);
+      expect(firstSignIn.redirectLocation).toBe("/");
+
+      const linkedSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkverified",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(linkedSignIn.callbackStatus).toBe(302);
+      expect(linkedSignIn.redirectLocation).toBe("/");
+      expect(linkedSignIn.hasSessionCookie).toBe(true);
+
+      const users = await appDb
+        .selectFrom("auth_user")
+        .select(["id", "person_id"])
+        .where("email", "=", "linkverified@example.com")
+        .execute();
+      expect(users).toHaveLength(1);
+      const userId = requireValue(users[0]?.id, "linkverified auth_user.id");
+
+      const accounts = await appDb
+        .selectFrom("auth_account")
+        .select([
+          "provider_id",
+          "account_id",
+          "access_token",
+          "refresh_token",
+          "id_token",
+          "password",
+        ])
+        .where("user_id", "=", userId)
+        .orderBy("provider_id")
+        .execute();
+      expect(accounts).toHaveLength(2);
+      expect(accounts.map((row) => row.provider_id)).toEqual(["keycloak", "second"]);
+      for (const account of accounts) {
+        expect(account.access_token).toBeNull();
+        expect(account.refresh_token).toBeNull();
+        expect(account.id_token).toBeNull();
+        expect(account.password).toBeNull();
+      }
+
+      const linkAudits = await appDb
+        .selectFrom("audit_event")
+        .select(["action", "object_type", "details"])
+        .where("action", "=", "auth_account.linked")
+        .execute();
+      const matchingAudit = linkAudits.find(
+        (event) =>
+          typeof event.details === "object" &&
+          event.details !== null &&
+          !Array.isArray(event.details) &&
+          event.details.userId === userId &&
+          event.details.providerId === "second",
+      );
+      expect(matchingAudit).toBeDefined();
+      expect(matchingAudit?.object_type).toBe("auth_user");
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("refuses account linking with account_not_linked for emailTrust: never or unverified email", async () => {
+    const seedSrv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "claim",
+    });
+    try {
+      expect(
+        (
+          await signInViaKeycloak({
+            appBaseUrl: seedSrv.baseUrl,
+            provider: "keycloak",
+            username: "linkunverified",
+            password: TEST_USER_PASSWORD,
+          })
+        ).hasSessionCookie,
+      ).toBe(true);
+      expect(
+        (
+          await signInViaKeycloak({
+            appBaseUrl: seedSrv.baseUrl,
+            provider: "keycloak",
+            username: "linknever",
+            password: TEST_USER_PASSWORD,
+          })
+        ).hasSessionCookie,
+      ).toBe(true);
+
+      const beforeUnverifiedCounts = await countAuthTableRows();
+      const unverifiedRes = await signInViaKeycloak({
+        appBaseUrl: seedSrv.baseUrl,
+        provider: "second",
+        username: "linkunverified",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(unverifiedRes.hasSessionCookie).toBe(false);
+      expect(unverifiedRes.redirectLocation).toContain("error=account_not_linked");
+      expect(await countAuthTableRows()).toEqual(beforeUnverifiedCounts);
+
+      const unverifiedUser = await appDb
+        .selectFrom("auth_user")
+        .select("id")
+        .where("email", "=", "linkunverified@example.com")
+        .executeTakeFirstOrThrow();
+      const unverifiedAccounts = await appDb
+        .selectFrom("auth_account")
+        .select("provider_id")
+        .where("user_id", "=", unverifiedUser.id)
+        .execute();
+      expect(unverifiedAccounts).toEqual([{ provider_id: "keycloak" }]);
+    } finally {
+      await seedSrv.stop();
+    }
+
+    const neverSrv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "never",
+    });
+    try {
+      const beforeNeverCounts = await countAuthTableRows();
+      const neverRes = await signInViaKeycloak({
+        appBaseUrl: neverSrv.baseUrl,
+        provider: "second",
+        username: "linknever",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(neverRes.hasSessionCookie).toBe(false);
+      expect(neverRes.redirectLocation).toContain("error=account_not_linked");
+      expect(await countAuthTableRows()).toEqual(beforeNeverCounts);
+
+      const neverUser = await appDb
+        .selectFrom("auth_user")
+        .select("id")
+        .where("email", "=", "linknever@example.com")
+        .executeTakeFirstOrThrow();
+      const neverAccounts = await appDb
+        .selectFrom("auth_account")
+        .select("provider_id")
+        .where("user_id", "=", neverUser.id)
+        .execute();
+      expect(neverAccounts).toEqual([{ provider_id: "keycloak" }]);
+    } finally {
+      await neverSrv.stop();
+    }
+  }, 60_000);
+
+  it("accepts an unverified email under emailTrust: always for domain sign-in and account linking", async () => {
+    const seedSrv = await startTestServer({ registration: "open" });
+    try {
+      expect(
+        (
+          await signInViaKeycloak({
+            appBaseUrl: seedSrv.baseUrl,
+            provider: "keycloak",
+            username: "linkalways",
+            password: TEST_USER_PASSWORD,
+          })
+        ).hasSessionCookie,
+      ).toBe(true);
+    } finally {
+      await seedSrv.stop();
+    }
+
+    const srv = await startTestServer({
+      registration: "domain",
+      allowedDomains: ["example.com"],
+      multiple: true,
+      secondEmailTrust: "always",
+    });
+    try {
+      const firstSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "firstalways",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(firstSignIn.hasSessionCookie).toBe(true);
+      expect(firstSignIn.redirectLocation).toBe("/");
+
+      const firstUser = await appDb
+        .selectFrom("auth_user")
+        .select(["email_verified", "person_id"])
+        .where("email", "=", "firstalways@example.com")
+        .executeTakeFirstOrThrow();
+      expect(firstUser.email_verified).toBe(true);
+
+      const linkSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkalways",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(linkSignIn.hasSessionCookie).toBe(true);
+      expect(linkSignIn.redirectLocation).toBe("/");
+
+      const linkedUser = await appDb
+        .selectFrom("auth_user")
+        .select("id")
+        .where("email", "=", "linkalways@example.com")
+        .executeTakeFirstOrThrow();
+      const linkedAccounts = await appDb
+        .selectFrom("auth_account")
+        .select(["provider_id", "access_token", "refresh_token", "id_token", "password"])
+        .where("user_id", "=", linkedUser.id)
+        .orderBy("provider_id")
+        .execute();
+      expect(linkedAccounts.map((row) => row.provider_id)).toEqual(["keycloak", "second"]);
+      for (const account of linkedAccounts) {
+        expect(account.access_token).toBeNull();
+        expect(account.refresh_token).toBeNull();
+        expect(account.id_token).toBeNull();
+        expect(account.password).toBeNull();
+      }
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("does not apply bootstrapAdmin through a provider with emailTrust: never", async () => {
+    const existingAdmins = await appDb
+      .selectFrom("auth_user")
+      .select("id")
+      .where("role", "=", "admin")
+      .execute();
+    expect(existingAdmins).toHaveLength(0);
+
+    const closedSrv = await startTestServer({
+      registration: "closed",
+      multiple: true,
+      secondEmailTrust: "never",
+      bootstrapAdmin: "bootnever@example.com",
+    });
+    try {
+      const closedRes = await signInViaKeycloak({
+        appBaseUrl: closedSrv.baseUrl,
+        provider: "second",
+        username: "bootnever",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(closedRes.hasSessionCookie).toBe(false);
+      expect(closedRes.redirectLocation).toContain("error=registration_closed");
+    } finally {
+      await closedSrv.stop();
+    }
+
+    const openSrv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "never",
+      bootstrapAdmin: "bootnever@example.com",
+    });
+    try {
+      const openRes = await signInViaKeycloak({
+        appBaseUrl: openSrv.baseUrl,
+        provider: "second",
+        username: "bootnever",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(openRes.hasSessionCookie).toBe(true);
+      const user = await appDb
+        .selectFrom("auth_user")
+        .select(["role", "email_verified"])
+        .where("email", "=", "bootnever@example.com")
+        .executeTakeFirstOrThrow();
+      expect(user.role).toBe("user");
+      expect(user.email_verified).toBe(false);
+    } finally {
+      await openSrv.stop();
+    }
+  }, 60_000);
+
+  it("refuses account linking for a blocked user or disabled person", async () => {
+    const srv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "claim",
+    });
+    try {
+      expect(
+        (
+          await signInViaKeycloak({
+            appBaseUrl: srv.baseUrl,
+            provider: "keycloak",
+            username: "linkbanned",
+            password: TEST_USER_PASSWORD,
+          })
+        ).hasSessionCookie,
+      ).toBe(true);
+      expect(
+        (
+          await signInViaKeycloak({
+            appBaseUrl: srv.baseUrl,
+            provider: "keycloak",
+            username: "linkdisabled",
+            password: TEST_USER_PASSWORD,
+          })
+        ).hasSessionCookie,
+      ).toBe(true);
+
+      const bannedUser = await appDb
+        .selectFrom("auth_user")
+        .select("id")
+        .where("email", "=", "linkbanned@example.com")
+        .executeTakeFirstOrThrow();
+      await ownerDb
+        .updateTable("auth_user")
+        .set({ banned: true, ban_reason: "policy" })
+        .where("id", "=", bannedUser.id)
+        .execute();
+
+      const bannedLinkRes = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkbanned",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(bannedLinkRes.hasSessionCookie).toBe(false);
+      expect(bannedLinkRes.redirectLocation).toContain("error=sign_in_blocked");
+      expect(
+        await appDb
+          .selectFrom("auth_account")
+          .select("provider_id")
+          .where("user_id", "=", bannedUser.id)
+          .execute(),
+      ).toEqual([{ provider_id: "keycloak" }]);
+
+      const disabledUser = await appDb
+        .selectFrom("auth_user")
+        .select(["id", "person_id"])
+        .where("email", "=", "linkdisabled@example.com")
+        .executeTakeFirstOrThrow();
+      const disabledPersonId = requireValue(disabledUser.person_id, "linkdisabled.person_id");
+      await ownerDb
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", disabledPersonId)
+        .execute();
+
+      const disabledLinkRes = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkdisabled",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(disabledLinkRes.hasSessionCookie).toBe(false);
+      expect(disabledLinkRes.redirectLocation).toContain("error=person_disabled");
+      expect(
+        await appDb
+          .selectFrom("auth_account")
+          .select("provider_id")
+          .where("user_id", "=", disabledUser.id)
+          .execute(),
+      ).toEqual([{ provider_id: "keycloak" }]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it.each([
+    { trust: "never", verified: true },
+    { trust: "claim", verified: false },
+  ] as const)(
+    "refuses an email collision through an external account with $trust trust",
+    async ({ trust, verified }) => {
+      const provider = startWorkspaceProvider();
+      const srv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: provider.issuer,
+        secondSystem: true,
+        secondEmailTrust: trust,
+      });
+      try {
+        const existing = await ownerDb
+          .insertInto("person")
+          .values({ login: `legacy-owner-${trust}`, full_name: "Legacy Owner" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await ownerDb
+          .insertInto("auth_user")
+          .values({
+            id: `legacy-owner-${trust}`,
+            name: "Legacy Owner",
+            email: `legacy-${trust}@example.com`,
+            email_verified: true,
+            person_id: existing.id,
+            locale: "en",
+          })
+          .execute();
+        const other = await ownerDb
+          .insertInto("person")
+          .values({ login: `legacy-other-${trust}`, full_name: "Legacy Other" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        const system = await ownerDb
+          .selectFrom("target_system")
+          .select("id")
+          .where("code", "=", "second")
+          .executeTakeFirstOrThrow();
+        await ownerDb
+          .insertInto("external_account")
+          .values({
+            system_id: system.id,
+            external_id: `legacy-sub-${trust}`,
+            login: `legacy-other-${trust}`,
+            person_id: other.id,
+            created_by_dopusk: true,
+          })
+          .execute();
+        const before = await countAuthTableRows();
+        const jar = new CookieJar();
+        const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: srv.baseUrl },
+          body: JSON.stringify({
+            provider: "second",
+            callbackURL: "/",
+            errorCallbackURL: "/login",
+          }),
+          redirect: "manual",
+        });
+        expect(init.status).toBe(200);
+        jar.updateFromResponse(init);
+        const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+        const callback = await fetch(
+          provider.callbackUrl(authorizeUrl, {
+            sub: `legacy-sub-${trust}`,
+            email: `legacy-${trust}@example.com`,
+            emailVerified: verified,
+          }),
+          { headers: { cookie: jar.header() }, redirect: "manual" },
+        );
+        expect(callback.status).toBe(302);
+        jar.updateFromResponse(callback);
+        expect(jar.has("better-auth.session_token")).toBe(false);
+        const location = requireValue(callback.headers.get("location"), "Second provider redirect");
+        expect(new URL(location, srv.baseUrl).searchParams.get("error")).toBe("account_not_linked");
+        expect(await countAuthTableRows()).toEqual(before);
+      } finally {
+        await srv.stop();
+        provider.stop();
+      }
+    },
+    60_000,
+  );
+
+  it("normalizes provider email with spaces and mixed case and refuses untrusted linking in open mode without creating rows", async () => {
+    const secondProvider = startWorkspaceProvider();
+    try {
+      const signInSecond = async (baseUrl: string, profile: WorkspaceProfile) => {
+        const jar = new CookieJar();
+        const init = await fetch(`${baseUrl}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: baseUrl },
+          body: JSON.stringify({
+            provider: "second",
+            callbackURL: "/",
+            errorCallbackURL: "/login",
+          }),
+          redirect: "manual",
+        });
+        expect(init.status).toBe(200);
+        jar.updateFromResponse(init);
+        const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+        const callbackUrl = secondProvider.callbackUrl(authorizeUrl, profile);
+        const callback = await fetch(callbackUrl, {
+          headers: { cookie: jar.header() },
+          redirect: "manual",
+        });
+        expect(callback.status).toBe(302);
+        jar.updateFromResponse(callback);
+        return {
+          location: requireValue(callback.headers.get("location"), "Second provider redirect"),
+          hasSession: jar.has("better-auth.session_token"),
+        };
+      };
+
+      const neverSrv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: secondProvider.issuer,
+        secondEmailTrust: "never",
+      });
+      try {
+        expect(
+          (
+            await signInViaKeycloak({
+              appBaseUrl: neverSrv.baseUrl,
+              provider: "keycloak",
+              username: "spacescase",
+              password: TEST_USER_PASSWORD,
+            })
+          ).hasSessionCookie,
+        ).toBe(true);
+
+        const beforeNeverCounts = await countAuthTableRows();
+        const neverRes = await signInSecond(neverSrv.baseUrl, {
+          sub: "second-spaces-never",
+          email: " SpacesCase@Example.COM ",
+          emailVerified: true,
+        });
+        expect(neverRes.hasSession).toBe(false);
+        expect(new URL(neverRes.location, neverSrv.baseUrl).searchParams.get("error")).toBe(
+          "account_not_linked",
+        );
+        expect(await countAuthTableRows()).toEqual(beforeNeverCounts);
+      } finally {
+        await neverSrv.stop();
+      }
+
+      const claimSrv = await startTestServer({
+        registration: "open",
+        multiple: true,
+        secondIssuer: secondProvider.issuer,
+        secondEmailTrust: "claim",
+      });
+      try {
+        const beforeClaimUnverifiedCounts = await countAuthTableRows();
+        const claimUnverifiedRes = await signInSecond(claimSrv.baseUrl, {
+          sub: "second-spaces-claim-unverified",
+          email: " SpacesCase@Example.COM ",
+          emailVerified: false,
+        });
+        expect(claimUnverifiedRes.hasSession).toBe(false);
+        expect(
+          new URL(claimUnverifiedRes.location, claimSrv.baseUrl).searchParams.get("error"),
+        ).toBe("account_not_linked");
+        expect(await countAuthTableRows()).toEqual(beforeClaimUnverifiedCounts);
+
+        // Verified email with spaces and uppercase normalizes and links to the existing user.
+        const claimVerifiedRes = await signInSecond(claimSrv.baseUrl, {
+          sub: "second-spaces-claim-verified",
+          email: " SpacesCase@Example.COM ",
+          emailVerified: true,
+        });
+        expect(claimVerifiedRes).toEqual({ location: "/", hasSession: true });
+
+        const users = await appDb
+          .selectFrom("auth_user")
+          .select(["id", "person_id"])
+          .where("email", "=", "spacescase@example.com")
+          .execute();
+        expect(users).toHaveLength(1);
+        const userId = requireValue(users[0]?.id, "spacescase auth_user.id");
+        const accounts = await appDb
+          .selectFrom("auth_account")
+          .select(["provider_id", "account_id"])
+          .where("user_id", "=", userId)
+          .orderBy("provider_id")
+          .execute();
+        expect(accounts).toEqual([
+          {
+            provider_id: "keycloak",
+            account_id: requireValue(extraUsers.spacescase, "spacescase"),
+          },
+          { provider_id: "second", account_id: "second-spaces-claim-verified" },
+        ]);
+
+        // First sign-in with spaces and mixed case persists a normalized email.
+        const firstSpaceRes = await signInSecond(claimSrv.baseUrl, {
+          sub: "second-first-spaces",
+          email: " FirstSpace@Example.COM ",
+          emailVerified: true,
+        });
+        expect(firstSpaceRes).toEqual({ location: "/", hasSession: true });
+        const firstUser = await appDb
+          .selectFrom("auth_user")
+          .innerJoin("person", "person.id", "auth_user.person_id")
+          .select(["auth_user.email as user_email", "person.email as person_email"])
+          .where("auth_user.email", "=", "firstspace@example.com")
+          .executeTakeFirstOrThrow();
+        expect(firstUser).toEqual({
+          user_email: "firstspace@example.com",
+          person_email: "firstspace@example.com",
+        });
+
+        // First sign-in with tabs, NBSP, and NFD persists a trimmed NFC lowercase email.
+        const firstUnicodeRes = await signInSecond(claimSrv.baseUrl, {
+          sub: "second-first-unicode",
+          email: "\t\u00A0Jose\u0301@Example.COM\u00A0",
+          emailVerified: true,
+        });
+        expect(firstUnicodeRes).toEqual({ location: "/", hasSession: true });
+        const firstUnicodeUser = await appDb
+          .selectFrom("auth_user")
+          .innerJoin("person", "person.id", "auth_user.person_id")
+          .select(["auth_user.email as user_email", "person.email as person_email"])
+          .where("auth_user.email", "=", "jos\u00E9@example.com")
+          .executeTakeFirstOrThrow();
+        expect(firstUnicodeUser).toEqual({
+          user_email: "jos\u00E9@example.com",
+          person_email: "jos\u00E9@example.com",
+        });
+      } finally {
+        await claimSrv.stop();
+      }
+    } finally {
+      secondProvider.stop();
+    }
+  }, 60_000);
+
+  it("rolls back account linking when audit fails and links atomically on retry", async () => {
+    const srv = await startTestServer({
+      registration: "open",
+      multiple: true,
+      secondEmailTrust: "claim",
+    });
+    const dropAuditTrigger = async () => {
+      await sql`DROP TRIGGER IF EXISTS test_fail_auth_account_linked_audit_trg ON audit_event`.execute(
+        ownerDb,
+      );
+      await sql`DROP FUNCTION IF EXISTS test_fail_auth_account_linked_audit()`.execute(ownerDb);
+    };
+    try {
+      const firstSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "keycloak",
+        username: "linkauditfail",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(firstSignIn.hasSessionCookie).toBe(true);
+
+      const user = await appDb
+        .selectFrom("auth_user")
+        .select("id")
+        .where("email", "=", "linkauditfail@example.com")
+        .executeTakeFirstOrThrow();
+      const beforeFailCounts = await countAuthTableRows();
+      const beforeLinkedAudits = await appDb
+        .selectFrom("audit_event")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("action", "=", "auth_account.linked")
+        .executeTakeFirstOrThrow();
+
+      await sql`
+        CREATE OR REPLACE FUNCTION test_fail_auth_account_linked_audit()
+        RETURNS trigger AS $$
+        BEGIN
+          IF NEW.action = 'auth_account.linked' THEN
+            RAISE EXCEPTION 'audit unavailable';
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql
+      `.execute(ownerDb);
+      await sql`
+        CREATE TRIGGER test_fail_auth_account_linked_audit_trg
+        BEFORE INSERT ON audit_event
+        FOR EACH ROW
+        EXECUTE FUNCTION test_fail_auth_account_linked_audit()
+      `.execute(ownerDb);
+
+      const failedLink = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkauditfail",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(failedLink.callbackStatus).toBe(302);
+      expect(failedLink.hasSessionCookie).toBe(false);
+      expect(failedLink.redirectLocation).toContain("error=");
+
+      expect(
+        await appDb
+          .selectFrom("auth_account")
+          .select("provider_id")
+          .where("user_id", "=", user.id)
+          .execute(),
+      ).toEqual([{ provider_id: "keycloak" }]);
+      expect(await countAuthTableRows()).toEqual(beforeFailCounts);
+      const afterFailLinkedAudits = await appDb
+        .selectFrom("audit_event")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("action", "=", "auth_account.linked")
+        .executeTakeFirstOrThrow();
+      expect(Number(afterFailLinkedAudits.count)).toBe(Number(beforeLinkedAudits.count));
+
+      await dropAuditTrigger();
+
+      const retryLink = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        provider: "second",
+        username: "linkauditfail",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(retryLink.callbackStatus).toBe(302);
+      expect(retryLink.redirectLocation).toBe("/");
+      expect(retryLink.hasSessionCookie).toBe(true);
+
+      const linkedAccounts = await appDb
+        .selectFrom("auth_account")
+        .select(["provider_id", "access_token", "refresh_token", "id_token", "password"])
+        .where("user_id", "=", user.id)
+        .orderBy("provider_id")
+        .execute();
+      expect(linkedAccounts.map((row) => row.provider_id)).toEqual(["keycloak", "second"]);
+      for (const account of linkedAccounts) {
+        expect(account.access_token).toBeNull();
+        expect(account.refresh_token).toBeNull();
+        expect(account.id_token).toBeNull();
+        expect(account.password).toBeNull();
+      }
+
+      const linkAudits = await appDb
+        .selectFrom("audit_event")
+        .select(["action", "object_type", "details"])
+        .where("action", "=", "auth_account.linked")
+        .execute();
+      const matchingAudit = linkAudits.find(
+        (event) =>
+          typeof event.details === "object" &&
+          event.details !== null &&
+          !Array.isArray(event.details) &&
+          event.details.userId === user.id &&
+          event.details.providerId === "second",
+      );
+      expect(matchingAudit).toBeDefined();
+      expect(matchingAudit?.object_type).toBe("auth_user");
+    } finally {
+      await dropAuditTrigger();
       await srv.stop();
     }
   }, 60_000);

@@ -2,10 +2,10 @@ import { systemClock } from "@dopusk/config";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import type { AdminUser, UserRole } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import { sql, type Transaction } from "kysely";
+import type { Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
-import { isUserBanned, requireAdmin } from "../auth";
+import { findEmailIdentity, isUserBanned, normalizeEmail, requireAdmin } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import type { OutboxService } from "../outbox";
@@ -118,7 +118,7 @@ export async function cliSetUserRole(
   db: DopuskDatabase,
   params: CliSetUserRoleParams,
 ): Promise<CliSetUserRoleResult> {
-  const normalizedEmail = params.email.trim().toLowerCase();
+  const normalizedEmail = normalizeEmail(params.email);
   if (normalizedEmail.length === 0 || normalizedEmail.includes("\0")) {
     throw new AppError("validation", "Email is required", {
       issues: [{ path: "email", message: "Valid email is required" }],
@@ -138,12 +138,15 @@ export async function cliSetUserRole(
       secretValues: params.secretValues,
     },
     async ({ trx, audit: record }) => {
-      const target = await trx
-        .selectFrom("auth_user")
-        .select(["id", "email", "role", "person_id"])
-        .where(sql`lower(${sql.ref("email")})`, "=", normalizedEmail)
-        .forUpdate()
-        .executeTakeFirst();
+      const identity = await findEmailIdentity(trx, normalizedEmail);
+      const target = identity.user
+        ? await trx
+            .selectFrom("auth_user")
+            .select(["id", "email", "role", "person_id"])
+            .where("id", "=", identity.user.id)
+            .forUpdate()
+            .executeTakeFirst()
+        : undefined;
 
       if (!target) {
         throw new AppError("not_found", `User "${params.email.trim()}" not found`);

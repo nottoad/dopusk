@@ -124,6 +124,7 @@
               "clientId": { "type": "string", "minLength": 1 },
               "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
               "system": { "type": "string", "minLength": 1 },
+              "emailTrust": { "type": "string", "enum": ["claim", "always", "never"] },
               "hostedDomain": { "type": "string", "format": "hostname" },
               "scopes": {
                 "type": "array",
