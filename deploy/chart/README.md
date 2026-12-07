@@ -51,6 +51,8 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `db.maxConnections` | `10` | Connections each process opens to PostgreSQL |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
 | `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
+| `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider, shown on the sign-in page |
+| `auth.providers[].type` | `oidc` | Sign-in protocol of the provider; only `oidc` is accepted |
 | `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
 | `auth.providers[].require` | unset | Optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in |
 | `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |

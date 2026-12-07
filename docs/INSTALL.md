@@ -350,6 +350,35 @@ when they have no catalog grant. Groups with indirect members can be observed.
 A current snapshot must show direct membership only before enabling automatic
 enforcement. Rotate the key as described in [ADR-0005](adr/0005-google-workspace-service-account.md).
 
+### GitHub
+
+dopusk connects to GitHub through a GitHub App installed on the target organization, never through a personal access token ([ADR-0006](adr/0006-github-app.md)). Grant the App the organization **Members: read** permission for snapshots and import, or **Members: write** when dopusk also grants and revokes membership. The worker signs its requests with the App's private key and requests installation tokens itself.
+
+- `connection.org` is the organization login.
+- Set `connection.appId` (the numeric App ID) or `connection.clientId` (the App's client ID): exactly one of the two is required, and the worker uses it as the issuer of its authentication JWT.
+- `connection.installationId` is optional. The worker always looks up the installation of the organization; when the ID is set, it also checks that the installation matches and otherwise fails with `system_denied`, which pins the connection to one installation of the App. [Finding the installation ID](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
+- `connection.scope.teams` limits the teams dopusk may manage: omit it for all teams, set `[]` for none. `scope.org: false` excludes the organization membership object while keeping the account directory; `scope.org: true` is required to grant or revoke direct organization membership and to offboard accounts from the organization. `connection.protectedAccounts` and `connection.import.excludeTeams` / `excludeAccounts` protect and skip accounts and teams as in other connectors. `connection.baseUrl` defaults to `https://api.github.com`.
+- Store the App's RSA private key (PEM) in the worker's Secret under the variable named in `secrets.privateKeyEnv`; with Helm, that is the Secret named by `secrets.worker.existingSecret`. The key has no expiry date: rotate it by replacing the secret, restarting `worker`, checking the connection and retiring the previous key in GitHub.
+
+```yaml
+systems:
+  - code: github
+    name: GitHub
+    type: github
+    connection:
+      baseUrl: https://api.github.com
+      org: example
+      appId: 123456
+      installationId: 654321
+      scope:
+        teams: [platform]
+    secrets:
+      privateKeyEnv: DOPUSK_GITHUB_KEY
+    reconcileCeiling: observe
+```
+
+Start with the ceiling in `observe`. GitHub memberships have no expiry field, so a stopped `worker` delays revocation of time-limited grants until it resumes. See [ADOPTION.md §5 (GitHub)](ADOPTION.md#github) for the access paths outside dopusk to review before enabling `enforce`.
+
 ### 4. Secrets
 
 The three Secrets of the table above must exist in the release namespace before the first install or sync: the `migrate` Job is a pre-install hook, it starts before every plain resource of the release and would wait for a Secret that is not there yet. There are two ways; use one of them.
@@ -766,6 +795,7 @@ Valid event names for `notify.routes` (in addition to `"*"`):
 | `item.approved` | Request item approved |
 | `item.rejected` | Request item rejected |
 | `grant.active` | Grant provisioned and active in the target system |
+| `grant.level_change_failed` | A requested change of the grant's access level failed |
 | `grant.failed` | Grant provisioning failed |
 | `revoke.failed` | Grant revocation failed |
 | `grant.expiry_reminder` | Grant is approaching expiry |
@@ -775,8 +805,13 @@ Valid event names for `notify.routes` (in addition to `"*"`):
 | `drift.detected` | Drift detected between expected and actual access |
 | `drift.extra_removed` | Extra external access removed by drift enforcement |
 | `drift.regrant_failed` | Failed to restore missing expected access during drift enforcement |
+| `drift.account_enabled` | Linked account re-enabled from an account-state drift item |
+| `drift.account_disabled` | Linked account disabled from an account-state drift item |
+| `drift.account_failed` | Enabling or disabling a linked account from an account-state drift item failed permanently or ran out of retries |
 | `secret.expiring` | System connector secret is approaching expiry |
 | `secret.rejected` | System connector secret rejected by the target system |
+| `vpn.device_created` | VPN device created for a browser profile order (email-only; never routed to a notification channel) |
+| `vpn.profile_failed` | A VPN profile could not be delivered by email; the undelivered device is revoked |
 | `role.granted` | Administrator role granted in the panel |
 | `role.removed` | Administrator role removed in the panel |
 | `role.first_admin` | First administrator bootstrapped at sign-in |
@@ -793,6 +828,7 @@ Valid event names for `notify.routes` (in addition to `"*"`):
 | `item.cancelled_retired` | Pending request item cancelled because the entitlement was retired |
 | `extension.cancelled_retired` | Pending extension cancelled because the entitlement was retired |
 | `extension.cancelled_grant_revoked` | Pending extension cancelled because the grant was revoked |
+| `item.cancelled_grant_revoked` | Pending request item cancelled because the grant was revoked |
 | `request.submitted` | Request submitted confirmation (email-only; never routed to a notification channel) |
 
 ## Email
@@ -973,9 +1009,11 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `auth.providers[].type` | `oidc` | Sign-in protocol; only `oidc` is supported |
 | `auth.providers[].system` | unset | Optional system whose external accounts match the provider's subject identifiers |
 | `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
+| `auth.providers[].require` | unset | Sign-in condition checked on every sign-in: `claim` (a claim name in the verified ID token) and `anyOf` (the accepted string values). A token without a matching value is refused with `membership_required` (see [step 2](#2-keycloak-realm)) |
 | `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
 | `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
+| `auth.providers[].emailTrust` | `claim` | Whether the provider's email addresses count as verified: `claim` (only with `email_verified: true`), `always`, or `never` (see [step 2](#2-keycloak-realm)) |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding; must match a `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |

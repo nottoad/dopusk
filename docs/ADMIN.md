@@ -116,6 +116,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
 | **Language** | Default language | `Russian` | `Russian` or `English` (see [Default language](#default-language)) |
+| **Usage statistics** | Send usage reports | On | Stored as `telemetry.enabled`. Lets the worker send the daily anonymous [usage report](TELEMETRY.md); the panel also shows the report preview, the first send date and the last attempt. Locked off on test and demo installations (`DOPUSK_ENV` other than `production`) and when reports are disabled in the installation configuration (`telemetry.enabled: false`); turning it off deletes the stored installation ID |
 
 When either visibility setting is restricted, people see links to their own card, and admins see links to all cards. The request and its approval rows also link to the requester's and recipient's cards for someone who can decide a current step or has already decided a step manually. Automatic owner approval leaves the names subject to the standard link rules. Every signed-in person can open a card directly. Grants and history follow their respective visibility settings.
 
@@ -202,6 +203,13 @@ The [administrative entitlement API](API.md#catalog) lists which items an access
 3. Choose **Link account**. Retry the member import for the relevant access items. The drift report immediately attributes the account to the linked person.
 
 The action is available to administrators on another person's card. A login already linked to someone else must be unlinked first. Each person can have one account per system. To correct a manual link, use **Unlink account** next to it in **Accounts**. Existing grant records remain with their current holder. Manage target access through the usual grant actions. If the account has a matching email or identity subject, a later snapshot may link it automatically. Manual linking is unavailable for accounts in the configured sign-in system. Before switching `auth.identitySystem`, remove any manual links in the new system because its accounts will serve as sign-in identities. Both actions record the administrator in the audit log.
+
+## Merging two people
+
+When one employee or guest has two person records in dopusk (for example, an imported record and a record created by sign-in), open the record you want to keep (`/people/:id`) and click **Merge**. Search for the person being merged by name or login (at least two characters), then review the preview: dopusk lists how many accounts, access items, requests, approvals, and ownerships will move, along with every blocking rule and a link to the object where one exists. When no blockers remain, click **Merge people**: all records move to the kept person in one transaction, without a queued task or a call to a target system, and one `person.merged` audit event records the move. The merged record stays in dopusk as disabled and cannot be reactivated.
+
+- A person who has a sign-in cannot be the merged one: keep that person and merge the other record into it.
+- **Merge** is hidden on your own card, on disabled people, on people during active offboarding, and on a record already merged into another person.
 
 ## Initial population by import
 
@@ -459,26 +467,29 @@ You can keep RBAC under cluster administration by creating one IdP group per nam
 
 ## Connecting a VPN gateway
 
-The worker connector and the standalone agent support WireGuard and AmneziaWG
-peer management. Configure the connector in application `config.yaml` on a
-deployment that manages the file directly. The release chart rejects
-`type: vpn` in `systems`.
+The worker connector and the standalone agent manage WireGuard and AmneziaWG
+peers and OpenVPN client certificates, revocations, and connected sessions.
+Configure the connector in application `config.yaml` on a deployment that
+manages the file directly (for example, Docker Compose with
+[`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and
+[`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)).
+The Helm chart rejects `type: vpn` in `systems`.
 
 ### Build `dopusk-vpn-agent` from a release checkout
 
-Build the gateway binary from the same release tag as the `dopusk` worker image so the worker's version check passes without a `vpn_agent_version_mismatch` warning.
+Build the gateway binary from the same release tag as the `dopusk` worker image so the worker's version check passes without a `vpn_agent_version_mismatch` warning. Replace `<release tag>` below with that tag: `v` followed by the CalVer version (`YYYY.M.MICRO`) listed in GitHub Releases.
 
 **Option A — build on the gateway (or on another host with the same OS and architecture):**
 
 ```sh
-git clone --depth 1 --branch v2026.12.4 https://github.com/nottoad/dopusk.git
+git clone --depth 1 --branch <release tag> https://github.com/nottoad/dopusk.git
 cd dopusk
 bun install --frozen-lockfile
 bun run vpn-agent:build
 ./apps/vpn-agent/dist/dopusk-vpn-agent --version
 ```
 
-The build compiles the release tag (`2026.12.4`, without the leading `v`) into `./apps/vpn-agent/dist/dopusk-vpn-agent` with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`. If you built on a separate host with the same OS and architecture, copy `./apps/vpn-agent/dist/dopusk-vpn-agent` to the gateway before installing it, for example:
+The build compiles the release version (`YYYY.M.MICRO`, without the leading `v`) into `./apps/vpn-agent/dist/dopusk-vpn-agent` with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`. If you built on a separate host with the same OS and architecture, copy `./apps/vpn-agent/dist/dopusk-vpn-agent` to the gateway before installing it, for example:
 
 ```sh
 scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent vpn-eu.example.com:/tmp/dopusk-vpn-agent
@@ -487,16 +498,16 @@ scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent vpn-eu.example.com:/tmp/
 **Option B — cross-compile on another host for a Linux gateway:**
 
 ```sh
-git clone --depth 1 --branch v2026.12.4 https://github.com/nottoad/dopusk.git
+git clone --depth 1 --branch <release tag> https://github.com/nottoad/dopusk.git
 cd dopusk
 bun install --frozen-lockfile
-bun run vpn-agent:build -- --version 2026.12.4 --target bun-linux-x64 --outfile ./dist/dopusk-vpn-agent-2026.12.4-linux-x64
+bun run vpn-agent:build -- --version <release tag> --target bun-linux-x64 --outfile ./dist/dopusk-vpn-agent-linux-x64
 ```
 
-Because `vpn-agent:build` runs inside `apps/vpn-agent`, `--outfile ./dist/...` writes `./apps/vpn-agent/dist/dopusk-vpn-agent-2026.12.4-linux-x64`. Copy that binary to the gateway host before installing it, for example:
+Because `vpn-agent:build` runs inside `apps/vpn-agent`, `--outfile ./dist/...` writes `./apps/vpn-agent/dist/dopusk-vpn-agent-linux-x64`. Copy that binary to the gateway host before installing it, for example:
 
 ```sh
-scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent-2026.12.4-linux-x64 vpn-eu.example.com:/tmp/dopusk-vpn-agent
+scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent-linux-x64 vpn-eu.example.com:/tmp/dopusk-vpn-agent
 ```
 
 ### Generate pinned mTLS certificates
@@ -522,6 +533,21 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 Keep `agent.key` on the gateway host only (`0600`, owned by `root`) and keep `worker-client.key` in the `worker` secret store only (`secrets.agentClientKeyEnv`).
 
+### Initialize the OpenVPN client CA
+
+For an OpenVPN endpoint, either generate a dedicated client CA or adopt an existing one:
+
+- **Dedicated client CA (recommended):** run `dopusk vpn-ca init` once on a secure host with the `dopusk` CLI:
+
+  ```sh
+  dopusk vpn-ca init --cn "dopusk-openvpn-ca" --key-out openvpn-ca.key > openvpn-ca.crt
+  ```
+
+  The command defaults to `--curve p384` and `--days 3650` (with `--curve p256` also supported), creates `openvpn-ca.key` with mode `0600` (`PKCS#8` PEM), writes only the CA certificate PEM to `stdout`, and deletes the key file if writing fails. Keep `openvpn-ca.key` in `worker`'s environment (`secrets.openvpnCaKeyEnv`) and never place it on the gateway host.
+- **Adopted existing CA:** if you reuse an existing CA instead (for example an easy-rsa CA), supply its private key via `secrets.openvpnCaKeyEnv` and the optional passphrase via `secrets.openvpnCaKeyPassphraseEnv`. Signing requires an X.509 v3 CA certificate (`basicConstraints: CA:TRUE`) whose `keyUsage` extension includes `keyCertSign`, paired with a matching RSA, ECDSA P-256, or ECDSA P-384 private key (`PKCS#1`, `PKCS#8`, or `SEC1`). A CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued (or replaced with a dedicated client CA).
+
+See [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways) before choosing the CA for a gateway with issued profiles.
+
 ### Install the agent and systemd unit on the gateway
 
 1. Install the binary on the gateway host from the path produced above, and verify its compiled version:
@@ -536,17 +562,18 @@ Keep `agent.key` on the gateway host only (`0600`, owned by `root`) and keep `wo
    /usr/local/bin/dopusk-vpn-agent --version
    ```
 
-2. Create the configuration and state directories and install the certificates. For this installation, keep `agent.key` at mode `0600` and `/var/lib/dopusk-vpn-agent` at mode `0700`, both owned by `root` (at runtime the agent requires the TLS key and state files to be owned by the service user with no group or world permissions, and the state directory to be owned by the service user and not writable by group or others):
+2. Create the configuration and state directories, the revocation directory of each OpenVPN endpoint, and install the certificates. For this installation, keep `agent.key` at mode `0600` and `/var/lib/dopusk-vpn-agent` at mode `0700`, both owned by `root` (at runtime the agent requires the TLS key and state files to be owned by the service user with no group or world permissions, and the state directory to be owned by the service user and not writable by group or others). For OpenVPN, create the revocation directory with mode `0755` so the OpenVPN daemon can search it and read the `0644` marker files after dropping privileges, and keep the path short enough that `<revocationDir>/<decimal-serial>` fits the 256-byte path buffer of OpenVPN 2.6:
 
    ```sh
    install -d -m 0755 /etc/dopusk-vpn-agent
    install -d -m 0700 /var/lib/dopusk-vpn-agent
+   install -d -m 0755 /var/lib/openvpn/revoked
    install -m 0644 agent.crt /etc/dopusk-vpn-agent/agent.crt
    install -m 0600 agent.key /etc/dopusk-vpn-agent/agent.key
    install -m 0644 worker-client.crt /etc/dopusk-vpn-agent/worker-clients.pem
    ```
 
-3. Write `/etc/dopusk-vpn-agent/config.json` (start with `mode: "readOnly"` when adopting an existing gateway, then switch to `"enforce"` after import and zero-drift verification):
+3. Write `/etc/dopusk-vpn-agent/config.json` (start with `mode: "readOnly"` when adopting an existing gateway, then switch to `"enforce"` after import and zero-drift verification; use a distinct `revocationDir` and `management` socket per OpenVPN instance and keep endpoint IDs stable):
 
    ```json
    {
@@ -559,12 +586,22 @@ Keep `agent.key` on the gateway host only (`0600`, owned by `root`) and keep `wo
      "stateFile": "/var/lib/dopusk-vpn-agent/state.json",
      "endpoints": [
        { "id": "wg", "protocol": "wireguard", "interface": "wg0", "mode": "readOnly" },
-       { "id": "awg", "protocol": "amneziawg", "interface": "awg0", "mode": "readOnly" }
+       { "id": "awg", "protocol": "amneziawg", "interface": "awg0", "mode": "readOnly" },
+       {
+         "id": "ovpn",
+         "protocol": "openvpn",
+         "mode": "readOnly",
+         "revocationDir": "/var/lib/openvpn/revoked",
+         "management": "/run/openvpn/management.sock",
+         "serverCaFile": "/etc/openvpn/server-ca.pem"
+       }
      ]
    }
    ```
 
-4. Install `/etc/systemd/system/dopusk-vpn-agent.service`:
+   `serverCaFile` holds the public CA bundle that OpenVPN clients use to verify the OpenVPN server certificate.
+
+4. Install `/etc/systemd/system/dopusk-vpn-agent.service` (include every OpenVPN endpoint's `revocationDir` in `ReadWritePaths` so the agent can create and repair revocation markers):
 
    ```ini
    [Unit]
@@ -582,7 +619,7 @@ Keep `agent.key` on the gateway host only (`0600`, owned by `root`) and keep `wo
    AmbientCapabilities=CAP_NET_ADMIN
    NoNewPrivileges=yes
    ProtectSystem=strict
-   ReadWritePaths=/var/lib/dopusk-vpn-agent
+   ReadWritePaths=/var/lib/dopusk-vpn-agent /var/lib/openvpn/revoked
    ProtectHome=yes
    PrivateTmp=yes
    RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
@@ -591,13 +628,27 @@ Keep `agent.key` on the gateway host only (`0600`, owned by `root`) and keep `wo
    WantedBy=multi-user.target
    ```
 
-5. Add peer restoration to each managed `[Interface]` section (`wg-quick` / `awg-quick`) so the gateway restores peers from `state.json` on reboot without reaching `dopusk`:
+5. For WireGuard and AmneziaWG interfaces, add peer restoration to each managed `[Interface]` section (`wg-quick` / `awg-quick`) so the gateway restores peers from `state.json` on reboot without reaching `dopusk`:
 
    ```ini
    PostUp = /usr/local/bin/dopusk-vpn-agent restore %i
    ```
 
-6. Allow TCP port `7443` in the host firewall only from the `dopusk` worker subnet, then start and inspect the service:
+6. For OpenVPN endpoints, update `server.conf` once and perform one planned restart:
+   - In dedicated-CA mode, set `ca` to a PEM bundle containing both the legacy CA and the new `dopusk` client CA (otherwise keep the single adopted CA):
+     `ca /etc/openvpn/ca-bundle.pem`
+   - Point CRL verification at the revocation directory instead of a single `crl.pem`:
+     `crl-verify /var/lib/openvpn/revoked dir`
+   - Enable the passwordless management Unix socket restricted to `root` (matching the uid of `dopusk-vpn-agent`):
+     ```text
+     management /run/openvpn/management.sock unix
+     management-client-user root
+     ```
+   - Ensure `tls-crypt` (or `tls-auth` with direction `0` on the server / `1` on the client) matches the endpoint's `controlChannel` and `secrets.openvpnTlsCryptKeyEnv`.
+   - Restart OpenVPN **once**. Active clients reconnect with unchanged profiles, and subsequent dopusk revocations take effect via `revocationDir` markers and `kill` over the management socket without restarting OpenVPN again.
+   - If adopting an existing OpenVPN PKI, keep the endpoint in `readOnly` and `dopusk` in `observe`: `dopusk-vpn-agent import` works before the `management` socket is enabled, while **Refresh snapshot** and `dopusk-vpn-agent status` require it, so catalog member import and zero-drift verification run after this `server.conf` switch and before moving to `enforce` (see [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways)).
+
+7. Allow TCP port `7443` in the host firewall only from the `dopusk` worker subnet, then start and inspect the service:
 
    ```sh
    systemctl daemon-reload
@@ -616,17 +667,28 @@ and `secrets.agentClientKeyEnv` to the environment variable holding its private
 key. See the [VPN gateway agent ADR](adr/0011-vpn-agent-on-gateway.md).
 
 List the managed endpoint IDs under `connection.endpoints`. Each endpoint
-specifies `protocol: wireguard` or `protocol: amneziawg`. The catalog entry
-uses the endpoint ID as `externalRef.object`.
+specifies `protocol: wireguard`, `protocol: amneziawg`, or `protocol: openvpn`.
+The catalog entry uses the endpoint ID as `externalRef.object`.
 
 For WireGuard or AmneziaWG profile delivery, set `addressPool` (an IPv4 CIDR
 reserved for client devices), `publicAddress` (the client-reachable host and
 port), and `routes` (the CIDRs to route through the tunnel) on the endpoint.
 The worker skips addresses assigned to unrevoked devices, including imports. Keep gateway
 and other reserved addresses outside the pool. Optionally set `dns` to a list
-of resolver IPs and `keepalive` to an interval in seconds. Enable `notify.email`
-with TLS or STARTTLS. Route `vpn.profile_failed` to the administrators' channel
-in `notify.routes` to receive alerts after a terminal issuance failure.
+of resolver IPs and `keepalive` to an interval in seconds.
+
+For OpenVPN profile delivery, set on the endpoint:
+
+- `caCertificate`: one PEM block of the signing client CA (the output of `dopusk vpn-ca init`, or an adopted CA whose certificate has `keyUsage: keyCertSign`).
+- `publicAddress`: the client-reachable `host:port`.
+- `proto`: transport protocol (`udp` by default; also `udp4`, `udp6`, `tcp`, `tcp4`, `tcp6`, `tcp-client`, `tcp4-client`, `tcp6-client`).
+- `controlChannel`: `tls-crypt` (default) or `tls-auth` (renders `<tls-auth>` with `key-direction 1`).
+- `certLifetimeDays`: client certificate lifetime in days (`1`–`3650`, default `365`), capped at the CA's own expiry; the grant still ends by revocation.
+- `maxDevicesPerPerson`: active devices per person on the endpoint (default `3`; the same option exists for WireGuard and AmneziaWG endpoints).
+- Optional `serverName` (renders `verify-x509-name <serverName> name`) and `clientOptions` (allowlisted client directives such as `persist-key`, `persist-tun`).
+- Under `secrets`: `openvpnCaKeyEnv` (for example `DOPUSK_VPN_OPENVPN_CA_KEY`) and `openvpnTlsCryptKeyEnv` (for example `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY`), plus `openvpnCaKeyPassphraseEnv` (for example `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE`) only for an encrypted adopted CA key.
+
+Profile delivery by email requires `notify.email`; in production the relay must use TLS or STARTTLS. Route `vpn.profile_failed` to the administrators' channel in `notify.routes` to receive alerts after a terminal issuance failure.
 
 ### Configure Compose and run the first sync
 
@@ -639,8 +701,8 @@ For Docker Compose installations, run all Compose steps from [`deploy/compose/mi
    install -m 644 config.vpn.example.yaml config.yaml
    ```
 
-   Paste `agent.crt` into `agentServerCertificates` and `worker-client.crt` into `agentClientCertificate`, and set the endpoints, CIDRs and SMTP relay in `config.yaml`.
-2. In the same `deploy/compose/minimal` directory, copy `.env.example` to `.env` (`chmod 600 .env`) if you have not already done so, and add `DOPUSK_VPN_CLIENT_KEY` (the PEM from `worker-client.key` formatted as one double-quoted line with `\n` escapes), `DOPUSK_SMTP_USER` and `DOPUSK_SMTP_PASSWORD` to `.env`. The overlay `compose.vpn.yaml` passes these variables to `worker` alone; `api` and `migrate` receive no connector or SMTP secrets.
+   Paste `agent.crt` into `agentServerCertificates` and `worker-client.crt` into `agentClientCertificate`, and set the endpoints, CIDRs and SMTP relay in `config.yaml` (for OpenVPN, uncomment the `ovpn` endpoint and `openvpnCaKeyEnv` / `openvpnTlsCryptKeyEnv`).
+2. In the same `deploy/compose/minimal` directory, copy `.env.example` to `.env` (`chmod 600 .env`) if you have not already done so, and add `DOPUSK_VPN_CLIENT_KEY` (the PEM from `worker-client.key` formatted as one double-quoted line with `\n` escapes), `DOPUSK_SMTP_USER` and `DOPUSK_SMTP_PASSWORD` to `.env`; for OpenVPN also add `DOPUSK_VPN_OPENVPN_CA_KEY` and `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY` (formatted the same way), plus `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` only when `openvpnCaKeyPassphraseEnv` is configured. The overlay `compose.vpn.yaml` passes these variables to `worker` alone; `api` and `migrate` receive no connector or SMTP secrets.
 3. Still in `deploy/compose/minimal`, validate and apply the stack:
 
    ```sh
@@ -648,27 +710,36 @@ For Docker Compose installations, run all Compose steps from [`deploy/compose/mi
    docker compose -f compose.yaml -f compose.vpn.yaml up -d
    ```
 
-4. Verify the first sync:
+4. Verify the first sync and, for OpenVPN, the full lifecycle:
    - Confirm the installed binary version on the gateway matches the `worker` release using `/usr/local/bin/dopusk-vpn-agent --version`.
-   - Open **Systems** in the panel and run **Test connection** on the VPN system. Confirm status **Connected** and check the warnings list: no `vpn_agent_version_mismatch` or `vpn_endpoint_missing` warning should appear (a `vpn_endpoint_read_only` warning is expected while an endpoint is in `readOnly`).
-   - Run **Refresh snapshot** and wait for the snapshot timestamp to update; this loads each endpoint's server public key, listen port and AmneziaWG parameters.
+   - Open **Systems** in the panel and run **Test connection** on the VPN system. Confirm status **Connected** and check the warnings list: no `vpn_agent_version_mismatch`, `vpn_endpoint_missing`, `vpn_revocation_dir_missing` or `vpn_management_unavailable` warning should appear (a `vpn_endpoint_read_only` warning is expected while an endpoint is in `readOnly`).
+   - Run **Refresh snapshot** and wait for the snapshot timestamp to update; this loads each tunnel endpoint's server public key, listen port and AmneziaWG parameters, and each OpenVPN endpoint's `serverCa` bundle.
    - Import the endpoints into the catalog, switch each managed endpoint in `/etc/dopusk-vpn-agent/config.json` from `readOnly` to `enforce`, and restart the agent with `systemctl restart dopusk-vpn-agent`.
-   - Run **Test connection** again and wait for the result: confirm status **Connected** with no warnings (including no `vpn_endpoint_read_only`, `vpn_endpoint_missing`, `vpn_agent_version_mismatch` or `no_response`), then verify a pilot grant delivers a working `.conf` profile and QR code (and removes the peer on revoke).
+   - Run **Test connection** again and wait for the result: confirm status **Connected** with no warnings (including no `vpn_endpoint_read_only`, `vpn_endpoint_missing`, `vpn_agent_version_mismatch` or `no_response`), then verify a pilot grant delivers a working profile and removes the peer or certificate on revoke.
+   - For OpenVPN, check the whole path on the pilot grant:
+     - **Email issuance:** activating the grant (or requesting email delivery) sends a `.conf` file with a QR code for WireGuard and AmneziaWG, or an `.ovpn` attachment without a QR code for OpenVPN.
+     - **Browser pickup:** the signed-in holder uses **My access → VPN profile** to download a `.conf` file with its SVG QR code (WireGuard and AmneziaWG) or an `.ovpn` file without QR code (OpenVPN), and connects to the gateway.
+     - **Revocation:** revoking the device or grant creates `<revocationDir>/<decimal-serial>` (`0644`) and disconnects the active session with `kill` on the management Unix socket without restarting OpenVPN; a reconnect attempt with the revoked `.ovpn` fails, and the OpenVPN log shows `VERIFY CRL: ... is revoked`.
+     - **Reconciliation:** after the sync, **Refresh snapshot** and **Reconciliation** show zero drift. An unmapped certificate left on the gateway appears as `extra` drift in **Reconciliation**; reconciliation does not revoke it automatically (`unmanaged_access`), so revoke it on the gateway with `dopusk-vpn-agent revoke`. A removed revocation marker in `revocationDir` is not reported by reconciliation: on an endpoint in `enforce`, the agent's own 60-second loop recreates the marker.
 
 ### Deliver VPN profiles
 
-The worker configures WireGuard and AmneziaWG peers and can send a profile
-and QR code to the holder's email address. The VPN devices API lists and
-revokes devices and accepts orders for another profile by email. In **My access**,
-a signed-in holder can use **VPN profile** to download a `.conf` file or show its
-QR code. The panel generates keys in the tab, claims the sealed remainder once
-with `Cache-Control: no-store`, and assembles the profile in the tab. Email
-delivery is available when the browser lacks ML-KEM-768. The worker queues a
-notice to the holder when it creates the device, deletes expired pickups, and
-revokes stale unclaimed devices. The agent requires `preservePublicKeys` in tunnel updates to retain any
-already installed peers for in-progress reservations.
+The worker configures WireGuard and AmneziaWG peers, issues OpenVPN client
+certificates, and can send the profile to the holder's email address (`.conf`
+and QR code for WireGuard and AmneziaWG; `.ovpn` attachment without QR code for
+OpenVPN). The VPN devices API lists and revokes devices and accepts orders for
+another profile by email. In **My access**, a signed-in holder can use **VPN
+profile** to download a `.conf` file and show its SVG QR code (WireGuard and
+AmneziaWG) or download an `.ovpn` file without QR code (OpenVPN). The panel
+generates keys in the tab (X25519 for WireGuard and AmneziaWG; ECDSA P-384 for
+OpenVPN), claims the sealed remainder once with `Cache-Control: no-store`, and
+assembles the profile in the tab. Email delivery is available when the browser
+lacks ML-KEM-768. The worker queues a notice to the holder when it creates the
+device, deletes expired pickups, and revokes stale unclaimed devices. The agent
+requires `preservePublicKeys` in tunnel updates to retain any already installed
+peers for in-progress reservations.
 
-Initialize a dedicated OpenVPN client CA with `dopusk vpn-ca init --cn "<name>" --key-out <path>` (defaults to `--curve p384` and `--days 3650`, with `--curve p256` also supported): it writes the private key with mode `0600` to `--key-out` and writes only the CA certificate PEM to stdout. When adopting an existing CA instead, signing requires a CA certificate with `keyUsage` containing `keyCertSign`; a CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued. The gateway agent supports OpenVPN revocation and session inspection. OpenVPN issuance remains planned.
+To revoke a single legacy certificate that `dopusk` does not manage, use `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>` on the gateway; it is refused while the endpoint is in `readOnly` (see [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways)).
 [VPN devices API](API.md#vpn-devices) ·
 [OpenVPN CA adoption](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 · [Profile delivery](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)
@@ -710,13 +781,13 @@ Follow the service client setup in [ADR-0002](adr/0002-keycloak-service-client.m
 
 For suspected compromise, remove trust immediately using the [credential compromise runbook](runbooks/credential-compromise.md#compromised-ssh-certificate-authority).
 
-## Metrics report and editing people via API
+## Metrics report and editing people
 
-Two admin-only endpoints do not have dedicated screens in the web panel and are called directly over HTTP with an authenticated administrator session cookie (`-b cookies.txt` from signing in via the panel):
+### Metrics report
 
-### Before / after metrics report (`GET /api/metrics/report`)
+Open **Metrics** (`/admin/metrics`, administrators only) to compare the [lifecycle metrics](API.md#audit-and-metrics) of a period with your own baseline. Choose the period: the last 7, 30 or 90 days, or custom dates (the default is the last 30 days). The table is grouped by area (request to grant, approval to grant, active access, approver coverage, revocation, drift by week, catalog, import, manual steps). **After** holds the metric of the selected period; type your baseline numbers under **Before**. The baseline is kept in the page address, so the comparison can be shared as a link, and **Download CSV** saves the report as a file.
 
-Returns aggregated lifecycle metrics for a period (`from` and `to` as `YYYY-MM-DD` or ISO 8601 datetimes; defaults to the last 30 days). Pass `format=csv` for a `metric,before,after` CSV download and optional `baseline.<metric>=<number>` query parameters to populate the `before` column:
+The same report is available over HTTP for scripts, with an authenticated administrator session cookie (`-b cookies.txt` from signing in via the panel). `GET /api/metrics/report` returns aggregated lifecycle metrics for a period (`from` and `to` as `YYYY-MM-DD` or ISO 8601 datetimes; defaults to the last 30 days). Pass `format=csv` for a `metric,before,after` CSV download and optional `baseline.<metric>=<number>` query parameters to populate the `before` column:
 
 ```sh
 curl -fsS -b cookies.txt \
@@ -726,9 +797,11 @@ curl -fsS -b cookies.txt \
 
 Omit `format=csv` (or set `format=json`) for the JSON payload. The full list of `<metric>` names is documented in [API.md](API.md#audit-and-metrics).
 
-### Editing a person (`PATCH /api/admin/people/:id`)
+### Editing a person
 
-Updates a person's `fullName`, `title`, or `team` (`title` and `team` accept `null` to clear the field) and records a `person.updated` audit event:
+On a person's page (`/people/:id`), administrators click **Edit** to open the **Edit person** dialog with **Full name** (required), **Title**, and **Department**. **Save** sends only the changed fields; an emptied **Title** or **Department** clears the value, and each change records a `person.updated` audit event. The dialog is available on every card except a record merged into another person, including the administrator's own card, a disabled person, and a person being offboarded. An edited full name is overwritten again by the next [profile sync](#profile-sync-from-the-identity-account) when it differs.
+
+The same update is available over HTTP as `PATCH /api/admin/people/:id`, which accepts `fullName`, `title`, or `team` (`title` and `team` accept `null` to clear the field):
 
 ```sh
 curl -fsS -X PATCH -b cookies.txt \
@@ -741,7 +814,7 @@ curl -fsS -X PATCH -b cookies.txt \
 
 After every snapshot of the sign-in system (`auth.identitySystem`) and on every OIDC sign-in through a provider bound to `auth.identitySystem`, dopusk brings the profile of each person linked to an account there in line with that account:
 
-- **Email.** A confirmed address (respecting `provider.emailTrust` on sign-in) replaces the stored one and keeps `auth_user.email` / `/api/me` aligned on sign-in. An unverified or empty address is ignored: the person keeps the current address, `email_verified` is never raised from it, and nobody is matched by it. If another employee or guest already holds the address, it is skipped and the snapshot or sign-in still completes; fix the duplicate (the second person stays until persons can be merged). Confirm the address in the identity provider if it never arrives.
+- **Email.** A confirmed address (respecting `provider.emailTrust` on sign-in) replaces the stored one and keeps `auth_user.email` / `/api/me` aligned on sign-in. An unverified or empty address is ignored: the person keeps the current address, `email_verified` is never raised from it, and nobody is matched by it. If another employee or guest already holds the address, it is skipped and the snapshot or sign-in still completes; fix the duplicate, for example by [merging the two people](#merging-two-people). Confirm the address in the identity provider if it never arrives.
 - **Full name.** The name is composed from the account's first and last name (`given_name` and `family_name` on sign-in, falling back to normalized `name` when both are absent) by the connection's `nameFormat` (`lastFirst` by default, so "Ivanova Anna"; `firstLast` gives "Anna Ivanova"). An account without a name leaves the stored name alone. A name edited by hand through `PATCH /api/admin/people/:id` is overwritten by the next snapshot or sign-in when it differs.
 - **Position and team.** Only an empty value is filled (from snapshots).
 - A disabled or merged person is not changed. A person without an account in the sign-in system keeps the profile set at creation; sign-in through a secondary OIDC provider does not change the person's profile.
