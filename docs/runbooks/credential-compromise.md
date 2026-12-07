@@ -69,3 +69,33 @@ kubectl -n dopusk rollout status deploy/dopusk-worker deploy/dopusk-api
 2. Pause issuance in the affected installation until the CA can be replaced. Generate a fresh Ed25519 CA for the zone. Store the new private key in the secret store and place its public key in the hosts' trust file. Use the emergency SSH access managed outside dopusk if needed.
 3. Set the fresh `caPublicKey`, remove the compromised key from `additionalTrustedKeys`, and update the worker's `caPrivateKeyEnv` secret. Redeploy dopusk and check the connection on the SSH system.
 4. Ask holders with active grants to obtain fresh certificates. Check host authentication logs for the old CA fingerprint during the exposure window. Compare recorded serials with dopusk's certificate history and `ssh_certificate.issued` audit events. A stolen CA key can produce certificates outside dopusk, so the host logs are essential.
+
+## Compromised or rotating OpenVPN CA
+
+[Русский](../ru/runbooks/credential-compromise.md#компрометация-и-ротация-уц-openvpn)
+
+Use the immediate path when the OpenVPN CA key (`secrets.openvpnCaKeyEnv`, for example `DOPUSK_VPN_OPENVPN_CA_KEY`) is exposed, or the two-CA bundle path for planned rotation before expiry. Because `connection.endpoints.<id>.caCertificate` holds one signing CA certificate (`parseCertificateBundle` length 1), `dopusk` always signs with one active CA at a time, while OpenVPN `server.conf` `ca` accepts a PEM bundle.
+
+### Immediate containment after compromise
+
+1. **Generate a replacement client CA on a trusted host:**
+
+   ```sh
+   dopusk vpn-ca init --cn "<new-ca-name>" --key-out openvpn-ca-new.key
+   ```
+
+   If using an external CA instead, ensure the certificate has `basicConstraints: CA:TRUE` and `keyUsage: keyCertSign` with a matching RSA, P-256, or P-384 key.
+2. **Update the server `ca` bundle and restart OpenVPN once.** On the gateway, replace the OpenVPN server's `ca` PEM bundle to **remove the compromised CA certificate** and **add the new CA certificate** (keeping any separate, uncompromised legacy/server CA). If the compromised CA also signed the OpenVPN server certificate, reissue the server certificate under a new server CA and update `serverCaFile` on the gateway. Restart OpenVPN once so it reloads the `ca` bundle and drops active sessions authenticated by the removed CA. If the entire `worker` environment was exposed, also rotate `DOPUSK_VPN_CLIENT_KEY` (`agentClientKeyEnv`) and the `tls-crypt` or `tls-auth` static key (`secrets.openvpnTlsCryptKeyEnv` and `server.conf`).
+3. **Update `dopusk` config and worker secrets:**
+   - Replace `connection.endpoints.<id>.caCertificate` in `config.yaml` with the new CA certificate PEM.
+   - Store the new private key in `.env` or the worker secret store under the variable named in `secrets.openvpnCaKeyEnv` (`DOPUSK_VPN_OPENVPN_CA_KEY`). Remove `secrets.openvpnCaKeyPassphraseEnv` from `config.yaml` if the new key is unencrypted, because `worker` requires every variable listed in `systems[].secrets` to be non-empty.
+   - Update `systems[].secretExpiresAt` if tracked, restart `worker`, and run **Systems → Test connection** and **Refresh snapshot** (required when `serverCaFile` changed so new `.ovpn` profiles embed the updated server CA bundle).
+4. **Revoke old devices and reissue `.ovpn` profiles.** Certificates signed by the removed CA fail TLS verification on OpenVPN. Revoke the affected devices on active grants (in **People** or `DELETE /api/vpn/devices/:id`) to clear `maxDevicesPerPerson` slots and write revocation markers, then reissue profiles: holders download a fresh `.ovpn` file in **My access → VPN profile**, or an administrator/holder requests email delivery (`POST /api/grants/:id/vpn-profile`).
+5. **Audit the exposure window.** Inspect OpenVPN server logs for client certificate serials and common names authenticated during the exposure window and compare them against `GET /api/people/:id/vpn-devices` and `audit_event` records in `dopusk`, since a stolen CA key can sign client certificates outside `dopusk`.
+
+### Planned CA rotation (before expiry)
+
+1. Generate the new CA with `dopusk vpn-ca init`, add the new CA certificate **alongside** the existing CA in the OpenVPN server's `ca` PEM bundle, and restart OpenVPN once. Existing client profiles stay connected.
+2. Replace `connection.endpoints.<id>.caCertificate` and the `secrets.openvpnCaKeyEnv` value in `dopusk` (updating `systems[].secretExpiresAt` if set), restart `worker`, and confirm **Systems → Test connection** reports **Connected**.
+3. Reissue `.ovpn` profiles for active grants (via **My access → VPN profile** or `POST /api/grants/:id/vpn-profile`) and revoke devices under the old CA once holders switch.
+4. Confirm no active devices remain under the old CA (`GET /api/people/:id/vpn-devices` and `dopusk-vpn-agent status`), then remove the old CA from the OpenVPN server's `ca` bundle and restart OpenVPN once.
