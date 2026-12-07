@@ -2408,7 +2408,12 @@ describe("Keycloak connector client behavior", () => {
           remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
           hasRetryableFailure: false,
         });
-        expect(state.realmMappings.map((r) => r.id)).toEqual(["r-default-1", "r-offline"]);
+        // The refused role stays on the account next to the default role composition.
+        expect(state.realmMappings.map((r) => r.id)).toEqual([
+          "r-default-1",
+          "r-offline",
+          "r-editor",
+        ]);
         expect(state.clientMappings.account?.mappings.map((r) => r.name)).toEqual([
           "manage-account-links",
         ]);

@@ -228,6 +228,7 @@ export function extractOffboardingMembershipResult(
   };
 }
 
+// Unites what earlier attempts removed: group paths or role keys, sorted and without repeats.
 export function mergeRemovedMemberships(...lists: ReadonlyArray<readonly string[]>): string[] {
   const merged = new Set<string>();
   for (const list of lists) {

@@ -438,7 +438,38 @@ export function OffboardingProgressView({
                             }),
                           })
                         : undefined;
-                    const membershipSummary = [removedLabel, remainingLabel]
+                    const removedRoleCount = account.removedDirectRoles?.length ?? 0;
+                    const remainingRoles = account.remainingDirectRoles ?? [];
+                    const removedRolesLabel =
+                      removedRoleCount > 0
+                        ? selectPlural(removedRoleCount, locale, {
+                            one: t("offboarding.step.rolesRemovedOne", { count: removedRoleCount }),
+                            few: t("offboarding.step.rolesRemovedFew", { count: removedRoleCount }),
+                            other: t("offboarding.step.rolesRemovedOther", {
+                              count: removedRoleCount,
+                            }),
+                          })
+                        : undefined;
+                    const remainingRolesLabel =
+                      remainingRoles.length > 0
+                        ? selectPlural(remainingRoles.length, locale, {
+                            one: t("offboarding.step.rolesRemainingOne", {
+                              count: remainingRoles.length,
+                            }),
+                            few: t("offboarding.step.rolesRemainingFew", {
+                              count: remainingRoles.length,
+                            }),
+                            other: t("offboarding.step.rolesRemainingOther", {
+                              count: remainingRoles.length,
+                            }),
+                          })
+                        : undefined;
+                    const accessSummary = [
+                      removedLabel,
+                      remainingLabel,
+                      removedRolesLabel,
+                      remainingRolesLabel,
+                    ]
                       .filter((part): part is string => part !== undefined)
                       .join(" · ");
 
@@ -460,15 +491,21 @@ export function OffboardingProgressView({
                             <span className="sm mu cut" title={subtitle}>
                               {subtitle}
                             </span>
-                            {membershipSummary ? (
-                              <span className="sm mu">{membershipSummary}</span>
-                            ) : null}
-                            {remainingMemberships.length > 0 ? (
+                            {accessSummary ? <span className="sm mu">{accessSummary}</span> : null}
+                            {remainingMemberships.length > 0 || remainingRoles.length > 0 ? (
                               <div className="col gap-ui-4">
                                 {remainingMemberships.map((item) => (
                                   <span key={item.object} className="hint err-tx">
                                     {t("offboarding.step.remainingItem", {
                                       object: item.name ?? item.object,
+                                      reason: getReasonText(locale, "connector", item.reason),
+                                    })}
+                                  </span>
+                                ))}
+                                {remainingRoles.map((item) => (
+                                  <span key={item.role} className="hint err-tx">
+                                    {t("offboarding.step.remainingRoleItem", {
+                                      role: item.role,
                                       reason: getReasonText(locale, "connector", item.reason),
                                     })}
                                   </span>

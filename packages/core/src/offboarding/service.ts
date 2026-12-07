@@ -21,6 +21,7 @@ import { AppError } from "../errors";
 import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { OutboxService } from "../outbox";
 import { buildRequestDetail } from "../requests/read";
+import { extractOffboardingDirectRoleResult } from "./direct-roles";
 import { extractOffboardingMembershipResult, mergeRemovedMemberships } from "./memberships";
 
 export const DISABLE_ACCOUNT_PRIORITY = 100;
@@ -483,6 +484,14 @@ export async function loadOffboardingProgress(
     const latestMembershipSummary = extractOffboardingMembershipResult(task?.result ?? null);
     const remainingMemberships =
       status === "failed" ? latestMembershipSummary.remainingMemberships : [];
+    const removedDirectRoles = mergeRemovedMemberships(
+      ...systemTasks.map(
+        (entry) => extractOffboardingDirectRoleResult(entry.result).removedDirectRoles,
+      ),
+    );
+    const latestDirectRoleSummary = extractOffboardingDirectRoleResult(task?.result ?? null);
+    const remainingDirectRoles =
+      status === "failed" ? latestDirectRoleSummary.remainingDirectRoles : [];
 
     accounts.push({
       accountId: Number(row.account_id),
@@ -498,6 +507,10 @@ export async function loadOffboardingProgress(
       ...(removedMemberships.length > 0 ? { removedMemberships } : {}),
       ...(remainingMemberships.length > 0
         ? { remainingMemberships: [...remainingMemberships] }
+        : {}),
+      ...(removedDirectRoles.length > 0 ? { removedDirectRoles } : {}),
+      ...(remainingDirectRoles.length > 0
+        ? { remainingDirectRoles: [...remainingDirectRoles] }
         : {}),
     });
   }

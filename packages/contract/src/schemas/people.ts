@@ -152,6 +152,12 @@ const offboardingRemainingMembershipSchema = z.object({
 });
 export type OffboardingRemainingMembership = z.infer<typeof offboardingRemainingMembershipSchema>;
 
+const offboardingRemainingDirectRoleSchema = z.object({
+  role: z.string().min(1),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingDirectRole = z.infer<typeof offboardingRemainingDirectRoleSchema>;
+
 const offboardingProgressSchema = z.object({
   requestId: positiveIdSchema,
   status: requestStatusSchema,
@@ -166,6 +172,8 @@ const offboardingProgressSchema = z.object({
       error: connectorErrorReasonSchema.optional(),
       removedMemberships: z.array(z.string().min(1)).optional(),
       remainingMemberships: z.array(offboardingRemainingMembershipSchema).optional(),
+      removedDirectRoles: z.array(z.string().min(1)).optional(),
+      remainingDirectRoles: z.array(offboardingRemainingDirectRoleSchema).optional(),
     }),
   ),
   grants: z.array(
