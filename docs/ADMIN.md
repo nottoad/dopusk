@@ -77,7 +77,21 @@ Who can create a dopusk account on first sign-in through OIDC is an admin settin
 
 The setting applies to the first sign-in only. Someone who already signed in keeps signing in after you tighten it; to stop them, offboard the person or use **Block sign-in**. Adding a domain of a mass mail provider lets in everyone with a verified address there, so the confirmation dialog states the consequence before saving.
 
-On sign-in, dopusk matches the user in this order: `(provider, sub)` -> an `external_account` created or imported by dopusk -> a verified email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified or unlisted domains in `domain` mode (`domain_not_allowed`), and unlinked IdP identities for an existing user (`account_not_linked`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists.
+On sign-in, dopusk evaluates each provider's `emailTrust` policy (`claim` by default, `always`, or `never`) before matching or linking:
+
+- `claim`: trusts the email address only when the provider verifies it (`email_verified: true`).
+- `always`: treats the email address from this provider as verified even when the `email_verified` claim is absent or `false` (for corporate directories that omit the claim).
+- `never`: never trusts the email address for matching an existing person, domain registration, account linking, or `bootstrapAdmin`.
+
+dopusk matches the user in this order: `(provider, sub)` -> linking a new provider to an existing `auth_user` when both the existing user and the incoming provider have a trusted verified email for the same address (writes a second `auth_account` row and an `auth_account.linked` audit event; blocked users and disabled people are denied, and a second `sub` for an already linked `provider` ID is rejected with `account_not_linked`) -> an `external_account` created or imported by dopusk in the provider's `system` -> a trusted email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified, untrusted, or unlisted domains in `domain` mode (`domain_not_allowed`), and untrusted or unverified email collisions (`account_not_linked`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists, provided the provider's `emailTrust` is not `never`.
+
+### Moving between sign-in providers
+
+To migrate users from one OIDC provider or Keycloak realm to another without deleting `auth_*` rows (preserving administrator roles, UI language, theme, and active sessions):
+
+1. Keep the old provider in `auth.providers[]` with its existing `id` and add the new provider alongside it with a distinct `id` and `emailTrust: claim` (with `email_verified: true`) or `emailTrust: always`.
+2. Let users sign in through the new provider while both entries are active. Matching trusted emails link a new `auth_account` row to each existing `auth_user` and record `auth_account.linked` in the audit log.
+3. After users have moved over, remove the old provider from `auth.providers[]`. Existing `auth_account` rows for the removed provider stay in PostgreSQL (the API logs a startup warning for unconfigured provider IDs without affecting sign-in). See [the realm-change runbook](runbooks/realm-change.md) for full cutover steps and fallback recovery if someone did not sign in during the overlap window.
 
 ## Admin settings
 

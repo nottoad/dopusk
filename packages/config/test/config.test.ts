@@ -1030,4 +1030,38 @@ describe("strict config keys and schedule intervals", () => {
       ),
     ).toThrow(/auth.*sessionLifetme/);
   });
+
+  it("defaults provider emailTrust to claim and validates claim, always, and never", () => {
+    const defaultsCfg = loadConfig({}, { yaml: BASE_YAML });
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.auth.providers[0], "emailTrust")?.value,
+    ).toBe("claim");
+
+    for (const mode of ["claim", "always", "never"] as const) {
+      const cfg = loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            `      system: keycloak\n      emailTrust: ${mode}`,
+          ),
+        },
+      );
+      expect(Object.getOwnPropertyDescriptor(cfg.auth.providers[0], "emailTrust")?.value).toBe(
+        mode,
+      );
+    }
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            "      system: keycloak\n      emailTrust: sometimes",
+          ),
+        },
+      ),
+    ).toThrow(/auth\.providers\.0\.emailTrust/);
+  });
 });

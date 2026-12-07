@@ -402,6 +402,8 @@ const notifyConfigSchema = z
 export type NotifyConfig = z.infer<typeof notifyConfigSchema>;
 
 export const DEFAULT_METRICS_PORT = 9464;
+export const EMAIL_TRUST_MODES = ["claim", "always", "never"] as const;
+export type EmailTrust = (typeof EMAIL_TRUST_MODES)[number];
 const DEFAULT_SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_EXPIRY_EVERY_MS = 5 * 60 * 1000;
 const DEFAULT_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
@@ -439,6 +441,7 @@ export const rawConfigSchema = z
                 clientId: z.string().trim().min(1, "OIDC clientId is required"),
                 clientSecretEnv: envVarNameSchema,
                 system: z.string().trim().min(1).optional(),
+                emailTrust: z.enum(EMAIL_TRUST_MODES).default("claim"),
                 hostedDomain: z
                   .hostname()
                   .transform((domain) => domain.toLowerCase())

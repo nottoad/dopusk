@@ -36,6 +36,7 @@ export {
   flushTransactionAuditLogs,
   listAuditEvents,
   recordAdminSignInIfAdmin,
+  recordAuthAccountLinked,
   validateAuditDetails,
 } from "./audit";
 export {
@@ -45,6 +46,7 @@ export {
   getActorForSession,
   getMe,
   isUserBanned,
+  normalizeEmail,
   pickLocaleFromAcceptLanguage,
   requireAdmin,
   requireAuth,
