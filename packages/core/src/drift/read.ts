@@ -213,7 +213,7 @@ function extractSnapshotAccountEnabled(
     case "headscale":
       return undefined;
     default:
-      return typeof record.enabled === "boolean" ? record.enabled : undefined;
+      return typeof record.enabled === "boolean" ? true : undefined;
   }
 }
 
