@@ -488,12 +488,143 @@ describe("VPN member import device adoption", () => {
       clock,
     });
 
-    await expect(applyMemberImport(db, adminActor, [ovpnId], { config, clock })).rejects.toThrow();
+    await expect(
+      applyMemberImport(db, adminActor, [ovpnId], { config, clock }),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      message: "Imported OpenVPN device in snapshot is missing valid serial, expiry, or issuer",
+    });
     expect(
       await db.selectFrom("access_grant").select("id").where("person_id", "=", bob.id).execute(),
     ).toEqual([]);
     expect(
       await db.selectFrom("vpn_device").select("id").where("person_id", "=", bob.id).execute(),
+    ).toEqual([]);
+  });
+
+  const applyOvpnSnapshot = (
+    members: ReadonlyArray<{
+      externalId: string;
+      devices: ReadonlyArray<{ serial: string; commonName: string }>;
+    }>,
+  ) =>
+    applySystemSnapshot(db, {
+      systemId: gatewaySystemId,
+      systemCode: "gateway",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "group",
+          externalId: "ovpn",
+          name: "ovpn",
+          attrs: {
+            protocol: "openvpn",
+            mode: "readOnly",
+            server: { serverCa: FIXTURE_CERT },
+            health: { revocationDir: "ok", management: "ok" },
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [
+          "ovpn",
+          members.map(({ externalId, devices }) => ({
+            account: { externalId, login: externalId },
+            attrs: {
+              devices: devices.map(({ serial, commonName }) => ({
+                serial,
+                commonName,
+                notAfter: "2030-04-05T06:07:08.000Z",
+                issuer: LEGACY_ISSUER,
+              })),
+            },
+          })),
+        ],
+      ]),
+      clock,
+    });
+
+  const linkVpnAccount = async (login: string, personId: string) => {
+    await db
+      .insertInto("external_account")
+      .values({ system_id: gatewaySystemId, external_id: login, login, person_id: personId })
+      .execute();
+  };
+
+  it("adds snapshot devices missing from an open import grant on a repeat import", async () => {
+    const dave = await insertPerson("dave", "dave@example.com");
+    await linkVpnAccount("dave", dave.id);
+    const importMembers = async () => {
+      const report = await applyMemberImport(db, adminActor, [ovpnId], { config, clock });
+      return { created: report.created, skipped: report.skipped };
+    };
+    const readDevices = () =>
+      db
+        .selectFrom("vpn_device")
+        .selectAll()
+        .where("person_id", "=", dave.id)
+        .orderBy("id", "asc")
+        .execute();
+
+    await applyOvpnSnapshot([
+      { externalId: "dave", devices: [{ serial: "30a1", commonName: "dave.laptop" }] },
+    ]);
+    expect(await importMembers()).toEqual({ created: 1, skipped: 0 });
+    const before = await readDevices();
+    expect(before.map((device) => device.cert_serial)).toEqual(["30a1"]);
+
+    // The agent adopted a second certificate of the same account after the grant was created.
+    await applyOvpnSnapshot([
+      {
+        externalId: "dave",
+        devices: [
+          { serial: "30a1", commonName: "dave.laptop" },
+          { serial: "30a2", commonName: "dave.phone" },
+        ],
+      },
+    ]);
+    expect(await importMembers()).toEqual({ created: 0, skipped: 1 });
+
+    const after = await readDevices();
+    expect(after.map((device) => device.cert_serial)).toEqual(["30a1", "30a2"]);
+    expect(after[0]).toEqual(before[0]);
+    expect(new Set(after.map((device) => device.grant_id)).size).toBe(1);
+    expect(
+      after.map((device) => [device.origin, device.revoked_at, device.endpoint, device.name]),
+    ).toEqual([
+      ["imported", null, "ovpn", "dave.laptop"],
+      ["imported", null, "ovpn", "dave.phone"],
+    ]);
+
+    // A repeat without changes adds nothing.
+    expect(await importMembers()).toEqual({ created: 0, skipped: 1 });
+    expect(await readDevices()).toEqual(after);
+  });
+
+  it("leaves the devices of an account whose open grant did not come from import alone", async () => {
+    const erin = await insertPerson("erin", "erin@example.com");
+    await linkVpnAccount("erin", erin.id);
+    await db
+      .insertInto("access_grant")
+      .values({
+        person_id: erin.id,
+        entitlement_id: String(ovpnId),
+        origin: "bootstrap",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .execute();
+
+    await applyOvpnSnapshot([
+      { externalId: "erin", devices: [{ serial: "30b1", commonName: "erin.laptop" }] },
+    ]);
+    const report = await applyMemberImport(db, adminActor, [ovpnId], { config, clock });
+    expect({ created: report.created, skipped: report.skipped }).toEqual({
+      created: 0,
+      skipped: 1,
+    });
+    expect(
+      await db.selectFrom("vpn_device").select("id").where("person_id", "=", erin.id).execute(),
     ).toEqual([]);
   });
 

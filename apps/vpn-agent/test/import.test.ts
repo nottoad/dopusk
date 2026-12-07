@@ -17,6 +17,8 @@ import { certificate, listen, stop } from "./fixture";
 const client = certificate("import-test-worker");
 const gateway = certificate("import-test-agent");
 
+const indexLine = (...columns: string[]) => columns.join("\t");
+
 async function setupOpenVpnFixture(
   options: { mode?: "readOnly" | "enforce"; startManagement?: boolean } = {},
 ) {
@@ -146,11 +148,12 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
       const accountsFile = join(f.directory, "accounts.csv");
       const revokedFile = join(f.directory, "revoked.txt");
 
+      // The name column is what `openssl ca` writes with X509_NAME_oneline.
       await writeFile(
         indexFile,
         [
           "V\t300102030405Z\t\t00AF\tunknown\t/C=XX/O=Fixture Org/CN=alice.laptop/emailAddress=alice@example.com",
-          "V\t20510607080910Z\t\t00B0\tunknown\t/CN=alice\\/phone \\\\2",
+          indexLine("V", "20510607080910Z", "", "00B0", "unknown", String.raw`/CN=alice\/phone \2`),
           "V\t310203040506Z\t\t00B1\tunknown\t/O=Fixture/CN=unassigned.box",
           "R\t300102030405Z\t260501120000Z,keyCompromise\t00B2\tunknown\t/CN=alice.laptop",
           "R\t300102030405Z\t260502120000Z\t00B3\tunknown\t/CN=revoked.plain",
@@ -282,6 +285,114 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
     }
   });
 
+  test("keeps the characters openssl ca leaves unescaped in the common name", async () => {
+    const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: true });
+    try {
+      const indexFile = join(f.directory, "index.txt");
+      const accountsFile = join(f.directory, "accounts.csv");
+      await writeFile(
+        indexFile,
+        [
+          indexLine("V", "300102030405Z", "", "00C1", "unknown", String.raw`/CN=back\slash\x41`),
+          indexLine("V", "300102030405Z", "", "00C2", "unknown", String.raw`/CN=plus\+sign`),
+          indexLine("V", "300102030405Z", "", "00C3", "unknown", '/CN=with "quote"'),
+          indexLine(
+            "V",
+            "300102030405Z",
+            "",
+            "00C4",
+            "unknown",
+            String.raw`/CN=\xD0\x9F\xD1\x91\xD1\x82\xD1\x80.\xD0\xBD\xD0\xBE\xD1\x83\xD1\x82\xD0\xB1\xD1\x83\xD0\xBA`,
+          ),
+        ].join("\n"),
+      );
+      await writeFile(
+        accountsFile,
+        ["account,serial", "alice,c1", "alice,c2", "alice,c3", "alice,c4"].join("\n"),
+      );
+
+      await f.cli([
+        "import",
+        "--endpoint",
+        "ovpn",
+        "--index",
+        indexFile,
+        "--accounts",
+        accountsFile,
+        "--ca",
+        f.oldCaFile,
+      ]);
+      f.connectedClients.set("back\\slash\\x41", 1767323045);
+      const members = await f.createFreshAgent().members("ovpn");
+      expect(members).toEqual([
+        {
+          account: "alice",
+          credentials: [
+            {
+              serial: "c1",
+              commonName: "back\\slash\\x41",
+              notAfter: "2030-01-02T03:04:05.000Z",
+              issuer: f.oldCaIssuer,
+              lastSeenAt: "2026-01-02T03:04:05.000Z",
+            },
+            {
+              serial: "c2",
+              commonName: "plus+sign",
+              notAfter: "2030-01-02T03:04:05.000Z",
+              issuer: f.oldCaIssuer,
+              lastSeenAt: undefined,
+            },
+            {
+              serial: "c3",
+              commonName: 'with "quote"',
+              notAfter: "2030-01-02T03:04:05.000Z",
+              issuer: f.oldCaIssuer,
+              lastSeenAt: undefined,
+            },
+            {
+              serial: "c4",
+              commonName: "Пётр.ноутбук",
+              notAfter: "2030-01-02T03:04:05.000Z",
+              issuer: f.oldCaIssuer,
+              lastSeenAt: undefined,
+            },
+          ],
+        },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("keeps a trailing backslash that openssl ca writes in the common name", async () => {
+    const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: false });
+    try {
+      const indexFile = join(f.directory, "index.txt");
+      await writeFile(
+        indexFile,
+        indexLine("V", "300102030405Z", "", "00C5", "unknown", "/CN=tail\\"),
+      );
+      const outcome = await f
+        .cli(["import", "--endpoint", "ovpn", "--index", indexFile, "--ca", f.oldCaFile])
+        .then(
+          (): string => "imported",
+          (error: Error) => error.message,
+        );
+      expect(outcome).toBe("imported");
+      const rawState = JSON.parse(await readFile(f.stateFile, "utf8"));
+      expect(rawState.endpoints[0].unmanaged).toEqual([
+        {
+          serial: "c5",
+          commonName: "tail\\",
+          notAfter: "2030-01-02T03:04:05.000Z",
+          issuer: f.oldCaIssuer,
+        },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("imports in readOnly mode without requiring the management socket", async () => {
     const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: false });
     try {
@@ -369,6 +480,28 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
     }
   });
 
+  test("rejects a broken index.txt after a valid revoked row without partial state or markers", async () => {
+    const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: false });
+    try {
+      const indexFile = join(f.directory, "index.txt");
+      await writeFile(
+        indexFile,
+        [
+          indexLine("R", "300102030405Z", "260501120000Z", "00B2", "unknown", "/CN=old.device"),
+          indexLine("V", "300102030405Z", "", "01", "unknown", "/O=Fixture"),
+        ].join("\n"),
+      );
+
+      await expect(
+        f.cli(["import", "--endpoint", "ovpn", "--index", indexFile, "--ca", f.oldCaFile]),
+      ).rejects.toThrow(/index\.txt line 2/);
+      expect(statSync(f.stateFile, { throwIfNoEntry: false })).toBeUndefined();
+      expect(await readdir(f.revocationDir)).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("rejects malformed accounts CSV, revoked list, or CA bundle without mutating state", async () => {
     const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: false });
     try {
@@ -381,7 +514,13 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
         ].join("\n"),
       );
 
-      for (const badCsv of ["alice,00B2\n", "alice,9999\n", "alice,00AF\nbob,af\n", "alice\n"]) {
+      const badInputs: Array<[string, RegExp]> = [
+        ["alice,00B2\n", /Cannot assign revoked OpenVPN serial "b2" to an account/],
+        ["alice,9999\n", /unknown or expired OpenVPN serial "9999"/],
+        ["alice,00AF\nbob,af\n", /Duplicate serial "af" in accounts CSV line 2/],
+        ["alice\n", /Invalid accounts CSV line 1: expected "account,serial"/],
+      ];
+      for (const [badCsv, reason] of badInputs) {
         const accountsFile = join(f.directory, "bad-accounts.csv");
         await writeFile(accountsFile, badCsv);
         await expect(
@@ -396,7 +535,7 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
             "--ca",
             f.oldCaFile,
           ]),
-        ).rejects.toThrow();
+        ).rejects.toThrow(reason);
       }
 
       const badRevoked = join(f.directory, "bad-revoked.txt");
@@ -413,14 +552,14 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
           "--ca",
           f.oldCaFile,
         ]),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/Invalid OpenVPN serial in revoked serials line 1/);
 
       const multiCa = join(f.directory, "multi-ca.crt");
       const caText = await readFile(f.oldCaFile, "utf8");
       await writeFile(multiCa, `${caText}\n${caText}`);
       await expect(
         f.cli(["import", "--endpoint", "ovpn", "--index", indexFile, "--ca", multiCa]),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/Expected exactly one CA certificate block/);
 
       expect(statSync(f.stateFile, { throwIfNoEntry: false })).toBeUndefined();
       expect(await readdir(f.revocationDir)).toEqual([]);
@@ -463,6 +602,20 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
       );
       expect(statSync(join(f.revocationDir, "175"), { throwIfNoEntry: false })).toBeUndefined();
 
+      const agent = f.createFreshAgent();
+      // Taking an unmanaged serial over through PUT is refused while it stays unmanaged.
+      await expect(
+        agent.replace("ovpn", "alice", {
+          credentials: [
+            {
+              serial: "b1",
+              commonName: unmanagedCn,
+              notAfter: "2030-01-02T03:04:05.000Z",
+            },
+          ],
+        }),
+      ).rejects.toThrow("credential_in_use");
+
       // Revoking an unmanaged serial creates its 0644 decimal marker and sends escaped kill.
       await f.cli(["revoke", "--endpoint", "ovpn", "--serial", "00B1"]);
       const marker177 = join(f.revocationDir, "177");
@@ -473,7 +626,6 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
       ]);
 
       // Unmanaged entry disappears from members, and replay via PUT returns credential_revoked.
-      const agent = f.createFreshAgent();
       const members = await agent.members("ovpn");
       expect(members.find((member) => member.account === null)).toBeUndefined();
       await expect(
@@ -494,9 +646,12 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
         throw new Error("Unexpected reconcile failure");
       });
       expect(statSync(marker177).isFile()).toBe(true);
+      const kills = f.calls.filter(({ command }) => command.startsWith("kill "));
 
-      // Repeating revoke on the same serial is idempotent.
-      await f.cli(["revoke", "--endpoint", "ovpn", "--serial", "b1"]);
+      // Repeating revoke on the same serial reports already and sends no further kill.
+      const repeated = await f.cli(["revoke", "--endpoint", "ovpn", "--serial", "b1", "--json"]);
+      expect(repeated).toEqual([JSON.stringify({ result: "already", serial: "b1" })]);
+      expect(f.calls.filter(({ command }) => command.startsWith("kill "))).toEqual(kills);
 
       // Revoking an arbitrary serial unknown to state still writes the marker and blocks replay.
       await f.cli(["revoke", "--endpoint", "ovpn", "--serial", "00C2"]);
@@ -514,6 +669,41 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
           ],
         }),
       ).rejects.toThrow("credential_revoked");
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("refuses revoke in readOnly mode without a marker or kill", async () => {
+    const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: true });
+    try {
+      const indexFile = join(f.directory, "index.txt");
+      await writeFile(
+        indexFile,
+        indexLine("V", "300102030405Z", "", "00B1", "unknown", "/CN=legacy.box"),
+      );
+      await f.cli(["import", "--endpoint", "ovpn", "--index", indexFile, "--ca", f.oldCaFile]);
+      f.connectedClients.set("legacy.box", 1767323045);
+
+      await expect(f.cli(["revoke", "--endpoint", "ovpn", "--serial", "00B1"])).rejects.toThrow(
+        /readOnly/,
+      );
+      expect(await readdir(f.revocationDir)).toEqual([]);
+      expect(f.calls.filter(({ command }) => command.startsWith("kill "))).toEqual([]);
+      expect(await f.createFreshAgent().members("ovpn")).toEqual([
+        {
+          account: null,
+          credentials: [
+            {
+              serial: "b1",
+              commonName: "legacy.box",
+              notAfter: "2030-01-02T03:04:05.000Z",
+              issuer: f.oldCaIssuer,
+              lastSeenAt: "2026-01-02T03:04:05.000Z",
+            },
+          ],
+        },
+      ]);
     } finally {
       await f.close();
     }
