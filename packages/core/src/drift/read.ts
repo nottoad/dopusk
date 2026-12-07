@@ -208,7 +208,7 @@ function extractSnapshotAccountEnabled(
         return undefined;
       }
       const normalized = record.status.trim().toLowerCase();
-      return normalized.length > 0 ? normalized !== "suspended" : undefined;
+      return normalized.length > 0 ? true : undefined;
     }
     case "headscale":
       return undefined;
