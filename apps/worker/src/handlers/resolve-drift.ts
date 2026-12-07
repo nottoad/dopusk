@@ -15,8 +15,8 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isDriftAccountProtected,
-  isProtectedAccount,
-  normalizeProtectedAccounts,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
   type OutboxFailureInfo,
   type OutboxRegistry,
   resolveEffectiveReconcileMode,
@@ -327,7 +327,11 @@ export function registerResolveDriftHandler(
           const tokenIdentifiers = await readConnectorTokenIdentifiers(connector);
           if (
             tokenIdentifiers.length > 0 &&
-            isProtectedAccount(account, snapshotEmail, normalizeProtectedAccounts(tokenIdentifiers))
+            matchesAccountIdentifierSet(
+              account,
+              snapshotEmail,
+              normalizeAccountIdentifiers(tokenIdentifiers),
+            )
           ) {
             throw new TaskError(
               "permanent",

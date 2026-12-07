@@ -59,11 +59,11 @@ interface DriftRow {
   resolution: string | null;
   details: Json;
   last_error: string | null;
-  entitlement_id: string;
-  entitlement_code: string;
-  entitlement_name: string;
-  managed_by: string;
-  reconcile_mode: string;
+  entitlement_id: string | null;
+  entitlement_code: string | null;
+  entitlement_name: string | null;
+  managed_by: string | null;
+  reconcile_mode: string | null;
   system_code: string;
   system_name: string;
   connector_type: string;
@@ -104,6 +104,7 @@ interface ReconcileRunRow {
   extra_found: number;
   missing_found: number;
   object_found: number;
+  account_found: number;
   enforced: number;
   error: string | null;
   system_code: string;
@@ -358,10 +359,10 @@ function mapDriftRow(
   config: AppConfig,
   openExtraCounts: ReadonlyMap<string, number>,
 ): DriftItem {
-  const effectiveMode = capMode(
-    asReconcileMode(row.reconcile_mode),
-    systemCeiling(row.system_code, config),
-  );
+  const effectiveMode =
+    row.reconcile_mode !== null
+      ? capMode(asReconcileMode(row.reconcile_mode), systemCeiling(row.system_code, config))
+      : systemCeiling(row.system_code, config);
   const accountId = row.extra_account_id ?? row.grant_account_id;
   const accountExternalId = row.extra_account_external_id ?? row.grant_account_external_id;
   const accountLogin = row.extra_account_login ?? row.grant_account_login;
@@ -392,30 +393,48 @@ function mapDriftRow(
         }
       : undefined;
 
+  const system = toSystemRef(row);
+  const entitlement =
+    row.entitlement_id !== null && row.entitlement_code !== null && row.entitlement_name !== null
+      ? {
+          id: Number(row.entitlement_id),
+          code: row.entitlement_code,
+          name: row.entitlement_name,
+          system,
+        }
+      : undefined;
   const person = toPersonSummary(row);
   const parsedDetails = parseDriftDetails(row.details);
   const kind = driftKindSchema.parse(row.kind);
   const actualLevel = parsedDetails.actualLevel ?? parsedDetails.level?.actual;
   const object = kind === "object" ? parseObjectDetails(row.details) : undefined;
+  const accountState =
+    kind === "account" && parsedDetails.accountState !== undefined
+      ? {
+          actualEnabled: parsedDetails.accountState.actualEnabled,
+          expectedEnabled: parsedDetails.accountState.expectedEnabled,
+          supported:
+            schema?.capabilities.includes(
+              parsedDetails.accountState.expectedEnabled ? "enableAccount" : "disableAccount",
+            ) ?? false,
+        }
+      : undefined;
   const lastError = toLastError(row.last_error);
 
   return {
     id: Number(row.id),
     kind,
-    entitlement: {
-      id: Number(row.entitlement_id),
-      code: row.entitlement_code,
-      name: row.entitlement_name,
-      system: toSystemRef(row),
-    },
+    system,
+    ...(entitlement !== undefined ? { entitlement } : {}),
     effectiveMode,
-    managedBy: managedBySchema.parse(row.managed_by),
+    managedBy: row.managed_by !== null ? managedBySchema.parse(row.managed_by) : "dopusk",
     ...(account !== undefined ? { account } : {}),
     ...(person !== undefined ? { person } : {}),
     ...(row.grant_id !== null ? { grantId: Number(row.grant_id) } : {}),
     ...(actualLevel !== undefined ? { actualLevel } : {}),
     ...(parsedDetails.level !== undefined ? { level: parsedDetails.level } : {}),
     ...(object !== undefined ? { object } : {}),
+    ...(accountState !== undefined ? { accountState } : {}),
     ...(lastError !== undefined ? { lastError } : {}),
     runId: Number(row.run_id),
     detectedAt: toIsoString(row.detected_at),
@@ -429,13 +448,19 @@ function mapDriftRow(
 function driftBaseQuery(db: DriftDb) {
   return db
     .selectFrom("drift_event")
-    .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
-    .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+    .leftJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
     .leftJoin("access_grant", "access_grant.id", "drift_event.grant_id")
     .leftJoin(
       "external_account as extra_account",
       "extra_account.id",
       "drift_event.external_account_id",
+    )
+    .innerJoin("target_system", (join) =>
+      join.on(
+        "target_system.id",
+        "=",
+        sql<string>`coalesce(${sql.ref("entitlement.system_id")}, ${sql.ref("extra_account.system_id")})`,
+      ),
     )
     .leftJoin("external_account as grant_account", (join) =>
       join
@@ -451,7 +476,7 @@ function driftBaseQuery(db: DriftDb) {
     )
     .leftJoin("external_object", (join) =>
       join
-        .onRef("external_object.system_id", "=", "entitlement.system_id")
+        .onRef("external_object.system_id", "=", "target_system.id")
         .on("external_object.kind", "=", "account")
         .on("external_object.parent_external_id", "=", "")
         .on(
@@ -507,7 +532,7 @@ function driftBaseQuery(db: DriftDb) {
           eb
             .selectFrom("external_object as snap_acc")
             .select("snap_acc.id")
-            .whereRef("snap_acc.system_id", "=", "entitlement.system_id")
+            .whereRef("snap_acc.system_id", "=", "target_system.id")
             .where("snap_acc.kind", "=", "account"),
         )
         .as("system_has_account_snapshot"),
@@ -516,7 +541,7 @@ function driftBaseQuery(db: DriftDb) {
           eb
             .selectFrom("external_object as snap_mem")
             .select("snap_mem.id")
-            .whereRef("snap_mem.system_id", "=", "entitlement.system_id")
+            .whereRef("snap_mem.system_id", "=", "target_system.id")
             .where("snap_mem.kind", "=", "membership")
             .where(
               "snap_mem.external_id",
@@ -555,6 +580,7 @@ function mapRunRow(row: ReconcileRunRow, secretValues: readonly string[]): Recon
     extraFound: row.extra_found,
     missingFound: row.missing_found,
     objectFound: row.object_found,
+    accountFound: row.account_found,
     enforced: row.enforced,
     ...(row.error !== null ? { error: redactSecrets(row.error, secretValues) } : {}),
   };
@@ -580,8 +606,12 @@ export async function listDrift(
   if (query.kind !== undefined) {
     builder = builder.where("drift_event.kind", "=", query.kind);
   }
-  if (query.managedBy !== undefined) {
-    builder = builder.where("entitlement.managed_by", "=", query.managedBy);
+  if (query.managedBy === "leads") {
+    builder = builder.where("entitlement.managed_by", "=", "leads");
+  } else if (query.managedBy === "dopusk") {
+    builder = builder.where(
+      sql<boolean>`coalesce(${sql.ref("entitlement.managed_by")}, 'dopusk') = 'dopusk'`,
+    );
   }
   if (query.open === true) {
     builder = builder.where("drift_event.resolved_at", "is", null);
@@ -643,6 +673,7 @@ export async function listReconcileRuns(
       "reconcile_run.extra_found",
       "reconcile_run.missing_found",
       "reconcile_run.object_found",
+      "reconcile_run.account_found",
       "reconcile_run.enforced",
       "reconcile_run.error",
       "target_system.code as system_code",
@@ -711,6 +742,7 @@ export async function getReconcileSummary(
           "reconcile_run.extra_found",
           "reconcile_run.missing_found",
           "reconcile_run.object_found",
+          "reconcile_run.account_found",
           "reconcile_run.enforced",
           "reconcile_run.error",
           "target_system.code as system_code",
@@ -725,11 +757,23 @@ export async function getReconcileSummary(
         .execute(),
       db
         .selectFrom("drift_event")
-        .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
-        .select(["entitlement.system_id", (eb) => eb.fn.countAll<string>().as("cnt")])
-        .where("entitlement.system_id", "in", systemIds)
+        .leftJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
+        .leftJoin("external_account", "external_account.id", "drift_event.external_account_id")
+        .select([
+          sql<string>`coalesce(${sql.ref("entitlement.system_id")}, ${sql.ref("external_account.system_id")})`.as(
+            "system_id",
+          ),
+          (eb) => eb.fn.countAll<string>().as("cnt"),
+        ])
+        .where(
+          sql<string>`coalesce(${sql.ref("entitlement.system_id")}, ${sql.ref("external_account.system_id")})`,
+          "in",
+          systemIds,
+        )
         .where("drift_event.resolved_at", "is", null)
-        .groupBy("entitlement.system_id")
+        .groupBy(
+          sql`coalesce(${sql.ref("entitlement.system_id")}, ${sql.ref("external_account.system_id")})`,
+        )
         .execute(),
     ]);
 

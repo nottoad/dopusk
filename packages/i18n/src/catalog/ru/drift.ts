@@ -59,6 +59,7 @@ export const drift = {
   "drift.kind.extra": "лишнее",
   "drift.kind.missing": "отсутствующее",
   "drift.kind.object": "настройки группы",
+  "drift.kind.account": "состояние учётной записи",
   "drift.kind.differentLevel": "другой уровень",
   "drift.note.noSuchAccess": "в\u00a0dopusk такого доступа нет",
   "drift.unlinkedAccount": "Учётка без человека",

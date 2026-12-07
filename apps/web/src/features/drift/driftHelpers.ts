@@ -57,9 +57,9 @@ export function shouldShowNextRunLabel(
   summary: ReconcileSummaryResponse | undefined,
   isInProgress: boolean,
 ): boolean {
-  if (item.resolution || isInProgress) return false;
+  if (item.resolution || isInProgress || item.kind === "account") return false;
   if (summary?.globalCeiling) return false;
-  const sysSummary = summary?.systems.find((s) => s.system.code === item.entitlement.system.code);
+  const sysSummary = summary?.systems.find((s) => s.system.code === item.system.code);
   if (sysSummary && sysSummary.ceiling !== "enforce") return false;
   if (item.effectiveMode !== "enforce") return false;
   if (item.kind !== "extra" && item.lastError) return false;
@@ -95,7 +95,7 @@ export function getAccountStateLabel(
   if (!state) return undefined;
   switch (state) {
     case "disabled_in_source":
-      return t("drift.accountState.disabledInSource", { system: item.entitlement.system.name });
+      return t("drift.accountState.disabledInSource", { system: item.system.name });
     case "disabled_by_dopusk":
       return t("drift.accountState.disabledByDopusk");
     case "not_in_system":
@@ -124,10 +124,10 @@ export function getTargetDisplayName(item: DriftItem): string {
 export function matchesDriftQuery(item: DriftItem, normalizedQuery: string): boolean {
   if (!normalizedQuery) return true;
   const haystacks = [
-    item.entitlement.name,
-    item.entitlement.code,
-    item.entitlement.system.name,
-    item.entitlement.system.code,
+    item.entitlement?.name,
+    item.entitlement?.code,
+    item.system.name,
+    item.system.code,
     item.account?.login,
     item.account?.email,
     item.account?.externalId,
@@ -147,6 +147,7 @@ const NEXT_RUN_REASONS = {
   extra: "will_remove",
   missing: "will_grant",
   object: "will_restore",
+  account: "account",
 } as const satisfies Record<DriftKind, string>;
 
 export function getNextRunText(kind: DriftKind, locale: Locale): string {

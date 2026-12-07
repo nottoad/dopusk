@@ -133,6 +133,7 @@ export const notificationPayloadSchemas = {
     extraCount: z.number().int().nonnegative(),
     missingCount: z.number().int().nonnegative(),
     objectCount: z.number().int().nonnegative().optional(),
+    accountCount: z.number().int().nonnegative().optional(),
   }),
   "drift.extra_removed": z.object({
     resource: nonEmptyString,

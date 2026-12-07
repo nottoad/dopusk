@@ -42,9 +42,9 @@ export function AcceptDriftDialog({ item, onOpenChange }: AcceptDriftDialogProps
 
   const accountLabel = item ? getAccountLabel(item) : "";
   const personLabel = item ? getTargetDisplayName(item) : "";
-  const accessName = item?.entitlement.name ?? "";
-  const accessCode = item?.entitlement.code ?? "";
-  const systemName = item?.entitlement.system.name ?? "";
+  const accessName = item?.entitlement?.name ?? "";
+  const accessCode = item?.entitlement?.code ?? "";
+  const systemName = item?.system.name ?? "";
 
   const handleConfirm = () => {
     if (!item) return;
@@ -104,18 +104,20 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
   const isObject = item?.kind === "object";
   const accountLabel = item ? getAccountLabel(item) : "";
   const targetLabel = item ? getTargetDisplayName(item) : "";
+  const entitlementName = item?.entitlement?.name ?? accountLabel;
+  const systemName = item?.system.name ?? "";
 
   const title = !item
     ? ""
     : isExtra
       ? t("drift.enforceExtra.title", {
-          access: item.entitlement.name,
+          access: entitlementName,
           target: targetLabel,
         })
       : isObject
-        ? t("drift.enforceObject.title", { access: item.entitlement.name })
+        ? t("drift.enforceObject.title", { access: entitlementName })
         : t("drift.enforceMissing.title", {
-            access: item.entitlement.name,
+            access: entitlementName,
             target: targetLabel,
           });
 
@@ -123,13 +125,13 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
     ? ""
     : isExtra
       ? t("drift.enforceExtra.description", {
-          system: item.entitlement.system.name,
+          system: systemName,
           account: accountLabel,
         })
       : isObject
-        ? t("drift.enforceObject.description", { system: item.entitlement.system.name })
+        ? t("drift.enforceObject.description", { system: systemName })
         : t("drift.enforceMissing.description", {
-            system: item.entitlement.system.name,
+            system: systemName,
             account: accountLabel,
           });
 
@@ -138,7 +140,7 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
     item?.kind === "missing" && levelText
       ? t("drift.enforceMissing.levelNote", {
           levelText,
-          system: item.entitlement.system.name,
+          system: systemName,
         })
       : null;
 
@@ -211,7 +213,7 @@ export function EnforceAccountDriftDialog({
 
   const accountId = item?.account?.id;
   const accountLabel = item ? getAccountLabel(item) : "";
-  const systemName = item?.entitlement.system.name ?? "";
+  const systemName = item?.system.name ?? "";
   const count = item ? getOpenExtraCountForAccount(item, items) : 0;
   const descriptionParams = {
     count,
@@ -278,7 +280,7 @@ export function LinkPersonDialog({ item, onOpenChange }: LinkPersonDialogProps) 
   const account = item?.account;
   const accountEmail = account?.email?.trim();
   const accountLabel = item ? getAccountLabel(item) : "";
-  const systemName = item?.entitlement.system.name ?? "";
+  const systemName = item?.system.name ?? "";
 
   const peopleQuery = useQuery({
     ...peopleListQueryOptions({ email: accountEmail, status: "active" }),

@@ -1170,4 +1170,85 @@ systems:
         .executeTakeFirst(),
     ).toBeUndefined();
   });
+
+  it("lists and enforces account state drift through MCP without an entitlement", async () => {
+    const { getConnectorSchema, runSystemReconcile } = await import("@dopusk/core");
+    const glSys = await testDb.appDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "gitlab")
+      .executeTakeFirstOrThrow();
+    const accountPersonId = await insertPerson("mcp.acct.disabled");
+    const extAcc = await testDb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: glSys.id,
+        external_id: "gl-mcp-acct-disabled",
+        login: "mcp.acct.disabled",
+        person_id: accountPersonId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await testDb.appDb
+      .insertInto("external_object")
+      .values({
+        system_id: glSys.id,
+        kind: "account",
+        external_id: "gl-mcp-acct-disabled",
+        name: "mcp.acct.disabled",
+        attrs: JSON.stringify({ email: "mcp.acct.disabled@example.com", enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    await runSystemReconcile(testDb.appDb, glSys.id, {
+      clock,
+      ceiling: "observe",
+      accountDirectory: "external",
+      schema: getConnectorSchema("gitlab"),
+      snapshotAt: clock.now(),
+    });
+
+    const driftToken = await issueToken(admin, ["mcp:drift"]);
+    const listed = await call(driftToken, "list_drift", {
+      kind: "account",
+      system: "gitlab",
+      open: true,
+    });
+    expect(listed.result?.isError).toBe(false);
+    const { items } = driftListResponseSchema.parse(listed.result?.structuredContent);
+    const found = items.find((item) => item.account?.id === Number(extAcc.id));
+    expect(found).toBeDefined();
+    expect(found?.entitlement).toBeUndefined();
+    expect({ ...found }).toMatchObject({
+      kind: "account",
+      system: { code: "gitlab" },
+      accountState: { actualEnabled: false, expectedEnabled: true, supported: true },
+    });
+
+    if (!found) {
+      throw new Error("Expected account drift item from MCP list_drift");
+    }
+
+    const rejected = await call(driftToken, "accept_drift", { id: found.id });
+    expect(rejected.result).toMatchObject({
+      isError: true,
+      structuredContent: { code: "conflict", reason: "account_not_acceptable" },
+    });
+
+    const enforced = await call(driftToken, "enforce_drift", { id: found.id });
+    expect(enforced.result?.isError).toBe(false);
+    const { taskId } = taskAcceptedSchema.parse(enforced.result?.structuredContent);
+    const task = await testDb.appDb
+      .selectFrom("outbox_task")
+      .select(["operation", "person_id", "system_id"])
+      .where("id", "=", String(taskId))
+      .executeTakeFirstOrThrow();
+    expect(task).toEqual({
+      operation: "enable_account",
+      person_id: accountPersonId,
+      system_id: glSys.id,
+    });
+    await expectAudit(AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED, found.id, admin.personId, driftToken);
+  });
 });

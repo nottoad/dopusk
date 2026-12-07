@@ -289,10 +289,14 @@ export const outboxIdempotencyKey = {
     inviteOnly
       ? `ensure_account:${String(personId)}:${String(systemId)}:invite`
       : `ensure_account:${String(personId)}:${String(systemId)}`,
-  disableAccount: (personId: DbId, systemId: DbId): string =>
-    `disable_account:${String(personId)}:${String(systemId)}`,
-  enableAccount: (personId: DbId, systemId: DbId): string =>
-    `enable_account:${String(personId)}:${String(systemId)}`,
+  disableAccount: (personId: DbId, systemId: DbId, driftEventId?: DbId): string =>
+    driftEventId !== undefined
+      ? `disable_account:${String(personId)}:${String(systemId)}:drift:${String(driftEventId)}`
+      : `disable_account:${String(personId)}:${String(systemId)}`,
+  enableAccount: (personId: DbId, systemId: DbId, driftEventId?: DbId): string =>
+    driftEventId !== undefined
+      ? `enable_account:${String(personId)}:${String(systemId)}:drift:${String(driftEventId)}`
+      : `enable_account:${String(personId)}:${String(systemId)}`,
   applyEntitlement: (entitlementId: DbId, revision: number): string =>
     `apply_entitlement:${String(entitlementId)}:${revision}`,
   refreshSnapshot: (systemId: DbId): string => `refresh_snapshot:${String(systemId)}`,

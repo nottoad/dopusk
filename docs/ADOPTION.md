@@ -8,7 +8,7 @@ Keep **Allow leads to manage access** off in **Settings → Catalog** so that al
 
 ## 1. Boundary with Infrastructure-as-Code
 
-`dopusk` is the source of truth for IdP groups, group role mappings, and memberships. Infrastructure-as-code (such as Terraform) keeps only realm-level configuration and OIDC/SAML client definitions.
+`dopusk` is the source of truth for IdP groups, group role mappings, memberships, and the enabled state of linked people's accounts. Infrastructure-as-code (such as Terraform) keeps only realm-level configuration and OIDC/SAML client definitions.
 
 If Terraform previously managed IdP groups or group memberships, **do not** delete those resource blocks directly from Terraform configuration — removing them normally instructs Terraform to destroy the live groups and memberships. Detach them from Terraform state with `removed` blocks instead:
 

@@ -306,6 +306,7 @@ Source: `drift_event.kind`, `details`, `resolution`.
 | `extra` | `kind = extra` | extra access | Reconciliation, summary, run notification |
 | `missing` | `kind = missing` | missing access | Same |
 | `object` | `kind = object` | group settings | Reconciliation, resource card |
+| `account` | `kind = account` | account state | Reconciliation, summary, run notification |
 | `level_differs` | `details.level` | level {actual}, expected {expected} | Drift row, `"Grant again"` dialog |
 | `account_missing`, `group_missing` | `details` | Same as §4.4 | Drift row |
 | `roles_differ` | `details.roles` | Roles differ from the catalog. Missing: {missing}. Extra: {extra}. | Drift row, resource card |
@@ -380,6 +381,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `apply_running` | Cannot delete: changes to the access are still being applied. Retry later. | Same |
 | `already_resolved` | The drift item is already closed | Reconciliation |
 | `object_not_acceptable` | Restore group settings or edit them in the catalog. | Reconciliation |
+| `account_not_acceptable` | Account state drift cannot be accepted. | Reconciliation |
+| `account_action_not_supported` | The system does not support this account action. | Reconciliation |
 | `apply_not_supported` | The system does not support applying catalog settings. | Reconciliation |
 | `missing_not_acceptable` | Only extra access can be accepted | Same |
 | `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |

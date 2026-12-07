@@ -1492,4 +1492,168 @@ describe("Drift & Reconcile HTTP API", () => {
     expect(enforced.tasks).toHaveLength(1);
     expect(enforced.tasks[0]?.driftId).toBe(Number(sameSystemDrift.id));
   });
+
+  it("exposes account state drift without an entitlement and enforces enable_account/disable_account via HTTP", async () => {
+    const { getConnectorSchema } = await import("@dopusk/core");
+    const targetPerson = await db
+      .insertInto("person")
+      .values({
+        login: "api.acct.disabled",
+        full_name: "API Account Disabled",
+        email: "api.acct.disabled@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const offboardedPerson = await db
+      .insertInto("person")
+      .values({
+        login: "api.acct.reenabled",
+        full_name: "API Account Reenabled",
+        email: "api.acct.reenabled@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const seedSnapshotAcc = async (
+      externalId: string,
+      login: string,
+      personId: string,
+      email: string,
+      enabled: boolean,
+      disabledAt: Date | null = null,
+    ) => {
+      const acc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: externalId,
+          login,
+          person_id: personId,
+          disabled_at: disabledAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "account",
+          external_id: externalId,
+          name: login,
+          attrs: JSON.stringify({ email, enabled }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      return acc;
+    };
+
+    const disabledAcc = await seedSnapshotAcc(
+      "gl-api-acct-disabled",
+      "api.acct.disabled",
+      targetPerson.id,
+      "api.acct.disabled@example.com",
+      false,
+    );
+    const reenabledAcc = await seedSnapshotAcc(
+      "gl-api-acct-reenabled",
+      "api.acct.reenabled",
+      offboardedPerson.id,
+      "api.acct.reenabled@example.com",
+      true,
+      clock.now(),
+    );
+
+    const ownGlAcc = await seedSnapshotAcc(
+      "gl-api-own-admin",
+      "api.drift.admin",
+      adminId,
+      "drift.admin@example.com",
+      false,
+    );
+
+    await runSystemReconcile(db, glSystemId, {
+      clock,
+      ceiling: "observe",
+      accountDirectory: "external",
+      schema: getConnectorSchema("gitlab"),
+      snapshotAt: clock.now(),
+    });
+
+    currentActor = actors.admin;
+
+    const listRes = await app.handle(
+      new Request("http://localhost/api/drift?kind=account&open=true"),
+    );
+    expect(listRes.status).toBe(200);
+    const listed = driftListResponseSchema.parse(await listRes.json());
+    expect(listed.items.length).toBeGreaterThanOrEqual(2);
+    const enableItem = listed.items.find((item) => item.account?.id === Number(disabledAcc.id));
+    const disableItem = listed.items.find((item) => item.account?.id === Number(reenabledAcc.id));
+    const ownItem = listed.items.find((item) => item.account?.id === Number(ownGlAcc.id));
+    expect(enableItem).toBeDefined();
+    expect(disableItem).toBeDefined();
+    expect(enableItem?.entitlement).toBeUndefined();
+    expect({ ...enableItem }).toMatchObject({
+      kind: "account",
+      effectiveMode: "observe",
+      system: { code: "gitlab" },
+      accountState: { actualEnabled: false, expectedEnabled: true, supported: true },
+    });
+
+    if (!enableItem || !disableItem) {
+      throw new Error("Expected account drift items from GET /api/drift");
+    }
+
+    const acceptRes = await app.handle(
+      new Request(`http://localhost/api/drift/${enableItem.id}/accept`, { method: "POST" }),
+    );
+    expect(acceptRes.status).toBe(409);
+    expect(String(errorEnvelopeSchema.parse(await acceptRes.json()).details?.reason)).toBe(
+      "account_not_acceptable",
+    );
+
+    const enforceEnableRes = await app.handle(
+      new Request(`http://localhost/api/drift/${enableItem.id}/enforce`, { method: "POST" }),
+    );
+    expect(enforceEnableRes.status).toBe(202);
+    const enableTask = taskAcceptedSchema.parse(await enforceEnableRes.json());
+
+    const enforceDisableRes = await app.handle(
+      new Request(`http://localhost/api/drift/${disableItem.id}/enforce`, { method: "POST" }),
+    );
+    expect(enforceDisableRes.status).toBe(202);
+    const disableTask = taskAcceptedSchema.parse(await enforceDisableRes.json());
+
+    const queued = await db
+      .selectFrom("outbox_task")
+      .select(["id", "operation", "person_id", "system_id"])
+      .where("id", "in", [String(enableTask.taskId), String(disableTask.taskId)])
+      .orderBy("id", "asc")
+      .execute();
+    expect(queued).toEqual([
+      {
+        id: String(enableTask.taskId),
+        operation: "enable_account",
+        person_id: targetPerson.id,
+        system_id: glSystemId,
+      },
+      {
+        id: String(disableTask.taskId),
+        operation: "disable_account",
+        person_id: offboardedPerson.id,
+        system_id: glSystemId,
+      },
+    ]);
+
+    if (ownItem) {
+      const ownRes = await app.handle(
+        new Request(`http://localhost/api/drift/${ownItem.id}/enforce`, { method: "POST" }),
+      );
+      expect(ownRes.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(await ownRes.json()).details?.reason).toBe("own_account");
+    }
+  });
 });

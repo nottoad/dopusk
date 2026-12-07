@@ -41,12 +41,15 @@ export type DriftAccountState = z.infer<typeof driftAccountStateSchema>;
 const driftItemSchema = z.object({
   id: positiveIdSchema,
   kind: driftKindSchema,
-  entitlement: z.object({
-    id: positiveIdSchema,
-    code: z.string().min(1),
-    name: z.string().min(1),
-    system: systemSummaryRefSchema,
-  }),
+  system: systemSummaryRefSchema,
+  entitlement: z
+    .object({
+      id: positiveIdSchema,
+      code: z.string().min(1),
+      name: z.string().min(1),
+      system: systemSummaryRefSchema,
+    })
+    .optional(),
   effectiveMode: reconcileModeSchema,
   managedBy: managedBySchema,
   account: z
@@ -74,6 +77,13 @@ const driftItemSchema = z.object({
       groupMissing: z.literal(true).optional(),
       missingRoles: z.array(z.string()).optional(),
       extraRoles: z.array(z.string()).optional(),
+    })
+    .optional(),
+  accountState: z
+    .object({
+      actualEnabled: z.boolean(),
+      expectedEnabled: z.boolean(),
+      supported: z.boolean(),
     })
     .optional(),
   lastError: connectorErrorReasonSchema.optional(),
@@ -106,6 +116,7 @@ const reconcileRunSchema = z.object({
   extraFound: z.number().int().nonnegative(),
   missingFound: z.number().int().nonnegative(),
   objectFound: z.number().int().nonnegative(),
+  accountFound: z.number().int().nonnegative(),
   enforced: z.number().int().nonnegative(),
   error: z.string().optional(),
 });

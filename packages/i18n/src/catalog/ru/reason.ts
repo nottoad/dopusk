@@ -164,6 +164,7 @@ export const reason = {
   "reason.drift.extra": "лишнее право",
   "reason.drift.missing": "отсутствующее право",
   "reason.drift.object": "настройки группы",
+  "reason.drift.account": "состояние учётной записи",
   "reason.drift.level_differs": "уровень {actual}, ожидается {expected}",
   "reason.drift.roles_differ":
     "Роли отличаются от\u00a0каталога. Отсутствуют: {missing}. Лишние: {extra}.",
@@ -248,8 +249,11 @@ export const reason = {
   "reason.auth.missing_not_acceptable": "Принять можно только лишнее право",
   "reason.auth.object_not_acceptable":
     "Приведите настройки группы или измените их в\u00a0каталоге.",
+  "reason.auth.account_not_acceptable": "Расхождение состояния учётной записи нельзя принять.",
   "reason.auth.apply_not_supported":
     "Система не\u00a0поддерживает применение настроек из\u00a0каталога.",
+  "reason.auth.account_action_not_supported":
+    "Система не\u00a0поддерживает это действие с\u00a0учётной записью.",
   "reason.auth.level_not_allowed": "Этот уровень доступа вне допустимого диапазона.",
   "reason.auth.level_below_inherited": "Уровень ниже унаследованного от\u00a0родительской группы.",
   "reason.auth.cover_self": "Позиция не\u00a0может включать саму себя.",

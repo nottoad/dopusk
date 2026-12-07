@@ -59,6 +59,7 @@ export const drift = {
   "drift.kind.extra": "extra",
   "drift.kind.missing": "missing",
   "drift.kind.object": "group settings",
+  "drift.kind.account": "account state",
   "drift.kind.differentLevel": "different level",
   "drift.note.noSuchAccess": "no such access in dopusk",
   "drift.unlinkedAccount": "Unlinked account",

@@ -260,6 +260,7 @@ function renderByEvent<K extends NotificationEventName>(
           extraCount: formatNumber(p.extraCount, locale),
           missingCount: formatNumber(p.missingCount, locale),
           objectCount: formatNumber(p.objectCount ?? 0, locale),
+          accountCount: formatNumber(p.accountCount ?? 0, locale),
         }),
         linkLabel: translate(locale, "notify.link.openReconciliation"),
         link: buildUiLink(baseUrl, "/drift"),

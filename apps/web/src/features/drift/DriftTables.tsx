@@ -79,26 +79,35 @@ export function DriftItemsTable({
         header: () => t("drift.col.access"),
         cell: ({ row }) => {
           const item = row.original;
-          const subtitle = `${item.entitlement.system.name} · ${item.entitlement.code}`;
+          const entitlement = item.entitlement;
+          const subtitle = entitlement
+            ? `${item.system.name} · ${entitlement.code}`
+            : item.system.name;
           return (
             <div className="cell-cut">
               <div className="row gap-ui-12 min-w-0">
                 <SystemMark
-                  name={item.entitlement.system.name}
-                  code={item.entitlement.system.code}
-                  mark={item.entitlement.system.mark}
-                  iconAt={item.entitlement.system.iconAt}
+                  name={item.system.name}
+                  code={item.system.code}
+                  mark={item.system.mark}
+                  iconAt={item.system.iconAt}
                   size={32}
                 />
                 <div className="col flex-1 min-w-0">
-                  <Link
-                    to="/admin/catalog/$id"
-                    params={{ id: String(item.entitlement.id) }}
-                    className="b cut row-link"
-                    title={item.entitlement.name}
-                  >
-                    {item.entitlement.name}
-                  </Link>
+                  {entitlement ? (
+                    <Link
+                      to="/admin/catalog/$id"
+                      params={{ id: String(entitlement.id) }}
+                      className="b cut row-link"
+                      title={entitlement.name}
+                    >
+                      {entitlement.name}
+                    </Link>
+                  ) : (
+                    <span className="b cut" title={t("drift.kind.account")}>
+                      {t("drift.kind.account")}
+                    </span>
+                  )}
                   <span className="sm mu mono whitespace-normal wrap-anywhere" title={subtitle}>
                     {subtitle}
                   </span>
@@ -224,7 +233,7 @@ export function DriftItemsTable({
                     reason={getReasonText(locale, "connector", effectiveError)}
                   />
                   {actionHint ? <span className="sm mu">{actionHint}</span> : null}
-                  {isGroupIssue ? (
+                  {isGroupIssue && item.entitlement ? (
                     <Link
                       to="/admin/catalog/$id"
                       params={{ id: String(item.entitlement.id) }}

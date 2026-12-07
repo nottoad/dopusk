@@ -223,8 +223,10 @@ export {
   updatePerson,
 } from "./people";
 export {
-  isProtectedAccount,
-  normalizeProtectedAccounts,
+  type ActiveAdminProtection,
+  loadActiveAdminProtection,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
   recordStartupReconcileCeilings,
   resolveEffectiveReconcileMode,
   runSystemReconcile,

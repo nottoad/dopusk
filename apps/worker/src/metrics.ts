@@ -25,7 +25,7 @@ const REQUEST_STATUSES = [
   "failed",
 ] as const;
 
-const DRIFT_KINDS = ["extra", "missing", "object"] as const;
+const DRIFT_KINDS = ["extra", "missing", "object", "account"] as const;
 const CONNECTOR_FAILURE_KINDS = ["retryable", "permanent"] as const;
 const DEFAULT_REFRESH_INTERVAL_MS = 15_000;
 const DEFAULT_OUTCOME_REFRESH_MIN_INTERVAL_MS = 100;
@@ -218,8 +218,11 @@ export function createWorkerMetricsMonitor(deps: WorkerMetricsMonitorDeps): Work
         deps.db.selectFrom("target_system").select(["id", "code"]).execute(),
         deps.db
           .selectFrom("drift_event as d")
-          .innerJoin("entitlement as e", "e.id", "d.entitlement_id")
-          .innerJoin("target_system as s", "s.id", "e.system_id")
+          .leftJoin("entitlement as e", "e.id", "d.entitlement_id")
+          .leftJoin("external_account as a", "a.id", "d.external_account_id")
+          .innerJoin("target_system as s", (join) =>
+            join.on((eb) => eb(eb.ref("s.id"), "=", eb.fn.coalesce("e.system_id", "a.system_id"))),
+          )
           .select((eb) => [
             "s.code as system",
             "d.kind as kind",

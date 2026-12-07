@@ -19,10 +19,10 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isDriftAccountProtected,
-  isProtectedAccount,
   loadAccountSnapshotMemberships,
+  matchesAccountIdentifierSet,
   mergeRemovedMemberships,
-  normalizeProtectedAccounts,
+  normalizeAccountIdentifiers,
   type OffboardingRemainingDirectRole,
   type OffboardingRemainingMembership,
   type OutboxHandlerContext,
@@ -86,6 +86,19 @@ function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boole
   );
 }
 
+function isDriftAccountTask(
+  task: OutboxTaskFor<"disable_account"> | OutboxTaskFor<"enable_account">,
+): boolean {
+  if (!isPlainRecord(task.payload)) {
+    return false;
+  }
+  const driftEventId = task.payload.driftEventId;
+  return (
+    (typeof driftEventId === "number" && Number.isFinite(driftEventId)) ||
+    (typeof driftEventId === "string" && driftEventId.trim().length > 0)
+  );
+}
+
 interface TokenAccountConnector {
   getTokenAccount(): Promise<(ConnectorAccount & { readonly email?: string }) | undefined>;
 }
@@ -140,11 +153,11 @@ function matchesAnyProtectedEmail(
   if (protectedSet.size === 0) {
     return false;
   }
-  if (isProtectedAccount(account, undefined, protectedSet)) {
+  if (matchesAccountIdentifierSet(account, undefined, protectedSet)) {
     return true;
   }
   return emails.some(
-    (email) => email !== undefined && isProtectedAccount(account, email, protectedSet),
+    (email) => email !== undefined && matchesAccountIdentifierSet(account, email, protectedSet),
   );
 }
 
@@ -306,7 +319,7 @@ async function checkConnectorTokenAccount(input: {
       matchesAnyProtectedEmail(
         input.account,
         input.emails,
-        normalizeProtectedAccounts(tokenIdentifiers),
+        normalizeAccountIdentifiers(tokenIdentifiers),
       );
     return { kind: "ok", isTokenAccount };
   } catch (error) {
@@ -449,8 +462,8 @@ async function resolveAccountProtection(
   const personEmail = personRow?.email?.trim() || undefined;
   const snapshotEmail = readSnapshotEmail(snapshotAccount?.attrs);
   const emails = [personEmail, snapshotEmail];
-  const defaultProtectedSet = normalizeProtectedAccounts(defaults.identifiers);
-  const configuredProtectedSet = normalizeProtectedAccounts(
+  const defaultProtectedSet = normalizeAccountIdentifiers(defaults.identifiers);
+  const configuredProtectedSet = normalizeAccountIdentifiers(
     readConnectionProtectedAccounts(connection),
   );
   const hasAdminEmail = emails.some(
@@ -484,30 +497,6 @@ async function resolveAccountProtection(
       }));
 
   return { accountProtected, membershipsSkipped, emails };
-}
-
-async function isAccountProtected(
-  trx: DbTransaction,
-  deps: AccountHandlerDeps,
-  ctx: OutboxHandlerContext,
-  systemId: string,
-  personId: string,
-  account: { external_id: string; login: string | null },
-  connection?: SystemConfig["connection"],
-  knownPersonEmail?: string | null,
-): Promise<boolean> {
-  const state = await resolveAccountProtection(
-    trx,
-    deps,
-    ctx,
-    systemId,
-    personId,
-    account,
-    connection,
-    undefined,
-    knownPersonEmail,
-  );
-  return state.accountProtected;
 }
 
 export function registerAccountHandlers(
@@ -809,8 +798,9 @@ export function registerAccountHandlers(
           .where("id", "=", task.personId)
           .forShare()
           .executeTakeFirst();
-        if (isOffboardingDisableTask(task) && person?.status !== "disabled") {
-          // Reactivated before this offboarding task (or its retry) ran: leave account active.
+        const isDriftTask = isDriftAccountTask(task);
+        if ((isOffboardingDisableTask(task) || isDriftTask) && person?.status !== "disabled") {
+          // Reactivated before this offboarding/drift task (or its retry) ran: leave account active.
           return {
             taskResult: {
               result: "skipped" as const,
@@ -841,7 +831,7 @@ export function registerAccountHandlers(
         const accountLabel = account.login ?? account.external_id;
         const personEmail = person?.email ?? null;
 
-        if (account.disabled_at !== null) {
+        if (account.disabled_at !== null && !isDriftTask) {
           if (!removeUnmanagedAccess) {
             return {
               taskResult: {
@@ -1026,7 +1016,7 @@ export function registerAccountHandlers(
           schema,
           personEmail,
         );
-        if (protection.accountProtected) {
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
             code: "protected_account",
           });
@@ -1064,7 +1054,12 @@ export function registerAccountHandlers(
         let directRolesError: DirectRoleFailure | undefined;
         let hasRetryableFailure = false;
 
-        if (!accountMissing && removeUnmanagedAccess && !protection.membershipsSkipped) {
+        if (
+          !accountMissing &&
+          removeUnmanagedAccess &&
+          !protection.membershipsSkipped &&
+          !isDriftTask
+        ) {
           const directRoles = await removeAccountDirectRoles({
             connector,
             account: connectorAccount,
@@ -1195,13 +1190,18 @@ export function registerAccountHandlers(
         );
       }
       const enableAccount = connector.enableAccount.bind(connector);
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      const connection = systemConfig?.connection;
+      const schema =
+        connector.describe() ??
+        (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
 
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
         const person = await trx
           .selectFrom("person")
-          .select(["id", "status"])
+          .select(["id", "status", "email"])
           .where("id", "=", task.personId)
           .forUpdate()
           .executeTakeFirst();
@@ -1230,7 +1230,20 @@ export function registerAccountHandlers(
           );
         }
 
-        if (await isAccountProtected(trx, deps, ctx, systemId, task.personId, account)) {
+        const protection = await resolveAccountProtection(
+          trx,
+          deps,
+          ctx,
+          systemId,
+          task.personId,
+          account,
+          connection,
+          schema,
+          person.email,
+        );
+        // Offboarding disables excluded and bot accounts too, so only drift enforcement keeps them disabled.
+        const isDriftTask = isDriftAccountTask(task);
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError(
             "permanent",
             `Account "${account.login ?? account.external_id}" is protected`,
