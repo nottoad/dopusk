@@ -11,7 +11,7 @@ dopusk manages its own authorization independently of identity provider (IdP) gr
 | `admin` | Full administration: users and roles, settings, catalog management, import, onboarding, offboarding, reconciliation, audit log, systems, and privileged approvals | Bootstrap config, **Users and roles**, or emergency CLI |
 | `user` | Self-service: **My access**, **Catalog**, **Requests**, **People** (subject to visibility settings) | Automatic on first sign-in or via onboarding |
 
-**Resource owners** are not a role. Ownership is catalog data configured on a system (**Settings** or `/systems/:code`) or on an individual access item (**Catalog management**). Owners see **Approvals** and **My resources** (read-only) in navigation and can approve or revoke access they own.
+**Resource owners** are not a role. Ownership is catalog data configured on a system (**Settings** or `/systems/:code`) or on an individual access item (**Catalog management**). Owners see **Approvals** in navigation and a read-only **My resources** tab in **Catalog**, and can approve or revoke access they own.
 
 ### Assigning and removing roles
 
@@ -137,7 +137,7 @@ The default language is the admin setting **Settings → Language → Default la
 
 ## Maintaining the catalog
 
-Open **Catalog management** (`/admin/catalog`) to create, edit, retire, restore, or delete access items (resources).
+Open **Catalog management**, the **Management** tab of **Catalog** (`/catalog?tab=manage`), to create, edit, retire, restore, or delete access items (resources).
 
 ### Access items and durations
 
@@ -205,7 +205,7 @@ The action is available to administrators on another person's card. A login alre
 
 ## Initial population by import
 
-Use **Import groups and memberships** (`/admin/catalog` -> **Import groups**, or `/admin/import`) to populate the catalog from an existing target system without modifying external systems:
+Use **Import groups and memberships** (`/catalog?tab=manage` -> **Import groups**, or `/admin/import`) to populate the catalog from an existing target system without modifying external systems:
 
 1. **Step 1 — Groups:** select a system and refresh the snapshot if needed. Review groups marked `New`, `Already in catalog`, or `Excluded` (groups carrying a `forbidden_role` are skipped automatically). Select groups and click **Import** to create catalog drafts (`isRequestable: false`, `reconcileMode: observe`).
 2. **Step 2 — Members:** review the grant preview for each imported resource. Imported grants have no expiry when leads manage the item or when the catalog term is perpetual. Other grants use the default duration. Inspect **Unlinked accounts**. Accounts disabled in the source, missing a required email, or holding a GitLab access level outside the allowed range need review. So do [possible duplicates](#possible-duplicates-during-member-import). Click **Import members** to create active grants with origin `imported`.
