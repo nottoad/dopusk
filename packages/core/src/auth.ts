@@ -153,10 +153,11 @@ export function addressKeepsIdentityLinkTrusted(
 }
 
 // Whether sign-in may land on the holder of an identity account: dopusk created the account, the
-// snapshot confirms its address, or the holder has no address other than the one this account's
-// confirmed snapshot wrote into `synced_email` and holds an imported grant in the system.
-// Sign-in passes the current holder; a merge passes the kept person with the address it will hold.
-// Expects `person` joined as the holder of `external_account.person_id`.
+// snapshot confirms its address, or the holder has no address other than the address this account's
+// confirmed snapshot wrote into `synced_email` (or that a merge rewrote to the kept person's final
+// address from an already-trusted mark without increasing trust) and holds an imported grant in the
+// system. Sign-in passes the current holder; a merge passes the kept person with the address it will
+// hold. Expects `person` joined as the holder of `external_account.person_id`.
 export function identityLinkTrustedFor(
   eb: ExpressionBuilder<DB, "external_account">,
   holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
