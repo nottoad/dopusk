@@ -7,7 +7,7 @@
 
 The dopusk `worker` process manages Keycloak groups, group role mappings, group membership, and user accounts (`ensureAccount`, `disableAccount`, `enableAccount`, `logout`; enabling an account needs the same `Users:manage` right as disabling it) using an OIDC confidential service client (`client_credentials`). Only `worker` holds the client secret; `api` never calls Keycloak Admin REST APIs.
 
-The recipe also grants the service client `Users:map-roles`, the right that removing roles mapped directly to a user needs. The `worker` does not remove direct roles yet: in this release only the connection check looks for the right (`connection.directRoles.mode`, `remove` by default).
+The recipe also grants the service client `Users:map-roles`, the right that removing roles mapped directly to a user needs. When `connection.directRoles.mode` is `remove` (default), grant revocation in `worker` removes direct assignments of the revoked catalog item's roles (except the realm default role and `connection.directRoles.keep`) and the connection check verifies the right; see [ADOPTION.md §4 (Keycloak)](../ADOPTION.md#keycloak).
 
 Keycloak is pinned to **26.8.2** (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3`) with Fine-Grained Admin Permissions v2 (`adminPermissionsEnabled: true`).
 
