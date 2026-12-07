@@ -130,8 +130,14 @@ function CatalogRoute() {
   ) => {
     void navigate({
       search: (prev) => {
+        // Management tab filters stay out of the request tab address.
         const next = updater({
-          ...prev,
+          q: prev.q,
+          system: prev.system,
+          tag: prev.tag,
+          hideOwned: prev.hideOwned,
+          for: prev.for,
+          items: prev.items,
           panel: prev.panel === "sessions" ? undefined : prev.panel,
         });
         return {

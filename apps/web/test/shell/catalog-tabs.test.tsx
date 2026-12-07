@@ -94,6 +94,43 @@ it.each(["/catalog", "/catalog?tab=manage", "/admin/catalog"])(
   },
 );
 
+it("shows an employee the plain catalog after an in-app move to /admin/catalog without a No access flash", async () => {
+  const { router } = renderApp(EMPLOYEE, "/people");
+  expect(await pageTitle()).toBe("People");
+
+  let sawNoAccess = false;
+  const observer = new MutationObserver(() => {
+    if (screen.queryByText("No access")) sawNoAccess = true;
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  try {
+    await router.navigate({ to: "/admin/catalog" });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/catalog"));
+    expect(await pageTitle()).toBe("Access catalog");
+    expect(router.state.location.search).toEqual({ tab: "manage" });
+    expect(sawNoAccess).toBe(false);
+  } finally {
+    observer.disconnect();
+  }
+});
+
+it("drops the management tab and its filters from the address when an employee changes the catalog search", async () => {
+  const { router } = renderApp(
+    EMPLOYEE,
+    "/catalog?tab=manage&draft=true&notRequestable=true&noOwners=true&noDescription=true&noTags=true&notApplied=true&retired=true",
+  );
+  expect(await pageTitle()).toBe("Access catalog");
+
+  // Base UI toggles through a hidden native input; happy-dom drops the click the visible control dispatches.
+  const toggle = screen.getByRole("checkbox", { name: "Hide access I already have" });
+  const nativeInput = toggle.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
+  if (!nativeInput) throw new Error("Missing checkbox input");
+  fireEvent.click(nativeInput);
+
+  await waitFor(() => expect(router.state.location.search).toEqual({ hideOwned: true }));
+});
+
 it("redirects /admin/catalog with its filters to the management tab, replacing history", async () => {
   const { router, history } = renderApp(
     ADMIN,

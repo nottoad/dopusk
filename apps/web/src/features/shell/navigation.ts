@@ -113,8 +113,9 @@ export function getNavGroups(
 }
 
 export function getRequiredRouteAccess(pathname: string): RequiredRouteAccess {
+  // /admin/catalog moves to the catalog tab, which checks the role itself.
   if (pathname === "/admin/catalog" || pathname === "/admin/catalog/") {
-    return "owner_or_admin";
+    return "authenticated";
   }
 
   if (
