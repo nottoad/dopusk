@@ -17,11 +17,13 @@ import {
   evaluateOidcSignInWithBootstrap,
   getActorForSession,
   normalizeEmail,
+  type PersonNameFormat,
   pickLocaleFromAcceptLanguage,
   readDefaultLanguage,
   recordAdminSignInIfAdmin,
   recordAuthAccountLinked,
   resolvePersonForNewAuthUser,
+  syncSignInPersonProfile,
   type UserActor,
 } from "@dopusk/core";
 import type { DB, DopuskDatabase } from "@dopusk/db";
@@ -44,6 +46,8 @@ const oidcClaimsSchema = z.object({
   email: z.string().min(1),
   email_verified: z.unknown().optional(),
   name: z.string().optional(),
+  given_name: z.unknown().optional(),
+  family_name: z.unknown().optional(),
   picture: z.string().optional(),
   preferred_username: z.unknown().optional(),
   hd: z.unknown().optional(),
@@ -81,9 +85,20 @@ interface PendingSignInContext {
   providerId: string;
   emailTrust: EmailTrust;
   sub: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  givenName: unknown;
+  familyName: unknown;
+  name: string | null;
   preferredUsername: string | null;
   system?: string;
   matchedPersonId?: string;
+}
+
+function connectionNameFormat(
+  connection: Readonly<Record<string, unknown>> | undefined,
+): PersonNameFormat {
+  return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
 }
 
 export interface CreateApiAuthOptions {
@@ -234,6 +249,10 @@ export function createApiAuth(options: CreateApiAuthOptions) {
   ]
     .filter((v) => v.length > 0)
     .sort((a, b) => b.length - a.length);
+  const identitySystemConfig = config.systems.find(
+    (system) => system.code === config.auth.identitySystem,
+  );
+  const identityNameFormat = connectionNameFormat(identitySystemConfig?.connection);
   const pendingSignIns = new WeakMap<object, PendingSignInContext>();
   const pendingLinkAudits = new Map<string, Array<{ correlationId: string }>>();
   const activeAuthTrx = new AsyncLocalStorage<Transaction<DB>>();
@@ -409,13 +428,17 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         const preferredUsername =
           typeof profile?.preferred_username === "string" ? profile.preferred_username : null;
 
+        const email = normalizeOptionalEmail(data.user.email) || null;
+        const emailVerified = data.user.emailVerified === true;
+        const name = typeof profile?.name === "string" ? profile.name : null;
+
         const decision = await evaluateOidcSignInWithBootstrap(db, {
           action: data.source.action,
           providerId: provider.id,
           userId: typeof data.user.id === "string" ? data.user.id : undefined,
           sub,
-          email: normalizeOptionalEmail(data.user.email) || null,
-          emailVerified: data.user.emailVerified === true,
+          email,
+          emailVerified,
           emailTrust: provider.emailTrust,
           identitySystem: provider.system,
           requiredClaim: provider.require,
@@ -435,6 +458,11 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             providerId: provider.id,
             emailTrust: provider.emailTrust,
             sub,
+            email,
+            emailVerified,
+            givenName: profile?.given_name,
+            familyName: profile?.family_name,
+            name,
             preferredUsername,
             system: provider.system,
             matchedPersonId: decision.personId,
@@ -537,12 +565,20 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             if (!normalizedEmail) {
               return false;
             }
+            const isIdentityProvider = pending?.system === config.auth.identitySystem;
             const personId = await resolvePersonForNewAuthUser(db, {
               sub: pending?.sub,
               email: normalizedEmail,
               emailVerified: user.emailVerified === true,
               emailTrust: pending?.emailTrust,
-              name: user.name,
+              name: pending?.name ?? user.name,
+              ...(isIdentityProvider
+                ? {
+                    givenName: pending?.givenName,
+                    familyName: pending?.familyName,
+                    nameFormat: identityNameFormat,
+                  }
+                : {}),
               preferredUsername: pending?.preferredUsername,
               identitySystem: pending?.system,
               matchedPersonId: pending?.matchedPersonId,
@@ -554,6 +590,11 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                 providerId: pending?.providerId ?? "",
                 emailTrust: pending?.emailTrust ?? "claim",
                 sub: pending?.sub ?? null,
+                email: pending?.email ?? normalizedEmail,
+                emailVerified: pending?.emailVerified ?? user.emailVerified === true,
+                givenName: pending?.givenName,
+                familyName: pending?.familyName,
+                name: pending?.name ?? (typeof user.name === "string" ? user.name : null),
                 preferredUsername: pending?.preferredUsername ?? null,
                 system: pending?.system,
                 matchedPersonId: personId,
@@ -668,6 +709,25 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                   sub,
                   personId: check.personId,
                   login: pending?.preferredUsername ?? null,
+                });
+              }
+              if (sub && pending?.system === config.auth.identitySystem) {
+                await syncSignInPersonProfile(db, {
+                  personId: check.personId,
+                  userId: session.userId,
+                  identitySystem: config.auth.identitySystem,
+                  providerSystem: pending.system,
+                  sub,
+                  email: pending.email,
+                  emailVerified: pending.emailVerified,
+                  emailTrust: pending.emailTrust,
+                  givenName: pending.givenName,
+                  familyName: pending.familyName,
+                  name: pending.name,
+                  nameFormat: identityNameFormat,
+                  clock,
+                  correlationId: resolveCorrelationId(context),
+                  secretValues,
                 });
               }
             }

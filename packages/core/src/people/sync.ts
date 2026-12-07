@@ -7,6 +7,11 @@ import type { Clock } from "../clock";
 export type PersonNameFormat = "lastFirst" | "firstLast";
 
 export const PERSON_PROFILE_SYNC_SOURCE = "identity_account";
+export const PERSON_PROFILE_SIGN_IN_SYNC_SOURCE = "oidc_sign_in";
+
+export type PersonProfileSyncSource =
+  | typeof PERSON_PROFILE_SYNC_SOURCE
+  | typeof PERSON_PROFILE_SIGN_IN_SYNC_SOURCE;
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -29,6 +34,7 @@ export interface ProfileSyncOptions {
   readonly clock: Clock;
   readonly correlationId?: string;
   readonly secretValues?: readonly string[];
+  readonly source?: PersonProfileSyncSource;
   // Pre-locked candidate people (ordered by id) so callers that lock person before external_account
   // avoid acquiring person locks after external_account.
   readonly lockedPeople?: ReadonlyMap<string, LockedSyncPerson>;
@@ -47,6 +53,7 @@ const PERSON_SYNC_COLUMNS = [
   "title",
   "team",
   "status",
+  "merged_into",
 ] as const;
 
 export interface LockedSyncPerson {
@@ -57,6 +64,7 @@ export interface LockedSyncPerson {
   readonly title: string | null;
   readonly team: string | null;
   readonly status: string;
+  readonly merged_into?: string | null;
 }
 
 type ProfileField = "email" | "fullName" | "title" | "team";
@@ -177,7 +185,7 @@ export async function syncPersonProfiles(
   const lockedPeople = options.lockedPeople ?? (await lockSyncPeople(trx, [...byPerson.keys()]));
   for (const person of lockedPeople.values()) {
     const item = byPerson.get(person.id);
-    if (!item || person.status === "disabled") {
+    if (!item || person.status === "disabled" || (person.merged_into ?? null) !== null) {
       continue;
     }
     const { profile } = item;
@@ -252,7 +260,7 @@ export async function syncPersonProfiles(
         objectId: Number(person.id),
         details: {
           login: person.login,
-          source: PERSON_PROFILE_SYNC_SOURCE,
+          source: options.source ?? PERSON_PROFILE_SYNC_SOURCE,
           systemCode: item.systemCode,
           accountExternalId: item.accountExternalId,
           before,
