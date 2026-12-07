@@ -1042,15 +1042,34 @@ describe("@dopusk/web Person merge (#269)", () => {
     expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
   });
 
-  it("does not open the merge panel via ?panel=merge deep link on a disabled person's card", async () => {
+  it("does not open the merge panel via ?panel=merge deep link on a disabled person's card without offboarding", async () => {
     mockMe(
       createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
     );
-    mockServer.use(...devPeopleHandlers);
+    mockServer.use(
+      http.get("*/api/people/2", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 2,
+                login: "oleg.kuznetsov",
+                fullName: "Oleg Kuznetsov",
+                email: "oleg.kuznetsov@example.com",
+                status: "disabled",
+              }),
+              createdAt: "2026-10-02T09:00:00Z",
+              disabledAt: "2026-10-05T09:00:00Z",
+            },
+          }),
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
 
-    renderPeopleApp("/people/6?panel=merge");
+    renderPeopleApp("/people/2?panel=merge");
     await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
       expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
     });
 
