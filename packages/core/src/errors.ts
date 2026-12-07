@@ -16,6 +16,7 @@ export const REJECTION_REASONS = [
   "registration_closed",
   "domain_not_allowed",
   "account_not_linked",
+  "membership_required",
   "own_request",
   "own_role",
   "last_admin",

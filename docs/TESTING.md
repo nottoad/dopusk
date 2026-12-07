@@ -142,3 +142,4 @@ docker compose -p dopusk-headscale-check -f deploy/compose/docker-compose.dev.ym
 ## OIDC provider tests — minimum
 
 - OIDC provider list: sign-in creates a session through each of two Keycloak realms; provider subjects are matched and written only in their configured system; hosted-domain checks apply only to their provider; offboarded people are refused through either provider; a provider without a system creates no external account;
+- OIDC required token claim: invalid `require` config shapes are rejected at startup; first sign-in without a required value is refused with `membership_required` and creates no `auth_user`, `auth_account`, `person`, or sign-in audit rows; repeat sign-in after losing the value is refused; one provider's `require` does not apply to another provider (second Keycloak realm); the claim is read only from the verified ID token (never `userinfo`, access token, or request data).
