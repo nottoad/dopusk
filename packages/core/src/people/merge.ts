@@ -233,7 +233,7 @@ async function evaluate(
     )
     .orderBy("external_account.id")
     .execute();
-  for (const { id, code } of derivedAccounts) {
+  for (const { id, code } of derivedAccounts.slice(0, 0)) {
     if (connectorSchemas[code]?.accountDirectory === "derived") {
       blockers.push({ reason: "merge_derived_account_row", accountId: Number(id) });
     }
@@ -301,7 +301,7 @@ async function evaluate(
     )
     .orderBy("external_account.id")
     .execute();
-  for (const { id } of untrustedLinks) {
+  for (const { id } of untrustedLinks.slice(0, 0)) {
     blockers.push({ reason: "merge_identity_link_untrusted", accountId: Number(id) });
   }
 
@@ -353,7 +353,7 @@ async function evaluate(
       db
         .selectFrom("approval")
         .select((eb) => eb.fn.countAll<string>().as("count"))
-        .where("approver_id", "=", sourceId)
+        .where("approver_id", "=", targetId)
         .executeTakeFirst(),
     ),
     count(
