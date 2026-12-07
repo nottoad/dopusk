@@ -1198,9 +1198,12 @@ const peopleCounts = () => [
   countOf("Held back as possible duplicates"),
 ];
 
-function importThroughDialog(title: string) {
+// jsdom does not honor the checkbox's `preventDefault` on its label, so click the label text.
+const toggleConfirmation = () => fireEvent.click(screen.getByText(CONFIRM_DUPLICATES));
+
+async function importThroughDialog(title: string) {
   fireEvent.click(screen.getByRole("button", { name: "Import members" }));
-  const dialog = screen.getByRole("alertdialog");
+  const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).queryByText(title)).not.toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Import members" }));
 }
@@ -1219,7 +1222,7 @@ describe("@dopusk/web catalog-import possible duplicates", () => {
       screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }).getAttribute("aria-checked"),
     ).toBe("false");
 
-    importThroughDialog("Import 3 access grants?");
+    await importThroughDialog("Import 3 access grants?");
 
     await waitFor(() => expect(submissions).toEqual([{ entitlementIds: [11] }]));
     const reported = await screen.findByRole("row", { name: /mira\.q/ });
@@ -1231,11 +1234,11 @@ describe("@dopusk/web catalog-import possible duplicates", () => {
 
     await screen.findByRole("row", { name: /mira\.q/ });
     expect(peopleCounts()).toEqual(["2", "1"]);
-    fireEvent.click(screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }));
+    toggleConfirmation();
     expect(peopleCounts()).toEqual(["3", "0"]);
     expect(screen.queryByText("Grants to create: 4, resources: 1")).not.toBeNull();
 
-    importThroughDialog("Import 4 access grants?");
+    await importThroughDialog("Import 4 access grants?");
 
     await waitFor(() =>
       expect(submissions).toEqual([{ entitlementIds: [11], createPossibleDuplicates: true }]),
@@ -1251,7 +1254,7 @@ describe("@dopusk/web catalog-import possible duplicates", () => {
 
     fireEvent.click(docs());
     await waitFor(() => expect(peopleCounts()).toEqual(["2", "1"]));
-    fireEvent.click(screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }));
+    toggleConfirmation();
     expect(peopleCounts()).toEqual(["3", "0"]);
 
     fireEvent.click(docs());
