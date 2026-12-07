@@ -193,13 +193,13 @@ function resolveAccountSourceState(
   row: DriftRow,
   accountId: string | null,
   accountDisabledAt: Date | null,
-  hasAccountDirectory: boolean,
+  _hasAccountDirectory: boolean,
 ): DriftAccountState | undefined {
   if (accountId === null) {
     return undefined;
   }
   if (row.snapshot_account_id === null) {
-    if (hasAccountDirectory && row.system_has_account_snapshot && !row.snapshot_has_membership) {
+    if (row.system_has_account_snapshot && !row.snapshot_has_membership) {
       return "not_in_system";
     }
     return accountDisabledAt !== null ? "disabled_by_dopusk" : undefined;
