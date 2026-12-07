@@ -1,3 +1,4 @@
+import type { AppConfig } from "@dopusk/config";
 import type { ContractHandlers } from "@dopusk/contract";
 import {
   type Actor,
@@ -13,6 +14,7 @@ import { getAuditCorrelationId } from "../audit";
 export interface PeopleReadHandlersDeps {
   db: DopuskDatabase;
   clock: Clock;
+  config?: Pick<AppConfig, "systems" | "auth">;
   resolveRequestActor: (request: Request) => Promise<Actor | null>;
   secretValues?: readonly string[];
 }
@@ -32,6 +34,8 @@ export function createPeopleReadHandlers(
     "people.get": async ({ request, params }) =>
       getPersonCard(deps.db, await deps.resolveRequestActor(request), params.id, {
         clock: deps.clock,
+        systems: deps.config?.systems,
+        identitySystem: deps.config?.auth.identitySystem,
       }),
     "adminPeople.update": async ({ request, params, body }) =>
       updatePerson(deps.db, await deps.resolveRequestActor(request), params.id, body, {

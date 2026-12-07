@@ -27,6 +27,26 @@
     width: 22%;
   }
 
+  .people-card-accounts:has(th.act) th:nth-child(1) {
+    width: 24%;
+  }
+
+  .people-card-accounts:has(th.act) th:nth-child(2) {
+    width: 18%;
+  }
+
+  .people-card-accounts:has(th.act) th:nth-child(4) {
+    width: 12%;
+  }
+
+  .people-card-accounts:has(th.act) th:nth-child(5) {
+    width: 16%;
+  }
+
+  .people-card-accounts:has(th.act) th.act {
+    width: 14%;
+  }
+
   .people-card-owns th:nth-child(2) {
     width: 25%;
   }

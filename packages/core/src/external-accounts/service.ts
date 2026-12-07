@@ -1,7 +1,7 @@
-import { systemClock } from "@dopusk/config";
+import { type SystemConfig, systemClock } from "@dopusk/config";
 import type { ExternalAccountLookupQuery, ExternalAccountLookupResponse } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import { type ExpressionBuilder, sql, type Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, auditedTransaction } from "../audit";
 import { requireAdmin } from "../auth";
@@ -9,24 +9,20 @@ import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { hasManualAccountLink } from "./manual-link";
 import { setExternalAccountPerson } from "./set-person";
+import {
+  accountInSnapshot,
+  hasAccountDirectory,
+  isAccountMissingInSnapshot,
+  snapshotHasMembership,
+  systemHasAccountSnapshot,
+} from "./snapshot-presence";
 
 interface ManualAccountLinkOptions {
   identitySystem: string;
+  systems?: readonly SystemConfig[];
   clock?: Clock;
   correlationId?: string;
   secretValues?: readonly string[];
-}
-
-function accountInSnapshot(eb: ExpressionBuilder<DB, "external_account" | "target_system">) {
-  return eb.exists(
-    eb
-      .selectFrom("external_object")
-      .select("id")
-      .whereRef("system_id", "=", "external_account.system_id")
-      .whereRef("external_id", "=", "external_account.external_id")
-      .where("kind", "=", "account")
-      .where("parent_external_id", "=", ""),
-  );
 }
 
 function requireLinkableSystem(system: string, identitySystem: string): void {
@@ -92,8 +88,13 @@ async function currentAccount(trx: Transaction<DB>, id: number) {
       "external_account.disabled_at",
       "target_system.code as system_code",
       "target_system.name as system_name",
+      "target_system.connector_type as connector_type",
     ])
-    .select((eb) => accountInSnapshot(eb).as("in_snapshot"))
+    .select((eb) => [
+      accountInSnapshot(eb).as("in_snapshot"),
+      systemHasAccountSnapshot(eb).as("system_has_account_snapshot"),
+      snapshotHasMembership(eb).as("snapshot_has_membership"),
+    ])
     .where("external_account.id", "=", String(id))
     .forUpdate("external_account")
     .executeTakeFirst();
@@ -127,6 +128,7 @@ export async function changeManualAccountLink(
         .forShare()
         .executeTakeFirst();
       const account = await currentAccount(trx, accountId);
+      let auditMethod: "manual" | "manual_missing" = "manual";
       if (change === "link") {
         requireLinkableSystem(account.system_code, options.identitySystem);
         if (account.person_id !== null) {
@@ -138,16 +140,28 @@ export async function changeManualAccountLink(
           throw new AppError("not_found", "External account not found in the snapshot");
         }
       } else {
+        requireLinkableSystem(account.system_code, options.identitySystem);
         const { manual } = await trx
           .selectFrom("external_account")
           .select(hasManualAccountLink.as("manual"))
           .where("id", "=", account.id)
           .executeTakeFirstOrThrow();
-        if (account.person_id !== String(personId) || !manual) {
+        const missingInSnapshot = isAccountMissingInSnapshot({
+          hasAccountDirectory: hasAccountDirectory(
+            account.connector_type,
+            account.system_code,
+            options.systems,
+          ),
+          systemHasAccountSnapshot: account.system_has_account_snapshot,
+          inAccountSnapshot: Boolean(account.in_snapshot),
+          snapshotHasMembership: account.snapshot_has_membership,
+        });
+        if (account.person_id !== String(personId) || (!manual && !missingInSnapshot)) {
           throw new AppError("conflict", "The person has no manual link to this account", {
             reason: "account_link_not_manual",
           });
         }
+        auditMethod = manual ? "manual" : "manual_missing";
       }
       if (!person) throw new AppError("not_found", "Person not found");
       if (change === "link" && person.status === "disabled") {
@@ -164,7 +178,7 @@ export async function changeManualAccountLink(
         objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
         objectId: accountId,
         details: {
-          method: "manual",
+          method: auditMethod,
           systemCode: account.system_code,
           systemName: account.system_name,
           externalId: account.external_id,

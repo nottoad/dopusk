@@ -11,10 +11,12 @@ import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { setExternalAccountPerson } from "../external-accounts/set-person";
 import { type OutboxService, outboxIdempotencyKey, type WorkerLogger } from "../outbox";
 import {
   type AccountStateDetails,
   type AccountStateObservation,
+  loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   observeAccountStateDrift,
@@ -48,6 +50,8 @@ export interface ReconcileDriftDetails extends ObjectDriftDetails {
 export interface ReconcileRunOptions {
   readonly clock: Clock;
   readonly ceiling: ReconcileMode;
+  readonly identitySystem?: string;
+  readonly reconcileRestoreDeletedAccounts?: boolean;
   readonly accountDirectory?: ConnectorSchema["accountDirectory"];
   readonly schema?: ConnectorSchema;
   readonly snapshotAt?: Date;
@@ -945,6 +949,235 @@ async function enqueueAccountEnforceTasks(
   return enqueuedAudits.length;
 }
 
+async function restoreDeletedAccounts(
+  trx: Trx,
+  input: {
+    readonly system: { readonly id: string; readonly code: string; readonly name: string };
+    readonly enforceTargetIds: readonly string[];
+    readonly options: ReconcileRunOptions;
+    readonly now: Date;
+    readonly secretValues: readonly string[];
+  },
+): Promise<void> {
+  const { options, system, enforceTargetIds, now, secretValues } = input;
+  if (
+    options.ceiling !== "enforce" ||
+    options.outbox === undefined ||
+    options.reconcileRestoreDeletedAccounts === false ||
+    options.identitySystem === undefined ||
+    system.code === options.identitySystem ||
+    options.schema?.capabilities.includes("ensureAccount") !== true ||
+    options.accountDirectory === "derived" ||
+    options.schema?.accountDirectory === "derived" ||
+    enforceTargetIds.length === 0
+  ) {
+    return;
+  }
+
+  const hasAccountSnapshot = await trx
+    .selectFrom("external_object")
+    .select("id")
+    .where("system_id", "=", system.id)
+    .where("kind", "=", "account")
+    .limit(1)
+    .executeTakeFirst();
+  if (!hasAccountSnapshot) {
+    return;
+  }
+
+  const [candidates, inFlightRows, activeAdmins] = await Promise.all([
+    trx
+      .selectFrom("external_account")
+      .innerJoin("person", "person.id", "external_account.person_id")
+      .select([
+        "external_account.id",
+        "external_account.external_id",
+        "external_account.login",
+        "external_account.person_id",
+        "external_account.created_at",
+        "person.login as person_login",
+        "person.full_name as person_full_name",
+        "person.email as person_email",
+      ])
+      .where("external_account.system_id", "=", system.id)
+      .where("external_account.person_id", "is not", null)
+      .where("external_account.disabled_at", "is", null)
+      .where("person.status", "=", "active")
+      .where("person.merged_into", "is", null)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom("external_object as snap_acc")
+              .select("snap_acc.id")
+              .whereRef("snap_acc.system_id", "=", "external_account.system_id")
+              .where("snap_acc.kind", "=", "account")
+              .where("snap_acc.parent_external_id", "=", "")
+              .whereRef("snap_acc.external_id", "=", "external_account.external_id"),
+          ),
+        ),
+      )
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom("external_object as snap_mem")
+              .select("snap_mem.id")
+              .whereRef("snap_mem.system_id", "=", "external_account.system_id")
+              .where("snap_mem.kind", "=", "membership")
+              .whereRef("snap_mem.external_id", "=", "external_account.external_id"),
+          ),
+        ),
+      )
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom("access_grant")
+            .select("access_grant.id")
+            .whereRef("access_grant.person_id", "=", "external_account.person_id")
+            .where("access_grant.status", "=", "active")
+            .where("access_grant.entitlement_id", "in", [...enforceTargetIds])
+            .where((grantEb) =>
+              grantEb.or([
+                grantEb("access_grant.expires_at", "is", null),
+                grantEb("access_grant.expires_at", ">", now),
+              ]),
+            ),
+        ),
+      )
+      .orderBy("external_account.id", "asc")
+      .execute(),
+    trx
+      .selectFrom("outbox_task")
+      .select("person_id")
+      .distinct()
+      .where("system_id", "=", system.id)
+      .where("operation", "in", ["ensure_account", "enable_account", "disable_account"])
+      .where("person_id", "is not", null)
+      .where((eb) =>
+        options.snapshotAt
+          ? eb.or([eb("status", "=", "queued"), eb("finished_at", ">", options.snapshotAt)])
+          : eb("status", "=", "queued"),
+      )
+      .execute(),
+    loadActiveAdminProtection(trx, now),
+  ]);
+
+  if (candidates.length === 0) {
+    return;
+  }
+
+  const inFlightPersonIds = new Set(
+    inFlightRows.map((row) => row.person_id).filter((id): id is string => id !== null),
+  );
+  const protectedSet = normalizeAccountIdentifiers([
+    ...(options.protectedAccounts ?? []),
+    ...(options.membershipProtectedAccounts ?? []),
+  ]);
+  const excludedSet = normalizeAccountIdentifiers(options.excludedAccounts ?? []);
+
+  const qualifying = candidates.filter((account) => {
+    if (account.person_id === null || inFlightPersonIds.has(account.person_id)) {
+      return false;
+    }
+    if (options.snapshotAt && account.created_at.getTime() > options.snapshotAt.getTime()) {
+      return false;
+    }
+    const personEmail = account.person_email?.trim() || undefined;
+    if (
+      activeAdmins.adminPersonIds.has(account.person_id) ||
+      matchesAccountIdentifierSet(account, personEmail, activeAdmins.adminEmails) ||
+      matchesAccountIdentifierSet(account, personEmail, protectedSet) ||
+      matchesAccountIdentifierSet(account, undefined, excludedSet)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (qualifying.length === 0) {
+    return;
+  }
+
+  // Follow the global lock order: target_system -> person (by id) -> external_account (by id).
+  const personIds = [
+    ...new Set(qualifying.map((row) => row.person_id).filter((id): id is string => id !== null)),
+  ].sort((a, b) => Number(a) - Number(b));
+  await trx
+    .selectFrom("person")
+    .select("id")
+    .where("id", "in", personIds)
+    .orderBy("id", "asc")
+    .forShare()
+    .execute();
+
+  const lockedAccounts = await trx
+    .selectFrom("external_account")
+    .select(["id", "person_id"])
+    .where(
+      "id",
+      "in",
+      qualifying.map((row) => row.id),
+    )
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  const lockedPersonByAccountId = new Map(lockedAccounts.map((row) => [row.id, row.person_id]));
+
+  for (const account of qualifying) {
+    if (
+      account.person_id === null ||
+      lockedPersonByAccountId.get(account.id) !== account.person_id
+    ) {
+      continue;
+    }
+    await setExternalAccountPerson(trx, account.id, null);
+    await trx
+      .updateTable("drift_event")
+      .set({ resolved_at: now, resolution: "disappeared", last_error: null })
+      .where("external_account_id", "=", account.id)
+      .where("resolved_at", "is", null)
+      .execute();
+    await trx
+      .updateTable("drift_event")
+      .set({ last_error: null })
+      .where("kind", "=", "missing")
+      .where("resolved_at", "is", null)
+      .where("last_error", "=", "account_missing")
+      .where("entitlement_id", "in", [...enforceTargetIds])
+      .where(
+        "grant_id",
+        "in",
+        trx
+          .selectFrom("access_grant")
+          .select("id")
+          .where("person_id", "=", account.person_id)
+          .where("status", "=", "active"),
+      )
+      .execute();
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
+        objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+        objectId: Number(account.id),
+        details: {
+          method: "reconcile_deleted_restore",
+          systemCode: system.code,
+          systemName: system.name,
+          externalId: account.external_id,
+          accountLogin: account.login ?? undefined,
+          personId: Number(account.person_id),
+          personLogin: account.person_login,
+          personName: account.person_full_name,
+        },
+      },
+      { clock: options.clock, secretValues },
+    );
+  }
+}
+
 export async function runSystemReconcile(
   db: DopuskDatabase,
   systemId: string,
@@ -991,6 +1224,23 @@ export async function runSystemReconcile(
           .execute()
       ).map((row) => parseTarget(row, options));
       const protectedSet = normalizeAccountIdentifiers(options.membershipProtectedAccounts ?? []);
+
+      const enforceTargetIds = targets
+        .filter(
+          (target) =>
+            resolveEffectiveReconcileMode({
+              entitlementMode: target.reconcileMode,
+              systemCeiling: options.ceiling,
+            }).mode === "enforce",
+        )
+        .map((target) => target.id);
+      await restoreDeletedAccounts(trx, {
+        system,
+        enforceTargetIds,
+        options,
+        now,
+        secretValues,
+      });
 
       const [observedEntitlements, observedAccounts] = await Promise.all([
         targets.length > 0

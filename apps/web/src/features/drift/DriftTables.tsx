@@ -27,6 +27,7 @@ import { TableMeta } from "../lists/TableMeta";
 import {
   getAccountDriftActionKey,
   getAccountLabel,
+  getAccountNextRunKey,
   getAccountStateLabel,
   getAccountStateNote,
   getAccountStateTagTone,
@@ -135,9 +136,14 @@ export function DriftItemsTable({
               <span>{t(getModeLabelKey(item.effectiveMode))}</span>
               <span className="sm mu">{t(`common.managedBy.${item.managedBy}`)}</span>
               {showNextRun ? (
-                <span className="sm mu">{getNextRunText(item.kind, locale)}</span>
+                <span className="sm mu">
+                  {item.kind === "account"
+                    ? t(getAccountNextRunKey(item))
+                    : getNextRunText(item.kind, locale)}
+                </span>
               ) : mode === "open" &&
-                (item.effectiveMode === "observe" || item.kind === "account") &&
+                (item.effectiveMode === "observe" ||
+                  (item.kind === "account" && item.accountState?.supported === false)) &&
                 !isInProgress ? (
                 <span className="sm mu">{t("resourceCard.drift.observeOnly")}</span>
               ) : null}
@@ -225,7 +231,9 @@ export function DriftItemsTable({
                 <span className="sm mu">{t("drift.note.noSuchAccess")}</span>
               ) : null}
               {accountStateNote ? <span className="sm mu">{accountStateNote}</span> : null}
-              {item.kind === "account" && item.accountState?.supported === false ? (
+              {mode === "open" &&
+              item.kind === "account" &&
+              item.accountState?.supported === false ? (
                 <span className="sm mu">
                   {t("drift.note.accountActionUnsupported", { system: item.system.name })}
                 </span>

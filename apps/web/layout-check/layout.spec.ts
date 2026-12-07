@@ -676,6 +676,31 @@ for (const [locale, catalog] of [
         ).toBeVisible();
         expect(await measureLayout(page)).toEqual([]);
       });
+
+      test(`${width}px /people/3 missing account badge and unlink dialog fit without overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/people/3?tab=accounts", width, catalog);
+        await expect(
+          page.getByText(catalog["people.accountMissingInSnapshot"], { exact: true }),
+        ).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+
+        const unlinkButton = page.getByRole("button", {
+          name: catalog["people.accounts.unlinkShort"],
+          exact: true,
+        });
+        await expect(unlinkButton).toHaveCount(1);
+        await unlinkButton.click();
+
+        const dialog = page.getByRole("alertdialog");
+        await expect(dialog).toBeVisible();
+        expect(
+          await measureDialogFooter(dialog),
+          "Unlink account dialog footer buttons share one row",
+        ).toEqual([]);
+        await dialog.getByRole("button", { name: catalog["common.cancel"], exact: true }).click();
+      });
     }
   });
 }

@@ -932,6 +932,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
 | `systems[].reconcileCeiling` | `observe` | Потолок режима сверки системы: `off`, `observe` или `enforce` |
 | `systems[].offboardingUnmanagedAccess` | `remove` | Снимать ли при оффбординге после отключения учётной записи неуправляемый доступ: членства из снимка в пределах области системы и, в Keycloak, прямые роли, кроме роли realm по умолчанию и `connection.directRoles.keep`: `remove` или `keep` |
+| `systems[].reconcileRestoreDeletedAccounts` | `true` | При действующем `enforce` в не-identity системах, коннектор которых поддерживает создание учётных записей (`createAccounts` не `false`), автоматически отвязывать удалённые учётные записи активных необъединённых людей с действующими выдачами по `enforce`-позициям и пересоздавать их через `sync_grant` → `ensure_account`; задайте `false`, чтобы отключить для системы |
 | `lifecycle.expiryEvery` | `5m` | Как часто отзываются доступы с истёкшим сроком; должен нацело делить минуту, час или день (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `snapshot.interval` | `15m` | Как часто обновляется снимок внешних систем; сверка выполняется после него. Должен нацело делить минуту, час или день (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `outbox.retryLimit` | `10` | Максимальное число попыток |

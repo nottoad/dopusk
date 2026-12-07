@@ -29,6 +29,10 @@ import { requireAdmin } from "../auth";
 import { asReconcileMode, capMode, systemCeiling } from "../catalog/service";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import {
+  isAccountMissingInSnapshot,
+  hasAccountDirectory as systemHasAccountDirectory,
+} from "../external-accounts/snapshot-presence";
 import { parseDriftDetails } from "../reconcile";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { requireDriftAdmin } from "./access";
@@ -228,7 +232,14 @@ function resolveAccountSourceState(
     return undefined;
   }
   if (row.snapshot_account_id === null) {
-    if (hasAccountDirectory && row.system_has_account_snapshot && !row.snapshot_has_membership) {
+    if (
+      isAccountMissingInSnapshot({
+        hasAccountDirectory,
+        systemHasAccountSnapshot: row.system_has_account_snapshot,
+        inAccountSnapshot: false,
+        snapshotHasMembership: row.snapshot_has_membership,
+      })
+    ) {
       return "not_in_system";
     }
     return accountDisabledAt !== null ? "disabled_by_dopusk" : undefined;
@@ -371,7 +382,11 @@ function mapDriftRow(
   const accountEmail = extractSnapshotEmail(row.snapshot_attrs);
   const connection = findSystemConnection(config.systems, row.system_code, row.connector_type);
   const schema = getConnectorSchema(row.connector_type, connection);
-  const hasAccountDirectory = schema?.accountDirectory !== "derived";
+  const hasAccountDirectory = systemHasAccountDirectory(
+    row.connector_type,
+    row.system_code,
+    config.systems,
+  );
   const sourceState = resolveAccountSourceState(
     row,
     accountId,

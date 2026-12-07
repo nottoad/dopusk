@@ -41,6 +41,7 @@ export function createPeopleHandlers(
   const connectorSchemas = buildConnectorSchemaMap(deps.config.systems);
   const manualLinkContext = () => ({
     identitySystem: deps.config.auth.identitySystem,
+    systems: deps.config.systems,
     clock: deps.clock,
     correlationId: getAuditCorrelationId(),
     secretValues: deps.secretValues,

@@ -39,7 +39,7 @@ afterAll(() => {
   mockServer.close();
 });
 
-function renderPeopleApp(initialPath: string) {
+function renderPeopleApp(initialPath: string, initialLocale: "en" | "ru" = "en") {
   const history = createMemoryHistory({ initialEntries: [initialPath] });
   const router = createRouter({
     routeTree,
@@ -50,7 +50,7 @@ function renderPeopleApp(initialPath: string) {
 
   const result = render(
     <QueryClientProvider client={queryClient}>
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale={initialLocale}>
         <RouterProvider router={router} />
       </I18nProvider>
     </QueryClientProvider>,
@@ -1175,7 +1175,7 @@ describe("@dopusk/web Person merge (#269)", () => {
       expect(screen.getByText("kc-user-elena")).toBeDefined();
     });
     expect(screen.queryByRole("button", { name: "Link account" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Unlink account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Sign-in" }));
     expect(await screen.findByText("No sign-in account")).toBeDefined();
@@ -1183,4 +1183,131 @@ describe("@dopusk/web Person merge (#269)", () => {
       within(screen.getByRole("main")).queryByRole("link", { name: "Users and roles" }),
     ).toBeNull();
   });
+
+  it.each([
+    {
+      locale: "en" as const,
+      accountsTab: /Accounts/,
+      notInSystem: "Not in system",
+      unlinkLabel: "Unlink",
+      missingDescSnippet: "was not found in the latest GitLab snapshot",
+      unlinkedToast: "Account unlinked",
+    },
+    {
+      locale: "ru" as const,
+      accountsTab: /Учётные записи/,
+      notInSystem: "Нет в системе",
+      unlinkLabel: "Отвязать",
+      missingDescSnippet: "нет в последнем снимке GitLab",
+      unlinkedToast: "Учётная запись отвязана",
+    },
+  ])(
+    "shows Not in system tag and allows unlinking non-identity missing accounts only in $locale",
+    async ({
+      locale,
+      accountsTab,
+      notInSystem,
+      unlinkLabel,
+      missingDescSnippet,
+      unlinkedToast,
+    }) => {
+      const unlinkedCalls: Array<{ id: string; personId: string | null }> = [];
+      let accounts = [
+        createExternalAccount({
+          id: 401,
+          system: { code: "keycloak", name: "Keycloak", mark: 0 },
+          externalId: "kc-missing-1",
+          login: "oleg.kc",
+          personId: 2,
+          createdByDopusk: true,
+          missingInSnapshot: true,
+          identitySystem: true,
+        }),
+        createExternalAccount({
+          id: 402,
+          system: { code: "gitlab", name: "GitLab", mark: 1 },
+          externalId: "gl-missing-2",
+          login: "oleg.gl",
+          personId: 2,
+          createdByDopusk: true,
+          missingInSnapshot: true,
+        }),
+        createExternalAccount({
+          id: 403,
+          system: { code: "github", name: "GitHub", mark: 2 },
+          externalId: "gh-present-3",
+          login: "oleg.gh",
+          personId: 2,
+          createdByDopusk: false,
+        }),
+      ];
+
+      mockMe(
+        createMeResponse({
+          role: "admin",
+          adminCount: 2,
+          locale,
+          person: createPersonSummary({ id: 1 }),
+        }),
+      );
+      mockServer.use(
+        http.get("*/api/people/2", () =>
+          HttpResponse.json(
+            createPersonCard({
+              person: {
+                ...createPersonDirectoryItem({
+                  id: 2,
+                  login: "oleg.kuznetsov",
+                  fullName: "Oleg Kuznetsov",
+                  status: "active",
+                }),
+                createdAt: "2026-08-10T09:00:00Z",
+              },
+              accounts,
+            }),
+          ),
+        ),
+        http.delete("*/api/admin/external-accounts/:id/link", ({ params, request }) => {
+          const id = String(params.id);
+          const personId = new URL(request.url).searchParams.get("personId");
+          unlinkedCalls.push({ id, personId });
+          accounts = accounts.filter((acc) => acc.id !== Number(id));
+          return HttpResponse.json({ id: Number(id) });
+        }),
+        ...devPeopleHandlers,
+      );
+
+      renderPeopleApp("/people/2", locale);
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole("tab", { name: accountsTab }));
+      await screen.findByText("gl-missing-2");
+
+      const kcRow = screen.getByText("kc-missing-1").closest("tr");
+      const glRow = screen.getByText("gl-missing-2").closest("tr");
+      const ghRow = screen.getByText("gh-present-3").closest("tr");
+      if (!kcRow || !glRow || !ghRow) throw new Error("Expected account rows");
+
+      expect(within(kcRow).getByText(notInSystem)).toBeDefined();
+      expect(within(kcRow).queryByRole("button", { name: unlinkLabel })).toBeNull();
+
+      expect(within(glRow).getByText(notInSystem)).toBeDefined();
+      const unlinkBtn = within(glRow).getByRole("button", { name: unlinkLabel });
+
+      expect(within(ghRow).queryByText(notInSystem)).toBeNull();
+      expect(within(ghRow).queryByRole("button", { name: unlinkLabel })).toBeNull();
+
+      fireEvent.click(unlinkBtn);
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent?.replace(/\u00a0/g, " ")).toContain(missingDescSnippet);
+
+      fireEvent.click(within(dialog).getByRole("button", { name: unlinkLabel }));
+      await waitFor(() => {
+        expect(unlinkedCalls).toEqual([{ id: "402", personId: "2" }]);
+      });
+      await screen.findByText(unlinkedToast);
+    },
+  );
 });

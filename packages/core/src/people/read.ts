@@ -1,4 +1,4 @@
-import { systemClock } from "@dopusk/config";
+import { type SystemConfig, systemClock } from "@dopusk/config";
 import type {
   EntitlementHolder,
   EntitlementHoldersResponse,
@@ -27,6 +27,12 @@ import { isResourceOwner, ownersByEntitlement } from "../catalog/owners";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { hasManualAccountLink } from "../external-accounts/manual-link";
+import {
+  hasAccountDirectory,
+  isAccountMissingInSnapshot,
+  snapshotHasMembership,
+  systemHasAccountSnapshot,
+} from "../external-accounts/snapshot-presence";
 import { lastRevokeErrors } from "../grants/revoke-errors";
 import { loadOffboardingProgress } from "../offboarding";
 import { isDelegatedAgent, toCaller } from "../requests/common";
@@ -37,6 +43,8 @@ type PeopleDb = DopuskDatabase | Transaction<DB>;
 
 export interface PersonCardOptions {
   clock?: Clock;
+  systems?: readonly SystemConfig[];
+  identitySystem?: string;
 }
 
 interface Caller {
@@ -735,6 +743,7 @@ async function loadAdminAuthUser(
 async function loadAdminAccounts(
   db: PeopleDb,
   personId: string,
+  options: Pick<PersonCardOptions, "systems" | "identitySystem">,
 ): Promise<NonNullable<PersonCard["accounts"]>> {
   const rows = await db
     .selectFrom("external_account")
@@ -756,11 +765,17 @@ async function loadAdminAccounts(
       "external_account.disabled_at",
       "target_system.code as system_code",
       "target_system.name as system_name",
+      "target_system.connector_type as connector_type",
       "target_system.mark as system_mark",
       "target_system.icon_at as system_icon_at",
+      "external_object.id as snapshot_account_id",
       "external_object.attrs as snapshot_attrs",
     ])
-    .select(hasManualAccountLink.as("manual_link"))
+    .select((eb) => [
+      hasManualAccountLink.as("manual_link"),
+      systemHasAccountSnapshot(eb).as("system_has_account_snapshot"),
+      snapshotHasMembership(eb).as("snapshot_has_membership"),
+    ])
     .where("external_account.person_id", "=", personId)
     .orderBy("target_system.code", "asc")
     .orderBy("external_account.id", "asc")
@@ -768,6 +783,18 @@ async function loadAdminAccounts(
 
   return rows.map((row) => {
     const email = extractSnapshotEmail(row.snapshot_attrs);
+    const missingInSnapshot = isAccountMissingInSnapshot({
+      hasAccountDirectory: hasAccountDirectory(
+        row.connector_type,
+        row.system_code,
+        options.systems,
+      ),
+      systemHasAccountSnapshot: row.system_has_account_snapshot,
+      inAccountSnapshot: row.snapshot_account_id !== null,
+      snapshotHasMembership: row.snapshot_has_membership,
+    });
+    const isIdentitySystem =
+      options.identitySystem !== undefined && row.system_code === options.identitySystem;
     return {
       id: Number(row.id),
       system: toSystemRef(row),
@@ -776,7 +803,9 @@ async function loadAdminAccounts(
       ...(email !== undefined ? { email } : {}),
       ...(row.person_id !== null ? { personId: Number(row.person_id) } : {}),
       createdByDopusk: row.created_by_dopusk,
-      ...(row.manual_link ? { manualLink: true } : {}),
+      ...(row.manual_link ? { manualLink: true as const } : {}),
+      ...(missingInSnapshot ? { missingInSnapshot: true as const } : {}),
+      ...(isIdentitySystem ? { identitySystem: true as const } : {}),
       createdAt: row.created_at.toISOString(),
       ...(row.disabled_at !== null ? { disabledAt: row.disabled_at.toISOString() } : {}),
     };
@@ -824,7 +853,7 @@ export async function getPersonCard(
       isAdmin
         ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
         : Promise.resolve(undefined),
-      isAdmin ? loadAdminAccounts(db, person.id) : Promise.resolve(undefined),
+      isAdmin ? loadAdminAccounts(db, person.id, options) : Promise.resolve(undefined),
       isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
       person.merged_into !== null
         ? loadMergedTargets(db, [person.merged_into])

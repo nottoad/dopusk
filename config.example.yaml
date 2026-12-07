@@ -58,6 +58,7 @@ systems:
     mark: 0
     reconcileCeiling: observe
     # offboardingUnmanagedAccess: remove  # Set to keep to leave unmanaged memberships/roles in place on offboarding.
+    # reconcileRestoreDeletedAccounts: true  # Set to false to disable automatic unlink and restore of deleted non-identity accounts under enforce.
 
   - code: gitlab
     name: GitLab

@@ -159,12 +159,17 @@ export function UnlinkAccountDialog({
         if (!open && !unlink.isPending) onClose();
       }}
       title={t("people.accounts.unlink")}
-      description={t("people.accounts.unlinkDescription", {
-        login: account.login ?? account.externalId,
-        system: account.system.name,
-        person: person.fullName,
-      })}
-      confirmLabel={t("people.accounts.unlink")}
+      description={t(
+        account.missingInSnapshot
+          ? "people.accounts.unlinkMissingDescription"
+          : "people.accounts.unlinkDescription",
+        {
+          login: account.login ?? account.externalId,
+          system: account.system.name,
+          person: person.fullName,
+        },
+      )}
+      confirmLabel={t("people.accounts.unlinkShort")}
       cancelLabel={t("common.cancel")}
       busy={unlink.isPending}
       busyLabel={t("people.accounts.unlinking")}

@@ -491,6 +491,160 @@ describe("drift account state rows, actions, and dialogs", () => {
     },
   );
 
+  it.each([
+    {
+      locale: "en" as const,
+      unsupportedNote: "Change account state in Grafana manually",
+      nextRunDisable: "will be disabled on the next run",
+      nextRunEnable: "will be enabled on the next run",
+      observeOnly: "Review the drift and resolve it manually.",
+    },
+    {
+      locale: "ru" as const,
+      unsupportedNote: "Измените состояние учётной записи в Grafana вручную",
+      nextRunDisable: "будет отключена при следующем прогоне",
+      nextRunEnable: "будет включена при следующем прогоне",
+      observeOnly: "Проверьте расхождение и устраните его вручную.",
+    },
+  ])(
+    "shows next-run auto-enforcement for supported enforce account drift and hides unsupported note on Closed tab in $locale",
+    async ({ locale, unsupportedNote, nextRunDisable, nextRunEnable, observeOnly }) => {
+      const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
+      const keycloak = createSystemSummaryRef({ code: "keycloak", name: "Keycloak", mark: 0 });
+      const grafana = createSystemSummaryRef({ code: "grafana", name: "Grafana", mark: 3 });
+
+      const openItems = [
+        createDriftItem({
+          id: 501,
+          kind: "account",
+          system: gitlab,
+          entitlement: undefined,
+          effectiveMode: "enforce",
+          account: { id: 401, externalId: "gl-enf-enable", login: "active.enf", personId: 6 },
+          person: createPersonSummary({
+            id: 6,
+            login: "active.enf",
+            fullName: "Active Enforce",
+            status: "active",
+          }),
+          accountState: { actualEnabled: false, expectedEnabled: true, supported: true },
+          isOwnAccount: false,
+        }),
+        createDriftItem({
+          id: 502,
+          kind: "account",
+          system: keycloak,
+          entitlement: undefined,
+          effectiveMode: "enforce",
+          account: { id: 402, externalId: "kc-enf-disable", login: "disabled.enf", personId: 7 },
+          person: createPersonSummary({
+            id: 7,
+            login: "disabled.enf",
+            fullName: "Disabled Enforce",
+            status: "disabled",
+          }),
+          accountState: { actualEnabled: true, expectedEnabled: false, supported: true },
+          isOwnAccount: false,
+        }),
+        createDriftItem({
+          id: 503,
+          kind: "account",
+          system: grafana,
+          entitlement: undefined,
+          effectiveMode: "enforce",
+          account: { id: 403, externalId: "gf-enf-unsup", login: "unsup.enf", personId: 8 },
+          person: createPersonSummary({
+            id: 8,
+            login: "unsup.enf",
+            fullName: "Unsupported Enforce",
+            status: "disabled",
+          }),
+          accountState: { actualEnabled: true, expectedEnabled: false, supported: false },
+          isOwnAccount: false,
+        }),
+      ];
+
+      const closedItems = [
+        createDriftItem({
+          id: 504,
+          kind: "account",
+          system: grafana,
+          entitlement: undefined,
+          effectiveMode: "observe",
+          account: { id: 404, externalId: "gf-closed-unsup", login: "closed.unsup", personId: 9 },
+          person: createPersonSummary({
+            id: 9,
+            login: "closed.unsup",
+            fullName: "Closed Unsupported",
+            status: "disabled",
+          }),
+          accountState: { actualEnabled: true, expectedEnabled: false, supported: false },
+          resolvedAt: "2026-11-26T12:00:00Z",
+          resolution: "disappeared",
+          isOwnAccount: false,
+        }),
+      ];
+
+      mockServer.use(
+        http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin", locale }))),
+        http.get("*/api/reconcile/summary", () =>
+          HttpResponse.json(
+            createReconcileSummaryResponse({
+              systems: [
+                {
+                  system: gitlab,
+                  ceiling: "enforce",
+                  snapshotAt: "2026-11-26T11:00:00Z",
+                  snapshotMissing: false,
+                  openDriftCount: 1,
+                },
+                {
+                  system: keycloak,
+                  ceiling: "enforce",
+                  snapshotAt: "2026-11-26T11:00:00Z",
+                  snapshotMissing: false,
+                  openDriftCount: 1,
+                },
+                {
+                  system: grafana,
+                  ceiling: "enforce",
+                  snapshotAt: "2026-11-26T11:00:00Z",
+                  snapshotMissing: false,
+                  openDriftCount: 1,
+                },
+              ],
+            }),
+          ),
+        ),
+        http.get("*/api/drift", ({ request }) => {
+          const open = new URL(request.url).searchParams.get("open");
+          return HttpResponse.json({
+            items: open === "false" ? closedItems : openItems,
+            nextCursor: null,
+          });
+        }),
+      );
+
+      renderDrift(locale);
+
+      const enableRow = (await screen.findByText("Active Enforce")).closest("tr");
+      const disableRow = screen.getByText("Disabled Enforce").closest("tr");
+      const unsupRow = screen.getByText("Unsupported Enforce").closest("tr");
+      if (!enableRow || !disableRow || !unsupRow) throw new Error("Expected rows");
+
+      expect(within(enableRow).getByText(nextRunEnable)).toBeTruthy();
+      expect(within(enableRow).queryByText(observeOnly)).toBeNull();
+      expect(within(disableRow).getByText(nextRunDisable)).toBeTruthy();
+      expect(within(disableRow).queryByText(observeOnly)).toBeNull();
+      expect(within(unsupRow).getByText(observeOnly)).toBeTruthy();
+      expect(within(unsupRow).getByText(unsupportedNote)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("tab", { name: locale === "ru" ? "Закрытые" : "Closed" }));
+      await screen.findByText("Closed Unsupported");
+      expect(screen.queryByText(unsupportedNote)).toBeNull();
+    },
+  );
+
   it("filters by kind=account and keeps account rows visible when table is grouped (>= 7 rows)", async () => {
     const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
     const requestedKinds: Array<string | null> = [];

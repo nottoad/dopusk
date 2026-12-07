@@ -283,6 +283,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
           login: item.login,
           email: item.email,
           personId: item.id,
+          identitySystem: true,
         }),
         createExternalAccount({
           id: 302,
@@ -354,6 +355,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
           login: item.login,
           email: item.email,
           personId: item.id,
+          identitySystem: true,
           disabledAt: "2026-11-20T15:31:00Z",
         }),
       ],
@@ -433,6 +435,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
             login: item.login,
             email: item.email,
             personId: item.id,
+            identitySystem: true,
           }),
           ...(item.id === 2 || item.id === 3
             ? [
@@ -444,6 +447,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
                   email: item.email,
                   personId: item.id,
                   createdByDopusk: false,
+                  ...(item.id === 3 ? { missingInSnapshot: true as const } : {}),
                 }),
               ]
             : []),
@@ -708,17 +712,42 @@ export const devPeopleHandlers = [
     return HttpResponse.json({ id: mockAccount.id });
   }),
 
-  http.delete("*/api/admin/external-accounts/:id/link", ({ params }) => {
-    if (Number(params.id) !== mockAccount.id || mockAccountPersonId === undefined) return undefined;
-    const card = getOrCreateCard(mockAccountPersonId);
-    if (card) {
-      statefulCards.set(mockAccountPersonId, {
-        ...card,
-        accounts: card.accounts?.filter(({ id }) => id !== mockAccount.id),
-      });
+  http.delete("*/api/admin/external-accounts/:id/link", ({ params, request }) => {
+    const accountId = Number(params.id);
+    if (accountId === mockAccount.id && mockAccountPersonId !== undefined) {
+      const card = getOrCreateCard(mockAccountPersonId);
+      if (card) {
+        statefulCards.set(mockAccountPersonId, {
+          ...card,
+          accounts: card.accounts?.filter(({ id }) => id !== mockAccount.id),
+        });
+      }
+      mockAccountPersonId = undefined;
+      return HttpResponse.json({ id: mockAccount.id });
     }
-    mockAccountPersonId = undefined;
-    return HttpResponse.json({ id: mockAccount.id });
+    const personIdParam = new URL(request.url).searchParams.get("personId");
+    const targetPersonId = personIdParam ? Number(personIdParam) : Number.NaN;
+    if (!Number.isFinite(targetPersonId)) return undefined;
+    const card = getOrCreateCard(targetPersonId);
+    const account = card?.accounts?.find(({ id }) => id === accountId);
+    if (!card || !account) return undefined;
+    if (account.identitySystem) {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "identity_system_manual_link" } }),
+        { status: 403 },
+      );
+    }
+    if (!account.manualLink && !account.missingInSnapshot) {
+      return HttpResponse.json(
+        createErrorEnvelope("conflict", { details: { reason: "account_link_not_manual" } }),
+        { status: 409 },
+      );
+    }
+    statefulCards.set(targetPersonId, {
+      ...card,
+      accounts: card.accounts?.filter(({ id }) => id !== accountId),
+    });
+    return HttpResponse.json({ id: accountId });
   }),
 
   http.get("*/api/people", ({ request }) => {
