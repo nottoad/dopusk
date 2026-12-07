@@ -53,61 +53,7 @@ Open **Import groups and memberships** (`/admin/import`):
 
 For PostgreSQL personal targets, an existing person link takes the place of email matching. See [Initial population by import](ADMIN.md#initial-population-by-import) for the PostgreSQL scope and how to establish a link.
 
-#### Keycloak
-
-[Русская версия](ru/ADOPTION.md#keycloak-прямые-роли-и-обходные-пути)
-
-Catalog access in Keycloak is granted through group memberships. When a grant is
-revoked (manually, on expiry, on offboarding, or through **Enforce** on extra
-access), dopusk removes the user's membership in the catalog group and, under
-the default `connection.directRoles.mode: remove`, also removes direct realm and
-client role assignments that match the revoked catalog item's roles. The removed
-direct roles are recorded in the operation result and worker log. If Keycloak
-denies removing a direct role (for example, `Users:map-roles` is missing on the
-service client, the account is protected, or an external user store rejects the
-write), dopusk still removes the group membership and reports `unmanaged_access`
-instead of marking the grant revoked.
-
-What dopusk leaves untouched on revocation:
-
-- the realm default role (`default-roles-<realm>`, identified by its role ID in
-  the realm settings) and every role in its composition (`offline_access`,
-  `uma_authorization`, account console roles, and any nested composite roles);
-- roles listed in `connection.directRoles.keep` (`realm:<name>` and
-  `client:<client>:<name>`);
-- direct roles that belong to other catalog items or are not part of the revoked
-  item;
-- catalog roles granted indirectly through a directly assigned composite role —
-  direct-role revocation in this version matches only the exact directly
-  assigned role, not roles nested inside another composite.
-
-Configuration keys on a Keycloak system (`systems[].connection.directRoles`):
-
-- `mode`: `remove` (default) removes matching direct roles on revocation;
-  `ignore` skips reading and removing user role mappings, preserving group-only
-  behavior for installations that intentionally manage direct roles outside
-  dopusk.
-- `keep`: list of role identifiers (`realm:<name>`, `client:<client>:<name>`)
-  that dopusk never removes. The realm default role does not need to be listed.
-
-Review these additional Keycloak access paths before relying on revocation and
-enforcement:
-
-- **Default roles and default groups:** Keycloak assigns
-  `default-roles-<realm>` and any configured default groups to every new user.
-  Keep application and catalog roles out of `default-roles-<realm>` and default
-  groups: dopusk never removes the realm default role, so roles placed there
-  reach every new user outside the catalog.
-- **External identity provider mappers:** OIDC and SAML identity provider
-  mappers can re-assign direct roles or group memberships on every sign-in,
-  restoring access right after dopusk revokes it. Limit IdP mappers to profile
-  attributes or remove role and group mappers for catalog-managed access.
-- **LDAP and user federation mappers:** LDAP role and group mappers can re-grant
-  roles during synchronization or reject Admin API removals (`unmanaged_access`).
-  Keep catalog-managed roles and groups outside LDAP mappers, or list
-  intentionally LDAP-managed roles in `connection.directRoles.keep`.
-
-### GitLab group trees
+#### GitLab group trees
 
 Use `connection.scope.groupTrees` to discover a group and its subgroups in each snapshot. Set `connection.scope.treeProjects: true` to include projects. GitLab inherits group access into subgroups and projects. The group import preview recommends the root and items with direct members who have a higher level there or lack membership in an ancestor. For the direct memberships that need a separate grant, the preview suggests the most common level and the highest level. Select `owner` explicitly when you intend to import that level.
 
@@ -192,7 +138,8 @@ revoked (manually, on expiry, on offboarding, or through **Enforce** on extra
 access), dopusk removes the user's membership in the catalog group and, under
 the default `connection.directRoles.mode: remove`, also removes direct realm and
 client role assignments that match the revoked catalog item's roles. The removed
-direct roles are recorded in the operation result and worker log. If Keycloak
+direct roles are recorded in the worker log (`connector-keycloak`, `Removed
+direct Keycloak roles on revoke`). If Keycloak
 denies removing a direct role (for example, `Users:map-roles` is missing on the
 service client, the account is protected, or an external user store rejects the
 write), dopusk still removes the group membership and reports `unmanaged_access`
