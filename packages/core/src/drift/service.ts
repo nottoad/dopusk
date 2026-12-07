@@ -243,7 +243,7 @@ async function acceptDriftAttempt(
               .selectFrom("person")
               .select(["id", "login", "full_name", "status"])
               .where("id", "=", candidatePersonId)
-              .forUpdate()
+              .forNoKeyUpdate()
               .executeTakeFirst()
           : undefined;
 
@@ -258,15 +258,7 @@ async function acceptDriftAttempt(
         throw new AppError("not_found", "Drift item not found");
       }
 
-      const [account, grant, entitlement] = await Promise.all([
-        drift.external_account_id !== null
-          ? trx
-              .selectFrom("external_account")
-              .selectAll()
-              .where("id", "=", drift.external_account_id)
-              .forUpdate()
-              .executeTakeFirst()
-          : Promise.resolve(undefined),
+      const [grant, entitlement] = await Promise.all([
         drift.grant_id !== null
           ? trx
               .selectFrom("access_grant")
@@ -281,6 +273,16 @@ async function acceptDriftAttempt(
           .forShare()
           .executeTakeFirstOrThrow(),
       ]);
+
+      const account =
+        drift.external_account_id !== null
+          ? await trx
+              .selectFrom("external_account")
+              .selectAll()
+              .where("id", "=", drift.external_account_id)
+              .forUpdate()
+              .executeTakeFirst()
+          : undefined;
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
       if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
