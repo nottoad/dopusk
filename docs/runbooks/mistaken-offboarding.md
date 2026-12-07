@@ -1,9 +1,12 @@
 # Mistaken offboarding
 
+[Русский](../ru/runbooks/mistaken-offboarding.md)
+
 ## Symptoms
 
 - A person was offboarded by mistake.
 - On their **People** card, their status is **Offboarded** (`person.status = 'disabled'`), **Sign-in** shows **Blocked** (`auth_user.banned = true`), linked external accounts are marked **Disabled** (`external_account.disabled_at` set), pending requests were cancelled, and active grants were revoked or are `revoking`.
+- In Keycloak, the roles assigned directly to the account are gone: it keeps only the realm default role and the roles listed in `connection.directRoles.keep`.
 - There is no undo route in the web panel.
 
 ## Steps
@@ -28,7 +31,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 This command runs in one transaction, sets `person.status` to `active` (`disabled_at = null`), unblocks `auth_user` (`banned = false`, `ban_reason = null`, `ban_expires = null`), records `person.reactivated` and `cli.command` in `audit_event`, and queues an `enable_account` task for each account that dopusk disabled in a system whose connector can enable accounts (Keycloak, GitLab). For systems without that capability, it clears `external_account.disabled_at` at once.
 
-Revoked grants require new requests.
+Revoked grants and the direct roles removed by offboarding are not restored: access comes back through new requests (see step 4).
 
 ### 3. Check that the accounts are enabled
 
@@ -64,3 +67,40 @@ Revoked grants require new requests.
 - `dopusk admin reactivate <login>` prints `Reactivated <login> (status: disabled -> active, user unblocked: true, accounts re-enabled: <N>)`, where `<N>` counts the disabled accounts handled, queued tasks included.
 - The person can sign in to dopusk and use the restored target systems under their current access policies.
 - New requests are approved and granted, and their **People** card shows **Active** status and active grants.
+
+## Direct roles removed in Keycloak
+
+Offboarding removes every role assigned to the person's Keycloak account directly, realm and client roles alike, except the realm default role and the roles listed in `connection.directRoles.keep`. Reactivation does not bring them back. dopusk does not grant direct roles: the access an application received through such a role has to be requested through a catalog item. Roles are written as `realm:<name>` and `client:<client>:<name>`.
+
+The list of removed roles is kept in three places:
+
+1. **Offboarding step.** Open `/people/<id>?tab=offboarding`: each Keycloak account step shows how many direct roles were removed and lists the roles that could not be removed with the reason.
+2. **Audit log.** Each account step writes one `connector.service_account` event for the `external_account` with `details.operation = 'disable_account'`, `details.removedDirectRoles` and, when some roles stayed, `details.remainingDirectRoles`:
+
+   ```sql
+   SELECT a.created_at,
+          a.details ->> 'systemCode' AS system,
+          a.details -> 'removedDirectRoles' AS removed_direct_roles,
+          a.details -> 'remainingDirectRoles' AS remaining_direct_roles
+   FROM audit_event a
+   WHERE a.action = 'connector.service_account'
+     AND a.object_type = 'external_account'
+     AND a.details ->> 'operation' = 'disable_account'
+     AND a.details ->> 'personId' = '<person id>'
+   ORDER BY a.id;
+   ```
+
+3. **Worker log.** The `connector-keycloak` logger writes `Removed direct Keycloak roles on offboarding` with `userId` and `removedDirectRoles` for every successful removal.
+
+A task that failed lists the roles removed before the failure in the same way, in `outbox_task.result`:
+
+```sql
+SELECT t.id, t.status, t.finished_at, t.result -> 'removedDirectRoles' AS removed_direct_roles
+FROM outbox_task t
+WHERE t.operation = 'disable_account'
+  AND t.person_id = <person id>
+  AND t.result -> 'removedDirectRoles' IS NOT NULL
+ORDER BY t.id;
+```
+
+To return a role that must stay assigned directly, assign it in Keycloak and add it to `connection.directRoles.keep` so that the next offboarding leaves it in place.
