@@ -1710,12 +1710,14 @@ function createCatalogImportHandlers(ctx: {
       });
 
       const orphans = buildOrphans(matched.map((e) => e.id));
+      const newPeople = grants.reduce((total, grant) => total + grant.count, 0);
 
       return HttpResponse.json({
         snapshotAt: sys?.snapshotAt ?? MOCK_NOW,
         snapshotMissing: false,
         grants,
         orphans,
+        ...(newPeople > 0 ? { newPeople } : {}),
         termRange: {
           perpetualCount,
           ...(minDays !== undefined ? { minDays } : {}),

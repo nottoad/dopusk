@@ -3,6 +3,7 @@ import type { ConnectorSchema } from "@dopusk/connector-kit";
 import type {
   AdminSettings,
   CatalogTerm,
+  ImportMemberCandidate,
   ImportMemberOrphan,
   ImportMembersApplyResponse,
   ImportMembersPreviewResponse,
@@ -56,6 +57,8 @@ export interface MemberImportOptions {
   clock?: Clock;
   correlationId?: string;
   secretValues?: readonly string[];
+  // Creates a person under a numbered login instead of holding the account back.
+  createPossibleDuplicates?: boolean;
 }
 
 // Account lists of the system's `connection.import`; an account is matched by login or external id.
@@ -126,7 +129,7 @@ interface PeopleContext {
   byId: Map<string, PersonRef>;
   accountOwner: Map<string, string | null>;
   withAccount: Set<string>;
-  takenLogins: Set<string>;
+  loginOwners: Map<string, ImportMemberCandidate>;
 }
 
 interface LoadedAccesses {
@@ -372,12 +375,14 @@ function recordPlannedOrphan(
   access: AccessPlan,
   member: PlannedMember,
   reason: ImportMemberOrphan["reason"],
+  candidate?: ImportMemberCandidate,
 ): void {
   access.orphans.push({
     entitlementId: Number(access.row.id),
     externalId: member.externalId,
     ...(member.login === null ? {} : { login: member.login }),
     reason,
+    ...(candidate ? { candidate } : {}),
   });
 }
 
@@ -576,7 +581,7 @@ function emptyPeople(): PeopleContext {
     byId: new Map(),
     accountOwner: new Map(),
     withAccount: new Set(),
-    takenLogins: new Set(),
+    loginOwners: new Map(),
   };
 }
 
@@ -584,7 +589,7 @@ async function loadPeople(
   db: ImportDb,
   systemId: string,
   plan: ImportPlan,
-  apply = true,
+  withLogins = true,
 ): Promise<PeopleContext> {
   const members = plan.plans.flatMap((access) => access.toImport);
   if (members.length === 0) {
@@ -622,7 +627,7 @@ async function loadPeople(
       .where("system_id", "=", systemId)
       .where("person_id", "is not", null)
       .execute(),
-    apply ? db.selectFrom("person").select("login").execute() : [],
+    withLogins ? db.selectFrom("person").select(["id", "login", "full_name"]).execute() : [],
   ]);
 
   const people = emptyPeople();
@@ -643,7 +648,11 @@ async function loadPeople(
     }
   }
   for (const row of loginRows) {
-    people.takenLogins.add(row.login);
+    people.loginOwners.set(row.login, {
+      id: Number(row.id),
+      login: row.login,
+      fullName: row.full_name,
+    });
   }
   for (const [externalId, account] of plan.accounts) {
     people.accountOwner.set(externalId, account.person_id);
@@ -735,14 +744,68 @@ function matchExistingPerson(
   return null;
 }
 
-function previewGrantCounts(
+// A person for a member nobody matches. `candidate` holds the login the member would take.
+function draftPerson(
+  member: PlannedMember,
+  email: string,
+  rules: ImportRules,
+  people: PeopleContext,
+): { login: string; fullName: string; kind: PersonKind; candidate?: ImportMemberCandidate } {
+  const matches = member.linkByEmail ? (people.byEmail.get(email) ?? []) : [];
+  const identifiers = [member.login, member.externalId] as const;
+  let kind: PersonKind = listed(rules.service, ...identifiers)
+    ? "service"
+    : listed(rules.legacy, ...identifiers)
+      ? "legacy"
+      : listed(rules.external, ...identifiers)
+        ? "guest"
+        : "employee";
+  if (EMAIL_OWNER_KINDS.has(kind) && matches.some((person) => EMAIL_OWNER_KINDS.has(person.kind))) {
+    kind = "legacy";
+  }
+
+  const base = member.login ?? email.split("@")[0] ?? member.externalId;
+  let login = base;
+  for (let suffix = 2; people.loginOwners.has(login); suffix += 1) {
+    login = `${base}-${suffix}`;
+  }
+  return {
+    login,
+    fullName: member.fullName ?? base,
+    kind,
+    candidate: people.loginOwners.get(base),
+  };
+}
+
+function registerPerson(
+  people: PeopleContext,
+  member: PlannedMember,
+  person: PersonRef,
+  owner: ImportMemberCandidate,
+): void {
+  people.byId.set(person.id, person);
+  if (member.linkByEmail && member.email !== null) {
+    people.byEmail.set(member.email, [...(people.byEmail.get(member.email) ?? []), person]);
+  }
+  people.withAccount.add(person.id);
+  people.accountOwner.set(member.externalId, person.id);
+  people.loginOwners.set(person.login, owner);
+}
+
+// Mirrors the apply loop without writing. `confirmedHierarchy` tracks the levels of the import
+// that also creates people for possible duplicates.
+function previewAccess(
   access: AccessPlan,
   openPairs: ReadonlySet<string>,
+  rules: ImportRules,
   people: PeopleContext,
   hierarchy: ImportHierarchy | undefined,
-): { count: number; covered?: number } {
+  confirmedHierarchy: ImportHierarchy | undefined,
+): { count: number; covered: number; possibleDuplicates: number; newPeople: number } {
   let count = 0;
   let covered = 0;
+  let possibleDuplicates = 0;
+  let newPeople = 0;
   for (const member of access.toImport) {
     const matched = matchExistingPerson(member, people);
     if (
@@ -767,13 +830,30 @@ function previewGrantCounts(
       if (openPairs.has(`${matched.person.id}:${access.row.id}`)) {
         continue;
       }
-    } else if (member.email === null) {
-      continue;
+    } else {
+      if (member.email === null) continue;
+      const draft = draftPerson(member, member.email, rules, people);
+      if (draft.candidate) {
+        recordPlannedOrphan(access, member, "possible_duplicate", draft.candidate);
+        if (!isCovered(confirmedHierarchy, access, member, undefined)) {
+          possibleDuplicates += 1;
+          recordImportedLevel(confirmedHierarchy, access, member);
+        }
+        continue;
+      }
+      registerPerson(
+        people,
+        member,
+        { id: `new:${member.externalId}`, login: draft.login, kind: draft.kind, status: "active" },
+        { login: draft.login, fullName: draft.fullName },
+      );
+      newPeople += 1;
     }
     count += 1;
     recordImportedLevel(hierarchy, access, member);
+    recordImportedLevel(confirmedHierarchy, access, member);
   }
-  return { count, ...(covered > 0 ? { covered } : {}) };
+  return { count, covered, possibleDuplicates, newPeople };
 }
 
 // A person has at most one account per system. A disabled person gets neither the account nor
@@ -784,7 +864,8 @@ async function resolvePerson(
   member: PlannedMember,
   rules: ImportRules,
   people: PeopleContext,
-): Promise<{ person: PersonRef; created: boolean } | null> {
+  createPossibleDuplicates: boolean,
+): Promise<{ person: PersonRef; created: boolean } | { candidate: ImportMemberCandidate } | null> {
   const matched = matchExistingPerson(member, people);
   if (matched) {
     if (matched.person.status === "disabled") {
@@ -799,46 +880,35 @@ async function resolvePerson(
   }
 
   if (member.email === null) return null;
-  const matches = member.linkByEmail ? (people.byEmail.get(member.email) ?? []) : [];
-  const identifiers = [member.login, member.externalId] as const;
-  let kind: PersonKind = listed(rules.service, ...identifiers)
-    ? "service"
-    : listed(rules.legacy, ...identifiers)
-      ? "legacy"
-      : listed(rules.external, ...identifiers)
-        ? "guest"
-        : "employee";
-  if (EMAIL_OWNER_KINDS.has(kind) && matches.some((person) => EMAIL_OWNER_KINDS.has(person.kind))) {
-    kind = "legacy";
+  const draft = draftPerson(member, member.email, rules, people);
+  if (draft.candidate && !createPossibleDuplicates) {
+    return { candidate: draft.candidate };
   }
-
-  const base = member.login ?? member.email.split("@")[0] ?? member.externalId;
-  let login = base;
-  for (let suffix = 2; people.takenLogins.has(login); suffix += 1) {
-    login = `${base}-${suffix}`;
-  }
-  people.takenLogins.add(login);
 
   const created = await trx
     .insertInto("person")
     .values({
-      login,
-      full_name: member.fullName ?? base,
+      login: draft.login,
+      full_name: draft.fullName,
       email: member.linkByEmail ? member.email : null,
       title: member.title,
       team: member.team,
-      kind,
+      kind: draft.kind,
       status: "active",
     })
     .returning("id")
     .executeTakeFirstOrThrow();
-  const person: PersonRef = { id: created.id, login, kind, status: "active" };
-  people.byId.set(person.id, person);
-  if (member.linkByEmail) {
-    people.byEmail.set(member.email, [...matches, person]);
-  }
-  people.withAccount.add(person.id);
-  people.accountOwner.set(member.externalId, person.id);
+  const person: PersonRef = {
+    id: created.id,
+    login: draft.login,
+    kind: draft.kind,
+    status: "active",
+  };
+  registerPerson(people, member, person, {
+    id: Number(created.id),
+    login: draft.login,
+    fullName: draft.fullName,
+  });
   await attachAccountToPerson(trx, systemId, member, person.id);
   return { person, created: true };
 }
@@ -880,25 +950,45 @@ export async function previewMemberImport(
     rules,
     hierarchy,
   );
-  const people = await loadPeople(db, accesses.systemId, plan, false);
+  const people = await loadPeople(db, accesses.systemId, plan);
   const days = plan.plans.flatMap((access) =>
     !access.term.perpetual && access.term.defaultDays !== undefined
       ? [access.term.defaultDays]
       : [],
   );
-  return {
-    snapshotAt: meta.snapshotAt.toISOString(),
-    snapshotMissing: false,
-    grants: plan.plans.map((access) => ({
+  const confirmedHierarchy = hierarchy && {
+    ...hierarchy,
+    importedLevels: new Map<string, string>(),
+  };
+  let newPeople = 0;
+  const grants = plan.plans.map((access) => {
+    const outcome = previewAccess(
+      access,
+      plan.openPairs,
+      rules,
+      people,
+      hierarchy,
+      confirmedHierarchy,
+    );
+    newPeople += outcome.newPeople;
+    return {
       entitlementId: Number(access.row.id),
       entitlementName: access.row.name,
-      ...previewGrantCounts(access, plan.openPairs, people, hierarchy),
+      count: outcome.count,
+      ...(outcome.covered > 0 ? { covered: outcome.covered } : {}),
+      ...(outcome.possibleDuplicates > 0 ? { possibleDuplicates: outcome.possibleDuplicates } : {}),
       perpetual: access.term.perpetual,
       ...(!access.term.perpetual && access.term.defaultDays !== undefined
         ? { defaultDays: access.term.defaultDays }
         : {}),
-    })),
+    };
+  });
+  return {
+    snapshotAt: meta.snapshotAt.toISOString(),
+    snapshotMissing: false,
+    grants,
     orphans: plan.plans.flatMap((access) => access.orphans),
+    ...(newPeople > 0 ? { newPeople } : {}),
     termRange: {
       perpetualCount: plan.plans.filter((access) => access.term.perpetual).length,
       ...(days.length > 0 ? { minDays: Math.min(...days), maxDays: Math.max(...days) } : {}),
@@ -993,9 +1083,20 @@ async function applyMemberImportAttempt(
             recordPlannedOrphan(access, member, member.orphanReason);
             continue;
           }
-          const resolved = await resolvePerson(trx, accesses.systemId, member, rules, people);
+          const resolved = await resolvePerson(
+            trx,
+            accesses.systemId,
+            member,
+            rules,
+            people,
+            options.createPossibleDuplicates === true,
+          );
           if (resolved === null) {
             skippedCount += 1;
+            continue;
+          }
+          if ("candidate" in resolved) {
+            recordPlannedOrphan(access, member, "possible_duplicate", resolved.candidate);
             continue;
           }
           const { person, created } = resolved;

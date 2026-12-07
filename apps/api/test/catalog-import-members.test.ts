@@ -482,6 +482,8 @@ describe("Catalog member import HTTP API (/api/admin/catalog/import/members/*)",
         },
       ],
       orphans: ORPHANS(),
+      // One member is matched to an existing person by email.
+      newPeople: TEAM_SIZE - 1,
       termRange: { perpetualCount: 3, minDays: 7, maxDays: 30 },
     });
 
@@ -734,6 +736,73 @@ describe("Catalog member import HTTP API (/api/admin/catalog/import/members/*)",
       .where("person_id", "=", person.id)
       .execute();
     expect(holders).toHaveLength(1);
+  });
+
+  it("holds back a possible duplicate until the request confirms a separate person", async () => {
+    const { id: gitlabSystemId } = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "gitlab")
+      .executeTakeFirstOrThrow();
+    const account = { id: "gl-dup", login: "import.user", email: "other.address@example.com" };
+    await applySystemSnapshot(db, {
+      systemId: gitlabSystemId,
+      systemCode: "gitlab",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: "project:demo", name: "Demo", attrs: {} },
+        {
+          kind: "account",
+          externalId: account.id,
+          name: account.login,
+          attrs: { login: account.login, email: account.email, enabled: true },
+        },
+      ],
+      membersByGroup: new Map([["project:demo", [memberOf(account)]]]),
+      clock,
+    });
+    const candidate = await db
+      .selectFrom("person")
+      .select("id")
+      .where("login", "=", account.login)
+      .executeTakeFirstOrThrow();
+    const orphans = [
+      {
+        entitlementId: idOf("gitlab"),
+        externalId: account.id,
+        login: account.login,
+        reason: "possible_duplicate",
+        candidate: { id: Number(candidate.id), login: account.login, fullName: "Import User" },
+      },
+    ];
+    const personsBefore = await countPersons();
+    const applyPath = "/api/admin/catalog/import/members/apply";
+
+    const preview = await call("GET", previewPath("gitlab"), "admin");
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({
+      grants: [{ entitlementId: idOf("gitlab"), count: 0, possibleDuplicates: 1 }],
+      orphans,
+    });
+
+    const held = await call("POST", applyPath, "admin", applyBody("gitlab"));
+    expect(held.status).toBe(200);
+    expect(importMembersApplyResponseSchema.parse(held.body)).toMatchObject({
+      created: 0,
+      orphans,
+    });
+    expect(await countPersons()).toBe(personsBefore);
+
+    const confirmed = await call("POST", applyPath, "admin", {
+      ...applyBody("gitlab"),
+      createPossibleDuplicates: true,
+    });
+    expect(confirmed.status).toBe(200);
+    expect(importMembersApplyResponseSchema.parse(confirmed.body)).toMatchObject({
+      created: 1,
+      orphans: [],
+    });
+    expect(await countPersons()).toBe(personsBefore + 1);
   });
 });
 
@@ -1116,6 +1185,7 @@ describe("Catalog member import HTTP API: GitLab access level filtering", () => 
         },
       ],
       orphans: expectedOrphans,
+      newPeople: 3,
       termRange: { perpetualCount: 1 },
     });
 

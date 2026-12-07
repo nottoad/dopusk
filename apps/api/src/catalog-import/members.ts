@@ -46,9 +46,12 @@ export function createCatalogImportMembersHandlers(
     },
     // The promises stay separate: the contract type has no `Promise<Response | DTO>`.
     "import.membersApply": ({ request, query, body }) => {
-      const report = deps
-        .resolveRequestActor(request)
-        .then((actor) => applyMemberImport(deps.db, actor, body.entitlementIds, options()));
+      const report = deps.resolveRequestActor(request).then((actor) =>
+        applyMemberImport(deps.db, actor, body.entitlementIds, {
+          ...options(),
+          createPossibleDuplicates: body.createPossibleDuplicates,
+        }),
+      );
       if (query.format === "csv") {
         return report.then<Response>(toCsvResponse);
       }

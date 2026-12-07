@@ -208,12 +208,14 @@ The action is available to administrators on another person's card. A login alre
 Use **Import groups and memberships** (`/admin/catalog` -> **Import groups**, or `/admin/import`) to populate the catalog from an existing target system without modifying external systems:
 
 1. **Step 1 — Groups:** select a system and refresh the snapshot if needed. Review groups marked `New`, `Already in catalog`, or `Excluded` (groups carrying a `forbidden_role` are skipped automatically). Select groups and click **Import** to create catalog drafts (`isRequestable: false`, `reconcileMode: observe`).
-2. **Step 2 — Members:** review the grant preview for each imported resource. Imported grants have no expiry when leads manage the item or when the catalog term is perpetual. Other grants use the default duration. Inspect **Unlinked accounts**. Accounts disabled in the source, missing a required email, or holding a GitLab access level outside the allowed range need review. Click **Import members** to create active grants with origin `imported`.
+2. **Step 2 — Members:** review the grant preview for each imported resource. Imported grants have no expiry when leads manage the item or when the catalog term is perpetual. Other grants use the default duration. Inspect **Unlinked accounts**. Accounts disabled in the source, missing a required email, or holding a GitLab access level outside the allowed range need review. So do [possible duplicates](#possible-duplicates-during-member-import). Click **Import members** to create active grants with origin `imported`.
 3. **Step 3 — Summary:** review counts (`Drafts created`, `Groups skipped`, `Disappeared from snapshot`, `Grants created`, `Grants skipped`, `Unlinked accounts`) and optionally download the CSV report.
 
 For GitLab, configure at least one of `connection.scope.groups`, `connection.scope.projects`, or `connection.scope.groupTrees` before importing. A tree includes its root and all subgroups, including ones discovered on later snapshot refreshes. Set `connection.scope.treeProjects: true` to include the projects in a tree. You can also list individual projects in `connection.scope.projects`.
 
 The preview shows groups and projects beneath their nearest visible ancestor. **Direct** counts direct members. The other columns describe eligible direct memberships: **Covered by parent** means an ancestor grants the same or a higher level, **Above parent** means the member has a higher level here, and **Only here** means the member has no matching ancestor membership. New objects marked **Recommended** are selected by default. You can change the selection before importing.
+
+When selecting a top-level group also selects recommended subgroups beneath it, the preview shows their count next to the group together with **Top level only**, which clears those automatic subgroup selections while keeping any subgroups you selected manually.
 
 The preview suggests the most frequent eligible level that adds access beyond an ancestor as the catalog default. Choose a level for every selected object without a suggestion before importing. When `connection.scope.usernamePrefix` is set, the suggestions, coverage counts, and import use only matching member logins. Planner and Security Manager are not supported.
 
@@ -230,6 +232,18 @@ The drift **Link to person** action requires an email match. To establish a Post
 After importing: open the drafts in **Catalog management**, assign owners and durations, enable **Can be requested in the catalog**, and observe drift in `observe` mode before enabling `enforce`.
 
 To open many imported items at once, use the **Not open for requests** filter in **Catalog management**, tick the rows (or the header checkbox for all of them) and click **Open for requests (N)**. The dialog names how many of the selected items have no owner, because requests for them go to admins. Each item is updated on its own: if one was changed meanwhile and its revision is stale, that row is reported and stays selected while the others are opened. The initial setup summary links to the same filtered list.
+
+### Possible duplicates during member import
+
+Member import finds the person behind a member by the account link, then by email. When neither does, and the new person would need a login that already belongs to someone, the import creates neither a person nor a grant. The account appears under **Unlinked accounts** as **Possible duplicate**, with a link to the person who has the login.
+
+Step 2 shows **People to create** and **Held back as possible duplicates** for the selected access items. For each held-back account, decide whether it belongs to the person shown:
+
+- **The same person.** Open their card, [link the account by login](#link-an-external-account-by-login), and import the members again. The grant goes to that person.
+- **The same person, with an account in the sign-in system** (`auth.identitySystem`). Manual linking is unavailable there. Confirm the email address in the identity provider, refresh the snapshot, and import again. The address links the account only when it equals the person's email in dopusk.
+- **A different person**, or a second account in a system where the person already has one. Select **Create separate people for possible duplicates**, then import. Each account gets its own person with a numbered login, such as `name-2`.
+
+The checkbox applies to every held-back account of the selected access items, so link the accounts of existing people first.
 
 ## Tailscale and Headscale
 

@@ -76,6 +76,14 @@ export const importMembersPreviewQuerySchema = z.object({
 });
 export type ImportMembersPreviewQuery = z.infer<typeof importMembersPreviewQuerySchema>;
 
+const importMemberCandidateSchema = z.object({
+  // Absent in a preview when the owner of the login is a person this import would create.
+  id: positiveIdSchema.optional(),
+  login: z.string().min(1),
+  fullName: z.string().min(1),
+});
+export type ImportMemberCandidate = z.infer<typeof importMemberCandidateSchema>;
+
 const importMemberOrphanSchema = z.object({
   entitlementId: positiveIdSchema,
   externalId: z.string().min(1),
@@ -86,7 +94,10 @@ const importMemberOrphanSchema = z.object({
     "unlinked_account",
     "level_not_allowed",
     "external_member",
+    "possible_duplicate",
   ]),
+  // The person who already has the login, set for `possible_duplicate`.
+  candidate: importMemberCandidateSchema.optional(),
 });
 export type ImportMemberOrphan = z.infer<typeof importMemberOrphanSchema>;
 
@@ -99,11 +110,14 @@ export const importMembersPreviewResponseSchema = z.object({
       entitlementName: z.string(),
       count: z.number().int().nonnegative(),
       covered: z.number().int().positive().optional(),
+      // Grants added to `count` when separate people are confirmed for possible duplicates.
+      possibleDuplicates: z.number().int().positive().optional(),
       perpetual: z.boolean(),
       defaultDays: z.number().int().positive().optional(),
     }),
   ),
   orphans: z.array(importMemberOrphanSchema),
+  newPeople: z.number().int().positive().optional(),
   termRange: z.object({
     perpetualCount: z.number().int().nonnegative(),
     minDays: z.number().int().positive().optional(),
@@ -118,6 +132,7 @@ export const importMembersApplyQuerySchema = z.object({
 
 export const importMembersApplyBodySchema = z.object({
   entitlementIds: z.array(positiveIdSchema).min(1),
+  createPossibleDuplicates: z.boolean().optional(),
 });
 export type ImportMembersApplyBody = z.infer<typeof importMembersApplyBodySchema>;
 
