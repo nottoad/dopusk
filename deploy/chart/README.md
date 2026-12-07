@@ -52,12 +52,14 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
 | `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
 | `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
+| `auth.providers[].require` | unset | Optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in |
 | `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
 | `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding |
 | `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
+| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `ssh-ca`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`); see [installation guide](../../docs/INSTALL.md) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |

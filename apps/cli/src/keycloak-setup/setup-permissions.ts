@@ -39,6 +39,7 @@ export interface SetupStep {
 
 const ALLOW_POLICY = "dopusk-allow-service-account";
 const DENY_POLICY = "dopusk-deny-service-account";
+const USERS_ALLOW_PERMISSION = "dopusk-users-allow";
 const PROTECTED_PERMISSION = "dopusk-users-deny-protected";
 const PRIVILEGED_GROUP_PERMISSION = "dopusk-groups-deny-privileged";
 
@@ -775,6 +776,16 @@ async function resyncProtectedAccounts(
   );
 }
 
+// --protect-only leaves the allow permissions as the last full run, or the operator, wrote them.
+export async function grantsUserRoleMapping(admin: KeycloakAdminClient): Promise<boolean> {
+  const apClientId = await findAdminPermissionsClientId(admin);
+  const ctx: Context = { admin, dryRun: true, steps: [], policyIds: new Map(), apClientId };
+  const allow = await findByName(ctx, "permission", USERS_ALLOW_PERMISSION);
+  if (!allow) return false;
+  const scopes = await admin.expectOk<AuthzNamed[]>(authzPath(ctx, `policy/${allow.id}/scopes`));
+  return scopes.some((scope) => scope.name === "map-roles");
+}
+
 // Applies the recipe of ADR-0002 to the realm and tells, step by step, what it changed. Every step
 // reads the current state first and writes only when it differs, so a second run changes nothing.
 export async function setupKeycloakPermissions(
@@ -819,14 +830,22 @@ export async function setupKeycloakPermissions(
   await ensureUserPolicy(ctx, { name: DENY_POLICY, logic: "NEGATIVE", users: [svcAccount.id] });
   await ensurePrivilegedGroups(ctx, targets.groups);
 
+  // Denies go first: a run that fails halfway must not leave a wider allow without them.
   const permissions: PermissionSpec[] = [
+    protectedPermissionSpec([...new Set([...protectedUserIds, ...targets.users])]),
     {
-      name: "dopusk-users-allow",
+      name: "dopusk-roles-deny-forbidden",
+      resourceType: "Roles",
+      resources: forbiddenRoleIds,
+      scopes: ["map-role"],
+      policy: DENY_POLICY,
+    },
+    {
+      name: USERS_ALLOW_PERMISSION,
       resourceType: "Users",
-      scopes: ["view", "manage", "manage-group-membership"],
+      scopes: ["view", "manage", "manage-group-membership", "map-roles"],
       policy: ALLOW_POLICY,
     },
-    protectedPermissionSpec([...new Set([...protectedUserIds, ...targets.users])]),
     {
       name: "dopusk-groups-allow",
       resourceType: "Groups",
@@ -838,13 +857,6 @@ export async function setupKeycloakPermissions(
       resourceType: "Roles",
       scopes: ["map-role"],
       policy: ALLOW_POLICY,
-    },
-    {
-      name: "dopusk-roles-deny-forbidden",
-      resourceType: "Roles",
-      resources: forbiddenRoleIds,
-      scopes: ["map-role"],
-      policy: DENY_POLICY,
     },
     {
       name: "dopusk-clients-view",

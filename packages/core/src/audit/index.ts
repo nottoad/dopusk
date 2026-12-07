@@ -17,6 +17,7 @@ export {
   flushTransactionAuditLogs,
   type RecordAuditInput,
   recordAdminSignInIfAdmin,
+  recordAuthAccountLinked,
 } from "./audit";
 export { listAuditEvents } from "./query";
 export {

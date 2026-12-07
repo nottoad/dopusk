@@ -41,7 +41,7 @@ export const vpnDeviceSchema = z.object({
 });
 export type VpnDevice = z.infer<typeof vpnDeviceSchema>;
 
-const vpnEndpointSchema = z.object({
+const tunnelVpnEndpointSchema = z.object({
   protocol: z.enum(["wireguard", "amneziawg"]),
   publicKey: z.string(),
   listenPort: z.int().min(1).max(65535),
@@ -56,6 +56,31 @@ const vpnEndpointSchema = z.object({
   dns: z.array(z.union([z.ipv4(), z.ipv6()])).optional(),
   keepalive: z.int().min(0).max(65535).optional(),
 });
+
+const openVpnEndpointSchema = z.object({
+  protocol: z.literal("openvpn"),
+  publicAddress: z.string(),
+  proto: z.enum([
+    "udp",
+    "udp4",
+    "udp6",
+    "tcp",
+    "tcp4",
+    "tcp6",
+    "tcp-client",
+    "tcp4-client",
+    "tcp6-client",
+  ]),
+  serverCa: z.string(),
+  serverName: z.string().optional(),
+  clientOptions: z.array(z.string()).optional(),
+  controlChannel: z.enum(["tls-crypt", "tls-auth"]),
+});
+
+const vpnEndpointSchema = z.discriminatedUnion("protocol", [
+  tunnelVpnEndpointSchema,
+  openVpnEndpointSchema,
+]);
 
 export const vpnDevicesResponseSchema = z.object({ items: z.array(vpnDeviceSchema) });
 export type VpnDevicesResponse = z.infer<typeof vpnDevicesResponseSchema>;

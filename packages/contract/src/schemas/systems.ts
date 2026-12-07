@@ -33,6 +33,7 @@ export const connectionCheckPermissionSchema = z.enum([
   "policy_view",
   "policy_manage",
   "users_manage",
+  "users_map_roles",
 ]);
 export type ConnectionCheckPermission = z.infer<typeof connectionCheckPermissionSchema>;
 

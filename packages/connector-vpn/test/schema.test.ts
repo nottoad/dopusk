@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { parseCertificateBundle } from "../src/certificate-bundle";
-import { createVpnConnectorSchema, vpnConnectionSchema } from "../src/schema";
+import {
+  createVpnConnectorSchema,
+  isValidOpenVpnAccount,
+  openVpnPublicKeySchema,
+  vpnConnectionSchema,
+  vpnProfileEndpointSchema,
+  vpnProfileSnapshotSchema,
+} from "../src/schema";
 
 const beginMarker = "-----BEGIN CERTIFICATE-----";
 const certificate = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----";
@@ -118,3 +126,134 @@ test("returns undefined for repeated unclosed PEM headers in linear time", () =>
   expect(result).toBeUndefined();
   expect(elapsed).toBeLessThan(200);
 }, 60_000);
+
+test("validates OpenVPN profile endpoint options, defaults, and disallowed directives", () => {
+  const parsed = vpnProfileEndpointSchema.parse({
+    protocol: "openvpn",
+    caCertificate: certificate,
+    publicAddress: "vpn.example.com:1194",
+    proto: "udp",
+    serverName: "vpn-server.example.com",
+    clientOptions: ["persist-key", "tls-groups X25519MLKEM768:X25519", "data-ciphers AES-256-GCM"],
+    controlChannel: "tls-auth",
+    certLifetimeDays: 180,
+    maxDevicesPerPerson: 5,
+  });
+  expect(parsed).toMatchObject({
+    protocol: "openvpn",
+    publicAddress: "vpn.example.com:1194",
+    proto: "udp",
+    serverName: "vpn-server.example.com",
+    controlChannel: "tls-auth",
+    certLifetimeDays: 180,
+    maxDevicesPerPerson: 5,
+  });
+
+  const defaults = vpnProfileEndpointSchema.parse({
+    protocol: "openvpn",
+    caCertificate: certificate,
+    publicAddress: "vpn.example.com:1194",
+  });
+  expect(defaults).toMatchObject({
+    proto: "udp",
+    maxDevicesPerPerson: 3,
+    certLifetimeDays: 365,
+    clientOptions: [],
+    controlChannel: "tls-crypt",
+  });
+
+  expect(
+    vpnProfileEndpointSchema.safeParse({ protocol: "openvpn", caCertificate: certificate }).success,
+  ).toBe(false);
+
+  for (const forbidden of [
+    "up /bin/sh",
+    "down /bin/sh",
+    "script-security 2",
+    "plugin /usr/lib/evil.so",
+    "management 127.0.0.1 7505",
+    "fragment 1400",
+    "persist-key\nup /bin/sh",
+    "<ca>",
+    "remote evil.example.com 1194",
+  ]) {
+    expect(
+      vpnConnectionSchema.safeParse({
+        ...connection,
+        endpoints: {
+          ovpn: {
+            protocol: "openvpn",
+            caCertificate: certificate,
+            publicAddress: "vpn.example.com:1194",
+            clientOptions: [forbidden],
+          },
+        },
+      }).success,
+    ).toBe(false);
+  }
+});
+
+test("distinguishes WireGuard, AmneziaWG, and OpenVPN profile snapshots", () => {
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "openvpn",
+      mode: "enforce",
+      server: { serverCa: certificate },
+      health: { revocationDir: "ok", management: "ok" },
+    }).success,
+  ).toBe(true);
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "openvpn",
+      server: { serverCa: "not-a-pem" },
+    }).success,
+  ).toBe(false);
+  expect(
+    vpnProfileSnapshotSchema.safeParse({
+      protocol: "wireguard",
+      server: { publicKey: `${"A".repeat(42)}E=`, listenPort: 51820 },
+    }).success,
+  ).toBe(true);
+});
+
+test.each([
+  ["valid short login", "alice", true],
+  ["valid login with dot", "alice.smith", true],
+  ["exact 44-char ASCII boundary (64 with max 19-digit id)", "a".repeat(44), true],
+  ["44-char 2-byte UTF-8 within 127 bytes", "я".repeat(44), true],
+  ["35-char 3-byte UTF-8 within 127 bytes", "あ".repeat(35), true],
+  ["colon disallowed by OpenVPN CN schema", "alice:engineering", false],
+  ["45-char ASCII exceeds 64 with max 19-digit id", "a".repeat(45), false],
+  ["63-char ASCII exceeds 64 with any id", "a".repeat(63), false],
+  ["36-char 3-byte UTF-8 hits 128-byte CN limit", "あ".repeat(36), false],
+  ["leading space", " alice", false],
+  ["dot segment", ".", false],
+  ["double-dot segment", "..", false],
+  ["control char", "alice\n", false],
+] as const)("validates OpenVPN account compatibility: %s", (_label, account, expected) => {
+  expect(isValidOpenVpnAccount(account)).toBe(expected);
+});
+
+test("validates OpenVPN P-384 SPKI DER prefix and length", () => {
+  const p384 = generateKeyPairSync("ec", { namedCurve: "secp384r1" }).publicKey.export({
+    format: "der",
+    type: "spki",
+  });
+  const p256 = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({
+    format: "der",
+    type: "spki",
+  });
+  const alteredPrefix = Buffer.from(p384);
+  alteredPrefix[0] = 0x31;
+
+  expect(openVpnPublicKeySchema.safeParse(p384.toString("base64")).success).toBe(true);
+  expect(openVpnPublicKeySchema.safeParse(p256.toString("base64")).success).toBe(false);
+  expect(openVpnPublicKeySchema.safeParse(alteredPrefix.toString("base64")).success).toBe(false);
+  expect(openVpnPublicKeySchema.safeParse(Buffer.alloc(32, 5).toString("base64")).success).toBe(
+    false,
+  );
+  expect(
+    openVpnPublicKeySchema.safeParse(Buffer.concat([p384, Buffer.of(0)]).toString("base64"))
+      .success,
+  ).toBe(false);
+});

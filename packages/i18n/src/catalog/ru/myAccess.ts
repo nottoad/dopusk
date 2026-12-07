@@ -126,6 +126,7 @@ export const myAccess = {
   "myAccess.giveUp.toast": "Доступ отзывается\u00a0· {resource}",
   "myAccess.vpn.title": "Профиль VPN",
   "myAccess.vpn.download": "Скачать на\u00a0это устройство или телефон",
+  "myAccess.vpn.downloadFile": "Скачать на\u00a0это устройство",
   "myAccess.vpn.email": "Отправить на\u00a0почту",
   "myAccess.vpn.deviceName": "Имя устройства",
   "myAccess.vpn.deviceNameError": "Введите имя устройства длиной 1–64\u00a0символа.",
@@ -136,7 +137,9 @@ export const myAccess = {
   "myAccess.vpn.emailSent": "Профиль VPN отправлен на\u00a0почту",
   "myAccess.vpn.once":
     "Профиль показывается один раз. Сохраните файл или отсканируйте QR-код перед закрытием.",
+  "myAccess.vpn.onceFile": "Профиль показывается один раз. Сохраните файл перед закрытием.",
   "myAccess.vpn.file": "Скачать .conf",
+  "myAccess.vpn.fileOvpn": "Скачать .ovpn",
   "myAccess.vpn.showQr": "Показать QR",
   "myAccess.vpn.qrAlt": "QR-код профиля VPN",
   "myAccess.vpn.orderError": "Не\u00a0удалось подготовить профиль VPN. Попробуйте ещё раз.",

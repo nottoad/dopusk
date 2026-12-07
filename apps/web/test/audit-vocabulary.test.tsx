@@ -57,6 +57,7 @@ const BACKEND_AUDIT_ACTIONS = [
   "admin.bootstrapped",
   "cli.command",
   "admin.sign_in",
+  "auth_account.linked",
   "import.applied",
   "external_account.linked",
   "external_account.unlinked",

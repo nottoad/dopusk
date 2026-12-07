@@ -56,7 +56,7 @@ export const reason = {
   "reason.connector.system_denied.action": "Check the service account permissions, then retry",
   "reason.connector.protected_account": "account is protected",
   "reason.connector.unmanaged_access": "access is also granted outside dopusk",
-  "reason.connector.unmanaged_access.action": "Remove the binding in the system, then retry",
+  "reason.connector.unmanaged_access.action": "Remove the access in the system, then retry",
   "reason.connector.email_missing": "person has no email",
   "reason.connector.email_missing.action": "Add the person's email, then retry",
   "reason.connector.email_mismatch": "account with this login has a different email",
@@ -76,6 +76,9 @@ export const reason = {
   "reason.connector.vpn_address_pool_exhausted": "the VPN address pool has no free addresses",
   "reason.connector.vpn_device_limit": "too many VPN devices",
   "reason.connector.vpn_key_in_use": "the VPN public key is already in use",
+  "reason.connector.vpn_account_unsupported": "the VPN account cannot be used for OpenVPN",
+  "reason.connector.vpn_account_unsupported.action":
+    "Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry",
   "reason.connector.system_unavailable": "the system is unavailable",
   "reason.connector.system_unavailable.action": "Retry later",
   "reason.connector.ssh_grant_inactive": "the selected SSH access is no longer active",
@@ -114,6 +117,7 @@ export const reason = {
   "reason.checkPermission.policy_view": "view the network policy",
   "reason.checkPermission.policy_manage": "edit the network policy",
   "reason.checkPermission.users_manage": "manage users",
+  "reason.checkPermission.users_map_roles": "manage user role mappings",
   "reason.checkWarning.server_error": "the system did not process the request",
   "reason.checkWarning.response_forbidden": "the system refused a service account request",
   "reason.checkWarning.unexpected_response": "the system returned an unexpected response",
@@ -174,6 +178,8 @@ export const reason = {
   "reason.auth.domain_not_allowed": "Email is not from an allowed domain or is not verified.",
   "reason.auth.account_not_linked":
     "Your sign-in account is not linked to your profile. Contact an admin.",
+  "reason.auth.membership_required":
+    "Your sign-in account does not have the required membership. Contact an admin.",
   "reason.auth.own_request": "You cannot approve your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",

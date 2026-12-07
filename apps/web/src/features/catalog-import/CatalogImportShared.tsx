@@ -22,10 +22,10 @@ import {
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { type ReactElement, useMemo } from "react";
+import { type ReactElement, type Ref, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
 import { meQueryOptions } from "../../services";
-import { ResourceLink } from "../links";
+import { PersonLink, ResourceLink } from "../links";
 import { TableMeta } from "../lists/TableMeta";
 
 export type ImportGroupState = ImportGroupPreviewItem["state"];
@@ -106,7 +106,23 @@ const orphanReasonKeys = {
   unlinked_account: "catalogImport.orphanReason.unlinked_account",
   level_not_allowed: "catalogImport.orphanReason.level_not_allowed",
   external_member: "catalogImport.orphanReason.external_member",
+  possible_duplicate: "catalogImport.orphanReason.possible_duplicate",
 } as const;
+
+function orphansNote(orphans: readonly ImportMemberOrphan[], t: TranslateFn): string {
+  const reasons = new Set(orphans.map(({ reason }) => reason));
+  const hasDuplicates = reasons.delete("possible_duplicate");
+  return [
+    reasons.has("unlinked_account")
+      ? t("catalogImport.step2.kubernetesOrphansNote")
+      : reasons.size > 0
+        ? t("catalogImport.step2.orphansNote")
+        : null,
+    hasDuplicates ? t("catalogImport.step2.duplicatesNote") : null,
+  ]
+    .filter((note): note is string => note !== null)
+    .join(" ");
+}
 
 export function formatGrantDuration(
   grant: { perpetual: boolean; defaultDays?: number },
@@ -138,12 +154,14 @@ export function TableCheckbox({
   disabled = false,
   ariaLabel,
   mobileLabel,
+  inputRef,
   onToggle,
 }: {
   checked: boolean;
   disabled?: boolean;
   ariaLabel: string;
   mobileLabel?: string;
+  inputRef?: Ref<HTMLInputElement>;
   onToggle: () => void;
 }) {
   return (
@@ -157,6 +175,7 @@ export function TableCheckbox({
         }}
       >
         <input
+          ref={inputRef}
           type="checkbox"
           checked={checked}
           disabled={disabled}
@@ -269,6 +288,12 @@ export function OrphansPanel({
                       {orphan.externalId}
                     </span>
                   ) : null}
+                  {orphan.candidate ? (
+                    <span className="sm mu">
+                      {t("catalogImport.step2.loginTakenBy")}{" "}
+                      <PersonLink person={orphan.candidate} viewer={{ me }} variant="inline" />
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -365,15 +390,7 @@ export function OrphansPanel({
           </div>
         )}
       </PanelBody>
-      {orphans.length > 0 ? (
-        <PanelFooter
-          note={t(
-            orphans.some(({ reason }) => reason === "unlinked_account")
-              ? "catalogImport.step2.kubernetesOrphansNote"
-              : "catalogImport.step2.orphansNote",
-          )}
-        />
-      ) : null}
+      {orphans.length > 0 ? <PanelFooter note={orphansNote(orphans, t)} /> : null}
     </Panel>
   );
 }

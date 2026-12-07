@@ -1,11 +1,12 @@
 import type { AppConfig } from "@dopusk/config";
 import {
   agentMembersSchema,
+  openVpnPublicKeySchema,
   openVpnSerialSchema,
-  tunnelProfileSnapshotSchema,
   tunnelPublicKeySchema,
   VPN_CONNECTOR_TYPE,
   vpnExternalRefSchema,
+  vpnProfileSnapshotSchema,
 } from "@dopusk/connector-vpn/schema";
 import type {
   IssueVpnProfilePayload,
@@ -199,8 +200,24 @@ export async function listGrantVpnDevices(
     .where("parent_external_id", "=", "")
     .where("external_id", "=", endpoint)
     .executeTakeFirst();
-  const parsed = tunnelProfileSnapshotSchema.safeParse(snapshot?.attrs);
+  const parsed = vpnProfileSnapshotSchema.safeParse(snapshot?.attrs);
   if (!parsed.success || parsed.data.protocol !== settings.protocol) return { items };
+
+  if (settings.protocol === "openvpn" && parsed.data.protocol === "openvpn") {
+    return {
+      items,
+      endpoint: {
+        protocol: settings.protocol,
+        publicAddress: settings.publicAddress,
+        proto: settings.proto,
+        controlChannel: settings.controlChannel,
+        serverCa: parsed.data.server.serverCa,
+        ...(settings.serverName !== undefined ? { serverName: settings.serverName } : {}),
+        ...(settings.clientOptions.length > 0 ? { clientOptions: settings.clientOptions } : {}),
+      },
+    };
+  }
+  if (settings.protocol === "openvpn" || parsed.data.protocol === "openvpn") return { items };
 
   return {
     items,
@@ -259,10 +276,20 @@ export async function requestVpnProfile(
     }
     if (
       payload.delivery === "download" &&
-      !tunnelPublicKeySchema.safeParse(payload.devicePublicKey).success
+      (settings.protocol === "openvpn"
+        ? !openVpnPublicKeySchema.safeParse(payload.devicePublicKey).success
+        : !tunnelPublicKeySchema.safeParse(payload.devicePublicKey).success)
     ) {
       throw new AppError("validation", "Invalid VPN device public key", {
-        issues: [{ path: "devicePublicKey", message: "Expected a 32-byte X25519 public key" }],
+        issues: [
+          {
+            path: "devicePublicKey",
+            message:
+              settings.protocol === "openvpn"
+                ? "Expected a P-384 SPKI public key"
+                : "Expected a 32-byte X25519 public key",
+          },
+        ],
       });
     }
     if (

@@ -53,6 +53,7 @@ export const WRITING_REASON_CODES = {
     "policy_view",
     "policy_manage",
     "users_manage",
+    "users_map_roles",
   ],
   checkWarning: [
     "server_error",
@@ -103,6 +104,7 @@ export const WRITING_REASON_CODES = {
     "vpn_address_pool_exhausted",
     "vpn_device_limit",
     "vpn_key_in_use",
+    "vpn_account_unsupported",
     "system_unavailable",
     "unknown",
   ],
@@ -130,6 +132,7 @@ export const WRITING_REASON_CODES = {
     "registration_closed",
     "domain_not_allowed",
     "account_not_linked",
+    "membership_required",
     "own_request",
     "own_role",
     "last_admin",

@@ -217,7 +217,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `level_not_allowed` | level outside the allowed range | Review the catalog item's level range, then retry |
 | `system_denied` | the system denied the operation | Check the service account permissions, then retry |
 | `protected_account` | account is protected | — |
-| `unmanaged_access` | access is also granted outside dopusk | Remove the binding in the system, then retry |
+| `unmanaged_access` | access is also granted outside dopusk | Remove the access in the system, then retry |
 | `email_missing` | person has no email | Add the person's email, then retry |
 | `email_mismatch` | account with this login has a different email | Check the login and the email |
 | `mail_not_configured` | email is not set up in the sign-in system | Set up email delivery, then retry |
@@ -233,6 +233,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `vpn_address_pool_exhausted` | the VPN address pool has no free addresses | — |
 | `vpn_device_limit` | too many VPN devices | Remove a VPN device before sending a new profile |
 | `vpn_key_in_use` | the VPN public key is already in use | — |
+| `vpn_account_unsupported` | the VPN account cannot be used for OpenVPN | Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |
@@ -267,6 +268,7 @@ When polling a connection check, the systems list, system detail and setup show 
 | `policy_view` | view the network policy |
 | `policy_manage` | edit the network policy |
 | `users_manage` | manage users |
+| `users_map_roles` | manage user role mappings |
 
 | Warning | EN text |
 |---|---|
@@ -330,6 +332,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `registration_closed` | Sign-in is open only to registered employees. Contact an admin. | Same |
 | `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
 | `account_not_linked` | Your sign-in account is not linked to your profile. Contact an admin. | Same |
+| `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
 | `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
@@ -428,6 +431,7 @@ Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/
 | `external_member` | External member | Import · Unlinked account reason |
 | `unlinked_account` | No linked person | Import · Unlinked Kubernetes account |
 | `level_not_allowed` | Access level not allowed | Import · Unlinked account reason |
+| `possible_duplicate` | Possible duplicate | Import · Unlinked account reason |
 
 ---
 
@@ -523,6 +527,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | ждёт учётку | Awaiting account | Onboarding, People | Status before account creation; step label: `"After the account"` |
 | не создана (учётная запись) | Not created | Onboarding | Full text: `"Account not created"` |
 | участники (группы) | members | Import | Button: `"Import members"` |
+| возможный дубль | possible duplicate | Import | Member held back because another person has the login |
 | подразделение | department | People | Column and filter |
 | привязать к сотруднику | Link to person | Drift | |
 | онбординг | onboarding | Onboarding | Button: `"Onboard"` |

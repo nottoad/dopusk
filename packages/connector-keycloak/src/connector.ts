@@ -32,6 +32,7 @@ import {
   isKeycloakRoleForbidden,
   type KeycloakClientRoleRef,
   type KeycloakConnectionConfig,
+  type KeycloakDirectRolesMode,
   type KeycloakExternalRef,
   type KeycloakNameFormat,
   type KeycloakRoleTarget,
@@ -42,6 +43,9 @@ import {
 } from "./schema";
 
 const DEFAULT_PAGE_SIZE = 100;
+// How far the connection check looks for an account the service client may manage.
+const USER_SAMPLE_SIZE = 20;
+const USER_SCAN_LIMIT = 1000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MIN_SUPPORTED_VERSION: readonly [number, number, number] = [26, 8, 2];
 
@@ -75,6 +79,7 @@ interface KeycloakTokenResponse {
 interface KeycloakRealmRep {
   readonly adminPermissionsEnabled?: boolean;
   readonly smtpServer?: Readonly<Record<string, string>>;
+  readonly defaultRole?: KeycloakRoleRep;
 }
 
 interface KeycloakServerInfoRep {
@@ -137,6 +142,15 @@ interface KeycloakRoleMappingsRep {
   readonly clientMappings?: Readonly<Record<string, KeycloakClientMappingsRep>>;
 }
 
+interface DirectRoleRemovalPlan {
+  readonly realmToRemove: readonly KeycloakRoleRep[];
+  readonly clientsToRemove: ReadonlyArray<{
+    readonly clientId: string;
+    readonly clientUuid: string;
+    readonly roles: readonly KeycloakRoleRep[];
+  }>;
+}
+
 interface KeycloakUserRep {
   readonly id: string;
   readonly username: string;
@@ -147,6 +161,11 @@ interface KeycloakUserRep {
   readonly lastName?: string;
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly requiredActions?: readonly string[];
+  readonly access?: {
+    readonly view?: boolean;
+    readonly manage?: boolean;
+    readonly mapRoles?: boolean;
+  };
 }
 
 function parseVersionTuple(raw: string): readonly [number, number, number] | null {
@@ -272,6 +291,8 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly actionLifespanSeconds: number;
   private readonly nameFormat: KeycloakNameFormat;
+  private readonly directRolesMode: KeycloakDirectRolesMode;
+  private readonly directRolesKeep: ReadonlySet<string>;
   private readonly schema: ConnectorSchema<KeycloakExternalRef>;
   private readonly pageSize: number;
   private readonly timeoutMs: number;
@@ -324,6 +345,8 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     this.protectedAccounts = protectedSet;
     this.actionLifespanSeconds = conn.actionLifespanSeconds ?? DEFAULT_ACTION_LIFESPAN_SECONDS;
     this.nameFormat = conn.nameFormat ?? "lastFirst";
+    this.directRolesMode = conn.directRoles?.mode ?? "remove";
+    this.directRolesKeep = new Set(conn.directRoles?.keep ?? []);
     this.schema = createKeycloakConnectorSchema(conn);
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -455,7 +478,6 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       for (const probe of [
         { path: "/roles?first=0&max=1", permission: "roles_view" },
         { path: "/clients?first=0&max=1", permission: "clients_view" },
-        { path: "/users?first=0&max=1", permission: "users_view" },
       ] as const) {
         const res = await this.realmFetch(probe.path, { method: "GET" });
         if (!res.ok) {
@@ -466,6 +488,41 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         } else {
           await res.body?.cancel().catch(() => {});
         }
+      }
+
+      const usersRes = await this.realmFetch(
+        withPagination("/users", 0, this.directRolesMode === "remove" ? USER_SAMPLE_SIZE : 1),
+        { method: "GET" },
+      );
+      if (!usersRes.ok) {
+        const abort = await handleProbeFailure(usersRes, "users_view");
+        if (abort) {
+          return abort;
+        }
+      } else if (this.directRolesMode === "remove") {
+        const sample = (await usersRes.json()) as KeycloakUserRep[];
+        let abort: ConnectionCheck | null = null;
+        const read = async <T>(path: string): Promise<T | undefined> => {
+          if (abort) {
+            return undefined;
+          }
+          const res = await this.realmFetch(path, { method: "GET" });
+          if (res.ok) {
+            return (await res.json()) as T;
+          }
+          abort = await handleProbeFailure(res);
+          return undefined;
+        };
+        const mayReadClients = reachable && !missingPermissions.includes("clients_view");
+        const mapRoles = await this.probeUserRoleMapping(sample, read, mayReadClients);
+        if (abort) {
+          return abort;
+        }
+        if (mapRoles === false) {
+          missingPermissions.push("users_map_roles");
+        }
+      } else {
+        await usersRes.body?.cancel().catch(() => {});
       }
     } catch (error) {
       const credentialsRejected = error instanceof KeycloakSecretRejectedError;
@@ -492,6 +549,50 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       return { ...details, reachable, missingPermissions, error: { code: "system_denied" } };
     }
     return { ...details, reachable: true, missingPermissions: [] };
+  }
+
+  // Whether the client holds Users:map-roles; undefined when no account can tell.
+  // dopusk-users-deny-protected denies manage together with map-roles, so only an account the
+  // client may manage speaks for the realm-wide permission: a protected one, the client's own
+  // service account included, proves nothing.
+  private async probeUserRoleMapping(
+    sample: readonly KeycloakUserRep[],
+    read: <T>(path: string) => Promise<T | undefined>,
+    mayReadClients: boolean,
+  ): Promise<boolean | undefined> {
+    const manageable = (user: KeycloakUserRep | undefined) => user?.access?.manage === true;
+    const readUser = (id: string) => read<KeycloakUserRep>(`/users/${encodeURIComponent(id)}`);
+    let account = sample.find(manageable);
+    if (!account && mayReadClients) {
+      // The user listing leaves service accounts out.
+      const clients = await read<KeycloakClientRep[]>(
+        `/clients?clientId=${encodeURIComponent(this.clientId)}`,
+      );
+      const client = Array.isArray(clients)
+        ? clients.find((entry) => entry.clientId === this.clientId)
+        : undefined;
+      const own =
+        client &&
+        (await read<KeycloakUserRep>(
+          `/clients/${encodeURIComponent(client.id)}/service-account-user`,
+        ));
+      const detail = own?.id ? await readUser(own.id) : undefined;
+      account = manageable(detail) ? detail : undefined;
+    }
+    if (!account && sample.length === USER_SAMPLE_SIZE) {
+      for (let first = sample.length; first < USER_SCAN_LIMIT; first += this.pageSize) {
+        const page = await read<KeycloakUserRep[]>(withPagination("/users", first, this.pageSize));
+        account = page?.find(manageable);
+        if (account || !page || page.length < this.pageSize) {
+          break;
+        }
+      }
+    }
+    if (!account) {
+      return undefined;
+    }
+    // The listing carries only access.manage.
+    return account.access?.mapRoles ?? (await readUser(account.id))?.access?.mapRoles;
   }
 
   async listObjects(): Promise<readonly ExternalObject[]> {
@@ -789,28 +890,264 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       throw new ConnectorError("permanent", "account_missing", "Keycloak user ID is required");
     }
     await this.assertNotTokenAccount(account);
+    let groupId: string | undefined;
+    let isMember = false;
     try {
       const group = await this.resolveGroupByPath(ref.object);
       await this.assertMembershipGroupAllowed(group, ref.object);
-      const isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
-      if (!isMember) {
+      isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
+      groupId = group.id;
+    } catch (error) {
+      // A missing account holds neither memberships nor direct roles; a missing group holds no
+      // membership, but direct item roles may still remain on the account.
+      if (error instanceof ConnectorError && error.reason === "account_missing") {
         return { result: "already" };
       }
-      await this.realmRequestVoid(
-        `/users/${encodeURIComponent(account.externalId)}/groups/${encodeURIComponent(group.id)}`,
-        { method: "DELETE" },
+      if (!(error instanceof ConnectorError && error.reason === "group_missing")) {
+        throw error;
+      }
+    }
+
+    // Read direct role mappings before mutating membership so a transient read failure leaves
+    // membership intact and a retry reports `changed` rather than `already`.
+    const directRolePlan = await this.planDirectRoleRemovals(account, ref);
+
+    let membershipRemoved = false;
+    if (groupId && isMember) {
+      try {
+        await this.realmRequestVoid(
+          `/users/${encodeURIComponent(account.externalId)}/groups/${encodeURIComponent(groupId)}`,
+          { method: "DELETE" },
+        );
+        membershipRemoved = true;
+      } catch (error) {
+        if (error instanceof ConnectorError && error.reason === "account_missing") {
+          return { result: "already" };
+        }
+        if (!(error instanceof ConnectorError && error.reason === "group_missing")) {
+          throw error;
+        }
+      }
+    }
+
+    const removedDirectRoles = await this.executeDirectRoleRemovals(account, ref, directRolePlan);
+    if (removedDirectRoles.length > 0) {
+      return {
+        result: "changed",
+        details: {
+          removedDirectRoles,
+        },
+      };
+    }
+    return { result: membershipRemoved ? "changed" : "already" };
+  }
+
+  private collectTargetDirectRoleKeys(ref: KeycloakExternalRef): Set<string> {
+    const keys = new Set<string>();
+    for (const name of ref.realmRoles ?? []) {
+      const key = roleKey({ kind: "realm", name });
+      if (!this.directRolesKeep.has(key)) {
+        keys.add(key);
+      }
+    }
+    for (const entry of ref.clientRoles ?? []) {
+      const key = roleKey({ kind: "client", client: entry.client, name: entry.role });
+      if (!this.directRolesKeep.has(key)) {
+        keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  private async resolveDefaultRoleIds(): Promise<ReadonlySet<string>> {
+    const realm = await this.realmRequestJson<KeycloakRealmRep>("", { method: "GET" });
+    const defaultRoleId = realm.defaultRole?.id;
+    if (!defaultRoleId) {
+      return new Set<string>();
+    }
+    const protectedIds = new Set<string>([defaultRoleId]);
+    const queue: string[] = [defaultRoleId];
+    while (queue.length > 0) {
+      const roleId = queue.shift();
+      if (!roleId) {
+        continue;
+      }
+      const children = await this.realmRequestJson<KeycloakRoleRep[]>(
+        `/roles-by-id/${encodeURIComponent(roleId)}/composites`,
+        { method: "GET" },
       );
-      return { result: "changed" };
+      if (!Array.isArray(children)) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          this.scrub(
+            `Unexpected non-array response from Keycloak for composites of default role ${roleId}`,
+          ),
+        );
+      }
+      for (const child of children) {
+        if (!child?.id || protectedIds.has(child.id)) {
+          continue;
+        }
+        protectedIds.add(child.id);
+        if (child.composite) {
+          queue.push(child.id);
+        }
+      }
+    }
+    return protectedIds;
+  }
+
+  private async deleteUserDirectRoleMappings(
+    path: string,
+    roles: readonly KeycloakRoleRep[],
+    keys: readonly string[],
+    removed: string[],
+    failed: string[],
+  ): Promise<void> {
+    const res = await this.realmFetch(path, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(roles.map((role) => ({ id: role.id, name: role.name }))),
+    });
+    if (res.ok) {
+      await res.body?.cancel().catch(() => {});
+      removed.push(...keys);
+      return;
+    }
+    const rawBody = await res.text().catch(() => "");
+    if (res.status === 403 || res.status === 400) {
+      failed.push(...keys);
+      return;
+    }
+    this.throwForHttpError("DELETE", path, res.status, rawBody, "role_missing");
+  }
+
+  private async planDirectRoleRemovals(
+    account: ConnectorAccount,
+    ref: KeycloakExternalRef,
+  ): Promise<DirectRoleRemovalPlan> {
+    const emptyPlan: DirectRoleRemovalPlan = { realmToRemove: [], clientsToRemove: [] };
+    if (this.directRolesMode === "ignore") {
+      return emptyPlan;
+    }
+    const targetRoleKeys = this.collectTargetDirectRoleKeys(ref);
+    if (targetRoleKeys.size === 0) {
+      return emptyPlan;
+    }
+
+    const encodedUserId = encodeURIComponent(account.externalId);
+    let mappings: KeycloakRoleMappingsRep;
+    try {
+      mappings = await this.realmRequestJson<KeycloakRoleMappingsRep>(
+        `/users/${encodedUserId}/role-mappings`,
+        { method: "GET", notFoundReason: "account_missing" },
+      );
     } catch (error) {
-      // A group or account that is gone holds no membership, like GitLab's 404 on revoke.
-      if (
-        error instanceof ConnectorError &&
-        (error.reason === "group_missing" || error.reason === "account_missing")
-      ) {
-        return { result: "already" };
+      if (error instanceof ConnectorError && error.reason === "account_missing") {
+        return emptyPlan;
       }
       throw error;
     }
+
+    const matchedRealmRoles = (mappings.realmMappings ?? []).filter((role) =>
+      targetRoleKeys.has(roleKey({ kind: "realm", name: role.name })),
+    );
+    const matchedClientRoles: Array<{
+      clientId: string;
+      clientUuid: string;
+      roles: KeycloakRoleRep[];
+    }> = [];
+    for (const [clientKey, entry] of Object.entries(mappings.clientMappings ?? {})) {
+      const clientId = entry?.client ?? clientKey;
+      if (!entry?.id || !clientId) {
+        continue;
+      }
+      const roles = (entry.mappings ?? []).filter((role) =>
+        targetRoleKeys.has(roleKey({ kind: "client", client: clientId, name: role.name })),
+      );
+      if (roles.length > 0) {
+        matchedClientRoles.push({ clientId, clientUuid: entry.id, roles });
+      }
+    }
+    matchedClientRoles.sort((a, b) => a.clientId.localeCompare(b.clientId));
+
+    if (matchedRealmRoles.length === 0 && matchedClientRoles.length === 0) {
+      return emptyPlan;
+    }
+
+    const defaultRoleIds = await this.resolveDefaultRoleIds();
+    const realmToRemove = matchedRealmRoles.filter((role) => !defaultRoleIds.has(role.id));
+    const clientsToRemove = matchedClientRoles
+      .map((entry) => ({
+        ...entry,
+        roles: entry.roles.filter((role) => !defaultRoleIds.has(role.id)),
+      }))
+      .filter((entry) => entry.roles.length > 0);
+
+    return { realmToRemove, clientsToRemove };
+  }
+
+  private async executeDirectRoleRemovals(
+    account: ConnectorAccount,
+    ref: KeycloakExternalRef,
+    plan: DirectRoleRemovalPlan,
+  ): Promise<string[]> {
+    if (plan.realmToRemove.length === 0 && plan.clientsToRemove.length === 0) {
+      return [];
+    }
+
+    const encodedUserId = encodeURIComponent(account.externalId);
+    const removed: string[] = [];
+    const failed: string[] = [];
+    let removedDirectRoles: string[] = [];
+
+    try {
+      if (plan.realmToRemove.length > 0) {
+        await this.deleteUserDirectRoleMappings(
+          `/users/${encodedUserId}/role-mappings/realm`,
+          plan.realmToRemove,
+          plan.realmToRemove.map((role) => roleKey({ kind: "realm", name: role.name })),
+          removed,
+          failed,
+        );
+      }
+
+      for (const entry of plan.clientsToRemove) {
+        await this.deleteUserDirectRoleMappings(
+          `/users/${encodedUserId}/role-mappings/clients/${encodeURIComponent(entry.clientUuid)}`,
+          entry.roles,
+          entry.roles.map((role) =>
+            roleKey({ kind: "client", client: entry.clientId, name: role.name }),
+          ),
+          removed,
+          failed,
+        );
+      }
+    } finally {
+      removedDirectRoles = [...new Set(removed)].sort();
+      if (removedDirectRoles.length > 0) {
+        getAppLogger("connector-keycloak").info("Removed direct Keycloak roles on revoke", {
+          realm: this.realm,
+          userId: account.externalId,
+          object: ref.object,
+          removedDirectRoles,
+        });
+      }
+    }
+
+    if (failed.length > 0) {
+      const remaining = [...new Set(failed)].sort();
+      throw new ConnectorError(
+        "permanent",
+        "unmanaged_access",
+        this.scrub(
+          `Keycloak direct roles remain on user "${account.externalId}" after revoke: ${remaining.join(", ")}`,
+        ),
+      );
+    }
+
+    return removedDirectRoles;
   }
 
   async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {

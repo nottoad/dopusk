@@ -204,6 +204,16 @@ test("protects accounts while allowing ordinary membership and denies privileged
   expect(dryRun.filter((step) => step.action !== "unchanged")).toEqual([]);
   const probes = await verifyKeycloakPermissions(admin, () => service, options);
   expect(probes.filter((probe) => probe.actual !== probe.expected)).toEqual([]);
+  expect(probes.find((probe) => probe.name === "probe account: map roles")).toEqual({
+    name: "probe account: map roles",
+    expected: 204,
+    actual: 204,
+  });
+  expect(probes.find((probe) => probe.name === "break-glass: map roles")).toEqual({
+    name: "break-glass: map roles",
+    expected: 403,
+    actual: 403,
+  });
   for (const username of ["break-glass", "bob", "carol"]) {
     const id = user(username);
     expect(
@@ -228,6 +238,16 @@ test("protects accounts while allowing ordinary membership and denies privileged
         })
       ).status,
     ).toBe(403);
+    const rolesBefore = await admin.expectOk(`/users/${id}/role-mappings`);
+    expect(
+      (
+        await service.request(`/users/${id}/role-mappings/realm`, {
+          method: "POST",
+          body: JSON.stringify([]),
+        })
+      ).status,
+    ).toBe(403);
+    expect(await admin.expectOk(`/users/${id}/role-mappings`)).toEqual(rolesBefore);
   }
   expect(
     (await service.request(`/users/${user("bob")}/groups/${privileged}`, { method: "DELETE" }))

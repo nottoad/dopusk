@@ -161,7 +161,7 @@ async function run(
       ),
       httpFetch,
     );
-  const probes = await verifyKeycloakPermissions(admin, signIn, options);
+  const probes = await verifyKeycloakPermissions(admin, signIn, options, flags);
   return {
     exitCode: probes.every(passed) ? 0 : 3,
     lines: [...header(config, flags, steps), "", ...renderProbes(config.serviceClientId, probes)],

@@ -164,6 +164,50 @@ describe("Keycloak 26.8.2 FGAP v2 realm fixture", () => {
     const members = await svc.expectOk<UserRep[]>(`/groups/${createdGroup.id}/members`);
     expect(members.some((m) => m.id === dave.id)).toBe(true);
 
+    const assignUserRealmRoleRes = await svc.request(`/users/${dave.id}/role-mappings/realm`, {
+      method: "POST",
+      body: JSON.stringify([appEditorRole]),
+    });
+    expect(assignUserRealmRoleRes.status).toBe(204);
+    const daveRealmRoles = await svc.expectOk<RoleRep[]>(`/users/${dave.id}/role-mappings/realm`);
+    expect(daveRealmRoles.some((r) => r.id === appEditorRole.id)).toBe(true);
+
+    const removeUserRealmRoleRes = await svc.request(`/users/${dave.id}/role-mappings/realm`, {
+      method: "DELETE",
+      body: JSON.stringify([appEditorRole]),
+    });
+    expect(removeUserRealmRoleRes.status).toBe(204);
+    const daveRealmRolesAfter = await svc.expectOk<RoleRep[]>(
+      `/users/${dave.id}/role-mappings/realm`,
+    );
+    expect(daveRealmRolesAfter.some((r) => r.id === appEditorRole.id)).toBe(false);
+
+    const assignUserClientRoleRes = await svc.request(
+      `/users/${dave.id}/role-mappings/clients/${sampleClient.id}`,
+      {
+        method: "POST",
+        body: JSON.stringify([sampleWriter]),
+      },
+    );
+    expect(assignUserClientRoleRes.status).toBe(204);
+    const daveClientRoles = await svc.expectOk<RoleRep[]>(
+      `/users/${dave.id}/role-mappings/clients/${sampleClient.id}`,
+    );
+    expect(daveClientRoles.some((r) => r.id === sampleWriter.id)).toBe(true);
+
+    const removeUserClientRoleRes = await svc.request(
+      `/users/${dave.id}/role-mappings/clients/${sampleClient.id}`,
+      {
+        method: "DELETE",
+        body: JSON.stringify([sampleWriter]),
+      },
+    );
+    expect(removeUserClientRoleRes.status).toBe(204);
+    const daveClientRolesAfter = await svc.expectOk<RoleRep[]>(
+      `/users/${dave.id}/role-mappings/clients/${sampleClient.id}`,
+    );
+    expect(daveClientRolesAfter.some((r) => r.id === sampleWriter.id)).toBe(false);
+
     const disableRes = await svc.request(`/users/${dave.id}`, {
       method: "PUT",
       body: JSON.stringify({ enabled: false }),
@@ -197,6 +241,18 @@ describe("Keycloak 26.8.2 FGAP v2 realm fixture", () => {
     for (const probe of result.probes) {
       expect(probe.actualStatus).toBe(probe.expectedStatus);
     }
+    const probeNames = new Set(result.probes.map((probe) => probe.name));
+    for (const required of [
+      `deny-protected-map-roles:${PROTECTED_PROBE}`,
+      "deny-user-assign-realm-management-role",
+      "deny-user-assign-realm-admin-role:realm-admin-custom",
+      "deny-user-assign-forbidden-composite-role:composite-forbidden",
+      "deny-user-assign-forbidden-composite-role:composite-forbidden-nested",
+      "allow-user-assign-benign-composite-role:composite-benign",
+      "allow-user-remove-benign-composite-role:composite-benign",
+    ]) {
+      expect(probeNames.has(required)).toBe(true);
+    }
     expect(result.unprotectedResetPasswordStatus).toBeTypeOf("number");
 
     const svc = fixture.serviceClient.api;
@@ -225,5 +281,21 @@ describe("Keycloak 26.8.2 FGAP v2 realm fixture", () => {
       },
     );
     expect(clientCompositeRes.status).toBe(403);
+
+    const unprotectedUsers = await svc.expectOk<UserRep[]>(
+      `/users?username=${encodeURIComponent(UNPROTECTED_PROBE)}&exact=true`,
+    );
+    const unprotectedProbe = unprotectedUsers[0];
+    expect(unprotectedProbe).toBeDefined();
+    if (!unprotectedProbe) throw new Error(`${UNPROTECTED_PROBE} not found`);
+
+    const userClientCompositeRes = await svc.request(
+      `/users/${unprotectedProbe.id}/role-mappings/clients/${sampleClient.id}`,
+      {
+        method: "POST",
+        body: JSON.stringify([sampleCompositeForbidden]),
+      },
+    );
+    expect(userClientCompositeRes.status).toBe(403);
   });
 });

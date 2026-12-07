@@ -3,6 +3,7 @@ import type { ConnectorSchema } from "@dopusk/connector-kit";
 import type {
   AdminSettings,
   CatalogTerm,
+  ImportMemberCandidate,
   ImportMemberOrphan,
   ImportMembersApplyResponse,
   ImportMembersPreviewResponse,
@@ -56,6 +57,8 @@ export interface MemberImportOptions {
   clock?: Clock;
   correlationId?: string;
   secretValues?: readonly string[];
+  // Creates a person under a numbered login instead of holding the account back.
+  createPossibleDuplicates?: boolean;
 }
 
 // Account lists of the system's `connection.import`; an account is matched by login or external id.
@@ -126,7 +129,7 @@ interface PeopleContext {
   byId: Map<string, PersonRef>;
   accountOwner: Map<string, string | null>;
   withAccount: Set<string>;
-  takenLogins: Set<string>;
+  loginOwners: Map<string, ImportMemberCandidate>;
 }
 
 interface LoadedAccesses {
@@ -137,6 +140,7 @@ interface LoadedAccesses {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_IMPORT_LOCK_ATTEMPTS = 10;
 const OPEN_GRANT_STATUSES = ["pending", "active", "revoking"] as const;
 // Employee and guest emails are unique; a second account of such a person becomes `legacy`.
 const EMAIL_OWNER_KINDS: ReadonlySet<string> = new Set(["employee", "guest"]);
@@ -371,12 +375,14 @@ function recordPlannedOrphan(
   access: AccessPlan,
   member: PlannedMember,
   reason: ImportMemberOrphan["reason"],
+  candidate?: ImportMemberCandidate,
 ): void {
   access.orphans.push({
     entitlementId: Number(access.row.id),
     externalId: member.externalId,
     ...(member.login === null ? {} : { login: member.login }),
     reason,
+    ...(candidate ? { candidate } : {}),
   });
 }
 
@@ -575,17 +581,15 @@ function emptyPeople(): PeopleContext {
     byId: new Map(),
     accountOwner: new Map(),
     withAccount: new Set(),
-    takenLogins: new Set(),
+    loginOwners: new Map(),
   };
 }
 
-// On apply the matched people are locked: an offboarding that disables one of them either
-// commits first and the import skips that person, or waits and revokes the imported grants.
 async function loadPeople(
   db: ImportDb,
   systemId: string,
   plan: ImportPlan,
-  apply = true,
+  withLogins = true,
 ): Promise<PeopleContext> {
   const members = plan.plans.flatMap((access) => access.toImport);
   if (members.length === 0) {
@@ -613,23 +617,17 @@ async function loadPeople(
           .selectFrom("person")
           .select(personColumns)
           .where(sql<boolean>`lower(email) IN (${sql.join(emails.map((email) => sql`${email}`))})`)
-          .$if(apply, (qb) => qb.forShare())
           .execute(),
     linkedIds.length === 0
       ? []
-      : db
-          .selectFrom("person")
-          .select(personColumns)
-          .where("id", "in", linkedIds)
-          .$if(apply, (qb) => qb.forShare())
-          .execute(),
+      : db.selectFrom("person").select(personColumns).where("id", "in", linkedIds).execute(),
     db
       .selectFrom("external_account")
       .select("person_id")
       .where("system_id", "=", systemId)
       .where("person_id", "is not", null)
       .execute(),
-    apply ? db.selectFrom("person").select("login").execute() : [],
+    withLogins ? db.selectFrom("person").select(["id", "login", "full_name"]).execute() : [],
   ]);
 
   const people = emptyPeople();
@@ -650,12 +648,43 @@ async function loadPeople(
     }
   }
   for (const row of loginRows) {
-    people.takenLogins.add(row.login);
+    people.loginOwners.set(row.login, {
+      id: Number(row.id),
+      login: row.login,
+      fullName: row.full_name,
+    });
   }
   for (const [externalId, account] of plan.accounts) {
     people.accountOwner.set(externalId, account.person_id);
   }
   return people;
+}
+
+class RetryImportWithPeopleError extends Error {
+  readonly personIds: readonly string[];
+
+  constructor(personIds: readonly string[]) {
+    super("Retry member import after pre-locking discovered people");
+    this.personIds = personIds;
+  }
+}
+
+// Lock candidates in one ordered batch before accounts; recheck after account locks.
+async function lockImportPeople(
+  trx: Transaction<DB>,
+  people: PeopleContext,
+  forceLockPersonIds: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const ids = [...new Set([...people.byId.keys(), ...forceLockPersonIds])];
+  if (ids.length === 0) return new Set();
+  const rows = await trx
+    .selectFrom("person")
+    .select("id")
+    .where("id", "in", ids)
+    .orderBy("id")
+    .forNoKeyUpdate()
+    .execute();
+  return new Set(rows.map((row) => row.id));
 }
 
 async function attachAccountToPerson(
@@ -715,14 +744,68 @@ function matchExistingPerson(
   return null;
 }
 
-function previewGrantCounts(
+// A person for a member nobody matches. `candidate` holds the login the member would take.
+function draftPerson(
+  member: PlannedMember,
+  email: string,
+  rules: ImportRules,
+  people: PeopleContext,
+): { login: string; fullName: string; kind: PersonKind; candidate?: ImportMemberCandidate } {
+  const matches = member.linkByEmail ? (people.byEmail.get(email) ?? []) : [];
+  const identifiers = [member.login, member.externalId] as const;
+  let kind: PersonKind = listed(rules.service, ...identifiers)
+    ? "service"
+    : listed(rules.legacy, ...identifiers)
+      ? "legacy"
+      : listed(rules.external, ...identifiers)
+        ? "guest"
+        : "employee";
+  if (EMAIL_OWNER_KINDS.has(kind) && matches.some((person) => EMAIL_OWNER_KINDS.has(person.kind))) {
+    kind = "legacy";
+  }
+
+  const base = member.login ?? email.split("@")[0] ?? member.externalId;
+  let login = base;
+  for (let suffix = 2; people.loginOwners.has(login); suffix += 1) {
+    login = `${base}-${suffix}`;
+  }
+  return {
+    login,
+    fullName: member.fullName ?? base,
+    kind,
+    candidate: people.loginOwners.get(base),
+  };
+}
+
+function registerPerson(
+  people: PeopleContext,
+  member: PlannedMember,
+  person: PersonRef,
+  owner: ImportMemberCandidate,
+): void {
+  people.byId.set(person.id, person);
+  if (member.linkByEmail && member.email !== null) {
+    people.byEmail.set(member.email, [...(people.byEmail.get(member.email) ?? []), person]);
+  }
+  people.withAccount.add(person.id);
+  people.accountOwner.set(member.externalId, person.id);
+  people.loginOwners.set(person.login, owner);
+}
+
+// Mirrors the apply loop without writing. `confirmedHierarchy` tracks the levels of the import
+// that also creates people for possible duplicates.
+function previewAccess(
   access: AccessPlan,
   openPairs: ReadonlySet<string>,
+  rules: ImportRules,
   people: PeopleContext,
   hierarchy: ImportHierarchy | undefined,
-): { count: number; covered?: number } {
+  confirmedHierarchy: ImportHierarchy | undefined,
+): { count: number; covered: number; possibleDuplicates: number; newPeople: number } {
   let count = 0;
   let covered = 0;
+  let possibleDuplicates = 0;
+  let newPeople = 0;
   for (const member of access.toImport) {
     const matched = matchExistingPerson(member, people);
     if (
@@ -747,13 +830,30 @@ function previewGrantCounts(
       if (openPairs.has(`${matched.person.id}:${access.row.id}`)) {
         continue;
       }
-    } else if (member.email === null) {
-      continue;
+    } else {
+      if (member.email === null) continue;
+      const draft = draftPerson(member, member.email, rules, people);
+      if (draft.candidate) {
+        recordPlannedOrphan(access, member, "possible_duplicate", draft.candidate);
+        if (!isCovered(confirmedHierarchy, access, member, undefined)) {
+          possibleDuplicates += 1;
+          recordImportedLevel(confirmedHierarchy, access, member);
+        }
+        continue;
+      }
+      registerPerson(
+        people,
+        member,
+        { id: `new:${member.externalId}`, login: draft.login, kind: draft.kind, status: "active" },
+        { login: draft.login, fullName: draft.fullName },
+      );
+      newPeople += 1;
     }
     count += 1;
     recordImportedLevel(hierarchy, access, member);
+    recordImportedLevel(confirmedHierarchy, access, member);
   }
-  return { count, ...(covered > 0 ? { covered } : {}) };
+  return { count, covered, possibleDuplicates, newPeople };
 }
 
 // A person has at most one account per system. A disabled person gets neither the account nor
@@ -764,7 +864,8 @@ async function resolvePerson(
   member: PlannedMember,
   rules: ImportRules,
   people: PeopleContext,
-): Promise<{ person: PersonRef; created: boolean } | null> {
+  createPossibleDuplicates: boolean,
+): Promise<{ person: PersonRef; created: boolean } | { candidate: ImportMemberCandidate } | null> {
   const matched = matchExistingPerson(member, people);
   if (matched) {
     if (matched.person.status === "disabled") {
@@ -779,46 +880,35 @@ async function resolvePerson(
   }
 
   if (member.email === null) return null;
-  const matches = member.linkByEmail ? (people.byEmail.get(member.email) ?? []) : [];
-  const identifiers = [member.login, member.externalId] as const;
-  let kind: PersonKind = listed(rules.service, ...identifiers)
-    ? "service"
-    : listed(rules.legacy, ...identifiers)
-      ? "legacy"
-      : listed(rules.external, ...identifiers)
-        ? "guest"
-        : "employee";
-  if (EMAIL_OWNER_KINDS.has(kind) && matches.some((person) => EMAIL_OWNER_KINDS.has(person.kind))) {
-    kind = "legacy";
+  const draft = draftPerson(member, member.email, rules, people);
+  if (draft.candidate && !createPossibleDuplicates) {
+    return { candidate: draft.candidate };
   }
-
-  const base = member.login ?? member.email.split("@")[0] ?? member.externalId;
-  let login = base;
-  for (let suffix = 2; people.takenLogins.has(login); suffix += 1) {
-    login = `${base}-${suffix}`;
-  }
-  people.takenLogins.add(login);
 
   const created = await trx
     .insertInto("person")
     .values({
-      login,
-      full_name: member.fullName ?? base,
+      login: draft.login,
+      full_name: draft.fullName,
       email: member.linkByEmail ? member.email : null,
       title: member.title,
       team: member.team,
-      kind,
+      kind: draft.kind,
       status: "active",
     })
     .returning("id")
     .executeTakeFirstOrThrow();
-  const person: PersonRef = { id: created.id, login, kind, status: "active" };
-  people.byId.set(person.id, person);
-  if (member.linkByEmail) {
-    people.byEmail.set(member.email, [...matches, person]);
-  }
-  people.withAccount.add(person.id);
-  people.accountOwner.set(member.externalId, person.id);
+  const person: PersonRef = {
+    id: created.id,
+    login: draft.login,
+    kind: draft.kind,
+    status: "active",
+  };
+  registerPerson(people, member, person, {
+    id: Number(created.id),
+    login: draft.login,
+    fullName: draft.fullName,
+  });
   await attachAccountToPerson(trx, systemId, member, person.id);
   return { person, created: true };
 }
@@ -860,25 +950,45 @@ export async function previewMemberImport(
     rules,
     hierarchy,
   );
-  const people = await loadPeople(db, accesses.systemId, plan, false);
+  const people = await loadPeople(db, accesses.systemId, plan);
   const days = plan.plans.flatMap((access) =>
     !access.term.perpetual && access.term.defaultDays !== undefined
       ? [access.term.defaultDays]
       : [],
   );
-  return {
-    snapshotAt: meta.snapshotAt.toISOString(),
-    snapshotMissing: false,
-    grants: plan.plans.map((access) => ({
+  const confirmedHierarchy = hierarchy && {
+    ...hierarchy,
+    importedLevels: new Map<string, string>(),
+  };
+  let newPeople = 0;
+  const grants = plan.plans.map((access) => {
+    const outcome = previewAccess(
+      access,
+      plan.openPairs,
+      rules,
+      people,
+      hierarchy,
+      confirmedHierarchy,
+    );
+    newPeople += outcome.newPeople;
+    return {
       entitlementId: Number(access.row.id),
       entitlementName: access.row.name,
-      ...previewGrantCounts(access, plan.openPairs, people, hierarchy),
+      count: outcome.count,
+      ...(outcome.covered > 0 ? { covered: outcome.covered } : {}),
+      ...(outcome.possibleDuplicates > 0 ? { possibleDuplicates: outcome.possibleDuplicates } : {}),
       perpetual: access.term.perpetual,
       ...(!access.term.perpetual && access.term.defaultDays !== undefined
         ? { defaultDays: access.term.defaultDays }
         : {}),
-    })),
+    };
+  });
+  return {
+    snapshotAt: meta.snapshotAt.toISOString(),
+    snapshotMissing: false,
+    grants,
     orphans: plan.plans.flatMap((access) => access.orphans),
+    ...(newPeople > 0 ? { newPeople } : {}),
     termRange: {
       perpetualCount: plan.plans.filter((access) => access.term.perpetual).length,
       ...(days.length > 0 ? { minDays: Math.min(...days), maxDays: Math.max(...days) } : {}),
@@ -886,11 +996,12 @@ export async function previewMemberImport(
   };
 }
 
-export async function applyMemberImport(
+async function applyMemberImportAttempt(
   db: DopuskDatabase,
   actor: Actor | null,
   entitlementIds: readonly number[],
   options: MemberImportOptions,
+  forceLockPersonIds: ReadonlySet<string>,
 ): Promise<ImportMembersApplyResponse> {
   const admin = requireAdmin(actor);
   const clock = options.clock ?? systemClock;
@@ -912,18 +1023,35 @@ export async function applyMemberImport(
         );
       }
       const hierarchy = await loadImportHierarchy(trx, accesses, rules, now);
+      const settings = await getSettings(trx);
+      const previewPlan = await loadPlans(
+        trx,
+        accesses.systemId,
+        accesses.systemCode === options.config.auth.identitySystem,
+        accesses.connectorType,
+        accesses.rows,
+        settings,
+        rules,
+        hierarchy,
+      );
+      const previewPeople = await loadPeople(trx, accesses.systemId, previewPlan, false);
+      const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
       const plan = await loadPlans(
         trx,
         accesses.systemId,
         accesses.systemCode === options.config.auth.identitySystem,
         accesses.connectorType,
         accesses.rows,
-        await getSettings(trx),
+        settings,
         rules,
         hierarchy,
         true,
       );
       const people = await loadPeople(trx, accesses.systemId, plan);
+      const missingIds = [...people.byId.keys()].filter((id) => !lockedPeople.has(id));
+      if (missingIds.length > 0) {
+        throw new RetryImportWithPeopleError(missingIds);
+      }
 
       const report: ImportMembersApplyResponse = {
         created: 0,
@@ -955,9 +1083,20 @@ export async function applyMemberImport(
             recordPlannedOrphan(access, member, member.orphanReason);
             continue;
           }
-          const resolved = await resolvePerson(trx, accesses.systemId, member, rules, people);
+          const resolved = await resolvePerson(
+            trx,
+            accesses.systemId,
+            member,
+            rules,
+            people,
+            options.createPossibleDuplicates === true,
+          );
           if (resolved === null) {
             skippedCount += 1;
+            continue;
+          }
+          if ("candidate" in resolved) {
+            recordPlannedOrphan(access, member, "possible_duplicate", resolved.candidate);
             continue;
           }
           const { person, created } = resolved;
@@ -1069,4 +1208,25 @@ export async function applyMemberImport(
       return { result: report, audits: [summary, ...receipts] };
     },
   );
+}
+
+export async function applyMemberImport(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  entitlementIds: readonly number[],
+  options: MemberImportOptions,
+): Promise<ImportMembersApplyResponse> {
+  const forceLockPersonIds = new Set<string>();
+  for (let attempt = 1; attempt <= MAX_IMPORT_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      return await applyMemberImportAttempt(db, actor, entitlementIds, options, forceLockPersonIds);
+    } catch (error) {
+      if (!(error instanceof RetryImportWithPeopleError)) throw error;
+      if (attempt === MAX_IMPORT_LOCK_ATTEMPTS) {
+        throw new AppError("conflict", "Member import exceeded lock retry limit");
+      }
+      for (const id of error.personIds) forceLockPersonIds.add(id);
+    }
+  }
+  throw new AppError("conflict", "Member import exceeded lock retry limit");
 }

@@ -77,7 +77,23 @@ Who can create a dopusk account on first sign-in through OIDC is an admin settin
 
 The setting applies to the first sign-in only. Someone who already signed in keeps signing in after you tighten it; to stop them, offboard the person or use **Block sign-in**. Adding a domain of a mass mail provider lets in everyone with a verified address there, so the confirmation dialog states the consequence before saving.
 
-On sign-in, dopusk matches the user in this order: `(provider, sub)` -> an `external_account` created or imported by dopusk -> a verified email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified or unlisted domains in `domain` mode (`domain_not_allowed`), and unlinked IdP identities for an existing user (`account_not_linked`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists.
+On sign-in, dopusk evaluates each provider's `emailTrust` policy (`claim` by default, `always`, or `never`) before matching or linking:
+
+- `claim`: trusts the email address only when the provider verifies it (`email_verified: true`).
+- `always`: treats the email address from this provider as verified even when the `email_verified` claim is absent or `false` (for corporate directories that omit the claim).
+- `never`: never trusts the email address for matching an existing person, domain registration, account linking, or `bootstrapAdmin`.
+
+dopusk matches the user in this order: `(provider, sub)` -> linking a new provider to an existing `auth_user` when both the existing user and the incoming provider have a trusted verified email for the same address (writes a second `auth_account` row and an `auth_account.linked` audit event; blocked users and disabled people are denied, and a second `sub` for an already linked `provider` ID is rejected with `account_not_linked`) -> an `external_account` created or imported by dopusk in the provider's `system` -> a trusted email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified, untrusted, or unlisted domains in `domain` mode (`domain_not_allowed`), untrusted or unverified email collisions (`account_not_linked`), and tokens missing a provider's required claim value (`membership_required`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists, provided the provider's `emailTrust` is not `never` and the provider's `hostedDomain` and `require` checks pass.
+
+An OIDC provider's `require` condition (`claim` and `anyOf`) is only a sign-in gate, not access granting: groups or claims from an identity provider never grant `admin` or other roles in dopusk, and do not replace the registration mode on first sign-in. dopusk evaluates `require` from the verified ID token on every sign-in (first and repeat), so removing someone from the required group stops their next sign-in through that provider even if an existing `auth_account` link is present; other linked providers apply their own `require` condition. An already open session stays valid until `auth.sessionLifetime` expires (12 hours by default); to end access to the panel immediately across all providers, offboard the person or use **Block sign-in**.
+
+### Moving between sign-in providers
+
+To migrate users from one OIDC provider or Keycloak realm to another without deleting `auth_*` rows (preserving administrator roles, UI language, theme, and active sessions):
+
+1. Keep the old provider in `auth.providers[]` with its existing `id` and add the new provider alongside it with a distinct `id` and `emailTrust: claim` (with `email_verified: true`) or `emailTrust: always`.
+2. Let users sign in through the new provider while both entries are active. Matching trusted emails link a new `auth_account` row to each existing `auth_user` and record `auth_account.linked` in the audit log.
+3. After users have moved over, remove the old provider from `auth.providers[]`. Existing `auth_account` rows for the removed provider stay in PostgreSQL (the API logs a startup warning for unconfigured provider IDs without affecting sign-in). See [the realm-change runbook](runbooks/realm-change.md) for full cutover steps and fallback recovery if someone did not sign in during the overlap window.
 
 ## Admin settings
 
@@ -192,12 +208,14 @@ The action is available to administrators on another person's card. A login alre
 Use **Import groups and memberships** (`/admin/catalog` -> **Import groups**, or `/admin/import`) to populate the catalog from an existing target system without modifying external systems:
 
 1. **Step 1 — Groups:** select a system and refresh the snapshot if needed. Review groups marked `New`, `Already in catalog`, or `Excluded` (groups carrying a `forbidden_role` are skipped automatically). Select groups and click **Import** to create catalog drafts (`isRequestable: false`, `reconcileMode: observe`).
-2. **Step 2 — Members:** review the grant preview for each imported resource. Imported grants have no expiry when leads manage the item or when the catalog term is perpetual. Other grants use the default duration. Inspect **Unlinked accounts**. Accounts disabled in the source, missing a required email, or holding a GitLab access level outside the allowed range need review. Click **Import members** to create active grants with origin `imported`.
+2. **Step 2 — Members:** review the grant preview for each imported resource. Imported grants have no expiry when leads manage the item or when the catalog term is perpetual. Other grants use the default duration. Inspect **Unlinked accounts**. Accounts disabled in the source, missing a required email, or holding a GitLab access level outside the allowed range need review. So do [possible duplicates](#possible-duplicates-during-member-import). Click **Import members** to create active grants with origin `imported`.
 3. **Step 3 — Summary:** review counts (`Drafts created`, `Groups skipped`, `Disappeared from snapshot`, `Grants created`, `Grants skipped`, `Unlinked accounts`) and optionally download the CSV report.
 
 For GitLab, configure at least one of `connection.scope.groups`, `connection.scope.projects`, or `connection.scope.groupTrees` before importing. A tree includes its root and all subgroups, including ones discovered on later snapshot refreshes. Set `connection.scope.treeProjects: true` to include the projects in a tree. You can also list individual projects in `connection.scope.projects`.
 
 The preview shows groups and projects beneath their nearest visible ancestor. **Direct** counts direct members. The other columns describe eligible direct memberships: **Covered by parent** means an ancestor grants the same or a higher level, **Above parent** means the member has a higher level here, and **Only here** means the member has no matching ancestor membership. New objects marked **Recommended** are selected by default. You can change the selection before importing.
+
+When selecting a top-level group also selects recommended subgroups beneath it, the preview shows their count next to the group together with **Top level only**, which clears those automatic subgroup selections while keeping any subgroups you selected manually.
 
 The preview suggests the most frequent eligible level that adds access beyond an ancestor as the catalog default. Choose a level for every selected object without a suggestion before importing. When `connection.scope.usernamePrefix` is set, the suggestions, coverage counts, and import use only matching member logins. Planner and Security Manager are not supported.
 
@@ -214,6 +232,18 @@ The drift **Link to person** action requires an email match. To establish a Post
 After importing: open the drafts in **Catalog management**, assign owners and durations, enable **Can be requested in the catalog**, and observe drift in `observe` mode before enabling `enforce`.
 
 To open many imported items at once, use the **Not open for requests** filter in **Catalog management**, tick the rows (or the header checkbox for all of them) and click **Open for requests (N)**. The dialog names how many of the selected items have no owner, because requests for them go to admins. Each item is updated on its own: if one was changed meanwhile and its revision is stale, that row is reported and stays selected while the others are opened. The initial setup summary links to the same filtered list.
+
+### Possible duplicates during member import
+
+Member import finds the person behind a member by the account link, then by email. When neither does, and the new person would need a login that already belongs to someone, the import creates neither a person nor a grant. The account appears under **Unlinked accounts** as **Possible duplicate**, with a link to the person who has the login.
+
+Step 2 shows **People to create** and **Held back as possible duplicates** for the selected access items. For each held-back account, decide whether it belongs to the person shown:
+
+- **The same person.** Open their card, [link the account by login](#link-an-external-account-by-login), and import the members again. The grant goes to that person.
+- **The same person, with an account in the sign-in system** (`auth.identitySystem`). Manual linking is unavailable there. Confirm the email address in the identity provider, refresh the snapshot, and import again. The address links the account only when it equals the person's email in dopusk.
+- **A different person**, or a second account in a system where the person already has one. Select **Create separate people for possible duplicates**, then import. Each account gets its own person with a numbered login, such as `name-2`.
+
+The checkbox applies to every held-back account of the selected access items, so link the accounts of existing people first.
 
 ## Tailscale and Headscale
 

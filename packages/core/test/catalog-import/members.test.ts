@@ -19,7 +19,7 @@ import {
   previewMemberImport,
   updateAdminSettings,
 } from "../../src/index";
-import { openNamedDb, waitForLockWait } from "../locks";
+import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const ADMIN: Actor = {
   kind: "user",
@@ -129,6 +129,7 @@ describe("core member import: people resolution", () => {
   let gitlabId: number;
   let bobId: string;
   let carolId: string;
+  let ginaId: string;
   let options: { config: AppConfig; clock: ManualClock };
 
   const insertPerson = (login: string, email: string | null, kind = "employee") =>
@@ -197,7 +198,7 @@ describe("core member import: people resolution", () => {
         person_id: carolId,
       })
       .execute();
-    await insertPerson("gina", "gina.other@example.com");
+    ginaId = (await insertPerson("gina", "gina.other@example.com")).id;
     await insertPerson("kim", "kim@example.com");
     await insertPerson("kim.admin", "kim@example.com", "legacy");
 
@@ -244,6 +245,18 @@ describe("core member import: people resolution", () => {
   afterAll(async () => {
     await tdb?.stop();
   }, 60_000);
+
+  // The account `gina` has no email match, while the login belongs to someone else.
+  const peopleOrphans = (): ImportMemberOrphan[] => [
+    ...ORPHANS.map((orphan) => ({ ...orphan, entitlementId: peopleId })),
+    {
+      entitlementId: peopleId,
+      externalId: "u-g",
+      login: "gina",
+      reason: "possible_duplicate",
+      candidate: { id: Number(ginaId), login: "gina", fullName: "gina" },
+    },
+  ];
 
   const preview = (ids: number[], actor: Actor | null = ADMIN) =>
     previewMemberImport(db, actor, ids, options);
@@ -297,16 +310,22 @@ describe("core member import: people resolution", () => {
   it("previews grants to create, their terms and orphans without writing", async () => {
     const before = await snapshotCounts();
     const grants = [
-      { entitlementId: peopleId, entitlementName: "import-people", count: 8, perpetual: true },
+      {
+        entitlementId: peopleId,
+        entitlementName: "import-people",
+        count: 7,
+        possibleDuplicates: 1,
+        perpetual: true,
+      },
       { entitlementId: emptyId, entitlementName: "import-empty", count: 0, perpetual: true },
     ];
-    const orphans = ORPHANS.map((orphan) => ({ ...orphan, entitlementId: peopleId }));
     // Repeated access items are imported once.
     expect(await preview([peopleId, emptyId, peopleId])).toEqual({
       snapshotAt: "2026-10-01T10:00:00.000Z",
       snapshotMissing: false,
       grants,
-      orphans,
+      orphans: peopleOrphans(),
+      newPeople: 6,
       termRange: { perpetualCount: 2 },
     });
     expect(await snapshotCounts()).toEqual(before);
@@ -315,13 +334,13 @@ describe("core member import: people resolution", () => {
   it("creates people with the configured kinds, links accounts and skips orphans and excluded accounts", async () => {
     const report = await apply([peopleId, emptyId]);
     expect(report).toEqual({
-      created: 8,
+      created: 7,
       skipped: 1,
       byEntitlement: [
-        { entitlementId: peopleId, created: 8, skipped: 1 },
+        { entitlementId: peopleId, created: 7, skipped: 1 },
         { entitlementId: emptyId, created: 0, skipped: 0 },
       ],
-      orphans: ORPHANS.map((orphan) => ({ ...orphan, entitlementId: peopleId })),
+      orphans: peopleOrphans(),
       emptyEntitlements: [emptyId],
     });
 
@@ -336,7 +355,6 @@ describe("core member import: people resolution", () => {
       "carol",
       "carol.admin",
       "gina",
-      "gina-2",
       "hank",
       "kim",
       "kim.admin",
@@ -361,8 +379,6 @@ describe("core member import: people resolution", () => {
     expect(byLogin.get("kim.second")).toMatchObject({ kind: "legacy", email: "kim@example.com" });
     expect(byLogin.get("svc-bot")).toMatchObject({ kind: "service" });
     expect(byLogin.get("partner.user")).toMatchObject({ kind: "guest" });
-    // The login is taken by another person.
-    expect(byLogin.get("gina-2")).toMatchObject({ kind: "employee", email: "gina@example.com" });
     expect(byLogin.get("hank")).toMatchObject({ kind: "employee" });
     expect(byLogin.get("bob")?.id).toBe(bobId);
     expect(byLogin.get("carol")?.id).toBe(carolId);
@@ -384,7 +400,7 @@ describe("core member import: people resolution", () => {
       "u-d=svc-bot",
       "u-e=partner.user",
       "u-f=-",
-      "u-g=gina-2",
+      "u-g=-",
       "u-h=hank",
       "u-i=-",
       "u-j=-",
@@ -397,7 +413,7 @@ describe("core member import: people resolution", () => {
       .selectAll()
       .where("entitlement_id", "=", String(peopleId))
       .execute();
-    expect(grants).toHaveLength(8);
+    expect(grants).toHaveLength(7);
     for (const grant of grants) {
       expect(grant).toMatchObject({
         origin: "import",
@@ -425,14 +441,14 @@ describe("core member import: people resolution", () => {
       .select(["action", "object_type", "object_id", "correlation_id", "details"])
       .orderBy("id", "asc")
       .execute();
-    expect(events).toHaveLength(11);
+    expect(events).toHaveLength(10);
     expect(new Set(events.map((event) => event.correlation_id)).size).toBe(1);
     expect(events.every((event) => event.action === "import.applied")).toBe(true);
     expect(events.at(-1)?.object_type).toBe("target_system");
     expect(events.at(-1)?.details).toEqual({
-      created: 8,
+      created: 7,
       skipped: 1,
-      orphans: 2,
+      orphans: 3,
       emptyEntitlements: 1,
       entitlements: 2,
     });
@@ -443,14 +459,12 @@ describe("core member import: people resolution", () => {
       "carol.admin",
       "svc-bot",
       "partner.user",
-      "gina-2",
       "hank",
       "kim.second",
     ]);
     expect(grantEvents.map((event) => detailsOf(event).personCreated)).toEqual([
       true,
       false,
-      true,
       true,
       true,
       true,
@@ -472,9 +486,9 @@ describe("core member import: people resolution", () => {
     expect(accessEvents[0]?.details).toEqual({
       system: "keycloak",
       code: "import-people",
-      created: 8,
+      created: 7,
       skipped: 1,
-      orphans: 2,
+      orphans: 3,
       empty: false,
       reconcileMode: { before: "off", after: "observe" },
       revision: 2,
@@ -487,12 +501,12 @@ describe("core member import: people resolution", () => {
     const report = await apply([peopleId, emptyId]);
     expect(report).toEqual({
       created: 0,
-      skipped: 9,
+      skipped: 8,
       byEntitlement: [
-        { entitlementId: peopleId, created: 0, skipped: 9 },
+        { entitlementId: peopleId, created: 0, skipped: 8 },
         { entitlementId: emptyId, created: 0, skipped: 0 },
       ],
-      orphans: ORPHANS.map((orphan) => ({ ...orphan, entitlementId: peopleId })),
+      orphans: peopleOrphans(),
       emptyEntitlements: [emptyId],
     });
     expect(await snapshotCounts()).toEqual({ ...before, auditEvents: before.auditEvents + 3 });
@@ -505,6 +519,32 @@ describe("core member import: people resolution", () => {
       { reconcile_mode: "observe", revision: 2 },
       { reconcile_mode: "observe", revision: 2 },
     ]);
+  });
+
+  it("creates a separate person for a possible duplicate once the admin confirms it", async () => {
+    const before = await snapshotCounts();
+    const confirmed = { ...options, createPossibleDuplicates: true };
+    expect(await applyMemberImport(db, ADMIN, [peopleId], confirmed)).toEqual({
+      created: 1,
+      skipped: 8,
+      byEntitlement: [{ entitlementId: peopleId, created: 1, skipped: 8 }],
+      orphans: ORPHANS.map((orphan) => ({ ...orphan, entitlementId: peopleId })),
+      emptyEntitlements: [],
+    });
+    expect(await snapshotCounts()).toMatchObject({
+      people: before.people + 1,
+      grants: before.grants + 1,
+      linkedAccounts: before.linkedAccounts + 1,
+    });
+    const person = await db
+      .selectFrom("external_account")
+      .innerJoin("person", "person.id", "external_account.person_id")
+      .select(["person.id", "person.login", "person.email", "person.kind"])
+      .where("external_account.external_id", "=", "u-g")
+      .executeTakeFirstOrThrow();
+    expect(person).toMatchObject({ login: "gina-2", email: "gina@example.com", kind: "employee" });
+    expect(await grantsOf(person.id)).toEqual([{ status: "active" }]);
+    expect(await grantsOf(ginaId)).toEqual([]);
   });
 
   it("omits defaultDays from preview grants and termRange when perpetualDefault is restored to true", async () => {
@@ -788,6 +828,7 @@ describe("core member import: people resolution", () => {
         },
       ],
       orphans: expectedOrphans,
+      newPeople: 2,
       termRange: { perpetualCount: 1 },
     });
 
@@ -1027,6 +1068,152 @@ describe("core member import: people resolution", () => {
       expect(person.email).toBeNull();
     }
   });
+
+  it("holds a duplicate back in every access item and counts the confirmed person once", async () => {
+    const systemId = await gitlabSystemId();
+    const insertLevelAccess = async (code: string, object: string) =>
+      Number(
+        (
+          await db
+            .insertInto("entitlement")
+            .values({
+              system_id: systemId,
+              code,
+              name: code,
+              external_ref: JSON.stringify({ object, level: "developer" }),
+              reconcile_mode: "off",
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id,
+      );
+    const parentId = await insertLevelAccess("gitlab-dup-parent", "group:dup");
+    const childId = await insertLevelAccess("gitlab-dup-child", "group:dup/sub");
+    const ownerId = (await insertPerson("taken.login", "taken.owner@example.com")).id;
+    const members = [
+      { id: "g-dup", login: "taken.login", email: "dup@example.com", level: "developer" },
+      { id: "g-fresh", login: "fresh.login", email: "fresh@example.com", level: "developer" },
+    ];
+    await applyGitlabSnapshot({ "group:dup": members, "group:dup/sub": members });
+
+    const held = (entitlementId: number) => ({
+      entitlementId,
+      externalId: "g-dup",
+      login: "taken.login",
+      reason: "possible_duplicate" as const,
+      candidate: { id: Number(ownerId), login: "taken.login", fullName: "taken.login" },
+    });
+    const previewed = await preview([parentId, childId]);
+    expect(previewed.newPeople).toBe(1);
+    expect(previewed.orphans).toEqual([held(parentId), held(childId)]);
+    // Confirmation adds one grant: the child is covered by the parent grant.
+    expect(
+      previewed.grants.map((row) => [row.count, row.possibleDuplicates ?? 0, row.covered ?? 0]),
+    ).toEqual([
+      [1, 1, 0],
+      [0, 0, 1],
+    ]);
+
+    const before = await countRows("person");
+    expect(await apply([parentId, childId])).toMatchObject({
+      created: 1,
+      orphans: [held(parentId), held(childId)],
+    });
+    expect(await countRows("person")).toBe(before + 1);
+
+    const confirmed = { ...options, createPossibleDuplicates: true };
+    expect(await applyMemberImport(db, ADMIN, [parentId, childId], confirmed)).toMatchObject({
+      created: 1,
+      orphans: [],
+    });
+    expect(await countRows("person")).toBe(before + 2);
+    expect(await grantsOf(ownerId)).toEqual([]);
+  });
+
+  it("completes an identity member import alongside a snapshot of the same person", async () => {
+    const personId = (await insertPerson("snapshot.race", "snapshot.race@example.com")).id;
+    const group = "/import/snapshot-race";
+    const externalId = "snapshot-race-account";
+    const accessId = await insertAccess(keycloakSystemId, "snapshot-race", group);
+    await db
+      .insertInto("external_account")
+      .values({ system_id: keycloakSystemId, external_id: externalId, person_id: personId })
+      .execute();
+    const input = {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group" as const, externalId: group, name: group, attrs: {} },
+        {
+          kind: "account" as const,
+          externalId,
+          name: "snapshot.race",
+          attrs: {
+            login: "snapshot.race",
+            email: "snapshot.race@example.com",
+            emailVerified: true,
+          },
+        },
+      ],
+      membersByGroup: new Map([[group, [{ account: { externalId }, attrs: {} }]]]),
+      clock,
+    };
+    await applySystemSnapshot(db, input);
+
+    const blockerDb = openNamedDb(tdb.appUrl, "member-snapshot-blocker");
+    const snapshotDb = openNamedDb(tdb.appUrl, "member-snapshot");
+    const importDb = openNamedDb(tdb.appUrl, "member-snapshot-import");
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      await trx.selectFrom("person").select("id").where("id", "=", personId).forUpdate().execute();
+    });
+    let snapshotSettled = false;
+    let importSettled = false;
+    let snapshot: ReturnType<typeof applySystemSnapshot> | undefined;
+    let imported: ReturnType<typeof applyMemberImport> | undefined;
+    try {
+      await blocker.held;
+      snapshot = applySystemSnapshot(snapshotDb, input).finally(() => {
+        snapshotSettled = true;
+      });
+      const snapshotResult = Promise.allSettled([snapshot]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "member-snapshot",
+          blocker: "member-snapshot-blocker",
+          settled: () => snapshotSettled,
+        }),
+      ).toBe("waited");
+      imported = applyMemberImport(importDb, ADMIN, [accessId], options).finally(() => {
+        importSettled = true;
+      });
+      const importResult = Promise.allSettled([imported]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "member-snapshot-import",
+          blocker: "member-snapshot",
+          settled: () => importSettled,
+        }),
+      ).toBe("waited");
+      blocker.release();
+      await blocker.done;
+      expect(await snapshotResult).toMatchObject([{ status: "fulfilled" }]);
+      expect(await importResult).toMatchObject([{ status: "fulfilled", value: { created: 1 } }]);
+      expect(
+        await db
+          .selectFrom("access_grant")
+          .select(["person_id", "status"])
+          .where("entitlement_id", "=", String(accessId))
+          .execute(),
+      ).toEqual([{ person_id: personId, status: "active" }]);
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, snapshot, imported]);
+      await Promise.all([blockerDb.destroy(), snapshotDb.destroy(), importDb.destroy()]);
+    }
+  }, 30_000);
 
   it.each([
     { systemCode: "headscale", linkedLogin: "local@", unlinkedLogin: "pending@example.com" },

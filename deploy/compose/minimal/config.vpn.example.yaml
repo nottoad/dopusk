@@ -1,7 +1,8 @@
-# Example dopusk configuration for minimal Docker Compose with a WireGuard/AmneziaWG gateway.
+# Example dopusk configuration for minimal Docker Compose with a WireGuard/AmneziaWG/OpenVPN gateway.
 # Copy to config.yaml, replace the example URLs, certificates and CIDRs, and start with:
 #   docker compose -f compose.yaml -f compose.vpn.yaml up -d
-# Keep secrets (DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD) in .env.
+# Keep secrets (DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD, and for OpenVPN
+# DOPUSK_VPN_OPENVPN_CA_KEY, DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY) in .env.
 env: production
 app:
   baseUrl: https://dopusk.example.com
@@ -84,5 +85,26 @@ systems:
             - 203.0.113.53
           keepalive: 25
           maxDevicesPerPerson: 3
+        # Optional OpenVPN endpoint (also enable openvpnCaKeyEnv and openvpnTlsCryptKeyEnv under secrets):
+        # ovpn:
+        #   protocol: openvpn
+        #   caCertificate: |
+        #     -----BEGIN CERTIFICATE-----
+        #     <replace with output of: dopusk vpn-ca init --cn "dopusk-openvpn-ca" --key-out openvpn-ca.key>
+        #     -----END CERTIFICATE-----
+        #   publicAddress: vpn-eu.example.com:1194
+        #   proto: udp
+        #   controlChannel: tls-crypt
+        #   certLifetimeDays: 365
+        #   maxDevicesPerPerson: 3
+        #   # serverName: vpn-eu.example.com
+        #   clientOptions:
+        #     - persist-key
+        #     - persist-tun
     secrets:
       agentClientKeyEnv: DOPUSK_VPN_CLIENT_KEY
+      # Required when an openvpn endpoint is configured above:
+      # openvpnCaKeyEnv: DOPUSK_VPN_OPENVPN_CA_KEY
+      # openvpnTlsCryptKeyEnv: DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY
+      # Optional passphrase if openvpnCaKeyEnv is an encrypted adopted CA key:
+      # openvpnCaKeyPassphraseEnv: DOPUSK_VPN_OPENVPN_CA_PASSPHRASE

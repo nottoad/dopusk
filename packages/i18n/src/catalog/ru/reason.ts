@@ -59,7 +59,7 @@ export const reason = {
     "Проверьте права служебной учётной записи, затем повторите",
   "reason.connector.protected_account": "учётная запись защищена",
   "reason.connector.unmanaged_access": "доступ также выдан вне dopusk",
-  "reason.connector.unmanaged_access.action": "Удалите привязку в\u00a0системе, затем повторите",
+  "reason.connector.unmanaged_access.action": "Снимите доступ в\u00a0системе, затем повторите",
   "reason.connector.email_missing": "у\u00a0сотрудника нет почты",
   "reason.connector.email_missing.action": "Укажите почту сотрудника, затем повторите",
   "reason.connector.email_mismatch": "у\u00a0учётной записи с\u00a0этим логином другая почта",
@@ -81,6 +81,9 @@ export const reason = {
   "reason.connector.vpn_address_pool_exhausted": "в\u00a0пуле VPN нет свободных адресов",
   "reason.connector.vpn_device_limit": "достигнут лимит устройств VPN",
   "reason.connector.vpn_key_in_use": "открытый ключ VPN уже используется",
+  "reason.connector.vpn_account_unsupported": "учётная запись не\u00a0подходит для OpenVPN",
+  "reason.connector.vpn_account_unsupported.action":
+    "Укажите учётную запись длиной 1–44\u00a0символа из\u00a0латиницы, цифр, точек, дефисов и\u00a0подчёркиваний, начиная с\u00a0буквы или цифры, и\u00a0повторите",
   "reason.connector.system_unavailable": "система недоступна",
   "reason.connector.system_unavailable.action": "Повторите позже",
   "reason.connector.ssh_grant_inactive": "выбранный SSH-доступ больше не\u00a0действует",
@@ -121,6 +124,7 @@ export const reason = {
   "reason.checkPermission.policy_view": "просмотр политики сети",
   "reason.checkPermission.policy_manage": "изменение политики сети",
   "reason.checkPermission.users_manage": "управление пользователями",
+  "reason.checkPermission.users_map_roles": "управление ролями пользователей",
   "reason.checkWarning.server_error": "система не обработала запрос",
   "reason.checkWarning.response_forbidden": "система отклонила запрос служебной учётной записи",
   "reason.checkWarning.unexpected_response": "система вернула нестандартный ответ",
@@ -183,6 +187,8 @@ export const reason = {
     "Почта не\u00a0из\u00a0разрешённого домена или не\u00a0подтверждена.",
   "reason.auth.account_not_linked":
     "Учётная запись входа не\u00a0привязана к\u00a0профилю. Обратитесь к\u00a0администратору.",
+  "reason.auth.membership_required":
+    "У\u00a0учётной записи входа нет нужного членства. Обратитесь к\u00a0администратору.",
   "reason.auth.own_request": "Свою заявку согласовать нельзя: решает другой согласующий",
   "reason.auth.own_role": "Свою роль изменить нельзя",
   "reason.auth.last_admin": "Администратор один: назначьте второго",

@@ -493,6 +493,27 @@ describe("core roles, bootstrap, and CLI operations", () => {
       .executeTakeFirstOrThrow();
     expect(Number(grantedCountAfterNoop.count)).toBe(Number(grantedCountBeforeNoop.count));
 
+    const legacyCli = await seedUser({
+      id: "cli-u-legacy-space",
+      login: "legacy.cli.space",
+      name: "Legacy CLI Space",
+      email: "legacy.cli@example.com",
+      role: "user",
+    });
+    const promotedLegacy = await cliSetUserRole(db, {
+      email: "legacy.cli@example.com",
+      role: "admin",
+      clock,
+    });
+    expect(promotedLegacy.user.id).toBe(legacyCli.userId);
+    expect(promotedLegacy.previousRole).toBe("user");
+    expect(promotedLegacy.user.role).toBe("admin");
+    await cliSetUserRole(db, {
+      email: "  LEGACY.CLI@example.com\t",
+      role: "user",
+      clock,
+    });
+
     const cliUsers = await cliListUsers(db, clock);
     expect(cliUsers.some((u) => u.id === offboarded.userId && u.role === "admin")).toBe(true);
 
@@ -807,4 +828,91 @@ describe("core roles, bootstrap, and CLI operations", () => {
       },
     });
   }, 60_000);
+
+  it("refuses bootstrapAdmin for emailTrust: never and accepts emailTrust: always without emailVerified", async () => {
+    const email = "trust.boot@example.com";
+    const admins = await db
+      .selectFrom("auth_user")
+      .select("id")
+      .where("role", "=", "admin")
+      .execute();
+    for (const adminRow of admins) {
+      await db
+        .updateTable("auth_user")
+        .set({ role: "user" })
+        .where("id", "=", adminRow.id)
+        .execute();
+    }
+
+    try {
+      expect(
+        await evaluateOidcSignInWithBootstrap(db, {
+          action: "create-user",
+          sub: "never-boot-sub",
+          email,
+          emailVerified: true,
+          emailTrust: "never",
+          bootstrapAdmin: email,
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "registration_closed" });
+
+      expect(
+        await evaluateOidcSignInWithBootstrap(db, {
+          action: "create-user",
+          sub: "always-boot-sub",
+          email,
+          emailVerified: false,
+          emailTrust: "always",
+          bootstrapAdmin: email,
+          clock,
+        }),
+      ).toEqual({ allowed: true, matchedStep: "bootstrap_admin" });
+
+      const neverUserPerson = await db
+        .insertInto("person")
+        .values({
+          login: "trust.boot.never",
+          full_name: "Trust Boot Never",
+          email: null,
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "u-trust-boot-never",
+          name: "Trust Boot Never",
+          email,
+          email_verified: true,
+          role: "user",
+          banned: false,
+          person_id: neverUserPerson.id,
+          locale: "en",
+        })
+        .execute();
+
+      const bootNeverResult = await bootstrapFirstAdmin(db, {
+        userId: "u-trust-boot-never",
+        email,
+        emailTrust: "never",
+        bootstrapAdmin: email,
+        clock,
+        source: "sign_in",
+      });
+      expect(bootNeverResult).toEqual({ bootstrapped: false });
+    } finally {
+      await db.deleteFrom("auth_user").where("id", "=", "u-trust-boot-never").execute();
+      await db.deleteFrom("person").where("login", "=", "trust.boot.never").execute();
+      for (const adminRow of admins) {
+        await db
+          .updateTable("auth_user")
+          .set({ role: "admin" })
+          .where("id", "=", adminRow.id)
+          .execute();
+      }
+    }
+  });
 });
