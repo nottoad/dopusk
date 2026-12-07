@@ -59,21 +59,34 @@ function parseAsn1Time(raw: string, context: string): string {
   return date.toISOString();
 }
 
-function decodeDnValue(raw: string, context: string): string {
+// `openssl ca` writes the name column with X509_NAME_oneline, which escapes only "/", "+" and
+// bytes outside 0x20-0x7E (as "\xHH"); a backslash is written as is.
+function escapedDnByte(raw: string, start: number): number | undefined {
+  if (raw[start] !== "x") return undefined;
+  const hex = raw.slice(start + 1, start + 3);
+  if (!/^[0-9A-Fa-f]{2}$/.test(hex)) return undefined;
+  const byte = Number.parseInt(hex, 16);
+  return byte < 0x20 || byte > 0x7e ? byte : undefined;
+}
+
+function decodeDnValue(raw: string): string {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   let i = 0;
   while (i < raw.length) {
     if (raw[i] === "\\") {
-      if (i + 1 >= raw.length) throw new Error(`Invalid escape in DN (${context})`);
       const next = raw[i + 1];
-      if (next === "x" && i + 3 < raw.length && /^[0-9A-Fa-f]{2}$/.test(raw.slice(i + 2, i + 4))) {
-        bytes.push(Number.parseInt(raw.slice(i + 2, i + 4), 16));
+      const byte = escapedDnByte(raw, i + 1);
+      if (byte !== undefined) {
+        bytes.push(byte);
         i += 4;
-        continue;
+      } else if (next === "/" || next === "+") {
+        for (const part of encoder.encode(next)) bytes.push(part);
+        i += 2;
+      } else {
+        bytes.push(0x5c);
+        i += 1;
       }
-      for (const byte of encoder.encode(next)) bytes.push(byte);
-      i += 2;
       continue;
     }
     const codePoint = raw.codePointAt(i);
@@ -94,8 +107,7 @@ function extractCommonName(dn: string, context: string, required: boolean): stri
   let i = 1;
   while (i < dn.length) {
     const ch = dn[i];
-    if (ch === "\\") {
-      if (i + 1 >= dn.length) throw new Error(`Invalid escape in DN (${context})`);
+    if (ch === "\\" && (dn[i + 1] === "/" || dn[i + 1] === "+")) {
       current += dn.slice(i, i + 2);
       i += 2;
       continue;
@@ -118,7 +130,7 @@ function extractCommonName(dn: string, context: string, required: boolean): stri
     const key = segment.slice(0, eq);
     if (key !== "CN") continue;
     if (commonName !== undefined) throw new Error(`Duplicate CN attribute in ${context}`);
-    const decoded = decodeDnValue(segment.slice(eq + 1), context);
+    const decoded = decodeDnValue(segment.slice(eq + 1));
     const parsed = openVpnCommonNameSchema.safeParse(decoded);
     if (!parsed.success) throw new Error(`Invalid OpenVPN CN in ${context}`);
     commonName = parsed.data;

@@ -554,6 +554,11 @@ export function createAgent(
     if (entry.protocol !== "openvpn") {
       throw new Error(`Endpoint "${id}" is not an OpenVPN endpoint`);
     }
+    if (entry.endpoint.mode === "readOnly") {
+      throw new Error(
+        `Cannot revoke on OpenVPN endpoint "${id}" in readOnly mode: the marker takes effect only once OpenVPN reads the revocation directory`,
+      );
+    }
     const parsed = openVpnSerialSchema.safeParse(rawSerial);
     if (!parsed.success || BigInt(`0x${parsed.data}`) <= 0n) {
       throw new Error(`Invalid OpenVPN serial "${rawSerial}"`);
