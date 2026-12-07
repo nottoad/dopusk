@@ -741,7 +741,6 @@ Valid event names for `notify.routes` (in addition to `"*"`):
 | `grant.expiry_reminder` | Grant is approaching expiry |
 | `grant.revoked` | Grant revoked |
 | `request.auto_cancelled` | Pending request automatically cancelled after timeout |
-| `request.auto_cancel_warning` | Pending request will be automatically cancelled soon |
 | `offboarding.completed` | Person offboarding completed |
 | `drift.detected` | Drift detected between expected and actual access |
 | `drift.extra_removed` | Extra external access removed by drift enforcement |

@@ -146,16 +146,6 @@ function makeSampleEvents(): NotifyEventInput[] {
       },
     },
     {
-      event: "request.auto_cancel_warning",
-      dedupeKey: "evt-10",
-      payload: {
-        requestId: "214",
-        resource: "Grafana Editor",
-        daysRemaining: 2,
-        requestedAt: SAMPLE_DATE,
-      },
-    },
-    {
       event: "offboarding.completed",
       dedupeKey: "evt-11",
       payload: {

@@ -12,7 +12,6 @@ export const NOTIFICATION_EVENTS = [
   "grant.expiry_reminder",
   "grant.revoked",
   "request.auto_cancelled",
-  "request.auto_cancel_warning",
   "offboarding.completed",
   "drift.detected",
   "drift.extra_removed",
@@ -120,12 +119,6 @@ export const notificationPayloadSchemas = {
     requesterName: nonEmptyString,
     cancelledAt: isoString,
     days: z.number().int().positive(),
-  }),
-  "request.auto_cancel_warning": z.object({
-    requestId: idString,
-    resource: nonEmptyString,
-    daysRemaining: z.number().int().positive(),
-    requestedAt: isoString,
   }),
   "offboarding.completed": z.object({
     personId: idString,

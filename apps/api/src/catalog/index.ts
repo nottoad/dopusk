@@ -43,7 +43,11 @@ export function createCatalogHandlers(
 ): Pick<ContractHandlers, CatalogHandlerKeys> {
   const schemas = buildConnectorSchemaMap(deps.config.systems);
   const rawOutbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
   // Start the queue only after core auth/validation checks pass and a job is actually enqueued.
   const ensureBossReady = async (): Promise<void> => {
     if (!(await deps.bossReady())) {
