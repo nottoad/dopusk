@@ -298,7 +298,7 @@ describe("sign-in person profile sync (core unit tests)", () => {
               {
                 id: "7",
                 login: "dana",
-                email: null,
+                email: "dana@example.com",
                 full_name: "Dana Old",
                 title: null,
                 team: null,
@@ -309,7 +309,22 @@ describe("sign-in person profile sync (core unit tests)", () => {
           };
         }
         if (q.sql.includes('from "external_account"')) {
-          return { rows: [] };
+          return { rows: scenario === "unlinked" ? [] : [{ id: "70" }] };
+        }
+        if (q.sql.includes('select "email", "full_name" from "person"')) {
+          return { rows: [{ email: "dana@example.com", full_name: "Dana Old" }] };
+        }
+        if (q.sql.includes('from "auth_user"') && q.sql.includes("for no key update")) {
+          return {
+            rows: [
+              {
+                id: "u-7",
+                email: "stale.dana@example.com",
+                email_verified: false,
+                name: "Dana Old",
+              },
+            ],
+          };
         }
         return { rows: [] };
       });

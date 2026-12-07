@@ -122,7 +122,7 @@ export async function createKeycloakUser(prefix: string): Promise<E2eUser> {
   return {
     username,
     email,
-    fullName: `${firstName} ${lastName}`,
+    fullName: `${lastName} ${firstName}`,
   };
 }
 

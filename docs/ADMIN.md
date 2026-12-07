@@ -727,14 +727,14 @@ curl -fsS -X PATCH -b cookies.txt \
 
 ### Profile sync from the identity account
 
-After every snapshot of the sign-in system (`auth.identitySystem`), dopusk brings the profile of each person linked to an account there in line with that account:
+After every snapshot of the sign-in system (`auth.identitySystem`) and on every OIDC sign-in through a provider bound to `auth.identitySystem`, dopusk brings the profile of each person linked to an account there in line with that account:
 
-- **Email.** A confirmed address replaces the stored one. An unverified or empty address is ignored: the person keeps the current address, and nobody is matched by it. If another employee or guest already holds the address, it is skipped and the snapshot still completes; fix the duplicate (the second person stays until persons can be merged). Confirm the address in the identity provider if it never arrives.
-- **Full name.** The name is composed from the account's first and last name by the connection's `nameFormat` (`lastFirst` by default, so "Ivanova Anna"; `firstLast` gives "Anna Ivanova"). An account without a name leaves the stored name alone. A name edited by hand through `PATCH /api/admin/people/:id` is overwritten by the next snapshot when it differs.
-- **Position and team.** Only an empty value is filled.
-- A disabled person is not changed. A person without an account in the sign-in system keeps the profile set at creation.
+- **Email.** A confirmed address (respecting `provider.emailTrust` on sign-in) replaces the stored one and keeps `auth_user.email` / `/api/me` aligned on sign-in. An unverified or empty address is ignored: the person keeps the current address, `email_verified` is never raised from it, and nobody is matched by it. If another employee or guest already holds the address, it is skipped and the snapshot or sign-in still completes; fix the duplicate (the second person stays until persons can be merged). Confirm the address in the identity provider if it never arrives.
+- **Full name.** The name is composed from the account's first and last name (`given_name` and `family_name` on sign-in, falling back to normalized `name` when both are absent) by the connection's `nameFormat` (`lastFirst` by default, so "Ivanova Anna"; `firstLast` gives "Anna Ivanova"). An account without a name leaves the stored name alone. A name edited by hand through `PATCH /api/admin/people/:id` is overwritten by the next snapshot or sign-in when it differs.
+- **Position and team.** Only an empty value is filled (from snapshots).
+- A disabled or merged person is not changed. A person without an account in the sign-in system keeps the profile set at creation; sign-in through a secondary OIDC provider does not change the person's profile.
 
-Each change is one `person.updated` audit event from the `system` actor with `source: identity_account` and `before`/`after` of the changed fields. A snapshot that changes nothing writes no event.
+Each change is one `person.updated` audit event from the `system` actor with `source: identity_account` (from a snapshot) or `source: oidc_sign_in` (from OIDC sign-in) and `before`/`after` of the changed fields. A snapshot or sign-in that changes nothing writes no event.
 
 > [!WARNING]
 > The first snapshot after the upgrade renames every linked, enabled person whose stored name differs from the name composed by `nameFormat`, for example people created by an import that wrote "Anna Ivanova" while the connection uses the default `lastFirst`. Set `nameFormat` of the sign-in system to the order your names use before the upgrade, and check the `person.updated` events after the first snapshot. Disabled people keep their name.

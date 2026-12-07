@@ -420,7 +420,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
         channel: "admins",
         status: "pending",
         payload: {
-          personName: "First Admin",
+          personName: "Admin First",
         },
       });
     } finally {

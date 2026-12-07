@@ -1428,7 +1428,56 @@ systems:
       name: "Orlova Olga",
     });
 
-    // Disabled and merged people are never touched.
+    // Disabled and merged people (including their auth_user) are never touched.
+    const disabledId = await seedLinkedPerson("kc-signin-disabled", {
+      login: "disabled.pg",
+      fullName: "Disabled Pg",
+      email: "disabled.pg@example.com",
+      disabled: true,
+    });
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values({
+        id: "u-signin-disabled",
+        name: "Disabled Pg",
+        email: "stale.disabled@example.com",
+        email_verified: false,
+        role: "user",
+        banned: true,
+        person_id: disabledId,
+        locale: "en",
+      })
+      .execute();
+    const disabledSync = await syncSignInPersonProfile(tdb.appDb, {
+      personId: disabledId,
+      userId: "u-signin-disabled",
+      identitySystem: IDENTITY_SYSTEM,
+      providerSystem: IDENTITY_SYSTEM,
+      sub: "kc-signin-disabled",
+      email: "disabled.pg@example.com",
+      emailVerified: true,
+      givenName: "Disabled",
+      familyName: "Changed",
+      clock,
+    });
+    expect(disabledSync).toEqual({ updated: 0, emailConflicts: 0, authUserUpdated: false });
+    expect(await personOf(disabledId)).toMatchObject({
+      email: "disabled.pg@example.com",
+      full_name: "Disabled Pg",
+    });
+    expect(
+      await tdb.ownerDb
+        .selectFrom("auth_user")
+        .select(["email", "email_verified", "name"])
+        .where("id", "=", "u-signin-disabled")
+        .executeTakeFirstOrThrow(),
+    ).toEqual({
+      email: "stale.disabled@example.com",
+      email_verified: false,
+      name: "Disabled Pg",
+    });
+    expect(await profileEvents(disabledId)).toHaveLength(0);
+
     const mergedId = await seedLinkedPerson("kc-signin-merged", {
       login: "merged.pg",
       fullName: "Merged Pg",
@@ -1453,5 +1502,138 @@ systems:
     expect(mergedSync).toEqual({ updated: 0, emailConflicts: 0, authUserUpdated: false });
     expect(await personOf(mergedId)).toMatchObject({ email: null, full_name: "Merged Pg" });
     expect(await profileEvents(mergedId)).toHaveLength(0);
+
+    // Another person's linked identity account (sub owned by a different personId) never syncs caller's profile.
+    await seedLinkedPerson("kc-signin-other-owner", {
+      login: "other.owner.pg",
+      fullName: "Other Owner",
+      email: "other.owner@example.com",
+    });
+    const callerPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "caller.other.pg",
+        full_name: "Caller Original",
+        email: null,
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values({
+        id: "u-signin-caller",
+        name: "Caller Original",
+        email: "caller.orig@example.com",
+        email_verified: false,
+        role: "user",
+        banned: false,
+        person_id: callerPerson.id,
+        locale: "en",
+      })
+      .execute();
+    const foreignSubSync = await syncSignInPersonProfile(tdb.appDb, {
+      personId: callerPerson.id,
+      userId: "u-signin-caller",
+      identitySystem: IDENTITY_SYSTEM,
+      providerSystem: IDENTITY_SYSTEM,
+      sub: "kc-signin-other-owner",
+      email: "caller.hijack@example.com",
+      emailVerified: true,
+      givenName: "Hijack",
+      familyName: "Attempt",
+      clock,
+    });
+    expect(foreignSubSync).toEqual({ updated: 0, emailConflicts: 0, authUserUpdated: false });
+    expect(await personOf(callerPerson.id)).toMatchObject({
+      email: null,
+      full_name: "Caller Original",
+    });
+    expect(await syncedEmailOf("kc-signin-other-owner")).toBeNull();
+    expect(
+      await tdb.ownerDb
+        .selectFrom("auth_user")
+        .select(["email", "email_verified", "name"])
+        .where("id", "=", "u-signin-caller")
+        .executeTakeFirstOrThrow(),
+    ).toEqual({
+      email: "caller.orig@example.com",
+      email_verified: false,
+      name: "Caller Original",
+    });
+    expect(await profileEvents(callerPerson.id)).toHaveLength(0);
+
+    // Unverified claim (or emailTrust: never) matching person.email never flips auth_user.email_verified to true.
+    const unverifiedSameId = await seedLinkedPerson("kc-signin-unverified-same", {
+      login: "unverified.same.pg",
+      fullName: "Same Unverified",
+      email: "same.unverified@example.com",
+    });
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values({
+        id: "u-signin-unverified-same",
+        name: "Same Unverified",
+        email: "same.unverified@example.com",
+        email_verified: false,
+        role: "user",
+        banned: false,
+        person_id: unverifiedSameId,
+        locale: "en",
+      })
+      .execute();
+    const unverifiedSameSync = await syncSignInPersonProfile(tdb.appDb, {
+      personId: unverifiedSameId,
+      userId: "u-signin-unverified-same",
+      identitySystem: IDENTITY_SYSTEM,
+      providerSystem: IDENTITY_SYSTEM,
+      sub: "kc-signin-unverified-same",
+      email: "same.unverified@example.com",
+      emailVerified: false,
+      givenName: "Same",
+      familyName: "Renamed",
+      clock,
+    });
+    expect(unverifiedSameSync).toEqual({ updated: 1, emailConflicts: 0, authUserUpdated: true });
+    expect(await personOf(unverifiedSameId)).toMatchObject({
+      email: "same.unverified@example.com",
+      full_name: "Renamed Same",
+    });
+    expect(
+      await tdb.ownerDb
+        .selectFrom("auth_user")
+        .select(["email", "email_verified", "name"])
+        .where("id", "=", "u-signin-unverified-same")
+        .executeTakeFirstOrThrow(),
+    ).toEqual({
+      email: "same.unverified@example.com",
+      email_verified: false,
+      name: "Renamed Same",
+    });
+
+    const neverTrustSameSync = await syncSignInPersonProfile(tdb.appDb, {
+      personId: unverifiedSameId,
+      userId: "u-signin-unverified-same",
+      identitySystem: IDENTITY_SYSTEM,
+      providerSystem: IDENTITY_SYSTEM,
+      sub: "kc-signin-unverified-same",
+      email: "same.unverified@example.com",
+      emailVerified: true,
+      emailTrust: "never",
+      givenName: "Same",
+      familyName: "Renamed",
+      clock,
+    });
+    expect(neverTrustSameSync).toEqual({ updated: 0, emailConflicts: 0, authUserUpdated: false });
+    expect(
+      (
+        await tdb.ownerDb
+          .selectFrom("auth_user")
+          .select("email_verified")
+          .where("id", "=", "u-signin-unverified-same")
+          .executeTakeFirstOrThrow()
+      ).email_verified,
+    ).toBe(false);
   });
 });
