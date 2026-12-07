@@ -48,6 +48,7 @@ const openVpnStateSchema = z
     members: z.array(
       z.strictObject({ account: vpnAccountSchema, credentials: z.array(openVpnCredentialSchema) }),
     ),
+    unmanaged: z.array(openVpnCredentialSchema).optional(),
     revoked: z.array(
       z.strictObject({
         serial: openVpnSerialSchema,
@@ -57,8 +58,11 @@ const openVpnStateSchema = z
     ),
     lastAppliedAt: z.iso.datetime().optional(),
   })
-  .refine(({ members, revoked }) => {
-    const serials = members.flatMap(({ credentials }) => credentials.map(({ serial }) => serial));
+  .refine(({ members, unmanaged = [], revoked }) => {
+    const serials = [
+      ...members.flatMap(({ credentials }) => credentials.map(({ serial }) => serial)),
+      ...unmanaged.map(({ serial }) => serial),
+    ];
     const revokedSerials = new Set(revoked.map(({ serial }) => serial));
     return (
       new Set(members.map(({ account }) => account)).size === members.length &&

@@ -1,5 +1,6 @@
 import { type AppConfig, type SystemConfig, systemClock } from "@dopusk/config";
 import type { ConnectorSchema } from "@dopusk/connector-kit";
+import { vpnConnectionSchema } from "@dopusk/connector-vpn/schema";
 import type {
   AdminSettings,
   CatalogTerm,
@@ -25,6 +26,13 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import {
+  type ImportedVpnDevice,
+  type ImportedVpnProtocol,
+  insertImportedGrantDevices,
+  insertMissingImportedGrantDevices,
+  parseImportedVpnDevices,
+} from "../grants/devices";
 import type { OutboxService } from "../outbox";
 import { normalizeProtectedAccounts } from "../reconcile";
 import { getSettings } from "../settings";
@@ -84,7 +92,13 @@ interface PlannedMember {
   team: string | null;
   accountId: string | null;
   level: string | null;
+  memberAttrs: Json | undefined;
   orphanReason?: ImportMemberOrphan["reason"];
+}
+
+interface OpenGrant {
+  readonly id: string;
+  readonly origin: string;
 }
 
 interface AccountRow {
@@ -96,6 +110,8 @@ interface AccountRow {
 
 interface AccessPlan {
   row: AccessRow;
+  externalObject: string | null;
+  vpnProtocol?: ImportedVpnProtocol;
   term: CatalogTerm;
   memberCount: number;
   toImport: PlannedMember[];
@@ -106,7 +122,7 @@ interface AccessPlan {
 interface ImportPlan {
   plans: AccessPlan[];
   accounts: ReadonlyMap<string, AccountRow>;
-  openPairs: Set<string>;
+  openPairs: Map<string, OpenGrant>;
 }
 
 interface ImportHierarchy {
@@ -285,6 +301,54 @@ function memberLevel(attrs: Json | undefined): string | null {
   return isPlainRecord(attrs) ? nonEmpty(attrs.level) : null;
 }
 
+function vpnEndpointProtocol(
+  rules: ImportRules,
+  object: string | null,
+  groupAttr: Json | undefined,
+): ImportedVpnProtocol | undefined {
+  if (!rules.schema?.capabilities.includes("devices") || object === null) {
+    return undefined;
+  }
+  const parsedConn = vpnConnectionSchema.safeParse(rules.connection);
+  const configured =
+    parsedConn.success && Object.hasOwn(parsedConn.data.endpoints, object)
+      ? parsedConn.data.endpoints[object]?.protocol
+      : undefined;
+  const rawSnapshot = isPlainRecord(groupAttr) ? groupAttr.protocol : undefined;
+  const fromSnapshot: ImportedVpnProtocol | undefined =
+    rawSnapshot === "openvpn" || rawSnapshot === "wireguard" || rawSnapshot === "amneziawg"
+      ? rawSnapshot
+      : undefined;
+  if (configured !== undefined && fromSnapshot !== undefined && configured !== fromSnapshot) {
+    throw new AppError(
+      "conflict",
+      `VPN endpoint "${object}" protocol differs between config and snapshot`,
+    );
+  }
+  return configured ?? fromSnapshot;
+}
+
+// Devices a member of a system that stores devices carries in the snapshot.
+function snapshotDevices(
+  access: AccessPlan,
+  rules: ImportRules,
+  member: PlannedMember,
+): { endpoint: string; devices: ImportedVpnDevice[] } | undefined {
+  if (!rules.schema?.capabilities.includes("devices")) return undefined;
+  const rawDevices = isPlainRecord(member.memberAttrs) ? member.memberAttrs.devices : undefined;
+  if (rawDevices === undefined) return undefined;
+  if (access.externalObject === null || access.vpnProtocol === undefined) {
+    throw new AppError(
+      "conflict",
+      `VPN endpoint "${access.externalObject ?? access.row.code}" protocol is unavailable`,
+    );
+  }
+  return {
+    endpoint: access.externalObject,
+    devices: parseImportedVpnDevices(access.vpnProtocol, member.memberAttrs),
+  };
+}
+
 async function loadImportHierarchy(
   db: ImportDb,
   accesses: LoadedAccesses,
@@ -400,8 +464,9 @@ async function loadPlans(
   const objects = [
     ...new Set(rows.map(externalObject).filter((object): object is string => object !== null)),
   ];
+  const supportsDevices = rules.schema?.capabilities.includes("devices") === true;
   const groupRows =
-    rules.forbiddenGroups.size > 0 && objects.length > 0
+    (rules.forbiddenGroups.size > 0 || supportsDevices) && objects.length > 0
       ? await db
           .selectFrom("external_object")
           .select(["external_id", "attrs"])
@@ -448,7 +513,7 @@ async function loadPlans(
           .execute();
   const openGrantRows = await db
     .selectFrom("access_grant")
-    .select(["person_id", "entitlement_id"])
+    .select(["person_id", "entitlement_id", "id", "origin"])
     .where(
       "entitlement_id",
       "in",
@@ -464,7 +529,12 @@ async function loadPlans(
     membersByObject.set(row.parent_external_id, members);
   }
   const accountByExternalId = new Map(accountRows.map((row) => [row.external_id, row]));
-  const openPairs = new Set(openGrantRows.map((row) => `${row.person_id}:${row.entitlement_id}`));
+  const openPairs = new Map(
+    openGrantRows.map(
+      (row) =>
+        [`${row.person_id}:${row.entitlement_id}`, { id: row.id, origin: row.origin }] as const,
+    ),
+  );
 
   const plans = importOrder(rows, hierarchy).map((row) => {
     const object = externalObject(row);
@@ -520,11 +590,24 @@ async function loadPlans(
         orphan("disabled");
         continue;
       }
+      if (
+        supportsDevices &&
+        isPlainRecord(member.member_attrs) &&
+        member.member_attrs.unmanaged === true
+      ) {
+        if (personId === null) {
+          orphan("no_email");
+        } else {
+          skipped += 1;
+        }
+        continue;
+      }
       if (personId === null && (rules.linkedAccountsOnly || email === null)) {
         orphan(rules.materializeImportedGrants ? "unlinked_account" : "no_email");
         continue;
       }
-      if (personId !== null && openPairs.has(`${personId}:${row.id}`)) {
+      const openGrant = personId === null ? undefined : openPairs.get(`${personId}:${row.id}`);
+      if (openGrant !== undefined && !supportsDevices) {
         skipped += 1;
         continue;
       }
@@ -558,12 +641,19 @@ async function loadPlans(
         team: nonEmpty(attrs.team),
         accountId: account?.id ?? null,
         level: policy !== undefined ? actualLevel : null,
+        memberAttrs: member.member_attrs,
         orphanReason: levelAllowed ? undefined : "level_not_allowed",
       });
     }
 
     return {
       row,
+      externalObject: object,
+      vpnProtocol: vpnEndpointProtocol(
+        rules,
+        object,
+        object === null ? undefined : groupAttrs.get(object),
+      ),
       term: row.managed_by === "leads" ? { perpetual: true } : toTerm(row, settings),
       memberCount: members.length,
       toImport,
@@ -796,7 +886,7 @@ function registerPerson(
 // that also creates people for possible duplicates.
 function previewAccess(
   access: AccessPlan,
-  openPairs: ReadonlySet<string>,
+  openPairs: ReadonlyMap<string, OpenGrant>,
   rules: ImportRules,
   people: PeopleContext,
   hierarchy: ImportHierarchy | undefined,
@@ -1101,8 +1191,45 @@ async function applyMemberImportAttempt(
           }
           const { person, created } = resolved;
           const pair = `${person.id}:${access.row.id}`;
-          if (plan.openPairs.has(pair)) {
+          const openGrant = plan.openPairs.get(pair);
+          if (openGrant) {
             skippedCount += 1;
+            // Serials assigned in the agent after the import grant was created would otherwise be
+            // revoked by the next device sync, which sends only the devices stored here.
+            if (openGrant.origin === "import") {
+              const devices = snapshotDevices(access, rules, member);
+              if (devices) {
+                const added = await insertMissingImportedGrantDevices(
+                  trx,
+                  {
+                    grantId: openGrant.id,
+                    personId: person.id,
+                    systemId: accesses.systemId,
+                    endpoint: devices.endpoint,
+                  },
+                  devices.devices,
+                  now,
+                );
+                if (added.length > 0) {
+                  receipts.push(
+                    await record({
+                      action: AUDIT_ACTION.IMPORT_APPLIED,
+                      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+                      objectId: Number(openGrant.id),
+                      details: {
+                        system: accesses.systemCode,
+                        entitlementId,
+                        code: access.row.code,
+                        personId: Number(person.id),
+                        personLogin: person.login,
+                        externalId: member.externalId,
+                        devicesImported: added.length,
+                      },
+                    }),
+                  );
+                }
+              }
+            }
             continue;
           }
           const grant = await trx
@@ -1119,6 +1246,21 @@ async function applyMemberImportAttempt(
             })
             .returning("id")
             .executeTakeFirstOrThrow();
+          let devicesImported = 0;
+          const devices = snapshotDevices(access, rules, member);
+          if (devices) {
+            devicesImported = await insertImportedGrantDevices(
+              trx,
+              {
+                grantId: grant.id,
+                personId: person.id,
+                systemId: accesses.systemId,
+                endpoint: devices.endpoint,
+              },
+              devices.devices,
+              now,
+            );
+          }
           await outbox?.enqueue(trx, {
             operation: "sync_grant",
             grantId: grant.id,
@@ -1126,7 +1268,7 @@ async function applyMemberImportAttempt(
             expiresAt,
             requestedBy: admin.personId,
           });
-          plan.openPairs.add(pair);
+          plan.openPairs.set(pair, { id: grant.id, origin: "import" });
           recordImportedLevel(hierarchy, access, member);
           createdCount += 1;
           report.created += 1;
@@ -1144,6 +1286,7 @@ async function applyMemberImportAttempt(
                 externalId: member.externalId,
                 expiresAt: expiresAt === null ? null : expiresAt.toISOString(),
                 ...(member.level !== null ? { level: member.level } : {}),
+                ...(devicesImported > 0 ? { devicesImported } : {}),
                 personCreated: created,
               },
             }),
