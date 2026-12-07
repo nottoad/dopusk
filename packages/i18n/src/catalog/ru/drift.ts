@@ -7,6 +7,7 @@ export const drift = {
   "drift.summary.extra": "лишних",
   "drift.summary.missing": "отсутствующих",
   "drift.summary.object": "настройки группы",
+  "drift.summary.account": "учётные записи",
   "drift.tabs.aria": "Разделы сверки",
   "drift.tabs.drift": "Расхождения",
   "drift.tabs.closed": "Закрытые",
@@ -47,6 +48,7 @@ export const drift = {
   "drift.filterExtra": "Лишние",
   "drift.filterMissing": "Отсутствующие",
   "drift.filterObject": "Настройки группы",
+  "drift.filterAccount": "Учётные записи",
 
   "drift.col.access": "Доступ",
   "drift.col.mode": "Режим",
@@ -62,6 +64,10 @@ export const drift = {
   "drift.kind.account": "состояние учётной записи",
   "drift.kind.differentLevel": "другой уровень",
   "drift.note.noSuchAccess": "в\u00a0dopusk такого доступа нет",
+  "drift.note.accountDisabledInSystem": "Учётная запись отключена в\u00a0{system}",
+  "drift.note.accountEnabledOutside": "Учётная запись включена вне\u00a0dopusk",
+  "drift.note.accountActionUnsupported":
+    "Измените состояние учётной записи в\u00a0{system} вручную",
   "drift.unlinkedAccount": "Учётка без человека",
   "drift.unlinkedHint": "сначала привяжите к\u00a0сотруднику",
   "drift.accountState.disabledInSource": "Отключена в\u00a0{system}",
@@ -77,11 +83,16 @@ export const drift = {
   "drift.resolution.enforced": "приведено",
   "drift.resolution.accepted": "принято",
   "drift.resolution.disappeared": "исчезло само",
+  "drift.resolution.accountEnabled": "учётная запись включена",
+  "drift.resolution.accountDisabled": "учётная запись отключена",
+  "drift.resolution.accountEnforced": "состояние учётной записи приведено",
 
   "drift.action.accept": "Принять",
   "drift.action.enforce": "Привести",
   "drift.action.removeAllAccess": "Снять все доступы ({count})",
   "drift.action.grantAgain": "Выдать снова",
+  "drift.action.enableAccount": "Включить учётку",
+  "drift.action.disableAccount": "Отключить учётку",
   "drift.action.link": "Привязать к\u00a0сотруднику",
 
   "drift.accept.title": "Принять {access} у\u00a0{person}?",
@@ -115,6 +126,15 @@ export const drift = {
   "drift.enforceObject.description":
     "dopusk применит роли из\u00a0каталога в\u00a0{system} и\u00a0удалит лишние. Если группы нет, dopusk её создаст.",
   "drift.enforceObject.toast": "Настройки группы применены для {resource}",
+
+  "drift.enforceAccountState.enableTitle": "Включить учётную запись {target}?",
+  "drift.enforceAccountState.enableDescription":
+    "Учётная запись {account} будет включена в\u00a0{system}.",
+  "drift.enforceAccountState.enableToast": "Учётная запись включена: {account}",
+  "drift.enforceAccountState.disableTitle": "Отключить учётную запись {target}?",
+  "drift.enforceAccountState.disableDescription":
+    "Учётная запись {account} будет отключена в\u00a0{system}. Сотрудник уже отключён в\u00a0dopusk.",
+  "drift.enforceAccountState.disableToast": "Учётная запись отключена: {account}",
 
   "drift.link.title": "Привязать учётку {account} к\u00a0сотруднику",
   "drift.link.description":

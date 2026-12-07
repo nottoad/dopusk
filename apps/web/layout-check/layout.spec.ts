@@ -596,5 +596,54 @@ for (const [locale, catalog] of [
         expect(await measurePanel()).toEqual({ badSurfaces: 0, clippedButtons: 0 });
       });
     }
+
+    for (const width of [360, 1280]) {
+      test(`${width}px /drift account state rows and dialogs fit without overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/drift?kind=account", width, catalog);
+        await expect(
+          page.getByText(
+            catalog["drift.note.accountDisabledInSystem"].replace("{system}", "GitLab"),
+          ),
+        ).toBeVisible();
+        await expect(page.getByText(catalog["drift.note.accountEnabledOutside"])).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+
+        await page
+          .getByRole("button", { name: catalog["drift.action.enableAccount"], exact: true })
+          .first()
+          .click();
+        const enableDialog = page.getByRole("alertdialog");
+        await expect(enableDialog).toBeVisible();
+        expect(
+          await measureDialogFooter(enableDialog),
+          "Enable account dialog footer buttons share one row",
+        ).toEqual([]);
+        await enableDialog
+          .getByRole("button", { name: catalog["common.back"], exact: true })
+          .click();
+
+        await page
+          .getByRole("button", { name: catalog["drift.action.disableAccount"], exact: true })
+          .first()
+          .click();
+        const disableDialog = page.getByRole("alertdialog");
+        await expect(disableDialog).toBeVisible();
+        expect(
+          await measureDialogFooter(disableDialog),
+          "Disable account dialog footer buttons share one row",
+        ).toEqual([]);
+        await disableDialog
+          .getByRole("button", { name: catalog["common.keep"], exact: true })
+          .click();
+
+        await page.getByRole("tab", { name: catalog["drift.tabs.closed"] }).click();
+        await expect(
+          page.getByText(catalog["drift.resolution.accountEnabled"], { exact: true }),
+        ).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+      });
+    }
   });
 }

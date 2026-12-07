@@ -276,6 +276,67 @@ function createInitialDriftItems(): DriftItem[] {
       detectedAt: "2026-11-27T09:15:00Z",
     }),
     createDriftItem({
+      id: 409,
+      kind: "account",
+      system: GITLAB_SYS,
+      entitlement: undefined,
+      effectiveMode: "observe",
+      account: {
+        id: 311,
+        externalId: "gl-user-maria",
+        login: "maria.orlova",
+        email: "maria.orlova@example.com",
+        personId: 6,
+        sourceState: "disabled_in_source",
+      },
+      person: createPersonSummary({
+        id: 6,
+        login: "maria.orlova",
+        fullName: "Maria Orlova",
+        status: "active",
+        title: "Frontend Developer",
+        team: "Product",
+      }),
+      accountState: {
+        actualEnabled: false,
+        expectedEnabled: true,
+        supported: true,
+      },
+      runId: 802,
+      detectedAt: "2026-11-27T12:15:00Z",
+      isOwnAccount: false,
+    }),
+    createDriftItem({
+      id: 410,
+      kind: "account",
+      system: KEYCLOAK_SYS,
+      entitlement: undefined,
+      effectiveMode: "enforce",
+      account: {
+        id: 312,
+        externalId: "kc-user-ivan",
+        login: "ivan.petrov",
+        email: "ivan.petrov@example.com",
+        personId: 7,
+      },
+      person: createPersonSummary({
+        id: 7,
+        login: "ivan.petrov",
+        fullName: "Ivan Petrov",
+        status: "disabled",
+        title: "QA Engineer",
+        team: "Product",
+      }),
+      accountState: {
+        actualEnabled: true,
+        expectedEnabled: false,
+        supported: true,
+      },
+      runId: 801,
+      detectedAt: "2026-11-27T12:20:00Z",
+      isOwnAccount: false,
+    }),
+    createDriftItem({
       id: 391,
       kind: "extra",
       entitlement: {
@@ -368,6 +429,70 @@ function createInitialDriftItems(): DriftItem[] {
       resolution: "disappeared",
       isOwnAccount: false,
     }),
+    createDriftItem({
+      id: 394,
+      kind: "account",
+      system: KEYCLOAK_SYS,
+      entitlement: undefined,
+      effectiveMode: "observe",
+      account: {
+        id: 313,
+        externalId: "kc-user-pavel",
+        login: "pavel.smirnov",
+        email: "pavel.smirnov@example.com",
+        personId: 8,
+      },
+      person: createPersonSummary({
+        id: 8,
+        login: "pavel.smirnov",
+        fullName: "Pavel Smirnov",
+        status: "active",
+        title: "Product Designer",
+        team: "Product",
+      }),
+      accountState: {
+        actualEnabled: false,
+        expectedEnabled: true,
+        supported: true,
+      },
+      runId: 800,
+      detectedAt: "2026-11-26T03:00:00Z",
+      resolvedAt: "2026-11-26T09:10:00Z",
+      resolution: "enforced",
+      isOwnAccount: false,
+    }),
+    createDriftItem({
+      id: 395,
+      kind: "account",
+      system: GITLAB_SYS,
+      entitlement: undefined,
+      effectiveMode: "observe",
+      account: {
+        id: 314,
+        externalId: "gl-user-nikita",
+        login: "nikita.frolov",
+        email: "nikita.frolov@example.com",
+        personId: 9,
+      },
+      person: createPersonSummary({
+        id: 9,
+        login: "nikita.frolov",
+        fullName: "Nikita Frolov",
+        status: "disabled",
+        title: "DevOps Engineer",
+        team: "Infrastructure",
+      }),
+      accountState: {
+        actualEnabled: true,
+        expectedEnabled: false,
+        supported: true,
+      },
+      runId: 799,
+      detectedAt: "2026-11-25T03:00:00Z",
+      resolvedAt: "2026-11-25T10:00:00Z",
+      resolution: "disappeared",
+      isOwnAccount: false,
+    }),
     ...Array.from({ length: 50 }, (_, index) => {
       const id = 501 + index;
       return createDriftItem({
@@ -444,6 +569,7 @@ function createInitialRuns(): ReconcileRun[] {
       extraFound: 2,
       missingFound: 1,
       objectFound: 1,
+      accountFound: 1,
       enforced: 2,
     }),
     createReconcileRun({
@@ -456,6 +582,7 @@ function createInitialRuns(): ReconcileRun[] {
       entitlementsChecked: 8,
       extraFound: 2,
       missingFound: 1,
+      accountFound: 1,
       enforced: 0,
     }),
     createReconcileRun({
@@ -592,7 +719,11 @@ export function createDriftDevHandlers(): HttpHandler[] {
             message: "Cannot accept this item",
             details: {
               reason:
-                current.kind === "object" ? "object_not_acceptable" : "missing_not_acceptable",
+                current.kind === "object"
+                  ? "object_not_acceptable"
+                  : current.kind === "account"
+                    ? "account_not_acceptable"
+                    : "missing_not_acceptable",
             },
           },
           { status: 409 },
@@ -626,14 +757,28 @@ export function createDriftDevHandlers(): HttpHandler[] {
           { status: 403 },
         );
       }
+      if (current.kind === "account" && current.accountState && !current.accountState.supported) {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "The system does not support this account action",
+            details: { reason: "account_action_not_supported" },
+          },
+          { status: 409 },
+        );
+      }
       const taskId = nextTaskId;
       nextTaskId += 1;
-      const operation =
+      const operation: OutboxOperation =
         current.kind === "object"
           ? "apply_entitlement"
           : current.kind === "missing"
             ? "sync_grant"
-            : "resolve_drift";
+            : current.kind === "account"
+              ? current.accountState?.expectedEnabled === false
+                ? "disable_account"
+                : "enable_account"
+              : "resolve_drift";
       tasks.set(taskId, { driftId: id, polls: 0, operation });
       return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
     }),
@@ -685,6 +830,9 @@ export function createDriftDevHandlers(): HttpHandler[] {
                 resolvedAt: new Date().toISOString(),
                 resolution: "enforced",
                 lastError: undefined,
+                ...(entry.operation === "enable_account" && item.account
+                  ? { account: { ...item.account, sourceState: undefined } }
+                  : {}),
               }
             : item,
         );

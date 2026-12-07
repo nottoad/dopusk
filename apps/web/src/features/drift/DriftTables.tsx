@@ -25,8 +25,10 @@ import { PersonLink } from "../links";
 import { ActionHint } from "../lists/ActionHint";
 import { TableMeta } from "../lists/TableMeta";
 import {
+  getAccountDriftActionKey,
   getAccountLabel,
   getAccountStateLabel,
+  getAccountStateNote,
   getAccountStateTagTone,
   getClosedResolutionText,
   getConnectorActionHint,
@@ -35,6 +37,7 @@ import {
   getNextRunText,
   getObjectDriftText,
   getOpenExtraCountForAccount,
+  getOwnAccountActionKey,
   shouldShowNextRunLabel,
 } from "./driftHelpers";
 
@@ -133,7 +136,9 @@ export function DriftItemsTable({
               <span className="sm mu">{t(`common.managedBy.${item.managedBy}`)}</span>
               {showNextRun ? (
                 <span className="sm mu">{getNextRunText(item.kind, locale)}</span>
-              ) : mode === "open" && item.effectiveMode === "observe" && !isInProgress ? (
+              ) : mode === "open" &&
+                (item.effectiveMode === "observe" || item.kind === "account") &&
+                !isInProgress ? (
                 <span className="sm mu">{t("resourceCard.drift.observeOnly")}</span>
               ) : null}
             </div>
@@ -164,7 +169,7 @@ export function DriftItemsTable({
                     {accountLabel}
                   </span>
                   {accountState && accountStateLabel ? (
-                    <div className="ms-8">
+                    <div className="ms-8 min-w-0 self-stretch">
                       <Tag tone={getAccountStateTagTone(accountState)}>{accountStateLabel}</Tag>
                     </div>
                   ) : null}
@@ -204,6 +209,7 @@ export function DriftItemsTable({
           const effectiveError = item.lastError ?? localErrors[item.id] ?? null;
           const objectDetails = getObjectDriftText(item, locale);
           const levelText = getDriftLevelText(item, locale, t);
+          const accountStateNote = getAccountStateNote(item, t);
           const actionHint = effectiveError ? getConnectorActionHint(locale, effectiveError) : null;
           const isGroupIssue =
             effectiveError === "group_missing" || effectiveError === "role_missing";
@@ -217,6 +223,12 @@ export function DriftItemsTable({
               </span>
               {item.kind === "extra" ? (
                 <span className="sm mu">{t("drift.note.noSuchAccess")}</span>
+              ) : null}
+              {accountStateNote ? <span className="sm mu">{accountStateNote}</span> : null}
+              {item.kind === "account" && item.accountState?.supported === false ? (
+                <span className="sm mu">
+                  {t("drift.note.accountActionUnsupported", { system: item.system.name })}
+                </span>
               ) : null}
               {levelText ? <span className="sm mu">{levelText}</span> : null}
               {objectDetails ? <span className="sm mu">{objectDetails}</span> : null}
@@ -309,7 +321,7 @@ export function DriftItemsTable({
               return (
                 <span className="row gap-ui-4">
                   <Button variant="secondary" size="sm" disabled>
-                    {t(item.kind === "missing" ? "drift.action.grantAgain" : "drift.action.accept")}
+                    {t(getOwnAccountActionKey(item))}
                   </Button>
                   <ActionHint text={t("drift.ownAccountCaption")} align="end" />
                 </span>
@@ -324,6 +336,27 @@ export function DriftItemsTable({
             }
 
             const hasError = Boolean(item.lastError ?? localErrors[item.id]);
+
+            if (item.kind === "account") {
+              const action = getAccountDriftActionKey(item);
+              if (item.accountState?.supported === false) {
+                return (
+                  <span className="row gap-ui-4">
+                    <Button variant="secondary" size="sm" disabled>
+                      {t(action)}
+                    </Button>
+                    <ActionHint text={t("reason.auth.account_action_not_supported")} align="end" />
+                  </span>
+                );
+              }
+              return (
+                <span>
+                  <Button variant="secondary" size="sm" onClick={() => onEnforce(item)}>
+                    {t(hasError ? "common.retry" : action)}
+                  </Button>
+                </span>
+              );
+            }
 
             if (item.kind !== "extra") {
               const action =
@@ -496,10 +529,12 @@ export function DriftItemsTable({
     const extra = items.filter((i) => i.kind === "extra");
     const missing = items.filter((i) => i.kind === "missing");
     const object = items.filter((i) => i.kind === "object");
+    const account = items.filter((i) => i.kind === "account");
     return [
       { id: "extra", title: t("drift.filterExtra"), rows: extra },
       { id: "missing", title: t("drift.filterMissing"), rows: missing },
       { id: "object", title: t("drift.filterObject"), rows: object },
+      { id: "account", title: t("drift.filterAccount"), rows: account },
     ].filter((g) => g.rows.length > 0);
   }, [items, t]);
 

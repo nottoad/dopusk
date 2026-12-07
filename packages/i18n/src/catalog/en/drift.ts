@@ -7,6 +7,7 @@ export const drift = {
   "drift.summary.extra": "extra",
   "drift.summary.missing": "missing",
   "drift.summary.object": "group settings",
+  "drift.summary.account": "account state",
   "drift.tabs.aria": "Reconciliation views",
   "drift.tabs.drift": "Drift",
   "drift.tabs.closed": "Closed",
@@ -47,6 +48,7 @@ export const drift = {
   "drift.filterExtra": "Extra",
   "drift.filterMissing": "Missing",
   "drift.filterObject": "Group settings",
+  "drift.filterAccount": "Account state",
 
   "drift.col.access": "Access",
   "drift.col.mode": "Effective mode",
@@ -62,6 +64,9 @@ export const drift = {
   "drift.kind.account": "account state",
   "drift.kind.differentLevel": "different level",
   "drift.note.noSuchAccess": "no such access in dopusk",
+  "drift.note.accountDisabledInSystem": "Account disabled in {system}",
+  "drift.note.accountEnabledOutside": "Account enabled outside dopusk",
+  "drift.note.accountActionUnsupported": "Change account state in {system} manually",
   "drift.unlinkedAccount": "Unlinked account",
   "drift.unlinkedHint": "link it to a person first",
   "drift.accountState.disabledInSource": "Disabled in {system}",
@@ -77,11 +82,16 @@ export const drift = {
   "drift.resolution.enforced": "enforced",
   "drift.resolution.accepted": "accepted",
   "drift.resolution.disappeared": "resolved on its own",
+  "drift.resolution.accountEnabled": "account enabled",
+  "drift.resolution.accountDisabled": "account disabled",
+  "drift.resolution.accountEnforced": "account state enforced",
 
   "drift.action.accept": "Accept",
   "drift.action.enforce": "Enforce",
   "drift.action.removeAllAccess": "Remove all access ({count})",
   "drift.action.grantAgain": "Grant again",
+  "drift.action.enableAccount": "Enable account",
+  "drift.action.disableAccount": "Disable account",
   "drift.action.link": "Link to person",
 
   "drift.accept.title": "Accept {access} for {person}?",
@@ -115,6 +125,14 @@ export const drift = {
   "drift.enforceObject.description":
     "dopusk will apply catalog roles in {system} and remove extra roles. If the group is missing, dopusk will create it.",
   "drift.enforceObject.toast": "Group settings applied for {resource}",
+
+  "drift.enforceAccountState.enableTitle": "Enable account for {target}?",
+  "drift.enforceAccountState.enableDescription": "Account {account} will be enabled in {system}.",
+  "drift.enforceAccountState.enableToast": "Account enabled: {account}",
+  "drift.enforceAccountState.disableTitle": "Disable account for {target}?",
+  "drift.enforceAccountState.disableDescription":
+    "Account {account} will be disabled in {system}. The person is already disabled in dopusk.",
+  "drift.enforceAccountState.disableToast": "Account disabled: {account}",
 
   "drift.link.title": "Link account {account} to person",
   "drift.link.description":
