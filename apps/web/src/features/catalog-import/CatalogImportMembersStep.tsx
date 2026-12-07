@@ -172,7 +172,10 @@ export function CatalogImportMembersStep({
     onRetry: () => void selectionQuery.refetch(),
   };
   const grantCount = (grant: GrantPreviewRow) =>
-    grant.count + (createDuplicates ? (grant.possibleDuplicates ?? 0) : 0);
+    grant.count +
+    (createDuplicates && checkedIds.includes(grant.entitlementId)
+      ? (grant.possibleDuplicates ?? 0)
+      : 0);
 
   const entitlementNames = useMemo(() => {
     const map: Record<number, string> = {};
@@ -266,6 +269,7 @@ export function CatalogImportMembersStep({
 
         const toggleAll = () => {
           setFormError(null);
+          setConfirmedKey(null);
           if (allSelected) {
             form.setFieldValue("entitlementIds", []);
           } else {
@@ -275,6 +279,7 @@ export function CatalogImportMembersStep({
 
         const toggleOne = (id: number) => {
           setFormError(null);
+          setConfirmedKey(null);
           if (selectedSet.has(id)) {
             form.setFieldValue(
               "entitlementIds",

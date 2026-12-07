@@ -1200,6 +1200,14 @@ const peopleCounts = () => [
 
 // jsdom does not honor the checkbox's `preventDefault` on its label, so click the label text.
 const toggleConfirmation = () => fireEvent.click(screen.getByText(CONFIRM_DUPLICATES));
+const toggleAllResources = () => fireEvent.click(screen.getByText("Select all resources"));
+
+const confirmationState = () =>
+  screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }).getAttribute("aria-checked");
+const resourceCheckbox = (name: string) =>
+  screen.getByRole("checkbox", { name: `Select resource: ${name}` });
+const grantsOf = (name: string) =>
+  resourceCheckbox(name).closest("tr")?.querySelector('td[data-label="Grants"]')?.textContent;
 
 async function importThroughDialog(title: string) {
   fireEvent.click(screen.getByRole("button", { name: "Import members" }));
@@ -1262,5 +1270,50 @@ describe("@dopusk/web catalog-import possible duplicates", () => {
     expect(
       screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }).getAttribute("aria-checked"),
     ).toBe("false");
+  });
+
+  it("does not restore a confirmation when an earlier selection comes back", async () => {
+    const submissions = renderDuplicateImport([11, 12]);
+
+    await screen.findByRole("row", { name: /mira\.q/ });
+    fireEvent.click(resourceCheckbox("Docs Portal"));
+    await waitFor(() => expect(peopleCounts()).toEqual(["2", "1"]));
+    toggleConfirmation();
+    expect(peopleCounts()).toEqual(["3", "0"]);
+
+    fireEvent.click(resourceCheckbox("Docs Portal"));
+    await waitFor(() => expect(peopleCounts()).toEqual(["3", "2"]));
+    fireEvent.click(resourceCheckbox("Docs Portal"));
+
+    expect(confirmationState()).toBe("false");
+    expect(peopleCounts()).toEqual(["2", "1"]);
+    await importThroughDialog("Import 3 access grants?");
+    await waitFor(() => expect(submissions).toEqual([{ entitlementIds: [11] }]));
+  });
+
+  it("drops the confirmation when every resource is cleared and selected again", async () => {
+    renderDuplicateImport([11, 12]);
+
+    await screen.findByRole("row", { name: /mira\.q/ });
+    toggleConfirmation();
+    expect(peopleCounts()).toEqual(["5", "0"]);
+
+    toggleAllResources();
+    await waitFor(() => expect(peopleCounts()).toEqual(["0", "0"]));
+    toggleAllResources();
+
+    expect(confirmationState()).toBe("false");
+    expect(peopleCounts()).toEqual(["3", "2"]);
+  });
+
+  it("adds held back grants only to the rows of selected resources", async () => {
+    renderDuplicateImport([11, 12]);
+
+    await screen.findByRole("row", { name: /mira\.q/ });
+    fireEvent.click(resourceCheckbox("Docs Portal"));
+    await waitFor(() => expect(peopleCounts()).toEqual(["2", "1"]));
+    toggleConfirmation();
+
+    expect([grantsOf("Core Repository"), grantsOf("Docs Portal")]).toEqual(["4", "1"]);
   });
 });
