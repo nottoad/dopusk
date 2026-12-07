@@ -482,6 +482,8 @@ describe("Catalog member import HTTP API (/api/admin/catalog/import/members/*)",
         },
       ],
       orphans: ORPHANS(),
+      // One member is matched to an existing person by email.
+      newPeople: TEAM_SIZE - 1,
       termRange: { perpetualCount: 3, minDays: 7, maxDays: 30 },
     });
 
@@ -1183,6 +1185,7 @@ describe("Catalog member import HTTP API: GitLab access level filtering", () => 
         },
       ],
       orphans: expectedOrphans,
+      newPeople: 3,
       termRange: { perpetualCount: 1 },
     });
 

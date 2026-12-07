@@ -828,6 +828,7 @@ describe("core member import: people resolution", () => {
         },
       ],
       orphans: expectedOrphans,
+      newPeople: 2,
       termRange: { perpetualCount: 1 },
     });
 
