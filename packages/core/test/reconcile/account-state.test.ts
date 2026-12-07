@@ -54,7 +54,13 @@ describe("account state drift observation", () => {
     return (
       await tdb.ownerDb
         .insertInto("person")
-        .values({ login, full_name: login, email, status })
+        .values({
+          login,
+          full_name: login,
+          email,
+          status,
+          disabled_at: status === "disabled" ? snapshotAt : null,
+        })
         .returning("id")
         .executeTakeFirstOrThrow()
     ).id;

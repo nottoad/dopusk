@@ -12,6 +12,14 @@ import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } fro
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import type { OutboxService, WorkerLogger } from "../outbox";
+import {
+  type AccountStateDetails,
+  type AccountStateObservation,
+  loadActiveAdminProtection,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
+  observeAccountStateDrift,
+} from "./account-state";
 import { groupEnforceBlock } from "./group-membership";
 import { normalizeReconcileMode, resolveEffectiveReconcileMode } from "./mode";
 import { type ObjectDriftDetails, type ObjectObservations, observeObjectDrift } from "./object";
@@ -25,6 +33,7 @@ export interface ReconcileNotifierEvent {
     extraCount: number;
     missingCount: number;
     objectCount: number;
+    accountCount: number;
   };
 }
 
@@ -34,6 +43,7 @@ export interface ReconcileDriftDetails extends ObjectDriftDetails {
   readonly level?: { readonly actual: string; readonly expected: string };
   readonly account_missing?: true;
   readonly actualLevel?: string;
+  readonly accountState?: AccountStateDetails;
 }
 
 export interface ReconcileRunOptions {
@@ -42,6 +52,7 @@ export interface ReconcileRunOptions {
   readonly accountDirectory?: ConnectorSchema["accountDirectory"];
   readonly schema?: ConnectorSchema;
   readonly snapshotAt?: Date;
+  readonly protectedAccounts?: readonly string[];
   readonly membershipProtectedAccounts?: readonly string[];
   // Matched by login and external id only, like connection.import.excludeAccounts in the import.
   readonly excludedAccounts?: readonly string[];
@@ -60,9 +71,11 @@ export type ReconcileRunResult =
       readonly extraFound: number;
       readonly missingFound: number;
       readonly objectFound: number;
+      readonly accountFound: number;
       readonly newExtraFound: number;
       readonly newMissingFound: number;
       readonly newObjectFound: number;
+      readonly newAccountFound: number;
       readonly enforced: number;
     };
 
@@ -73,10 +86,12 @@ interface ReconcileCounts {
   extraFound: number;
   missingFound: number;
   objectFound: number;
+  accountFound: number;
   newExtraFound: number;
   newNotifiableExtraFound: number;
   newMissingFound: number;
   newObjectFound: number;
+  newAccountFound: number;
 }
 
 interface ReconcileTarget {
@@ -110,7 +125,7 @@ export function parseDriftDetails(raw: Json): ReconcileDriftDetails {
   if (!isPlainRecord(raw)) {
     return {};
   }
-  const { level, roles } = raw;
+  const { level, roles, accountState } = raw;
   return {
     ...(isPlainRecord(level) &&
     typeof level.actual === "string" &&
@@ -125,6 +140,16 @@ export function parseDriftDetails(raw: Json): ReconcileDriftDetails {
           roles: {
             missing: roles.missing.filter((role): role is string => typeof role === "string"),
             extra: roles.extra.filter((role): role is string => typeof role === "string"),
+          },
+        }
+      : {}),
+    ...(isPlainRecord(accountState) &&
+    typeof accountState.actualEnabled === "boolean" &&
+    typeof accountState.expectedEnabled === "boolean"
+      ? {
+          accountState: {
+            actualEnabled: accountState.actualEnabled,
+            expectedEnabled: accountState.expectedEnabled,
           },
         }
       : {}),
@@ -143,6 +168,9 @@ function driftDetailsKey(details: ReconcileDriftDetails): string {
   }
   if (details.roles !== undefined) {
     return JSON.stringify([details.roles.missing, details.roles.extra]);
+  }
+  if (details.accountState !== undefined) {
+    return `account:${details.accountState.actualEnabled}:${details.accountState.expectedEnabled}`;
   }
   return "none";
 }
@@ -216,27 +244,9 @@ function missingDetails(
   return { level: { actual, expected: expectedLevel } };
 }
 
-export function normalizeProtectedAccounts(values: readonly string[]): ReadonlySet<string> {
-  return new Set(
-    values.map((value) => value.trim().toLowerCase()).filter((value) => value.length > 0),
-  );
-}
-
-// The connectors match protected accounts by id, login and email; the email comes from the
-// snapshot, as the connector reported it.
-export function isProtectedAccount(
-  account: { external_id: string; login: string | null },
-  email: string | undefined,
-  protectedSet: ReadonlySet<string>,
-): boolean {
-  if (protectedSet.size === 0) {
-    return false;
-  }
-  const identifiers = [account.external_id, account.login ?? undefined, email].filter(
-    (identifier): identifier is string => identifier !== undefined,
-  );
-  return identifiers.some((identifier) => protectedSet.has(identifier.trim().toLowerCase()));
-}
+export const normalizeProtectedAccounts = normalizeAccountIdentifiers;
+export const isProtectedAccount = matchesAccountIdentifierSet;
+export { loadActiveAdminProtection };
 
 function pairKey(personId: string, entitlementId: string): string {
   return `${personId}:${entitlementId}`;
@@ -488,46 +498,69 @@ async function applyObservations(
   trx: Trx,
   input: {
     runId: string;
+    systemId: string;
     entitlementIds: readonly string[];
     now: Date;
     extra: ReadonlyMap<string, ExtraObservation>;
     missing: ReadonlyMap<string, MissingObservation>;
     objects: ObjectObservations;
+    accounts: ReadonlyMap<string, AccountStateObservation>;
+    inFlightAccountIds: ReadonlySet<string>;
   },
 ): Promise<ReconcileCounts> {
-  const openDrifts = await trx
-    .selectFrom("drift_event")
-    .select([
-      "id",
-      "kind",
-      "entitlement_id",
-      "external_account_id",
-      "grant_id",
-      "details",
-      "last_error",
-    ])
-    .where("resolved_at", "is", null)
-    .where("entitlement_id", "in", [...input.entitlementIds])
-    .execute();
+  const [openDrifts, openAccountDrifts] = await Promise.all([
+    input.entitlementIds.length > 0
+      ? trx
+          .selectFrom("drift_event")
+          .select([
+            "id",
+            "kind",
+            "entitlement_id",
+            "external_account_id",
+            "grant_id",
+            "details",
+            "last_error",
+          ])
+          .where("resolved_at", "is", null)
+          .where("entitlement_id", "in", [...input.entitlementIds])
+          .execute()
+      : Promise.resolve([]),
+    trx
+      .selectFrom("drift_event")
+      .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+      .select([
+        "drift_event.id",
+        "drift_event.external_account_id",
+        "drift_event.details",
+        "drift_event.last_error",
+      ])
+      .where("drift_event.resolved_at", "is", null)
+      .where("drift_event.kind", "=", "account")
+      .where("external_account.system_id", "=", input.systemId)
+      .execute(),
+  ]);
 
   const counts: ReconcileCounts = {
     entitlementsChecked: input.entitlementIds.length,
     extraFound: input.extra.size,
     missingFound: input.missing.size,
     objectFound: [...input.objects.values()].filter((observation) => observation !== null).length,
+    accountFound: input.accounts.size,
     newExtraFound: 0,
     newNotifiableExtraFound: 0,
     newMissingFound: 0,
     newObjectFound: 0,
+    newAccountFound: 0,
   };
 
   const stillOpenExtra = new Set<string>();
   const stillOpenMissing = new Set<string>();
   const stillOpenObjects = new Set<string>();
+  const stillOpenAccounts = new Set<string>();
   const inserted: {
     run_id: string;
-    entitlement_id: string;
-    kind: "extra" | "missing" | "object";
+    entitlement_id: string | null;
+    kind: "extra" | "missing" | "object" | "account";
     external_account_id: string | null;
     grant_id: string | null;
     detected_at: Date;
@@ -545,6 +578,9 @@ async function applyObservations(
   };
 
   for (const drift of openDrifts) {
+    if (drift.entitlement_id === null) {
+      continue;
+    }
     if (drift.kind === "extra") {
       const accountId = drift.external_account_id;
       const key = accountId === null ? undefined : extraKey(drift.entitlement_id, accountId);
@@ -605,6 +641,31 @@ async function applyObservations(
     }
   }
 
+  for (const drift of openAccountDrifts) {
+    const accountId = drift.external_account_id;
+    if (accountId === null) {
+      await closeDisappeared(drift.id);
+      continue;
+    }
+    if (input.inFlightAccountIds.has(accountId)) {
+      continue;
+    }
+    const observed = input.accounts.get(accountId);
+    if (!observed) {
+      await closeDisappeared(drift.id);
+      continue;
+    }
+    stillOpenAccounts.add(accountId);
+    if (driftDetailsKey(parseDriftDetails(drift.details)) !== driftDetailsKey(observed.details)) {
+      await trx
+        .updateTable("drift_event")
+        .set({ details: JSON.stringify(observed.details), last_error: null })
+        .where("id", "=", drift.id)
+        .where("resolved_at", "is", null)
+        .execute();
+    }
+  }
+
   for (const [key, observation] of input.extra) {
     if (stillOpenExtra.has(key)) {
       continue;
@@ -655,6 +716,22 @@ async function applyObservations(
       last_error: observation.lastError,
     });
     counts.newObjectFound += 1;
+  }
+
+  for (const [accountId, observation] of input.accounts) {
+    if (stillOpenAccounts.has(accountId) || input.inFlightAccountIds.has(accountId)) {
+      continue;
+    }
+    inserted.push({
+      run_id: input.runId,
+      entitlement_id: null,
+      kind: "account",
+      external_account_id: accountId,
+      grant_id: null,
+      detected_at: input.now,
+      details: JSON.stringify(observation.details),
+    });
+    counts.newAccountFound += 1;
   }
 
   if (inserted.length > 0) {
@@ -712,6 +789,10 @@ async function enqueueEnforceTasks(
         requestedBy: null,
       });
       enforced += 1;
+      continue;
+    }
+
+    if (drift.kind === "account" || drift.entitlement_id === null) {
       continue;
     }
 
@@ -796,50 +877,61 @@ export async function runSystemReconcile(
       ).map((row) => parseTarget(row, options));
       const protectedSet = normalizeProtectedAccounts(options.membershipProtectedAccounts ?? []);
 
-      let counts: ReconcileCounts = {
-        entitlementsChecked: 0,
-        extraFound: 0,
-        missingFound: 0,
-        objectFound: 0,
-        newExtraFound: 0,
-        newNotifiableExtraFound: 0,
-        newMissingFound: 0,
-        newObjectFound: 0,
-      };
-      let enforced = 0;
-      if (targets.length > 0) {
-        const observed = await observeDrift(trx, systemId, targets, protectedSet, options, now);
-        counts = await applyObservations(trx, {
-          runId: run.id,
-          entitlementIds: targets.map((target) => target.id),
+      const [observedEntitlements, observedAccounts] = await Promise.all([
+        targets.length > 0
+          ? observeDrift(trx, systemId, targets, protectedSet, options, now)
+          : Promise.resolve({
+              extra: new Map<string, ExtraObservation>(),
+              missing: new Map<string, MissingObservation>(),
+              objects: new Map() as ObjectObservations,
+              groups: new Map<string, Json>(),
+            }),
+        observeAccountStateDrift(trx, {
+          systemId,
+          accountDirectory: options.accountDirectory,
+          snapshotAt: options.snapshotAt,
           now,
-          extra: observed.extra,
-          missing: observed.missing,
-          objects: observed.objects,
-        });
-        if (options.outbox) {
-          const enforceTargets = targets.filter(
-            (target) =>
-              resolveEffectiveReconcileMode({
-                entitlementMode: target.reconcileMode,
-                systemCeiling: options.ceiling,
-              }).mode === "enforce" &&
-              !groupEnforceBlock(
-                options.schema,
-                target.object === null ? undefined : observed.groups.get(target.object),
-              ),
-          );
-          const applyTargets = options.schema?.capabilities.includes("ensureEntitlement")
-            ? enforceTargets.filter((target) => target.objectRef !== undefined)
-            : [];
-          enforced = await enqueueEnforceTasks(
-            trx,
-            options.outbox,
-            enforceTargets.map((target) => target.id),
-            new Map(applyTargets.map((target) => [target.id, target.revision])),
-            observed.objects,
-          );
-        }
+          protectedAccounts: options.protectedAccounts,
+          membershipProtectedAccounts: options.membershipProtectedAccounts,
+          excludedAccounts: options.excludedAccounts,
+        }),
+      ]);
+
+      const counts = await applyObservations(trx, {
+        runId: run.id,
+        systemId,
+        entitlementIds: targets.map((target) => target.id),
+        now,
+        extra: observedEntitlements.extra,
+        missing: observedEntitlements.missing,
+        objects: observedEntitlements.objects,
+        accounts: observedAccounts.observations,
+        inFlightAccountIds: observedAccounts.inFlightAccountIds,
+      });
+
+      let enforced = 0;
+      if (targets.length > 0 && options.outbox) {
+        const enforceTargets = targets.filter(
+          (target) =>
+            resolveEffectiveReconcileMode({
+              entitlementMode: target.reconcileMode,
+              systemCeiling: options.ceiling,
+            }).mode === "enforce" &&
+            !groupEnforceBlock(
+              options.schema,
+              target.object === null ? undefined : observedEntitlements.groups.get(target.object),
+            ),
+        );
+        const applyTargets = options.schema?.capabilities.includes("ensureEntitlement")
+          ? enforceTargets.filter((target) => target.objectRef !== undefined)
+          : [];
+        enforced = await enqueueEnforceTasks(
+          trx,
+          options.outbox,
+          enforceTargets.map((target) => target.id),
+          new Map(applyTargets.map((target) => [target.id, target.revision])),
+          observedEntitlements.objects,
+        );
       }
 
       await trx
@@ -851,6 +943,7 @@ export async function runSystemReconcile(
           extra_found: counts.extraFound,
           missing_found: counts.missingFound,
           object_found: counts.objectFound,
+          account_found: counts.accountFound,
           enforced,
         })
         .where("id", "=", run.id)
@@ -859,7 +952,11 @@ export async function runSystemReconcile(
       const { newNotifiableExtraFound, ...runCounts } = counts;
       if (
         options.notify &&
-        newNotifiableExtraFound + counts.newMissingFound + counts.newObjectFound > 0
+        newNotifiableExtraFound +
+          counts.newMissingFound +
+          counts.newObjectFound +
+          counts.newAccountFound >
+          0
       ) {
         await options.notify(trx, {
           event: "drift.detected",
@@ -870,6 +967,7 @@ export async function runSystemReconcile(
             extraCount: newNotifiableExtraFound,
             missingCount: counts.newMissingFound,
             objectCount: counts.newObjectFound,
+            accountCount: counts.newAccountFound,
           },
         });
       }

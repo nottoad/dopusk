@@ -54,7 +54,7 @@ export const notify = {
 
   "notify.drift.detected.title": "Drift detected: {system}",
   "notify.drift.detected.body":
-    "Run on {date}: extra access: {extraCount}, missing access: {missingCount}, group settings: {objectCount}. Review items in Reconciliation.",
+    "Run on {date}: extra access: {extraCount}, missing access: {missingCount}, group settings: {objectCount}, accounts: {accountCount}. Review items in Reconciliation.",
 
   "notify.drift.extra_removed.title": "Extra access removed: {resource}",
   "notify.drift.extra_removed.body":

@@ -2630,6 +2630,47 @@ describe("worker ensure_account and disable_account handlers", () => {
   }, 15_000);
 
   it("disable_account reaches the connector when disabled_at is already filled for drift enforcement", async () => {
+    const driftConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: driftConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async () => {},
+    });
+    const handler = registry.getInternal("disable_account");
+    if (!handler) throw new Error("Missing disable_account handler");
+
     const person = await tdb.appDb
       .insertInto("person")
       .values({
@@ -2658,18 +2699,37 @@ describe("worker ensure_account and disable_account handlers", () => {
 
     clock.advanceBy(60_000);
     const disableCallsBefore = idpConnector.disableCalls;
-    const task = await tdb.appDb.transaction().execute((trx) =>
-      enqueueOutboxTask(trx, apiBoss, {
+    const res = await handler.execute(
+      {
+        id: "999004",
         operation: "disable_account",
-        personId: person.id,
-        systemId: idpSystemId,
+        grant_id: null,
+        person_id: person.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
         payload: { driftEventId: 1 },
-      }),
+        idempotency_key: `disable_account:${person.id}:${idpSystemId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      {
+        db: tdb.appDb,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 1,
+      },
     );
-    const res = await waitForTaskDoneOrFailed(tdb, task.id);
 
-    expect(res.status).toBe("done");
-    expect(res.result).toEqual({ result: "changed", externalId: acc.externalId });
+    expect(res).toEqual({ result: "changed", externalId: acc.externalId });
     expect(idpConnector.disableCalls).toBe(disableCallsBefore + 1);
     expect(acc.enabled).toBe(false);
 

@@ -60,6 +60,9 @@ try {
       externalObject: "/dev-team/backend",
     });
     const drift = createDriftItem();
+    if (!drift.entitlement) {
+      throw new Error("Expected entitlement on default drift mock");
+    }
     drift.entitlement = {
       ...drift.entitlement,
       code: "dev-team-backend-developer-operations-and-maintenance",

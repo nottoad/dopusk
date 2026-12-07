@@ -4,6 +4,7 @@ export {
 } from "./mode";
 export {
   isProtectedAccount,
+  loadActiveAdminProtection,
   normalizeProtectedAccounts,
   parseDriftDetails,
   type ReconcileNotifierEvent,

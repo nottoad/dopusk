@@ -86,6 +86,17 @@ function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boole
   );
 }
 
+function isDriftDisableTask(task: OutboxTaskFor<"disable_account">): boolean {
+  if (!isPlainRecord(task.payload)) {
+    return false;
+  }
+  const driftEventId = task.payload.driftEventId;
+  return (
+    (typeof driftEventId === "number" && Number.isFinite(driftEventId)) ||
+    (typeof driftEventId === "string" && driftEventId.trim().length > 0)
+  );
+}
+
 interface TokenAccountConnector {
   getTokenAccount(): Promise<(ConnectorAccount & { readonly email?: string }) | undefined>;
 }
@@ -809,8 +820,9 @@ export function registerAccountHandlers(
           .where("id", "=", task.personId)
           .forShare()
           .executeTakeFirst();
-        if (isOffboardingDisableTask(task) && person?.status !== "disabled") {
-          // Reactivated before this offboarding task (or its retry) ran: leave account active.
+        const isDriftTask = isDriftDisableTask(task);
+        if ((isOffboardingDisableTask(task) || isDriftTask) && person?.status !== "disabled") {
+          // Reactivated before this offboarding/drift task (or its retry) ran: leave account active.
           return {
             taskResult: {
               result: "skipped" as const,
@@ -841,7 +853,7 @@ export function registerAccountHandlers(
         const accountLabel = account.login ?? account.external_id;
         const personEmail = person?.email ?? null;
 
-        if (account.disabled_at !== null) {
+        if (account.disabled_at !== null && !isDriftTask) {
           if (!removeUnmanagedAccess) {
             return {
               taskResult: {
@@ -1026,7 +1038,7 @@ export function registerAccountHandlers(
           schema,
           personEmail,
         );
-        if (protection.accountProtected) {
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
             code: "protected_account",
           });
@@ -1064,7 +1076,12 @@ export function registerAccountHandlers(
         let directRolesError: DirectRoleFailure | undefined;
         let hasRetryableFailure = false;
 
-        if (!accountMissing && removeUnmanagedAccess && !protection.membershipsSkipped) {
+        if (
+          !accountMissing &&
+          removeUnmanagedAccess &&
+          !protection.membershipsSkipped &&
+          !isDriftTask
+        ) {
           const directRoles = await removeAccountDirectRoles({
             connector,
             account: connectorAccount,

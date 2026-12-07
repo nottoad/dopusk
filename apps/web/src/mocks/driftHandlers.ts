@@ -512,10 +512,10 @@ export function createDriftDevHandlers(): HttpHandler[] {
       const openParam = url.searchParams.get("open");
 
       const items = driftItems.filter((item) => {
-        if (system && item.entitlement.system.code !== system) return false;
+        if (system && item.system.code !== system) return false;
         if (kind && item.kind !== kind) return false;
         if (managedBy && item.managedBy !== managedBy) return false;
-        if (entitlement && String(item.entitlement.id) !== entitlement) return false;
+        if (entitlement && String(item.entitlement?.id ?? "") !== entitlement) return false;
         if (openParam === "true" && item.resolution) return false;
         if (openParam === "false" && !item.resolution) return false;
         return true;
@@ -557,7 +557,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
       const systems = [KEYCLOAK_SYS, GITLAB_SYS, GRAFANA_SYS].map((sys) => {
         const lastRun = runs.find((r) => r.system.code === sys.code);
         const openDriftCount = driftItems.filter(
-          (d) => !d.resolution && d.entitlement.system.code === sys.code,
+          (d) => !d.resolution && d.system.code === sys.code,
         ).length;
         return {
           system: sys,

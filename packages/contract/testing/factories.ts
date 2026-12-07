@@ -836,15 +836,21 @@ export function createImportMembersApplyResponse(
 }
 
 export function createDriftItem(overrides: Partial<DriftItem> = {}): DriftItem {
+  const system = overrides.system ?? overrides.entitlement?.system ?? createSystemSummaryRef();
+  const entitlement =
+    "entitlement" in overrides
+      ? overrides.entitlement
+      : {
+          id: 10,
+          code: "grafana-editor",
+          name: "Grafana Editor",
+          system,
+        };
   return {
     id: 401,
     kind: "extra",
-    entitlement: {
-      id: 10,
-      code: "grafana-editor",
-      name: "Grafana Editor",
-      system: createSystemSummaryRef(),
-    },
+    system,
+    ...(entitlement !== undefined ? { entitlement } : {}),
     effectiveMode: "observe",
     managedBy: "dopusk",
     account: {
@@ -878,6 +884,7 @@ export function createReconcileRun(overrides: Partial<ReconcileRun> = {}): Recon
     extraFound: 1,
     missingFound: 0,
     objectFound: 0,
+    accountFound: 0,
     enforced: 0,
     ...overrides,
   };

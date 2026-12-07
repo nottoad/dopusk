@@ -142,7 +142,7 @@ export interface DopuskAuditChainHead {
 export interface DriftEvent {
   details: Generated<Json>;
   detected_at: Generated<Timestamp>;
-  entitlement_id: Int8;
+  entitlement_id: Int8 | null;
   external_account_id: Int8 | null;
   grant_id: Int8 | null;
   id: Generated<Int8>;
@@ -260,6 +260,7 @@ export interface Person {
 }
 
 export interface ReconcileRun {
+  account_found: Generated<number>;
   ceiling: string;
   enforced: Generated<number>;
   entitlements_checked: Generated<number>;

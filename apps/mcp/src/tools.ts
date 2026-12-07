@@ -121,7 +121,7 @@ export function createTools({ db, config, clock, boss }: McpToolsOptions) {
     ),
     defineTool(
       "list_drift",
-      "List reconciliation drift, including differences in catalog group settings. Requires an administrator.",
+      "List reconciliation drift, including differences in catalog group settings and linked account state. Requires an administrator.",
       "mcp:drift",
       driftListQuerySchema.strict(),
       (actor, input) => listDrift(db, actor, input, { config }),

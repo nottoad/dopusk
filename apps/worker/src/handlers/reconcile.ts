@@ -218,6 +218,11 @@ export function withReconcileAfterSnapshot(
       defaults,
       schema,
     });
+    const configuredProtectedAccounts = Array.isArray(systemConfig.connection?.protectedAccounts)
+      ? systemConfig.connection.protectedAccounts.filter(
+          (value): value is string => typeof value === "string" && value.trim().length > 0,
+        )
+      : [];
 
     const result = await runSystemReconcile(ctx.db, systemId, {
       clock: ctx.clock,
@@ -228,6 +233,7 @@ export function withReconcileAfterSnapshot(
       accountDirectory: schema?.accountDirectory,
       schema,
       snapshotAt,
+      protectedAccounts: [...defaults.identifiers, ...configuredProtectedAccounts],
       membershipProtectedAccounts,
       excludedAccounts: [...excludedImportAccounts(systemConfig.connection)],
       outbox,

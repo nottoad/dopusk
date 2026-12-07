@@ -22,7 +22,11 @@ import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
-import { isProtectedAccount, normalizeProtectedAccounts } from "../reconcile";
+import {
+  isProtectedAccount,
+  loadActiveAdminProtection,
+  normalizeProtectedAccounts,
+} from "../reconcile";
 import { getSettings } from "../settings";
 import { requireDriftAdmin } from "./access";
 import { extractSnapshotEmail, loadDriftItemById, toSystemRef } from "./read";
@@ -174,6 +178,7 @@ async function assertNotProtectedAccountForEnforce(
     targetAccount: { external_id: string; login: string | null } | undefined;
     protectedAccounts: readonly string[];
     connection?: Readonly<Record<string, unknown>>;
+    extraEmails?: readonly string[];
   },
 ): Promise<void> {
   if (!input.targetAccount) return;
@@ -185,14 +190,16 @@ async function assertNotProtectedAccountForEnforce(
     .where("parent_external_id", "=", "")
     .where("external_id", "=", input.targetAccount.external_id)
     .executeTakeFirst();
-  if (
+  const isProtectedForEmail = (snapshotEmail?: string): boolean =>
     isDriftAccountProtected({
-      account: input.targetAccount,
+      account: input.targetAccount as { external_id: string; login: string | null },
       snapshotAttrs: snapshotObj?.attrs,
+      snapshotEmail,
       protectedAccounts: input.protectedAccounts,
       connection: input.connection,
-    })
-  ) {
+    });
+  const extraProtected = (input.extraEmails ?? []).some((email) => isProtectedForEmail(email));
+  if (isProtectedForEmail() || extraProtected) {
     throw new AppError("conflict", "Protected accounts cannot be modified", {
       reason: "protected_account",
     });
@@ -266,12 +273,14 @@ async function acceptDriftAttempt(
               .where("id", "=", drift.grant_id)
               .executeTakeFirst()
           : Promise.resolve(undefined),
-        trx
-          .selectFrom("entitlement")
-          .selectAll()
-          .where("id", "=", drift.entitlement_id)
-          .forShare()
-          .executeTakeFirstOrThrow(),
+        drift.entitlement_id !== null
+          ? trx
+              .selectFrom("entitlement")
+              .selectAll()
+              .where("id", "=", drift.entitlement_id)
+              .forShare()
+              .executeTakeFirstOrThrow()
+          : Promise.resolve(undefined),
       ]);
 
       const account =
@@ -301,7 +310,12 @@ async function acceptDriftAttempt(
           reason: "object_not_acceptable",
         });
       }
-      if (drift.kind !== "extra") {
+      if (drift.kind === "account") {
+        throw new AppError("conflict", "Account state drift cannot be accepted", {
+          reason: "account_not_acceptable",
+        });
+      }
+      if (drift.kind !== "extra" || !entitlement) {
         throw new AppError("conflict", "Missing access drift cannot be accepted", {
           reason: "missing_not_acceptable",
         });
@@ -568,7 +582,7 @@ export async function enforceDrift(
         drift.external_account_id !== null
           ? trx
               .selectFrom("external_account")
-              .select(["id", "external_id", "login", "person_id"])
+              .select(["id", "system_id", "external_id", "login", "person_id"])
               .where("id", "=", drift.external_account_id)
               .forUpdate()
               .executeTakeFirst()
@@ -582,11 +596,13 @@ export async function enforceDrift(
               .executeTakeFirst()
           : Promise.resolve(undefined),
         objectEntitlement ??
-          trx
-            .selectFrom("entitlement")
-            .select(["id", "system_id", "code", "name", "revision"])
-            .where("id", "=", drift.entitlement_id)
-            .executeTakeFirstOrThrow(),
+          (drift.entitlement_id !== null
+            ? trx
+                .selectFrom("entitlement")
+                .select(["id", "system_id", "code", "name", "revision"])
+                .where("id", "=", drift.entitlement_id)
+                .executeTakeFirstOrThrow()
+            : Promise.resolve(undefined)),
       ]);
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
@@ -602,10 +618,15 @@ export async function enforceDrift(
         });
       }
 
+      const systemId = entitlement?.system_id ?? account?.system_id;
+      if (systemId === undefined) {
+        throw new AppError("internal", "Drift item has no target system");
+      }
+
       const system = await trx
         .selectFrom("target_system")
         .select(["id", "code", "name", "connector_type"])
-        .where("id", "=", entitlement.system_id)
+        .where("id", "=", systemId)
         .executeTakeFirstOrThrow();
 
       const targetAccount =
@@ -619,12 +640,70 @@ export async function enforceDrift(
               .executeTakeFirst()
           : undefined);
 
+      let accountOperation: "enable_account" | "disable_account" | undefined;
       if (drift.kind === "object") {
         const schemas = options.schemas ?? {};
         const schema = Object.hasOwn(schemas, system.code) ? schemas[system.code] : undefined;
         if (!schema?.capabilities.includes("ensureEntitlement")) {
           throw new AppError("conflict", "The connector cannot apply catalog settings", {
             reason: "apply_not_supported",
+          });
+        }
+      } else if (drift.kind === "account") {
+        if (!account || account.person_id === null) {
+          throw new AppError("conflict", "Drift item has no linked account", {
+            reason: "no_external_account",
+          });
+        }
+        const [personRow, activeAdmins] = await Promise.all([
+          trx
+            .selectFrom("person")
+            .select(["id", "status", "email"])
+            .where("id", "=", account.person_id)
+            .forShare()
+            .executeTakeFirst(),
+          loadActiveAdminProtection(trx, clock.now()),
+        ]);
+        if (!personRow) {
+          throw new AppError("not_found", "Person not found");
+        }
+        if (activeAdmins.adminPersonIds.has(account.person_id)) {
+          throw new AppError("conflict", "Protected accounts cannot be modified", {
+            reason: "protected_account",
+          });
+        }
+        const connection = findSystemConnection(
+          options.config.systems,
+          system.code,
+          system.connector_type,
+        );
+        const schemas = options.schemas ?? {};
+        const schema = Object.hasOwn(schemas, system.code)
+          ? schemas[system.code]
+          : getConnectorSchema(system.connector_type, connection);
+        const configuredProtected = Array.isArray(connection?.protectedAccounts)
+          ? connection.protectedAccounts.filter(
+              (value): value is string => typeof value === "string" && value.trim().length > 0,
+            )
+          : [];
+        const personEmail = personRow.email?.trim() || undefined;
+        await assertNotProtectedAccountForEnforce(trx, {
+          systemId: system.id,
+          targetAccount: account,
+          protectedAccounts: [
+            ...(schema?.membershipProtectedAccounts ?? []),
+            ...configuredProtected,
+            ...activeAdmins.adminEmails,
+          ],
+          connection,
+          ...(personEmail !== undefined ? { extraEmails: [personEmail] } : {}),
+        });
+        accountOperation = personRow.status !== "disabled" ? "enable_account" : "disable_account";
+        const requiredCapability =
+          accountOperation === "enable_account" ? "enableAccount" : "disableAccount";
+        if (!schema?.capabilities.includes(requiredCapability)) {
+          throw new AppError("conflict", "The system does not support this account action", {
+            reason: "account_action_not_supported",
           });
         }
       } else {
@@ -665,10 +744,25 @@ export async function enforceDrift(
           });
         }
         if (drift.kind === "object") {
+          if (!entitlement) {
+            throw new AppError("internal", "Object drift item is missing entitlement");
+          }
           return options.outbox.enqueue(trx, {
             operation: "apply_entitlement",
             entitlementId: entitlement.id,
             revision: entitlement.revision,
+            requestedBy: admin.personId,
+          });
+        }
+        if (drift.kind === "account") {
+          if (!account || account.person_id === null || accountOperation === undefined) {
+            throw new AppError("internal", "Account drift item is missing person");
+          }
+          return options.outbox.enqueue(trx, {
+            operation: accountOperation,
+            personId: account.person_id,
+            systemId: system.id,
+            payload: { driftEventId: Number(drift.id) },
             requestedBy: admin.personId,
           });
         }
@@ -696,9 +790,13 @@ export async function enforceDrift(
           mode: "manual",
           operation: task.operation,
           taskId: Number(task.id),
-          entitlementId: Number(entitlement.id),
-          entitlementCode: entitlement.code,
-          entitlementName: entitlement.name,
+          ...(entitlement
+            ? {
+                entitlementId: Number(entitlement.id),
+                entitlementCode: entitlement.code,
+                entitlementName: entitlement.name,
+              }
+            : {}),
           systemCode: system.code,
           systemName: system.name,
           ...(grant ? { grantId: Number(grant.id) } : {}),
@@ -784,15 +882,24 @@ export async function enforceAccountDrift(
 
       let systemOpenDrifts = openDrifts;
       if (openDrifts.length > 0) {
-        const entIds = [...new Set(openDrifts.map((row) => row.entitlement_id))];
-        const systemEnts = await trx
-          .selectFrom("entitlement")
-          .select("id")
-          .where("id", "in", entIds)
-          .where("system_id", "=", account.system_id)
-          .execute();
+        const entIds = [
+          ...new Set(
+            openDrifts.map((row) => row.entitlement_id).filter((id): id is string => id !== null),
+          ),
+        ];
+        const systemEnts =
+          entIds.length > 0
+            ? await trx
+                .selectFrom("entitlement")
+                .select("id")
+                .where("id", "in", entIds)
+                .where("system_id", "=", account.system_id)
+                .execute()
+            : [];
         const systemEntSet = new Set(systemEnts.map((row) => row.id));
-        systemOpenDrifts = openDrifts.filter((row) => systemEntSet.has(row.entitlement_id));
+        systemOpenDrifts = openDrifts.filter(
+          (row) => row.entitlement_id !== null && systemEntSet.has(row.entitlement_id),
+        );
       }
 
       if (systemOpenDrifts.length === 0) {

@@ -337,6 +337,7 @@ describe("core reconcile run", () => {
       extraCount: 2,
       missingCount: 4,
       objectCount: 0,
+      accountCount: 0,
     });
 
     // rerun: same snapshot, same drift, no duplicates, no new notification

@@ -55,7 +55,7 @@ export const notify = {
 
   "notify.drift.detected.title": "Найдены расхождения: {system}",
   "notify.drift.detected.body":
-    "Прогон {date}: лишних прав: {extraCount}, отсутствующих: {missingCount}, расхождений в\u00a0настройках групп: {objectCount}. Проверьте в\u00a0разделе «Сверка».",
+    "Прогон {date}: лишних прав: {extraCount}, отсутствующих: {missingCount}, расхождений в\u00a0настройках групп: {objectCount}, учётных записей: {accountCount}. Проверьте в\u00a0разделе «Сверка».",
 
   "notify.drift.extra_removed.title": "Лишнее право снято: {resource}",
   "notify.drift.extra_removed.body":

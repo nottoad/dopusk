@@ -308,12 +308,13 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
       return next;
     });
     if (item) {
+      const resourceName = item.entitlement?.name ?? getAccountLabel(item);
       toast.showSuccess(
         item.kind === "extra"
-          ? t("drift.enforceExtra.toast", { resource: item.entitlement.name })
+          ? t("drift.enforceExtra.toast", { resource: resourceName })
           : item.kind === "object"
-            ? t("drift.enforceObject.toast", { resource: item.entitlement.name })
-            : t("drift.enforceMissing.toast", { resource: item.entitlement.name }),
+            ? t("drift.enforceObject.toast", { resource: resourceName })
+            : t("drift.enforceMissing.toast", { resource: resourceName }),
       );
     }
     void queryClient.invalidateQueries({ queryKey: driftKeys.all });
