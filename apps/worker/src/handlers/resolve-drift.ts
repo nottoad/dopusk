@@ -241,7 +241,6 @@ export function registerResolveDriftHandler(
         if (
           isDriftAccountProtected({
             account,
-            snapshotAttrs: snapshotAccount?.attrs,
             snapshotEmail,
             protectedAccounts: schema?.membershipProtectedAccounts,
             connection,
