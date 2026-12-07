@@ -1034,6 +1034,16 @@ export function registerAccountHandlers(
 
         let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
         let accountMissing = false;
+        const earlyDirectRoles =
+          removeUnmanagedAccess && !protection.membershipsSkipped
+            ? await removeAccountDirectRoles({
+                connector,
+                account: connectorAccount,
+                systemCode,
+                secretValues,
+                onSecretRejected: deps.onSecretRejected,
+              })
+            : NO_DIRECT_ROLE_REMOVAL;
         try {
           disabled = await disableAccount(connectorAccount);
         } catch (error) {
@@ -1065,13 +1075,7 @@ export function registerAccountHandlers(
         let hasRetryableFailure = false;
 
         if (!accountMissing && removeUnmanagedAccess && !protection.membershipsSkipped) {
-          const directRoles = await removeAccountDirectRoles({
-            connector,
-            account: connectorAccount,
-            systemCode,
-            secretValues,
-            onSecretRejected: deps.onSecretRejected,
-          });
+          const directRoles = earlyDirectRoles;
           removedDirectRoles = directRoles.removedDirectRoles;
           remainingDirectRoles = directRoles.remainingDirectRoles;
           directRolesError = directRoles.error;
