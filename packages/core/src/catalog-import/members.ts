@@ -1086,6 +1086,19 @@ export async function previewMemberImport(
   };
 }
 
+function assertSnapshotPresent(
+  meta: { snapshotMissing: boolean; snapshotAt: Date | null },
+  systemCode: string,
+): void {
+  if (meta.snapshotMissing || meta.snapshotAt === null) {
+    throw new AppError(
+      "conflict",
+      `System "${systemCode}" has no snapshot yet; refresh it before importing members`,
+      { reason: "snapshot_missing" },
+    );
+  }
+}
+
 async function applyMemberImportAttempt(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -1101,31 +1114,38 @@ async function applyMemberImportAttempt(
     async ({ trx, audit: record }) => {
       const now = clock.now();
       const ids = [...new Set(entitlementIds)];
+      const previewAccesses = await loadAccesses(trx, ids, false);
+      const previewRules = importRules(previewAccesses, options.config);
+      memberImportOutbox(previewRules, options.outbox);
+      assertSnapshotPresent(
+        await getSystemSnapshotMeta(trx, previewAccesses.systemId),
+        previewAccesses.systemCode,
+      );
+      const previewHierarchy = await loadImportHierarchy(trx, previewAccesses, previewRules, now);
+      const previewSettings = await getSettings(trx);
+      const previewPlan = await loadPlans(
+        trx,
+        previewAccesses.systemId,
+        previewAccesses.systemCode === options.config.auth.identitySystem,
+        previewAccesses.connectorType,
+        previewAccesses.rows,
+        previewSettings,
+        previewRules,
+        previewHierarchy,
+      );
+      const previewPeople = await loadPeople(trx, previewAccesses.systemId, previewPlan, false);
+      // Lock people before entitlements and accounts to match createRequest and snapshot order.
+      const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
+
       const accesses = await loadAccesses(trx, ids, true);
       const rules = importRules(accesses, options.config);
       const outbox = memberImportOutbox(rules, options.outbox);
-      const meta = await getSystemSnapshotMeta(trx, accesses.systemId);
-      if (meta.snapshotMissing || meta.snapshotAt === null) {
-        throw new AppError(
-          "conflict",
-          `System "${accesses.systemCode}" has no snapshot yet; refresh it before importing members`,
-          { reason: "snapshot_missing" },
-        );
-      }
+      assertSnapshotPresent(
+        await getSystemSnapshotMeta(trx, accesses.systemId),
+        accesses.systemCode,
+      );
       const hierarchy = await loadImportHierarchy(trx, accesses, rules, now);
       const settings = await getSettings(trx);
-      const previewPlan = await loadPlans(
-        trx,
-        accesses.systemId,
-        accesses.systemCode === options.config.auth.identitySystem,
-        accesses.connectorType,
-        accesses.rows,
-        settings,
-        rules,
-        hierarchy,
-      );
-      const previewPeople = await loadPeople(trx, accesses.systemId, previewPlan, false);
-      const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
       const plan = await loadPlans(
         trx,
         accesses.systemId,
