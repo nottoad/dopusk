@@ -495,5 +495,106 @@ for (const [locale, catalog] of [
         ).toEqual([]);
       });
     }
+
+    for (const width of [360, 1280]) {
+      test(`${width}px /people/2 merge panel fits without horizontal overflow`, async ({
+        page,
+      }) => {
+        await page.addInitScript(() => {
+          const originalFetch = window.fetch.bind(window);
+          const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+            const input = args[0];
+            const url =
+              typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            if (url.includes("/merge-preview") && url.includes("sourceId=9")) {
+              return new Response(
+                JSON.stringify({
+                  canMerge: false,
+                  blockers: [
+                    { reason: "merge_same_system_account", systemCode: "gitlab" },
+                    { reason: "merge_open_grant_conflict", entitlementId: 10 },
+                    { reason: "merge_open_request", requestId: 214 },
+                    { reason: "merge_person_disabled", personId: 9 },
+                  ],
+                  moves: { accounts: 1, grants: 2, requests: 1, approvals: 0, owners: 0 },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
+            }
+            return originalFetch(...args);
+          };
+          window.fetch = Object.assign(patchedFetch, window.fetch);
+        });
+
+        await openDemoPage(page, "/people/2", width, catalog);
+        expect(await measureLayout(page)).toEqual([]);
+
+        await page
+          .getByRole("button", { name: catalog["people.admin.merge.action"], exact: true })
+          .click();
+        const dialog = page.getByRole("dialog", { name: catalog["people.admin.merge.title"] });
+        await expect(dialog).toBeVisible();
+
+        await dialog.getByPlaceholder(catalog["people.searchPlaceholder"]).fill("maria");
+        await dialog.locator("button.picker-opt").first().click();
+        await expect(
+          dialog.locator("dt", { hasText: catalog["people.admin.merge.countAccounts"] }),
+        ).toBeVisible();
+        await expect(
+          dialog.getByRole("button", { name: catalog["people.admin.merge.confirm"], exact: true }),
+        ).toBeEnabled();
+
+        const moveRowGeometry = await dialog.evaluate((panel) => {
+          const rows = [...panel.querySelectorAll<HTMLElement>("dl > div")];
+          return rows.map((row) => {
+            const dt = row.querySelector("dt")?.getBoundingClientRect();
+            const dd = row.querySelector("dd")?.getBoundingClientRect();
+            return {
+              flexDirection: getComputedStyle(row).flexDirection,
+              sideBySide: Boolean(
+                dt && dd && dt.right <= dd.left && Math.abs(dt.top - dd.top) <= 4,
+              ),
+            };
+          });
+        });
+        expect(moveRowGeometry).toHaveLength(5);
+        for (const row of moveRowGeometry) {
+          expect(row).toEqual({ flexDirection: "row", sideBySide: true });
+        }
+
+        const measurePanel = () =>
+          dialog.evaluate((panel) => {
+            const surfaces = [
+              document.documentElement,
+              panel,
+              ...panel.querySelectorAll(".pnl-b, .pnl-f"),
+            ];
+            const badSurfaces = surfaces.filter((s) => s.scrollWidth > s.clientWidth + 1).length;
+            const panelBox = panel.getBoundingClientRect();
+            const buttons = [...panel.querySelectorAll<HTMLElement>("button")];
+            const clippedButtons = buttons.filter((btn) => {
+              const r = btn.getBoundingClientRect();
+              return r.left < panelBox.left - 1 || r.right > panelBox.right + 1;
+            }).length;
+            return { badSurfaces, clippedButtons };
+          });
+
+        expect(await measurePanel()).toEqual({ badSurfaces: 0, clippedButtons: 0 });
+
+        await dialog
+          .getByRole("button", { name: catalog["people.admin.merge.changeSource"], exact: true })
+          .click();
+        await dialog
+          .getByPlaceholder(catalog["people.searchPlaceholder"])
+          .fill(locale === "ru-RU" ? "svetlana" : "ines");
+        await dialog.locator("button.picker-opt").first().click();
+        await expect(dialog.getByText(catalog["reason.auth.merge_blocked"])).toBeVisible();
+        await expect(
+          dialog.getByRole("button", { name: catalog["people.admin.merge.confirm"], exact: true }),
+        ).toBeDisabled();
+
+        expect(await measurePanel()).toEqual({ badSurfaces: 0, clippedButtons: 0 });
+      });
+    }
   });
 }

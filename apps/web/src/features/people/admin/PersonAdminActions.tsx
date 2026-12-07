@@ -8,6 +8,7 @@ export interface PersonAdminActionsProps {
   me: MeResponse | undefined;
   isOwnPage: boolean;
   onEditClick: () => void;
+  onMergeClick: () => void;
   onReactivateClick: () => void;
   onOffboardClick: () => void;
   onOpenOffboardingTab: () => void;
@@ -19,6 +20,7 @@ export function PersonAdminActions({
   me,
   isOwnPage,
   onEditClick,
+  onMergeClick,
   onReactivateClick,
   onOffboardClick,
   onOpenOffboardingTab,
@@ -81,6 +83,9 @@ export function PersonAdminActions({
   return (
     <>
       {editButton}
+      <Button variant="secondary" size="sm" onClick={onMergeClick}>
+        {t("people.admin.merge.action")}
+      </Button>
       <Button variant="danger" size="sm" onClick={onOffboardClick}>
         {t("offboarding.action.start")}
       </Button>
