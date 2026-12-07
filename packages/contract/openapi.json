@@ -25154,6 +25154,25 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
+                                "const": "merge_derived_account_row"
+                              },
+                              "accountId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "accountId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
                                 "const": "merge_owner_request_conflict"
                               },
                               "requestId": {
@@ -25165,6 +25184,25 @@
                             "required": [
                               "reason",
                               "requestId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
+                                "const": "merge_identity_link_untrusted"
+                              },
+                              "accountId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "accountId"
                             ],
                             "additionalProperties": false
                           },
@@ -25553,6 +25591,25 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
+                                "const": "merge_derived_account_row"
+                              },
+                              "accountId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "accountId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
                                 "const": "merge_owner_request_conflict"
                               },
                               "requestId": {
@@ -25564,6 +25621,25 @@
                             "required": [
                               "reason",
                               "requestId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
+                                "const": "merge_identity_link_untrusted"
+                              },
+                              "accountId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "accountId"
                             ],
                             "additionalProperties": false
                           },
@@ -36782,7 +36858,9 @@
                   "merge_open_request",
                   "merge_same_item_decision",
                   "merge_derived_account_grant",
+                  "merge_derived_account_row",
                   "merge_owner_request_conflict",
+                  "merge_identity_link_untrusted",
                   "merge_person_disabled",
                   "person_merged"
                 ]

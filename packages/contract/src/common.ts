@@ -142,7 +142,9 @@ export const REJECTION_REASONS = [
   "merge_open_request",
   "merge_same_item_decision",
   "merge_derived_account_grant",
+  "merge_derived_account_row",
   "merge_owner_request_conflict",
+  "merge_identity_link_untrusted",
   "merge_person_disabled",
   "person_merged",
 ] as const;

@@ -9,7 +9,7 @@ import type { Selectable, Transaction } from "kysely";
 import { sql } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
-import { addressKeepsIdentityLinkTrusted, requireAdmin, type UserActor } from "../auth";
+import { identityLinkTrustedFor, normalizeEmail, requireAdmin, type UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 
@@ -33,6 +33,7 @@ interface MergeEvaluation {
   readonly blockers: PersonMergeBlocker[];
   // What a merge would move from the source to the kept person.
   readonly moves: PersonMergeMoves;
+  readonly keptEmail: string | null;
 }
 
 const OPEN_GRANT_STATUSES = ["pending", "active", "revoking"] as const;
@@ -91,8 +92,9 @@ async function evaluate(
   actor: UserActor,
   target: MergePerson,
   source: MergePerson,
-  connectorSchemas: ConnectorSchemaMap,
+  options: Pick<MergePersonOptions, "connectorSchemas" | "identitySystem">,
 ): Promise<MergeEvaluation> {
+  const { connectorSchemas, identitySystem } = options;
   const targetId = target.id;
   const sourceId = source.id;
   const blockers: PersonMergeBlocker[] = [];
@@ -205,6 +207,31 @@ async function evaluate(
       blockers.push({ reason: "merge_derived_account_grant", grantId: Number(id) });
     }
   }
+  const derivedAccounts = await db
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select(["external_account.id", "target_system.code"])
+    .where("external_account.person_id", "=", sourceId)
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom("access_grant")
+            .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+            .select("access_grant.id")
+            .where("access_grant.person_id", "=", sourceId)
+            .whereRef("entitlement.system_id", "=", "external_account.system_id")
+            .where("access_grant.status", "in", [...OPEN_GRANT_STATUSES]),
+        ),
+      ),
+    )
+    .orderBy("external_account.id")
+    .execute();
+  for (const { id, code } of derivedAccounts) {
+    if (connectorSchemas[code]?.accountDirectory === "derived") {
+      blockers.push({ reason: "merge_derived_account_row", accountId: Number(id) });
+    }
+  }
 
   const ownedRequests = await db
     .selectFrom("request as open_request")
@@ -242,6 +269,34 @@ async function evaluate(
     .execute();
   for (const { id } of ownedRequests) {
     blockers.push({ reason: "merge_owner_request_conflict", requestId: Number(id) });
+  }
+
+  const keptEmail = await resolveKeptEmail(db, target, source);
+  const untrustedLinks = await db
+    .selectFrom("external_account")
+    .innerJoin("person", "person.id", "external_account.person_id")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select("external_account.id")
+    .where("target_system.code", "=", identitySystem)
+    .where("external_account.person_id", "in", [targetId, sourceId])
+    .where((eb) =>
+      eb.and([
+        eb.not(
+          identityLinkTrustedFor(eb, {
+            personIds: [sql.ref("external_account.person_id")],
+            email: sql.ref("person.email"),
+          }),
+        ),
+        identityLinkTrustedFor(eb, {
+          personIds: [sql.val(targetId), sql.val(sourceId)],
+          email: sql.val(keptEmail),
+        }),
+      ]),
+    )
+    .orderBy("external_account.id")
+    .execute();
+  for (const { id } of untrustedLinks) {
+    blockers.push({ reason: "merge_identity_link_untrusted", accountId: Number(id) });
   }
 
   for (const person of [target, source]) {
@@ -342,6 +397,7 @@ async function evaluate(
       approvals,
       owners: entitlementOwners + systemOwners - sharedEntitlements - sharedSystemsOwned,
     },
+    keptEmail,
   };
 }
 
@@ -355,7 +411,7 @@ function fillEmpty(kept: string | null, merged: string | null): string | undefin
 
 // Whether the kept person, an employee or a guest, may take the address under person_email_uq.
 async function addressFreeFor(
-  trx: Transaction<DB>,
+  db: MergeDb,
   target: MergePerson,
   source: MergePerson,
   email: string,
@@ -363,7 +419,7 @@ async function addressFreeFor(
   if (target.kind !== "employee" && target.kind !== "guest") {
     return true;
   }
-  const holder = await trx
+  const holder = await db
     .selectFrom("person")
     .select("id")
     .where("id", "not in", [target.id, source.id])
@@ -374,13 +430,29 @@ async function addressFreeFor(
   return holder === undefined;
 }
 
+async function resolveKeptEmail(
+  db: MergeDb,
+  target: MergePerson,
+  source: MergePerson,
+): Promise<string | null> {
+  if (target.email !== null) {
+    return target.email;
+  }
+  if (source.email !== null && (await addressFreeFor(db, target, source, source.email))) {
+    return source.email;
+  }
+  return null;
+}
+
 // The identity account that will belong to the kept person and whose sign-in trust rests on the
-// address of its current holder. Read before any row moves.
+// address of its current holder and would drop under the kept person's final address. Read before
+// any row moves.
 async function trustedIdentityLink(
   trx: Transaction<DB>,
   identitySystem: string,
   targetId: string,
   sourceId: string,
+  keptEmail: string | null,
 ): Promise<{ id: string; synced_email: string | null } | undefined> {
   return trx
     .selectFrom("external_account")
@@ -389,7 +461,20 @@ async function trustedIdentityLink(
     .select(["external_account.id", "external_account.synced_email"])
     .where("target_system.code", "=", identitySystem)
     .where("external_account.person_id", "in", [targetId, sourceId])
-    .where(addressKeepsIdentityLinkTrusted)
+    .where((eb) =>
+      eb.and([
+        identityLinkTrustedFor(eb, {
+          personIds: [sql.ref("external_account.person_id")],
+          email: sql.ref("person.email"),
+        }),
+        eb.not(
+          identityLinkTrustedFor(eb, {
+            personIds: [sql.val(targetId), sql.val(sourceId)],
+            email: sql.val(keptEmail),
+          }),
+        ),
+      ]),
+    )
     .executeTakeFirst();
 }
 
@@ -407,13 +492,7 @@ export async function previewPersonMerge(
     .setIsolationLevel("repeatable read")
     .execute(async (trx) => {
       const { target, source } = await loadPeople(trx, targetId, sourceId, false);
-      const { blockers, moves } = await evaluate(
-        trx,
-        admin,
-        target,
-        source,
-        options.connectorSchemas,
-      );
+      const { blockers, moves } = await evaluate(trx, admin, target, source, options);
       return { canMerge: blockers.length === 0, blockers, moves };
     });
 }
@@ -438,23 +517,38 @@ export async function mergePersons(
     },
     async ({ trx, clock, audit: record }) => {
       const { target, source } = await loadPeople(trx, targetId, sourceId, true);
-      const { blockers } = await evaluate(trx, admin, target, source, options.connectorSchemas);
+      if (
+        target.email === null &&
+        source.email !== null &&
+        (target.kind === "employee" || target.kind === "guest")
+      ) {
+        const lockEmail = normalizeEmail(source.email);
+        if (lockEmail) {
+          // Match syncPersonProfiles so a concurrent snapshot cannot take the address after the check.
+          await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`person.email:${lockEmail}`}::text, 0))`.execute(
+            trx,
+          );
+        }
+      }
+      const { blockers, keptEmail } = await evaluate(trx, admin, target, source, options);
       if (blockers.length > 0) {
         throw new AppError("conflict", "The two people cannot be merged", {
           reason: "merge_blocked",
           blockers,
         });
       }
-      const link = await trustedIdentityLink(trx, options.identitySystem, target.id, source.id);
+      const link = await trustedIdentityLink(
+        trx,
+        options.identitySystem,
+        target.id,
+        source.id,
+        keptEmail,
+      );
       const moved = await moveRows(trx, target, source, clock.now());
 
       const profile: Partial<Record<ProfileField, string>> = {};
-      if (
-        target.email === null &&
-        source.email !== null &&
-        (await addressFreeFor(trx, target, source, source.email))
-      ) {
-        profile.email = source.email;
+      if (target.email === null && keptEmail !== null) {
+        profile.email = keptEmail;
       }
       const title = fillEmpty(target.title, source.title);
       if (title !== undefined) {
@@ -469,7 +563,6 @@ export async function mergePersons(
       }
 
       // The kept person now holds another address than the one the link was trusted with.
-      const keptEmail = profile.email ?? target.email;
       if (link && keptEmail !== null && keptEmail.toLowerCase() !== link.synced_email) {
         await trx
           .updateTable("external_account")
@@ -622,11 +715,6 @@ async function moveRows(
     .updateTable("entitlement_cover")
     .set({ created_by: targetId })
     .where("created_by", "=", sourceId)
-    .execute();
-  await trx
-    .updateTable("ssh_certificate")
-    .set({ person_id: targetId })
-    .where("person_id", "=", sourceId)
     .execute();
   await trx
     .updateTable("vpn_device")

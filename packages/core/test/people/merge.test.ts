@@ -644,7 +644,7 @@ describe("admin merges one person into another", () => {
       blockers: [],
       moves: { accounts: 2, grants: 3, requests: 1, approvals: 1, owners: 2 },
     });
-    expect(await referencesTo(source)).toEqual(NO_REFERENCES);
+    expect(await referencesTo(source)).toEqual({ ...NO_REFERENCES, sshCertificates: 1 });
     expect(await referencesTo(kept)).toEqual({
       ...NO_REFERENCES,
       accounts: 2,
@@ -659,7 +659,6 @@ describe("admin merges one person into another", () => {
       outboxRequesters: 2,
       settings: 1,
       covers: 1,
-      sshCertificates: 1,
       vpnDevices: 1,
       vpnPickups: 1,
     });
@@ -846,8 +845,20 @@ describe("admin merges one person into another", () => {
     const closed = await seedEntitlement(systems.vpn, "derived-closed");
     const grant = await seedGrant(source, open, "active");
     await seedGrant(source, closed, "revoked");
+    await seedAccount(systems.vpn, "vpn:derived-open", source);
     await expectRefused({ target, source }, [
       { reason: "merge_derived_account_grant", grantId: Number(grant) },
+    ]);
+  });
+
+  it("refuses an account row of the source in a derived system when it holds no open grant", async () => {
+    const target = await seedPerson("merge.kept.derived-row");
+    const source = await seedPerson("merge.source.derived-row");
+    const closed = await seedEntitlement(systems.vpn, "derived-row-closed");
+    await seedGrant(source, closed, "revoked");
+    const account = await seedAccount(systems.vpn, "vpn:derived-row", source);
+    await expectRefused({ target, source }, [
+      { reason: "merge_derived_account_row", accountId: Number(account) },
     ]);
   });
 
@@ -956,12 +967,17 @@ describe("admin merges one person into another", () => {
   it("shows the same moves and the same blockers in the preview as the merge gives", async () => {
     const target = await seedPerson("merge.kept.preview");
     const source = await seedPerson("merge.source.preview");
+    const third = await seedPerson("merge.third.preview");
     await seedAccount(systems.extA, "preview:source", source);
     await seedAccount(systems.extB, "preview:source-too", source);
     const read = await seedEntitlement(systems.extA, "preview-read");
     const owned = await seedEntitlement(systems.extA, "preview-owned");
     await seedGrant(source, read, "active");
     await seedRequest(source, source, read);
+    const foreign = await seedRequest(third, third, read);
+    const keptForeign = await seedRequest(third, third, owned);
+    await seedApproval(foreign.itemId, source, 1);
+    await seedApproval(keptForeign.itemId, target, 1);
     await db
       .insertInto("entitlement_owner")
       .values([
@@ -981,7 +997,7 @@ describe("admin merges one person into another", () => {
     expect(preview).toEqual({
       canMerge: true,
       blockers: [],
-      moves: { accounts: 2, grants: 1, requests: 1, approvals: 0, owners: 0 },
+      moves: { accounts: 2, grants: 1, requests: 1, approvals: 1, owners: 0 },
     });
     expect(await mergePersons(tdb.appDb, admin, Number(target), Number(source), options())).toEqual(
       preview,
@@ -1082,6 +1098,31 @@ describe("admin merges one person into another", () => {
 
     expect((await syncedEmailOf("idp:link-untrusted")).synced_email).toBeNull();
     expect(await signIn("idp:link-untrusted")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+  });
+
+  it("refuses when merging would make an untrusted sign-in link trusted", async () => {
+    // A third employee holds the address, so the kept person remains without an address.
+    await seedPerson("merge.third.untrusted-kept", { email: "untrusted.shared@example.com" });
+    const target = await seedPerson("merge.kept.untrusted-no-address");
+    const source = await seedPerson("merge.source.untrusted-legacy", {
+      email: "untrusted.shared@example.com",
+      kind: "legacy",
+    });
+    const imported = await seedEntitlement(systems.identity, "link-untrusted-held-import");
+    await seedGrant(source, imported, "active");
+    const account = await seedAccount(systems.identity, "idp:link-untrusted-held", source);
+    expect(await signIn("idp:link-untrusted-held")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+
+    await expectRefused({ target, source }, [
+      { reason: "merge_identity_link_untrusted", accountId: Number(account) },
+    ]);
+    expect(await signIn("idp:link-untrusted-held")).toEqual({
       allowed: false,
       reason: "registration_closed",
     });

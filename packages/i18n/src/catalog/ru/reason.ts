@@ -304,8 +304,12 @@ export const reason = {
   "reason.auth.merge_same_item_decision": "Оба сотрудника решили одну и\u00a0ту же позицию заявки",
   "reason.auth.merge_derived_account_grant":
     "У\u00a0объединяемого сотрудника есть доступ, привязанный к\u00a0человеку, а\u00a0не\u00a0к\u00a0учётной записи",
+  "reason.auth.merge_derived_account_row":
+    "У\u00a0объединяемого сотрудника есть учётная запись в\u00a0системе с\u00a0именем от\u00a0человека",
   "reason.auth.merge_owner_request_conflict":
     "Объединяемый сотрудник владеет ресурсом из\u00a0заявки оставляемого сотрудника",
+  "reason.auth.merge_identity_link_untrusted":
+    "Объединение сделало бы доверенной неподтверждённую привязку учётной записи входа",
   "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",

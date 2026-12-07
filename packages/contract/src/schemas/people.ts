@@ -225,7 +225,9 @@ export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("merge_open_request"), requestId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_same_item_decision"), requestItemId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_derived_account_grant"), grantId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_derived_account_row"), accountId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_owner_request_conflict"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_identity_link_untrusted"), accountId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_person_disabled"), personId: positiveIdSchema }),
   z.object({ reason: z.literal("own_account"), personId: positiveIdSchema }),
 ]);

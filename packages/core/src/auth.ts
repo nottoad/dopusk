@@ -4,7 +4,7 @@ export { normalizeEmail } from "@dopusk/config";
 
 import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import { type ExpressionBuilder, type RawBuilder, sql } from "kysely";
+import { type Expression, type ExpressionBuilder, type RawBuilder, sql } from "kysely";
 import type { Actor, UserRole } from "./actor";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
@@ -131,25 +131,41 @@ export function isUserBanned(
   return expiresAt.getTime() > now.getTime();
 }
 
-// An imported link keeps the trust of sign-in while its person has no address, or only the
-// address this account's confirmed snapshot wrote into `synced_email`, and holds an imported
-// grant in the system. Expects `person` joined as the holder of `external_account.person_id`.
-export function addressKeepsIdentityLinkTrusted(
+// Whether sign-in may land on the holder of an identity account: dopusk created the account, the
+// snapshot confirms its address, or the holder has no address other than the one this account's
+// confirmed snapshot wrote into `synced_email` and holds an imported grant in the system.
+// Sign-in passes the current holder; a merge passes the kept person with the address it will hold.
+// Expects `person` joined as the holder of `external_account.person_id`.
+export function identityLinkTrustedFor(
   eb: ExpressionBuilder<DB, "external_account">,
+  holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
 ): RawBuilder<boolean> {
-  const address = sql`lower(${sql.ref("person.email")})`;
-  return sql<boolean>`(
-    (${sql.ref("person.email")} is null or ${address} = ${sql.ref("external_account.synced_email")})
-    and ${eb.exists(
+  const address = sql`${holder.email}::text`;
+  return sql<boolean>`coalesce((
+    ${eb.ref("external_account.created_by_dopusk")}
+    or ((${address} is null or lower(${address}) = ${eb.ref("external_account.synced_email")})
+      and ${eb.exists(
+        eb
+          .selectFrom("access_grant")
+          .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+          .select("access_grant.id")
+          .where("access_grant.person_id", "in", holder.personIds)
+          .whereRef("entitlement.system_id", "=", "external_account.system_id")
+          .where("access_grant.origin", "=", "import"),
+      )})
+    or ${eb.exists(
       eb
-        .selectFrom("access_grant")
-        .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-        .select("access_grant.id")
-        .whereRef("access_grant.person_id", "=", "external_account.person_id")
-        .whereRef("entitlement.system_id", "=", "external_account.system_id")
-        .where("access_grant.origin", "=", "import"),
+        .selectFrom("external_object")
+        .select("external_object.id")
+        .whereRef("external_object.system_id", "=", "external_account.system_id")
+        .where("external_object.kind", "=", "account")
+        .where("external_object.parent_external_id", "=", "")
+        .whereRef("external_object.external_id", "=", "external_account.external_id")
+        .where(
+          sql<boolean>`${sql.ref("external_object.attrs")} @> '{"emailVerified": true}'::jsonb`,
+        ),
     )}
-  )`;
+  ), false)`;
 }
 
 async function findPersonByIdentityExternalAccount(
@@ -171,22 +187,10 @@ async function findPersonByIdentityExternalAccount(
     .where("external_account.external_id", "=", sub)
     .where("external_account.person_id", "is not", null)
     .where((eb) =>
-      eb.or([
-        eb("external_account.created_by_dopusk", "=", true),
-        addressKeepsIdentityLinkTrusted(eb),
-        eb.exists(
-          eb
-            .selectFrom("external_object")
-            .select("external_object.id")
-            .whereRef("external_object.system_id", "=", "external_account.system_id")
-            .where("external_object.kind", "=", "account")
-            .where("external_object.parent_external_id", "=", "")
-            .whereRef("external_object.external_id", "=", "external_account.external_id")
-            .where(
-              sql<boolean>`${sql.ref("external_object.attrs")} @> '{"emailVerified": true}'::jsonb`,
-            ),
-        ),
-      ]),
+      identityLinkTrustedFor(eb, {
+        personIds: [sql.ref("external_account.person_id")],
+        email: sql.ref("person.email"),
+      }),
     )
     .executeTakeFirst();
 }

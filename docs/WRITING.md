@@ -423,7 +423,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_open_request` | The person being merged has an open request | Same |
 | `merge_same_item_decision` | Both people decided the same request item | Same |
 | `merge_derived_account_grant` | The person being merged has access named after the person rather than an account | Same |
+| `merge_derived_account_row` | The person being merged has an account in a system named after the person | Same |
 | `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
+| `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
 | `merge_person_disabled` | One of the two people is disabled | Same |
 | `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate) |
 
