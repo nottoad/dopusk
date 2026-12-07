@@ -273,4 +273,19 @@ export const reason = {
   "reason.auth.request_unavailable": "The request cannot be sent for this person",
   "reason.auth.cross_origin_request":
     "The request did not come from the panel. Open the panel at its address and retry.",
+  "reason.auth.merge_blocked": "The two people cannot be merged. Fix the listed reasons and retry.",
+  "reason.auth.merge_same_system_account": "Both people have an account in the same system",
+  "reason.auth.merge_open_grant_conflict": "Both people have the same access",
+  "reason.auth.merge_source_has_sign_in":
+    "The person being merged has a sign-in. Keep that person instead",
+  "reason.auth.merge_in_progress":
+    "Access changes of the person being merged are still running. Retry later.",
+  "reason.auth.merge_open_request": "The person being merged has an open request",
+  "reason.auth.merge_same_item_decision": "Both people decided the same request item",
+  "reason.auth.merge_derived_account_grant":
+    "The person being merged has access named after the person rather than an account",
+  "reason.auth.merge_owner_request_conflict":
+    "The person being merged owns a resource requested by the kept person",
+  "reason.auth.merge_person_disabled": "One of the two people is disabled",
+  "reason.auth.person_merged": "The person is merged into another person and cannot be restored",
 } as const;

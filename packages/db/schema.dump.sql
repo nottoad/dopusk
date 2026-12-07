@@ -702,8 +702,10 @@ CREATE TABLE public.person (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
+    merged_into bigint,
     CONSTRAINT person_check CHECK (((status = 'disabled'::text) = (disabled_at IS NOT NULL))),
     CONSTRAINT person_kind_check CHECK ((kind = ANY (ARRAY['employee'::text, 'guest'::text, 'legacy'::text, 'service'::text]))),
+    CONSTRAINT person_merged_into_check CHECK (((merged_into IS NULL) OR ((merged_into <> id) AND (status = 'disabled'::text)))),
     CONSTRAINT person_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'disabled'::text])))
 );
 
@@ -1910,6 +1912,14 @@ ALTER TABLE ONLY public.outbox_task
 
 ALTER TABLE ONLY public.outbox_task
     ADD CONSTRAINT outbox_task_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: person person_merged_into_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_merged_into_fkey FOREIGN KEY (merged_into) REFERENCES public.person(id);
 
 
 --

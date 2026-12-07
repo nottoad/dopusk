@@ -93,6 +93,17 @@ export const REJECTION_REASONS = [
   "enqueue_failed",
   "request_unavailable",
   "cross_origin_request",
+  "merge_blocked",
+  "merge_same_system_account",
+  "merge_open_grant_conflict",
+  "merge_source_has_sign_in",
+  "merge_in_progress",
+  "merge_open_request",
+  "merge_same_item_decision",
+  "merge_derived_account_grant",
+  "merge_owner_request_conflict",
+  "merge_person_disabled",
+  "person_merged",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

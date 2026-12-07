@@ -338,6 +338,18 @@ export const ROUTES = {
     access: "admin",
     caller: "admin (not self)",
   },
+  "people.mergePreview": {
+    method: "GET",
+    path: "/api/people/:id/merge-preview",
+    access: "admin",
+    caller: "admin (not self)",
+  },
+  "people.merge": {
+    method: "POST",
+    path: "/api/people/:id/merge",
+    access: "admin",
+    caller: "admin (not self)",
+  },
   "adminPeople.update": {
     method: "PATCH",
     path: "/api/admin/people/:id",

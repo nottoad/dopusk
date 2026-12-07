@@ -1,3 +1,4 @@
+export { type MergePersonOptions, mergePersons, previewPersonMerge } from "./merge";
 export {
   getPersonCard,
   listEntitlementHolders,
