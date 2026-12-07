@@ -526,7 +526,7 @@ export function registerAccountHandlers(
       const disableAccount = connector.disableAccount.bind(connector);
       const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
       const connection = systemConfig?.connection;
-      const removeUnmanagedAccess = systemConfig?.offboardingUnmanagedAccess !== "keep";
+      const removeUnmanagedAccess = true;
       const schema =
         connector.describe() ??
         (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
