@@ -6,7 +6,7 @@ import type { FileRouteTypes } from "../src/routeTree.gen";
 const routes = {
   "/": "/",
   "/access": "/access",
-  "/admin/catalog": "/admin/catalog",
+  "/admin/catalog": "/catalog?tab=manage",
   "/admin/catalog/$id": "/admin/catalog/10",
   "/admin/catalog/new": "/admin/catalog/new",
   "/admin/import": "/admin/import",
