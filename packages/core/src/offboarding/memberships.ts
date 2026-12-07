@@ -121,7 +121,7 @@ export function isSnapshotMembershipInScope(
   schema: ConnectorSchema | undefined,
 ): boolean {
   if (!schema) {
-    return true;
+    return false;
   }
   if (schema.inScope) {
     return schema.inScope(connection, object);

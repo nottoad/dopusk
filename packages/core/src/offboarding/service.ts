@@ -60,7 +60,6 @@ export interface OffboardOptions {
 }
 
 export interface OffboardingRecalculateOptions {
-  completedTaskId?: string;
   notify?: OffboardingNotifier;
   onOffboardingDuration?: (durationSeconds: number) => void;
 }
@@ -309,7 +308,7 @@ export async function recalculateOffboardingStatus(
   let failedCount = 0;
 
   for (const task of disableTaskBySystem.values()) {
-    if (task.id === options.completedTaskId || task.status === "done") {
+    if (task.status === "done") {
       continue;
     }
     if (task.status === "failed") {

@@ -667,6 +667,13 @@ type OutboxOperationHandler<Op extends OutboxOperation = OutboxOperation> = (
   ctx: OutboxHandlerContext,
 ) => Promise<JsonValue | undefined> | Promise<void>;
 
+// Runs in the same transaction that marks the task done, after the status update is visible.
+type OutboxSuccessHandler<Op extends OutboxOperation = OutboxOperation> = (
+  trx: Transaction<DB>,
+  task: OutboxTaskFor<Op>,
+  ctx: { clock: Clock },
+) => Promise<void>;
+
 // Runs after the failed status commits, potentially more than once or after a newer task.
 // Implementations must be idempotent and check that the task is still the latest for its key.
 // RetryOutboxRecovery commits completed work and keeps recovery pending.
@@ -679,6 +686,7 @@ type OutboxFailureHandler<Op extends OutboxOperation = OutboxOperation> = (
 
 export interface OutboxOperationRegistration<Op extends OutboxOperation = OutboxOperation> {
   execute: OutboxOperationHandler<Op>;
+  onSuccess?: OutboxSuccessHandler<Op>;
   onFailure?: OutboxFailureHandler<Op>;
 }
 
@@ -687,6 +695,11 @@ interface InternalRegisteredOperation {
     row: Selectable<OutboxTask>,
     ctx: OutboxHandlerContext,
   ) => Promise<JsonValue | undefined> | Promise<void>;
+  onSuccess?: (
+    trx: Transaction<DB>,
+    row: Selectable<OutboxTask>,
+    ctx: { clock: Clock },
+  ) => Promise<void>;
   onFailure?: (
     trx: Transaction<DB>,
     row: Selectable<OutboxTask>,
@@ -718,6 +731,13 @@ export function createOutboxRegistry(): OutboxRegistry {
       }
       entries.set(operation, {
         execute: (row, ctx) => registration.execute(toTaskForOperation(operation, row), ctx),
+        ...(registration.onSuccess
+          ? {
+              onSuccess: (trx, row, ctx) =>
+                registration.onSuccess?.(trx, toTaskForOperation(operation, row), ctx) ??
+                Promise.resolve(),
+            }
+          : {}),
         ...(registration.onFailure
           ? {
               onFailure: (trx, row, error, ctx) =>
@@ -1186,20 +1206,58 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
         return timeoutResult();
       }
 
-      await deps.db
-        .updateTable("outbox_task")
-        .set({
-          status: "done",
-          result: result === undefined ? null : (result as Json),
-          last_error: null,
-          finished_at: deps.clock.now(),
-        })
-        .where("id", "=", claimedRow.id)
-        .where("status", "=", "queued")
-        .where("attempts", "=", nextAttempt)
-        .execute();
+      if (registration.onSuccess) {
+        let successTrx: Transaction<DB> | undefined;
+        try {
+          const completed = await deps.db.transaction().execute(async (trx) => {
+            successTrx = trx;
+            const doneRow = await trx
+              .updateTable("outbox_task")
+              .set({
+                status: "done",
+                result: result === undefined ? null : (result as Json),
+                last_error: null,
+                finished_at: deps.clock.now(),
+              })
+              .where("id", "=", claimedRow.id)
+              .where("status", "=", "queued")
+              .where("attempts", "=", nextAttempt)
+              .returningAll()
+              .executeTakeFirst();
+            if (!doneRow) {
+              return false;
+            }
+            await registration.onSuccess?.(trx, doneRow, { clock: deps.clock });
+            return true;
+          });
+          if (successTrx) {
+            flushTransactionAuditLogs(successTrx, deps.logger);
+          }
+          if (completed) {
+            deps.metrics?.onOutcome?.(operation, "done");
+          }
+        } catch (error) {
+          if (successTrx) {
+            discardTransactionAuditLogs(successTrx);
+          }
+          throw error;
+        }
+      } else {
+        await deps.db
+          .updateTable("outbox_task")
+          .set({
+            status: "done",
+            result: result === undefined ? null : (result as Json),
+            last_error: null,
+            finished_at: deps.clock.now(),
+          })
+          .where("id", "=", claimedRow.id)
+          .where("status", "=", "queued")
+          .where("attempts", "=", nextAttempt)
+          .execute();
+        deps.metrics?.onOutcome?.(operation, "done");
+      }
 
-      deps.metrics?.onOutcome?.(operation, "done");
       return {
         id: job.id,
         status: "completed",

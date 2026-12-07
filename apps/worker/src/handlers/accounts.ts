@@ -15,7 +15,7 @@ import {
   filterInScopeSnapshotMemberships,
   flushTransactionAuditLogs,
   getConnectorSchema,
-  isExcludedImportAccount,
+  isDriftAccountProtected,
   isProtectedAccount,
   loadAccountSnapshotMemberships,
   mergeRemovedMemberships,
@@ -30,7 +30,7 @@ import {
 } from "@dopusk/core";
 import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
 import { resolveSystemAndConnector, toTaskError } from "./common";
-import { loadDefaultProtectedAccounts } from "./reconcile";
+import { collectMembershipProtectedAccounts, loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
   Parameters<ReturnType<DopuskDatabase["transaction"]>["execute"]>[0]
@@ -66,6 +66,17 @@ function hasResendMethod(connector: Connector): connector is ResendEmailConnecto
     "resendUpdatePasswordEmail" in connector &&
     typeof (connector as { resendUpdatePasswordEmail?: unknown }).resendUpdatePasswordEmail ===
       "function"
+  );
+}
+
+function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boolean {
+  if (!isPlainRecord(task.payload)) {
+    return false;
+  }
+  const requestId = task.payload.requestId;
+  return (
+    (typeof requestId === "number" && Number.isFinite(requestId)) ||
+    (typeof requestId === "string" && requestId.trim().length > 0)
   );
 }
 
@@ -162,6 +173,137 @@ function buildMembershipCleanupError(
   );
 }
 
+type TokenLookupOutcome =
+  | { readonly kind: "ok"; readonly isTokenAccount: boolean }
+  | {
+      readonly kind: "error";
+      readonly reason: OffboardingRemainingMembership["reason"];
+      readonly retryable: boolean;
+    };
+
+async function checkConnectorTokenAccount(input: {
+  readonly connector: Connector;
+  readonly systemCode: string;
+  readonly account: { external_id: string; login: string | null };
+  readonly emails: readonly (string | undefined)[];
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<TokenLookupOutcome> {
+  try {
+    const tokenIdentifiers = await readConnectorTokenIdentifiers(input.connector);
+    const isTokenAccount =
+      tokenIdentifiers.length > 0 &&
+      matchesAnyProtectedEmail(
+        input.account,
+        input.emails,
+        normalizeProtectedAccounts(tokenIdentifiers),
+      );
+    return { kind: "ok", isTokenAccount };
+  } catch (error) {
+    await input.onSecretRejected(input.systemCode, error);
+    if (error instanceof ConnectorError) {
+      return {
+        kind: "error",
+        reason: error.reason,
+        retryable: error.kind === "retryable",
+      };
+    }
+    if (error instanceof TaskError) {
+      const reason =
+        error.code === "system_denied" || error.code === "system_unavailable"
+          ? error.code
+          : "system_unavailable";
+      return {
+        kind: "error",
+        reason,
+        retryable: error.kind === "retryable",
+      };
+    }
+    return { kind: "error", reason: "system_unavailable", retryable: true };
+  }
+}
+
+interface SnapshotMembershipCleanupResult {
+  readonly tokenAccount: boolean;
+  readonly removedMemberships: readonly string[];
+  readonly remainingMemberships: readonly OffboardingRemainingMembership[];
+  readonly hasRetryableFailure: boolean;
+}
+
+async function cleanupAccountSnapshotMemberships(input: {
+  readonly trx: DbTransaction;
+  readonly systemId: string;
+  readonly systemCode: string;
+  readonly account: { external_id: string; login: string | null };
+  readonly connectorAccount: ConnectorAccount;
+  readonly emails: readonly (string | undefined)[];
+  readonly connection: SystemConfig["connection"] | undefined;
+  readonly schema: ConnectorSchema | undefined;
+  readonly connector: Connector;
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<SnapshotMembershipCleanupResult> {
+  const memberships = await loadAccountSnapshotMemberships(
+    input.trx,
+    input.systemId,
+    input.account.external_id,
+  );
+  const inScopeTargets = filterInScopeSnapshotMemberships(
+    memberships,
+    input.connection,
+    input.schema,
+  );
+  if (inScopeTargets.length === 0) {
+    return {
+      tokenAccount: false,
+      removedMemberships: [],
+      remainingMemberships: [],
+      hasRetryableFailure: false,
+    };
+  }
+
+  const tokenCheck = await checkConnectorTokenAccount({
+    connector: input.connector,
+    systemCode: input.systemCode,
+    account: input.account,
+    emails: input.emails,
+    onSecretRejected: input.onSecretRejected,
+  });
+  if (tokenCheck.kind === "error") {
+    return {
+      tokenAccount: false,
+      removedMemberships: [],
+      remainingMemberships: inScopeTargets.map(({ membership }) => ({
+        object: membership.object,
+        ...(membership.name !== undefined ? { name: membership.name } : {}),
+        reason: tokenCheck.reason,
+      })),
+      hasRetryableFailure: tokenCheck.retryable,
+    };
+  }
+  if (tokenCheck.isTokenAccount) {
+    return {
+      tokenAccount: true,
+      removedMemberships: [],
+      remainingMemberships: [],
+      hasRetryableFailure: false,
+    };
+  }
+
+  const cleanup = await removeAccountSnapshotMemberships({
+    memberships,
+    account: input.connectorAccount,
+    connection: input.connection,
+    schema: input.schema,
+    connector: input.connector,
+    onError: (error) => input.onSecretRejected(input.systemCode, error),
+  });
+  return {
+    tokenAccount: false,
+    removedMemberships: cleanup.removedMemberships,
+    remainingMemberships: cleanup.remainingMemberships,
+    hasRetryableFailure: cleanup.hasRetryableFailure,
+  };
+}
+
 interface AccountProtectionState {
   readonly accountProtected: boolean;
   readonly membershipsSkipped: boolean;
@@ -177,9 +319,12 @@ async function resolveAccountProtection(
   account: { external_id: string; login: string | null },
   connection: SystemConfig["connection"] | undefined,
   schema: ConnectorSchema | undefined,
+  knownPersonEmail?: string | null,
 ): Promise<AccountProtectionState> {
   const [personRow, snapshotAccount, defaults] = await Promise.all([
-    trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst(),
+    knownPersonEmail === undefined
+      ? trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst()
+      : Promise.resolve({ email: knownPersonEmail }),
     trx
       .selectFrom("external_object")
       .select(["attrs"])
@@ -207,14 +352,25 @@ async function resolveAccountProtection(
     matchesAnyProtectedEmail(account, emails, defaultProtectedSet) ||
     matchesAnyProtectedEmail(account, emails, configuredProtectedSet);
 
-  const membershipProtectedSet = normalizeProtectedAccounts(
-    schema?.membershipProtectedAccounts ?? [],
-  );
+  const membershipProtectedAccounts = collectMembershipProtectedAccounts({ defaults, schema });
   const membershipsSkipped =
     accountProtected ||
-    defaults.botAccountExternalIds.has(account.external_id) ||
-    matchesAnyProtectedEmail(account, emails, membershipProtectedSet) ||
-    isExcludedImportAccount(connection, account);
+    isDriftAccountProtected({
+      account,
+      snapshotAttrs: snapshotAccount?.attrs,
+      snapshotEmail: snapshotEmail ?? personEmail,
+      protectedAccounts: membershipProtectedAccounts,
+      connection,
+    }) ||
+    (personEmail !== undefined &&
+      personEmail !== snapshotEmail &&
+      isDriftAccountProtected({
+        account,
+        snapshotAttrs: snapshotAccount?.attrs,
+        snapshotEmail: personEmail,
+        protectedAccounts: membershipProtectedAccounts,
+        connection,
+      }));
 
   return { accountProtected, membershipsSkipped, emails };
 }
@@ -227,6 +383,7 @@ async function isAccountProtected(
   personId: string,
   account: { external_id: string; login: string | null },
   connection?: SystemConfig["connection"],
+  knownPersonEmail?: string | null,
 ): Promise<boolean> {
   const state = await resolveAccountProtection(
     trx,
@@ -237,6 +394,7 @@ async function isAccountProtected(
     account,
     connection,
     undefined,
+    knownPersonEmail,
   );
   return state.accountProtected;
 }
@@ -534,6 +692,21 @@ export function registerAccountHandlers(
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
+        const person = await trx
+          .selectFrom("person")
+          .select(["id", "status", "email"])
+          .where("id", "=", task.personId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (isOffboardingDisableTask(task) && person?.status !== "disabled") {
+          // Reactivated before this offboarding task (or its retry) ran: leave account active.
+          return {
+            taskResult: {
+              result: "skipped" as const,
+            },
+          };
+        }
+
         const account = await trx
           .selectFrom("external_account")
           .select(["id", "external_id", "login", "disabled_at"])
@@ -555,6 +728,7 @@ export function registerAccountHandlers(
           ...(account.login !== null ? { login: account.login } : {}),
         };
         const accountLabel = account.login ?? account.external_id;
+        const personEmail = person?.email ?? null;
 
         if (account.disabled_at !== null) {
           if (!removeUnmanagedAccess) {
@@ -575,6 +749,7 @@ export function registerAccountHandlers(
             account,
             connection,
             schema,
+            personEmail,
           );
           if (protection.accountProtected) {
             throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
@@ -593,48 +768,24 @@ export function registerAccountHandlers(
             };
           }
 
-          const memberships = await loadAccountSnapshotMemberships(
+          const cleanup = await cleanupAccountSnapshotMemberships({
             trx,
             systemId,
-            account.external_id,
-          );
-          const inScopeCount = filterInScopeSnapshotMemberships(
-            memberships,
+            systemCode,
+            account,
+            connectorAccount,
+            emails: protection.emails,
             connection,
             schema,
-          ).length;
-          if (inScopeCount === 0) {
-            return {
-              taskResult: {
-                result: "already" as const,
-                externalId: account.external_id,
-                ...(priorRemoved.length > 0 ? { removedMemberships: [...priorRemoved] } : {}),
-              },
-            };
-          }
-
-          const tokenIdentifiers = await readConnectorTokenIdentifiers(connector);
-          if (
-            tokenIdentifiers.length > 0 &&
-            matchesAnyProtectedEmail(
-              account,
-              protection.emails,
-              normalizeProtectedAccounts(tokenIdentifiers),
-            )
-          ) {
+            connector,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          if (cleanup.tokenAccount) {
             throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
               code: "protected_account",
             });
           }
 
-          const cleanup = await removeAccountSnapshotMemberships({
-            memberships,
-            account: connectorAccount,
-            connection,
-            schema,
-            connector,
-            onError: (error) => deps.onSecretRejected(systemCode, error),
-          });
           const mergedRemoved = mergeRemovedMemberships(priorRemoved, cleanup.removedMemberships);
 
           if (
@@ -707,6 +858,7 @@ export function registerAccountHandlers(
           account,
           connection,
           schema,
+          personEmail,
         );
         if (protection.accountProtected) {
           throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
@@ -744,61 +896,21 @@ export function registerAccountHandlers(
         let hasRetryableFailure = false;
 
         if (!accountMissing && removeUnmanagedAccess && !protection.membershipsSkipped) {
-          const memberships = await loadAccountSnapshotMemberships(
+          const cleanup = await cleanupAccountSnapshotMemberships({
             trx,
             systemId,
-            account.external_id,
-          );
-          const inScopeTargets = filterInScopeSnapshotMemberships(memberships, connection, schema);
-          if (inScopeTargets.length > 0) {
-            let tokenLookupError: TaskError | undefined;
-            let isTokenAccount = false;
-            try {
-              const tokenIdentifiers = await readConnectorTokenIdentifiers(connector);
-              isTokenAccount =
-                tokenIdentifiers.length > 0 &&
-                matchesAnyProtectedEmail(
-                  account,
-                  protection.emails,
-                  normalizeProtectedAccounts(tokenIdentifiers),
-                );
-            } catch (error) {
-              await deps.onSecretRejected(systemCode, error);
-              tokenLookupError =
-                error instanceof TaskError
-                  ? error
-                  : new TaskError("retryable", "Unable to determine connector token account", {
-                      code: "system_unavailable",
-                      cause: error,
-                    });
-            }
-
-            if (tokenLookupError) {
-              const tokenReason =
-                tokenLookupError.code === "system_denied" ||
-                tokenLookupError.code === "system_unavailable"
-                  ? tokenLookupError.code
-                  : "system_unavailable";
-              remainingMemberships = inScopeTargets.map(({ membership }) => ({
-                object: membership.object,
-                ...(membership.name !== undefined ? { name: membership.name } : {}),
-                reason: tokenReason,
-              }));
-              hasRetryableFailure = tokenLookupError.kind === "retryable";
-            } else if (!isTokenAccount) {
-              const cleanup = await removeAccountSnapshotMemberships({
-                memberships,
-                account: connectorAccount,
-                connection,
-                schema,
-                connector,
-                onError: (error) => deps.onSecretRejected(systemCode, error),
-              });
-              removedMemberships = cleanup.removedMemberships;
-              remainingMemberships = cleanup.remainingMemberships;
-              hasRetryableFailure = cleanup.hasRetryableFailure;
-            }
-          }
+            systemCode,
+            account,
+            connectorAccount,
+            emails: protection.emails,
+            connection,
+            schema,
+            connector,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          removedMemberships = cleanup.removedMemberships;
+          remainingMemberships = cleanup.remainingMemberships;
+          hasRetryableFailure = cleanup.hasRetryableFailure;
         }
 
         const finalResult: "changed" | "already" =
