@@ -11,7 +11,6 @@ export type NavIconName =
   | "onboarding"
   | "reconciliation"
   | "audit"
-  | "catalogAdmin"
   | "users"
   | "systems"
   | "settings"
@@ -53,7 +52,6 @@ const ADMIN_ITEMS: readonly NavItem[] = [
   { id: "onboarding", to: "/onboarding", labelKey: "nav.onboarding", icon: "onboarding" },
   { id: "reconciliation", to: "/drift", labelKey: "nav.reconciliation", icon: "reconciliation" },
   { id: "audit-log", to: "/audit", labelKey: "nav.auditLog", icon: "audit" },
-  { id: "catalog-admin", to: "/admin/catalog", labelKey: "nav.catalogAdmin", icon: "catalogAdmin" },
   { id: "users-roles", to: "/admin/users", labelKey: "nav.usersRoles", icon: "users" },
   { id: "systems", to: "/admin/systems", labelKey: "nav.systems", icon: "systems" },
   { id: "metrics", to: "/admin/metrics", labelKey: "nav.metrics", icon: "audit" },
@@ -78,27 +76,18 @@ export function getNavGroups(
   ];
 
   if (isOwnerOrAdmin(me)) {
-    const ownerItems: NavItem[] = [
-      {
-        id: "approvals",
-        to: "/approvals",
-        labelKey: "nav.approvals",
-        icon: "approvals",
-        badgeCount: approvalsCount > 0 ? approvalsCount : undefined,
-      },
-    ];
-    if (me.role !== "admin") {
-      ownerItems.push({
-        id: "my-resources",
-        to: "/admin/catalog",
-        labelKey: "nav.myResources",
-        icon: "catalogAdmin",
-      });
-    }
     groups.push({
       id: "owners",
       labelKey: "nav.group.owners",
-      items: ownerItems,
+      items: [
+        {
+          id: "approvals",
+          to: "/approvals",
+          labelKey: "nav.approvals",
+          icon: "approvals",
+          badgeCount: approvalsCount > 0 ? approvalsCount : undefined,
+        },
+      ],
     });
   }
 
@@ -124,8 +113,9 @@ export function getNavGroups(
 }
 
 export function getRequiredRouteAccess(pathname: string): RequiredRouteAccess {
+  // /admin/catalog moves to the catalog tab, which checks the role itself.
   if (pathname === "/admin/catalog" || pathname === "/admin/catalog/") {
-    return "owner_or_admin";
+    return "authenticated";
   }
 
   if (
@@ -163,6 +153,10 @@ export function canAccessRoute(me: MeResponse, pathname: string): boolean {
 export function isNavItemActive(pathname: string, itemTo: string): boolean {
   if (itemTo === "/") {
     return pathname === "/";
+  }
+  // Catalog item forms keep their admin address and belong to Catalog.
+  if (itemTo === "/catalog" && pathname.startsWith("/admin/catalog/")) {
+    return true;
   }
   return pathname === itemTo || pathname.startsWith(`${itemTo}/`);
 }

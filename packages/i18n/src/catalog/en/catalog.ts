@@ -2,6 +2,10 @@ export const catalog = {
   // Catalog (issue 22)
   "catalog.title": "Access catalog",
   "catalog.lead": "First choose who the request is for, then what to request.",
+  "catalog.tab.aria": "Catalog sections",
+  "catalog.tab.request": "Request access",
+  "catalog.tab.manage": "Management",
+  "catalog.tab.mine": "My resources",
   "catalog.summaryUnitOne": "access item",
   "catalog.summaryUnitFew": "access items",
   "catalog.summaryUnitOther": "access items",

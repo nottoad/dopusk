@@ -2,6 +2,10 @@ export const catalog = {
   // Каталог (задача 22)
   "catalog.title": "Каталог доступов",
   "catalog.lead": "Сначала выберите, для кого заявка, затем\u00a0— что запросить.",
+  "catalog.tab.aria": "Разделы каталога",
+  "catalog.tab.request": "Запросить доступ",
+  "catalog.tab.manage": "Управление",
+  "catalog.tab.mine": "Мои ресурсы",
   "catalog.summaryUnitOne": "доступ",
   "catalog.summaryUnitFew": "доступа",
   "catalog.summaryUnitOther": "доступов",

@@ -249,7 +249,7 @@ function OwnersPanel() {
           note={
             <>
               {t("setup.people.withoutOwners", { count: withoutOwners })} ·{" "}
-              <Link to="/admin/catalog" search={{ noOwners: true }}>
+              <Link to="/catalog" search={{ tab: "manage", noOwners: true }}>
                 {t("nav.catalogAdmin")}
               </Link>
             </>

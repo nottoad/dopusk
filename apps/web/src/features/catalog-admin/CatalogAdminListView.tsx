@@ -32,7 +32,7 @@ import {
 import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { useApplyWait } from "../../lib/useApplyWait";
@@ -94,6 +94,7 @@ export interface CatalogAdminFilters {
 export interface CatalogAdminListViewProps {
   filters: CatalogAdminFilters;
   onFiltersChange: (next: CatalogAdminFilters, replace?: boolean) => void;
+  tabs?: ReactNode;
 }
 
 const QUICK_FILTER_KEYS = [
@@ -165,7 +166,11 @@ function ApplyTaskPoller({
   return null;
 }
 
-export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminListViewProps) {
+export function CatalogAdminListView({
+  filters,
+  onFiltersChange,
+  tabs,
+}: CatalogAdminListViewProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
@@ -845,6 +850,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
       <PageHead
         title={isAdmin ? t("catalogAdmin.title") : t("catalogAdmin.ownerTitle")}
         lead={!isAdmin ? t("catalogAdmin.ownerLead") : undefined}
+        tabs={tabs}
         summary={
           meQuery.isLoading || (isAdmin && summaryCatalog.query.isLoading)
             ? { state: "loading", label: t("catalogAdmin.summaryUnit") }

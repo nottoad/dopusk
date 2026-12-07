@@ -496,7 +496,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 |---|---|---|---|
 | доступ (в каталоге) | access | Catalog, Resource card | Code/API: `entitlement`; plural is uncountable `"access"` or `"3 access items"` |
 | ресурс | resource | Catalog admin, Resource card | Same entity in catalog administration context |
-| каталог | catalog | Catalog, Catalog management | Nav item: `"Catalog management"` |
+| каталог | catalog | Catalog, Catalog management | Page title of the `"Management"` tab: `"Catalog management"` |
 | грант | grant | Docs, API | Technical/API term; shown to users as `"access"` |
 | «Мои доступы» / «Заявки» | My access / Requests | Shell, Routes | |
 | «Главная» | Home | Shell, Routes | Resource launcher |
@@ -576,7 +576,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | перечитать | Reload | Catalog admin, Settings | After `stale_revision` conflict (`"Refresh"` is for snapshots) |
 | импорт (пометка доступа) | imported | My access, Drift | Origin `import` |
 | «Ещё действия» | More actions | Shell, Tables | `aria-label` for `⋯` |
-| пункты меню | Users and roles · My resources · For owners | Shell | Navigation items |
+| пункты меню | Users and roles · For owners | Shell | Navigation items |
 | настройки | Settings | Settings | `"Rules"`, `"Configuration"`, `"from configuration"`, `"unsaved changes"`, `"Reset"` |
 | видимость | visibility | Settings | `"Request visibility"` |
 | по приглашению | invite only | Settings | `closed` registration mode |

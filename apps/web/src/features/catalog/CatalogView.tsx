@@ -79,6 +79,7 @@ export interface CatalogViewProps {
   ) => void;
   onNavigateStep2?: () => void;
   picker?: CatalogPickerProps;
+  tabs?: ReactNode;
 }
 
 const catalogTableFeatures = tableFeatures({});
@@ -112,6 +113,7 @@ export function CatalogView({
   onUpdateSearch: controlledUpdateSearch,
   onNavigateStep2,
   picker,
+  tabs,
 }: CatalogViewProps) {
   const { t, locale } = useI18n();
   const meQuery = useQuery(meQueryOptions());
@@ -823,7 +825,7 @@ export function CatalogView({
           description={t("catalog.emptyBody")}
           action={
             !picker && me?.role === "admin" ? (
-              <Link to={"/admin/catalog" as "/"} className="btn s">
+              <Link to="/catalog" search={{ tab: "manage" }} className="btn s">
                 {t("catalog.emptyAdminAction")}
               </Link>
             ) : undefined
@@ -975,6 +977,7 @@ export function CatalogView({
       <PageHead
         title={t("catalog.title")}
         lead={t("catalog.lead")}
+        tabs={tabs}
         summary={
           summaryCatalog.query.isLoading
             ? { state: "loading", label: t("catalog.title") }

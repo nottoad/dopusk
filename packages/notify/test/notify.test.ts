@@ -451,6 +451,9 @@ describe("@dopusk/notify templates and adapters", () => {
             `https://dopusk.example.com/access?extend=${sample.payload.grantId}`,
           );
         }
+        if (sample.event === "entitlement.roles_changed") {
+          expect(rendered.link).toBe("https://dopusk.example.com/catalog?tab=manage");
+        }
         expect(rendered.message).toBe(
           `${rendered.title}\n${rendered.body}\n${rendered.linkLabel}: ${rendered.link}`,
         );

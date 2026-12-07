@@ -1284,7 +1284,7 @@ function GroupsStepInner({
             >
               {t("catalogImport.step1.submit")}
             </Button>
-            <Link to="/admin/catalog" className="btn t m">
+            <Link to="/catalog" search={{ tab: "manage" }} className="btn t m">
               {t("common.cancel")}
             </Link>
             {formError ? (

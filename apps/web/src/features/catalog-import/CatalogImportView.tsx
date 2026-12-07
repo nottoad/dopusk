@@ -184,7 +184,9 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
         <PageHead
           crumbs={
             <>
-              <Link to="/admin/catalog">{t("catalogAdmin.title")}</Link>
+              <Link to="/catalog" search={{ tab: "manage" }}>
+                {t("catalogAdmin.title")}
+              </Link>
               <span aria-hidden="true">/</span>
               <span>{t("catalogImport.crumbsCurrent")}</span>
             </>

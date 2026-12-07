@@ -111,7 +111,7 @@ Open a person's page (`/people/:id`) to view their details, the resources they o
 
 ## For resource owners
 
-If you own a system or specific access item, **Approvals** and **My resources** appear in your navigation. Open **Approvals** (`/approvals`) to approve or reject pending items (rejection requires a comment). For manual decisions, only eligible people other than the requester and recipient can approve. If automatic approval of owner requests is on, dopusk can record your first approval when you request standard access you own for someone else. Administrators approve requests to grant or increase privileged access.
+If you own a system or specific access item, **Approvals** appears in your navigation and **Catalog** gains a **My resources** tab (`/catalog?tab=manage`) with a read-only list of what you own. Open **Approvals** (`/approvals`) to approve or reject pending items (rejection requires a comment). For manual decisions, only eligible people other than the requester and recipient can approve. If automatic approval of owner requests is on, dopusk can record your first approval when you request standard access you own for someone else. Administrators approve requests to grant or increase privileged access.
 
 ![Approvals queue](screens/08-approvals.png)
 

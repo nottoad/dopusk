@@ -175,7 +175,7 @@ function AdminFailureGuidance({
     <div className="row gap-ui-8 flex-wrap">
       {actionText ? <span className="sm mu">{actionText}</span> : null}
       {showCatalogLink ? (
-        <Link to={"/admin/catalog" as "/"} className="sm">
+        <Link to="/catalog" search={{ tab: "manage" }} className="sm">
           {t("requests.openCatalogAdmin")}
         </Link>
       ) : showSystemsLink ? (
