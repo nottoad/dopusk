@@ -149,7 +149,7 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
       await writeFile(
         indexFile,
         [
-          "V\t300102030405Z\t\t00AF\tunknown\t/C=XX/O=Fixture Org/CN=alice.laptop/emailAddress=alice@example.test",
+          "V\t300102030405Z\t\t00AF\tunknown\t/C=XX/O=Fixture Org/CN=alice.laptop/emailAddress=alice@example.com",
           "V\t20510607080910Z\t\t00B0\tunknown\t/CN=alice\\/phone \\\\2",
           "V\t310203040506Z\t\t00B1\tunknown\t/O=Fixture/CN=unassigned.box",
           "R\t300102030405Z\t260501120000Z,keyCompromise\t00B2\tunknown\t/CN=alice.laptop",
@@ -366,6 +366,66 @@ describe("dopusk-vpn-agent OpenVPN import and local revoke", () => {
       } finally {
         await f.close();
       }
+    }
+  });
+
+  test("rejects malformed accounts CSV, revoked list, or CA bundle without mutating state", async () => {
+    const f = await setupOpenVpnFixture({ mode: "readOnly", startManagement: false });
+    try {
+      const indexFile = join(f.directory, "index.txt");
+      await writeFile(
+        indexFile,
+        [
+          "V\t300102030405Z\t\t00AF\tunknown\t/CN=alice.device",
+          "R\t300102030405Z\t260501120000Z\t00B2\tunknown\t/CN=old.device",
+        ].join("\n"),
+      );
+
+      for (const badCsv of ["alice,00B2\n", "alice,9999\n", "alice,00AF\nbob,af\n", "alice\n"]) {
+        const accountsFile = join(f.directory, "bad-accounts.csv");
+        await writeFile(accountsFile, badCsv);
+        await expect(
+          f.cli([
+            "import",
+            "--endpoint",
+            "ovpn",
+            "--index",
+            indexFile,
+            "--accounts",
+            accountsFile,
+            "--ca",
+            f.oldCaFile,
+          ]),
+        ).rejects.toThrow();
+      }
+
+      const badRevoked = join(f.directory, "bad-revoked.txt");
+      await writeFile(badRevoked, "NOTHEX\n");
+      await expect(
+        f.cli([
+          "import",
+          "--endpoint",
+          "ovpn",
+          "--index",
+          indexFile,
+          "--revoked",
+          badRevoked,
+          "--ca",
+          f.oldCaFile,
+        ]),
+      ).rejects.toThrow();
+
+      const multiCa = join(f.directory, "multi-ca.crt");
+      const caText = await readFile(f.oldCaFile, "utf8");
+      await writeFile(multiCa, `${caText}\n${caText}`);
+      await expect(
+        f.cli(["import", "--endpoint", "ovpn", "--index", indexFile, "--ca", multiCa]),
+      ).rejects.toThrow();
+
+      expect(statSync(f.stateFile, { throwIfNoEntry: false })).toBeUndefined();
+      expect(await readdir(f.revocationDir)).toEqual([]);
+    } finally {
+      await f.close();
     }
   });
 

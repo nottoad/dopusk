@@ -156,7 +156,7 @@ describe("VPN member import device adoption", () => {
         name: code,
         external_ref: JSON.stringify({ object: endpoint }),
         reconcile_mode: "off",
-        term_policy: "custom",
+        term_policy: "fixed",
         default_term_days: 10,
         max_term_days: 90,
       })
@@ -196,8 +196,8 @@ describe("VPN member import device adoption", () => {
         .where("code", "=", "gateway")
         .executeTakeFirstOrThrow()
     ).id;
-    const adminPerson = await insertPerson("vpn.admin", "vpn.admin@example.test");
-    const ownerPerson = await insertPerson("vpn.owner", "vpn.owner@example.test");
+    const adminPerson = await insertPerson("vpn.admin", "vpn.admin@example.com");
+    const ownerPerson = await insertPerson("vpn.owner", "vpn.owner@example.com");
     adminActor = {
       kind: "user",
       userId: "vpn-import-admin",
@@ -222,7 +222,7 @@ describe("VPN member import device adoption", () => {
   });
 
   it("imports OpenVPN, WireGuard, and AmneziaWG devices in the same transaction as the grant", async () => {
-    const alice = await insertPerson("alice", "alice@example.test");
+    const alice = await insertPerson("alice", "alice@example.com");
     await db
       .insertInto("external_account")
       .values({
@@ -441,7 +441,7 @@ describe("VPN member import device adoption", () => {
   });
 
   it("rolls back the grant when an imported snapshot device is incomplete", async () => {
-    const bob = await insertPerson("bob", "bob@example.test");
+    const bob = await insertPerson("bob", "bob@example.com");
     await db
       .insertInto("external_account")
       .values({ system_id: gatewaySystemId, external_id: "bob", login: "bob", person_id: bob.id })
@@ -497,7 +497,7 @@ describe("VPN member import device adoption", () => {
   });
 
   it("preserves imported OpenVPN serials on grant extension and new device issuance without revoking any", async () => {
-    const carol = await insertPerson("carol", "carol@example.test");
+    const carol = await insertPerson("carol", "carol@example.com");
     const carolActor: Actor = {
       kind: "user",
       userId: "vpn-import-carol",
@@ -745,7 +745,7 @@ describe("VPN member import device adoption", () => {
       },
     );
 
-    expect(sentEmails).toEqual(["carol@example.test"]);
+    expect(sentEmails).toEqual(["carol@example.com"]);
     expect(connector.revokedSerials.size).toBe(0);
     expect([...connector.installedSerials].sort()).toEqual(["20af", "20b0", newSerial]);
     expect(connector.sentDeviceSets).toHaveLength(2);
