@@ -4,10 +4,24 @@ export { normalizeEmail } from "@dopusk/config";
 
 import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import { type Expression, type ExpressionBuilder, type RawBuilder, sql } from "kysely";
+import {
+  type Expression,
+  type ExpressionBuilder,
+  type RawBuilder,
+  sql,
+  type Transaction,
+} from "kysely";
 import type { Actor, UserRole } from "./actor";
+import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import {
+  composeFullName,
+  lockSyncPeople,
+  PERSON_PROFILE_SIGN_IN_SYNC_SOURCE,
+  type PersonNameFormat,
+  syncPersonProfiles,
+} from "./people/sync";
 import { readRegistrationSetting, type SettingReadLogger } from "./settings/read-key";
 
 type SignInRejectionCode =
@@ -58,9 +72,58 @@ export interface ResolvePersonParams {
   emailVerified: boolean;
   emailTrust?: EmailTrust;
   name?: string | null;
+  givenName?: unknown;
+  familyName?: unknown;
+  nameFormat?: PersonNameFormat;
   preferredUsername?: string | null;
   identitySystem?: string;
   matchedPersonId?: string;
+}
+
+export interface SyncSignInPersonProfileParams {
+  personId: string;
+  userId?: string;
+  identitySystem: string;
+  providerSystem?: string | null;
+  sub?: string | null;
+  email?: string | null;
+  emailVerified: boolean;
+  emailTrust?: EmailTrust;
+  givenName?: unknown;
+  familyName?: unknown;
+  name?: unknown;
+  nameFormat?: PersonNameFormat;
+  clock: Clock;
+  correlationId?: string;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
+}
+
+export interface SyncSignInPersonProfileResult {
+  updated: number;
+  emailConflicts: number;
+  authUserUpdated: boolean;
+}
+
+export function resolveOidcFullName(params: {
+  givenName?: unknown;
+  familyName?: unknown;
+  name?: unknown;
+  nameFormat?: PersonNameFormat;
+}): string | null {
+  const composed = composeFullName(
+    params.givenName,
+    params.familyName,
+    params.nameFormat ?? "lastFirst",
+  );
+  if (composed !== null) {
+    return composed;
+  }
+  if (typeof params.name !== "string") {
+    return null;
+  }
+  const normalized = params.name.trim().replaceAll(/\s+/g, " ");
+  return normalized.length > 0 ? normalized : null;
 }
 
 export function resolveTrustedEmailVerified(
@@ -444,7 +507,13 @@ export async function resolvePersonForNewAuthUser(
 
   const loginSeed = sanitizeLoginSeed(params.preferredUsername, normalizedEmail);
   const login = await allocatePersonLogin(db, loginSeed);
-  const fullName = params.name?.trim() || loginSeed;
+  const fullName =
+    resolveOidcFullName({
+      givenName: params.givenName,
+      familyName: params.familyName,
+      name: params.name,
+      nameFormat: params.nameFormat,
+    }) ?? loginSeed;
 
   const created = await db
     .insertInto("person")
@@ -547,6 +616,207 @@ export async function ensureIdentityExternalAccount(
     })
     .onConflict((oc) => oc.doNothing())
     .execute();
+}
+
+function isAuthUserEmailConflict(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505" &&
+    "constraint" in error &&
+    error.constraint === "auth_user_email_key"
+  );
+}
+
+async function updateAuthUserProfileSafely(
+  trx: Transaction<DB>,
+  authUserId: string,
+  currentEmail: string,
+  updates: { email?: string; email_verified?: boolean; name?: string; updated_at: Date },
+): Promise<boolean> {
+  const next = { ...updates };
+  if (next.email !== undefined && next.email !== normalizeEmail(currentEmail)) {
+    const taken = await trx
+      .selectFrom("auth_user")
+      .select("id")
+      .where("id", "<>", authUserId)
+      .where(sql<boolean>`lower(email) = ${next.email}`)
+      .limit(1)
+      .executeTakeFirst();
+    if (taken) {
+      delete next.email;
+      delete next.email_verified;
+    }
+  }
+
+  if (next.email === undefined && next.email_verified === undefined && next.name === undefined) {
+    return false;
+  }
+
+  if (next.email !== undefined) {
+    await sql`SAVEPOINT auth_user_profile_email`.execute(trx);
+    try {
+      await trx.updateTable("auth_user").set(next).where("id", "=", authUserId).execute();
+      await sql`RELEASE SAVEPOINT auth_user_profile_email`.execute(trx);
+      return true;
+    } catch (error) {
+      if (!isAuthUserEmailConflict(error)) {
+        throw error;
+      }
+      await sql`ROLLBACK TO SAVEPOINT auth_user_profile_email`.execute(trx);
+      await sql`RELEASE SAVEPOINT auth_user_profile_email`.execute(trx);
+      delete next.email;
+      delete next.email_verified;
+      if (next.name === undefined) {
+        return false;
+      }
+    }
+  }
+
+  await trx.updateTable("auth_user").set(next).where("id", "=", authUserId).execute();
+  return true;
+}
+
+export async function syncSignInPersonProfile(
+  db: DopuskDatabase,
+  params: SyncSignInPersonProfileParams,
+): Promise<SyncSignInPersonProfileResult> {
+  const sub = params.sub?.trim() || null;
+  const providerSystem = params.providerSystem?.trim() || null;
+  const identitySystem = params.identitySystem.trim();
+  if (!sub || !providerSystem || !identitySystem || providerSystem !== identitySystem) {
+    return { updated: 0, emailConflicts: 0, authUserUpdated: false };
+  }
+
+  const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
+  const normalizedEmail = params.email ? normalizeEmail(params.email) || null : null;
+  const verifiedEmail = emailVerified && normalizedEmail ? normalizedEmail : null;
+  const fullName = resolveOidcFullName({
+    givenName: params.givenName,
+    familyName: params.familyName,
+    name: params.name,
+    nameFormat: params.nameFormat,
+  });
+  if (verifiedEmail === null && fullName === null) {
+    return { updated: 0, emailConflicts: 0, authUserUpdated: false };
+  }
+
+  let committedTrx: Transaction<DB> | undefined;
+  try {
+    const outcome = await db.transaction().execute(async (trx) => {
+      committedTrx = trx;
+
+      // Lock person first to preserve person -> external_account -> auth_user lock order.
+      const lockedPeople = await lockSyncPeople(trx, [params.personId]);
+      const person = lockedPeople.get(params.personId);
+      if (!person || person.status === "disabled" || (person.merged_into ?? null) !== null) {
+        return { updated: 0, emailConflicts: 0, authUserUpdated: false };
+      }
+
+      const linkedAccount = await trx
+        .selectFrom("external_account")
+        .innerJoin("target_system", "target_system.id", "external_account.system_id")
+        .select("external_account.id")
+        .where("target_system.code", "=", identitySystem)
+        .where("external_account.external_id", "=", sub)
+        .where("external_account.person_id", "=", params.personId)
+        .limit(1)
+        .executeTakeFirst();
+      if (!linkedAccount) {
+        return { updated: 0, emailConflicts: 0, authUserUpdated: false };
+      }
+
+      const syncResult = await syncPersonProfiles(
+        trx,
+        [
+          {
+            personId: params.personId,
+            systemCode: identitySystem,
+            accountExternalId: sub,
+            profile: {
+              email: verifiedEmail,
+              fullName,
+              title: null,
+              team: null,
+            },
+          },
+        ],
+        {
+          clock: params.clock,
+          correlationId: params.correlationId,
+          secretValues: params.secretValues,
+          source: PERSON_PROFILE_SIGN_IN_SYNC_SOURCE,
+          lockedPeople,
+        },
+      );
+
+      let authUserUpdated = false;
+      if (params.userId) {
+        const currentPerson = await trx
+          .selectFrom("person")
+          .select(["email", "full_name"])
+          .where("id", "=", params.personId)
+          .executeTakeFirst();
+        const authUser = await trx
+          .selectFrom("auth_user")
+          .select(["id", "email", "email_verified", "name"])
+          .where("id", "=", params.userId)
+          .where("person_id", "=", params.personId)
+          .forNoKeyUpdate()
+          .executeTakeFirst();
+
+        if (currentPerson && authUser) {
+          const authUpdates: {
+            email?: string;
+            email_verified?: boolean;
+            name?: string;
+            updated_at: Date;
+          } = { updated_at: params.clock.now() };
+
+          if (
+            verifiedEmail !== null &&
+            currentPerson.email !== null &&
+            normalizeEmail(currentPerson.email) === verifiedEmail &&
+            (normalizeEmail(authUser.email) !== verifiedEmail || !authUser.email_verified)
+          ) {
+            authUpdates.email = verifiedEmail;
+            authUpdates.email_verified = true;
+          }
+          if (
+            fullName !== null &&
+            currentPerson.full_name === fullName &&
+            authUser.name !== fullName
+          ) {
+            authUpdates.name = fullName;
+          }
+
+          authUserUpdated = await updateAuthUserProfileSafely(
+            trx,
+            authUser.id,
+            authUser.email,
+            authUpdates,
+          );
+        }
+      }
+
+      return {
+        updated: syncResult.updated,
+        emailConflicts: syncResult.emailConflicts,
+        authUserUpdated,
+      };
+    });
+
+    if (committedTrx) {
+      flushTransactionAuditLogs(committedTrx, params.logger);
+    }
+    return outcome;
+  } catch (error) {
+    if (committedTrx) {
+      discardTransactionAuditLogs(committedTrx);
+    }
+    throw error;
+  }
 }
 
 export async function getActorForSession(

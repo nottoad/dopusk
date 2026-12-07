@@ -51,7 +51,11 @@ export {
   requireAdmin,
   requireAuth,
   requireOwnerOf,
+  resolveOidcFullName,
   resolvePersonForNewAuthUser,
+  type SyncSignInPersonProfileParams,
+  type SyncSignInPersonProfileResult,
+  syncSignInPersonProfile,
   type UserActor,
   updateMyProfile,
 } from "./auth";
