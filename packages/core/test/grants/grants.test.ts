@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import {
   type Connector,
   type ConnectorAccount,
@@ -6,11 +6,13 @@ import {
   type ConnectorPerson,
   type ConnectorSchema,
   type ExternalRef,
+  type GrantOptions,
 } from "@dopusk/connector-kit";
 import { FAKE_CONNECTOR_SCHEMA, FakeConnector } from "@dopusk/connector-kit/testing";
 import { createApiBoss, createWorkerBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { PgBoss } from "pg-boss";
+import type { ExtensionNotifierEvent } from "../../src/extension";
 import {
   closeGrant,
   executeSyncGrant,
@@ -18,6 +20,7 @@ import {
   type GrantNotifierEvent,
   retryGrant,
 } from "../../src/grants";
+import { insertGrantDevice } from "../../src/grants/devices";
 import {
   type Actor,
   AUDIT_ACTION,
@@ -72,6 +75,13 @@ class SpyRevokeConnector extends FakeConnector {
 
   override async revoke(account: ConnectorAccount, ref: ExternalRef) {
     this.revokeCalls += 1;
+    return super.revoke(account, ref);
+  }
+}
+
+class CascadingConnector extends FakeConnector {
+  override async revoke(account: ConnectorAccount, ref: ExternalRef) {
+    this.memberships.get("group:tree/child")?.delete(account.externalId);
     return super.revoke(account, ref);
   }
 }
@@ -155,7 +165,11 @@ describe("core grants sync, retry, and close", () => {
     await tdb.stop();
   });
 
-  async function seedPendingGrantWithRequest(personId: string) {
+  async function seedPendingGrantWithRequest(
+    personId: string,
+    accessId = entitlementId,
+    level?: string,
+  ) {
     return tdb.appDb.transaction().execute(async (trx) => {
       const req = await trx
         .insertInto("request")
@@ -172,7 +186,8 @@ describe("core grants sync, retry, and close", () => {
         .insertInto("request_item")
         .values({
           request_id: req.id,
-          entitlement_id: entitlementId,
+          entitlement_id: accessId,
+          level,
           kind: "grant",
           status: "approved",
         })
@@ -182,7 +197,8 @@ describe("core grants sync, retry, and close", () => {
         .insertInto("access_grant")
         .values({
           person_id: personId,
-          entitlement_id: entitlementId,
+          entitlement_id: accessId,
+          level,
           request_item_id: item.id,
           origin: "request",
           status: "pending",
@@ -201,10 +217,291 @@ describe("core grants sync, retry, and close", () => {
     });
   }
 
+  async function seedDeviceGrant(endpoint: string, reconcileMode: "enforce" | "observe") {
+    const entitlement = await tdb.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: endpoint,
+        name: endpoint,
+        external_ref: { object: endpoint },
+        reconcile_mode: reconcileMode,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { grant, task } = await seedPendingGrantWithRequest(holderPersonId, entitlement.id);
+    const device = {
+      grant_id: grant.id,
+      person_id: grant.person_id,
+      system_id: systemId,
+      endpoint,
+    };
+    const opts = {
+      accounts: [{ externalId: "u-1", login: "grant.holder" }],
+      groups: { [endpoint]: endpoint },
+    };
+    const connector = new FakeConnector({ ...opts, capabilities: ["devices"] });
+    const ctx = {
+      db: tdb.appDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 3,
+    };
+    const deps = {
+      reconcileConfig: {
+        systems: [{ code: "fake-sys", reconcileCeiling: "enforce" as const }],
+      },
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+    };
+    return { grant, task, device, opts, connector, ctx, deps };
+  }
+
+  async function seedWireGuardDevices(
+    device: Awaited<ReturnType<typeof seedDeviceGrant>>["device"],
+  ) {
+    const publicKey = Buffer.alloc(32, 1).toString("base64");
+    const address = "192.0.2.1";
+    const active = await tdb.appDb
+      .insertInto("vpn_device")
+      .values({
+        ...device,
+        name: "Current",
+        protocol: "wireguard",
+        origin: "emailed",
+        public_key: publicKey,
+        address,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const previouslyRevokedAt = new Date("2026-07-28T10:00:00.000Z");
+    const revoked = await tdb.appDb
+      .insertInto("vpn_device")
+      .values({
+        ...device,
+        name: "Retired",
+        protocol: "wireguard",
+        origin: "imported",
+        public_key: Buffer.alloc(32, 2).toString("base64"),
+        address: "192.0.2.2",
+        revoked_at: previouslyRevokedAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { active, revoked, publicKey, address, previouslyRevokedAt };
+  }
+
+  it("syncs exactly the active grant devices for a connector with the devices capability", async () => {
+    const { connector, ctx, task, deps, device, opts } = await seedDeviceGrant(
+      "device-sync",
+      "enforce",
+    );
+    const { active, publicKey, address } = await seedWireGuardDevices(device);
+    const apply = spyOn(connector, "grant");
+    await executeSyncGrant(ctx, task, deps);
+    expect(apply.mock.calls.map((call) => call[2])).toEqual([
+      { devices: [{ id: active.id, protocol: "wireguard", publicKey, address }] },
+    ]);
+
+    const otherConnector = new FakeConnector(opts);
+    const applyWithoutDevices = spyOn(otherConnector, "grant");
+    await executeSyncGrant(ctx, task, { ...deps, resolveConnector: () => otherConnector });
+    expect(applyWithoutDevices.mock.calls.map((call) => call[2])).toEqual([undefined]);
+
+    await tdb.appDb
+      .updateTable("vpn_device")
+      .set({ revoked_at: clock.now() })
+      .where("id", "=", active.id)
+      .execute();
+    apply.mockClear();
+    await executeSyncGrant(ctx, task, deps);
+    expect(apply.mock.calls.map((call) => call[2])).toEqual([{ devices: [] }]);
+  });
+
+  it("syncs an imported OpenVPN device using only its certificate metadata", async () => {
+    const { connector, ctx, task, deps, device } = await seedDeviceGrant("openvpn", "enforce");
+    const notAfter = new Date("2027-01-01T10:00:00.000Z");
+    const { id } = await tdb.appDb.transaction().execute((trx) =>
+      insertGrantDevice(trx, {
+        ...device,
+        name: "Imported",
+        protocol: "openvpn",
+        origin: "imported",
+        cert_serial: "42",
+        cert_not_after: notAfter,
+        cert_issuer: "fixture-issuer",
+      }),
+    );
+    const apply = spyOn(connector, "grant");
+
+    await executeSyncGrant(ctx, task, deps);
+
+    expect(apply.mock.calls.map((call) => call[2])).toStrictEqual([
+      { devices: [{ id, protocol: "openvpn", certificate: { serial: "42", notAfter } }] },
+    ]);
+  });
+
+  it("rejects devices whose holder, system, or endpoint differs from the grant", async () => {
+    const { device } = await seedDeviceGrant("device-mismatch", "enforce");
+    const { id: otherSystemId } = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "other-device-system",
+        name: "Other system",
+        connector_type: "keycloak",
+        mark: 0,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const values = {
+      ...device,
+      name: "Unmatched device",
+      protocol: "openvpn",
+      origin: "browser",
+      public_key: "fixture-openvpn-public-key",
+    };
+
+    for (const mismatch of [
+      { person_id: holderNoAcctPersonId },
+      { system_id: otherSystemId },
+      { endpoint: "other-endpoint" },
+    ]) {
+      await expect(
+        tdb.appDb
+          .transaction()
+          .execute((trx) => insertGrantDevice(trx, { ...values, ...mismatch })),
+      ).rejects.toThrow(`VPN device does not match grant ${device.grant_id}`);
+    }
+    expect(
+      await tdb.appDb
+        .selectFrom("vpn_device")
+        .select("id")
+        .where("grant_id", "=", device.grant_id)
+        .execute(),
+    ).toEqual([]);
+  });
+
+  for (const mode of ["enforce", "observe"] as const) {
+    it(`revokes grant devices atomically with the grant in ${mode} mode`, async () => {
+      const { grant, task, connector, device, ctx, deps } = await seedDeviceGrant(
+        `device-revoke-${mode}`,
+        mode,
+      );
+      const { active, revoked, previouslyRevokedAt } = await seedWireGuardDevices(device);
+      const now = clock.now();
+      await tdb.appDb
+        .updateTable("access_grant")
+        .set({
+          status: "revoking",
+          revoke_reason: "expired",
+          valid_from: previouslyRevokedAt,
+          expires_at: now,
+        })
+        .where("id", "=", grant.id)
+        .execute();
+      const revoke = spyOn(connector, "revoke");
+      const notificationError = new Error("Notification failed");
+      await expect(
+        executeSyncGrant(ctx, task, {
+          ...deps,
+          notify: async () => {
+            throw notificationError;
+          },
+        }),
+      ).rejects.toThrow(notificationError.message);
+
+      expect(revoke).toHaveBeenCalledTimes(mode === "enforce" ? 1 : 0);
+
+      const readGrant = () =>
+        tdb.appDb
+          .selectFrom("access_grant")
+          .select(["status", "revoked_at"])
+          .where("id", "=", grant.id)
+          .executeTakeFirstOrThrow();
+      const readDevices = () =>
+        tdb.appDb
+          .selectFrom("vpn_device")
+          .select(["id", "revoked_at"])
+          .where("grant_id", "=", grant.id)
+          .orderBy("id")
+          .execute();
+      expect(await readGrant()).toEqual({ status: "revoking", revoked_at: null });
+      expect(await readDevices()).toEqual([
+        { id: active.id, revoked_at: null },
+        { id: revoked.id, revoked_at: previouslyRevokedAt },
+      ]);
+
+      await executeSyncGrant(ctx, task, deps);
+      expect(revoke).toHaveBeenCalledTimes(mode === "enforce" ? 2 : 0);
+      expect(await readGrant()).toEqual({ status: "revoked", revoked_at: now });
+      expect(await readDevices()).toEqual([
+        { id: active.id, revoked_at: now },
+        { id: revoked.id, revoked_at: previouslyRevokedAt },
+      ]);
+    });
+  }
+
+  it("uses the stored grant level instead of the catalog default when syncing membership", async () => {
+    const system = await tdb.appDb
+      .insertInto("target_system")
+      .values({ code: "leveled-system", name: "Leveled System", connector_type: "gitlab", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: system.id, external_id: "u-1", person_id: holderPersonId })
+      .execute();
+    const access = await tdb.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: "leveled-access",
+        name: "Leveled Access",
+        external_ref: { object: "group:leveled", level: "developer", maxLevel: "developer" },
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { task } = await seedPendingGrantWithRequest(holderPersonId, access.id, "reporter");
+    const levels: unknown[] = [];
+    class LevelRecordingConnector extends FakeConnector {
+      override async grant(account: ConnectorAccount, ref: ExternalRef, options?: GrantOptions) {
+        levels.push(options?.level ?? ("level" in ref ? ref.level : undefined));
+        return super.grant(account, ref, options);
+      }
+    }
+    const connector = new LevelRecordingConnector({
+      accounts: [{ externalId: "u-1", login: "grant.holder" }],
+      groups: { "group:leveled": "Leveled" },
+    });
+
+    await executeSyncGrant(
+      {
+        db: tdb.appDb,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 3,
+      },
+      task,
+      {
+        reconcileConfig: { systems: [] },
+        resolveConnector: () => connector,
+        outbox: createOutbox({ boss }),
+        notify: async () => {},
+      },
+    );
+
+    expect(levels).toEqual(["reporter"]);
+  });
+
   it("throws permanent account_missing when account is missing and connector cannot create accounts, and enqueues ensure_account + retryable when it can", async () => {
     const { grant, task } = await seedPendingGrantWithRequest(holderNoAcctPersonId);
     const outbox = createOutbox({ boss });
-    const notifications: GrantNotifierEvent[] = [];
+    const notifications: (GrantNotifierEvent | ExtensionNotifierEvent)[] = [];
     const ctx = {
       db: tdb.appDb,
       clock,
@@ -283,7 +580,7 @@ describe("core grants sync, retry, and close", () => {
     const spyConnector = new SpyRevokeConnector({
       groups: { "/alpha": "Alpha" },
     });
-    const notifications: GrantNotifierEvent[] = [];
+    const notifications: (GrantNotifierEvent | ExtensionNotifierEvent)[] = [];
     const { grant, task } = await tdb.appDb.transaction().execute(async (trx) => {
       const created = await trx
         .insertInto("access_grant")
@@ -806,6 +1103,110 @@ describe("core grants sync, retry, and close", () => {
     expect(attemptCount).toBeGreaterThanOrEqual(1);
     expect(loggedEvents.filter((entry) => entry.message === "audit.event")).toHaveLength(0);
   });
+  it("restores separately granted GitLab memberships after a cascading revoke", async () => {
+    const db = tdb.appDb;
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: "grant-gitlab", name: "GitLab", connector_type: "gitlab", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: system.id,
+        external_id: "1",
+        person_id: holderPersonId,
+      })
+      .execute();
+    const seed = async (
+      path: string,
+      status: "active" | "revoking",
+      expiresAt: Date | null = null,
+    ) => {
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: system.id,
+          code: path.replaceAll(/[/:]/g, "-"),
+          name: path,
+          external_ref: JSON.stringify({ object: path, level: "developer" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return db
+        .insertInto("access_grant")
+        .values({
+          person_id: holderPersonId,
+          entitlement_id: entitlement.id,
+          origin: "import",
+          status,
+          valid_from: new Date(clock.now().getTime() - 1),
+          expires_at: expiresAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+    };
+    const parent = await seed("group:tree", "revoking");
+    const child = await seed("group:tree/child", "active");
+    await seed("project:tree/expired", "active", clock.now());
+    await seed("group:tree-other/child", "active");
+    const connector = new CascadingConnector({
+      accounts: [{ externalId: "1" }],
+      groups: { "group:tree": "Tree", "group:tree/child": "Child" },
+      members: { "group:tree": ["1"], "group:tree/child": ["1"] },
+    });
+    const outbox = createOutbox({ boss });
+    const task = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId: parent.id,
+        grantStatus: "revoking",
+      }),
+    );
+    const ctx = {
+      db,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 3,
+    };
+    const deps = {
+      resolveConnector: () => connector,
+      outbox,
+      reconcileConfig: { systems: [] },
+      notify: async () => {},
+    };
+    expect(await executeSyncGrant(ctx, task as OutboxTaskFor<"sync_grant">, deps)).toEqual({
+      status: "revoked",
+      result: "changed",
+    });
+    expect(connector.memberships.get("group:tree/child")?.has("1")).toBe(false);
+    const jobs = await db
+      .selectFrom("outbox_task")
+      .innerJoin("access_grant", "access_grant.id", "outbox_task.grant_id")
+      .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+      .select(["outbox_task.id", "outbox_task.grant_id", "outbox_task.idempotency_key"])
+      .where("entitlement.system_id", "=", system.id)
+      .where("outbox_task.grant_id", "!=", parent.id)
+      .execute();
+    expect(jobs.map((job) => job.grant_id)).toEqual([child.id]);
+    const job = jobs[0];
+    if (!job) throw new Error("Missing descendant sync");
+    await executeSyncGrant(
+      ctx,
+      {
+        ...task,
+        id: job.id,
+        grantId: child.id,
+        idempotencyKey: job.idempotency_key,
+      } as OutboxTaskFor<"sync_grant">,
+      deps,
+    );
+    expect(connector.memberships.get("group:tree")?.has("1")).toBe(false);
+    expect(connector.memberships.get("group:tree/child")?.has("1")).toBe(true);
+  });
+
   it("emails the holder and the request author about an active grant, and the holder about a revoked one", async () => {
     const holder = await tdb.ownerDb
       .insertInto("person")
@@ -825,7 +1226,7 @@ describe("core grants sync, retry, and close", () => {
       accounts: [{ externalId: "u-mail", login: "grant.mail" }],
       groups: { "/alpha": "Alpha" },
     });
-    const notifications: GrantNotifierEvent[] = [];
+    const notifications: (GrantNotifierEvent | ExtensionNotifierEvent)[] = [];
     const ctx = {
       db: tdb.appDb,
       clock,
@@ -838,7 +1239,7 @@ describe("core grants sync, retry, and close", () => {
       reconcileConfig: { systems: [] },
       resolveConnector: () => connector,
       outbox: createOutbox({ boss }),
-      notify: async (_trx: unknown, event: GrantNotifierEvent) => {
+      notify: async (_trx: unknown, event: GrantNotifierEvent | ExtensionNotifierEvent) => {
         notifications.push(event);
       },
     };

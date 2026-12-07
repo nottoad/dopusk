@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SafeMarkdown } from "../../lib/markdown/SafeMarkdown";
+import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import { useApplyWait } from "../../lib/useApplyWait";
 import {
   adminKeys,
@@ -33,11 +34,14 @@ import {
   requestsListQueryOptions,
   useEffectiveSettings,
 } from "../../services";
+import { CoverageBadge } from "../catalog/CoverageBadge";
 import {
   ENTITLEMENT_APPLY_WAIT_LIMITS,
   isApplyPending,
   isEntitlementApplyPending,
 } from "../catalog-admin/CatalogAdminShared";
+import { SystemLink } from "../links";
+import { allowedRequestLevels } from "../request-form/accessLevel";
 import {
   BlockErrorState,
   LostConnectionBanner,
@@ -83,6 +87,7 @@ export function ResourceCardView({ entitlementId, tab, onTabChange }: ResourceCa
   const effectiveSettingsQuery = useEffectiveSettings();
 
   const me = meQuery.data;
+  const viewer = { me };
   const detail = detailQuery.data;
 
   useEffect(() => {
@@ -256,18 +261,22 @@ export function ResourceCardView({ entitlementId, tab, onTabChange }: ResourceCa
     }
     if (detail.mine) {
       return (
-        <Link to={"/" as "/"} className="btn s">
+        <Link to="/access" className="btn s">
           {t("resourceCard.action.alreadyGranted")}
         </Link>
       );
     }
-    if (detail.pendingItemId) {
+    if (detail.pendingItemId || detail.pendingRequestId) {
       return (
-        <Link to={"/requests" as "/"} className="btn s">
+        <SpaHrefLink
+          href={detail.pendingRequestId ? `/requests/${detail.pendingRequestId}` : "/requests"}
+          className="btn s"
+        >
           {t("resourceCard.action.pending")}
-        </Link>
+        </SpaHrefLink>
       );
     }
+    if (allowedRequestLevels(detail)?.length === 0) return undefined;
     return (
       <Link to={"/catalog" as "/"} className="btn p">
         {t("resourceCard.action.request")}
@@ -301,9 +310,12 @@ export function ResourceCardView({ entitlementId, tab, onTabChange }: ResourceCa
         reserveLead
         who={
           <>
-            <span>{detail.system.name}</span>
+            <SystemLink system={detail.system} viewer={viewer} />
             <span aria-hidden="true">·</span>
             <span className="mono">{detail.code}</span>
+            {detail.covered && !detail.mine && !detail.pendingItemId ? (
+              <CoverageBadge covered={detail.covered} />
+            ) : null}
             {detail.draft ? (
               <Tag tone="warn">{t("catalogAdmin.state.draft")}</Tag>
             ) : detail.retired ? (
@@ -424,6 +436,7 @@ export function ResourceCardView({ entitlementId, tab, onTabChange }: ResourceCa
         <ResourceSidebar
           key={detail.id}
           detail={detail}
+          viewer={viewer}
           isOwnerOrAdmin={isOwnerOrAdmin}
           isAdmin={isAdmin}
           showLifecycle={activeTab === "edit"}

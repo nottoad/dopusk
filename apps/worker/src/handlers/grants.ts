@@ -9,10 +9,13 @@ import {
   executeSyncGrant,
   failSyncGrant,
   flushTransactionAuditLogs,
+  getConnectorSchema,
+  isCascadeGrantSyncKey,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
   resolveEffectiveReconcileMode,
+  snapshotGroupEnforceBlock,
   type WorkerLogger,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
@@ -64,7 +67,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   deps: Pick<GrantHandlerDeps, "config" | "logger">,
   secretValues: readonly string[],
 ): Promise<{ status: "skipped"; result: "noop"; reason: string } | null> {
-  if (task.requestedBy !== null) {
+  if (task.requestedBy !== null || isCascadeGrantSyncKey(task.idempotencyKey, task.grantId)) {
     return null;
   }
 
@@ -111,6 +114,8 @@ async function skipAutomaticMissingSyncIfNotEnforced(
         "entitlement.code",
         "entitlement.name",
         "entitlement.reconcile_mode",
+        "entitlement.system_id",
+        "entitlement.external_ref",
         eb.ref("target_system.code").as("system_code"),
         eb.ref("target_system.name").as("system_name"),
       ])
@@ -126,7 +131,15 @@ async function skipAutomaticMissingSyncIfNotEnforced(
       systemCeiling,
       globalCeiling: deps.config.reconcileCeiling,
     });
-    if (effective.mode === "enforce") {
+    const reason =
+      effective.reason ??
+      (await snapshotGroupEnforceBlock(
+        trx,
+        systemConfig && getConnectorSchema(systemConfig.type, systemConfig.connection),
+        entitlement.system_id,
+        entitlement.external_ref,
+      ));
+    if (!reason) {
       return null;
     }
 
@@ -140,7 +153,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
           objectId: Number(drift.id),
           details: {
             mode: "automatic",
-            skipReason: effective.reason,
+            skipReason: reason,
             operation: "sync_grant",
             taskId: Number(task.id),
             grantId: Number(grant.id),
@@ -151,7 +164,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
             systemCode: entitlement.system_code,
             systemName: entitlement.system_name,
             systemCeiling,
-            effectiveMode: effective.mode,
+            effectiveMode: effective.mode === "enforce" ? "observe" : effective.mode,
             ...(deps.config.reconcileCeiling !== undefined
               ? { globalCeiling: deps.config.reconcileCeiling }
               : {}),
@@ -164,7 +177,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
     return {
       status: "skipped" as const,
       result: "noop" as const,
-      reason: effective.reason,
+      reason,
     };
   });
 

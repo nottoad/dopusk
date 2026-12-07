@@ -10,30 +10,74 @@ Sign in through your organization's identity provider (**Sign in with SSO**): do
 
 Open the account menu in the header and choose **My sessions** to see your devices, IP addresses, sign-in times, and expiry times. You can end an individual session or end all other sessions after confirmation; your current session remains active.
 
+## Home
+
+**Home** (`/`) opens work resources in a new tab. It shows active access with a resource link and combines roles that open the same address into one tile. Search by resource name, host, or system. Use the pin button to keep a tile at the top for your account in this browser.
+
+The **Now** section appears when access will expire soon or an approval needs your decision. It links to **My access** or **Approvals** for the next action. Use **My access** to find access without a link and **Catalog** to request access.
+
 ## My access
 
-**My access** (`/`) is your home page. It lists every active access item you hold, when it was granted, and when it expires.
+**My access** (`/access`) lists every active access item you hold, when it was granted, and when it expires.
 
 - **With an expiry date:** dopusk sends reminders before expiry (by default 14, 7, and 1 days prior). Click **Extend** (or open the **Now** block when an item expires soon) to choose a new duration up to the allowed maximum and send an extension request. Once submitted, the grant shows **Extension pending**.
 - **No expiry:** requires no extension.
-- **Give up access:** open the `⋯` menu on an active item to return access early. Access is revoked immediately in the target system and moves to the **History** tab.
+- **Give up access:** open the `⋯` menu on an active item to return access early. The grant moves to the **History** tab.
 - **History:** shows revoked, expired, and given-up access with the revocation reason. Revoked access can only be restored with a new request.
 
 ![My access](screens/02-my-access.png)
+
+For access with multiple levels, request another level on the active grant. Increases and downgrades requested by regular holders go through approval. dopusk records the new level once the target system confirms the change. If the grant expires before the change is applied, dopusk cancels the change. The request history shows the result.
+
+At expiry, dopusk closes the grant in **My access**. In Observe mode, access can remain available in the target system. Ask the resource owner or an administrator if it needs to be removed.
+
+An **Also granted via** label in **My access** means another grant covers the item at its current level through its full term.
+
+### Accept a GitHub invitation
+
+When GitHub sends an invitation for granted organization or team access, sign in with the GitHub account linked to dopusk and accept the invitation. The grant can already appear as active in **My access** while GitHub is waiting for you to accept it.
+
+### Sign in to a Kubernetes cluster
+
+1. Get the cluster's kubeconfig and sign-in instructions from your administrator. Use the context for the cluster named on your grant and sign in with the same organization account you use in dopusk.
+2. Run [`kubectl auth whoami`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/) in that context. Compare the username in the output with **Cluster username** on your active grant in **My access**.
+3. If the usernames differ, check the selected context and the account you signed in with.
+
+### Connecting over SSH
+
+1. Request SSH access in **Catalog** for the host group and local account you need.
+2. After approval, open the active SSH grant in **My access** and request an SSH certificate. Paste your OpenSSH public key, for example the contents of `~/.ssh/id_ed25519.pub`. Keep the matching private key on your computer.
+3. Save the issued certificate as `~/.ssh/dopusk-cert.pub`. Inspect its validity and principals, then connect using the account and host provided by your administrator.
+
+   ```sh
+   ssh-keygen -L -f ~/.ssh/dopusk-cert.pub
+   ssh -l deploy -i ~/.ssh/id_ed25519 -o CertificateFile=~/.ssh/dopusk-cert.pub web.example.com
+   ```
+
+Request a fresh certificate when the current one expires. Its lifetime is limited by the system's certificate lifetime and the earliest expiry of the grants it uses. Giving up access stops new issuance immediately. A certificate already issued can still start a session until its displayed expiry.
+
+To add a device to an active WireGuard, AmneziaWG, or OpenVPN grant, open its `⋯` menu and choose **VPN profile**.
+
+- **Download to this device or phone** (WireGuard and AmneziaWG) or **Download to this device** (OpenVPN) is available in browsers that support ML-KEM-768. Enter a device name and choose **Prepare profile**. Keep the dialog open until the profile is ready. For WireGuard and AmneziaWG, choose **Download .conf** and import the file into your VPN app, or choose **Show QR** and scan it in the app on your phone. For OpenVPN, choose **Download .ovpn** and import the file into your OpenVPN client (OpenVPN profiles are file-only and have no QR code).
+- **Send by email** sends the profile to the email address on your person card.
+
+The downloaded profile is shown once. Save the file (or scan the code for WireGuard and AmneziaWG) before closing the dialog. Keep the file and QR code private and use each profile on one device.
 
 ## Requesting access
 
 Open **Catalog** (`/catalog`) to browse requestable access items across connected systems. Click an item's name to open its access card (properties, owners, and holders if visibility allows).
 
+Owners and administrators can follow links between access items in **Relationships**. Administrators can add, remove or restore links based on naming patterns or manual rules there. GitLab inheritance follows the GitLab group hierarchy.
+
 ![Access card](screens/12-resource-card.png)
 
 Requests take three steps, and your browser keeps the draft until you send it:
 
-1. **Who and what (`/catalog`):** choose **For me** or **For someone else** (if enabled in Settings), search or filter by system, and click **Request** on one or more items. Items you already have or that have a pending request are marked in the catalog and excluded from submission.
+1. **Who and what (`/catalog`):** search or filter by system, click **Add** on one or more items, then click **Continue to request** in the selection bar. In the cart, choose **For me** or **For someone else** (if enabled in Settings). Items with a direct grant or a pending request are marked and excluded from submission. **Already granted via** names a different item that covers this access when you can see that item's holders. You can still request a separate grant if the requested level is available.
 
 ![Catalog and request cart](screens/03-catalog.png)
 
-2. **Duration and justification (`/requests/new`):** set the duration (preset pills or **Until date**, up to the item's maximum; perpetual access has no duration input) and enter a justification if required.
+2. **Duration and justification (`/requests/new`):** set the duration (preset pills or **Until date**, up to the item's maximum; perpetual access has no duration input) and enter a justification if required. A separate grant requires justification when visible coverage lasts through the requested term at the requested level. For GitLab, choose the inherited level or a higher level.
 
 ![Request step 2: duration and justification](screens/04-request-new.png)
 
@@ -67,6 +111,8 @@ Open a person's page (`/people/:id`) to view their details, the resources they o
 
 ## For resource owners
 
-If you own a system or specific access item, **Approvals** and **My resources** appear in your navigation. Open **Approvals** (`/approvals`) to approve or reject pending items (rejection requires a comment). You can never approve your own request or a request where you are the recipient; privileged access is approved by administrators only.
+If you own a system or specific access item, **Approvals** appears in your navigation and **Catalog** gains a **My resources** tab (`/catalog?tab=manage`) with a read-only list of what you own. Open **Approvals** (`/approvals`) to approve or reject pending items (rejection requires a comment). For manual decisions, only eligible people other than the requester and recipient can approve. If automatic approval of owner requests is on, dopusk can record your first approval when you request standard access you own for someone else. Administrators approve requests to grant or increase privileged access.
 
 ![Approvals queue](screens/08-approvals.png)
+
+Owners can initiate revocation or a downgrade directly, including for their own access. If the holder is another owner of the resource, an administrator or a third owner must approve the change, including for privileged access. Administrators can initiate these changes directly.

@@ -6,6 +6,7 @@ export const drift = {
   "drift.summary.aria": "Open drift summary",
   "drift.summary.extra": "extra",
   "drift.summary.missing": "missing",
+  "drift.summary.object": "group settings",
   "drift.tabs.aria": "Reconciliation views",
   "drift.tabs.drift": "Drift",
   "drift.tabs.closed": "Closed",
@@ -41,9 +42,11 @@ export const drift = {
   "drift.filterSystemAria": "Filter by system",
   "drift.filterAllSystems": "All systems",
   "drift.filterKindAria": "Filter by drift kind",
+  "drift.filterAllManagement": "Any management mode",
   "drift.filterAllKinds": "All",
   "drift.filterExtra": "Extra",
   "drift.filterMissing": "Missing",
+  "drift.filterObject": "Group settings",
 
   "drift.col.access": "Access",
   "drift.col.mode": "Effective mode",
@@ -55,10 +58,16 @@ export const drift = {
 
   "drift.kind.extra": "extra",
   "drift.kind.missing": "missing",
+  "drift.kind.object": "group settings",
+  "drift.kind.account": "account state",
   "drift.kind.differentLevel": "different level",
   "drift.note.noSuchAccess": "no such access in dopusk",
   "drift.unlinkedAccount": "Unlinked account",
   "drift.unlinkedHint": "link it to a person first",
+  "drift.accountState.disabledInSource": "Disabled in {system}",
+  "drift.accountState.disabledByDopusk": "Disabled by dopusk",
+  "drift.accountState.notInSystem": "Not in system",
+  "drift.observeNoAutoRemove": "In observe mode, dopusk does not remove access automatically",
   "drift.ownAccountCaption": "another admin decides",
   "drift.status.inProgress": "In progress",
   "drift.status.notEnforced": "not enforced",
@@ -71,6 +80,7 @@ export const drift = {
 
   "drift.action.accept": "Accept",
   "drift.action.enforce": "Enforce",
+  "drift.action.removeAllAccess": "Remove all access ({count})",
   "drift.action.grantAgain": "Grant again",
   "drift.action.link": "Link to person",
 
@@ -86,12 +96,25 @@ export const drift = {
   "drift.enforceExtra.confirm": "Remove access",
   "drift.enforceExtra.toast": "Enforced: {resource}",
 
+  "drift.enforceAccount.title": "Remove all extra access for {account}?",
+  "drift.enforceAccount.descriptionOne":
+    "{count} open extra access item in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionFew":
+    "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionOther":
+    "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.toast": "Removal queued for {account} ({count})",
+
   "drift.enforceMissing.title": "Grant {access} again for {target}?",
   "drift.enforceMissing.description": "Access will be granted again in {system} for {account}.",
   "drift.enforceMissing.levelNote":
     "{levelText}. Restoring the level may downgrade current access in {system}.",
   "drift.enforceMissing.confirm": "Grant again",
   "drift.enforceMissing.toast": "Granted again: {resource}",
+  "drift.enforceObject.title": "Restore group settings for {access}?",
+  "drift.enforceObject.description":
+    "dopusk will apply catalog roles in {system} and remove extra roles. If the group is missing, dopusk will create it.",
+  "drift.enforceObject.toast": "Group settings applied for {resource}",
 
   "drift.link.title": "Link account {account} to person",
   "drift.link.description":
@@ -115,6 +138,7 @@ export const drift = {
   "drift.runs.colChecked": "Checked",
   "drift.runs.colExtra": "Extra",
   "drift.runs.colMissing": "Missing",
+  "drift.runs.colObject": "Objects",
   "drift.runs.colEnforced": "Enforced",
   "drift.runs.colStatus": "Status",
   "drift.runs.statusDone": "Done",

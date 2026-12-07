@@ -1,3 +1,6 @@
+import { GITHUB_CONNECTOR_TYPE } from "@dopusk/connector-github/schema";
+import { SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca/schema";
+import { VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn/schema";
 import type { MyGrant, RevokeReason } from "@dopusk/contract";
 import {
   formatRelativeTime,
@@ -34,11 +37,14 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { grantsMineQueryOptions, meQueryOptions, useEffectiveSettings } from "../../services";
+import { CoverageBadge } from "../catalog/CoverageBadge";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { useInfiniteList } from "../lists/useInfiniteList";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
+import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -49,6 +55,8 @@ import {
   isGrantEligibleForExtendButton,
   parseServerTimeMs,
 } from "./grantDates";
+import { SshCertificateDialog } from "./SshCertificateDialog";
+import { VpnProfileDialog } from "./VpnProfileDialog";
 
 export type MyAccessTab = "active" | "history";
 export type MyAccessFilter = "all" | "expiring" | "privileged";
@@ -106,6 +114,14 @@ function resolveRevokeReasonKey(reason?: RevokeReason) {
   }
 }
 
+function isEligibleSshGrant(grant: MyGrant, serverTimeMs: number): boolean {
+  return (
+    grant.system.connectorType === SSH_CA_CONNECTOR_TYPE &&
+    grant.status === "active" &&
+    (!grant.expiresAt || new Date(grant.expiresAt).getTime() > serverTimeMs)
+  );
+}
+
 export function MyAccessView({
   tab,
   queryText,
@@ -117,7 +133,9 @@ export function MyAccessView({
   onExtendGrantIdChange,
 }: MyAccessViewProps) {
   const { t, locale } = useI18n();
-  const canRetryRevoke = useQuery(meQueryOptions()).data?.role === "admin";
+  const me = useQuery(meQueryOptions()).data;
+  const canRetryRevoke = me?.role === "admin";
+  const [sshSystem, setSshSystem] = useState<MyGrant["system"] | null>(null);
 
   const getGrantKey = useCallback((grant: MyGrant) => grant.id, []);
 
@@ -128,7 +146,8 @@ export function MyAccessView({
   } = useInfiniteList({
     getOptions: (cursor) => grantsMineQueryOptions(cursor ? { cursor } : undefined),
     getItemKey: getGrantKey,
-    loadAll: tab === "active" && (Boolean(queryText.trim()) || filter !== "all"),
+    loadAll:
+      tab === "active" && (Boolean(queryText.trim()) || filter !== "all" || sshSystem !== null),
   });
 
   const {
@@ -147,7 +166,10 @@ export function MyAccessView({
 
   const [extendTargetGrants, setExtendTargetGrants] = useState<readonly MyGrant[]>([]);
   const [extendDialogOpen, setExtendDialogOpen] = useState(false);
+  const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
   const [giveUpGrant, setGiveUpGrant] = useState<MyGrant | null>(null);
+  const [vpnGrantId, setVpnGrantId] = useState<number | null>(null);
+  const closeVpnProfile = useCallback(() => setVpnGrantId(null), []);
 
   const serverTimeMs = parseServerTimeMs(
     activeQuery.data?.pages[0]?.serverTime ?? historyQuery.data?.pages[0]?.serverTime,
@@ -208,6 +230,13 @@ export function MyAccessView({
     () => allHistory.filter((g) => matchesQuery(g, normalizedQuery)),
     [allHistory, normalizedQuery],
   );
+
+  const sshActionRows = new Map<string, number>();
+  for (const grant of filteredActive) {
+    if (isEligibleSshGrant(grant, serverTimeMs) && !sshActionRows.has(grant.system.code)) {
+      sshActionRows.set(grant.system.code, grant.id);
+    }
+  }
 
   const showGroupHeaders = filteredActive.length >= GROUP_THRESHOLD;
 
@@ -272,7 +301,15 @@ export function MyAccessView({
       header: () => t("myAccess.col.access"),
       cell: ({ row }) => {
         const grant = row.original;
-        const subtitle = `${grant.system.name} · ${grant.entitlement.code}`;
+        const subtitle = [
+          grant.system.name,
+          grant.entitlement.code,
+          grant.level === undefined
+            ? undefined
+            : t("common.accessLevelValue", { level: accessLevelLabel(grant.level, t) }),
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <div className="cell-cut">
             <div className="row gap-ui-12 min-w-0">
@@ -299,6 +336,24 @@ export function MyAccessView({
                 <span className="sm mu mono cut" title={subtitle}>
                   {subtitle}
                 </span>
+                {grant.status === "active" &&
+                grant.system.connectorType === GITHUB_CONNECTOR_TYPE ? (
+                  <span className="sm mu wrap-anywhere">{t("github.invitation.hint")}</span>
+                ) : null}
+                {grant.status === "active" && grant.covered ? (
+                  <CoverageBadge covered={grant.covered} redundant />
+                ) : null}
+                {grant.status === "active" && grant.kubernetesUsername ? (
+                  <div className="col gap-ui-4 sm mu">
+                    <span className="wrap-anywhere">
+                      {t("myAccess.kubernetes.username")}{" "}
+                      <code className="mono">{grant.kubernetesUsername}</code>
+                    </span>
+                    <span>
+                      {t("myAccess.kubernetes.whoami", { command: "kubectl auth whoami" })}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -379,15 +434,22 @@ export function MyAccessView({
         if (grant.status === "failed") {
           return <StatusBadge label={t("status.notGranted")} tone="err" shape="cross" />;
         }
-        if (grant.pendingExtensionItemId) {
+        const pendingRequestId = grant.pendingLevelRequestId ?? grant.pendingExtensionRequestId;
+        if (grant.pendingExtensionItemId || grant.pendingLevelItemId) {
           return (
             <div className="col gap-ui-4">
-              <StatusBadge label={t("status.extensionPending")} tone="warn" shape="clock" />
-              {grant.pendingExtensionRequestId ? (
-                <Link to={`/requests/${grant.pendingExtensionRequestId}` as "/"} className="sm">
-                  {t("myAccess.pendingRequestLink", {
-                    id: grant.pendingExtensionRequestId,
-                  })}
+              <StatusBadge
+                label={t(
+                  grant.pendingLevelItemId
+                    ? "status.levelChangePending"
+                    : "status.extensionPending",
+                )}
+                tone="warn"
+                shape="clock"
+              />
+              {pendingRequestId ? (
+                <Link to={`/requests/${pendingRequestId}` as "/"} className="sm">
+                  {t("myAccess.pendingRequestLink", { id: pendingRequestId })}
                 </Link>
               ) : null}
             </div>
@@ -422,6 +484,20 @@ export function MyAccessView({
         }
 
         const menuItems: PopoverMenuItem[] = [];
+        if (sshActionRows.get(grant.system.code) === grant.id) {
+          menuItems.push({
+            id: "ssh-certificate",
+            label: t("ssh.getCertificate"),
+            onSelect: () => setSshSystem(grant.system),
+          });
+        }
+        if (me && grant.system.connectorType === VPN_CONNECTOR_TYPE) {
+          menuItems.push({
+            id: "vpn-profile",
+            label: t("myAccess.vpn.title"),
+            onSelect: () => setVpnGrantId(grant.id),
+          });
+        }
         if (isGrantEligibleForEarlyExtend(grant, serverTimeMs)) {
           menuItems.push({
             id: "extend-early",
@@ -443,6 +519,11 @@ export function MyAccessView({
                 {t("common.extend")}
               </Button>
             ) : null}
+            {grant.canChangeLevel ? (
+              <Button variant="secondary" size="sm" onClick={() => setLevelTarget(grant)}>
+                {t("myAccess.level.action")}
+              </Button>
+            ) : null}
             <PopoverMenu
               triggerVariant="icon"
               trigger={<MoreHorizontalIcon />}
@@ -461,7 +542,15 @@ export function MyAccessView({
       header: () => t("myAccess.col.access"),
       cell: ({ row }) => {
         const grant = row.original;
-        const subtitle = `${grant.system.name} · ${grant.entitlement.code}`;
+        const subtitle = [
+          grant.system.name,
+          grant.entitlement.code,
+          grant.level === undefined
+            ? undefined
+            : t("common.accessLevelValue", { level: accessLevelLabel(grant.level, t) }),
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <div className="cell-cut">
             <div className="row gap-ui-12 min-w-0">
@@ -1028,6 +1117,37 @@ export function MyAccessView({
         effectiveSettings={effectiveSettingsQuery.data}
         onOpenChange={handleExtendOpenChange}
       />
+
+      {levelTarget ? (
+        <ChangeGrantLevelDialog
+          key={levelTarget.id}
+          grant={levelTarget}
+          onClose={() => setLevelTarget(null)}
+        />
+      ) : null}
+
+      {tab === "active" && sshSystem ? (
+        <SshCertificateDialog
+          system={sshSystem}
+          grants={sortedActive.filter(
+            (grant) =>
+              grant.system.code === sshSystem.code && isEligibleSshGrant(grant, serverTimeMs),
+          )}
+          loadingGrants={activeCanLoadMore}
+          grantsError={activeQuery.isFetchNextPageError ? activeQuery.error : undefined}
+          onRetryGrants={() => void activeQuery.fetchNextPage()}
+          onClose={() => setSshSystem(null)}
+        />
+      ) : null}
+
+      {vpnGrantId !== null && me ? (
+        <VpnProfileDialog
+          key={`${me.person.id}:${vpnGrantId}`}
+          grantId={vpnGrantId}
+          personId={me.person.id}
+          onClose={closeVpnProfile}
+        />
+      ) : null}
 
       <GiveUpGrantDialog
         grant={giveUpGrant}

@@ -16,6 +16,10 @@
     "screens:readme": "playwright test --config playwright.screens.config.ts --project readme"
   },
   "dependencies": {
+    "@dopusk/connector-github": "workspace:*",
+    "@dopusk/connector-kubernetes": "workspace:*",
+    "@dopusk/connector-ssh-ca": "workspace:*",
+    "@dopusk/connector-vpn": "workspace:*",
     "@dopusk/contract": "workspace:*",
     "@dopusk/i18n": "workspace:*",
     "@dopusk/ui": "workspace:*",
@@ -24,6 +28,7 @@
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-table": "catalog:",
+    "qr": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "zod": "catalog:"

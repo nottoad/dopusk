@@ -6,18 +6,20 @@ export const NOTIFICATION_EVENTS = [
   "item.approved",
   "item.rejected",
   "grant.active",
+  "grant.level_change_failed",
   "grant.failed",
   "revoke.failed",
   "grant.expiry_reminder",
   "grant.revoked",
   "request.auto_cancelled",
-  "request.auto_cancel_warning",
   "offboarding.completed",
   "drift.detected",
   "drift.extra_removed",
   "drift.regrant_failed",
   "secret.expiring",
   "secret.rejected",
+  "vpn.device_created",
+  "vpn.profile_failed",
   "role.granted",
   "role.removed",
   "role.first_admin",
@@ -34,13 +36,17 @@ export const NOTIFICATION_EVENTS = [
   "item.cancelled_retired",
   "extension.cancelled_retired",
   "extension.cancelled_grant_revoked",
+  "item.cancelled_grant_revoked",
   "request.submitted",
 ] as const;
 
 export type NotificationEventName = (typeof NOTIFICATION_EVENTS)[number];
 
 // Events that reach people only by email: they get no row for a notify channel.
-export const EMAIL_ONLY_EVENTS: readonly NotificationEventName[] = ["request.submitted"];
+export const EMAIL_ONLY_EVENTS: readonly NotificationEventName[] = [
+  "request.submitted",
+  "vpn.device_created",
+];
 
 const nonEmptyString = z.string().trim().min(1);
 const idString = z.union([z.string().trim().min(1), z.number().int().positive()]);
@@ -72,7 +78,13 @@ export const notificationPayloadSchemas = {
     grantId: idString,
     resource: nonEmptyString,
     recipientName: nonEmptyString,
+    connectorType: nonEmptyString.optional(),
     expiresAt: isoString.nullable().optional(),
+  }),
+  "grant.level_change_failed": z.object({
+    requestId: idString,
+    resource: nonEmptyString,
+    reasonCode: nonEmptyString,
   }),
   "grant.failed": z.object({
     requestId: idString,
@@ -108,12 +120,6 @@ export const notificationPayloadSchemas = {
     cancelledAt: isoString,
     days: z.number().int().positive(),
   }),
-  "request.auto_cancel_warning": z.object({
-    requestId: idString,
-    resource: nonEmptyString,
-    daysRemaining: z.number().int().positive(),
-    requestedAt: isoString,
-  }),
   "offboarding.completed": z.object({
     personId: idString,
     personName: nonEmptyString,
@@ -126,6 +132,8 @@ export const notificationPayloadSchemas = {
     detectedAt: isoString,
     extraCount: z.number().int().nonnegative(),
     missingCount: z.number().int().nonnegative(),
+    objectCount: z.number().int().nonnegative().optional(),
+    accountCount: z.number().int().nonnegative().optional(),
   }),
   "drift.extra_removed": z.object({
     resource: nonEmptyString,
@@ -151,6 +159,19 @@ export const notificationPayloadSchemas = {
     systemName: nonEmptyString,
     credentialName: nonEmptyString,
     occurredAt: isoString,
+  }),
+  "vpn.device_created": z.object({
+    grantId: idString,
+    deviceId: idString,
+    deviceName: nonEmptyString,
+    resource: nonEmptyString,
+    occurredAt: isoString,
+  }),
+  "vpn.profile_failed": z.object({
+    entitlementId: idString,
+    resource: nonEmptyString,
+    occurredAt: isoString,
+    reasonCode: nonEmptyString,
   }),
   "role.granted": z.object({
     personName: nonEmptyString,
@@ -238,6 +259,11 @@ export const notificationPayloadSchemas = {
     resource: nonEmptyString,
     retiredAt: isoString,
     expiresAt: isoString,
+  }),
+  "item.cancelled_grant_revoked": z.object({
+    requestId: idString,
+    resource: nonEmptyString,
+    cancelledAt: isoString,
   }),
   "extension.cancelled_grant_revoked": z.object({
     requestId: idString,

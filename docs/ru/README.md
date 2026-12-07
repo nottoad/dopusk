@@ -20,8 +20,11 @@
 |---|---|
 | [ADMIN.md](ADMIN.md) | Роли и управление доступом, мастер первой настройки, режимы регистрации, настройки администратора, ведение каталога, импорт, онбординг, оффбординг, сверка и drift, ротация секретов коннекторов, резервные копии |
 | [ADOPTION.md](../ADOPTION.md) (англ.) | Граница с infrastructure-as-code (блоки `removed` Terraform) и постепенный переход `import` → `observe` → `enforce` |
-| [INSTALL.md](INSTALL.md) | Установка в Kubernetes, values Helm chart, PostgreSQL, требования Keycloak и GitLab, секреты, уведомления по почте и в каналах, проверка коннекторов (`verify:connectors`) и аварийный CLI |
-| [runbooks/](../runbooks/README.md) (англ.) | Эксплуатационные runbook: инциденты, восстановление и безопасность (сбои, восстановление базы, смена realm, ошибочный оффбординг, смена роли администратора, компрометация учётных данных, накопление очереди, ошибка каталога при `enforce`, не осталось администраторов, письма не приходят) |
+| [INSTALL.md](INSTALL.md) | Установка через Helm и Compose, настройка коннекторов, секреты, уведомления, статистика использования, проверка коннекторов и аварийный CLI |
+| [SECURITY-HARDENING.md](SECURITY-HARDENING.md) | Гибридный TLS 1.3 для PostgreSQL, прокси, Keycloak и SMTP-релея; проверка каждой точки подключения; зависимости от поставщиков |
+| [MCP.md](../MCP.md) (англ.) | Транспорты MCP, делегированные учётные данные, инструменты и аудит действий агента |
+| [TELEMETRY.md](../TELEMETRY.md) (англ.) | Анонимная статистика использования, поля отчёта, предпросмотр и отключение |
+| [Runbooks](../runbooks/README.md) (англ.) | Инциденты, восстановление базы и работы сервиса. [Компрометация учётных данных и центра сертификации SSH](runbooks/credential-compromise.md) описана по-русски |
 | [Локальный стенд](../../deploy/compose/README.md) (англ.) | Стенд в Docker Compose для локального тестирования, тестовые учётные записи, Mailpit и сдвиг часов; [минимальный compose](../../deploy/compose/minimal/README.md) на один хост и [полный демо-стек](../../deploy/compose/full/README.md) |
 
 ---
@@ -31,14 +34,16 @@
 | Документ | Содержание |
 |---|---|
 | [ARCHITECTURE.md](../ARCHITECTURE.md) (англ.) | Процессы, границы доверия, слои пакетов, модель данных, машины состояний, гарантии надёжности, коннекторы, значения по умолчанию для sizing и остаточные риски |
-| [adr/](../adr/) (англ.) | Записи архитектурных решений: [ADR-0001](../adr/0001-better-auth-and-pg-boss.md) (`better-auth` и transactional outbox на `pg-boss`), [ADR-0002](../adr/0002-keycloak-service-client.md) (служебный клиент Keycloak на FGAP v2), [ADR-0003](../adr/0003-gitlab-admin-token.md) (политика admin-токена GitLab и ограничения scope), [ADR-0009](../adr/0009-vpn-module.md) (модуль VPN: агент на шлюзе, mTLS, доставка профилей письмом и переход WireGuard, AmneziaWG и OpenVPN) |
+| [adr/](../adr/) (англ.) | [Аутентификация и transactional outbox](../adr/0001-better-auth-and-pg-boss.md), [Служебный клиент Keycloak](../adr/0002-keycloak-service-client.md), [Токен администратора GitLab](../adr/0003-gitlab-admin-token.md), [Целевые базы PostgreSQL](../adr/0004-database-access.md), [Google Workspace](../adr/0005-google-workspace-service-account.md), [GitHub App](../adr/0006-github-app.md), [Kubernetes RBAC](../adr/0007-kubernetes-rbac.md), [Центр сертификации SSH](../adr/0008-ssh-certificate-authority.md), [Модуль VPN и план доставки профилей](../adr/0009-vpn-module.md), [Tailscale и Headscale](../adr/0010-tailscale-connector.md), [Агент VPN-шлюза](../adr/0011-vpn-agent-on-gateway.md), [Статический лендинг на Astro](../adr/0012-static-landing-page.md), [Список провайдеров OIDC](../adr/0013-oidc-provider-list.md), [Доверие почте OIDC и связывание учётных записей входа](../adr/0014-oidc-email-trust-and-linking.md) |
 | [API.md](../API.md) (англ.) | Каноническая таблица HTTP-маршрутов, правила доступа, защита от чужих origin и конверт ошибок |
 | [STACK.md](../STACK.md) (англ.) | Зафиксированные версии runtime, базы и библиотек и правило «одна задача — одна библиотека» |
 | [TESTING.md](../TESTING.md) (англ.) | Каноническая политика «Tests — minimum», уровни тестов, локальные команды проверки и нецели |
 | [UI.md](../UI.md) (англ.) | Токены цветов веб-панели, поверхности, типографика, компоненты `@dopusk/ui`, шаблоны страниц, поведение экранов и графика `dopusk-art` |
 | [apps/site/](../../apps/site/README.md) (англ.) | Лендинг `dopusk.dev` на английском и русском: сборка, тексты, стили из `@dopusk/ui` и проверка ссылок |
+| [apps/telemetry/](../../apps/telemetry/README.md) (англ.) | Приёмник отчётов, хранение, локальные тесты и развёртывание |
 | [WRITING.md](../WRITING.md) (англ.) | Принципы текстов интерфейса, шаблоны, системный каталог причин и таблица терминов RU → EN |
 | [design/logo/](../design/logo/README.md) (англ.) | Словесный знак, SVG-логотипы, иконки приложения и PNG-экспорты |
 | [screens/](../screens/) | Эталонные скриншоты веб-панели, используемые в документации |
+| [RELEASING.md](../RELEASING.md) (англ.) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта и проверка выпущенных образа и чарта. [Заметки к выпуску и разовая настройка Cloudflare](RELEASING.md) описаны по-русски |
 
 Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](../../CONTRIBUTING.md) и [AGENTS.md](../../AGENTS.md) (англ.).

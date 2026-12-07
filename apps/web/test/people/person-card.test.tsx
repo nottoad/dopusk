@@ -1,9 +1,16 @@
-import type { MeResponse, UpdatePersonBody } from "@dopusk/contract";
-import { createMeResponse, createPersonSummary } from "@dopusk/contract/testing";
+import type { MeResponse, PersonMergeBody, UpdatePersonBody } from "@dopusk/contract";
+import {
+  createMeResponse,
+  createOffboardingProgress,
+  createPersonCard,
+  createPersonDirectoryItem,
+  createPersonMergePreviewResponse,
+  createPersonSummary,
+} from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
@@ -206,6 +213,31 @@ describe("@dopusk/web Person card (#63)", () => {
     expect(screen.queryByText(/dopusk admin reactivate/)).toBeNull();
   });
 
+  it("shows only Edit and Request access on an active admin's own card without offboarding note", async () => {
+    mockMe(
+      createMeResponse({
+        role: "admin",
+        adminCount: 2,
+        person: createPersonSummary({ id: 1 }),
+      }),
+    );
+    mockServer.use(...devPeopleHandlers);
+
+    const { container } = renderPeopleApp("/people/1");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Elena Sokolova/ })).toBeDefined();
+    });
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Request access" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Offboard person" })).toBeNull();
+
+    const headerActions = container.querySelector(".ph-acts");
+    expect(headerActions).not.toBeNull();
+    expect(headerActions?.querySelector("span")).toBeNull();
+    expect(headerActions?.children).toHaveLength(2);
+  });
+
   it("reactivates disabled person via confirmation dialog without CLI text, refreshes card, and surfaces reason codes on error", async () => {
     let reactivateCalls = 0;
 
@@ -297,6 +329,8 @@ describe("@dopusk/web Person card (#63)", () => {
     const accessScroll = container.querySelector(".tbl-scroll");
     expect(accessScroll).not.toBeNull();
     expect(container.querySelector(".overflow-x-auto")).toBeNull();
+    expect(container.querySelector(".px-4")).toBeNull();
+    expect(container.querySelectorAll(".px-ui-16").length).toBeGreaterThan(0);
 
     const grantsTable = accessScroll?.querySelector("table.tbl");
     expect(grantsTable?.querySelector("td.col-main .cell-cut a.b.cut")).not.toBeNull();
@@ -345,5 +379,733 @@ describe("@dopusk/web Person card (#63)", () => {
     expect(ownsTable?.querySelector("td.col-main .cell-cut a.b.cut")).not.toBeNull();
     expect(ownsTable?.querySelector("th.col-fit")).not.toBeNull();
     expect(ownsTable?.querySelector("td.col-fit[data-label='Ownership']")).not.toBeNull();
+  });
+
+  it("shows removed membership counts and remaining memberships with reasons on offboarding account steps", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/6", () =>
+        HttpResponse.json({
+          person: {
+            id: 6,
+            login: "timur.akhmetov",
+            fullName: "Timur Akhmetov",
+            email: "timur.akhmetov@example.com",
+            kind: "employee",
+            status: "disabled",
+            createdAt: "2026-01-10T09:00:00.000Z",
+            disabledAt: "2026-03-01T10:00:00.000Z",
+          },
+          owns: [],
+          accessVisible: true,
+          grants: [],
+          historyVisible: true,
+          history: [],
+          offboarding: {
+            requestId: 42,
+            status: "failed",
+            startedAt: "2026-03-01T10:00:00.000Z",
+            accounts: [
+              {
+                accountId: 101,
+                system: { code: "keycloak", name: "Keycloak", mark: 0 },
+                login: "timur.akhmetov",
+                status: "done",
+                removedMemberships: ["/eng", "/ops"],
+              },
+              {
+                accountId: 102,
+                system: { code: "gitlab", name: "GitLab", mark: 1 },
+                login: "timur.akhmetov",
+                status: "failed",
+                error: "system_denied",
+                removedMemberships: ["group:platform/core"],
+                remainingMemberships: [
+                  {
+                    object: "group:platform/payments",
+                    name: "Payments",
+                    reason: "system_denied",
+                  },
+                ],
+              },
+            ],
+            grants: [],
+          },
+        }),
+      ),
+    );
+
+    renderPeopleApp("/people/6?tab=offboarding");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+    });
+
+    expect(screen.getByText(/2 memberships removed/)).toBeDefined();
+    expect(screen.getByText(/1 membership removed/)).toBeDefined();
+    expect(screen.getByText(/1 membership left/)).toBeDefined();
+    expect(screen.getByText(/Payments: the system denied the operation/)).toBeDefined();
+  });
+
+  it("shows removed and remaining direct roles next to memberships on offboarding account steps", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/7", () =>
+        HttpResponse.json({
+          person: {
+            id: 7,
+            login: "timur.akhmetov",
+            fullName: "Timur Akhmetov",
+            email: "timur.akhmetov@example.com",
+            kind: "employee",
+            status: "disabled",
+            createdAt: "2026-01-10T09:00:00.000Z",
+            disabledAt: "2026-03-01T10:00:00.000Z",
+          },
+          owns: [],
+          accessVisible: true,
+          grants: [],
+          historyVisible: true,
+          history: [],
+          offboarding: {
+            requestId: 43,
+            status: "failed",
+            startedAt: "2026-03-01T10:00:00.000Z",
+            accounts: [
+              {
+                accountId: 103,
+                system: { code: "keycloak", name: "Keycloak", mark: 0 },
+                login: "timur.akhmetov",
+                status: "failed",
+                error: "system_denied",
+                removedMemberships: ["/eng"],
+                removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+                remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+              },
+            ],
+            grants: [],
+          },
+        }),
+      ),
+    );
+
+    renderPeopleApp("/people/7?tab=offboarding");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+    });
+
+    expect(screen.getByText(/1 membership removed/)).toBeDefined();
+    expect(screen.getByText(/2 direct roles removed/)).toBeDefined();
+    expect(screen.getByText(/1 direct role left/)).toBeDefined();
+    expect(screen.getByText(/realm:app-editor: the system denied the operation/)).toBeDefined();
+  });
+});
+
+describe("@dopusk/web Person merge (#269)", () => {
+  it("hides Merge button on admin's own card, disabled person's card, and for non-admins, and shows it on active other person's card", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(...devPeopleHandlers);
+
+    renderPeopleApp("/people/1");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Elena Sokolova/ })).toBeDefined();
+    });
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+
+    cleanup();
+    renderPeopleApp("/people/6");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Timur Akhmetov/ })).toBeDefined();
+    });
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+
+    cleanup();
+    window.sessionStorage.setItem("dopusk.mockRole", "user");
+    mockMe(
+      createMeResponse({
+        role: "user",
+        adminCount: undefined,
+        person: createPersonSummary({ id: 1 }),
+      }),
+    );
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+
+    cleanup();
+    window.sessionStorage.clear();
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+    expect(screen.getByRole("button", { name: "Merge" })).toBeDefined();
+  });
+
+  it("searches for source person, displays preview counts and blocker object links, and disables confirm when blocked", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/:id/merge-preview", ({ request, params }) => {
+        const sourceId = Number(new URL(request.url).searchParams.get("sourceId"));
+        if (Number(params.id) === 2 && sourceId === 9) {
+          return HttpResponse.json(
+            createPersonMergePreviewResponse({
+              blockers: [
+                { reason: "merge_same_system_account", systemCode: "gitlab" },
+                { reason: "merge_open_grant_conflict", entitlementId: 10 },
+                { reason: "merge_open_request", requestId: 214 },
+                { reason: "merge_person_disabled", personId: 9 },
+                { reason: "merge_source_has_sign_in" },
+              ],
+              moves: { accounts: 2, grants: 3, requests: 1, approvals: 4, owners: 5 },
+            }),
+          );
+        }
+        return HttpResponse.json(createPersonMergePreviewResponse());
+      }),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Keep")).toBeDefined();
+    expect(within(dialog).getByText("Oleg Kuznetsov")).toBeDefined();
+
+    const searchInput = within(dialog).getByPlaceholderText("Name or login");
+    fireEvent.change(searchInput, { target: { value: "svetlana" } });
+
+    const candidate = await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ });
+    fireEvent.click(candidate);
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText("Both people have an account in the same system"),
+      ).toBeDefined();
+    });
+
+    for (const [label, expectedCount] of [
+      ["Accounts", "2"],
+      ["Access items", "3"],
+      ["Requests", "1"],
+      ["Approvals", "4"],
+      ["Ownerships", "5"],
+    ] as const) {
+      const row = within(dialog).getByText(label).closest("div");
+      expect(row).not.toBeNull();
+      expect(within(row as HTMLElement).getByText(expectedCount)).toBeDefined();
+    }
+
+    expect(within(dialog).getByText("Both people have the same access")).toBeDefined();
+    expect(within(dialog).getByText("The person being merged has an open request")).toBeDefined();
+    expect(within(dialog).getByText("One of the two people is disabled")).toBeDefined();
+    expect(
+      within(dialog).getByText("The person being merged has a sign-in. Keep that person instead"),
+    ).toBeDefined();
+
+    const links = within(dialog).getAllByRole("link");
+    const hrefs = links.map((link) => link.getAttribute("href"));
+    expect(hrefs).toContain("/systems/gitlab");
+    expect(hrefs).toContain("/catalog/10");
+    expect(hrefs).toContain("/requests/214");
+    expect(hrefs).toContain("/people/9");
+
+    const confirmButton = within(dialog).getByRole("button", {
+      name: "Merge people",
+    }) as HTMLButtonElement;
+    expect(confirmButton.disabled).toBe(true);
+  });
+
+  it("confirms a clean merge, shows success toast with moved count, and refreshes person and directory queries", async () => {
+    const mergePayloads: PersonMergeBody[] = [];
+    let detailFetchCount = 0;
+
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/2", () => {
+        detailFetchCount += 1;
+        return undefined;
+      }),
+      http.get("*/api/people/:id/merge-preview", () =>
+        HttpResponse.json(
+          createPersonMergePreviewResponse({
+            moves: { accounts: 1, grants: 2, requests: 3, approvals: 4, owners: 5 },
+          }),
+        ),
+      ),
+      http.post("*/api/people/:id/merge", async ({ request }) => {
+        const body = (await request.json()) as PersonMergeBody;
+        mergePayloads.push(body);
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            moves: { accounts: 1, grants: 2, requests: 3, approvals: 4, owners: 5 },
+          }),
+        );
+      }),
+      ...devPeopleHandlers,
+    );
+
+    const { queryClient } = renderPeopleApp("/people/2");
+    await queryClient.ensureQueryData(peopleListQueryOptions());
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+    const fetchesBeforeMerge = detailFetchCount;
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana.lebedeva" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    const confirmButton = (await within(dialog).findByRole("button", {
+      name: "Merge people",
+    })) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(confirmButton.disabled).toBe(false);
+    });
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(mergePayloads).toEqual([{ sourceId: 9 }]);
+      expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Merged · Oleg Kuznetsov · moved: 15")).toBeDefined();
+      expect(detailFetchCount).toBeGreaterThan(fetchesBeforeMerge);
+      expect(queryClient.getQueryState(peopleListQueryOptions().queryKey)?.isInvalidated).toBe(
+        true,
+      );
+    });
+  });
+
+  it("shows blockers with object links and disables confirm on 409 merge_blocked race", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/:id/merge-preview", () =>
+        HttpResponse.json(createPersonMergePreviewResponse()),
+      ),
+      http.post("*/api/people/:id/merge", () =>
+        HttpResponse.json(
+          {
+            code: "conflict",
+            message: "The two people cannot be merged",
+            details: {
+              reason: "merge_blocked",
+              blockers: [
+                { reason: "merge_same_system_account", systemCode: "gitlab" },
+                { reason: "merge_open_request", requestId: 214 },
+              ],
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    const confirmButton = (await within(dialog).findByRole("button", {
+      name: "Merge people",
+    })) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(confirmButton.disabled).toBe(false);
+    });
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText(
+          "The two people cannot be merged. Fix the listed reasons and retry.",
+        ),
+      ).toBeDefined();
+    });
+
+    expect(
+      within(dialog).getByText("Both people have an account in the same system"),
+    ).toBeDefined();
+    expect(within(dialog).getByText("The person being merged has an open request")).toBeDefined();
+
+    const hrefs = within(dialog)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"));
+    expect(hrefs).toContain("/systems/gitlab");
+    expect(hrefs).toContain("/requests/214");
+    expect(confirmButton.disabled).toBe(true);
+  });
+
+  it("closes the merge panel when navigating via a blocker person link and on browser Back (F1)", async () => {
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/:id/merge-preview", ({ request, params }) => {
+        const sourceId = Number(new URL(request.url).searchParams.get("sourceId"));
+        if (Number(params.id) === sourceId) {
+          return HttpResponse.json(
+            {
+              code: "validation",
+              message: "A person cannot be merged into itself",
+              details: {
+                issues: [{ path: "sourceId", message: "Must differ from the kept person" }],
+              },
+            },
+            { status: 422 },
+          );
+        }
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            blockers: [{ reason: "merge_source_has_sign_in" }],
+          }),
+        );
+      }),
+      ...devPeopleHandlers,
+    );
+
+    const { router } = renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge people" });
+    expect(router.state.location.searchStr).toContain("panel=merge");
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    const personLink = await within(dialog).findByRole("link", { name: "Svetlana Lebedeva" });
+    fireEvent.click(personLink);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Svetlana Lebedeva/ })).toBeDefined();
+    });
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+    expect(screen.queryByText("Must differ from the kept person")).toBeNull();
+
+    // Browser Back returns to /people/2?panel=merge; another Back closes the panel on /people/2
+    router.history.back();
+    await waitFor(() => {
+      expect(screen.getByRole("dialog", { name: "Merge people" })).toBeDefined();
+    });
+    router.history.back();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+    });
+    expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+  });
+
+  it("does not refetch preview or allow duplicate submit after a successful merge (F2)", async () => {
+    let merged = false;
+    let mergePosts = 0;
+    let postMergePreviewCalls = 0;
+
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/2", async () => {
+        if (merged) {
+          await delay(300);
+        }
+        return undefined;
+      }),
+      http.get("*/api/people/:id/merge-preview", () => {
+        if (merged) {
+          postMergePreviewCalls += 1;
+          return HttpResponse.json(
+            createPersonMergePreviewResponse({
+              blockers: [{ reason: "merge_person_disabled", personId: 9 }],
+            }),
+          );
+        }
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            moves: { accounts: 1, grants: 1, requests: 1, approvals: 1, owners: 1 },
+          }),
+        );
+      }),
+      http.post("*/api/people/:id/merge", async () => {
+        mergePosts += 1;
+        merged = true;
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            moves: { accounts: 1, grants: 1, requests: 1, approvals: 1, owners: 1 },
+          }),
+        );
+      }),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge people" });
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    const confirmButton = (await within(dialog).findByRole("button", {
+      name: "Merge people",
+    })) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(confirmButton.disabled).toBe(false);
+    });
+
+    fireEvent.click(confirmButton);
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+    });
+    expect(mergePosts).toBe(1);
+    expect(postMergePreviewCalls).toBe(0);
+    expect(
+      screen.queryByText("The two people cannot be merged. Fix the listed reasons and retry."),
+    ).toBeNull();
+  });
+
+  it("excludes current person, current admin, and disabled people from search and shows refine hint when nextCursor is present (M1)", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(
+      http.get("*/api/people", ({ request }) => {
+        const q = new URL(request.url).searchParams.get("q")?.toLowerCase() ?? "";
+        if (q === "all") {
+          return HttpResponse.json({
+            items: [
+              createPersonSummary({ id: 1, login: "elena.sokolova", fullName: "Elena Sokolova" }),
+              createPersonSummary({ id: 2, login: "oleg.kuznetsov", fullName: "Oleg Kuznetsov" }),
+              createPersonSummary({
+                id: 6,
+                login: "timur.akhmetov",
+                fullName: "Timur Akhmetov",
+                status: "disabled",
+              }),
+              createPersonSummary({
+                id: 9,
+                login: "svetlana.lebedeva",
+                fullName: "Svetlana Lebedeva",
+              }),
+            ],
+            nextCursor: "next-page",
+          });
+        }
+        return undefined;
+      }),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge people" });
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "all" },
+    });
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: /Svetlana Lebedeva/ })).toBeDefined();
+    });
+    expect(within(dialog).queryByRole("button", { name: /Elena Sokolova/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Oleg Kuznetsov/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Timur Akhmetov/ })).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "More people match this search. Enter a more specific name or login.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("refetches preview after 409 and on re-selecting the same person (M2)", async () => {
+    let previewCalls = 0;
+
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/:id/merge-preview", () => {
+        previewCalls += 1;
+        if (previewCalls === 1) {
+          return HttpResponse.json(createPersonMergePreviewResponse());
+        }
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            blockers: [{ reason: "merge_open_request", requestId: 214 }],
+          }),
+        );
+      }),
+      http.post("*/api/people/:id/merge", () =>
+        HttpResponse.json(
+          {
+            code: "conflict",
+            message: "The two people cannot be merged",
+            details: {
+              reason: "merge_blocked",
+              blockers: [{ reason: "merge_open_request", requestId: 214 }],
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge people" });
+
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    const confirmButton = (await within(dialog).findByRole("button", {
+      name: "Merge people",
+    })) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(confirmButton.disabled).toBe(false);
+    });
+    expect(previewCalls).toBe(1);
+
+    fireEvent.click(confirmButton);
+    await waitFor(() => {
+      expect(within(dialog).getByText("The person being merged has an open request")).toBeDefined();
+    });
+    expect(previewCalls).toBeGreaterThanOrEqual(2);
+
+    const callsBeforeReselect = previewCalls;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change" }));
+    fireEvent.change(within(dialog).getByPlaceholderText("Name or login"), {
+      target: { value: "svetlana" },
+    });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Svetlana Lebedeva/ }));
+
+    await waitFor(() => {
+      expect(previewCalls).toBeGreaterThan(callsBeforeReselect);
+    });
+    expect(within(dialog).getByText("The person being merged has an open request")).toBeDefined();
+    expect(
+      (within(dialog).getByRole("button", { name: "Merge people" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on admin's own card", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(...devPeopleHandlers);
+
+    renderPeopleApp("/people/1?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Elena Sokolova/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on a disabled person's card without offboarding", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(
+      http.get("*/api/people/2", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 2,
+                login: "oleg.kuznetsov",
+                fullName: "Oleg Kuznetsov",
+                email: "oleg.kuznetsov@example.com",
+                status: "disabled",
+              }),
+              createdAt: "2026-10-02T09:00:00Z",
+              disabledAt: "2026-10-05T09:00:00Z",
+            },
+          }),
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+  });
+
+  it("does not open the merge panel via ?panel=merge deep link on a person with active offboarding", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(
+      http.get("*/api/people/2", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 2,
+                login: "oleg.kuznetsov",
+                fullName: "Oleg Kuznetsov",
+                email: "oleg.kuznetsov@example.com",
+              }),
+              createdAt: "2026-10-02T09:00:00Z",
+            },
+            offboarding: createOffboardingProgress(),
+          }),
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
   });
 });

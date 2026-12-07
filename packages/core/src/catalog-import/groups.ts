@@ -1,10 +1,11 @@
 import type { AppConfig } from "@dopusk/config";
-import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
+import type { ConnectorSchema, ConnectorSchemaMap } from "@dopusk/connector-kit";
 import {
   type ExternalRef,
   type GitLabImportAccessLevel,
   gitlabImportAccessLevelSchema,
   type ImportGroupPreviewItem,
+  type ImportGroupSuggestionReason,
   type ImportGroupsApplyBody,
   type ImportGroupsApplyResponse,
   type ImportGroupsPreviewResponse,
@@ -27,9 +28,12 @@ import {
 } from "../catalog";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { hasIndirectGroupMembers } from "../reconcile/group-membership";
 import { getSystemSnapshotMeta } from "../snapshot";
+import { forbiddenGroupNames, isForbiddenGroup } from "./group-policy";
 
 type ImportDb = DopuskDatabase | Transaction<DB>;
+type Connection = AppConfig["systems"][number]["connection"];
 
 export interface CatalogImportOptions {
   config: AppConfig;
@@ -58,6 +62,16 @@ interface GroupRoles {
 interface SnapshotGroup {
   name: string;
   roles: GroupRoles;
+  attrs: Json;
+}
+
+interface MembershipSummary {
+  covered: number;
+  elevated: number;
+  onlyHere: number;
+  level: string | null;
+  maxLevel: GitLabImportAccessLevel | null;
+  suggestionReason?: ImportGroupSuggestionReason;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -70,6 +84,11 @@ function asStringArray(value: unknown): string[] {
   }
   const items: unknown[] = value;
   return items.filter((item): item is string => typeof item === "string");
+}
+
+export function linkedMemberImportScope(schema?: ConnectorSchema): ReadonlySet<string> | undefined {
+  const scope = schema?.externalRef.meta()?.linkedMemberImportScope;
+  return Array.isArray(scope) ? new Set(asStringArray(scope)) : undefined;
 }
 
 function auditOptions(admin: UserActor, options: CatalogImportOptions): AuditedTransactionOptions {
@@ -96,89 +115,145 @@ async function loadSystem(db: ImportDb, code: string, lock = false): Promise<Sys
   return system;
 }
 
-function assertImportSupported(system: SystemRow, options: CatalogImportOptions): void {
-  if (
-    !["keycloak", "gitlab"].includes(system.connector_type) ||
-    !Object.hasOwn(options.schemas, system.code)
-  ) {
+function groupImportSchema(system: SystemRow, schemas: ConnectorSchemaMap): ConnectorSchema {
+  const schema = Object.hasOwn(schemas, system.code) ? schemas[system.code] : undefined;
+  if (!schema?.supportsGroupImport || schema.type !== system.connector_type) {
     throw new AppError("validation", `System "${system.code}" does not support group import`, {
-      issues: [
-        { path: "system", message: "Group import is supported for Keycloak and GitLab only" },
-      ],
+      issues: [{ path: "system", message: "The connector does not support group import" }],
     });
   }
+  return schema;
 }
 
-function gitlabScope(
-  system: SystemRow,
-  config: AppConfig,
-): { objects: Set<string>; prefix: string | null } {
-  const connection = config.systems.find((entry) => entry.code === system.code)?.connection;
-  const scope = connection?.scope;
-  if (!isPlainRecord(scope) || (!Array.isArray(scope.groups) && !Array.isArray(scope.projects))) {
-    throw new AppError("validation", "GitLab group import requires an explicit scope", {
-      issues: [{ path: "system", message: "Configure scope.groups or scope.projects" }],
-    });
-  }
-  const objects = new Set<string>();
-  for (const kind of ["group", "project"] as const) {
-    for (const value of asStringArray(scope[`${kind}s`])) {
-      const trimmed = value.trim();
-      if (trimmed.length === 0) continue;
-      objects.add(trimmed.startsWith(`${kind}:`) ? trimmed : `${kind}:${trimmed}`);
+function groupImportFilter(
+  schema: ConnectorSchema,
+  connection: Connection | undefined,
+): (object: string) => boolean {
+  if (schema.inScope) {
+    if (!schema.inScope(connection)) {
+      throw new AppError("validation", "Group import requires an explicit object scope", {
+        issues: [{ path: "system", message: "Configure the connector's object scope" }],
+      });
     }
+    return (object) => schema.inScope?.(connection, object) === true;
   }
-  return {
-    objects,
-    prefix: typeof scope.usernamePrefix === "string" ? scope.usernamePrefix.trim() : null,
-  };
+  const allowedObjects = linkedMemberImportScope(schema);
+  return (object) => allowedObjects?.has(object) ?? true;
 }
 
-async function suggestedLevels(
+async function summarizeMemberships(
   db: ImportDb,
   systemId: string,
-  prefix: string | null,
-): Promise<Map<string, GitLabImportAccessLevel>> {
+  connection: Connection | undefined,
+  schema: ConnectorSchema,
+  candidates: ReadonlySet<string>,
+): Promise<Map<string, MembershipSummary>> {
+  if (candidates.size === 0) return new Map();
   const rows = await db
-    .selectFrom("external_object")
-    .select(["parent_external_id", "name", "attrs"])
-    .where("system_id", "=", systemId)
-    .where("kind", "=", "membership")
+    .selectFrom("external_object as member")
+    .leftJoin("external_object as account", (join) =>
+      join
+        .onRef("account.system_id", "=", "member.system_id")
+        .onRef("account.external_id", "=", "member.external_id")
+        .on("account.kind", "=", "account")
+        .on("account.parent_external_id", "=", ""),
+    )
+    .select([
+      "member.parent_external_id",
+      "member.external_id",
+      "member.name",
+      "member.attrs",
+      "account.attrs as account_attrs",
+    ])
+    .where("member.system_id", "=", systemId)
+    .where("member.kind", "=", "membership")
+    .where("member.parent_external_id", "in", [...candidates])
+    .where(sql<boolean>`member.attrs ->> 'state' is distinct from 'pending'`)
     .execute();
-  const counts = new Map<string, Map<GitLabImportAccessLevel, number>>();
+  const memberLevels = new Map<string, Map<string, string>>();
   for (const row of rows) {
-    if (prefix && !row.name?.startsWith(prefix)) continue;
-    const level = gitlabImportAccessLevelSchema.safeParse(
-      isPlainRecord(row.attrs) ? row.attrs.accessLevel : undefined,
-    );
-    if (!level.success) continue;
-    const groupCounts =
-      counts.get(row.parent_external_id) ?? new Map<GitLabImportAccessLevel, number>();
-    groupCounts.set(level.data, (groupCounts.get(level.data) ?? 0) + 1);
-    counts.set(row.parent_external_id, groupCounts);
+    if (
+      schema.importLoginAllowed?.(connection, row.name) === false ||
+      (isPlainRecord(row.account_attrs) && row.account_attrs.bot === true)
+    ) {
+      continue;
+    }
+    const level = isPlainRecord(row.attrs) ? row.attrs.level : undefined;
+    if (typeof level !== "string") continue;
+    const members = memberLevels.get(row.parent_external_id) ?? new Map<string, string>();
+    members.set(row.external_id, level);
+    memberLevels.set(row.parent_external_id, members);
   }
-  const result = new Map<string, GitLabImportAccessLevel>();
-  for (const [path, groupCounts] of counts) {
+  const result = new Map<string, MembershipSummary>();
+  for (const path of candidates) {
+    const summary: MembershipSummary = {
+      covered: 0,
+      elevated: 0,
+      onlyHere: 0,
+      level: null,
+      maxLevel: null,
+    };
+    const ladder = schema.levels?.(path) ?? [];
+    const ancestors = schema.ancestors?.(path) ?? [];
+    const counts = new Map<string, number>();
+    for (const [account, level] of memberLevels.get(path) ?? []) {
+      const rank = ladder.indexOf(level);
+      if (rank < 0) continue;
+      const ancestorRank = ancestors.reduce(
+        (current, ancestor) =>
+          Math.max(current, ladder.indexOf(memberLevels.get(ancestor)?.get(account) ?? "")),
+        -1,
+      );
+      if (ancestorRank >= rank) {
+        summary.covered += 1;
+        continue;
+      }
+      if (ancestorRank >= 0) summary.elevated += 1;
+      else summary.onlyHere += 1;
+      counts.set(level, (counts.get(level) ?? 0) + 1);
+    }
+
     let best = 0;
-    for (const level of gitlabImportAccessLevelSchema.options) {
-      const count = groupCounts.get(level) ?? 0;
+    for (const entry of ladder) {
+      const count = counts.get(entry) ?? 0;
+      if (count === 0) continue;
+      if (schema.type === "gitlab") {
+        const level = gitlabImportAccessLevelSchema.safeParse(entry).data;
+        if (!level || level === "owner") continue;
+        summary.maxLevel = level;
+      }
       if (count > best) {
-        result.set(path, level);
+        summary.level = entry;
         best = count;
       }
     }
+    if (
+      schema.type === "gitlab" &&
+      summary.level === null &&
+      summary.elevated + summary.onlyHere > 0 &&
+      (counts.get("owner") ?? 0) > 0
+    ) {
+      summary.suggestionReason = "owner_only";
+    }
+    result.set(path, summary);
   }
   return result;
 }
 
-function gitlabExternalRef(
+function groupImportLevelRef(
   options: CatalogImportOptions,
   systemCode: string,
   path: string,
-  level: GitLabImportAccessLevel | undefined,
+  level: string | undefined,
+  maxLevel: string | undefined,
 ): Json | undefined {
-  if (level === undefined) return undefined;
-  return validateExternalRef(options.schemas, systemCode, { object: path, accessLevel: level });
+  if (level === undefined && maxLevel === undefined) return undefined;
+  const ref = validateExternalRef(options.schemas, systemCode, {
+    object: path,
+    level: level ?? maxLevel,
+    ...(maxLevel === undefined ? {} : { maxLevel }),
+  });
+  return level === undefined ? undefined : ref;
 }
 
 function readRoles(attrs: Json): GroupRoles {
@@ -256,20 +331,21 @@ function excludedGroups(systemCode: string, config: AppConfig): ReadonlySet<stri
 
 async function loadSnapshotGroups(
   db: ImportDb,
-  systemId: string,
+  system: SystemRow,
 ): Promise<Map<string, SnapshotGroup>> {
   const rows = await db
     .selectFrom("external_object")
     .select(["external_id", "name", "attrs"])
-    .where("system_id", "=", systemId)
+    .where("system_id", "=", system.id)
     .where("kind", "=", "group")
     .orderBy("external_id", "asc")
     .execute();
   const groups = new Map<string, SnapshotGroup>();
-  for (const row of rows) {
-    groups.set(row.external_id, {
-      name: row.name ?? row.external_id,
-      roles: readRoles(row.attrs),
+  for (const { external_id: path, name, attrs } of rows) {
+    groups.set(path, {
+      name: system.connector_type === "kubernetes" && path === "cluster" ? path : (name ?? path),
+      roles: readRoles(attrs),
+      attrs,
     });
   }
   return groups;
@@ -281,6 +357,7 @@ async function loadMemberCounts(db: ImportDb, systemId: string): Promise<Map<str
     .select((eb) => ["parent_external_id", eb.fn.countAll<string>().as("cnt")])
     .where("system_id", "=", systemId)
     .where("kind", "=", "membership")
+    .where(sql<boolean>`attrs ->> 'state' is distinct from 'pending'`)
     .groupBy("parent_external_id")
     .execute();
   return new Map(rows.map((row) => [row.parent_external_id, Number(row.cnt)]));
@@ -328,32 +405,53 @@ export async function previewGroupImport(
 ): Promise<ImportGroupsPreviewResponse> {
   requireAdmin(actor);
   const system = await loadSystem(db, systemCode);
-  assertImportSupported(system, options);
-  const scope = system.connector_type === "gitlab" ? gitlabScope(system, options.config) : null;
+  const schema = groupImportSchema(system, options.schemas);
+  const connection = options.config.systems.find((entry) => entry.code === system.code)?.connection;
+  const isAllowed = groupImportFilter(schema, connection);
+  const requiresLevel = schema.groupImportRequiresAccessLevel;
 
   const meta = await getSystemSnapshotMeta(db, system.id);
   if (meta.snapshotMissing || meta.snapshotAt === null) {
     return { system: system.code, snapshotAt: null, snapshotMissing: true, groups: [] };
   }
 
-  const [groups, memberCounts, existing, forbiddenInSnapshot, levels] = await Promise.all([
-    loadSnapshotGroups(db, system.id),
+  const [groups, memberCounts, existing, forbiddenInSnapshot] = await Promise.all([
+    loadSnapshotGroups(db, system),
     loadMemberCounts(db, system.id),
     loadExistingObjects(db, system.id),
     loadForbiddenSnapshotRoles(db, system.id),
-    scope
-      ? suggestedLevels(db, system.id, scope.prefix)
-      : Promise.resolve(new Map<string, GitLabImportAccessLevel>()),
   ]);
   const excluded = excludedGroups(system.code, options.config);
+  const forbidden = forbiddenGroupNames(connection);
+  const visible = new Set([...groups.keys()].filter(isAllowed));
+  const candidates = new Set(
+    [...groups].flatMap(([path, group]) =>
+      visible.has(path) &&
+      !excluded.has(path) &&
+      !schema.groupImportExcluded?.(path) &&
+      !isForbiddenGroup(forbidden, path, group.attrs)
+        ? [path]
+        : [],
+    ),
+  );
+  const summaries = requiresLevel
+    ? await summarizeMemberships(db, system.id, connection, schema, candidates)
+    : undefined;
 
   const items: ImportGroupPreviewItem[] = [];
   for (const [path, group] of groups) {
-    if (scope && !scope.objects.has(path)) continue;
-    const state = excluded.has(path) ? "excluded" : existing.has(path) ? "exists" : "new";
+    if (!visible.has(path)) continue;
+    const state = !candidates.has(path) ? "excluded" : existing.has(path) ? "exists" : "new";
+    const summary = summaries?.get(path);
+    const ancestors = schema.ancestors?.(path) ?? [];
+    const warnings: NonNullable<ImportGroupPreviewItem["warnings"]> = [];
+    if (hasIndirectGroupMembers(group.attrs)) warnings.push("nested_groups");
+    if (isPlainRecord(group.attrs) && group.attrs.hasExternalMembers === true) {
+      warnings.push("external_members");
+    }
     const skipReason: ImportGroupPreviewItem["skipReason"] =
       state === "new" &&
-      !scope &&
+      !requiresLevel &&
       importableExternalRef(options, system.code, path, group.roles, forbiddenInSnapshot) ===
         undefined
         ? "forbidden_role"
@@ -365,7 +463,29 @@ export async function previewGroupImport(
       ...(skipReason !== undefined ? { skipReason } : {}),
       roles: displayRoles(group.roles),
       members: memberCounts.get(path) ?? 0,
-      ...(scope ? { suggestedAccessLevel: levels.get(path) ?? null } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(requiresLevel
+        ? {
+            suggestedAccessLevel: summary?.level ?? null,
+            accessLevels: [...(schema.levels?.(path) ?? [])],
+          }
+        : {}),
+      ...(requiresLevel && schema.type === "gitlab"
+        ? {
+            suggestedMaxLevel: summary?.maxLevel ?? null,
+            parentPath: ancestors.find((ancestor) => visible.has(ancestor)) ?? null,
+            covered: summary?.covered ?? 0,
+            elevated: summary?.elevated ?? 0,
+            onlyHere: summary?.onlyHere ?? 0,
+            recommended:
+              state === "new" &&
+              (!ancestors.some((ancestor) => candidates.has(ancestor)) ||
+                (summary?.elevated ?? 0) + (summary?.onlyHere ?? 0) > 0),
+            ...(state === "new" && summary?.suggestionReason !== undefined
+              ? { suggestionReason: summary.suggestionReason }
+              : {}),
+          }
+        : {}),
     });
   }
 
@@ -386,40 +506,80 @@ export async function applyGroupImport(
   const admin = requireAdmin(actor);
   return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit: record }) => {
     const system = await loadSystem(trx, input.system, true);
-    assertImportSupported(system, options);
+    const schema = groupImportSchema(system, options.schemas);
+    const connection = options.config.systems.find(
+      (entry) => entry.code === system.code,
+    )?.connection;
+    const isAllowed = groupImportFilter(schema, connection);
+    const requiresLevel = schema.groupImportRequiresAccessLevel;
+    const isGitLab = schema.type === "gitlab";
+    if (isGitLab) {
+      for (const field of ["accessLevels", "maxAccessLevels"] as const) {
+        const invalid = Object.entries(input[field] ?? {}).find(
+          ([, level]) => !gitlabImportAccessLevelSchema.safeParse(level).success,
+        );
+        if (invalid) {
+          throw new AppError("validation", "Invalid GitLab import access level", {
+            issues: [{ path: `${field}.${invalid[0]}`, message: "Choose a GitLab access level" }],
+          });
+        }
+      }
+    }
 
-    const groups = await loadSnapshotGroups(trx, system.id);
-    const scope = system.connector_type === "gitlab" ? gitlabScope(system, options.config) : null;
-    const [existing, takenCodes, forbiddenInSnapshot, levels] = await Promise.all([
+    const groups = await loadSnapshotGroups(trx, system);
+    const [existing, takenCodes, forbiddenInSnapshot] = await Promise.all([
       loadExistingObjects(trx, system.id),
       loadTakenCodes(trx, system.id),
       loadForbiddenSnapshotRoles(trx, system.id),
-      scope
-        ? suggestedLevels(trx, system.id, scope.prefix)
-        : Promise.resolve(new Map<string, GitLabImportAccessLevel>()),
     ]);
     const excluded = excludedGroups(system.code, options.config);
+    const forbidden = forbiddenGroupNames(connection);
+    const selected = new Set([...input.paths, ...existing]);
+    const candidates = new Set(
+      [...groups].flatMap(([path, group]) =>
+        selected.has(path) &&
+        isAllowed(path) &&
+        !excluded.has(path) &&
+        !schema.groupImportExcluded?.(path) &&
+        !isForbiddenGroup(forbidden, path, group.attrs)
+          ? [path]
+          : [],
+      ),
+    );
+    const summaries = requiresLevel
+      ? await summarizeMemberships(trx, system.id, connection, schema, candidates)
+      : undefined;
 
     const report: ImportGroupsApplyResponse = { created: 0, skipped: 0, disappeared: [] };
     const receipts: AuditReceipt[] = [];
 
     for (const path of input.paths) {
       const group = groups.get(path);
-      if (!group || (scope && !scope.objects.has(path))) {
+      if (!group || !isAllowed(path)) {
         report.disappeared.push(path);
         continue;
       }
-      const externalRef = excluded.has(path)
-        ? undefined
-        : scope
-          ? gitlabExternalRef(
-              options,
-              system.code,
-              path,
-              input.accessLevels?.[path] ?? levels.get(path),
-            )
-          : importableExternalRef(options, system.code, path, group.roles, forbiddenInSnapshot);
-      if (existing.has(path) || externalRef === undefined) {
+      if (existing.has(path) || !candidates.has(path)) {
+        report.skipped += 1;
+        continue;
+      }
+      const suppliedLevel = input.accessLevels?.[path];
+      const summary = summaries?.get(path);
+      const maxLevel =
+        input.maxAccessLevels?.[path] ??
+        (isGitLab && suppliedLevel === undefined && summary?.maxLevel !== summary?.level
+          ? (summary?.maxLevel ?? undefined)
+          : undefined);
+      const externalRef = requiresLevel
+        ? groupImportLevelRef(
+            options,
+            system.code,
+            path,
+            suppliedLevel ?? summary?.level ?? undefined,
+            maxLevel,
+          )
+        : importableExternalRef(options, system.code, path, group.roles, forbiddenInSnapshot);
+      if (externalRef === undefined) {
         report.skipped += 1;
         continue;
       }

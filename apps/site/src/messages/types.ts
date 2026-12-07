@@ -9,18 +9,16 @@ export interface RepoLink {
   path: string;
 }
 
-export interface FeatureCard {
-  art: FeatureArtKind;
+export type FeatureCard = ({ art: FeatureArtKind } | { icon: IconName }) & {
   title: string;
   text: string;
-}
+};
 
-export interface ConnectorCard {
-  kind: ConnectorKind;
+export type ConnectorCard = ({ kind: ConnectorKind } | { id: string; icon: IconName }) & {
   title: string;
   badge: string;
   text: string;
-}
+};
 
 export interface Screen {
   id: string;

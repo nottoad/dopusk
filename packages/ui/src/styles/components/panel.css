@@ -65,6 +65,10 @@
     padding: var(--size-16);
   }
 
+  .panel-b.pad > .li {
+    padding-inline: 0;
+  }
+
   .grp {
     min-height: var(--size-36);
     padding: var(--size-12) var(--size-16) var(--size-8);

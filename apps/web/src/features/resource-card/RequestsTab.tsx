@@ -1,7 +1,6 @@
 import type { RequestListItem, RequestStatus } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
 import {
-  Avatar,
   EmptyState,
   Panel,
   PanelBody,
@@ -16,7 +15,8 @@ import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-tab
 import { useMemo } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { requestsListQueryOptions } from "../../services";
+import { meQueryOptions, requestsListQueryOptions, useEffectiveSettings } from "../../services";
+import { PersonLink } from "../links";
 import { TableMeta } from "../lists/TableMeta";
 import { BlockErrorState } from "../shell/StateScreens";
 
@@ -46,6 +46,8 @@ function renderRequestStatus(status: RequestStatus, t: ReturnType<typeof useI18n
 
 export function RequestsTab({ entitlementId }: RequestsTabProps) {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
+  const { data: settings } = useEffectiveSettings();
   const requestsQuery = useQuery(
     requestsListQueryOptions({
       entitlement: entitlementId,
@@ -79,21 +81,13 @@ export function RequestsTab({ entitlementId }: RequestsTabProps) {
           const { beneficiary } = row.original;
           return (
             <div className="cell-cut">
-              <div className="row gap-ui-8 min-w-0">
-                <Avatar seed={beneficiary.login} size={24} />
-                <div className="col flex-1 min-w-0">
-                  <Link
-                    to={`/people/${beneficiary.id}` as "/"}
-                    className="b cut"
-                    title={beneficiary.fullName}
-                  >
-                    {beneficiary.fullName}
-                  </Link>
-                  <span className="sm mu mono cut" title={beneficiary.login}>
-                    {beneficiary.login}
-                  </span>
-                </div>
-              </div>
+              <PersonLink
+                person={beneficiary}
+                viewer={{ me, settings }}
+                avatarSize={24}
+                showLogin
+                className="b justify-self-start"
+              />
             </div>
           );
         },
@@ -108,9 +102,11 @@ export function RequestsTab({ entitlementId }: RequestsTabProps) {
           }
           return (
             <div className="cell-cut">
-              <Link to={`/people/${author.id}` as "/"} className="cut" title={author.fullName}>
-                {author.fullName}
-              </Link>
+              <PersonLink
+                person={author}
+                viewer={{ me, settings }}
+                className="justify-self-start"
+              />
             </div>
           );
         },
@@ -128,7 +124,7 @@ export function RequestsTab({ entitlementId }: RequestsTabProps) {
         ),
       }),
     ],
-    [locale, t],
+    [locale, me, settings, t],
   );
 
   const table = useTable({

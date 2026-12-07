@@ -1,7 +1,7 @@
 import type { PersonKind, PersonStatus, PersonSummary } from "@dopusk/contract";
 import type { DB, DopuskDatabase, Person, Request } from "@dopusk/db";
 import type { Selectable, Transaction } from "kysely";
-import type { Actor } from "../actor";
+import type { Actor, UserRole } from "../actor";
 import { requireAuth, type UserActor } from "../auth";
 import { AppError } from "../errors";
 
@@ -28,6 +28,23 @@ export interface Caller {
   isAdmin: boolean;
 }
 
+type DelegatedAgent = Extract<Actor, { kind: "agent" }> & {
+  personId: number;
+  role: UserRole;
+};
+
+export type RequestPrincipal = UserActor | DelegatedAgent;
+
+export function isDelegatedAgent(actor: Actor | null): actor is DelegatedAgent {
+  return (
+    actor?.kind === "agent" &&
+    actor.personId !== undefined &&
+    Number.isSafeInteger(actor.personId) &&
+    actor.personId > 0 &&
+    (actor.role === "user" || actor.role === "admin")
+  );
+}
+
 export function requireUser(actor: Actor | null): UserActor {
   const authed = requireAuth(actor);
   if (authed.kind !== "user") {
@@ -36,9 +53,16 @@ export function requireUser(actor: Actor | null): UserActor {
   return authed;
 }
 
+export function requireRequestPrincipal(actor: Actor | null): RequestPrincipal {
+  return isDelegatedAgent(actor) ? actor : requireUser(actor);
+}
+
+export function toCaller(principal: RequestPrincipal): Caller {
+  return { personId: principal.personId, isAdmin: principal.role === "admin" };
+}
+
 export function callerOf(actor: Actor | null): Caller {
-  const user = requireUser(actor);
-  return { personId: user.personId, isAdmin: user.role === "admin" };
+  return toCaller(requireUser(actor));
 }
 
 export function toPersonSummary(row: PersonSummaryRow): PersonSummary {

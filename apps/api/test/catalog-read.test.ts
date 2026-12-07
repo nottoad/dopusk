@@ -32,8 +32,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-catalog-read-session-secret-32b",
@@ -45,8 +43,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -183,6 +186,7 @@ describe("Catalog reading, access cards and owners", () => {
       code: string;
       name: string;
       description?: string;
+      tags?: string[];
       externalRef: Json;
       approvalClass?: "standard" | "privileged";
       term?: { defaultTermDays: number; maxTermDays: number };
@@ -200,6 +204,7 @@ describe("Catalog reading, access cards and owners", () => {
               code: values.code,
               name: values.name,
               description: values.description ?? null,
+              tags: values.tags ?? [],
               external_ref: values.externalRef,
               approval_class: values.approvalClass ?? "standard",
               term_policy: values.term ? "fixed" : "class",
@@ -220,6 +225,7 @@ describe("Catalog reading, access cards and owners", () => {
       code: "alpha",
       name: "Alpha Ops",
       description: "Operations group",
+      tags: ["prod", "read-only", "финансы"],
       externalRef: { object: "/alpha", realmRoles: ["ops-reader"] },
     });
     ids.beta = await entitlement({
@@ -227,7 +233,8 @@ describe("Catalog reading, access cards and owners", () => {
       code: "beta",
       name: "Beta Repo",
       description: "Core repository",
-      externalRef: { object: "group:team/beta", accessLevel: "developer" },
+      tags: ["prod"],
+      externalRef: { object: "group:team/beta", level: "developer" },
       approvalClass: "privileged",
       term: { defaultTermDays: 10, maxTermDays: 30 },
       approvalsRequired: 2,
@@ -237,6 +244,7 @@ describe("Catalog reading, access cards and owners", () => {
       system: kc,
       code: "gamma",
       name: "Gamma Draft",
+      tags: ["draft-only"],
       externalRef: { object: "/gamma" },
       isRequestable: false,
       reconcileMode: "off",
@@ -245,6 +253,7 @@ describe("Catalog reading, access cards and owners", () => {
       system: kc,
       code: "delta",
       name: "Delta Retired",
+      tags: ["retired-only"],
       externalRef: { object: "/delta" },
       retired: true,
     });
@@ -252,7 +261,7 @@ describe("Catalog reading, access cards and owners", () => {
       system: gl,
       code: "epsilon",
       name: "Epsilon Enforce",
-      externalRef: { object: "group:team/epsilon", accessLevel: "developer" },
+      externalRef: { object: "group:team/epsilon", level: "developer" },
       reconcileMode: "enforce",
     });
     ids.zeta = await entitlement({
@@ -400,6 +409,89 @@ describe("Catalog reading, access cards and owners", () => {
     return rows.rows;
   }
 
+  it("filters both catalog lists by the intersection of normalized tags", async () => {
+    const query = `?tag=${encodeURIComponent(" PROD ")}&tag=${encodeURIComponent("ФИНАНСЫ")}`;
+    expect((await list(query)).items.map((item) => item.id)).toEqual([ids.alpha]);
+    expect((await adminList(query)).items.map((item) => item.id)).toEqual([ids.alpha]);
+    expect((await list("?tag=prod")).items.map((item) => item.id)).toEqual([ids.alpha, ids.beta]);
+    expect((await list(query)).items[0]).toHaveProperty("tags", ["prod", "read-only", "финансы"]);
+    expect((await adminList(query)).items[0]).toHaveProperty("tags", [
+      "prod",
+      "read-only",
+      "финансы",
+    ]);
+    const publicDetail = await call("GET", `/api/catalog/${ids.alpha}`, "user1");
+    expect(publicDetail.body).toHaveProperty("tags", ["prod", "read-only", "финансы"]);
+    const adminDetail = await call("GET", `/api/admin/entitlements/${ids.alpha}`, "admin");
+    expect(adminDetail.body).toHaveProperty("tags", ["prod", "read-only", "финансы"]);
+  });
+
+  it("filters the admin catalog by the presence of tags", async () => {
+    expect((await adminList("?noTags=true")).items.map((item) => item.id)).toEqual([
+      ids.epsilon,
+      ids.zeta,
+    ]);
+    expect((await adminList("?noTags=false")).items.map((item) => item.id)).toEqual([
+      ids.alpha,
+      ids.beta,
+      ids.delta,
+      ids.gamma,
+    ]);
+  });
+
+  it("searches whole tag values in both catalogs without matching across tags", async () => {
+    for (const [query, expected] of [
+      ["ФИНАНС", ["alpha"]],
+      ["READ-ON", ["alpha"]],
+      ["od rea", []],
+    ] as const) {
+      const search = `?q=${encodeURIComponent(query)}`;
+      expect((await list(search)).items.map((item) => item.code)).toEqual([...expected]);
+      expect((await adminList(search)).items.map((item) => item.code)).toEqual([...expected]);
+    }
+  });
+
+  it("counts catalog tags within the caller's visibility and the requested system", async () => {
+    for (const actor of ["user1", "entowner"]) {
+      const publicTags = await call("GET", "/api/catalog/tags", actor);
+      expect(publicTags).toEqual({
+        status: 200,
+        body: {
+          items: [
+            { tag: "prod", count: 2 },
+            { tag: "read-only", count: 1 },
+            { tag: "финансы", count: 1 },
+          ],
+        },
+      });
+      const draft = await call("GET", `/api/catalog/${ids.gamma}`, actor);
+      expect(draft.body).toHaveProperty("tags", []);
+    }
+    const ownerDraft = await call("GET", `/api/catalog/${ids.gamma}`, "sysowner");
+    expect(ownerDraft.body).toHaveProperty("tags", ["draft-only"]);
+    expect(await call("GET", "/api/catalog/tags?system=gitlab", "user1")).toEqual({
+      status: 200,
+      body: { items: [{ tag: "prod", count: 1 }] },
+    });
+    expect(
+      await call("GET", "/api/admin/catalog/tags?system=keycloak&retired=false", "admin"),
+    ).toEqual({
+      status: 200,
+      body: {
+        items: [
+          { tag: "draft-only", count: 1 },
+          { tag: "prod", count: 1 },
+          { tag: "read-only", count: 1 },
+          { tag: "финансы", count: 1 },
+        ],
+      },
+    });
+    expect(await call("GET", "/api/admin/catalog/tags?retired=true", "admin")).toEqual({
+      status: 200,
+      body: { items: [{ tag: "retired-only", count: 1 }] },
+    });
+  });
+
   it("shows requestable access only and marks the recipient's active grants and pending items", async () => {
     const anonymous = await call("GET", "/api/catalog");
     expect(anonymous.status).toBe(401);
@@ -418,8 +510,10 @@ describe("Catalog reading, access cards and owners", () => {
       code: "alpha",
       name: "Alpha Ops",
       description: "Operations group",
+      tags: ["prod", "read-only", "финансы"],
       owners: [owner("read.sysowner", true)],
       term: { perpetual: true },
+      managedBy: "dopusk",
       approvalClass: "standard",
       approvalsRequired: 1,
       mine: { grantId: ids.user1AlphaGrant, expiresAt: "2027-03-01T00:00:00.000Z" },
@@ -642,7 +736,7 @@ describe("Catalog reading, access cards and owners", () => {
     );
     expect(adminCard).toMatchObject({
       name: "Delta Retired",
-      isRequestable: true,
+      isRequestable: false,
       retired: true,
       retiredAt: "2026-06-20T09:00:00.000Z",
       holdersVisible: true,
@@ -722,6 +816,7 @@ describe("Catalog reading, access cards and owners", () => {
       code: "alpha",
       name: "Alpha Ops",
       description: "Operations group",
+      tags: ["prod", "read-only", "финансы"],
       externalObject: "/alpha",
       owners: [owner("read.sysowner", true)],
       term: { perpetual: true },
@@ -730,6 +825,7 @@ describe("Catalog reading, access cards and owners", () => {
       approvalsRequired: 1,
       isRequestable: true,
       draft: false,
+      managedBy: "dopusk",
       reconcileMode: "observe",
       effectiveMode: "observe",
       ceiling: "enforce",
@@ -850,16 +946,24 @@ describe("Catalog reading, access cards and owners", () => {
         .execute();
     await closeAlpha(false);
     try {
-      expect(names(await adminList("?requestable=false"))).toEqual(["Alpha Ops", "Gamma Draft"]);
-      expect(names(await adminList("?requestable=false&draft=false"))).toEqual(["Alpha Ops"]);
+      // Delta keeps its stored flag but reads as closed to requests while it is retired.
+      expect(names(await adminList("?requestable=false"))).toEqual([
+        "Alpha Ops",
+        "Delta Retired",
+        "Gamma Draft",
+      ]);
+      expect(names(await adminList("?requestable=false&draft=false"))).toEqual([
+        "Alpha Ops",
+        "Delta Retired",
+      ]);
       expect(names(await adminList("?requestable=true"))).toEqual([
         "Beta Repo",
-        "Delta Retired",
         "Epsilon Enforce",
         "Zeta Enforce",
       ]);
       expect(names(await adminList("?requestable=false", "sysowner"))).toEqual([
         "Alpha Ops",
+        "Delta Retired",
         "Gamma Draft",
       ]);
       expect(names(await adminList("?requestable=false", "entowner"))).toEqual([]);
@@ -874,7 +978,7 @@ describe("Catalog reading, access cards and owners", () => {
     const adminDetail = adminEntitlementDetailSchema.parse((await call("GET", path, "admin")).body);
     expect(adminDetail).toMatchObject({
       id: ids.beta,
-      externalRef: { object: "group:team/beta", accessLevel: "developer" },
+      externalRef: { object: "group:team/beta", level: "developer" },
       revision: 1,
       applyState: "failed",
       activeGrantsCount: 1,

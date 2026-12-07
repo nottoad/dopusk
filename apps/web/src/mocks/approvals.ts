@@ -10,6 +10,7 @@ import {
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { getMockScenario } from "./controller";
+import { mockLevelApprovals } from "./requestsHandlers";
 
 const HOURS_MS = 3_600_000;
 const DAYS_MS = 24 * HOURS_MS;
@@ -91,6 +92,7 @@ function createInitialQueue(): ApprovalQueueItem[] {
     }),
     createApprovalQueueItem({
       itemId: 502,
+      level: "maintainer",
       requestId: 214,
       requestCreatedAt: twoDaysAgo,
       justification: "Need dashboard and repo access for incident triage",
@@ -227,6 +229,7 @@ function createInitialDecided(): DecidedApprovalItem[] {
     createDecidedApprovalItem({
       item: createApprovalQueueItem({
         itemId: 491,
+        level: "developer",
         requestId: 209,
         requestCreatedAt: hoursAgoIso(8),
         justification: "Release hotfix verification",
@@ -314,9 +317,9 @@ export const approvalsDevHandlers = [
     const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;
     const cursorRaw = Number(sp.get("cursor") ?? "0");
     const offset = Number.isInteger(cursorRaw) && cursorRaw >= 0 ? cursorRaw : 0;
-    const slice = queueItems.slice(offset, offset + limit);
-    const nextCursor =
-      offset + slice.length < queueItems.length ? String(offset + slice.length) : null;
+    const items = [...mockLevelApprovals(), ...queueItems];
+    const slice = items.slice(offset, offset + limit);
+    const nextCursor = offset + slice.length < items.length ? String(offset + slice.length) : null;
     return HttpResponse.json({
       items: slice,
       nextCursor,
@@ -346,6 +349,7 @@ export const approvalsDevHandlers = [
     const target = queueItems.find((item) => item.itemId === itemId);
 
     if (!target) {
+      if (mockLevelApprovals().some((item) => item.itemId === itemId)) return undefined;
       return HttpResponse.json(
         {
           code: "conflict",

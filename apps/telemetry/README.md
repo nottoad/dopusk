@@ -56,10 +56,9 @@ Counts are aggregated across installations.
 2. Create a separate self-hosted application for `<statistics-host>/v1/report`
    with a **Bypass** policy that includes **Everyone**. Access applies the more
    specific path policy so clients can submit reports without signing in.
-3. Set the Worker's plain-text variables `ACCESS_TEAM_DOMAIN` to
+3. In the GitHub `cloudflare` environment, set the variables `ACCESS_TEAM_DOMAIN` to
    `https://<team-name>.cloudflareaccess.com` and `ACCESS_AUD` to the
-   `<application-aud-tag>` of the statistics application. Wrangler preserves
-   dashboard variables on deploy.
+   `<application-aud-tag>` of the statistics application.
 
 The Worker validates the [Access assertion](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
 for each statistics request and returns `404` when authentication fails or
@@ -103,8 +102,8 @@ The [deployment workflow](../../.github/workflows/telemetry.yml) runs on
 pushes to `main` that change the receiver, the workflow, or its pinned inputs.
 It also runs manually on `main`. It tests the receiver, finds the D1 database
 named `dopusk-telemetry`, applies pending migrations, and deploys the Worker.
-A routine deploy stops before migrations if the database is missing or the name
-is ambiguous.
+A routine deploy stops before migrations if the database is missing, its name
+is ambiguous, or the Access variables are missing or invalid.
 
 1. In the Cloudflare account that owns the active `dopusk.dev` zone, create a
    Worker named `dopusk-telemetry` in **Workers & Pages** if it is missing.
@@ -113,6 +112,9 @@ is ambiguous.
 2. In GitHub **Settings → Environments → cloudflare**, allow deployments from
    `main` and add the environment secrets `CLOUDFLARE_TELEMETRY_API_TOKEN`
    (the receiver token) and `CLOUDFLARE_ACCOUNT_ID` (the Cloudflare account ID).
+   Add `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` as environment variables using the
+   values from [Private statistics](#private-statistics). Wrangler uses those
+   values on deploy, and `keep_vars` preserves other dashboard variables.
 3. In GitHub **Actions → Deploy telemetry receiver → Run workflow**, select
    `main`. Enable `create_database` if the database is missing. The workflow
    reuses the database when it already exists and resolves the UUID on every run.

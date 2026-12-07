@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
+  accessLevelSchema,
   approvalClassSchema,
   connectorErrorReasonSchema,
+  coverageSchema,
   createListQuerySchema,
   grantOriginSchema,
   grantStatusSchema,
@@ -10,6 +12,7 @@ import {
   paramIdSchema,
   personSummarySchema,
   positiveIdSchema,
+  resourceLinkSchema,
   revokeReasonSchema,
   systemSummaryRefSchema,
 } from "../common";
@@ -31,8 +34,12 @@ const myGrantSchema = z.object({
     approvalClass: approvalClassSchema,
     term: catalogTermSchema,
   }),
-  system: systemSummaryRefSchema,
+  system: systemSummaryRefSchema.extend({ connectorType: z.string().min(1).optional() }),
+  link: resourceLinkSchema.optional(),
   status: grantStatusSchema,
+  level: accessLevelSchema.optional(),
+  covered: coverageSchema.optional(),
+  kubernetesUsername: z.string().min(1).optional(),
   validFrom: isoDatetimeSchema,
   expiresAt: isoDatetimeSchema.optional(),
   approvedBy: z.array(personSummarySchema),
@@ -43,6 +50,9 @@ const myGrantSchema = z.object({
   pendingExtensionItemId: positiveIdSchema.optional(),
   pendingExtensionRequestId: positiveIdSchema.optional(),
   canExtend: z.boolean(),
+  canChangeLevel: z.boolean(),
+  pendingLevelItemId: positiveIdSchema.optional(),
+  pendingLevelRequestId: positiveIdSchema.optional(),
 });
 export type MyGrant = z.infer<typeof myGrantSchema>;
 
@@ -67,6 +77,7 @@ export const revokeGrantResponseSchema = z.object({
   id: positiveIdSchema,
   status: grantStatusSchema,
   revokeReason: revokeReasonSchema,
+  requestId: positiveIdSchema.optional(),
 });
 export type RevokeGrantResponse = z.infer<typeof revokeGrantResponseSchema>;
 
@@ -75,3 +86,9 @@ export const extendGrantBodySchema = z.object({
   justification: z.string().optional(),
 });
 export type ExtendGrantBody = z.infer<typeof extendGrantBodySchema>;
+
+export const changeGrantLevelBodySchema = z.object({
+  level: accessLevelSchema,
+  justification: z.string().optional(),
+});
+export type ChangeGrantLevelBody = z.infer<typeof changeGrantLevelBodySchema>;

@@ -83,6 +83,16 @@ Sent automatically: you take part in a request or hold access in dopusk. No repl
 
 `request.submitted` is email-only (sent to the requester, never to channels). See [ARCHITECTURE.md](ARCHITECTURE.md) §4 for recipient rules per event.
 
+The access-granted email for GitHub includes a reminder for the holder to accept any pending invitation in GitHub. The active grant in **My access** includes the same instruction.
+
+`vpn.device_created` is email-only. The email names the new device and links the grant holder to My access to review or revoke it.
+
+A VPN profile email uses the recipient's language. Its title is `VPN profile: {protocol}`.
+The body says `Import the attached profile into {protocol} and use it on one device.`
+The final line says `Keep the profile private.` The profile is a `.conf` attachment for
+WireGuard and AmneziaWG or an `.ovpn` attachment for OpenVPN. The recipient can import it before
+signing in to dopusk.
+
 ### 3.4. Toast
 
 Outcome of a completed action only; never use toasts for errors (except queue conflict `"Already decided by {person}"`, which stays open until dismissed):
@@ -204,12 +214,30 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `account_missing` | no account in the system | Create an account or link an existing one, then retry |
 | `group_missing` | group not found in the system | Fix the resource in the catalog, then retry |
 | `role_missing` | role or client not found in the system | Fix the resource roles in the catalog, then retry |
+| `level_not_allowed` | level outside the allowed range | Review the catalog item's level range, then retry |
 | `system_denied` | the system denied the operation | Check the service account permissions, then retry |
 | `protected_account` | account is protected | — |
+| `unmanaged_access` | access is also granted outside dopusk | Remove the access in the system, then retry |
 | `email_missing` | person has no email | Add the person's email, then retry |
 | `email_mismatch` | account with this login has a different email | Check the login and the email |
 | `mail_not_configured` | email is not set up in the sign-in system | Set up email delivery, then retry |
+| `account_ldap_blocked` | the account is blocked by LDAP | Unblock it in the directory, then retry |
+| `account_banned` | the account is banned in the system | Lift the ban in the system, then retry |
+| `smtp_insecure` | VPN profile delivery requires secure SMTP | Configure SMTP with TLS or STARTTLS, then retry |
+| `smtp_unavailable` | the SMTP relay is unavailable | — |
+| `smtp_rejected` | the SMTP relay rejected the email | — |
+| `smtp_auth_failed` | the SMTP relay rejected the credentials | — |
+| `smtp_not_configured` | SMTP delivery is disabled or misconfigured | — |
+| `recipient_unavailable` | the recipient has no valid email address | — |
+| `vpn_endpoint_unknown` | the VPN endpoint is missing or incomplete | — |
+| `vpn_address_pool_exhausted` | the VPN address pool has no free addresses | — |
+| `vpn_device_limit` | too many VPN devices | Remove a VPN device before sending a new profile |
+| `vpn_key_in_use` | the VPN public key is already in use | — |
+| `vpn_account_unsupported` | the VPN account cannot be used for OpenVPN | Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
+| `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
+| `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |
+| `ssh_ca_algorithm_unavailable` | the SSH CA signing algorithm is unavailable | Check the SSH CA configuration |
 | `unknown` | cause not identified | See the audit log for details |
 
 A connection check (`GET /api/admin/systems`, `lastCheck`) reports a failed check with the same failure codes in `error.code` and adds two closed lists that the panel shows by code: the permissions the service account lacks (`missingPermissions[]`, keys `reason.checkPermission.<code>`) and the notices of the check (`warnings[]`, keys `reason.checkWarning.<code>`), also present on a passed check. The check carries no free text. A warning code outside the list below is dropped when a stored check is read.
@@ -227,8 +255,20 @@ When polling a connection check, the systems list, system detail and setup show 
 | `groups_view_members` | view group members |
 | `groups_manage_memberships` | manage group members |
 | `roles_view` | view roles |
+| `roles_bind` | bind roles |
 | `clients_view` | view clients |
 | `users_view` | view users |
+| `delegated_admin` | use a dedicated admin account with a custom role |
+| `postgres_create_role` | dedicated PostgreSQL role with CREATEROLE and no SUPERUSER |
+| `postgres_signal_backend` | inherited membership in pg_signal_backend |
+| `postgres_sql_role_management` | SQL role management in PostgreSQL |
+| `postgres_group_role` | existing unprivileged NOLOGIN roles for all configured groups |
+| `postgres_role_admin_option` | ADMIN OPTION on all configured PostgreSQL group roles |
+| `postgres_role_isolation` | INHERIT FALSE and SET FALSE on all configured PostgreSQL group roles |
+| `policy_view` | view the network policy |
+| `policy_manage` | edit the network policy |
+| `users_manage` | manage users |
+| `users_map_roles` | manage user role mappings |
 
 | Warning | EN text |
 |---|---|
@@ -242,6 +282,20 @@ When polling a connection check, the systems list, system detail and setup show 
 | `fine_grained_permissions_disabled` | fine-grained admin permissions are disabled in the sign-in system |
 | `admin_permissions_disabled` | admin permissions are not enabled on the realm |
 | `token_details_unavailable` | the system does not expose token details |
+| `delegated_admin_unsafe` | use a delegated account without Super Admin privileges |
+| `nested_groups` | some groups have indirect members |
+| `permissions_excessive` | the service account has more permissions than needed |
+| `level_roles_missing` | some level roles are missing in the system |
+| `postgres_provider_connector_required` | Yandex Managed PostgreSQL requires its provider connector |
+| `postgres_role_writable` | some configured PostgreSQL roles have write privileges in this database |
+| `policy_read_only` | the network policy is read-only |
+| `policy_externally_managed` | the network policy is managed externally |
+| `policy_group_missing` | some configured groups are missing from the network policy |
+| `vpn_endpoint_missing` | a configured VPN endpoint is missing or uses a different protocol |
+| `vpn_endpoint_read_only` | a VPN endpoint is in read-only mode |
+| `vpn_revocation_dir_missing` | the OpenVPN revocation directory is missing |
+| `vpn_management_unavailable` | the OpenVPN management socket is unavailable |
+| `vpn_agent_version_mismatch` | the VPN gateway agent version differs from the supported releases |
 
 ### 4.5. Reconciliation
 
@@ -251,12 +305,17 @@ Source: `drift_event.kind`, `details`, `resolution`.
 |---|---|---|---|
 | `extra` | `kind = extra` | extra access | Reconciliation, summary, run notification |
 | `missing` | `kind = missing` | missing access | Same |
+| `object` | `kind = object` | group settings | Reconciliation, resource card |
+| `account` | `kind = account` | account state | Reconciliation, summary, run notification |
 | `level_differs` | `details.level` | level {actual}, expected {expected} | Drift row, `"Grant again"` dialog |
 | `account_missing`, `group_missing` | `details` | Same as §4.4 | Drift row |
+| `roles_differ` | `details.roles` | Roles differ from the catalog. Missing: {missing}. Extra: {extra}. | Drift row, resource card |
 | `will_remove` | `extra`, `enforce` mode | will be removed on the next run | Drift row |
 | `will_grant` | `missing`, `enforce` mode | will be granted on the next run | Drift row |
+| `will_restore` | `object`, `enforce` mode | will be restored on the next run | Drift row |
 | `reconcile_enforced` | `resolution = enforced`, `extra` | removed by reconciliation | Closed tab, audit, notification |
 | `reconcile_regranted` | `resolution = enforced`, `missing` | granted again | Closed tab, audit |
+| `settings_restored` | `resolution = enforced`, `object` | group restored to the catalog settings | Closed tab |
 | `level_restored` | `resolution = enforced`, `details.level` | level restored to {expected} | Closed tab, audit |
 | `accepted` | `resolution = accepted` | accepted: imported access record created | Closed tab, audit, notification |
 | `disappeared` | `resolution = disappeared` | resolved on its own | Closed tab |
@@ -265,15 +324,16 @@ Mode status lines: `Observe: drift is recorded, actions are manual`; `Enforce: e
 
 ### 4.6. Sign-in Denial and Action Rejection
 
-Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses ([API.md](API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](ARCHITECTURE.md) §1).
+Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses, or `details.issues[].message` for coded `validation` issues ([API.md](API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](ARCHITECTURE.md) §1).
 
 | Code | EN text | Where shown |
 |---|---|---|
 | `person_disabled` | Account is disabled. Contact an admin. | Sign-in denial page |
 | `sign_in_blocked` | Sign-in is blocked. Contact an admin. | Same |
 | `registration_closed` | Sign-in is open only to registered employees. Contact an admin. | Same |
-| `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Same |
+| `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
 | `account_not_linked` | Your sign-in account is not linked to your profile. Contact an admin. | Same |
+| `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
 | `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
@@ -291,7 +351,10 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |
+| `level_change_pending` | An access level change is already pending | My access (change level or extend) |
+| `level_unchanged` | Choose a different access level | My access (change level) |
 | `holder_only` | Only the holder can extend access | My access (extend) |
+| `vpn_download_holder_only` | Only the VPN grant holder can download a profile | My access (VPN profile) |
 | `revoke_not_allowed` | Only the holder, an owner or an admin can revoke this access | Revoke dialog |
 | `give_up_only` | You can revoke your own access only with “Give up access” | Same |
 | `request_for_others_off` | Requests for someone else are turned off in settings | Request step 3 |
@@ -302,19 +365,37 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `snapshot_missing` | The system has no snapshot yet: refresh it, then retry | Catalog import |
 | `external_object_taken` | Another access item already uses this object | Resource edit, object field |
 | `external_object_locked` | The object cannot be changed once access is granted | Same |
+| `nested_groups` | This group has indirect members. Choose Observe. | Catalog edit |
+| `group_membership_unverified` | Refresh the snapshot to verify group membership before enabling Enforce. | Catalog edit |
+| `managed_by_leads` | Leads manage this access. Choose Observe or Off. | Catalog edit |
+| `leads_management_disabled` | Allow leads to manage access in Settings first. | Catalog create and edit |
+| `leads_management_in_use` | Switch the remaining catalog items ({count}) to dopusk before turning this off. | Settings save |
+| `invalid_catalog_tag` | Use 1–32 characters per tag. Start with a letter or digit and use only letters, digits, hyphens, and underscores. | Catalog tag field (`validation` issue) |
+| `too_many_catalog_tags` | Use up to 10 tags. | Catalog tag field (`validation` issue) |
+| `invalid_link` | Enter an HTTP or HTTPS link without credentials, up to 2048 characters. | Resource link field (`validation` issue) |
+| `link_required` | Enter a link. | Resource link field (`validation` issue) |
 | `confirmation_required` | Confirm removing the group roles: the access has holders | Resource edit (opens confirmation dialog) |
 | `already_retired` | The access is already retired | Catalog management |
 | `not_retired` | The access is not retired | Same |
 | `has_history` | Cannot delete: the access has grants, requests or drift. Retire it instead. | Delete access dialog |
 | `apply_running` | Cannot delete: changes to the access are still being applied. Retry later. | Same |
 | `already_resolved` | The drift item is already closed | Reconciliation |
+| `object_not_acceptable` | Restore group settings or edit them in the catalog. | Reconciliation |
+| `account_not_acceptable` | Account state drift cannot be accepted. | Reconciliation |
+| `account_action_not_supported` | The system does not support this account action. | Reconciliation |
+| `apply_not_supported` | The system does not support applying catalog settings. | Reconciliation |
 | `missing_not_acceptable` | Only extra access can be accepted | Same |
-| `access_level_mismatch` | The GitLab membership level differs from the catalog access level. | Reconciliation |
+| `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |
 | `open_grant_exists` | The person already has this access | Request step 3, reconciliation, retry |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
 | `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval |
+| `vpn_endpoint_unknown` | Profile delivery is unavailable for this VPN endpoint | My access, person card |
+| `vpn_device_limit` | Remove a VPN device before sending a new profile | Same |
 | `account_linked` | The account is already linked to a person | Reconciliation |
+| `account_login_ambiguous` | More than one account has this login in the system | Manual account links |
+| `account_link_not_manual` | This person has no manual link to the account | Manual account links |
+| `identity_system_manual_link` | Manual account linking is unavailable for the sign-in system | Manual account links |
 | `email_mismatch` | The account email does not match the person's email | Same |
 | `person_has_account` | The person already has an account in this system | Same |
 | `extension_pending` | An extension is already pending | My access (extend) |
@@ -325,24 +406,74 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |
 | `already_requested` | This access is already requested for the recipient | Request step 3 |
+| `not_requestable` | This access can no longer be requested. Remove it from the request. | Onboarding (access list), Request step 3 |
 | `nothing_to_cancel` | Nothing to cancel: the items no longer await a decision | Request progress (toast) |
 | `login_taken` | The login is already taken | Onboarding form field |
 | `email_taken` | The email is already taken | Same |
 | `enqueue_failed` | Could not queue the action. Retry later. | Action toast |
 | `request_unavailable` | The request cannot be sent for this person | Request step 3 |
+| `level_below_inherited` | The level is below the one inherited from a parent group. | Request step 3, grant level change |
+| `cover_self` | An access item cannot include itself. | Coverage editor |
+| `cover_other_system` | Choose an access item from the same system. | Coverage editor |
+| `cover_has_levels` | Access items with levels cannot be linked manually. | Coverage editor |
+| `cover_reverse_link` | The selected access item already includes this one. | Coverage editor |
 | `cross_origin_request` | The request did not come from the panel. Open the panel at its address and retry. | Action toast, no-access page |
+| `merge_blocked` | The two people cannot be merged. Fix the listed reasons and retry. | Person merge (confirm) |
+| `merge_same_system_account` | Both people have an account in the same system | Person merge (preview, confirm) |
+| `merge_open_grant_conflict` | Both people have the same access | Same |
+| `merge_source_has_sign_in` | The person being merged has a sign-in. Keep that person instead | Same |
+| `merge_in_progress` | Access changes of the person being merged are still running. Retry later. | Same |
+| `merge_open_request` | The person being merged has an open request | Same |
+| `merge_same_item_decision` | Both people decided the same request item | Same |
+| `merge_derived_account_grant` | The person being merged has access named after the person rather than an account | Same |
+| `merge_derived_account_row` | The person being merged has an account in a system named after the person | Same |
+| `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
+| `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
+| `merge_person_disabled` | One of the two people is disabled | Same |
+| `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate) |
 
 Approver rejections carry user comments verbatim rather than system reason codes (§3.2).
 
 ### 4.7. Import
 
-Source: `skipReason` on `GET /api/admin/catalog/import/preview`.
+Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/catalog/import/preview` and `orphans[].reason` on member import.
 
 | Code | EN text | Where shown |
 |---|---|---|
 | `forbidden_role` | Not imported: the group has a forbidden role. Remove the role in the system or add the group to the exclusion list. | Import · Groups step |
+| `owner_only` | Owner level is chosen manually | Import · Groups step |
+| `nested_groups` | Indirect members · Observe only | Import · Group warning |
+| `external_members` | External members · Review in Reconciliation | Import · Group warning |
+| `external_member` | External member | Import · Unlinked account reason |
+| `unlinked_account` | No linked person | Import · Unlinked Kubernetes account |
+| `level_not_allowed` | Access level not allowed | Import · Unlinked account reason |
+| `possible_duplicate` | Possible duplicate | Import · Unlinked account reason |
 
 ---
+
+### 4.8. Name-based hierarchy
+
+The hierarchy preview and field validation use `reason.hierarchy.<code>`. Validation issues use the code as their `message`. The form identifies the field from the issue path.
+
+| Code | EN |
+|---|---|
+| `no_match` | No naming pattern matched |
+| `unknown_role` | The role is missing from the dictionary |
+| `has_levels` | The system supplies access levels for this item |
+| `no_naming` | Name matching is unavailable |
+| `app_and_role_required` | Use the application and role parts once each |
+| `part_repeated` | Use each part at most once |
+| `unknown_part` | Use only the supported parts |
+| `parts_need_separator` | Add a separator between the parts |
+| `empty_segment` | Add text or a part between slashes |
+| `invalid_literal` | Remove control characters from the pattern |
+| `too_short` | Use at least three characters |
+| `too_long` | Use up to 64 characters |
+| `too_few` | Add the required values |
+| `too_many` | Remove some values |
+| `duplicate` | This value is already listed |
+| `invalid_word` | Use 1–32 letters or digits |
+| `unknown_system` | The system is missing from the configuration |
 
 ## 5. RU → EN Term Table and Tone
 
@@ -357,7 +488,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | получатель | recipient | Catalog, Requests | Code/API: `beneficiary` |
 | автор (заявки) | requester | Requests | Code: `author`; `"Requested by"` on cards |
 | «Для кого» | Request for | Catalog cart | Options: `"For me"` / `"For someone else"` |
-| корзина | cart | Catalog | Catalog row button: `"Request"`, in cart: `"In request"` |
+| корзина | cart | Catalog | Row actions `"Add"` and `"In request"`. Selection bar action `"Continue to request"`. |
 | черновик | draft | Catalog | `"Draft is saved in this browser"` |
 | обоснование | justification | API, Request form, Settings | Field label: `"Justification"`; hint: `"Why is this access needed?"` |
 | согласование | approval | Approvals | Nav section: `"Approvals"` |
@@ -381,10 +512,15 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 |---|---|---|---|
 | доступ (в каталоге) | access | Catalog, Resource card | Code/API: `entitlement`; plural is uncountable `"access"` or `"3 access items"` |
 | ресурс | resource | Catalog admin, Resource card | Same entity in catalog administration context |
-| каталог | catalog | Catalog, Catalog management | Nav item: `"Catalog management"` |
+| каталог | catalog | Catalog, Catalog management | Page title of the `"Management"` tab: `"Catalog management"` |
 | грант | grant | Docs, API | Technical/API term; shown to users as `"access"` |
 | «Мои доступы» / «Заявки» | My access / Requests | Shell, Routes | |
+| «Главная» | Home | Shell, Routes | Resource launcher |
+| ссылка | link | Catalog admin, Resource card, Home | Sources are a manual address or the system snapshot. Keycloak can identify the home, root, or redirect address. |
 | держатель | holder | Resource card | `"Holders"` tab/panel |
+| уже есть через ‹A› | Already granted via ‹A› | Catalog, Request | API: `covered` |
+| входит в / включает | Included in / Includes | Resource card | Catalog links |
+| связь | link | Resource card | Sources: GitLab inheritance, naming pattern, or admin |
 | владелец (ресурса, системы) | owner | Catalog admin, Settings | `"Resource owner"`, `"System owner"`, `"inherited from system"` |
 | выдать / выдача | grant / granting | API, UI | `provisioned` item status is shown as `"Granted"` |
 | отозвать / отзыв | Revoke / revocation | My access, Cards | In-progress status: `"Revoking"` |
@@ -399,6 +535,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | RU | EN | Where | Notes |
 |---|---|---|---|
 | сотрудник | employee; person | People | Nav section: `"People"`. Labels/columns/actions use `"person"` (`"Offboard person"`); `"employee"` contrasts with `"guest"` |
+| «Мой профиль» | My profile | Account menu | Opens your person card |
 | внешний участник (гость) | guest | Onboarding | |
 | учётная запись, учётка | account | Onboarding, Drift | Always `"account"` in EN |
 | учётка без человека | Unlinked account | Drift, Import | External account without a linked person |
@@ -406,6 +543,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | ждёт учётку | Awaiting account | Onboarding, People | Status before account creation; step label: `"After the account"` |
 | не создана (учётная запись) | Not created | Onboarding | Full text: `"Account not created"` |
 | участники (группы) | members | Import | Button: `"Import members"` |
+| возможный дубль | possible duplicate | Import | Member held back because another person has the login |
 | подразделение | department | People | Column and filter |
 | привязать к сотруднику | Link to person | Drift | |
 | онбординг | onboarding | Onboarding | Button: `"Onboard"` |
@@ -414,6 +552,8 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | заблокировать вход | Block sign-in | Users and roles, API `ban` | Reverse: `"Unblock sign-in"`; status: `"Blocked"` |
 | сессия | session | Users and roles | `"End sessions"` |
 | вход | sign-in | Login, Settings | `"Sign in with SSO"`; never `"login"` as a verb/noun for auth |
+| объединяемый сотрудник | person being merged | Person merge | The person that disappears into the kept one; audit action: `"Person merged"` |
+| оставляемый сотрудник | kept person | Person merge | The person that remains; it receives the accounts, access, and history |
 
 ### Reconciliation
 
@@ -423,12 +563,19 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | расхождение | drift | Drift | Single row: `"drift item"`, plural: `"drift"` / `"drift items"`; column: `"Detected"` |
 | лишнее право | extra access | Drift | API: `extra` |
 | отсутствующее право | missing access | Drift | API: `missing`; `"different level"` |
+| настройки группы | group settings | Drift, resource card | API `object` |
 | наблюдение | observe mode | Drift, Catalog admin | `observe`: `"Observe: drift is recorded"` |
 | приведение | enforce mode | Drift, Catalog admin | `enforce`; button: `"Enforce"` |
+| ведёт dopusk | dopusk manages | Drift, Catalog admin | `managedBy: dopusk` |
+| ведут руководители | Leads manage | Drift, Catalog admin | `managedBy: leads` |
 | потолок режима | mode ceiling | Drift, Settings | `"System ceiling: observe"` |
 | «Принять» (лишнее право) | Accept | Drift | `"Access stays. An imported access record is created"` |
 | «Выдать снова» | Grant again | Drift | After failure: `"Retry"`; outcome: `"granted again"` |
 | снять право | Remove access | Drift | Removes external membership (`"removed"`); `"revoke"` is for dopusk grants |
+| «Снять все доступы (N)» | Remove all access (N) | Drift | Bulk removal of all open extra drift items for one external account in a system without linking |
+| отключена в ‹системе› | Disabled in ‹system› | Drift | Account has `enabled: false` in the latest snapshot without dopusk offboarding (`sourceState: disabled_in_source`) |
+| отключена dopusk | Disabled by dopusk | Drift | Account was disabled by dopusk offboarding (`sourceState: disabled_by_dopusk`; cleared once a snapshot read after `disabled_at` reports the account enabled again in Keycloak, GitLab, GitHub, PostgreSQL, or Tailscale; stays on Headscale) |
+| нет в системе | Not in system | Drift | Account is absent from the latest account-directory snapshot and memberships (`sourceState: not_in_system`; omitted on derived-directory systems such as VPN or Kubernetes) |
 | «не выдано: …» | Not granted: … | Drift | Text from §4.4 by code; never expose raw code |
 | прогон | run | Drift, API `reconcile/runs` | `"Last run 12:40"` |
 | снимок | snapshot | Shell, Systems | `"Data as of 12:40"`, `"Refresh"` |
@@ -447,13 +594,18 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | перечитать | Reload | Catalog admin, Settings | After `stale_revision` conflict (`"Refresh"` is for snapshots) |
 | импорт (пометка доступа) | imported | My access, Drift | Origin `import` |
 | «Ещё действия» | More actions | Shell, Tables | `aria-label` for `⋯` |
-| пункты меню | Users and roles · My resources · For owners | Shell | Navigation items |
+| пункты меню | Users and roles · For owners | Shell | Navigation items |
 | настройки | Settings | Settings | `"Rules"`, `"Configuration"`, `"from configuration"`, `"unsaved changes"`, `"Reset"` |
 | видимость | visibility | Settings | `"Request visibility"` |
 | по приглашению | invite only | Settings | `closed` registration mode |
 | домен почты | email domain | Settings | Domain after `@` (list omits `@`) |
 | окно продления | extension window | Settings | Days before expiry when extension opens; dialog title is `"Extend"` |
 | язык по умолчанию | default language | Settings | Default user locale and channel notification language |
+| «Иерархия по названию» | Name-based hierarchy | System detail | Settings for deriving coverage from item names |
+| «Шаблон именования» | Naming pattern | System detail | Ordered pattern, selected from presets or entered by the admin |
+| «Уровни ролей» | Role levels | Settings | Shared dictionary of role names by rank |
+| «Не распознано» | Not recognized | Hierarchy preview | List of skipped catalog items with reasons |
+| «Проверить влияние» | Check impact | Role levels | Preview of changes grouped by system |
 
 ### Statuses
 
@@ -500,6 +652,7 @@ as plain link labels.
 | причина | reason | §3.2, §4 | Short text after status (`Cancelled: …`) |
 | комментарий | comment | API `comment` | User-entered text shown verbatim |
 | уведомление | notification | Notifications | Channel message; never `"alert"` or `"message"` |
+| профиль VPN | VPN profile | VPN email | Client configuration supplied as an attachment |
 | автоматически | automatically | §3.1, Audit | Non-human actor; never `"system"` |
 | автоотмена | auto-cancel | Settings | `"no decision in 14 days"` |
 | срок истёк | expired | My access | Revoke reason `expired` |

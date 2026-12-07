@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  ci:
-    name: Check, typecheck, and test
+  checks:
+    name: Static checks and database schema
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -49,6 +49,28 @@ jobs:
       - name: Check database schema dump
         run: bun run db:schema:check
 
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BACKEND_TEST_GROUP: parallel
+    steps: &backend_test_steps
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The schema upgrade test needs the previous reachable release tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
       - name: Run backend tests with coverage
         shell: bash
         env:
@@ -57,18 +79,112 @@ jobs:
         run: |
           set -euo pipefail
           LOG_FILE="${RUNNER_TEMP}/bun-test.log"
+          BACKEND_PATHS=(apps/api apps/worker apps/cli apps/mcp apps/site apps/vpn-agent packages scripts)
+          bun -e '
+            const keycloakFiles = new Set([
+              "apps/api/test/audit.test.ts",
+              "apps/api/test/auth.test.ts",
+              "apps/api/test/roles.test.ts",
+              "apps/cli/test/keycloak-account-protection.test.ts",
+              "packages/connector-keycloak/test/keycloak-connector.test.ts",
+              "scripts/keycloak-setup/fixture.test.ts",
+              "scripts/keycloak-setup/keycloak-setup.test.ts",
+            ]);
+            const git = Bun.spawnSync(["git", "ls-files", "-z", "--", ...Bun.argv.slice(1)], {
+              stderr: "inherit",
+            });
+            if (git.exitCode !== 0) throw new Error("Could not list backend test files");
+            const testFiles = new Set(git.stdout.toString().split("\0").filter(
+              (file) => /[._](?:test|spec)\.(?:[jt]sx?|[cm][jt]s)$/.test(file),
+            ));
+            const group = Bun.env.BACKEND_TEST_GROUP;
+            if (group !== "parallel" && group !== "keycloak") throw new Error("Unknown backend test group");
+            const errors = [];
+            for (const file of keycloakFiles) {
+              if (!testFiles.has(file)) errors.push(file + ": Keycloak test is outside the backend test list");
+            }
+            const selected = [];
+            for (const file of testFiles) {
+              const isKeycloak = keycloakFiles.has(file);
+              const usesKeycloak = /\b(?:startKeycloakFixture|KEYCLOAK_IMAGE)\b|quay\.io\/keycloak\//.test(
+                await Bun.file(file).text(),
+              );
+              if (usesKeycloak && !isKeycloak) errors.push(file + ": Keycloak fixture requires the Keycloak job");
+              if (!usesKeycloak && isKeycloak) errors.push(file + ": listed in the Keycloak job without a fixture");
+              if (isKeycloak === (group === "keycloak")) selected.push("./" + file);
+            }
+            if (errors.length > 0) throw new Error(errors.join("\n"));
+            if (selected.length === 0) throw new Error("No files in backend test group " + group);
+            process.stdout.write(selected.join("\0") + "\0");
+          ' -- "${BACKEND_PATHS[@]}" > "${RUNNER_TEMP}/backend-test-files"
+          mapfile -d '' -t TEST_FILES < "${RUNNER_TEMP}/backend-test-files"
+          printf 'Backend test group %s: %s files\n' "$BACKEND_TEST_GROUP" "${#TEST_FILES[@]}"
+          TEST_FLAGS=(--coverage --timeout 60000)
+          if [[ "$BACKEND_TEST_GROUP" == parallel ]]; then
+            TEST_FLAGS+=(--parallel)
+          fi
           set +e
-          bun test --coverage --timeout 60000 apps/api apps/worker apps/cli apps/site packages scripts 2>&1 | tee "$LOG_FILE"
+          bun test "${TEST_FLAGS[@]}" "${TEST_FILES[@]}" 2>&1 | tee "$LOG_FILE"
           TEST_EXIT=${PIPESTATUS[0]}
           set -e
           bun run scripts/ci-test-summary.ts "$LOG_FILE"
           exit "$TEST_EXIT"
+
+  backend-keycloak:
+    name: Backend tests (Keycloak)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BACKEND_TEST_GROUP: keycloak
+    steps: *backend_test_steps
+
+  web:
+    name: Web and telemetry tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
 
       - name: Run telemetry receiver tests
         run: bun run test:telemetry
 
       - name: Run web tests
         run: bun run test:web
+
+  ci:
+    name: Check, typecheck, and test
+    if: always()
+    needs: [checks, backend, backend-keycloak, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require each CI job to succeed
+        if: always()
+        shell: bash
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          KEYCLOAK_RESULT: ${{ needs.backend-keycloak.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+        run: |
+          printf 'checks=%s backend=%s backend-keycloak=%s web=%s\n' "$CHECKS_RESULT" "$BACKEND_RESULT" "$KEYCLOAK_RESULT" "$WEB_RESULT"
+          [[ "$CHECKS_RESULT" == success && "$BACKEND_RESULT" == success && "$KEYCLOAK_RESULT" == success && "$WEB_RESULT" == success ]]
 
   dco:
     name: Verify DCO sign-off
@@ -241,8 +357,8 @@ jobs:
             const expected = {
               postgres: ["DOPUSK_DB_APP_PASSWORD", "POSTGRES_DB", "POSTGRES_PASSWORD", "POSTGRES_USER"],
               migrate: ["DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL"],
-              api: ["DOPUSK_AUTH_SECRET", "DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_OIDC_CLIENT_SECRET"],
-              worker: ["DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_KEYCLOAK_CLIENT_SECRET", "DOPUSK_WORKER_PORT", "GITLAB_ADMIN_TOKEN"],
+              api: ["DOPUSK_AUTH_SECRET", "DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_DEPLOYMENT", "DOPUSK_OIDC_CLIENT_SECRET", "DOPUSK_TELEMETRY", "DOPUSK_VERSION"],
+              worker: ["DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_DEPLOYMENT", "DOPUSK_KEYCLOAK_CLIENT_SECRET", "DOPUSK_TELEMETRY", "DOPUSK_VERSION", "DOPUSK_WORKER_PORT", "GITLAB_ADMIN_TOKEN"],
             };
             const services = JSON.parse(await Bun.file(process.env.CONFIG_JSON).text()).services;
             const names = Object.keys(services).sort();
@@ -314,8 +430,8 @@ jobs:
               keycloak: ["KC_BOOTSTRAP_ADMIN_PASSWORD", "KC_BOOTSTRAP_ADMIN_USERNAME", "KC_HEALTH_ENABLED", "KC_HOSTNAME", "KC_HOSTNAME_BACKCHANNEL_DYNAMIC", "KC_HTTP_ENABLED"],
               migrate: ["DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL"],
               "keycloak-setup": ["DOPUSK_KC_SETUP_ADMIN_PASSWORD", "DOPUSK_KC_SETUP_ADMIN_USER", "DOPUSK_KC_SETUP_BASE_URL", "DOPUSK_KC_SETUP_CONFIG"],
-              api: ["DOPUSK_AUTH_SECRET", "DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_OIDC_CLIENT_SECRET"],
-              worker: ["DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_KEYCLOAK_CLIENT_SECRET", "DOPUSK_WORKER_PORT"],
+              api: ["DOPUSK_AUTH_SECRET", "DOPUSK_BOOTSTRAP_ADMIN", "DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_DEPLOYMENT", "DOPUSK_OIDC_CLIENT_SECRET", "DOPUSK_TELEMETRY", "DOPUSK_VERSION"],
+              worker: ["DOPUSK_CONFIG", "DOPUSK_DATABASE_URL", "DOPUSK_DEPLOYMENT", "DOPUSK_KEYCLOAK_CLIENT_SECRET", "DOPUSK_TELEMETRY", "DOPUSK_VERSION", "DOPUSK_WORKER_PORT"],
               prometheus: [],
               grafana: ["GF_SECURITY_ADMIN_PASSWORD", "GF_SECURITY_ADMIN_USER", "GF_USERS_ALLOW_SIGN_UP"],
             };

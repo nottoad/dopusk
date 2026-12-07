@@ -2,18 +2,24 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import { createGitLabConnector } from "@dopusk/connector-gitlab";
 import { createKeycloakConnector } from "@dopusk/connector-keycloak";
-import { type ConnectionCheck, ConnectorError } from "@dopusk/connector-kit";
+import {
+  type ConnectionCheck,
+  ConnectorError,
+  ConnectorSecretRejectedError,
+} from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
 import {
   createOutboxRegistry,
   createWorkerRunner,
   getTaskStatus,
   listAdminSystems,
+  listDrift,
   listSnapshotObjects,
   requestSystemCheck,
   requestSystemRefresh,
 } from "@dopusk/core";
 import { createApiBoss, createWorkerBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { initObservability } from "@dopusk/observability";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { reportSecretRejected } from "../src/handlers/secrets";
 import { registerSnapshotHandlers } from "../src/handlers/snapshot";
@@ -259,13 +265,15 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
     await tdb?.stop();
   }, 60_000);
 
-  function buildConfig(interval = "15m") {
+  function buildConfig(
+    interval = "15m",
+    notifications: string[] = [],
+    connectionExtra: string[] = [],
+  ) {
     return loadConfig(
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "fake-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         FAKE_SECRET: "fake-connector-secret-999",
@@ -276,8 +284,7 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: fake-sys",
           "snapshot:",
           `  interval: ${interval}`,
@@ -287,13 +294,97 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
           "    type: fake",
           "    connection:",
           `      baseUrl: http://127.0.0.1:${fakeServer.port}`,
+          ...connectionExtra,
           "    secrets:",
           "      tokenEnv: FAKE_SECRET",
+          ...notifications,
           "",
         ].join("\n"),
       },
     );
   }
+
+  it("reports credential rejection from a connector of any type", async () => {
+    const config = buildConfig("15m", [
+      "notify:",
+      "  channels:",
+      "    - name: ops",
+      "      adapter: log",
+      "  routes:",
+      '    "*": ops',
+    ]);
+    const obs = await initObservability({
+      component: "worker",
+      config,
+      metricsHost: "127.0.0.1",
+      metricsPort: 0,
+      writeLogLine: () => {},
+    });
+    let throwRejection = true;
+    const connector = new (class extends FakeConnector {
+      override async check(): Promise<ConnectionCheck> {
+        if (throwRejection) {
+          throw new ConnectorSecretRejectedError("Credentials rejected");
+        }
+        return {
+          reachable: true,
+          error: { code: "system_denied" },
+          missingPermissions: ["authentication"],
+          warnings: [],
+        };
+      }
+    })();
+    const worker = createWorker({
+      config,
+      db: tdb.appDb,
+      clock,
+      resolveConnector: () => connector,
+      logger: obs.logger,
+      port: 0,
+      hostname: "127.0.0.1",
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    try {
+      await worker.start();
+      const thrown = await requestSystemCheck(tdb.appDb, apiBoss, actor, "fake-sys");
+      expect(await waitForTask(tdb, thrown.taskId)).toMatchObject({
+        status: "failed",
+        attempts: 1,
+      });
+      const alerts = () =>
+        tdb.appDb
+          .selectFrom("notification")
+          .select("payload")
+          .where("event", "=", "secret.rejected")
+          .execute();
+      expect(await alerts()).toMatchObject([
+        { payload: { systemName: "Fake System", credentialName: "fake" } },
+      ]);
+
+      throwRejection = false;
+      const denied = await requestSystemCheck(tdb.appDb, apiBoss, actor, "fake-sys");
+      expect(await waitForTask(tdb, denied.taskId)).toMatchObject({
+        status: "done",
+        result: { ok: false, missingPermissions: ["authentication"] },
+      });
+      expect(await alerts()).toHaveLength(1);
+      expect(await obs.collectMetricsText()).toContain(
+        'dopusk_connector_secret_rejected_total{system="fake-sys",credential="credential"} 2',
+      );
+    } finally {
+      await worker.stop();
+      await obs.shutdown();
+    }
+  }, 30_000);
 
   it.each(["timeout", "secret-alert-error", "mixed-probes"] as const)(
     "stores a readable reason for a check with %s",
@@ -956,8 +1047,6 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: systemCode,
         DOPUSK_DATABASE_URL: tdb.appUrl,
         FAKE_SECRET: "fake-connector-secret-999",
@@ -968,8 +1057,7 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           `  identitySystem: ${systemCode}`,
           "outbox:",
           "  retryLimit: 4",
@@ -1018,4 +1106,199 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
       },
     ]);
   });
+  it("syncs the profile of linked people from the identity account using the connection name format", async () => {
+    const config = buildConfig("15m", [], ["      nameFormat: firstLast"]);
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "sync.worker", full_name: "Old Name", status: "active" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: "worker-sync-1",
+        login: "sync.worker",
+        person_id: person.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    const fake = new FakeConnector({ accounts: [], groups: {}, roles: [], members: {} });
+    const connector: FakeConnector = Object.assign(Object.create(fake), {
+      listObjects: async () => [
+        {
+          kind: "account",
+          externalId: "worker-sync-1",
+          name: "sync.worker",
+          attrs: {
+            login: "sync.worker",
+            email: "Sync.Worker@Example.com",
+            emailVerified: true,
+            firstName: "Anna",
+            lastName: "Ivanova",
+          },
+        },
+      ],
+      listMembers: async () => [],
+    });
+    serverMode = "all-404";
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config,
+      resolveConnector: () => connector,
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    await runner.start();
+    try {
+      const { taskId } = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "fake-sys");
+      const row = await waitForTask(tdb, taskId);
+      expect(row.status).toBe("done");
+      expect(row.result).toMatchObject({ peopleUpdated: 1, peopleEmailConflicts: 0 });
+    } finally {
+      await runner.stop();
+    }
+
+    const synced = await tdb.ownerDb
+      .selectFrom("person")
+      .select(["full_name", "email"])
+      .where("id", "=", person.id)
+      .executeTakeFirstOrThrow();
+    expect(synced).toEqual({ full_name: "Anna Ivanova", email: "sync.worker@example.com" });
+  }, 30_000);
+
+  it("refresh_snapshot stamps seen_at with read-start time so a disable during listing keeps disabled_by_dopusk", async () => {
+    const config = buildConfig();
+    const raceClock = new ManualClock("2026-11-10T10:00:00.000Z");
+    const readStartedAt = raceClock.now();
+
+    const ent = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code: "snap-race-ent",
+        name: "Snap Race Ent",
+        external_ref: JSON.stringify({ object: "/snap-race" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: systemId,
+        ceiling: "observe",
+        status: "done",
+        started_at: readStartedAt,
+        finished_at: readStartedAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const acc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: "snap-race-user",
+        login: "snap.race",
+        person_id: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const drift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: ent.id,
+        kind: "extra",
+        external_account_id: acc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const fake = new FakeConnector({ accounts: [], groups: {}, roles: [], members: {} });
+    const connector: FakeConnector = Object.assign(Object.create(fake), {
+      listObjects: async () => {
+        // Simulate disable_account completing after listObjects started, before applySystemSnapshot runs.
+        raceClock.set("2026-11-10T10:00:05.000Z");
+        await tdb.ownerDb
+          .updateTable("external_account")
+          .set({ disabled_at: raceClock.now() })
+          .where("id", "=", acc.id)
+          .execute();
+        raceClock.set("2026-11-10T10:00:30.000Z");
+        return [
+          {
+            kind: "account",
+            externalId: "snap-race-user",
+            name: "snap.race",
+            attrs: { login: "snap.race", enabled: true },
+          },
+        ];
+      },
+      listMembers: async () => [],
+    });
+
+    serverMode = "all-404";
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config,
+      resolveConnector: () => connector,
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock: raceClock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    await runner.start();
+    try {
+      const { taskId } = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "fake-sys");
+      const row = await waitForTask(tdb, taskId);
+      expect(row.status).toBe("done");
+    } finally {
+      await runner.stop();
+    }
+
+    const snapObj = await tdb.ownerDb
+      .selectFrom("external_object")
+      .select("seen_at")
+      .where("system_id", "=", systemId)
+      .where("kind", "=", "account")
+      .where("external_id", "=", "snap-race-user")
+      .executeTakeFirstOrThrow();
+    expect(snapObj.seen_at.toISOString()).toBe(readStartedAt.toISOString());
+
+    const listed = await listDrift(tdb.appDb, actor, { open: true, limit: 100 }, { config });
+    const driftRow = listed.items.find((item) => item.id === Number(drift.id));
+    expect(driftRow?.account?.sourceState).toBe("disabled_by_dopusk");
+  }, 30_000);
 });

@@ -7,7 +7,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function parseServerTimeMs(serverTime?: string, fallbackUpdatedAt?: number): number {
   if (serverTime) {
-    const parsed = Date.parse(serverTime);
+    const parsed = new Date(serverTime).getTime();
     if (Number.isFinite(parsed)) {
       return parsed;
     }

@@ -33,6 +33,7 @@ interface ParsedSource {
 }
 
 const DEFAULT_CONFIG_PATH = join(import.meta.dir, "package-layers.json");
+const ASTRO_FRONTMATTER_OPEN = /^[^<{}]*?---/;
 const NETWORK_MODULES = new Set([
   "node:http",
   "node:http2",
@@ -103,15 +104,15 @@ function discoverWorkspaces(rootDir: string): WorkspacePkg[] {
   return result;
 }
 
-function collectTsFiles(dir: string): string[] {
+function collectSourceFiles(dir: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir).sort()) {
     if (entry === "node_modules" || entry === "dist" || entry === "coverage") continue;
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) {
-      files.push(...collectTsFiles(full));
-    } else if (entry.endsWith(".ts") || entry.endsWith(".tsx")) {
+      files.push(...collectSourceFiles(full));
+    } else if (/\.(?:tsx?|astro)$/.test(entry)) {
       files.push(full);
     }
   }
@@ -122,11 +123,133 @@ function isIdentChar(ch: string | undefined): boolean {
   return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
 }
 
+function scanRegExp(source: string, start: number): { closingSlash: number | null; end: number } {
+  let inClass = false;
+  let i = start + 1;
+  for (; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += 1;
+    } else if (ch === "\n" || ch === "\r") {
+      break;
+    } else if (ch === "[") {
+      inClass = true;
+    } else if (ch === "]") {
+      inClass = false;
+    } else if (ch === "/" && !inClass) {
+      let end = i + 1;
+      while (/[A-Za-z]/.test(source[end] ?? "")) end += 1;
+      return { closingSlash: i, end };
+    }
+  }
+  return { closingSlash: null, end: i };
+}
+
+function findAstroClosingFence(source: string, start: number): number | undefined {
+  const templateStack: number[] = [];
+  let slashIsRegex = true;
+  let i = start;
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    const depth = templateStack.at(-1);
+    if (depth === 0) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "$" && next === "{") {
+        templateStack[templateStack.length - 1] = 1;
+        slashIsRegex = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        templateStack.pop();
+        slashIsRegex = false;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (depth === undefined && ch === "-" && source.startsWith("---", i)) return i;
+    if (ch === "/" && next === "/") {
+      const newline = source.indexOf("\n", i + 2);
+      i = newline === -1 ? source.length : newline;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const close = source.indexOf("*/", i + 2);
+      i = close === -1 ? source.length : close + 2;
+      continue;
+    }
+    if (ch === "/" && slashIsRegex) {
+      const regex = scanRegExp(source, i);
+      slashIsRegex = regex.closingSlash === null;
+      i = regex.end;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      i += 1;
+      while (i < source.length && source[i] !== ch && source[i] !== "\r" && source[i] !== "\n") {
+        i += source[i] === "\\" ? 2 : 1;
+      }
+      slashIsRegex = source[i] !== ch;
+      if (!slashIsRegex) i += 1;
+      continue;
+    }
+    if (ch === "`") templateStack.push(0);
+    if (depth !== undefined && ch === "{") templateStack[templateStack.length - 1] = depth + 1;
+    if (depth !== undefined && ch === "}") {
+      templateStack[templateStack.length - 1] = depth - 1;
+      slashIsRegex = false;
+    } else if (ch !== " " && ch !== "\t") {
+      slashIsRegex = ch !== ")" && ch !== "]" && !isIdentChar(ch);
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
+function astroFrontmatter(source: string): string | null {
+  const opening = ASTRO_FRONTMATTER_OPEN.exec(source)?.[0];
+  if (!opening) return "";
+  const end = findAstroClosingFence(source, opening.length);
+  if (end === undefined) return null;
+  // Keep the frontmatter line numbers in diagnostics.
+  return opening.replace(/[^\r\n]/g, "") + source.slice(opening.length, end);
+}
+
+function parses(transpiler: Bun.Transpiler, source: string): boolean {
+  try {
+    transpiler.scan(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRegExpLiteral(
+  transpiler: Bun.Transpiler,
+  source: string,
+  start: number,
+  closingSlash: number,
+): boolean {
+  const prefix = source.slice(0, start + 1);
+  const suffix = source.slice(closingSlash);
+  // An assertion parses inside a regex but not after a division operator.
+  // A line break also parses in JSX text, but cannot occur inside a regex.
+  return (
+    parses(transpiler, `${prefix}(?=x)${suffix}`) && !parses(transpiler, `${prefix}\n${suffix}`)
+  );
+}
+
 /**
- * Strips comments and replaces string/template literal contents with empty quotes,
+ * Strips comments and literal contents,
  * while also recording string literals that follow module import/export/require syntax.
  */
-function parseSource(source: string): ParsedSource {
+function parseSource(source: string, transpiler: Bun.Transpiler): ParsedSource {
   const strippedChars: string[] = [];
   const tokens: Array<{ kind: "word" | "punct" | "str"; value: string }> = [];
   let i = 0;
@@ -154,6 +277,30 @@ function parseSource(source: string): ParsedSource {
     return val;
   };
 
+  const scanTemplateText = () => {
+    i += 1;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        strippedChars.push("`");
+        i += 1;
+        return;
+      }
+      if (ch === "$" && source[i + 1] === "{") {
+        strippedChars.push("${");
+        templateStack.push(1);
+        i += 2;
+        return;
+      }
+      if (ch === "\n") strippedChars.push("\n");
+      i += 1;
+    }
+  };
+
   while (i < source.length) {
     const ch = source[i];
     const next = source[i + 1];
@@ -174,6 +321,19 @@ function parseSource(source: string): ParsedSource {
       continue;
     }
 
+    if (ch === "/") {
+      const regex = scanRegExp(source, i);
+      if (
+        regex.closingSlash !== null &&
+        isRegExpLiteral(transpiler, source, i, regex.closingSlash)
+      ) {
+        i = regex.end;
+        strippedChars.push(" ");
+        tokens.push({ kind: "punct", value: "/" });
+        continue;
+      }
+    }
+
     if (ch === "'" || ch === '"') {
       const val = scanString(ch);
       strippedChars.push(ch, ch);
@@ -183,27 +343,7 @@ function parseSource(source: string): ParsedSource {
 
     if (ch === "`") {
       strippedChars.push("`");
-      i += 1;
-      while (i < source.length) {
-        const tch = source[i];
-        if (tch === "\\") {
-          i += 2;
-          continue;
-        }
-        if (tch === "`") {
-          strippedChars.push("`");
-          i += 1;
-          break;
-        }
-        if (tch === "$" && source[i + 1] === "{") {
-          strippedChars.push("${");
-          templateStack.push(1);
-          i += 2;
-          break;
-        }
-        if (tch === "\n") strippedChars.push("\n");
-        i += 1;
-      }
+      scanTemplateText();
       continue;
     }
 
@@ -212,27 +352,7 @@ function parseSource(source: string): ParsedSource {
       if (top === 0) {
         templateStack.pop();
         strippedChars.push("}");
-        i += 1;
-        while (i < source.length) {
-          const tch = source[i];
-          if (tch === "\\") {
-            i += 2;
-            continue;
-          }
-          if (tch === "`") {
-            strippedChars.push("`");
-            i += 1;
-            break;
-          }
-          if (tch === "$" && source[i + 1] === "{") {
-            strippedChars.push("${");
-            templateStack.push(1);
-            i += 2;
-            break;
-          }
-          if (tch === "\n") strippedChars.push("\n");
-          i += 1;
-        }
+        scanTemplateText();
         continue;
       }
       templateStack[templateStack.length - 1] = top;
@@ -540,7 +660,7 @@ export function checkLayers(rootDir: string = process.cwd()): string[] {
   const transpiler = new Bun.Transpiler({ loader: "tsx" });
 
   for (const ws of workspaces) {
-    for (const file of collectTsFiles(ws.dir)) {
+    for (const file of collectSourceFiles(ws.dir)) {
       const relRoot = toPosix(relative(rootDir, file));
       const relPkg = toPosix(relative(ws.dir, file));
       const inSrc = relPkg === "src" || relPkg.startsWith("src/");
@@ -550,8 +670,13 @@ export function checkLayers(rootDir: string = process.cwd()): string[] {
         errors.push(`${relRoot}: test files must live outside src/`);
       }
 
-      const source = readFileSync(file, "utf8");
-      const { specifiers, strippedCode } = parseSource(source);
+      const fileText = readFileSync(file, "utf8");
+      const source = file.endsWith(".astro") ? astroFrontmatter(fileText) : fileText;
+      if (source === null) {
+        errors.push(`${relRoot}: unterminated Astro frontmatter`);
+        continue;
+      }
+      const { specifiers, strippedCode } = parseSource(source, transpiler);
 
       // Check biome-ignore comments carry a reason
       const lines = source.split(/\r?\n/);

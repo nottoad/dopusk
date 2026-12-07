@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { errorEnvelopeSchema, taskAcceptedSchema, taskResponseSchema } from "@dopusk/contract";
+import {
+  errorEnvelopeSchema,
+  grantsMineResponseSchema,
+  itemDecisionResponseSchema,
+  requestDetailSchema,
+  revokeGrantResponseSchema,
+  taskAcceptedSchema,
+  taskResponseSchema,
+} from "@dopusk/contract";
 import { type Actor, AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "@dopusk/core";
 import {
   createApiBoss,
@@ -20,8 +28,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-grants-session-secret-32-bytes",
@@ -33,8 +39,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -46,6 +57,16 @@ systems:
     secrets:
       clientSecret: KC_GRANT_TEST_SECRET
     reconcileCeiling: enforce
+  - code: kubernetes
+    name: Kubernetes
+    type: kubernetes
+    connection:
+      server: https://kubernetes.example.com
+      subject: { prefix: "oidc:" }
+      scope: { namespaces: [team-read, team-raise, team-lower, team-cap, team-cover, team-covered] }
+      levels: [team-viewer, team-editor, team-admin]
+    secrets:
+      tokenEnv: KUBERNETES_GRANTS_TEST_TOKEN
 notify:
   channels:
     - name: test-log
@@ -69,6 +90,7 @@ describe("Grants HTTP API (/api/grants/:id/retry, /api/grants/:id/close)", () =>
   let ownerId: string;
   let userId: string;
   let systemId: string;
+  let kubernetesSystemId: string;
   let entitlementId: string;
   let currentActor: Actor | null = null;
 
@@ -90,6 +112,13 @@ describe("Grants HTTP API (/api/grants/:id/retry, /api/grants/:id/close)", () =>
         .selectFrom("target_system")
         .select("id")
         .where("code", "=", "keycloak")
+        .executeTakeFirstOrThrow()
+    ).id;
+    kubernetesSystemId = (
+      await db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "kubernetes")
         .executeTakeFirstOrThrow()
     ).id;
 
@@ -170,6 +199,313 @@ describe("Grants HTTP API (/api/grants/:id/retry, /api/grants/:id/close)", () =>
     await boss?.stop().catch(() => {});
     await testDb?.stop();
   });
+
+  async function seedManagedGrant(code: string, holderIsOwner: boolean) {
+    const system = await db
+      .insertInto("target_system")
+      .values({
+        code,
+        name: "Managed Access",
+        connector_type: "gitlab",
+        mark: 0,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code,
+        name: "Managed Access",
+        external_ref: JSON.stringify({
+          object: "group:managed-access",
+          level: "developer",
+          maxLevel: "maintainer",
+        }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: system.id, person_id: ownerId })
+      .execute();
+    if (holderIsOwner) {
+      await db
+        .insertInto("entitlement_owner")
+        .values({ entitlement_id: entitlement.id, person_id: userId })
+        .execute();
+    }
+    const grant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: userId,
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        level: "developer",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { ...grant, systemId: system.id };
+  }
+
+  function post(path: string, body: Record<string, unknown>, actor: Actor) {
+    currentActor = actor;
+    return app.handle(
+      new Request(`http://localhost/api/${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  async function seedKubernetesGrant(namespace: string, level: string) {
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: kubernetesSystemId,
+        code: namespace,
+        name: namespace,
+        external_ref: JSON.stringify({
+          object: `ns:${namespace}`,
+          level: "team-viewer",
+          maxLevel: "team-editor",
+        }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: userId,
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        level,
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { ...grant, entitlementId: entitlement.id };
+  }
+
+  it("offers Kubernetes level changes and shows the linked username only on active Kubernetes grants", async () => {
+    const kubernetes = await seedKubernetesGrant("team-read", "team-viewer");
+    const gitlab = await seedManagedGrant("other-connector", false);
+    await db
+      .insertInto("external_account")
+      .values([
+        { system_id: kubernetesSystemId, external_id: "oidc:subject", person_id: userId },
+        { system_id: gitlab.systemId, external_id: "gitlab-user", person_id: userId },
+      ])
+      .execute();
+
+    currentActor = actors.user;
+    const response = await app.handle(new Request("http://localhost/api/grants/mine"));
+    expect(response.status).toBe(200);
+    const { items } = grantsMineResponseSchema.parse(await response.json());
+    expect(items.find(({ id }) => id === Number(kubernetes.id))).toMatchObject({
+      canChangeLevel: true,
+      kubernetesUsername: "oidc:subject",
+    });
+    const other = items.find(({ id }) => id === Number(gitlab.id));
+    expect(other).toBeDefined();
+    expect(other).not.toHaveProperty("kubernetesUsername");
+
+    await db
+      .updateTable("access_grant")
+      .set({ status: "revoked", revoked_at: clock.now(), revoke_reason: "manual" })
+      .where("id", "=", kubernetes.id)
+      .execute();
+    const historyResponse = await app.handle(
+      new Request("http://localhost/api/grants/mine?history=true"),
+    );
+    expect(historyResponse.status).toBe(200);
+    const history = grantsMineResponseSchema.parse(await historyResponse.json());
+    const archived = history.items.find(({ id }) => id === Number(kubernetes.id));
+    expect(archived).toMatchObject({ status: "revoked", canChangeLevel: false });
+    expect(archived).not.toHaveProperty("kubernetesUsername");
+  });
+
+  it.each([
+    {
+      namespace: "team-raise",
+      currentLevel: "team-viewer",
+      level: "team-editor",
+      status: "pending",
+    },
+    {
+      namespace: "team-lower",
+      currentLevel: "team-admin",
+      level: "team-viewer",
+      status: "approved",
+    },
+  ])(
+    "applies the configured Kubernetes ladder for $namespace",
+    async ({ namespace, currentLevel, level, status }) => {
+      const grant = await seedKubernetesGrant(namespace, currentLevel);
+      const response = await post(
+        `grants/${grant.id}/level`,
+        { level, justification: "Adjust access" },
+        actors.admin,
+      );
+      expect(response.status).toBe(201);
+      const request = requestDetailSchema.parse(await response.json());
+      expect(request.items[0]).toMatchObject({ kind: "level", level, currentLevel, status });
+    },
+  );
+
+  it("rejects Kubernetes level changes above the catalog cap", async () => {
+    const grant = await seedKubernetesGrant("team-cap", "team-viewer");
+    const response = await post(`grants/${grant.id}/level`, { level: "team-admin" }, actors.user);
+    expect(response.status).toBe(422);
+    expect(errorEnvelopeSchema.parse(await response.json()).details?.reason).toBe(
+      "level_not_allowed",
+    );
+  });
+
+  it("rejects manual coverage between Kubernetes entitlements with a ladder", async () => {
+    const covering = await seedKubernetesGrant("team-cover", "team-viewer");
+    const covered = await seedKubernetesGrant("team-covered", "team-viewer");
+    currentActor = actors.admin;
+    const response = await app.handle(
+      new Request(`http://localhost/api/admin/entitlements/${covering.entitlementId}/covers`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entitlementIds: [Number(covered.entitlementId)] }),
+      }),
+    );
+    expect(response.status).toBe(422);
+    expect(errorEnvelopeSchema.parse(await response.json()).details?.issues).toEqual([
+      { path: "entitlementIds.0", message: "cover_has_levels" },
+    ]);
+  });
+
+  it.each([
+    { code: "level-owner", caller: "owner", peer: false, level: "reporter", status: "approved" },
+    { code: "level-peer", caller: "owner", peer: true, level: "reporter", status: "pending" },
+    { code: "level-admin", caller: "admin", peer: true, level: "reporter", status: "approved" },
+    { code: "level-holder", caller: "user", peer: false, level: "reporter", status: "pending" },
+    {
+      code: "level-holder-owner",
+      caller: "user",
+      peer: true,
+      level: "reporter",
+      status: "approved",
+    },
+    { code: "level-raise", caller: "admin", peer: false, level: "maintainer", status: "pending" },
+  ] as const)(
+    "applies the level-change approval policy for $code",
+    async ({ code, caller, peer, level, status }) => {
+      const grant = await seedManagedGrant(code, peer);
+      const response = await post(
+        `grants/${grant.id}/level`,
+        { level, justification: "Adjust access" },
+        actors[caller],
+      );
+      expect(response.status).toBe(201);
+      const request = requestDetailSchema.parse(await response.json());
+      const item = request.items[0];
+      expect(item).toMatchObject({ kind: "level", status, level, currentLevel: "developer" });
+      expect(request.beneficiary.id).toBe(Number(userId));
+      expect(
+        await db
+          .selectFrom("access_grant")
+          .select("level")
+          .where("id", "=", grant.id)
+          .executeTakeFirst(),
+      ).toEqual({ level: "developer" });
+      const jobs = await db
+        .selectFrom("outbox_task")
+        .select("idempotency_key")
+        .where("grant_id", "=", grant.id)
+        .execute();
+      expect(jobs).toHaveLength(status === "approved" ? 1 : 0);
+      if (status === "pending") {
+        const own = await post(
+          `request-items/${item?.id}/decision`,
+          { decision: "approved" },
+          actors[caller],
+        );
+        expect(own.status).toBe(403);
+        expect(errorEnvelopeSchema.parse(await own.json()).details?.reason).toBe("own_request");
+      }
+    },
+  );
+
+  it.each([
+    { code: "revoke-owner", caller: "owner", peer: false, queuedForApproval: false },
+    { code: "revoke-peer", caller: "owner", peer: true, queuedForApproval: true },
+    { code: "revoke-admin", caller: "admin", peer: true, queuedForApproval: false },
+    { code: "revoke-holder-owner", caller: "user", peer: true, queuedForApproval: false },
+  ] as const)(
+    "applies the revocation approval policy for $code",
+    async ({ code, caller, peer, queuedForApproval }) => {
+      const grant = await seedManagedGrant(code, peer);
+      const response = await post(
+        `grants/${grant.id}/revoke`,
+        { comment: "Adjust access" },
+        actors[caller],
+      );
+      expect(response.status).toBe(200);
+      const result = revokeGrantResponseSchema.parse(await response.json());
+      expect(result.status).toBe(queuedForApproval ? "active" : "revoking");
+      if (queuedForApproval) {
+        expect(result.requestId).toBeDefined();
+        const item = await db
+          .selectFrom("request_item")
+          .select(["id", "kind", "status"])
+          .where("request_id", "=", String(result.requestId))
+          .executeTakeFirstOrThrow();
+        expect(item).toMatchObject({ kind: "revocation", status: "pending" });
+
+        const path = `request-items/${item.id}/decision`;
+        for (const actor of [actors.owner, actors.user]) {
+          const denied = await post(path, { decision: "approved" }, actor);
+          expect(denied.status).toBe(403);
+          expect(errorEnvelopeSchema.parse(await denied.json()).details?.reason).toBe(
+            "own_request",
+          );
+        }
+        const third = await db
+          .insertInto("person")
+          .values({ login: "grants.third.owner", full_name: "Third Owner" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await db
+          .insertInto("system_owner")
+          .values({ system_id: grant.systemId, person_id: third.id })
+          .execute();
+        const approved = await post(
+          path,
+          { decision: "approved" },
+          {
+            kind: "user",
+            userId: "grants-third-owner",
+            personId: Number(third.id),
+            login: "grants.third.owner",
+            role: "user",
+            locale: "en",
+          },
+        );
+        expect(approved.status).toBe(200);
+        expect(itemDecisionResponseSchema.parse(await approved.json()).item.status).toBe(
+          "provisioned",
+        );
+        expect(
+          await db
+            .selectFrom("access_grant")
+            .select("status")
+            .where("id", "=", grant.id)
+            .executeTakeFirst(),
+        ).toEqual({ status: "revoking" });
+      } else {
+        expect(result.requestId).toBeUndefined();
+      }
+    },
+  );
 
   async function seedFailedRequestGrant() {
     return db.transaction().execute(async (trx) => {

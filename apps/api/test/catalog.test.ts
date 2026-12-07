@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
   adminEntitlementDetailSchema,
+  adminSettingsResponseSchema,
   type DeleteEntitlementResponse,
   errorEnvelopeSchema,
   retireEntitlementResponseSchema,
@@ -28,8 +29,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-catalog-session-secret-32-bytes",
@@ -41,8 +40,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -254,6 +258,71 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
     return testDb.appDb.transaction().execute(fn);
   }
 
+  it("canonicalizes catalog tags, audits updates and restricts editing to admins", async () => {
+    const created = await createEntitlement("tagged", {
+      tags: ["  PROD  ", " ТЕСТОВЫИ\u0306 ", "prod", "db_ro"],
+    });
+    expect(created).toHaveProperty("tags", ["db_ro", "prod", "тестовый"]);
+    expect((await auditEvents(created.id))[0]?.details).toMatchObject({
+      before: null,
+      after: { tags: ["db_ro", "prod", "тестовый"] },
+    });
+
+    const path = `/api/admin/entitlements/${created.id}`;
+    const tags = ["READ-ONLY"];
+    const forbidden = await call("PATCH", path, "owner", { revision: created.revision, tags });
+    expect(forbidden.status).toBe(403);
+    const changed = await call("PATCH", path, "admin", { revision: created.revision, tags });
+    expect(changed.status).toBe(200);
+    expect(detail(changed.body)).toMatchObject({
+      tags: ["read-only"],
+      revision: created.revision + 1,
+    });
+    expect((await auditEvents(created.id))[1]?.details).toMatchObject({
+      before: { tags: ["db_ro", "prod", "тестовый"] },
+      after: { tags: ["read-only"] },
+    });
+
+    const kept = await call("PATCH", path, "admin", { revision: created.revision + 1 });
+    expect(kept.status).toBe(200);
+    expect(detail(kept.body)).toHaveProperty("tags", ["read-only"]);
+    const cleared = await call("PATCH", path, "admin", {
+      revision: created.revision + 2,
+      tags: [],
+    });
+    expect(cleared.status).toBe(200);
+    expect(detail(cleared.body)).toHaveProperty("tags", []);
+    expect(await applyTasks(created.id)).toHaveLength(1);
+  });
+
+  it.each([
+    { label: "blank", tags: ["   "], path: "tags.0", code: "invalid_catalog_tag" },
+    { label: "long", tags: ["a".repeat(33)], path: "tags.0", code: "invalid_catalog_tag" },
+    { label: "slash", tags: ["prod/db"], path: "tags.0", code: "invalid_catalog_tag" },
+    { label: "number", tags: [42], path: "tags.0", code: "invalid_catalog_tag" },
+    {
+      label: "limit",
+      tags: Array.from({ length: 11 }, (_, i) => `tag-${i}`),
+      path: "tags",
+      code: "too_many_catalog_tags",
+    },
+  ])(
+    "returns a validation code for invalid entitlement tags ($label)",
+    async ({ label, tags, path, code }) => {
+      const res = await call("POST", "/api/admin/entitlements", "admin", {
+        ...validBody,
+        code: `invalid-tags-${label}`,
+        externalRef: { object: `/invalid-tags-${label}` },
+        tags,
+      });
+      expect(res.status).toBe(422);
+      expect(res.body).toMatchObject({
+        code: "validation",
+        details: { issues: [{ path, message: code }] },
+      });
+    },
+  );
+
   it("creates entitlements as admin only, validates with the connector schema, stores its canonical form and audits in one transaction", async () => {
     const unauthenticated = await call("POST", "/api/admin/entitlements", undefined, validBody);
     expect(unauthenticated.status).toBe(401);
@@ -289,10 +358,7 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
       ],
       [{ termPolicy: "fixed" }, ["defaultTermDays", "maxTermDays"]],
       [{ termPolicy: "fixed", defaultTermDays: 30, maxTermDays: 20 }, ["maxTermDays"]],
-      [
-        { externalRef: { object: "group:team/core", accessLevel: "maintainer" } },
-        ["externalRef.object"],
-      ],
+      [{ externalRef: { object: "group:team/core", level: "maintainer" } }, ["externalRef.object"]],
     ];
     for (const [overrides, paths] of invalid) {
       const res = await call("POST", "/api/admin/entitlements", "admin", {
@@ -358,7 +424,7 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
 
     const gitlab = await createEntitlement("core", {
       system: "gitlab",
-      externalRef: { object: "group:team/core", accessLevel: "maintainer" },
+      externalRef: { object: "group:team/core", level: "maintainer" },
       approvalClass: "privileged",
       termPolicy: "fixed",
       defaultTermDays: 10,
@@ -366,7 +432,7 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
       approvalsRequired: 2,
       reconcileMode: "enforce",
     });
-    expect(gitlab.externalRef).toEqual({ object: "group:team/core", accessLevel: "maintainer" });
+    expect(gitlab.externalRef).toEqual({ object: "group:team/core", level: "maintainer" });
     expect(gitlab.term).toEqual({ perpetual: false, defaultDays: 10, maxDays: 30 });
     expect(gitlab.termPolicy).toBe("fixed");
     expect(gitlab.approvalsRequired).toBe(2);
@@ -903,7 +969,7 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
     });
     const other = await createEntitlement("retire-other", {
       system: "gitlab",
-      externalRef: { object: "group:team/other", accessLevel: "developer" },
+      externalRef: { object: "group:team/other", level: "developer" },
     });
     const expiresAt = new Date("2027-09-01T00:00:00.000Z");
     const seed = await inTx(async (trx) => {
@@ -1101,6 +1167,117 @@ describe("Admin catalog HTTP API (/api/admin/entitlements)", () => {
     const restoreActive = await call("POST", `${path}/restore`, "admin", { revision: 3 });
     expect(restoreActive.status).toBe(409);
   }, 60_000);
+
+  it("defaults the leads mode to off and persists an admin opt-in", async () => {
+    const path = "/api/admin/settings";
+    const fresh = await call("GET", path, "admin");
+    const { revision } = adminSettingsResponseSchema.parse(fresh.body);
+    const legacy = await call("PUT", path, "admin", {
+      revision,
+      settings: { autoCancelDays: 14 },
+    });
+    expect(legacy.status).toBe(200);
+    const upgraded = await call("GET", path, "admin");
+    expect([fresh.body, upgraded.body]).toMatchObject([
+      { settings: { leadsManagementEnabled: false } },
+      { settings: { leadsManagementEnabled: false } },
+    ]);
+
+    const enabled = await call("PUT", path, "admin", {
+      revision: revision + 1,
+      settings: { leadsManagementEnabled: true },
+    });
+    expect(enabled).toMatchObject({
+      status: 200,
+      body: { settings: { leadsManagementEnabled: true } },
+    });
+    expect(await call("GET", path, "admin")).toMatchObject({
+      status: 200,
+      body: { settings: { leadsManagementEnabled: true } },
+    });
+    expect(
+      await call("PUT", path, "admin", {
+        revision: revision + 2,
+        settings: { leadsManagementEnabled: false },
+      }),
+    ).toMatchObject({ status: 200, body: { settings: { leadsManagementEnabled: false } } });
+  });
+
+  it("rejects leads mode on create and update while the setting is off", async () => {
+    const path = "/api/admin/entitlements";
+    const existing = await createEntitlement("managed-catalog-item");
+    const created = await call("POST", path, "admin", {
+      ...validBody,
+      code: "leads-mode-rejected",
+      externalRef: { ...keycloakRef, object: "/leads-mode-rejected" },
+      managedBy: "leads",
+    });
+    const updated = await call("PATCH", `${path}/${existing.id}`, "admin", {
+      revision: existing.revision,
+      managedBy: "leads",
+    });
+    const refusal = {
+      status: 409,
+      body: { code: "conflict", details: { reason: "leads_management_disabled" } },
+    };
+    expect([created, updated]).toMatchObject([refusal, refusal]);
+  });
+
+  it("counts catalog items using leads mode and refuses to disable it until they switch", async () => {
+    const path = "/api/admin/settings";
+    const before = adminSettingsResponseSchema.parse((await call("GET", path, "admin")).body);
+    await db
+      .insertInto("setting")
+      .values({
+        key: "leadsManagementEnabled",
+        value: JSON.stringify(true),
+        revision: before.revision,
+        updated_at: clock.now(),
+        updated_by: String(adminPersonId),
+      })
+      .onConflict((conflict) =>
+        conflict.column("key").doUpdateSet({
+          value: JSON.stringify(true),
+          revision: before.revision,
+        }),
+      )
+      .execute();
+    const first = await createEntitlement("leads-first", { managedBy: "leads" });
+    const second = await createEntitlement("leads-second");
+    const switched = await call("PATCH", `/api/admin/entitlements/${second.id}`, "admin", {
+      revision: second.revision,
+      managedBy: "leads",
+    });
+    expect(switched.status).toBe(200);
+    expect(detail(switched.body).managedBy).toBe("leads");
+
+    const disable = {
+      revision: before.revision,
+      settings: { leadsManagementEnabled: false, autoCancelDays: 12 },
+    };
+    expect(await call("PUT", path, "admin", disable)).toMatchObject({
+      status: 409,
+      body: { code: "conflict", details: { reason: "leads_management_in_use", count: 2 } },
+    });
+    expect(await call("GET", path, "admin")).toMatchObject({
+      status: 200,
+      body: {
+        revision: disable.revision,
+        settings: { leadsManagementEnabled: true, autoCancelDays: before.settings.autoCancelDays },
+      },
+    });
+    for (const item of [first, detail(switched.body)]) {
+      const changed = await call("PATCH", `/api/admin/entitlements/${item.id}`, "admin", {
+        revision: item.revision,
+        managedBy: "dopusk",
+      });
+      expect(changed.status).toBe(200);
+    }
+    expect(await call("PUT", path, "admin", disable)).toMatchObject({
+      status: 200,
+      body: { settings: { leadsManagementEnabled: false } },
+    });
+  });
 
   it("derives applyState from the latest apply_entitlement task and Retry enqueues a new task with 202", async () => {
     const created = await createEntitlement("apply-me", {

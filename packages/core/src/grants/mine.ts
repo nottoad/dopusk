@@ -1,4 +1,5 @@
-import { systemClock } from "@dopusk/config";
+import { type SystemConfig, systemClock } from "@dopusk/config";
+import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
 import type {
   GrantOrigin,
   GrantStatus,
@@ -14,10 +15,21 @@ import { DEFAULT_LIST_LIMIT, isoDatetimeSchema, MAX_LIST_LIMIT } from "@dopusk/c
 import type { DopuskDatabase } from "@dopusk/db";
 import { sql } from "kysely";
 import type { Actor } from "../actor";
-import { requireAuth } from "../auth";
+import {
+  bestCoverage,
+  coversLevel,
+  coversTerm,
+  isBelowInherited,
+  loadCoverageGraph,
+  loadCoveringGrants,
+} from "../catalog/coverage";
+import { catalogAccessLevels } from "../catalog/levels";
+import { resolveLink } from "../catalog/links";
 import { asApprovalClass, toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
+import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
+import { requireRequestPrincipal } from "../requests/common";
 import { getSettings } from "../settings";
 import { lastRevokeErrors } from "./revoke-errors";
 
@@ -25,6 +37,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface GrantReadOptions {
   clock?: Clock;
+  systems?: readonly SystemConfig[];
 }
 
 interface ActiveGrantCursor {
@@ -108,10 +121,7 @@ export async function listMyGrants(
   query: GrantsMineQuery = {},
   options: GrantReadOptions = {},
 ): Promise<GrantsMineResponse> {
-  const authed = requireAuth(actor);
-  if (authed.kind !== "user") {
-    throw new AppError("forbidden", "User session required", { reason: "session_required" });
-  }
+  const principal = requireRequestPrincipal(actor);
 
   const now = (options.clock ?? systemClock).now();
   const isHistory = query.history === true;
@@ -122,11 +132,30 @@ export async function listMyGrants(
     .selectFrom("access_grant")
     .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
     .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+    .leftJoin("external_object", (join) =>
+      join
+        .onRef("external_object.system_id", "=", "entitlement.system_id")
+        .on("external_object.kind", "=", "group")
+        .on("external_object.parent_external_id", "=", "")
+        .on(
+          "external_object.external_id",
+          "=",
+          sql<string>`${sql.ref("entitlement.external_ref")}->>'object'`,
+        ),
+    )
+    .leftJoin("external_account", (join) =>
+      join
+        .onRef("external_account.system_id", "=", "target_system.id")
+        .onRef("external_account.person_id", "=", "access_grant.person_id")
+        .on("target_system.connector_type", "=", KUBERNETES_CONNECTOR_TYPE)
+        .on("access_grant.status", "=", "active"),
+    )
     .select((eb) => [
       "access_grant.id",
       "access_grant.request_item_id",
       "access_grant.origin",
       "access_grant.status",
+      "access_grant.level",
       "access_grant.valid_from",
       "access_grant.expires_at",
       "access_grant.revoked_at",
@@ -139,12 +168,19 @@ export async function listMyGrants(
       "entitlement.default_term_days",
       "entitlement.max_term_days",
       "entitlement.retired_at",
+      "entitlement.external_ref",
+      "entitlement.system_id",
+      "entitlement.link_mode",
+      "entitlement.link",
+      "external_object.attrs",
+      "target_system.connector_type",
+      eb.ref("external_account.external_id").as("kubernetes_username"),
       eb.ref("target_system.code").as("system_code"),
       eb.ref("target_system.name").as("system_name"),
       eb.ref("target_system.mark").as("system_mark"),
       eb.ref("target_system.icon_at").as("system_icon_at"),
     ])
-    .where("access_grant.person_id", "=", String(authed.personId));
+    .where("access_grant.person_id", "=", String(principal.personId));
 
   if (isHistory) {
     builder = builder.where("access_grant.status", "=", "revoked");
@@ -178,8 +214,19 @@ export async function listMyGrants(
   const activeGrantIds = isHistory
     ? []
     : page.filter((row) => row.status === "active").map((row) => row.id);
+  const activeTargets = page
+    .filter(
+      (row) =>
+        row.status === "active" &&
+        row.valid_from <= now &&
+        (row.expires_at === null || row.expires_at > now),
+    )
+    .map((row) => ({
+      id: row.entitlement_id,
+      system_id: row.system_id,
+    }));
 
-  const [settings, approvalRows, extensionRows] = await Promise.all([
+  const [settings, approvalRows, changeRows, coverageGraph] = await Promise.all([
     getSettings(db),
     itemIds.length === 0
       ? Promise.resolve([])
@@ -204,13 +251,26 @@ export async function listMyGrants(
       ? Promise.resolve([])
       : db
           .selectFrom("request_item")
-          .select(["id", "request_id", "grant_id"])
+          .select(["id", "request_id", "grant_id", "kind"])
           .where("grant_id", "in", activeGrantIds)
-          .where("kind", "=", "extension")
-          .where("status", "=", "pending")
+          .where("status", "in", ["pending", "approved"])
           .orderBy("id", "asc")
           .execute(),
+    activeTargets.length > 0
+      ? loadCoverageGraph(db, [...new Set(activeTargets.map(({ system_id }) => system_id))])
+      : undefined,
   ]);
+  const coverage = coverageGraph
+    ? await loadCoveringGrants(
+        db,
+        coverageGraph,
+        activeTargets,
+        String(principal.personId),
+        now,
+        settings,
+        { personId: principal.personId, isAdmin: false },
+      )
+    : undefined;
 
   const approversByItem = new Map<string, PersonSummary[]>();
   for (const row of approvalRows) {
@@ -227,18 +287,22 @@ export async function listMyGrants(
     approversByItem.set(row.request_item_id, list);
   }
 
-  const pendingExtByGrant = new Map<string, { itemId: number; requestId: number }>();
-  for (const row of extensionRows) {
-    if (row.grant_id !== null && !pendingExtByGrant.has(row.grant_id)) {
-      pendingExtByGrant.set(row.grant_id, {
-        itemId: Number(row.id),
-        requestId: Number(row.request_id),
-      });
-    }
-  }
-
+  const openChangeByGrant = new Map(changeRows.map((row) => [row.grant_id, row]));
   const items: MyGrant[] = page.map((row) => {
-    const pendingExt = pendingExtByGrant.get(row.id);
+    const openChange = openChangeByGrant.get(row.id);
+    const pendingExt = openChange?.kind === "extension" ? openChange : undefined;
+    const pendingLevel = openChange?.kind === "level" ? openChange : undefined;
+    const canChangeLevel =
+      row.status === "active" &&
+      row.retired_at === null &&
+      (row.expires_at === null || row.expires_at > now) &&
+      openChange === undefined &&
+      (catalogAccessLevels(
+        row.connector_type,
+        row.external_ref,
+        findSystemConnection(options.systems, row.system_code, row.connector_type),
+      )?.levels.some((level) => level !== row.level) ??
+        false);
     const withinWindow =
       row.expires_at !== null &&
       row.expires_at.getTime() > now.getTime() &&
@@ -246,9 +310,22 @@ export async function listMyGrants(
     const canExtend =
       row.status === "active" &&
       row.retired_at === null &&
-      pendingExt === undefined &&
+      openChange === undefined &&
       withinWindow;
 
+    const link = resolveLink(row, row.attrs);
+    const covered =
+      coverageGraph &&
+      bestCoverage(
+        coverage?.visible
+          .get(row.entitlement_id)
+          ?.filter(
+            (candidate) =>
+              coversTerm(candidate, row.expires_at) &&
+              (coversLevel(candidate, row.level) ||
+                isBelowInherited(coverageGraph, row.entitlement_id, row.level, [candidate])),
+          ),
+      );
     return {
       id: Number(row.id),
       entitlement: {
@@ -262,9 +339,14 @@ export async function listMyGrants(
         code: row.system_code,
         name: row.system_name,
         mark: row.system_mark,
+        connectorType: row.connector_type,
         ...(row.system_icon_at !== null ? { iconAt: row.system_icon_at.toISOString() } : {}),
       },
+      ...(link ? { link } : {}),
       status: row.status as GrantStatus,
+      ...(row.level !== null ? { level: row.level } : {}),
+      ...(covered ? { covered } : {}),
+      ...(row.kubernetes_username ? { kubernetesUsername: row.kubernetes_username } : {}),
       ...(revokeErrors.has(row.id) ? { lastRevokeError: revokeErrors.get(row.id) } : {}),
       validFrom: row.valid_from.toISOString(),
       ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),
@@ -275,11 +357,18 @@ export async function listMyGrants(
       ...(row.revoked_at !== null ? { revokedAt: row.revoked_at.toISOString() } : {}),
       ...(pendingExt
         ? {
-            pendingExtensionItemId: pendingExt.itemId,
-            pendingExtensionRequestId: pendingExt.requestId,
+            pendingExtensionItemId: Number(pendingExt.id),
+            pendingExtensionRequestId: Number(pendingExt.request_id),
+          }
+        : {}),
+      ...(pendingLevel
+        ? {
+            pendingLevelItemId: Number(pendingLevel.id),
+            pendingLevelRequestId: Number(pendingLevel.request_id),
           }
         : {}),
       canExtend,
+      canChangeLevel,
     };
   });
 

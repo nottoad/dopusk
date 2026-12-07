@@ -21,6 +21,9 @@ export async function grantAppRolePrivileges<T>(db: Kysely<T>): Promise<void> {
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${roleLiteral}') THEN
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roleIdent};
         REVOKE UPDATE, DELETE, TRUNCATE ON audit_event FROM ${roleIdent};
+        IF to_regclass('public.ssh_certificate') IS NOT NULL THEN
+          REVOKE UPDATE, DELETE, TRUNCATE ON ssh_certificate, ssh_certificate_grant FROM ${roleIdent};
+        END IF;
         IF to_regclass('public.kysely_migration') IS NOT NULL THEN
           REVOKE ALL PRIVILEGES ON TABLE public.kysely_migration FROM ${roleIdent};
           GRANT SELECT ON TABLE public.kysely_migration TO ${roleIdent};

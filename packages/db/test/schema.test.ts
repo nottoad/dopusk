@@ -5,10 +5,11 @@ import { createTestDatabase, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { Migrator } from "kysely/migration";
 import { TSFileMigrationProvider } from "kysely-ctl";
-import { type Json, migrateToLatest } from "../src/index";
+import { type Json, MIGRATION_NAMES, migrateToLatest } from "../src/index";
 
 const EXPECTED_TABLES = [
   "access_grant",
+  "agent_token",
   "approval",
   "audit_event",
   "auth_account",
@@ -17,6 +18,7 @@ const EXPECTED_TABLES = [
   "auth_verification",
   "drift_event",
   "entitlement",
+  "entitlement_cover",
   "entitlement_owner",
   "external_account",
   "external_object",
@@ -27,8 +29,12 @@ const EXPECTED_TABLES = [
   "request",
   "request_item",
   "setting",
+  "ssh_certificate",
+  "ssh_certificate_grant",
   "system_owner",
   "target_system",
+  "vpn_device",
+  "vpn_profile_pickup",
 ];
 
 describe("connection check result migration", () => {
@@ -365,6 +371,79 @@ describe("PostgreSQL schema migrations and constraints", () => {
     await tdb?.stop();
   }, 60_000);
 
+  it.each([
+    { tags: Array.from({ length: 11 }, (_, i) => `tag-${i}`), code: "23514" },
+    { tags: [""], code: "23514" },
+    { tags: [null], code: "23514" },
+    { tags: null, code: "23502" },
+  ])("rejects invalid entitlement tags (%#)", async ({ tags, code }) => {
+    await expect(
+      sql`UPDATE entitlement SET tags = ${tags}::text[] WHERE id = ${ent1Id}::bigint`.execute(
+        tdb.ownerDb,
+      ),
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("defaults existing-style entitlements to automatic links", async () => {
+    const row = await tdb.appDb
+      .selectFrom("entitlement")
+      .select(["link_mode", "link"])
+      .where("id", "=", ent1Id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ link_mode: "auto", link: null });
+  });
+
+  it.each([
+    ["unknown", null, "entitlement_link_mode_check"],
+    ["manual", null, "entitlement_manual_link_check"],
+    ["none", "https://tools.example.com/", "entitlement_manual_link_check"],
+    ["manual", "data:text/plain,resource", "entitlement_link_check"],
+    ["manual", `https://tools.example.com/${"a".repeat(2048)}`, "entitlement_link_check"],
+  ] as const)("rejects an invalid entitlement link (%#)", async (mode, link, constraint) => {
+    await expect(
+      tdb.appDb
+        .updateTable("entitlement")
+        .set({ link_mode: mode, link })
+        .where("id", "=", ent1Id)
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514", constraint });
+  });
+
+  it("stores object drift without a grant or an account and allows one open item per entitlement", async () => {
+    const row = { run_id: runId, entitlement_id: ent1Id, kind: "object" };
+    const open = await tdb.appDb
+      .insertInto("drift_event")
+      .values(row)
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await expect(tdb.appDb.insertInto("drift_event").values(row).execute()).rejects.toMatchObject({
+      code: "23505",
+      constraint: "drift_event_open_object_uq",
+    });
+    for (const subject of [{ external_account_id: accountId }, { grant_id: grant1Id }]) {
+      await expect(
+        tdb.appDb
+          .insertInto("drift_event")
+          .values({ ...row, ...subject })
+          .execute(),
+      ).rejects.toMatchObject({ code: "23514" });
+    }
+    await expect(
+      tdb.appDb
+        .updateTable("drift_event")
+        .set({ resolved_at: new Date("2026-11-15T09:00:00Z"), resolution: "accepted" })
+        .where("id", "=", open.id)
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514" });
+    await tdb.appDb
+      .updateTable("drift_event")
+      .set({ resolved_at: new Date("2026-11-15T09:00:00Z"), resolution: "disappeared" })
+      .where("id", "=", open.id)
+      .execute();
+    await tdb.appDb.insertInto("drift_event").values(row).execute();
+  });
+
   it("creates all expected tables and is idempotent on re-run", async () => {
     const tables = await sql<{ tablename: string }>`
       SELECT tablename
@@ -380,7 +459,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
     expect(secondRun).toEqual([]);
   });
 
-  it("keeps token and password columns exclusively on auth_account and stores no secrets", async () => {
+  it("keeps token and password columns within the authentication schema", async () => {
     const secretColumns = await sql<{ table_name: string; column_name: string }>`
       SELECT table_name, column_name
       FROM information_schema.columns
@@ -394,6 +473,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
     `.execute(tdb.ownerDb);
 
     expect(secretColumns.rows).toEqual([
+      { table_name: "agent_token", column_name: "token_hash" },
       { table_name: "auth_account", column_name: "access_token" },
       { table_name: "auth_account", column_name: "access_token_expires_at" },
       { table_name: "auth_account", column_name: "id_token" },
@@ -446,14 +526,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
     const journalRows = await sql<{ name: string }>`
       SELECT name FROM kysely_migration ORDER BY name
     `.execute(tdb.appDb);
-    expect(journalRows.rows.map((row) => row.name)).toEqual([
-      "001_domain_schema",
-      "002_auth_schema",
-      "003_app_role_grants",
-      "004_auth_user_theme",
-      "005_entitlement_details",
-      "006_check_connection_error_code",
-    ]);
+    expect(journalRows.rows.map((row) => row.name)).toEqual([...MIGRATION_NAMES]);
 
     const expectPermissionDenied = async (run: () => Promise<unknown>): Promise<void> => {
       let code: unknown;
@@ -485,6 +558,238 @@ describe("PostgreSQL schema migrations and constraints", () => {
     await expectPermissionDenied(() =>
       sql`UPDATE kysely_migration_lock SET is_locked = 1`.execute(tdb.appDb),
     );
+  });
+
+  it("requires a grant as the only subject for a VPN profile outbox task", async () => {
+    const operation = "issue_vpn_profile";
+    const valid = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({ operation, grant_id: grant1Id, idempotency_key: "vpn-profile:valid" })
+      .returning("grant_id")
+      .executeTakeFirstOrThrow();
+    expect(valid.grant_id).toBe(grant1Id);
+
+    const constraint = { code: "23514", constraint: "outbox_task_check" };
+    await expect(
+      tdb.appDb
+        .insertInto("outbox_task")
+        .values({ operation, idempotency_key: "vpn-profile:no-grant" })
+        .execute(),
+    ).rejects.toMatchObject(constraint);
+    await expect(
+      tdb.appDb
+        .insertInto("outbox_task")
+        .values({
+          operation,
+          grant_id: grant1Id,
+          system_id: systemId,
+          idempotency_key: "vpn-profile:extra-subject",
+        })
+        .execute(),
+    ).rejects.toMatchObject(constraint);
+  });
+
+  function vpnDevice(name: string) {
+    return {
+      name,
+      grant_id: grant1Id,
+      person_id: person1Id,
+      system_id: systemId,
+    };
+  }
+
+  it("accepts imported OpenVPN certificate metadata without a public key or PEM", async () => {
+    const notAfter = new Date("2027-01-01T10:00:00.000Z");
+    const row = await tdb.appDb
+      .insertInto("vpn_device")
+      .values({
+        ...vpnDevice("Imported"),
+        endpoint: "ovpn",
+        protocol: "openvpn",
+        origin: "imported",
+        cert_serial: "42",
+        cert_not_after: notAfter,
+        cert_issuer: "fixture-issuer",
+      })
+      .returning(["cert_serial", "cert_not_after", "cert_issuer", "certificate", "public_key"])
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({
+      cert_serial: "42",
+      cert_not_after: notAfter,
+      cert_issuer: "fixture-issuer",
+      certificate: null,
+      public_key: null,
+    });
+  });
+
+  it("allows matching OpenVPN serials across issuers and reserves each pair after revocation", async () => {
+    const device = {
+      ...vpnDevice("Imported"),
+      endpoint: "ovpn",
+      protocol: "openvpn",
+      origin: "imported",
+      cert_serial: "46",
+      cert_not_after: new Date("2027-01-01T10:00:00.000Z"),
+    };
+    await tdb.appDb
+      .insertInto("vpn_device")
+      .values({
+        ...device,
+        cert_issuer: "first-issuer",
+        revoked_at: new Date("2026-07-28T10:00:00Z"),
+      })
+      .execute();
+    await tdb.appDb
+      .insertInto("vpn_device")
+      .values({ ...device, cert_issuer: "second-issuer" })
+      .execute();
+
+    await expect(
+      tdb.appDb
+        .insertInto("vpn_device")
+        .values({ ...device, cert_issuer: "first-issuer" })
+        .execute(),
+    ).rejects.toMatchObject({ code: "23505", constraint: "vpn_device_cert_issuer_serial_uq" });
+  });
+
+  it("requires identifying certificate metadata for active imported OpenVPN devices", async () => {
+    const device = {
+      ...vpnDevice("Imported without metadata"),
+      endpoint: "ovpn",
+      protocol: "openvpn",
+      origin: "imported",
+    };
+    const metadata = { cert_serial: "47", cert_not_after: new Date("2027-01-01T10:00:00.000Z") };
+    for (const fields of [{}, metadata, { ...metadata, cert_issuer: " " }]) {
+      await expect(
+        tdb.appDb
+          .insertInto("vpn_device")
+          .values({ ...device, ...fields })
+          .execute(),
+      ).rejects.toMatchObject({
+        code: "23514",
+        constraint: "vpn_device_active_imported_openvpn_check",
+      });
+    }
+
+    await tdb.appDb
+      .insertInto("vpn_device")
+      .values({ ...device, revoked_at: new Date("2026-07-28T10:00:00Z") })
+      .execute();
+  });
+
+  for (const origin of ["emailed", "browser"]) {
+    it(`rejects an OpenVPN device with origin ${origin} without a certificate serial`, async () => {
+      await expect(
+        tdb.appDb
+          .insertInto("vpn_device")
+          .values({
+            ...vpnDevice("OpenVPN device"),
+            endpoint: "ovpn",
+            protocol: "openvpn",
+            origin,
+            public_key: "fixture-openvpn-public-key",
+          })
+          .execute(),
+      ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_emailed_openvpn_check" });
+    });
+  }
+
+  it("requires a public key for a browser-generated OpenVPN device", async () => {
+    await expect(
+      tdb.appDb
+        .insertInto("vpn_device")
+        .values({
+          ...vpnDevice("Browser"),
+          endpoint: "ovpn",
+          protocol: "openvpn",
+          origin: "browser",
+          certificate: "fixture-certificate",
+          cert_serial: "43",
+          cert_not_after: new Date("2027-01-01T10:00:00.000Z"),
+        })
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_public_key_required_check" });
+  });
+
+  for (const protocol of ["wireguard", "amneziawg"]) {
+    it(`requires a public key for an imported ${protocol} device`, async () => {
+      await expect(
+        tdb.appDb
+          .insertInto("vpn_device")
+          .values({
+            ...vpnDevice("Imported peer"),
+            endpoint: protocol,
+            protocol,
+            origin: "imported",
+            address: "192.0.2.10",
+          })
+          .execute(),
+      ).rejects.toMatchObject({
+        code: "23514",
+        constraint: "vpn_device_public_key_required_check",
+      });
+    });
+
+    it(`accepts a browser ${protocol} device and records delivery`, async () => {
+      const { id } = await tdb.appDb
+        .insertInto("vpn_device")
+        .values({
+          ...vpnDevice("Browser peer"),
+          endpoint: `${protocol}-browser`,
+          protocol,
+          origin: "browser",
+          public_key: Buffer.alloc(32, 1).toString("base64"),
+          address: "192.0.2.10",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const deliveredAt = new Date("2027-01-01T10:00:00.000Z");
+      const row = await tdb.appDb
+        .updateTable("vpn_device")
+        .set({ delivered_at: deliveredAt })
+        .where("id", "=", id)
+        .returning("delivered_at")
+        .executeTakeFirstOrThrow();
+      expect(row.delivered_at).toEqual(deliveredAt);
+    });
+
+    it(`rejects own_key as the origin of a ${protocol} device`, async () => {
+      await expect(
+        tdb.appDb
+          .insertInto("vpn_device")
+          .values({
+            ...vpnDevice("Peer"),
+            endpoint: `${protocol}-own-key`,
+            protocol,
+            origin: "own_key",
+            public_key: Buffer.alloc(32, 1).toString("base64"),
+            address: "192.0.2.10",
+          })
+          .execute(),
+      ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_peer_origin_check" });
+    });
+  }
+
+  it("keeps VPN pickup unlogged and vacuums both relations without a dead-row threshold", async () => {
+    const { rows } = await sql<{
+      relpersistence: string;
+      table_options: string[] | null;
+      toast_options: string[] | null;
+    }>`
+      SELECT pickup.relpersistence, pickup.reloptions AS table_options,
+        toast.reloptions AS toast_options
+      FROM pg_class AS pickup
+      LEFT JOIN pg_class AS toast ON toast.oid = pickup.reltoastrelid
+      WHERE pickup.oid = to_regclass('public.vpn_profile_pickup')
+    `.execute(tdb.appDb);
+    expect(rows).toEqual([
+      {
+        relpersistence: "u",
+        table_options: ["autovacuum_vacuum_threshold=0", "autovacuum_vacuum_scale_factor=0"],
+        toast_options: ["autovacuum_vacuum_threshold=0", "autovacuum_vacuum_scale_factor=0"],
+      },
+    ]);
   });
 
   it("blocks duplicate queued outbox_task and allows re-queuing after done", async () => {

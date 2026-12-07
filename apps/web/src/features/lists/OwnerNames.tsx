@@ -1,23 +1,31 @@
 import type { OwnerPerson } from "@dopusk/contract";
-import { Avatar } from "@dopusk/ui";
-import { Link } from "@tanstack/react-router";
 import { useI18n } from "../../lib/i18n";
+import { type EntityLinkViewer, PersonLink, ResourceLink } from "../links";
 
-export function OwnerNames({ owners, href }: { owners: readonly OwnerPerson[]; href: string }) {
+export function OwnerNames({
+  owners,
+  resourceId,
+  viewer,
+}: {
+  owners: readonly OwnerPerson[];
+  resourceId: number;
+  viewer: EntityLinkViewer;
+}) {
   const { t } = useI18n();
-  const remaining = owners.slice(3);
-  const ownerNames = owners.map((owner) => owner.fullName).join(", ");
+  const [first, ...others] = owners;
+  if (!first) return null;
+
   return (
-    <Link to={href as "/"} className="row gap-2" title={ownerNames} aria-label={ownerNames}>
-      <span className="avs overlap" aria-hidden="true">
-        {owners.slice(0, 3).map((owner) => (
-          <Avatar key={owner.id} seed={owner.login} size={24} />
-        ))}
-      </span>
-      <span>{owners[0]?.fullName}</span>
-      {remaining.length ? (
-        <span className="sm">{t("common.morePeople", { count: remaining.length })}</span>
+    <span className="row gap-ui-8 min-w-0 flex-wrap">
+      <PersonLink person={first} viewer={viewer} variant="cell" avatarSize={24} />
+      {others.length > 0 ? (
+        <ResourceLink
+          resource={{ id: resourceId, name: t("common.morePeople", { count: others.length }) }}
+          viewer={viewer}
+          variant="inline"
+          className="sm"
+        />
       ) : null}
-    </Link>
+    </span>
   );
 }

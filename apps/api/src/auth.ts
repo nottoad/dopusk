@@ -1,4 +1,10 @@
-import { type AppConfig, getConfigSecretValues, redactSecrets } from "@dopusk/config";
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  type AppConfig,
+  type EmailTrust,
+  getConfigSecretValues,
+  redactSecrets,
+} from "@dopusk/config";
 import {
   type Actor,
   AppError,
@@ -10,24 +16,42 @@ import {
   ensureIdentityExternalAccount,
   evaluateOidcSignInWithBootstrap,
   getActorForSession,
+  normalizeEmail,
+  type PersonNameFormat,
   pickLocaleFromAcceptLanguage,
   readDefaultLanguage,
   recordAdminSignInIfAdmin,
+  recordAuthAccountLinked,
   resolvePersonForNewAuthUser,
+  syncSignInPersonProfile,
   type UserActor,
 } from "@dopusk/core";
-import type { DopuskDatabase } from "@dopusk/db";
+import type { DB, DopuskDatabase } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
-import { betterAuth } from "better-auth";
+import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { admin, genericOAuth } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, userAc } from "better-auth/plugins/admin/access";
+import type { Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
+import { z } from "zod";
 import { getAuditCorrelationId, resolveAuditCorrelationUuid } from "./audit";
 import type { ErrorLogger } from "./http/errors";
 
 const SAFE_IP_ADDRESS_RE = /^[0-9a-fA-F:.]{2,45}$/;
+
+const oidcClaimsSchema = z.object({
+  sub: z.string().min(1),
+  email: z.string().min(1),
+  email_verified: z.unknown().optional(),
+  name: z.string().optional(),
+  given_name: z.unknown().optional(),
+  family_name: z.unknown().optional(),
+  picture: z.string().optional(),
+  preferred_username: z.unknown().optional(),
+  hd: z.unknown().optional(),
+});
 
 const adminAccessControl = createAccessControl(defaultStatements);
 const readOnlyAdminRole = adminAccessControl.newRole({
@@ -52,12 +76,29 @@ export const DISABLED_ADMIN_PATHS = [
   "/revoke-session",
   "/revoke-sessions",
   "/revoke-other-sessions",
+  "/link-social",
+  "/unlink-account",
 ];
 
 interface PendingSignInContext {
+  action: "sign-in" | "create-user" | "link-account";
+  providerId: string;
+  emailTrust: EmailTrust;
   sub: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  givenName: unknown;
+  familyName: unknown;
+  name: string | null;
   preferredUsername: string | null;
+  system?: string;
   matchedPersonId?: string;
+}
+
+function connectionNameFormat(
+  connection: Readonly<Record<string, unknown>> | undefined,
+): PersonNameFormat {
+  return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
 }
 
 export interface CreateApiAuthOptions {
@@ -75,6 +116,50 @@ function buildOidcDiscoveryUrl(issuer: string): string {
     return issuer;
   }
   return `${issuer}${discoveryPath}`;
+}
+
+function normalizeOptionalEmail(email: unknown): string | undefined {
+  return typeof email === "string" ? normalizeEmail(email) : undefined;
+}
+
+const verifiedIdTokenClaims = new WeakMap<object, Readonly<Record<string, unknown>>>();
+
+// Generic OAuth verifies the ID token before calling this profile mapper.
+async function getIdTokenProfile({ idToken }: { idToken?: string }) {
+  const payload = idToken?.split(".")[1];
+  if (!payload) {
+    return null;
+  }
+  let parsedPayload: unknown;
+  try {
+    parsedPayload = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
+    return null;
+  }
+  const result = oidcClaimsSchema.safeParse(parsedPayload);
+  if (!result.success) {
+    return null;
+  }
+  const email = normalizeEmail(result.data.email);
+  if (!email) {
+    return null;
+  }
+  const rawClaims: Record<string, unknown> = Object.assign(
+    Object.create(null) as Record<string, unknown>,
+    parsedPayload,
+  );
+  const { email_verified, picture, email: _rawEmail, ...claims } = result.data;
+  const profile = {
+    ...claims,
+    email,
+    emailVerified: email_verified === true || email_verified === "true",
+    image: picture,
+  };
+  verifiedIdTokenClaims.set(profile, rawClaims);
+  return profile;
 }
 
 function extractRequestHeader(context: unknown, name: string): string | null {
@@ -146,18 +231,86 @@ export function createBossReadyGuard(bossReady: () => Promise<boolean>): () => P
 export function createApiAuth(options: CreateApiAuthOptions) {
   const { config, db, clock } = options;
   const sessionSecret = config.secrets.sessionSecret;
-  const oidcClientSecret = config.secrets.oidcClientSecret;
-  if (!sessionSecret || !oidcClientSecret) {
+  const oidcClientSecrets = config.secrets.oidcClientSecrets;
+  if (
+    !sessionSecret ||
+    !oidcClientSecrets ||
+    config.auth.providers.some((provider) => !oidcClientSecrets[provider.id])
+  ) {
     throw new Error("Missing required auth secrets for API auth setup");
   }
 
   const secretValues = [
-    ...new Set([oidcClientSecret, sessionSecret, ...getConfigSecretValues(config)]),
+    ...new Set([
+      ...Object.values(oidcClientSecrets),
+      sessionSecret,
+      ...getConfigSecretValues(config),
+    ]),
   ]
     .filter((v) => v.length > 0)
     .sort((a, b) => b.length - a.length);
+  const identitySystemConfig = config.systems.find(
+    (system) => system.code === config.auth.identitySystem,
+  );
+  const identityNameFormat = connectionNameFormat(identitySystemConfig?.connection);
   const pendingSignIns = new WeakMap<object, PendingSignInContext>();
-  const discoveryUrl = buildOidcDiscoveryUrl(config.auth.issuer);
+  const pendingLinkAudits = new Map<string, Array<{ correlationId: string }>>();
+  const activeAuthTrx = new AsyncLocalStorage<Transaction<DB>>();
+  const authDb = new Proxy(db, {
+    get(target, prop) {
+      const active = activeAuthTrx.getStore() ?? target;
+      const value = Reflect.get(active, prop, active);
+      return typeof value === "function" ? value.bind(active) : value;
+    },
+  });
+  const buildLinkAuditKey = (userId: string, providerId: string, accountId: string) =>
+    `${userId}\0${providerId}\0${accountId}`;
+  const persistWithLinkAudit = async <TResult>(
+    args: { model: string; data: Record<string, unknown> },
+    runBaseCreate: () => Promise<TResult>,
+  ): Promise<TResult> => {
+    if (args.model === "account") {
+      const userId = typeof args.data.userId === "string" ? args.data.userId : "";
+      const providerId = typeof args.data.providerId === "string" ? args.data.providerId : "";
+      const accountId = typeof args.data.accountId === "string" ? args.data.accountId : "";
+      const key = buildLinkAuditKey(userId, providerId, accountId);
+      const queue = pendingLinkAudits.get(key);
+      const pendingLink = queue?.shift();
+      if (queue && queue.length === 0) {
+        pendingLinkAudits.delete(key);
+      }
+      if (pendingLink) {
+        let created: TResult | undefined;
+        await recordAuthAccountLinked(db, {
+          userId,
+          providerId,
+          accountId,
+          clock,
+          correlationId: pendingLink.correlationId,
+          secretValues,
+          beforeAudit: async (trx) => {
+            const persisted = await activeAuthTrx.run(trx, runBaseCreate);
+            if (!persisted) {
+              throw new AppError("internal", "Failed to persist linked auth account");
+            }
+            created = persisted;
+          },
+        });
+        if (created === undefined) {
+          throw new AppError("internal", "Failed to persist linked auth account");
+        }
+        return created;
+      }
+    }
+    return runBaseCreate();
+  };
+  const atomicAccountLinkPlugin: BetterAuthPlugin = {
+    id: "atomic-account-link",
+    init(ctx) {
+      const baseCreate = ctx.adapter.create.bind(ctx.adapter);
+      ctx.adapter.create = (args) => persistWithLinkAudit(args, () => baseCreate(args));
+    },
+  };
   const sessionExpiresInSeconds = Math.max(1, Math.floor(config.auth.sessionLifetime / 1000));
   const resolveCorrelationId = (context: unknown): string => {
     const rawCorrelation =
@@ -189,7 +342,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     basePath: "/api/auth",
     secret: sessionSecret,
     database: {
-      db,
+      db: authDb,
       type: "postgres",
     },
     emailAndPassword: {
@@ -254,6 +407,18 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       },
       async validateUserInfo(data, ctx) {
         const profile = data.source.method === "oauth" ? data.source.oauth?.profile : undefined;
+        const provider =
+          data.source.method === "oauth"
+            ? config.auth.providers.find((item) => item.id === data.source.oauth?.providerId)
+            : undefined;
+        if (!provider) return { error: "sign_in_blocked" };
+        const hostedDomain = provider.hostedDomain;
+        if (
+          hostedDomain &&
+          (typeof profile?.hd !== "string" || profile.hd.toLowerCase() !== hostedDomain)
+        ) {
+          return { error: "domain_not_allowed" };
+        }
         const sub =
           typeof profile?.sub === "string"
             ? profile.sub
@@ -263,13 +428,21 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         const preferredUsername =
           typeof profile?.preferred_username === "string" ? profile.preferred_username : null;
 
+        const email = normalizeOptionalEmail(data.user.email) || null;
+        const emailVerified = data.user.emailVerified === true;
+        const name = typeof profile?.name === "string" ? profile.name : null;
+
         const decision = await evaluateOidcSignInWithBootstrap(db, {
           action: data.source.action,
+          providerId: provider.id,
           userId: typeof data.user.id === "string" ? data.user.id : undefined,
           sub,
-          email: typeof data.user.email === "string" ? data.user.email : null,
-          emailVerified: data.user.emailVerified === true,
-          identitySystem: config.auth.identitySystem,
+          email,
+          emailVerified,
+          emailTrust: provider.emailTrust,
+          identitySystem: provider.system,
+          requiredClaim: provider.require,
+          idTokenClaims: profile ? (verifiedIdTokenClaims.get(profile) ?? null) : null,
           bootstrapAdmin: config.bootstrapAdmin,
           clock,
           logger: options.logger,
@@ -281,8 +454,17 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 
         if (ctx && typeof ctx === "object") {
           pendingSignIns.set(ctx, {
+            action: data.source.action,
+            providerId: provider.id,
+            emailTrust: provider.emailTrust,
             sub,
+            email,
+            emailVerified,
+            givenName: profile?.given_name,
+            familyName: profile?.family_name,
+            name,
             preferredUsername,
+            system: provider.system,
             matchedPersonId: decision.personId,
           });
         }
@@ -304,8 +486,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       },
       updateAccountOnSignIn: false,
       accountLinking: {
-        enabled: false,
-        disableImplicitLinking: true,
+        enabled: true,
+        disableImplicitLinking: false,
+        requireLocalEmailVerified: true,
       },
     },
     verification: {
@@ -318,17 +501,28 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     },
     plugins: [
       genericOAuth({
-        config: [
-          {
-            providerId: "keycloak",
-            discoveryUrl,
-            clientId: config.auth.clientId,
-            clientSecret: oidcClientSecret,
-            scopes: ["openid", "profile", "email"],
-            pkce: true,
-            requireIdTokenVerification: true,
+        config: config.auth.providers.map((provider) => ({
+          providerId: provider.id,
+          discoveryUrl: buildOidcDiscoveryUrl(provider.issuer),
+          clientId: provider.clientId,
+          clientSecret: oidcClientSecrets[provider.id] ?? "",
+          scopes: provider.scopes,
+          authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
+          getUserInfo: provider.hostedDomain || provider.require ? getIdTokenProfile : undefined,
+          mapProfileToUser: (profile) => {
+            const email = normalizeOptionalEmail(profile.email);
+            return {
+              ...(email !== undefined ? { email } : {}),
+              ...(provider.emailTrust === "always"
+                ? { emailVerified: true }
+                : provider.emailTrust === "never"
+                  ? { emailVerified: false }
+                  : {}),
+            };
           },
-        ],
+          pkce: true,
+          requireIdTokenVerification: true,
+        })),
       }),
       admin({
         defaultRole: "user",
@@ -353,6 +547,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           },
         },
       }),
+      atomicAccountLinkPlugin,
     ],
     databaseHooks: {
       user: {
@@ -366,20 +561,42 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             const pending =
               context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
 
+            const normalizedEmail = normalizeEmail(user.email);
+            if (!normalizedEmail) {
+              return false;
+            }
+            const isIdentityProvider = pending?.system === config.auth.identitySystem;
             const personId = await resolvePersonForNewAuthUser(db, {
               sub: pending?.sub,
-              email: user.email,
+              email: normalizedEmail,
               emailVerified: user.emailVerified === true,
-              name: user.name,
+              emailTrust: pending?.emailTrust,
+              name: pending?.name ?? user.name,
+              ...(isIdentityProvider
+                ? {
+                    givenName: pending?.givenName,
+                    familyName: pending?.familyName,
+                    nameFormat: identityNameFormat,
+                  }
+                : {}),
               preferredUsername: pending?.preferredUsername,
-              identitySystem: config.auth.identitySystem,
+              identitySystem: pending?.system,
               matchedPersonId: pending?.matchedPersonId,
             });
 
             if (context && typeof context === "object") {
               pendingSignIns.set(context, {
+                action: pending?.action ?? "create-user",
+                providerId: pending?.providerId ?? "",
+                emailTrust: pending?.emailTrust ?? "claim",
                 sub: pending?.sub ?? null,
+                email: pending?.email ?? normalizedEmail,
+                emailVerified: pending?.emailVerified ?? user.emailVerified === true,
+                givenName: pending?.givenName,
+                familyName: pending?.familyName,
+                name: pending?.name ?? (typeof user.name === "string" ? user.name : null),
                 preferredUsername: pending?.preferredUsername ?? null,
+                system: pending?.system,
                 matchedPersonId: personId,
               });
             }
@@ -387,18 +604,22 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             return {
               data: {
                 ...user,
+                email: normalizedEmail,
                 person_id: personId,
                 locale,
               },
             };
           },
           async after(user, context) {
-            if (!config.bootstrapAdmin) {
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
+            if (!config.bootstrapAdmin || pending?.emailTrust === "never") {
               return;
             }
             await bootstrapFirstAdmin(db, {
               userId: user.id,
               email: user.email,
+              emailTrust: pending?.emailTrust,
               bootstrapAdmin: config.bootstrapAdmin,
               clock,
               correlationId: resolveCorrelationId(context),
@@ -408,10 +629,35 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             });
           },
         },
+        update: {
+          async before(user) {
+            const email = normalizeOptionalEmail(user.email);
+            if (email === undefined) {
+              return;
+            }
+            if (!email) {
+              return false;
+            }
+            return {
+              data: {
+                ...user,
+                email,
+              },
+            };
+          },
+        },
       },
       account: {
         create: {
-          async before(account) {
+          async before(account, context) {
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
+            if (pending?.action === "link-account") {
+              const key = buildLinkAuditKey(account.userId, account.providerId, account.accountId);
+              const queue = pendingLinkAudits.get(key) ?? [];
+              queue.push({ correlationId: resolveCorrelationId(context) });
+              pendingLinkAudits.set(key, queue);
+            }
             return {
               data: {
                 ...account,
@@ -453,32 +699,43 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               });
             }
 
+            const pending =
+              context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
             if (check.personId) {
-              const pending =
-                context && typeof context === "object" ? pendingSignIns.get(context) : undefined;
-              let sub = pending?.sub ?? null;
-              if (!sub) {
-                const accountRow = await db
-                  .selectFrom("auth_account")
-                  .select(["account_id"])
-                  .where("user_id", "=", session.userId)
-                  .where("provider_id", "=", "keycloak")
-                  .executeTakeFirst();
-                sub = accountRow?.account_id ?? null;
-              }
-              if (sub) {
+              const sub = pending?.sub ?? null;
+              if (sub && pending?.system) {
                 await ensureIdentityExternalAccount(db, {
-                  identitySystem: config.auth.identitySystem,
+                  identitySystem: pending.system,
                   sub,
                   personId: check.personId,
                   login: pending?.preferredUsername ?? null,
                 });
               }
+              if (sub && pending?.system === config.auth.identitySystem) {
+                await syncSignInPersonProfile(db, {
+                  personId: check.personId,
+                  userId: session.userId,
+                  identitySystem: config.auth.identitySystem,
+                  providerSystem: pending.system,
+                  sub,
+                  email: pending.email,
+                  emailVerified: pending.emailVerified,
+                  emailTrust: pending.emailTrust,
+                  givenName: pending.givenName,
+                  familyName: pending.familyName,
+                  name: pending.name,
+                  nameFormat: identityNameFormat,
+                  clock,
+                  correlationId: resolveCorrelationId(context),
+                  secretValues,
+                });
+              }
             }
 
-            if (config.bootstrapAdmin) {
+            if (config.bootstrapAdmin && pending?.emailTrust !== "never") {
               await bootstrapFirstAdmin(db, {
                 userId: session.userId,
+                emailTrust: pending?.emailTrust,
                 bootstrapAdmin: config.bootstrapAdmin,
                 clock,
                 correlationId: resolveCorrelationId(context),

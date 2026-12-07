@@ -14,6 +14,7 @@ export const status = {
   "status.active": "Active",
   "status.notGranted": "Not granted",
   "status.extensionPending": "Extension pending",
+  "status.levelChangePending": "Level change pending",
   "status.awaitsYourDecision": "Awaits your decision",
   "status.approvalStep": "Approval {step} of {total}",
 } as const;

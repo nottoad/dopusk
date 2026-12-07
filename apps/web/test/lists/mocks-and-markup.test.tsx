@@ -1,5 +1,4 @@
 import {
-  createCatalogDetail,
   createMeResponse,
   createSetupCompletion,
   createSetupState,
@@ -7,7 +6,7 @@ import {
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SnapshotData } from "../../src/features/snapshot/SnapshotData";
@@ -17,6 +16,11 @@ import { resetMockState } from "../../src/mocks/controller";
 import { browserMockHandlers } from "../../src/mocks/registry";
 import { mockServer } from "../../src/mocks/server";
 import { routeTree } from "../../src/routeTree.gen";
+
+// Hoisted above the imports: mock fixtures read the clock when their module loads.
+vi.hoisted(() => {
+  vi.setSystemTime(new Date("2027-03-01T12:00:00Z"));
+});
 
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
@@ -33,6 +37,7 @@ afterEach(() => {
 
 afterAll(() => {
   mockServer.close();
+  vi.useRealTimers();
 });
 
 function renderWithBrowserMocks(initialPath: string) {
@@ -79,13 +84,16 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(owners?.classList.contains("col-p-med")).toBe(false);
     expect(duration?.classList.contains("col-p-med")).toBe(false);
     expect(row?.querySelector("td.col-main")).not.toBeNull();
-    expect(row?.querySelector("td[data-label='Holders']")?.classList.contains("col-p-low")).toBe(
-      true,
-    );
+    expect(row?.querySelector("td[data-label='Holders']")).toBeNull();
   });
   it("keeps audit time visible and moves only the actor into compact metadata", async () => {
     const { container } = renderWithBrowserMocks("/audit");
-    await screen.findByRole("columnheader", { name: "Time" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("columnheader", { name: "Time" }) ?? screen.queryByText("Nothing found"),
+      ).not.toBeNull(),
+    );
+    expect(screen.queryByText("Nothing found")).toBeNull();
     const row = container.querySelector("tbody tr:not(.grp-row)");
     expect(row?.querySelector("td[data-label='Time']")?.classList.contains("col-p-med")).toBe(
       false,
@@ -97,6 +105,12 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(compact?.textContent?.trim().length).toBeGreaterThan(0);
     const details = row?.querySelector("td[data-label='Details']")?.textContent?.trim();
     if (details) expect(compact?.textContent).not.toContain(details);
+  });
+
+  it("keeps drift weeks in the default metrics period", async () => {
+    renderWithBrowserMocks("/admin/metrics");
+    await screen.findByText("Request to grant");
+    expect(screen.queryByText("Week of 01/03/2027: extra access")).not.toBeNull();
   });
 
   it("keeps decided approval comments with their decision", async () => {
@@ -199,21 +213,15 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(refreshBtn.className).toContain("inline");
   });
 
-  it("renders CatalogView without tbl-fixed and with priority classes + data-label", async () => {
-    mockServer.use(
-      http.get("*/api/catalog/10", () =>
-        HttpResponse.json(createCatalogDetail({ id: 10, holdersCount: 56 })),
-      ),
-    );
+  it("renders CatalogView without tbl-fixed and with data-label", async () => {
     const { container } = renderWithBrowserMocks("/catalog");
     await screen.findByText("Grafana Editor");
 
     const tbl = container.querySelector("table.tbl");
     expect(tbl).not.toBeNull();
     expect(tbl?.classList.contains("tbl-fixed")).toBe(false);
-    expect(container.querySelector("th.col-p-low")).not.toBeNull();
     expect(container.querySelector("td[data-label='Owners']")).not.toBeNull();
     expect(container.querySelector("td[data-label='Duration']")).not.toBeNull();
-    expect(container.querySelector("td[data-label='Holders']")).not.toBeNull();
+    expect(container.querySelector("td[data-label='Holders']")).toBeNull();
   });
 });

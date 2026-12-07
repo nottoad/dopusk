@@ -9,6 +9,7 @@ import {
   PanelFooter,
   PanelHeader,
   PillGroup,
+  SelectField,
   SkeletonRows,
   SystemMark,
   Tag,
@@ -20,16 +21,13 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { useI18n } from "../../lib/i18n";
-import {
-  canRequestForOthers,
-  catalogListQueryOptions,
-  effectiveSettingsQueryOptions,
-  meQueryOptions,
-} from "../../services";
+import { canRequestForOthers, effectiveSettingsQueryOptions, meQueryOptions } from "../../services";
 import { resolveCartItemStatus } from "../catalog/CartPanel";
+import { CoverageBadge } from "../catalog/CoverageBadge";
 import {
   addDaysLocal,
   type DraftCatalogItem,
+  dateStrToApiIso,
   diffDaysFromToday,
   getMaxDateStr,
   getTomorrowDateStr,
@@ -38,6 +36,9 @@ import {
   toLocalIsoDate,
   useRequestDraft,
 } from "../catalog/draftStore";
+import { useDraftReconcile } from "../catalog/useDraftReconcile";
+import { BlockErrorState } from "../shell/StateScreens";
+import { accessLevelLabel, allowedRequestLevels, resolveRequestLevel } from "./accessLevel";
 import { RequestStepHeader } from "./RequestStepHeader";
 
 export interface RequestStep2ViewProps {
@@ -95,12 +96,16 @@ export interface RequestDurationsPanelProps {
   headerActions?: ReactNode;
   items: readonly DraftCatalogItem[];
   itemErrors: Readonly<Record<number, string>>;
+  // Selected items absent from the catalog: shown crossed out and left out of the request.
+  excludedIds?: ReadonlySet<number>;
   currentUserId: number;
   recipientId?: number;
   allowRemoveLast?: boolean;
   hideSelfOwnerWarning?: boolean;
   emptyContent?: ReactNode;
   footerNote?: string;
+  renderAccessLevel?: (item: DraftCatalogItem) => ReactNode;
+  renderCoverage?: (item: DraftCatalogItem) => ReactNode;
   onUpdateDuration: (
     entitlementId: number,
     patch: Partial<Pick<DraftCatalogItem, "durationMode" | "durationDays" | "requestedUntilDate">>,
@@ -116,19 +121,23 @@ export function RequestDurationsPanel({
   headerActions,
   items,
   itemErrors,
+  excludedIds,
   currentUserId,
   recipientId,
   allowRemoveLast = false,
   hideSelfOwnerWarning = false,
   emptyContent,
   footerNote,
+  renderAccessLevel,
+  renderCoverage,
   onUpdateDuration,
   onBlurDate,
   onApplyToAll,
   onRemoveItem,
 }: RequestDurationsPanelProps) {
   const { t, locale } = useI18n();
-  const itemsWithExpiry = items.filter((item) => !isItemPerpetual(item.term));
+  const sendableItems = items.filter((item) => !excludedIds?.has(item.entitlementId));
+  const itemsWithExpiry = sendableItems.filter((item) => !isItemPerpetual(item.term));
   const firstExpiryId = itemsWithExpiry[0]?.entitlementId;
   const tomorrowStr = getTomorrowDateStr();
 
@@ -143,6 +152,7 @@ export function RequestDurationsPanel({
         {items.length === 0 && emptyContent
           ? emptyContent
           : items.map((item) => {
+              const excluded = excludedIds?.has(item.entitlementId) === true;
               const perpetual = isItemPerpetual(item.term);
               const maxDays = item.term.maxDays;
               const maxDateStr = getMaxDateStr(maxDays);
@@ -209,10 +219,13 @@ export function RequestDurationsPanel({
                     <div className="row flex-wrap justify-between gap-ui-8">
                       <div className="col min-w-0 flex-1 gap-ui-4">
                         <div className="row flex-wrap gap-ui-8">
-                          <span className="b cut" title={item.name}>
+                          <span
+                            className={excluded ? "b cut line-through text-muted" : "b cut"}
+                            title={item.name}
+                          >
                             {item.name}
                           </span>
-                          {item.approvalClass === "privileged" ? (
+                          {!excluded && item.approvalClass === "privileged" ? (
                             <Tag>{t("common.privileged")}</Tag>
                           ) : null}
                         </div>
@@ -235,10 +248,25 @@ export function RequestDurationsPanel({
                       ) : null}
                     </div>
 
-                    {perpetual ? (
+                    {excluded ? (
+                      <span className="sm err-tx">{t("cart.excludedUnavailable")}</span>
+                    ) : null}
+                    {excluded ? null : renderCoverage?.(item)}
+                    {excluded ? null : renderAccessLevel?.(item)}
+
+                    {excluded ? null : perpetual ? (
                       <div className="col gap-ui-4">
                         <span className="b">{t("common.noExpiry")}</span>
                         <span className="hint">{t("requestForm.noExpiryHint")}</span>
+                        {currentError ? (
+                          <span
+                            id={`item-duration-${item.entitlementId}`}
+                            tabIndex={-1}
+                            className="hint err-tx"
+                          >
+                            {currentError}
+                          </span>
+                        ) : null}
                       </div>
                     ) : (
                       <div className="col gap-ui-8">
@@ -323,24 +351,26 @@ export function RequestDurationsPanel({
                       </div>
                     )}
 
-                    <div className="col gap-ui-4">
-                      <span className="sm mu">
-                        {t("requestForm.approverLabel")}:{" "}
-                        {item.owners.length > 0
-                          ? item.owners.map((o) => o.fullName).join(", ")
-                          : t("catalog.ownersAdmins")}
-                      </span>
-                      {item.approvalsRequired === 2 ? (
-                        <span className="sm mu">{t("requestForm.approversTwo")}</span>
-                      ) : null}
-                      {isSelfOwner ? (
-                        <span className="sm text-warn">
-                          {hasOtherOwner
-                            ? t("requestForm.approverSelfNote")
-                            : t("requestForm.approverNoOther")}
+                    {excluded ? null : (
+                      <div className="col gap-ui-4">
+                        <span className="sm mu">
+                          {t("requestForm.approverLabel")}:{" "}
+                          {item.owners.length > 0
+                            ? item.owners.map((o) => o.fullName).join(", ")
+                            : t("catalog.ownersAdmins")}
                         </span>
-                      ) : null}
-                    </div>
+                        {item.approvalsRequired === 2 ? (
+                          <span className="sm mu">{t("requestForm.approversTwo")}</span>
+                        ) : null}
+                        {isSelfOwner ? (
+                          <span className="sm text-warn">
+                            {hasOtherOwner
+                              ? t("requestForm.approverSelfNote")
+                              : t("requestForm.approverNoOther")}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -361,43 +391,43 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
 
   const { draft, updateDraft } = useRequestDraft(me?.person.id);
 
-  const activeRecipientId =
-    requestForOthers && draft.recipientMode === "other" && draft.recipient
-      ? draft.recipient.id
-      : undefined;
-
-  const catalogQuery = useQuery({
-    ...catalogListQueryOptions({ for: activeRecipientId }),
-    enabled: Boolean(me),
-  });
-
-  const catalogItemsById = useMemo(() => {
-    const map = new Map<number, NonNullable<typeof catalogQuery.data>["items"][number]>();
-    for (const item of catalogQuery.data?.items ?? []) {
-      map.set(item.id, item);
-    }
-    return map;
-  }, [catalogQuery.data?.items]);
+  const draftRecipient = draft.recipientMode === "other" ? draft.recipient : null;
+  const activeRecipientId = requestForOthers ? draftRecipient?.id : undefined;
+  const needsRecipientSettings = draftRecipient !== null && !effectiveSettings;
+  const recipientSettingsError = needsRecipientSettings && settingsQuery.isError;
+  const hasDraftItems = draft.items.length > 0;
+  const { catalogItemsById, catalogLoaded, catalogError, retryCatalog } = useDraftReconcile(
+    activeRecipientId,
+    Boolean(me) && hasDraftItems && !needsRecipientSettings,
+  );
 
   const sendableItems = useMemo(
     () =>
       draft.items.filter(
-        (item) =>
-          resolveCartItemStatus(item, catalogItemsById, catalogQuery.isSuccess).kind === "ok",
+        (item) => resolveCartItemStatus(item, catalogItemsById, catalogLoaded).kind === "ok",
       ),
-    [draft.items, catalogItemsById, catalogQuery.isSuccess],
+    [draft.items, catalogItemsById, catalogLoaded],
   );
 
+  const requiresCoverageJustification = sendableItems.some((item) => {
+    const access = catalogItemsById.get(item.entitlementId);
+    const covered = access?.covered;
+    if (!covered || covered.level !== resolveRequestLevel(access, item.level)) return false;
+    if (!covered.until) return true;
+    const date = resolveItemExpiryDateStr(item);
+    return date !== undefined && Date.parse(covered.until) >= Date.parse(dateStrToApiIso(date));
+  });
   const hasPrivileged = sendableItems.some((item) => item.approvalClass === "privileged");
   const hasStandard = sendableItems.some((item) => item.approvalClass === "standard");
 
   const isJustificationRequired = useMemo(() => {
+    if (requiresCoverageJustification) return true;
     if (!effectiveSettings) return hasPrivileged;
     return (
       (hasStandard && effectiveSettings.justificationRequired.standard) ||
       (hasPrivileged && effectiveSettings.justificationRequired.privileged)
     );
-  }, [effectiveSettings, hasPrivileged, hasStandard]);
+  }, [effectiveSettings, hasPrivileged, hasStandard, requiresCoverageJustification]);
 
   const [itemErrors, setItemErrors] = useState<Record<number, string>>({});
   const [justificationError, setJustificationError] = useState<string | undefined>();
@@ -470,6 +500,13 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
         document.getElementById(`item-duration-${firstInvalidId}`)?.focus();
         return;
       }
+      updateDraft((prev) => ({
+        ...prev,
+        items: prev.items.map((item) => ({
+          ...item,
+          level: resolveRequestLevel(catalogItemsById.get(item.entitlementId), item.level),
+        })),
+      }));
       onProceedToReview();
     },
   });
@@ -502,6 +539,67 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
         return next;
       });
     }
+  };
+
+  const renderAccessLevel = (item: DraftCatalogItem) => {
+    const access = catalogItemsById.get(item.entitlementId);
+    if (!access?.levels || !access.defaultLevel) return null;
+    const levels = allowedRequestLevels(access) ?? access.levels;
+    const value = resolveRequestLevel(access, item.level);
+    if (!value) return null;
+    const options = levels.map((level) => ({
+      value: level,
+      label: accessLevelLabel(level, t),
+    }));
+    const label = t("common.accessLevel");
+    const error = levels.includes(value) ? undefined : t("reason.auth.level_not_allowed");
+    const inherited = access.covered?.level;
+    const hint = inherited
+      ? t("coverage.inheritedHint", { level: accessLevelLabel(inherited, t) })
+      : undefined;
+    const onValueChange = (level: string) => {
+      updateDraft((prev) => ({
+        ...prev,
+        items: prev.items.map((entry) =>
+          entry.entitlementId === item.entitlementId ? { ...entry, level } : entry,
+        ),
+      }));
+    };
+    if (options.length === 1 && !error) {
+      return (
+        <div className="col gap-ui-4">
+          <span className="sm mu">
+            {t("common.accessLevelValue", { level: accessLevelLabel(value, t) })}
+          </span>
+          {hint ? <span className="hint">{hint}</span> : null}
+        </div>
+      );
+    }
+    if (options.length < 5) {
+      return (
+        <div className="col gap-1">
+          <span className="lab">{label}</span>
+          <PillGroup label={label} options={options} value={value} onValueChange={onValueChange} />
+          {hint ? <span className="hint">{hint}</span> : null}
+          {error ? (
+            <span className="hint err-tx" role="alert">
+              {error}
+            </span>
+          ) : null}
+        </div>
+      );
+    }
+    return (
+      <SelectField
+        id={`item-level-${item.entitlementId}`}
+        label={label}
+        options={options}
+        value={value}
+        onValueChange={onValueChange}
+        error={error}
+        hint={hint}
+      />
+    );
   };
 
   const applyFirstExpiryToAll = (sourceItem: DraftCatalogItem) => {
@@ -548,10 +646,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
     }
   };
 
-  const recipientPerson =
-    requestForOthers && draft.recipientMode === "other" && draft.recipient
-      ? draft.recipient
-      : me?.person;
+  const recipientPerson = (requestForOthers ? draftRecipient : null) ?? me?.person;
 
   const recipientCountText = selectPlural(sendableItems.length, locale, {
     one: `${sendableItems.length}\u00a0${t("catalog.summaryUnitOne")}`,
@@ -559,22 +654,37 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
     other: `${sendableItems.length}\u00a0${t("catalog.summaryUnitOther")}`,
   });
 
+  const currentJustificationError = justificationError
+    ? validateJustification(draft.justification)
+    : undefined;
   const errorEntries = [
     ...Object.entries(itemErrors).map(([id, message]) => ({
       targetId: `item-duration-${id}`,
       message,
     })),
-    ...(justificationError
-      ? [{ targetId: "request-justification", message: justificationError }]
+    ...(currentJustificationError
+      ? [{ targetId: "request-justification", message: currentJustificationError }]
       : []),
   ];
 
-  if (!me || catalogQuery.isLoading) {
+  if (!me || (hasDraftItems && !catalogLoaded)) {
     return (
       <div className="stack">
         <RequestStepHeader step={2} />
         <Panel>
-          <SkeletonRows rows={4} />
+          {recipientSettingsError || catalogError ? (
+            <BlockErrorState
+              onRetry={() => {
+                if (recipientSettingsError) {
+                  void settingsQuery.refetch();
+                } else {
+                  void retryCatalog();
+                }
+              }}
+            />
+          ) : (
+            <SkeletonRows rows={4} />
+          )}
         </Panel>
       </div>
     );
@@ -600,13 +710,15 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
     );
   }
 
-  const justificationSub = isJustificationRequired
-    ? hasPrivileged &&
-      effectiveSettings?.justificationRequired.privileged &&
-      !effectiveSettings?.justificationRequired.standard
-      ? t("requestForm.justificationRequiredPrivileged")
-      : t("requestForm.justificationRequired")
-    : t("requestForm.justificationOptional");
+  const justificationSub = requiresCoverageJustification
+    ? t("coverage.justificationRequired")
+    : isJustificationRequired
+      ? hasPrivileged &&
+        effectiveSettings?.justificationRequired.privileged &&
+        !effectiveSettings?.justificationRequired.standard
+        ? t("requestForm.justificationRequiredPrivileged")
+        : t("requestForm.justificationRequired")
+      : t("requestForm.justificationOptional");
 
   return (
     <div className="form-stack">
@@ -672,6 +784,14 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
             itemErrors={itemErrors}
             currentUserId={me.person.id}
             recipientId={recipientPerson?.id}
+            renderAccessLevel={renderAccessLevel}
+            renderCoverage={(item) => {
+              const access = catalogItemsById.get(item.entitlementId);
+              const covered = access?.covered;
+              return covered && covered.level === resolveRequestLevel(access, item.level) ? (
+                <CoverageBadge covered={covered} />
+              ) : null;
+            }}
             onUpdateDuration={updateItemDuration}
             onBlurDate={(item) => {
               const err = validateItemDurations([item])[item.entitlementId];
@@ -715,7 +835,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
                         ? t("requestForm.justificationHintAll")
                         : t("requestForm.justificationHintParticipants")
                     }
-                    error={justificationError}
+                    error={currentJustificationError}
                     onBlur={() => {
                       field.handleBlur();
                       setJustificationError(validateJustification(field.state.value));

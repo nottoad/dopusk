@@ -32,8 +32,6 @@ describe("worker runtime", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "worker-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GITLAB_TEST_TOKEN: connectorToken,
@@ -44,8 +42,7 @@ describe("worker runtime", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: worker-sys",
           "systems:",
           "  - code: worker-sys",
@@ -124,8 +121,6 @@ describe("worker runtime", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GITLAB_TEST_TOKEN: "gl-test-token",
@@ -136,8 +131,7 @@ describe("worker runtime", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-sys",
           "systems:",
           "  - code: gitlab-sys",
@@ -173,8 +167,6 @@ describe("worker runtime", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GITLAB_TEST_TOKEN: "gl-test-token",
@@ -185,8 +177,7 @@ describe("worker runtime", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-sys",
           "systems:",
           "  - code: gitlab-sys",
@@ -217,8 +208,6 @@ describe("worker runtime", () => {
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "kc-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         KC_TEST_SECRET: "kc-test-secret",
@@ -230,8 +219,7 @@ describe("worker runtime", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: kc-sys",
           "systems:",
           "  - code: kc-sys",
@@ -260,13 +248,77 @@ describe("worker runtime", () => {
     expect((keycloakCaught as ConfigError).message).toContain("systems.0.secrets.extraEnv");
   });
 
+  it.each(["observe", "enforce", "shared key"])(
+    "rejects an unsafe SSH CA configuration: %s",
+    async (invalidSetting) => {
+      const makePublicKey = async () => {
+        const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+        const raw = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey));
+        const prefix = Buffer.from("0000000b7373682d6564323535313900000020", "hex");
+        return `ssh-ed25519 ${Buffer.concat([prefix, raw]).toString("base64")}`;
+      };
+      const [firstCa, secondCa] = await Promise.all([makePublicKey(), makePublicKey()]);
+      const sharedKey = invalidSetting === "shared key";
+      const systems = [
+        {
+          code: "ssh-prod",
+          name: "Production servers",
+          type: "ssh-ca",
+          reconcileCeiling: sharedKey ? "off" : invalidSetting,
+          connection: { caPublicKey: firstCa },
+          secrets: { caPrivateKeyEnv: "SSH_TEST_CA" },
+        },
+        {
+          code: "ssh-stage",
+          name: "Staging servers",
+          type: "ssh-ca",
+          reconcileCeiling: "off",
+          connection: {
+            caPublicKey: secondCa,
+            additionalTrustedKeys: sharedKey ? [`${firstCa} rotation key`] : [],
+          },
+          secrets: { caPrivateKeyEnv: "SSH_TEST_CA" },
+        },
+      ];
+      const config = loadConfig(
+        {
+          DOPUSK_ENV: "test",
+          DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+          DOPUSK_AUTH_IDENTITY_SYSTEM: "ssh-prod",
+          DOPUSK_DATABASE_URL: tdb.appUrl,
+          SSH_TEST_CA: "unused-test-ca-value",
+        },
+        {
+          profile: "worker",
+          yaml: JSON.stringify({
+            auth: {
+              providers: [
+                {
+                  id: "keycloak",
+                  name: "Keycloak",
+                  type: "oidc",
+                  issuer: "https://idp.example.com/realms/main",
+                  clientId: "dopusk-web",
+                  clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+                },
+              ],
+            },
+            systems,
+          }),
+        },
+      );
+      const clock = new ManualClock("2026-06-01T15:00:00.000Z");
+      expect(() => createWorker({ config, db: tdb.appDb, clock })).toThrow(
+        sharedKey ? "systems.1.connection.additionalTrustedKeys.0" : "systems.0.reconcileCeiling",
+      );
+    },
+  );
+
   it("stops worker startup when notify.routes references an unknown event name", () => {
     const config = loadConfig(
       {
         DOPUSK_ENV: "test",
         DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-        DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-        DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
         DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-sys",
         DOPUSK_DATABASE_URL: tdb.appUrl,
         GITLAB_TEST_TOKEN: "gl-test-token",
@@ -277,8 +329,7 @@ describe("worker runtime", () => {
           "app:",
           "  baseUrl: https://dopusk.example.com",
           "auth:",
-          "  issuer: https://idp.example.com/realms/main",
-          "  clientId: dopusk-web",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
           "  identitySystem: gitlab-sys",
           "systems:",
           "  - code: gitlab-sys",

@@ -59,6 +59,14 @@ function getStoredRole(): "admin" | "user" | undefined {
   }
 }
 
+export function getMockActor() {
+  const { person, role, owns } = createMeResponse({
+    role: getStoredRole() ?? "admin",
+    ...getPersonaOwns(),
+  });
+  return { person, role, owns };
+}
+
 function setStoredLocale(locale: Locale): void {
   try {
     window.sessionStorage.setItem(LOCALE_KEY, locale);

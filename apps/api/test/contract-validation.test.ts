@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { errorEnvelopeSchema, ROUTES } from "@dopusk/contract";
+import { authProvidersResponseSchema, errorEnvelopeSchema, ROUTES } from "@dopusk/contract";
 import type { Actor } from "@dopusk/core";
 import { createKysely, createServicePool, type DopuskDatabase } from "@dopusk/db";
 import { createTestApp } from "./app";
@@ -21,8 +21,6 @@ const TEST_ADMIN_ACTOR: Actor = {
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
@@ -30,7 +28,10 @@ const TEST_ENV: Record<string, string> = {
 };
 
 function makeTestConfig(): AppConfig {
-  return loadConfig(TEST_ENV, { profile: "api" });
+  return loadConfig(TEST_ENV, {
+    profile: "api",
+    yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+  });
 }
 
 function createFakeDb(): DopuskDatabase {
@@ -52,6 +53,8 @@ function materializePath(path: string): string {
 function defaultQueryFor(path: string): string {
   if (path === "/api/admin/catalog/import/preview") return "?system=gitlab";
   if (path === "/api/admin/catalog/import/members/preview") return "?entitlement=1";
+  if (path === "/api/admin/external-accounts") return "?system=gitlab&login=casey";
+  if (path === "/api/admin/external-accounts/:id/link") return "?personId=1";
   return "";
 }
 
@@ -110,6 +113,7 @@ function defaultBodyFor(method: string, path: string): unknown {
     case "/api/admin/catalog/import/members/apply":
       return { entitlementIds: [1] };
     case "/api/external-accounts/:id/link":
+    case "/api/admin/external-accounts/:id/link":
       return { personId: 1 };
     case "/api/admin/settings":
       return { settings: { autoCancelDays: 7 }, revision: 1 };
@@ -119,11 +123,12 @@ function defaultBodyFor(method: string, path: string): unknown {
 }
 
 describe("API contract authentication and validation", () => {
-  it("returns 401 unauthenticated for every /api route except sign-in when no session is present", async () => {
+  it("serves public routes and requires a session for every other API route", async () => {
     const db = createFakeDb();
+    const config = makeTestConfig();
     const app = createTestApp({
       boss: createIdleBoss(),
-      config: makeTestConfig(),
+      config,
       db,
       checkReady: async () => false,
     });
@@ -156,6 +161,16 @@ describe("API contract authentication and validation", () => {
           }),
         );
 
+        if (route.access === "public") {
+          if (route.path !== "/api/auth/providers") {
+            throw new Error(`Unexpected public API route: ${method} ${url}`);
+          }
+          expect(res.status).toBe(200);
+          expect(authProvidersResponseSchema.parse(await res.json())).toEqual({
+            providers: config.auth.providers.map(({ id, name }) => ({ id, name })),
+          });
+          continue;
+        }
         expect(res.status).toBe(401);
         expect(errorEnvelopeSchema.parse(await res.json()).code).toBe("unauthenticated");
       }
@@ -164,7 +179,7 @@ describe("API contract authentication and validation", () => {
     }
   });
 
-  it("returns 401 unauthenticated before body parsing or input validation for every /api route except sign-in when no session is present", async () => {
+  it("requires a session before parsing or validating input for every non-public API route", async () => {
     const db = createFakeDb();
     const app = createTestApp({
       boss: createIdleBoss(),
@@ -175,7 +190,7 @@ describe("API contract authentication and validation", () => {
 
     try {
       for (const route of Object.values(ROUTES)) {
-        if (route.path === "/healthz" || route.path === "/readyz" || route.path === "/api/auth/*") {
+        if (route.access === "public") {
           continue;
         }
 

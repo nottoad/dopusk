@@ -40,8 +40,10 @@ import {
   settingsKeys,
   updateAdminSettingsMutationOptions,
 } from "../../services";
+import { linkInText, PersonLink } from "../links";
 import { SetupStatusPanel } from "../setup/SetupStatusPanel";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
+import { RoleLevelsPanel } from "./RoleLevelsPanel";
 import {
   type ServerDomainError,
   SignInGroup,
@@ -64,6 +66,7 @@ import {
   type SettingsValidationErrors,
   validateSettingsForm,
 } from "./settingsModel";
+import { UsageStatisticsPanel } from "./UsageStatisticsPanel";
 
 interface ConflictBannerState {
   person?: string;
@@ -88,6 +91,7 @@ export function SettingsView() {
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [roleLevelsDirty, setRoleLevelsDirty] = useState(false);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const [conflictState, setConflictState] = useState<ConflictBannerState | null>(null);
   const [showServerComparison, setShowServerComparison] = useState(false);
@@ -176,6 +180,14 @@ export function SettingsView() {
     return count === 2 ? t("settings.approvals.two") : t("settings.approvals.one");
   };
 
+  const ownerAutoApprovalLabel = (enabled: boolean): string =>
+    enabled
+      ? t("settings.approvals.ownerAutoApproval.on")
+      : t("settings.approvals.ownerAutoApproval.off");
+
+  const leadsManagementLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.leadsManagement.on" : "settings.leadsManagement.off");
+
   const requestForOthersLabel = (value: RequestForOthersPolicy): string => {
     switch (value) {
       case "all":
@@ -262,6 +274,13 @@ export function SettingsView() {
         willBe: standardModeLabel(values.standardMode),
       });
     }
+    if (modifiedFields.has("autoApproveOwnerRequests")) {
+      entries.push({
+        field: "autoApproveOwnerRequests",
+        was: ownerAutoApprovalLabel(serverSettings.approvals.autoApproveOwnerRequests),
+        willBe: ownerAutoApprovalLabel(values.autoApproveOwnerRequests),
+      });
+    }
     if (modifiedFields.has("justification")) {
       entries.push({
         field: "justification",
@@ -319,6 +338,13 @@ export function SettingsView() {
         willBe: requestForOthersLabel(values.requestForOthers),
       });
     }
+    if (modifiedFields.has("leadsManagementEnabled")) {
+      entries.push({
+        field: "leadsManagementEnabled",
+        was: leadsManagementLabel(serverSettings.leadsManagementEnabled),
+        willBe: leadsManagementLabel(values.leadsManagementEnabled),
+      });
+    }
     if (modifiedFields.has("autoCancelDays")) {
       const parsed = parseNonNegativeInt(values.autoCancelDays);
       entries.push({
@@ -356,12 +382,22 @@ export function SettingsView() {
         willBe: languageLabel(values.defaultLanguage),
       });
     }
+    if (modifiedFields.has("telemetryEnabled")) {
+      entries.push({
+        field: "telemetryEnabled",
+        was: t(
+          serverSettings.telemetry.enabled ? "settings.telemetry.on" : "settings.telemetry.off",
+        ),
+        willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
+      });
+    }
 
     return entries;
-  }, [modifiedFields, serverData, serverSettings, values, locale]);
+  }, [modifiedFields, serverData, serverSettings, values, locale, t]);
 
   const dirtyCount = diffEntries.length;
-  const hasUnsavedChanges = dirtyCount > 0 && !allowNextNavigationRef.current;
+  const unsavedCount = dirtyCount + Number(roleLevelsDirty);
+  const hasUnsavedChanges = unsavedCount > 0 && !allowNextNavigationRef.current;
 
   const blocker = useBlocker({
     shouldBlockFn: () => hasUnsavedChanges,
@@ -379,6 +415,8 @@ export function SettingsView() {
         return t("settings.approvals.privilegedCount.label");
       case "standardMode":
         return t("settings.approvals.standardMode.label");
+      case "autoApproveOwnerRequests":
+        return t("settings.approvals.ownerAutoApproval.label");
       case "justification":
         return t("settings.justification.label");
       case "standardTerm.perpetualDefault":
@@ -397,6 +435,8 @@ export function SettingsView() {
         return `${t("common.privileged")} · ${t("settings.terms.colReminders")}`;
       case "requestForOthers":
         return t("settings.requestForOthers.label");
+      case "leadsManagementEnabled":
+        return t("settings.leadsManagement.label");
       case "autoCancelDays":
         return t("settings.autoCancel.label");
       case "registrationMode":
@@ -407,6 +447,8 @@ export function SettingsView() {
         return t("settings.extensionWindow.label");
       case "defaultLanguage":
         return t("settings.language.label");
+      case "telemetryEnabled":
+        return t("settings.telemetry.title");
     }
   };
 
@@ -485,6 +527,9 @@ export function SettingsView() {
             : prev,
         );
         void queryClient.invalidateQueries({ queryKey: settingsKeys.effective });
+        if (body.settings.telemetry) {
+          void queryClient.invalidateQueries({ queryKey: settingsKeys.admin });
+        }
         form.reset(adminSettingsToFormValues(updated.settings));
         setServerDomainError(undefined);
         toast.showSuccess(t("settings.toastSaved", { count: savedCount }));
@@ -505,7 +550,7 @@ export function SettingsView() {
             return;
           }
         }
-        if (err instanceof ApiError && err.is("conflict")) {
+        if (err instanceof ApiError && err.reason === "stale_revision") {
           setConfirmOpen(false);
           const person =
             typeof err.details?.person === "string" && err.details.person.length > 0
@@ -564,10 +609,15 @@ export function SettingsView() {
       who={
         serverData?.updatedAt && serverData.updatedBy ? (
           <span className="sm mu">
-            {t("settings.changedBy", {
-              person: serverData.updatedBy.fullName,
-              date: formatDate(serverData.updatedAt, locale, "short"),
-            })}
+            {linkInText(
+              t("settings.changedBy", { date: formatDate(serverData.updatedAt, locale, "short") }),
+              "person",
+              <PersonLink
+                person={serverData.updatedBy}
+                viewer={{ me: meQuery.data }}
+                variant="inline"
+              />,
+            )}
           </span>
         ) : undefined
       }
@@ -587,7 +637,7 @@ export function SettingsView() {
           <div className="stack">
             <Panel>
               <PanelHeader title={t("settings.section.visibility")} />
-              <PanelBody>
+              <PanelBody pad>
                 <SkeletonRows rows={3} />
               </PanelBody>
             </Panel>
@@ -595,7 +645,7 @@ export function SettingsView() {
           <aside className="stack">
             <Panel>
               <PanelHeader title={t("settings.config.title")} />
-              <PanelBody>
+              <PanelBody pad>
                 <SkeletonRows rows={3} />
               </PanelBody>
             </Panel>
@@ -610,10 +660,12 @@ export function SettingsView() {
       <div className="stack">
         {renderHeader()}
         <Panel>
-          <BlockErrorState
-            description={getErrorDisplay(settingsQuery.error, locale).description}
-            onRetry={() => void settingsQuery.refetch()}
-          />
+          <PanelBody pad>
+            <BlockErrorState
+              description={getErrorDisplay(settingsQuery.error, locale).description}
+              onRetry={() => void settingsQuery.refetch()}
+            />
+          </PanelBody>
         </Panel>
       </div>
     );
@@ -860,7 +912,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.visibility")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="accessVisibility">
                 {(field) => (
                   <SettingRow
@@ -934,7 +986,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.approval")} />
-            <PanelBody>
+            <PanelBody pad>
               <SettingRow
                 label={t("settings.approvals.standardCount.label")}
                 description={t("settings.approvals.standardCount.desc")}
@@ -1007,6 +1059,31 @@ export function SettingsView() {
                 )}
               </form.Field>
 
+              <form.Field name="autoApproveOwnerRequests">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.approvals.ownerAutoApproval.label")}
+                    description={t("settings.approvals.ownerAutoApproval.desc")}
+                    modified={modifiedFields.has("autoApproveOwnerRequests")}
+                    meta={renderFieldMeta(
+                      "autoApproveOwnerRequests",
+                      ownerAutoApprovalLabel(serverSettings.approvals.autoApproveOwnerRequests),
+                      previousServerSettings
+                        ? ownerAutoApprovalLabel(
+                            previousServerSettings.approvals.autoApproveOwnerRequests,
+                          )
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.approvals.ownerAutoApproval.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+
               <form.Field name="justification">
                 {(field) => (
                   <SettingRow
@@ -1038,7 +1115,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.terms")} />
-            <PanelBody>
+            <PanelBody pad>
               {renderTermGroup(
                 "standardTerm",
                 serverSettings.terms.standard,
@@ -1103,7 +1180,7 @@ export function SettingsView() {
 
           <Panel>
             <PanelHeader title={t("settings.section.requests")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="requestForOthers">
                 {(field) => (
                   <SettingRow
@@ -1186,8 +1263,36 @@ export function SettingsView() {
           </Panel>
 
           <Panel>
+            <PanelHeader title={t("settings.section.catalog")} />
+            <PanelBody pad>
+              <form.Field name="leadsManagementEnabled">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.leadsManagement.label")}
+                    description={t("settings.leadsManagement.desc")}
+                    modified={modifiedFields.has("leadsManagementEnabled")}
+                    meta={renderFieldMeta(
+                      "leadsManagementEnabled",
+                      leadsManagementLabel(serverSettings.leadsManagementEnabled),
+                      previousServerSettings
+                        ? leadsManagementLabel(previousServerSettings.leadsManagementEnabled)
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.leadsManagement.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
             <PanelHeader title={t("settings.section.language")} />
-            <PanelBody>
+            <PanelBody pad>
               <form.Field name="defaultLanguage">
                 {(field) => (
                   <SettingRow
@@ -1220,6 +1325,15 @@ export function SettingsView() {
               </form.Field>
             </PanelBody>
           </Panel>
+
+          {serverData?.telemetry ? (
+            <UsageStatisticsPanel
+              telemetry={serverData.telemetry}
+              enabled={values.telemetryEnabled}
+              modified={modifiedFields.has("telemetryEnabled")}
+              onChange={(enabled) => form.setFieldValue("telemetryEnabled", enabled)}
+            />
+          ) : null}
 
           {dirtyCount > 0 ? (
             <section
@@ -1259,76 +1373,84 @@ export function SettingsView() {
         <aside className="stack">
           <Panel>
             <PanelHeader title={t("settings.config.title")} />
-            <dl className="panel-b pad dl">
-              <div>
-                <dt>{t("settings.config.override")}</dt>
-                <dd>{overrideSummary}</dd>
-              </div>
+            <PanelBody pad>
+              <dl className="dl">
+                <div>
+                  <dt>{t("settings.config.override")}</dt>
+                  <dd>{overrideSummary}</dd>
+                </div>
 
-              <div>
-                <dt>{t("settings.config.channels")}</dt>
-                <dd>
-                  {config && config.notifyChannels.length > 0 ? (
-                    <div className="col gap-ui-4">
-                      {config.notifyChannels.map((ch) => (
-                        <span key={ch.name}>
-                          {ch.name} <span className="sm mu mono">({ch.adapter})</span>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="mu">{t("settings.config.noChannels")}</span>
-                  )}
-                </dd>
-              </div>
-
-              <div>
-                <dt>{t("settings.config.systems")}</dt>
-                <dd>
-                  {config && config.systems.length > 0 ? (
-                    <ul className="col gap-ui-8 list-none">
-                      {config.systems.map((sys) => (
-                        <li key={sys.code} className="row gap-ui-8">
-                          <SystemMark
-                            name={sys.name}
-                            code={sys.code}
-                            mark={sys.mark}
-                            iconAt={sys.iconAt}
-                            size={24}
-                          />
-                          <span className="col flex-1 min-w-0">
-                            <Link
-                              to="/systems/$code"
-                              params={{ code: sys.code }}
-                              className="b cut"
-                              title={sys.name}
-                            >
-                              {sys.name}
-                            </Link>
-                            <span className="sm mu">
-                              {t("settings.config.systemCeiling", {
-                                mode: modeLabel(sys.reconcileCeiling),
-                              })}
-                              {sys.effectiveCeiling !== sys.reconcileCeiling
-                                ? ` · ${t("systems.effectiveCeiling", {
-                                    mode: modeLabel(sys.effectiveCeiling),
-                                  })}`
-                                : ""}
-                            </span>
+                <div>
+                  <dt>{t("settings.config.channels")}</dt>
+                  <dd>
+                    {config && config.notifyChannels.length > 0 ? (
+                      <div className="col gap-ui-4">
+                        {config.notifyChannels.map((ch) => (
+                          <span key={ch.name}>
+                            {ch.name} <span className="sm mu mono">({ch.adapter})</span>
                           </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <span className="mu">{t("settings.config.noSystems")}</span>
-                  )}
-                </dd>
-              </div>
-            </dl>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="mu">{t("settings.config.noChannels")}</span>
+                    )}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt>{t("settings.config.systems")}</dt>
+                  <dd>
+                    {config && config.systems.length > 0 ? (
+                      <ul className="col gap-ui-8 list-none">
+                        {config.systems.map((sys) => (
+                          <li key={sys.code} className="row gap-ui-8">
+                            <SystemMark
+                              name={sys.name}
+                              code={sys.code}
+                              mark={sys.mark}
+                              iconAt={sys.iconAt}
+                              size={24}
+                            />
+                            <span className="col flex-1 min-w-0">
+                              <Link
+                                to="/systems/$code"
+                                params={{ code: sys.code }}
+                                className="b cut"
+                                title={sys.name}
+                              >
+                                {sys.name}
+                              </Link>
+                              <span className="sm mu">
+                                {t("settings.config.systemCeiling", {
+                                  mode: modeLabel(sys.reconcileCeiling),
+                                })}
+                                {sys.effectiveCeiling !== sys.reconcileCeiling
+                                  ? ` · ${t("systems.effectiveCeiling", {
+                                      mode: modeLabel(sys.effectiveCeiling),
+                                    })}`
+                                  : ""}
+                              </span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="mu">{t("settings.config.noSystems")}</span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </PanelBody>
             <PanelFooter note={t("settings.config.footerNote")} />
           </Panel>
           <SetupStatusPanel />
         </aside>
+        {isAdmin ? (
+          <RoleLevelsPanel
+            systemNames={new Map(config?.systems.map(({ code, name }) => [code, name]))}
+            onDirtyChange={setRoleLevelsDirty}
+          />
+        ) : null}
       </div>
 
       <ConfirmDialog
@@ -1384,7 +1506,7 @@ export function SettingsView() {
           }
         }}
         title={t("settings.leaveTitle")}
-        description={t("settings.leaveBody", { count: dirtyCount })}
+        description={t("settings.leaveBody", { count: unsavedCount })}
         confirmLabel={t("settings.leaveConfirm")}
         cancelLabel={t("common.back")}
         onConfirm={() => {

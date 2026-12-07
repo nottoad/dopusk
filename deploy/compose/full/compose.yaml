@@ -6,8 +6,14 @@ x-dopusk-config: &dopusk-config |
     baseUrl: "${DOPUSK_APP_URL:?}"
   auth:
     # Discovery is fetched over the compose network; Keycloak answers with the browser-facing issuer.
-    issuer: http://keycloak:8080/realms/${DOPUSK_KEYCLOAK_REALM:?}
-    clientId: "${DOPUSK_OIDC_CLIENT_ID:?}"
+    providers:
+      - id: keycloak
+        name: Keycloak
+        type: oidc
+        issuer: http://keycloak:8080/realms/${DOPUSK_KEYCLOAK_REALM:?}
+        clientId: "${DOPUSK_OIDC_CLIENT_ID:?}"
+        clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+        system: keycloak
     identitySystem: keycloak
   systems:
     - code: keycloak
@@ -180,6 +186,9 @@ services:
     restart: unless-stopped
     environment:
       DOPUSK_CONFIG: /tmp/config.yaml
+      DOPUSK_VERSION: ${DOPUSK_VERSION:?}
+      DOPUSK_DEPLOYMENT: compose
+      DOPUSK_TELEMETRY: ${DOPUSK_TELEMETRY:-}
       DOPUSK_DATABASE_URL: postgres://dopusk_app:${DOPUSK_DB_APP_PASSWORD:?}@postgres:5432/dopusk
       DOPUSK_BOOTSTRAP_ADMIN: ${DOPUSK_BOOTSTRAP_ADMIN:?}
       DOPUSK_AUTH_SECRET: ${DOPUSK_AUTH_SECRET:?}
@@ -211,6 +220,9 @@ services:
     restart: unless-stopped
     environment:
       DOPUSK_CONFIG: /tmp/config.yaml
+      DOPUSK_VERSION: ${DOPUSK_VERSION:?}
+      DOPUSK_DEPLOYMENT: compose
+      DOPUSK_TELEMETRY: ${DOPUSK_TELEMETRY:-}
       DOPUSK_WORKER_PORT: "3001"
       DOPUSK_DATABASE_URL: postgres://dopusk_app:${DOPUSK_DB_APP_PASSWORD:?}@postgres:5432/dopusk
       DOPUSK_KEYCLOAK_CLIENT_SECRET: ${DOPUSK_KEYCLOAK_CLIENT_SECRET:?}

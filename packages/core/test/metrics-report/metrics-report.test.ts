@@ -422,6 +422,12 @@ describe("core metrics report", () => {
           grant_id: g1,
           detected_at: new Date("2026-11-24T12:00:00.000Z"),
         },
+        {
+          run_id: run.id,
+          entitlement_id: e2,
+          kind: "object",
+          detected_at: new Date("2026-11-25T12:00:00.000Z"),
+        },
         // Out-of-period drift event
         {
           run_id: run.id,
@@ -613,8 +619,8 @@ describe("core metrics report", () => {
         offboardingMedianMs: 22_000,
       },
       driftByWeek: [
-        { weekStart: "2026-11-09", extra: 2, missing: 1 },
-        { weekStart: "2026-11-23", extra: 0, missing: 1 },
+        { weekStart: "2026-11-09", extra: 2, missing: 1, object: 0 },
+        { weekStart: "2026-11-23", extra: 0, missing: 1, object: 1 },
       ],
       catalogChangesCount: 3,
       importCounts: {
@@ -638,6 +644,7 @@ describe("core metrics report", () => {
     expect(lines).toContain("approverCoverage.importedTotal,,2");
     expect(lines).toContain("driftByWeek.2026-11-09.extra,,2");
     expect(lines).toContain("driftByWeek.2026-11-23.missing,,1");
+    expect(lines).toContain("driftByWeek.2026-11-23.object,,1");
     expect(lines).toContain("manualStepsPerRequest,4,0");
 
     // Default period uses Clock (last 30 days ending at clock.now())

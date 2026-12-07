@@ -15,6 +15,11 @@ import { routeTree } from "../../src/routeTree.gen";
 const CUSTOM_PERIOD = "period=custom&from=2026-11-01&to=2026-11-30";
 const WEEK_EXTRA_INPUT = "Before: Drift by week: Week of 23/11/2026: extra access";
 
+// The mock moves its drift weeks to the current one; the dates asserted here need the authored week.
+vi.hoisted(() => {
+  vi.setSystemTime(new Date("2026-11-27T12:40:00Z"));
+});
+
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
 });
@@ -28,6 +33,7 @@ afterEach(() => {
 
 afterAll(() => {
   mockServer.close();
+  vi.useRealTimers();
 });
 
 function useAdminMocks() {
@@ -144,8 +150,9 @@ describe("@dopusk/web metrics report", () => {
     const lines = csv.trimEnd().split("\n");
 
     expect(lines[0]).toBe("metric,before,after");
-    // 14 fixed metrics, 5 weeks x 2 lines, 4 fixed metrics, the header and the extra baseline key.
-    expect(lines).toHaveLength(30);
+    expect(lines).toContain("driftByWeek.2026-11-23.object,,1");
+    // 14 fixed metrics, 5 weeks x 3 lines, 4 fixed metrics, the header and the extra baseline key.
+    expect(lines).toHaveLength(35);
     expect(lines).toContain("requestToGrantDuration.medianMs,3600000,3600000");
     expect(lines).toContain("activeGrants.withExpiry,,14");
     expect(lines).toContain("driftByWeek.2026-11-23.extra,,2");
@@ -199,6 +206,7 @@ describe("@dopusk/web metrics report", () => {
     expect(csv).toContain("catalogChangesCount,9,4\n");
     expect(csv).toContain("driftByWeek.2026-11-23.extra,5,2\n");
     expect(csv).toContain("driftByWeek.2026-11-23.missing,,1\n");
+    expect(csv).toContain("driftByWeek.2026-11-23.object,,1\n");
     expect(csv).not.toMatch(/^driftByWeek\.(?!\d{4}-\d{2}-\d{2}\.)/m);
     expect(downloadName).toBe("metrics-report-2026-11-01-2026-11-30.csv");
   });

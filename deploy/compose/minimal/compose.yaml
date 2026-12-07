@@ -58,6 +58,9 @@ services:
       - /tmp
     environment:
       DOPUSK_CONFIG: /etc/dopusk/config.yaml
+      DOPUSK_VERSION: ${DOPUSK_VERSION:?}
+      DOPUSK_DEPLOYMENT: compose
+      DOPUSK_TELEMETRY: ${DOPUSK_TELEMETRY:-}
       DOPUSK_DATABASE_URL: postgres://dopusk_app:${DOPUSK_DB_APP_PASSWORD:?}@postgres:5432/dopusk
       DOPUSK_BOOTSTRAP_ADMIN: ${DOPUSK_BOOTSTRAP_ADMIN:?}
       DOPUSK_AUTH_SECRET: ${DOPUSK_AUTH_SECRET:?}
@@ -97,6 +100,9 @@ services:
       - /tmp
     environment:
       DOPUSK_CONFIG: /etc/dopusk/config.yaml
+      DOPUSK_VERSION: ${DOPUSK_VERSION:?}
+      DOPUSK_DEPLOYMENT: compose
+      DOPUSK_TELEMETRY: ${DOPUSK_TELEMETRY:-}
       DOPUSK_WORKER_PORT: "3001"
       DOPUSK_DATABASE_URL: postgres://dopusk_app:${DOPUSK_DB_APP_PASSWORD:?}@postgres:5432/dopusk
       DOPUSK_KEYCLOAK_CLIENT_SECRET: ${DOPUSK_KEYCLOAK_CLIENT_SECRET:?}

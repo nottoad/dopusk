@@ -66,10 +66,17 @@ try {
     const nextRow = page
       .getByRole("row")
       .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
-    await nextRow.getByRole("button", { name: "Request" }).click();
-    if (!page.url().startsWith(`${origin}/catalog?panel=cart`)) {
-      throw new Error(`Request opened the wrong page: ${page.url()}`);
-    }
+    const add = nextRow.getByRole("button", { name: "Add to request: Grafana Editor" });
+    await add.press("Enter");
+    const remove = nextRow.getByRole("button", { name: "Remove from request: Grafana Editor" });
+    await expect(remove).toBeFocused();
+    await expect(page).toHaveURL(`${origin}/catalog`);
+    const proceed = page.getByRole("button", { name: "Continue to request" });
+    await proceed.press("Enter");
+    await expect(page).toHaveURL(`${origin}/catalog?panel=cart`);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(`${origin}/catalog`);
+    await expect(proceed).toBeFocused();
 
     await page.goto(`${origin}/catalog`);
     const title = page.getByRole("link", { name: "Grafana Editor" });

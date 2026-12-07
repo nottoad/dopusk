@@ -93,6 +93,48 @@ services:
       retries: 10
       start_period: 3s
 
+  kubernetes-stub:
+    profiles: ["app"]
+    image: ${DOPUSK_STAND_IMAGE:-dopusk:stand}
+    entrypoint: ["bun", "run"]
+    command: ["/app/packages/connector-kubernetes/testing/server.ts"]
+    read_only: true
+    ports:
+      - "127.0.0.1:${DOPUSK_STAND_KUBERNETES_PORT:-8094}:8094"
+    volumes:
+      - ../../packages/connector-kubernetes/testing:/app/packages/connector-kubernetes/testing:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "const r = await fetch('http://127.0.0.1:8094/version'); if (r.status !== 401) process.exit(1);",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 3s
+
+  headscale:
+    profiles: ["headscale"]
+    image: headscale/headscale:0.29.8@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${DOPUSK_STAND_HEADSCALE_PORT:-8090}:8090"
+    configs:
+      - source: headscale_config
+        target: /etc/headscale/config.yaml
+      - source: headscale_derp
+        target: /etc/headscale/derp.yaml
+    volumes:
+      - headscale_data:/var/lib/headscale
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   migrate:
     profiles: ["app"]
     image: ${DOPUSK_STAND_IMAGE:-dopusk:stand}
@@ -120,8 +162,6 @@ services:
       DOPUSK_CONFIG: /etc/dopusk/config.yaml
       DOPUSK_DATABASE_URL: postgres://dopusk_app:dopusk-stand-app-password@postgres:5432/dopusk
       DOPUSK_APP_BASE_URL: ${DOPUSK_STAND_APP_URL:-http://localhost:${DOPUSK_STAND_API_PORT:-3000}}
-      # Discovery is fetched over the compose network; Keycloak answers with the browser-facing issuer.
-      DOPUSK_AUTH_ISSUER: http://keycloak:8080/realms/dopusk-test
       DOPUSK_AUTH_SECRET: stand-session-secret-not-for-prod
       DOPUSK_OIDC_CLIENT_SECRET: test-dopusk-web-secret
       DOPUSK_BOOTSTRAP_ADMIN: admin@example.com
@@ -130,7 +170,7 @@ services:
       - "127.0.0.1:${DOPUSK_STAND_API_PORT:-3000}:3000"
       - "127.0.0.1:${DOPUSK_STAND_API_METRICS_PORT:-9464}:9464"
     volumes:
-      - ./config.stand.yaml:/etc/dopusk/config.yaml:ro
+      - ./config.stand-container.yaml:/etc/dopusk/config.yaml:ro
       - clock_data:/var/lib/dopusk/clock
     depends_on:
       postgres:
@@ -164,6 +204,7 @@ services:
       DOPUSK_APP_BASE_URL: ${DOPUSK_STAND_APP_URL:-http://localhost:${DOPUSK_STAND_API_PORT:-3000}}
       DOPUSK_DATABASE_URL: postgres://dopusk_app:dopusk-stand-app-password@postgres:5432/dopusk
       DOPUSK_KEYCLOAK_CLIENT_SECRET: test-dopusk-connector-secret
+      DOPUSK_KUBERNETES_TOKEN: stub-kubernetes-token
       DOPUSK_CLOCK_FILE: /var/lib/dopusk/clock/offset
     volumes:
       - ./config.stand.yaml:/etc/dopusk/config.yaml:ro
@@ -174,6 +215,8 @@ services:
       keycloak:
         condition: service_healthy
       mailpit:
+        condition: service_healthy
+      kubernetes-stub:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -233,7 +276,46 @@ services:
       retries: 12
       start_period: 10s
 
+configs:
+  headscale_config:
+    content: |
+      server_url: http://127.0.0.1:${DOPUSK_STAND_HEADSCALE_PORT:-8090}
+      listen_addr: 0.0.0.0:8090
+      disable_check_updates: true
+      noise:
+        private_key_path: /var/lib/headscale/noise_private.key
+      prefixes:
+        v6: fd7a:115c:a1e0::/48
+      derp:
+        urls: []
+        paths: [/etc/headscale/derp.yaml]
+        auto_update_enabled: false
+      database:
+        type: sqlite
+        sqlite:
+          path: /var/lib/headscale/db.sqlite
+      policy:
+        mode: database
+      dns:
+        magic_dns: false
+        override_local_dns: false
+  headscale_derp:
+    # Headscale requires a nonempty DERP map. The API fixture uses no relay.
+    content: |
+      regions:
+        900:
+          regionid: 900
+          regioncode: stand
+          regionname: Local stand
+          nodes:
+            - name: stand
+              regionid: 900
+              hostname: 127.0.0.1
+              stunport: -1
+              derpport: 8090
+
 volumes:
+  headscale_data:
   postgres_data:
   keycloak_data:
   clock_data:

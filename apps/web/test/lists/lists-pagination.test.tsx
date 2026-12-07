@@ -144,11 +144,11 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     expect(
       permanent.getByText("Already granted").closest(".st")?.querySelector("svg"),
     ).toBeTruthy();
-    expect(permanent.queryByRole("button", { name: "Request" })).toBeNull();
+    expect(permanent.queryByRole("button", { name: /^Add to request: / })).toBeNull();
     const later = await rowFor("Granted Later");
     expect(later.getByText(/^Already granted until /).closest(".st.warn")).toBeNull();
     expect(later.queryByRole("link", { name: "Extend" })).toBeNull();
-    expect(later.queryByRole("button", { name: "Request" })).toBeNull();
+    expect(later.queryByRole("button", { name: /^Add to request: / })).toBeNull();
     const expiring = await rowFor("Expiring");
     expect(
       expiring
@@ -187,11 +187,13 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
       "/requests/45",
     );
     expect(
-      (await rowFor("Pending without request")).queryByRole("button", { name: "Request" }),
+      (await rowFor("Pending without request")).queryByRole("button", {
+        name: /^Add to request: /,
+      }),
     ).toBeNull();
     const available = await rowFor("Available");
-    fireEvent.click(available.getByRole("button", { name: "Request" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    fireEvent.click(available.getByRole("button", { name: "Add to request: Available" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       available.getByRole("button", { name: "Remove from request: Available" }).textContent?.trim(),
     ).toBe("In request");
@@ -224,7 +226,9 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     await waitFor(() => expect(loadedRecipient).toBe(true));
     const row = (await screen.findByRole("link", { name: "Other Person Access" })).closest("tr");
     if (!(row instanceof HTMLElement)) throw new Error("Missing catalog row");
-    await waitFor(() => expect(within(row).queryByRole("button", { name: "Request" })).toBeNull());
+    await waitFor(() =>
+      expect(within(row).queryByRole("button", { name: /^Add to request: / })).toBeNull(),
+    );
     expect(within(row).queryByRole("link", { name: "Extend" })).toBeNull();
     expect(within(row).getByText(/^Expires /)).toBeTruthy();
   });
@@ -287,7 +291,10 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
       renderRoute("/catalog");
       const row = (await screen.findByText("Available Access")).closest("tr");
       if (!(row instanceof HTMLElement)) throw new Error("Missing catalog row");
-      fireEvent.click(within(row).getByRole("button", { name: "Request" }));
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Add to request: Available Access" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Continue to request" }));
       const next = await screen.findByRole("button", { name: "Next: duration and justification" });
       expect(next.hasAttribute("disabled")).toBe(true);
       releasePage?.();
@@ -317,7 +324,8 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     const title = await screen.findByText("Later Available");
     const row = title.closest("tr");
     if (!(row instanceof HTMLElement)) throw new Error("Missing catalog row");
-    fireEvent.click(within(row).getByRole("button", { name: "Request" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Add to request: Later Available" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue to request" }));
     await screen.findByRole("button", { name: "Next: duration and justification" });
     expect(screen.queryByText("Access unavailable · will not be included")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -457,10 +465,10 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     const title = await screen.findByText("About this request");
     const panel = title.closest(".panel");
     if (!(panel instanceof HTMLElement)) throw new Error("Missing request sidebar");
-    const authorValue = within(panel).getByText("Requested by").nextElementSibling;
-    const recipientValue = within(panel).getByText("Recipient").nextElementSibling;
-    expect(authorValue?.firstElementChild?.tagName).toBe("SPAN");
-    expect(recipientValue?.firstElementChild?.tagName).toBe("SPAN");
+    const authorLink = within(panel).getByRole("link", { name: author.fullName });
+    const recipientLink = within(panel).getByRole("link", { name: beneficiary.fullName });
+    expect(authorLink.getAttribute("href")).toBe(`/people/${author.id}`);
+    expect(recipientLink.getAttribute("href")).toBe(`/people/${beneficiary.id}`);
     expect(within(panel).getByText("Not provided")).toBeDefined();
     expect(within(panel).getByText("Sent").nextElementSibling?.classList.contains("mono")).toBe(
       false,
@@ -533,7 +541,7 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
         }),
       ),
     );
-    renderRoute(view === "catalog" ? "/admin/catalog" : "/");
+    renderRoute(view === "catalog" ? "/admin/catalog" : "/access");
     await screen.findByText(view === "catalog" ? "Catalog Summary Item" : "Access Summary Item");
     expect(document.querySelector(".summary .sleg")).toBeNull();
   });
@@ -581,6 +589,65 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     fireEvent.click(retry);
     await screen.findByText("Blocked After Retry");
     expect(attempts).toBe(2);
+  });
+
+  it("labels and aligns the object drift count in the runs table", async () => {
+    mockServer.use(
+      ...mockAdminContext(),
+      http.get("*/api/reconcile/summary", () =>
+        HttpResponse.json(createReconcileSummaryResponse()),
+      ),
+      http.get("*/api/drift", () => HttpResponse.json({ items: [], nextCursor: null })),
+      http.get("*/api/reconcile/runs", () =>
+        HttpResponse.json({ items: [createReconcileRun({ objectFound: 3 })], nextCursor: null }),
+      ),
+    );
+    renderRoute("/drift?tab=runs");
+    const header = await screen.findByRole("columnheader", { name: "Objects" });
+    const metric = screen.getByRole("cell", { name: "3" });
+    expect(metric.getAttribute("data-label")).toBe(header.textContent);
+    expect([...header.classList]).toEqual(expect.arrayContaining(["num", "col-fit"]));
+    expect([...metric.classList]).toEqual(expect.arrayContaining(["num", "col-fit"]));
+  });
+
+  it("shows object drift details in the compact resource table", async () => {
+    mockServer.use(
+      ...mockAdminContext(),
+      http.get("*/api/catalog/10", () => HttpResponse.json(createCatalogDetail({ id: 10 }))),
+      http.get("*/api/drift", () =>
+        HttpResponse.json({
+          items: [
+            createDriftItem({
+              id: 401,
+              kind: "object",
+              effectiveMode: "observe",
+              object: { groupMissing: true },
+              account: undefined,
+              person: undefined,
+            }),
+            createDriftItem({
+              id: 402,
+              kind: "object",
+              effectiveMode: "enforce",
+              object: { missingRoles: ["realm:editor"] },
+              account: undefined,
+              person: undefined,
+            }),
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    const { container } = renderRoute("/catalog/10?tab=drift");
+    await screen.findByRole("columnheader", { name: "Details" });
+    const compact = [...container.querySelectorAll("tbody td.col-main .tbl-meta-med")].map(
+      (meta) => meta.textContent,
+    );
+    expect(compact).toEqual([
+      expect.stringContaining("group not found in the system"),
+      expect.stringMatching(/Roles differ from the catalog.*realm:editor.*will be restored/),
+    ]);
+    expect(compact[1]).not.toContain("will be granted");
   });
 
   it.each(["drift", "closed", "runs"])("searches later pages in %s", async (tab) => {
@@ -682,7 +749,7 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     expect(screen.queryByText("Owned Page One")).toBeNull();
   });
 
-  it("shows compact owner avatars and identifies additional owners", async () => {
+  it("links the first owner and opens the resource for additional owners", async () => {
     const owners = [
       createPersonSummary({ id: 1, login: "first", fullName: "First Owner" }),
       createPersonSummary({ id: 2, login: "second", fullName: "Second Owner" }),
@@ -702,11 +769,11 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     await screen.findByText("Access With Owners");
     const ownerCell = document.querySelector("td.catalog-owners");
     if (!(ownerCell instanceof HTMLElement)) throw new Error("Missing owners cell");
-    expect(within(ownerCell).getByText("First Owner")).toBeDefined();
-    expect(ownerCell.querySelectorAll(".avs.overlap .av").length).toBe(3);
-    expect(ownerCell.querySelector("[title]")?.getAttribute("title")).toContain("Second Owner");
-    expect(within(ownerCell).getByText("+1 more").closest("a")?.getAttribute("title")).toContain(
-      "Fourth Owner",
+    const ownerLink = within(ownerCell).getByRole("link", { name: "First Owner" });
+    expect(ownerLink.getAttribute("href")).toBe("/people/1");
+    expect(ownerLink.querySelector(".av svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(within(ownerCell).getByRole("link", { name: "+3 more" }).getAttribute("href")).toBe(
+      "/catalog/10",
     );
   });
 
@@ -1033,81 +1100,6 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     await screen.findByText("Holder Page Two");
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(requestedCursors).toEqual([null, "h-p2"]);
-  });
-
-  it("loads the second page in catalog HoldersPanel", async () => {
-    const requestedCursors: Array<string | null> = [];
-    mockServer.use(
-      ...mockAdminContext(),
-      http.get("*/api/systems", () => HttpResponse.json({ items: [createSystemSummaryRef()] })),
-      http.get("*/api/catalog", () =>
-        HttpResponse.json({
-          items: [createCatalogItem({ id: 10, name: "Grafana Editor", holdersCount: 3 })],
-          nextCursor: null,
-        }),
-      ),
-      http.get("*/api/catalog/10", () =>
-        HttpResponse.json(
-          createCatalogDetail({
-            id: 10,
-            name: "Grafana Editor",
-            holdersCount: 3,
-            holdersVisible: true,
-          }),
-        ),
-      ),
-      http.get("*/api/entitlements/10/holders", ({ request }) => {
-        const cursor = new URL(request.url).searchParams.get("cursor");
-        requestedCursors.push(cursor);
-        if (cursor === "hp-p2") {
-          return HttpResponse.json({
-            items: [
-              createEntitlementHolder({
-                grantId: 403,
-                person: createPersonSummary({
-                  id: 403,
-                  login: "panel.p2",
-                  fullName: "Panel Holder Page Two",
-                }),
-              }),
-            ],
-            nextCursor: null,
-          });
-        }
-        return HttpResponse.json({
-          items: [
-            createEntitlementHolder({
-              grantId: 401,
-              person: createPersonSummary({
-                id: 401,
-                login: "panel.1",
-                fullName: "Panel Holder One",
-              }),
-            }),
-            createEntitlementHolder({
-              grantId: 402,
-              person: createPersonSummary({
-                id: 402,
-                login: "panel.2",
-                fullName: "Panel Holder Two",
-              }),
-            }),
-          ],
-          nextCursor: "hp-p2",
-        });
-      }),
-    );
-
-    renderRoute("/catalog?panel=holders&holdersId=10");
-
-    await screen.findByText("Panel Holder One");
-    expect(screen.queryByText("Panel Holder Page Two")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-
-    await screen.findByText("Panel Holder Page Two");
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-    expect(requestedCursors).toEqual([null, "hp-p2"]);
   });
 
   it("loads the second page in MyAccessView history tab", async () => {

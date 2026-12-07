@@ -1,0 +1,22 @@
+export const coverage = {
+  "coverage.grantedVia": "Already granted via “{name}”",
+  "coverage.alsoVia": "Also granted via “{name}”",
+  "coverage.until": "{label} until {date}",
+  "coverage.level": "{label} · {level}",
+  "coverage.source.structure": "GitLab inheritance",
+  "coverage.source.name": "Inferred from the naming pattern",
+  "coverage.source.admin": "Set by an administrator",
+  "coverage.inheritedHint": "Choose {level} or higher for a separate grant.",
+  "coverage.justificationRequired":
+    "Enter a justification for requesting access that is already covered.",
+  "coverage.links": "Relationships",
+  "coverage.includes": "Includes",
+  "coverage.includedIn": "Included in",
+  "coverage.removed": "Removed manually",
+  "coverage.removeLink": "Remove link to {name}",
+  "coverage.restoreLink": "Restore",
+  "coverage.restoreLinkAria": "Restore link to {name}",
+  "coverage.addLink": "Add relationship",
+  "coverage.selectLink": "Access to include",
+  "coverage.noCandidates": "No other access items in this system can be added.",
+} as const;

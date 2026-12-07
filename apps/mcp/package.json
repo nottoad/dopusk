@@ -1,0 +1,28 @@
+{
+  "name": "@dopusk/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dopusk/config": "workspace:*",
+    "@dopusk/contract": "workspace:*",
+    "@dopusk/core": "workspace:*",
+    "@dopusk/db": "workspace:*",
+    "@dopusk/notify": "workspace:*",
+    "@dopusk/observability": "workspace:*",
+    "pg-boss": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@dopusk/testing": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

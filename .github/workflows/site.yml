@@ -27,6 +27,8 @@ jobs:
     name: Build and check site
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
     outputs:
       publish: ${{ steps.target.outputs.publish }}
     steps:

@@ -17,8 +17,8 @@ import {
   SkeletonRows,
   useToast,
 } from "@dopusk/ui";
-import { useForm } from "@tanstack/react-form";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useForm, useStore } from "@tanstack/react-form";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -47,6 +47,7 @@ type GrantPreviewRow = ImportMembersPreviewResponse["grants"][number];
 export interface CatalogImportMembersStepProps {
   entitlementIds: readonly number[];
   systemName: string;
+  isKubernetes: boolean;
   hasGroupsReport: boolean;
   isRefreshingSnapshot: boolean;
   refreshErrorCode: ConnectorErrorReason | null;
@@ -60,12 +61,25 @@ export interface CatalogImportMembersStepProps {
   }) => void;
 }
 
+interface PeopleSummary {
+  ready: boolean;
+  toCreate: number;
+  heldBack: number;
+  hasDuplicates: boolean;
+  confirmed: boolean;
+  stale: boolean;
+  error: Error | null;
+  onConfirmChange: (confirmed: boolean) => void;
+  onRetry: () => void;
+}
+
 const grantsTableFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof grantsTableFeatures, GrantPreviewRow>();
 
 export function CatalogImportMembersStep({
   entitlementIds,
   systemName,
+  isKubernetes,
   hasGroupsReport,
   isRefreshingSnapshot,
   refreshErrorCode,
@@ -126,6 +140,43 @@ export function CatalogImportMembersStep({
   const grants = preview?.grants ?? [];
   const orphans = preview?.orphans ?? [];
 
+  const checkedIds = useStore(form.store, (state) => state.values.entitlementIds);
+  // Kept in preview order, so selecting every resource reuses the full preview query.
+  const selectionIds = stableIds.filter((id) => checkedIds.includes(id));
+  const selectionQuery = useQuery({
+    ...importMembersPreviewQueryOptions({ entitlement: selectionIds }),
+    enabled: selectionIds.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  const selection = selectionIds.length > 0 ? selectionQuery.data : undefined;
+  const duplicates = [
+    ...new Set(
+      selection?.orphans.flatMap((orphan) =>
+        orphan.reason === "possible_duplicate" ? [orphan.externalId] : [],
+      ),
+    ),
+  ];
+  // A confirmation holds only for the resources and accounts it was given for.
+  const duplicatesKey = `${selectionIds.join(",")}|${duplicates.join(",")}`;
+  const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
+  const createDuplicates = duplicates.length > 0 && confirmedKey === duplicatesKey;
+  const people: PeopleSummary = {
+    ready: selectionIds.length === 0 || selection !== undefined,
+    toCreate: (selection?.newPeople ?? 0) + (createDuplicates ? duplicates.length : 0),
+    heldBack: createDuplicates ? 0 : duplicates.length,
+    hasDuplicates: duplicates.length > 0,
+    confirmed: createDuplicates,
+    stale: selectionQuery.isPlaceholderData,
+    error: selectionQuery.isError ? selectionQuery.error : null,
+    onConfirmChange: (confirmed) => setConfirmedKey(confirmed ? duplicatesKey : null),
+    onRetry: () => void selectionQuery.refetch(),
+  };
+  const grantCount = (grant: GrantPreviewRow) =>
+    grant.count +
+    (createDuplicates && checkedIds.includes(grant.entitlementId)
+      ? (grant.possibleDuplicates ?? 0)
+      : 0);
+
   const entitlementNames = useMemo(() => {
     const map: Record<number, string> = {};
     for (const grant of grants) {
@@ -155,7 +206,10 @@ export function CatalogImportMembersStep({
     setDialogError(undefined);
     try {
       const result = await applyMutation.mutateAsync({
-        body: { entitlementIds: parsed.data.entitlementIds },
+        body: {
+          entitlementIds: parsed.data.entitlementIds,
+          ...(createDuplicates ? { createPossibleDuplicates: true } : {}),
+        },
       });
       if (typeof result === "string") {
         setDialogError(t("state.loadErrorBody"));
@@ -215,6 +269,7 @@ export function CatalogImportMembersStep({
 
         const toggleAll = () => {
           setFormError(null);
+          setConfirmedKey(null);
           if (allSelected) {
             form.setFieldValue("entitlementIds", []);
           } else {
@@ -224,6 +279,7 @@ export function CatalogImportMembersStep({
 
         const toggleOne = (id: number) => {
           setFormError(null);
+          setConfirmedKey(null);
           if (selectedSet.has(id)) {
             form.setFieldValue(
               "entitlementIds",
@@ -236,7 +292,7 @@ export function CatalogImportMembersStep({
 
         const totalSelectedGrants = grants
           .filter((g) => selectedSet.has(g.entitlementId))
-          .reduce((acc, g) => acc + g.count, 0);
+          .reduce((acc, g) => acc + grantCount(g), 0);
 
         return (
           <>
@@ -248,6 +304,8 @@ export function CatalogImportMembersStep({
               selectedSet={selectedSet}
               allSelected={allSelected}
               totalSelectedGrants={totalSelectedGrants}
+              grantCount={grantCount}
+              people={people}
               systemName={systemName}
               hasGroupsReport={hasGroupsReport}
               isRefreshingSnapshot={isRefreshingSnapshot}
@@ -278,9 +336,11 @@ export function CatalogImportMembersStep({
                 few: t("catalogImport.step2.confirmTitleFew", { count: totalSelectedGrants }),
                 other: t("catalogImport.step2.confirmTitleOther", { count: totalSelectedGrants }),
               })}
-              description={t("catalogImport.step2.confirmBody", {
-                resources: selectedSet.size,
-              })}
+              description={
+                isKubernetes
+                  ? t("catalogImport.step2.kubernetesConfirmBody")
+                  : t("catalogImport.step2.confirmBody", { resources: selectedSet.size })
+              }
               confirmLabel={t("catalogImport.step2.submit")}
               cancelLabel={t("common.back")}
               intent="default"
@@ -304,6 +364,8 @@ function MembersStepInner({
   selectedSet,
   allSelected,
   totalSelectedGrants,
+  grantCount,
+  people,
   systemName,
   hasGroupsReport,
   isRefreshingSnapshot,
@@ -327,6 +389,8 @@ function MembersStepInner({
   selectedSet: ReadonlySet<number>;
   allSelected: boolean;
   totalSelectedGrants: number;
+  grantCount: (grant: GrantPreviewRow) => number;
+  people: PeopleSummary;
   systemName: string;
   hasGroupsReport: boolean;
   isRefreshingSnapshot: boolean;
@@ -397,12 +461,12 @@ function MembersStepInner({
         cell: ({ row }) => (
           <NumericCell
             label={t("catalogImport.step2.colGrants")}
-            value={formatNumber(row.original.count, locale)}
+            value={formatNumber(grantCount(row.original), locale)}
           />
         ),
       }),
     ],
-    [allSelected, grants.length, locale, onToggleAll, onToggleOne, selectedSet, t],
+    [allSelected, grantCount, grants.length, locale, onToggleAll, onToggleOne, selectedSet, t],
   );
 
   const table = useTable({
@@ -595,7 +659,10 @@ function MembersStepInner({
       </Panel>
 
       {preview && !snapshotMissing ? (
-        <OrphansPanel orphans={orphans} entitlementNames={entitlementNames} t={t} />
+        <>
+          {grants.length > 0 ? <PeoplePanel people={people} locale={locale} t={t} /> : null}
+          <OrphansPanel orphans={orphans} entitlementNames={entitlementNames} t={t} />
+        </>
       ) : null}
 
       <form
@@ -634,5 +701,56 @@ function MembersStepInner({
         </Panel>
       </form>
     </>
+  );
+}
+
+function PeoplePanel({
+  people,
+  locale,
+  t,
+}: {
+  people: PeopleSummary;
+  locale: ReturnType<typeof useI18n>["locale"];
+  t: ReturnType<typeof useI18n>["t"];
+}) {
+  const count = (value: number) => (people.ready ? formatNumber(value, locale) : "—");
+
+  return (
+    <Panel>
+      <PanelHeader title={t("catalogImport.step2.peopleTitle")} />
+      <PanelBody pad>
+        {people.error && !people.ready ? (
+          <BlockErrorState
+            description={getErrorDisplay(people.error, locale).description}
+            onRetry={people.onRetry}
+          />
+        ) : (
+          <div className="col gap-ui-12">
+            <dl className="dl">
+              <div>
+                <dt>{t("catalogImport.step2.newPeople")}</dt>
+                <dd className="b mono">{count(people.toCreate)}</dd>
+              </div>
+              <div>
+                <dt>{t("catalogImport.step2.heldBack")}</dt>
+                <dd className="b mono">{count(people.heldBack)}</dd>
+              </div>
+            </dl>
+            {people.hasDuplicates ? (
+              <div className="col gap-ui-4">
+                <Checkbox
+                  id="catalog-import-create-duplicates"
+                  label={t("catalogImport.step2.createDuplicates")}
+                  checked={people.confirmed}
+                  disabled={people.stale}
+                  onCheckedChange={people.onConfirmChange}
+                />
+                <p className="sm mu">{t("catalogImport.step2.createDuplicatesHint")}</p>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }

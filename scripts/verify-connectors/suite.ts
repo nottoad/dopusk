@@ -1,7 +1,6 @@
 import {
   createGitLabConnector,
   formatGitLabExpiresAt,
-  type GitLabConnectionCheck,
   type GitLabConnector,
   type GitLabExternalRef,
 } from "../../packages/connector-gitlab/src/index";
@@ -123,7 +122,7 @@ function kcGroup(config: VerifyConfig): string {
 }
 
 function glGroup(config: VerifyConfig): GitLabExternalRef {
-  return { object: `group:${config.gitlab.testGroup}`, accessLevel: ACCESS_LEVEL };
+  return { object: `group:${config.gitlab.testGroup}`, level: ACCESS_LEVEL };
 }
 
 function expiry(state: RunState, days: number): Date {
@@ -316,13 +315,14 @@ const STEPS: readonly Step[] = [
     check: "denial probes",
     plan(config) {
       const { group, checkPerms } = config.keycloak;
-      const total =
-        5 +
-        9 * checkPerms.protectedUsers.length +
-        checkPerms.forbiddenRealmRoles.length +
-        checkPerms.forbiddenCompositeRoles.length +
-        checkPerms.benignCompositeRoles.length;
-      return `kc:check-perms: client, realm and IdP denials; ${checkPerms.protectedUsers.length} protected accounts; role mappings on /${group} (${total} probes)`;
+      const forbidden =
+        checkPerms.forbiddenRealmRoles.length + checkPerms.forbiddenCompositeRoles.length;
+      const benign = checkPerms.benignCompositeRoles.length;
+      const onGroup = forbidden + benign;
+      // The disposable account is created and deleted, and also refused a realm-management role.
+      const onAccounts = 3 + forbidden + 2 * benign;
+      const total = 5 + 10 * checkPerms.protectedUsers.length + onGroup + onAccounts;
+      return `kc:check-perms: client, realm and IdP denials; ${checkPerms.protectedUsers.length} protected accounts; role mappings on /${group}, on ${checkPerms.unprotectedUser} and on a disposable account (${total} probes)`;
     },
     async run(state) {
       if (!state.kcCheckPassed || !state.kcGroupReady) {
@@ -343,12 +343,12 @@ const STEPS: readonly Step[] = [
     plan: () =>
       "GET /api/v4/version, /personal_access_tokens/self and /application/settings (read-only)",
     async run(state) {
-      const check: GitLabConnectionCheck = await gitlabConnector(state).check();
+      const check = await gitlabConnector(state).check();
       const result = checkResult(
         check,
-        check.tokenExpiresAt === undefined
+        check.credentialExpiresAt === undefined
           ? []
-          : [`token expires ${formatDate(check.tokenExpiresAt)}`],
+          : [`token expires ${formatDate(check.credentialExpiresAt)}`],
       );
       state.glCheckPassed = result.status === "PASS";
       return result;

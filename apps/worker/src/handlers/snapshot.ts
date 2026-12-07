@@ -1,16 +1,16 @@
 import { type AppConfig, redactSecrets, scheduleIntervalToCron } from "@dopusk/config";
-import { GitLabSecretRejectedError } from "@dopusk/connector-gitlab";
-import { KeycloakSecretRejectedError } from "@dopusk/connector-keycloak";
-import type {
-  ConnectionCheck,
-  Connector,
-  ExternalMember,
-  ExternalObject,
+import {
+  type ConnectionCheck,
+  type Connector,
+  ConnectorSecretRejectedError,
+  type ExternalMember,
+  type ExternalObject,
 } from "@dopusk/connector-kit";
 import {
   applySystemSnapshot,
   enqueueOutboxTask,
   type OutboxRegistry,
+  type PersonNameFormat,
   saveSystemFavicon,
   type WorkerLogger,
   type WorkerScheduleRegistration,
@@ -37,6 +37,12 @@ export function intervalMsToCron(intervalMs: number): string {
   return cron;
 }
 
+function connectionNameFormat(
+  connection: Readonly<Record<string, unknown>> | undefined,
+): PersonNameFormat {
+  return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
+}
+
 export function registerSnapshotHandlers(
   registry: OutboxRegistry,
   deps: SnapshotHandlerDeps,
@@ -58,17 +64,15 @@ export function registerSnapshotHandlers(
         checkResult.version !== undefined
           ? redactSecrets(checkResult.version, secretValues)
           : undefined;
-      if (checkResult.error && checkResult.credentialsRejected) {
-        await deps.onSecretRejected?.(
-          systemCode,
-          new KeycloakSecretRejectedError("Connector rejected credentials during connection check"),
-        );
-      } else if (
+      if (
+        (checkResult.error && checkResult.credentialsRejected) ||
         checkResult.missingPermissions.some((permission) => permission === "authentication")
       ) {
         await deps.onSecretRejected?.(
           systemCode,
-          new GitLabSecretRejectedError("Connector rejected credentials during connection check"),
+          new ConnectorSecretRejectedError(
+            "Connector rejected credentials during connection check",
+          ),
         );
       }
 
@@ -93,6 +97,9 @@ export function registerSnapshotHandlers(
         deps,
       );
 
+      // Capture before reading so a disable that runs concurrently with listing is never treated
+      // as older than this snapshot.
+      const observedAt = ctx.clock.now();
       let objects: readonly ExternalObject[];
       const membersByGroup = new Map<string, readonly ExternalMember[]>();
       try {
@@ -108,16 +115,20 @@ export function registerSnapshotHandlers(
         toTaskError(error, secretValues, systemCode);
       }
 
+      const systemConfig = deps.config.systems.find((system) => system.code === systemCode);
       const snapshotResult = await applySystemSnapshot(ctx.db, {
         systemId,
         systemCode,
         identitySystemCode: deps.config.auth.identitySystem,
         objects,
         membersByGroup,
+        nameFormat: connectionNameFormat(systemConfig?.connection),
+        observedAt,
         clock: ctx.clock,
+        logger: deps.logger,
+        secretValues,
       });
 
-      const systemConfig = deps.config.systems.find((system) => system.code === systemCode);
       const baseUrl =
         systemConfig && typeof systemConfig.connection.baseUrl === "string"
           ? systemConfig.connection.baseUrl
@@ -156,7 +167,8 @@ export function registerSnapshotHandlers(
         memberships: snapshotResult.counts.memberships,
         accountsCreated: snapshotResult.counts.accountsCreated,
         accountsLinked: snapshotResult.counts.accountsLinked,
-        peopleEnriched: snapshotResult.counts.peopleEnriched,
+        peopleUpdated: snapshotResult.counts.peopleUpdated,
+        peopleEmailConflicts: snapshotResult.counts.peopleEmailConflicts,
         favicon: faviconSummary,
       };
     },

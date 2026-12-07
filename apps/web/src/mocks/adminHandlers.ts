@@ -12,6 +12,7 @@ import {
   createAdminCatalogItem,
   createAdminSettingsResponse,
   createAdminSystemSummary,
+  createErrorEnvelope,
   createGitLabSystemRef,
   createOwnerPerson,
   createPersonDirectoryItem,
@@ -55,6 +56,11 @@ const MOCK_PEOPLE: readonly PersonDirectoryItem[] = [
 ];
 
 let devSettingsState = createAdminSettingsResponse();
+
+export function getDevAdminSettings() {
+  return devSettingsState;
+}
+
 const devSystemOwners = new Map<string, OwnerPerson[]>([
   [
     "keycloak",
@@ -237,7 +243,9 @@ export const adminDevHandlers = [
     const items = getDevCatalogItems().filter((item) => !system || item.system.code === system);
     return HttpResponse.json({ items, nextCursor: null });
   }),
+];
 
+export const createAdminSettingsDevHandlers = (getLeadsItemCount: () => number) => [
   http.get("*/api/admin/settings", () => {
     if (getMockScenario() !== "default") return undefined;
     return HttpResponse.json(devSettingsState);
@@ -259,6 +267,17 @@ export const adminDevHandlers = [
         },
         { status: 409 },
       );
+    }
+    if (body.settings?.leadsManagementEnabled === false) {
+      const count = getLeadsItemCount();
+      if (count > 0) {
+        return HttpResponse.json(
+          createErrorEnvelope("conflict", {
+            details: { reason: "leads_management_in_use", count },
+          }),
+          { status: 409 },
+        );
+      }
     }
     const nextSettings = mergeSettings(devSettingsState.settings, body.settings ?? {});
     const nextRevision = devSettingsState.revision + 1;

@@ -42,29 +42,39 @@ describe("GitLab connector schema", () => {
     expect(
       validateExternalRef(schemas, "gitlab", {
         object: "group:platform/core",
-        accessLevel: "developer",
+        level: "developer",
       }),
     ).toEqual({
       object: "group:platform/core",
-      accessLevel: "developer",
+      level: "developer",
     });
 
     expect(
       validateExternalRef(schemas, "gitlab", {
         object: "project:platform/api",
-        accessLevel: "maintainer",
+        level: "maintainer",
+        maxLevel: "owner",
       }),
     ).toEqual({
       object: "project:platform/api",
-      accessLevel: "maintainer",
+      level: "maintainer",
+      maxLevel: "owner",
     });
 
+    const levels = ["guest", "reporter", "developer", "maintainer", "owner"];
+    expect(GITLAB_CONNECTOR_SCHEMA.levels?.("group:platform/core")).toEqual(levels);
+    expect(GITLAB_CONNECTOR_SCHEMA.levels?.("project:platform/api")).toEqual(levels);
+    expect(GITLAB_CONNECTOR_SCHEMA.levels?.("/platform/core")).toBeNull();
+
     for (const invalid of [
-      { accessLevel: "developer" },
-      { object: "platform/core", accessLevel: "developer" },
-      { object: "group:/platform/core", accessLevel: "developer" },
-      { object: "group:platform//core", accessLevel: "developer" },
-      { object: "group:platform/core", accessLevel: "superadmin" },
+      { level: "developer" },
+      { object: "group:platform/core", accessLevel: "developer" },
+      { object: "platform/core", level: "developer" },
+      { object: "group:/platform/core", level: "developer" },
+      { object: "group:platform//core", level: "developer" },
+      { object: "group:platform/core", level: "superadmin" },
+      { object: "group:platform/core", level: "developer", maxLevel: "superadmin" },
+      { object: "group:platform/core", level: "maintainer", maxLevel: "reporter" },
     ]) {
       expect(() => validateExternalRef(schemas, "gitlab", invalid)).toThrow(
         ConnectorValidationError,
@@ -81,7 +91,7 @@ describe("GitLab connector", () => {
       secrets: { tokenEnv: stub.state.token },
     });
 
-    const groupRef = { object: "group:platform/core", accessLevel: "developer" as const };
+    const groupRef = { object: "group:platform/core", level: "developer" as const };
     const alice = { externalId: "101", login: "alice" };
 
     // Year-end boundary: 2026-12-31 -> 2027-01-01
@@ -91,7 +101,7 @@ describe("GitLab connector", () => {
     expect(firstGrant).toMatchObject({ result: "changed" });
     expect(stub.state.groupMembers.get("platform/core")?.get(101)).toEqual({
       userId: 101,
-      accessLevel: 30,
+      level: 30,
       expiresAt: "2027-01-01",
     });
 
@@ -109,38 +119,37 @@ describe("GitLab connector", () => {
     expect(stub.state.groupMembers.get("platform/core")?.get(101)?.expiresAt).toBe("2027-02-16");
 
     // Same expiry, different access level -> updates member via PUT
-    const levelOnlyChange = await connector.grant(
-      alice,
-      { object: "group:platform/core", accessLevel: "reporter" },
-      { expiresAt: new Date("2027-02-15T00:00:00.000Z") },
-    );
-    expect(levelOnlyChange).toMatchObject({ result: "changed" });
+    const levelOnlyChange = await connector.grant(alice, groupRef, {
+      expiresAt: new Date("2027-02-15T00:00:00.000Z"),
+      level: "reporter",
+    });
+    expect(levelOnlyChange).toMatchObject({ result: "changed", details: { level: "reporter" } });
     expect(stub.state.groupMembers.get("platform/core")?.get(101)).toEqual({
       userId: 101,
-      accessLevel: 20,
+      level: 20,
       expiresAt: "2027-02-16",
     });
 
     // Access level upgrade + perpetual (clears expires_at)
     const promoted = await connector.grant(alice, {
       object: "group:platform/core",
-      accessLevel: "maintainer",
+      level: "maintainer",
     });
     expect(promoted).toMatchObject({ result: "changed" });
     expect(stub.state.groupMembers.get("platform/core")?.get(101)).toEqual({
       userId: 101,
-      accessLevel: 40,
+      level: 40,
       expiresAt: null,
     });
 
     // Project grant & revoke
-    const projectRef = { object: "project:platform/api", accessLevel: "reporter" as const };
+    const projectRef = { object: "project:platform/api", level: "reporter" as const };
     expect(await connector.grant(alice, projectRef)).toMatchObject({ result: "changed" });
     const projectMembers = await connector.listMembers("project:platform/api");
     expect(projectMembers).toEqual([
       {
         account: { externalId: "101", login: "alice" },
-        attrs: { accessLevel: "reporter", accessLevelCode: 20 },
+        attrs: { level: "reporter", accessLevelCode: 20 },
       },
     ]);
     expect(await connector.revoke(alice, projectRef)).toEqual({ result: "changed" });
@@ -150,10 +159,10 @@ describe("GitLab connector", () => {
   it("excludes inherited members in listMembers and includes direct member access level", async () => {
     const stub = makeStub({
       groupMembers: {
-        "platform/core": [{ userId: 102, accessLevel: 30, expiresAt: "2027-03-01" }],
+        "platform/core": [{ userId: 102, level: 30, expiresAt: "2027-03-01" }],
       },
       inheritedGroupMembers: {
-        "platform/core": [{ userId: 103, accessLevel: 50, expiresAt: null }],
+        "platform/core": [{ userId: 103, level: 50, expiresAt: null }],
       },
     });
     const connector = createGitLabConnector({
@@ -165,14 +174,23 @@ describe("GitLab connector", () => {
     expect(members).toEqual([
       {
         account: { externalId: "102", login: "bob" },
-        attrs: { accessLevel: "developer", accessLevelCode: 30, expiresAt: "2027-03-01" },
+        attrs: { level: "developer", accessLevelCode: 30, expiresAt: "2027-03-01" },
       },
     ]);
     expect(members.map((m) => m.account.externalId)).not.toContain("103");
   });
 
-  it("returns accounts with OIDC extern_uid and email in listObjects", async () => {
+  it("returns identity data and marks non-human accounts in listObjects", async () => {
     const stub = makeStub();
+    stub.state.users.set(105, {
+      id: 105,
+      username: "automation-bot",
+      name: "Automation Bot",
+      email: null,
+      state: "active",
+      identities: [],
+      bot: true,
+    });
     const connector = createGitLabConnector({
       connection: { baseUrl: stub.url, oidcProvider: "openid_connect" },
       secrets: { tokenEnv: stub.state.token },
@@ -194,6 +212,11 @@ describe("GitLab connector", () => {
         externUid: "kc-sub-alice",
       },
     });
+    expect(objects.find((obj) => obj.kind === "account" && obj.externalId === "105")).toMatchObject(
+      {
+        attrs: { bot: true },
+      },
+    );
   });
 
   it("checks version, token expiry, api scope, and admin_mode probe", async () => {
@@ -211,7 +234,7 @@ describe("GitLab connector", () => {
     expect(okCheck.reachable).toBe(true);
     expect(okCheck.version).toBe("17.6.1-ee");
     expect(okCheck.missingPermissions).toEqual([]);
-    expect(okCheck.tokenExpiresAt?.toISOString()).toBe("2027-08-15T00:00:00.000Z");
+    expect(okCheck.credentialExpiresAt?.toISOString()).toBe("2027-08-15T00:00:00.000Z");
 
     // Missing admin_mode when Admin Mode is enabled
     const noAdminModeStub = makeStub({
@@ -302,7 +325,7 @@ describe("GitLab connector", () => {
     try {
       await connector.grant(
         { externalId: "101", login: "alice" },
-        { object: "group:platform/core", accessLevel: "developer" },
+        { object: "group:platform/core", level: "developer" },
       );
     } catch (error) {
       caught = error;
@@ -379,7 +402,7 @@ describe("GitLab connector", () => {
 
     // Out-of-scope group grant -> permanent system_denied with zero HTTP calls
     await expect(
-      connector.grant(alice, { object: "group:platform", accessLevel: "developer" }),
+      connector.grant(alice, { object: "group:platform", level: "developer" }),
     ).rejects.toMatchObject({
       kind: "permanent",
       reason: "system_denied",
@@ -387,7 +410,7 @@ describe("GitLab connector", () => {
 
     // Out-of-scope project grant -> permanent system_denied with zero HTTP calls
     await expect(
-      connector.grant(alice, { object: "project:platform/api", accessLevel: "developer" }),
+      connector.grant(alice, { object: "project:platform/api", level: "developer" }),
     ).rejects.toMatchObject({
       kind: "permanent",
       reason: "system_denied",
@@ -395,7 +418,7 @@ describe("GitLab connector", () => {
 
     // Out-of-scope revoke -> permanent system_denied with zero HTTP calls
     await expect(
-      connector.revoke(alice, { object: "group:platform", accessLevel: "developer" }),
+      connector.revoke(alice, { object: "group:platform", level: "developer" }),
     ).rejects.toMatchObject({
       kind: "permanent",
       reason: "system_denied",
@@ -406,9 +429,66 @@ describe("GitLab connector", () => {
     // In-scope group grant succeeds
     const allowedResult = await connector.grant(alice, {
       object: "group:platform/core",
-      accessLevel: "developer",
+      level: "developer",
     });
     expect(allowedResult).toMatchObject({ result: "changed" });
+  });
+
+  it("limits group tree membership operations to descendants and opted-in projects", async () => {
+    const stub = makeStub({
+      groups: [
+        { id: 1, name: "Engineering", path: "eng", full_path: "eng" },
+        { id: 2, name: "Build", path: "build", full_path: "eng/build" },
+        { id: 3, name: "Other", path: "x", full_path: "eng2/x" },
+      ],
+      projects: [{ id: 4, name: "Tools", path: "tools", path_with_namespace: "eng/build/tools" }],
+    });
+    const makeConnector = (treeProjects: boolean) =>
+      createGitLabConnector(
+        {
+          connection: { baseUrl: stub.url, scope: { groupTrees: ["eng"], treeProjects } },
+          secrets: { tokenEnv: stub.state.token },
+        },
+        { perPage: 1 },
+      );
+    const connector = makeConnector(false);
+    const alice = { externalId: "101", login: "alice" };
+    const project = "project:eng/build/tools";
+    const denied = { kind: "permanent", reason: "system_denied" };
+    for (const object of ["group:eng2/x", project]) {
+      const ref = { object, level: "developer" } as const;
+      await expect(connector.listMembers(object)).rejects.toMatchObject(denied);
+      await expect(connector.grant(alice, ref)).rejects.toMatchObject(denied);
+      await expect(connector.revoke(alice, ref)).rejects.toMatchObject(denied);
+    }
+    expect(stub.requests).toHaveLength(0);
+
+    await expect(
+      connector.grant(alice, { object: "group:eng/build", level: "developer" }),
+    ).resolves.toMatchObject({ result: "changed" });
+    const groupIds = async (target: typeof connector) =>
+      (await target.listObjects())
+        .filter((item) => item.kind === "group")
+        .map((item) => item.externalId);
+    expect(await groupIds(connector)).toEqual(["group:eng", "group:eng/build"]);
+
+    stub.state.groups.set("eng/build/ci", {
+      id: 5,
+      name: "CI",
+      path: "ci",
+      full_path: "eng/build/ci",
+    });
+    expect(await groupIds(connector)).toEqual([
+      "group:eng",
+      "group:eng/build",
+      "group:eng/build/ci",
+    ]);
+    expect(await groupIds(makeConnector(true))).toEqual([
+      "group:eng",
+      "group:eng/build",
+      "group:eng/build/ci",
+      project,
+    ]);
   });
 
   it("never follows 302 redirects with the admin token and throws ConnectorError", async () => {
@@ -497,7 +577,7 @@ describe("GitLab connector", () => {
 
     const call = connector.revoke(
       { externalId: "kc-sub-alice", login: "alice" },
-      { object: "group:platform/core", accessLevel: "developer" },
+      { object: "group:platform/core", level: "developer" },
     );
     await expect(call).rejects.toBeInstanceOf(ConnectorError);
     await expect(call).rejects.toMatchObject({
@@ -508,7 +588,11 @@ describe("GitLab connector", () => {
   });
 
   it("validates createAccounts requires oidcProvider with field path and advertises account capabilities", () => {
-    expect(GITLAB_CONNECTOR_SCHEMA.capabilities).toEqual(["ensureAccount", "disableAccount"]);
+    expect(GITLAB_CONNECTOR_SCHEMA.capabilities).toEqual([
+      "ensureAccount",
+      "disableAccount",
+      "enableAccount",
+    ]);
 
     const parsed = gitlabConnectionSchema.safeParse({
       baseUrl: "https://git.example.com",
@@ -586,7 +670,7 @@ describe("GitLab connector", () => {
     // Sequencing ensureAccount -> grant -> repeat produces no duplicate user and `already`
     const firstGrant = await connector.grant(created.account, {
       object: "group:platform/core",
-      accessLevel: "developer",
+      level: "developer",
     });
     expect(firstGrant).toMatchObject({ result: "changed" });
     const repeatEnsure = await connector.ensureAccount({
@@ -597,7 +681,7 @@ describe("GitLab connector", () => {
     });
     const repeatGrant = await connector.grant(repeatEnsure.account, {
       object: "group:platform/core",
-      accessLevel: "developer",
+      level: "developer",
     });
     expect(repeatEnsure.result).toBe("already");
     expect(repeatGrant).toEqual({ result: "already" });
@@ -1049,6 +1133,148 @@ describe("GitLab connector", () => {
     ).toBe(true);
   });
 
+  it("unblocks only blocked users, reports active as already, and refuses ldap_blocked, banned and protected accounts without an unblock call", async () => {
+    const secretToken = "glpat-unblock-secret-12345";
+    const makeUser = (
+      id: number,
+      username: string,
+      state: "active" | "blocked" | "ldap_blocked" | "banned",
+    ) => ({
+      id,
+      username,
+      name: username,
+      state,
+      email: `${username}@example.com`,
+      identities: [],
+    });
+    const stub = makeStub({
+      token: secretToken,
+      users: [
+        makeUser(1, "root", "blocked"),
+        makeUser(401, "ci-bot", "blocked"),
+        makeUser(402, "target-user", "blocked"),
+        makeUser(403, "ldap-user", "ldap_blocked"),
+        makeUser(404, "banned-user", "banned"),
+        makeUser(405, "active-user", "active"),
+      ],
+    });
+    const connector = createGitLabConnector({
+      connection: {
+        baseUrl: stub.url,
+        oidcProvider: "openid_connect",
+        protectedAccounts: ["ci-bot"],
+      },
+      secrets: { tokenEnv: secretToken },
+    });
+    const isMutation = (req: { method: string }) => req.method !== "GET";
+
+    // Blocked -> changed, then already without a second unblock call
+    await expect(
+      connector.enableAccount({ externalId: "402", login: "target-user" }),
+    ).resolves.toEqual({ result: "changed" });
+    expect(stub.state.users.get(402)?.state).toBe("active");
+    stub.clearRequests();
+    await expect(
+      connector.enableAccount({ externalId: "402", login: "target-user" }),
+    ).resolves.toEqual({ result: "already" });
+    expect(stub.requests.some(isMutation)).toBe(false);
+
+    // Active from the start -> already without any mutating call
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "405" })).resolves.toEqual({
+      result: "already",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+
+    // ldap_blocked and banned -> permanent error with the reason, no unblock call, state unchanged
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "403" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_ldap_blocked",
+    });
+    await expect(connector.enableAccount({ externalId: "404" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_banned",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+    expect(stub.state.users.get(403)?.state).toBe("ldap_blocked");
+    expect(stub.state.users.get(404)?.state).toBe("banned");
+
+    // Protected default `root` and configured `ci-bot` -> protected_account, no mutating call
+    stub.clearRequests();
+    await expect(connector.enableAccount({ externalId: "1", login: "root" })).rejects.toMatchObject(
+      { kind: "permanent", reason: "protected_account" },
+    );
+    await expect(connector.enableAccount({ externalId: "401" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+    expect(stub.requests.some(isMutation)).toBe(false);
+    expect(stub.state.users.get(1)?.state).toBe("blocked");
+    expect(stub.state.users.get(401)?.state).toBe("blocked");
+
+    // Missing user -> permanent account_missing
+    await expect(connector.enableAccount({ externalId: "9999" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "account_missing",
+    });
+  });
+
+  it("refuses the token account in enableAccount without a mutating call", async () => {
+    const tokenUser = {
+      id: 77,
+      username: "gl-token-svc",
+      name: "Token Service",
+      state: "blocked" as const,
+      email: "gl-token-svc@example.com",
+      identities: [],
+    };
+    const stub = makeStub({ tokenUser, users: [tokenUser] });
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+
+    await expect(connector.enableAccount({ externalId: "77" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+    expect(stub.requests.some((req) => req.method !== "GET")).toBe(false);
+    expect(stub.state.users.get(77)?.state).toBe("blocked");
+  });
+
+  it("refuses to unblock when Admin Mode is enabled and the token lacks admin_mode", async () => {
+    const stub = makeStub({
+      adminModeEnabled: true,
+      tokenScopes: ["api"],
+      users: [
+        {
+          id: 402,
+          username: "target-user",
+          name: "Target User",
+          state: "blocked",
+          email: "target@example.com",
+          identities: [],
+        },
+      ],
+    });
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+
+    await expect(connector.enableAccount({ externalId: "402" })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(stub.requests.map((req) => `${req.method} ${req.path}`)).toEqual([
+      "GET /api/v4/users/402",
+      "GET /api/v4/user",
+      "POST /api/v4/users/402/unblock",
+    ]);
+    expect(stub.state.users.get(402)?.state).toBe("blocked");
+  });
+
   it("identifies the token account via GET /user without protectedAccounts config and refuses disableAccount and revoke", async () => {
     const tokenUser = {
       id: 77,
@@ -1073,8 +1299,8 @@ describe("GitLab connector", () => {
       ],
       groupMembers: {
         "platform/core": [
-          { userId: 77, accessLevel: 50, expiresAt: null },
-          { userId: 101, accessLevel: 30, expiresAt: null },
+          { userId: 77, level: 50, expiresAt: null },
+          { userId: 101, level: 30, expiresAt: null },
         ],
       },
     });
@@ -1100,13 +1326,13 @@ describe("GitLab connector", () => {
     await expect(
       connector.revoke(
         { externalId: "77", login: "gl-token-svc" },
-        { object: "group:platform/core", accessLevel: "owner" },
+        { object: "group:platform/core", level: "owner" },
       ),
     ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
     await expect(
       connector.grant(
         { externalId: "77", login: "gl-token-svc" },
-        { object: "group:platform/core", accessLevel: "developer" },
+        { object: "group:platform/core", level: "developer" },
       ),
     ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
 
@@ -1132,7 +1358,7 @@ describe("GitLab connector", () => {
       tokenUser,
       users: [tokenUser],
       groupMembers: {
-        "platform/core": [{ userId: 77, accessLevel: 50, expiresAt: null }],
+        "platform/core": [{ userId: 77, level: 50, expiresAt: null }],
       },
     });
     const connector = createGitLabConnector({
@@ -1146,12 +1372,12 @@ describe("GitLab connector", () => {
       () =>
         connector.grant(
           { externalId: "77", login: "gl-token-svc" },
-          { object: "group:platform/core", accessLevel: "developer" },
+          { object: "group:platform/core", level: "developer" },
         ),
       () =>
         connector.revoke(
           { externalId: "77", login: "gl-token-svc" },
-          { object: "group:platform/core", accessLevel: "owner" },
+          { object: "group:platform/core", level: "owner" },
         ),
       () => connector.disableAccount({ externalId: "77", login: "gl-token-svc" }),
       () => connector.getTokenAccount(),
@@ -1166,7 +1392,7 @@ describe("GitLab connector", () => {
       () =>
         connector.revoke(
           { externalId: "77", login: "gl-token-svc" },
-          { object: "group:platform/core", accessLevel: "owner" },
+          { object: "group:platform/core", level: "owner" },
         ),
       () => connector.disableAccount({ externalId: "77", login: "gl-token-svc" }),
     ]) {
@@ -1199,7 +1425,7 @@ describe("GitLab connector", () => {
     await expect(
       connector.revoke(
         { externalId: "77", login: "gl-token-svc" },
-        { object: "group:platform/core", accessLevel: "owner" },
+        { object: "group:platform/core", level: "owner" },
       ),
     ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
     await expect(
@@ -1219,14 +1445,14 @@ describe("GitLab connector", () => {
           identities: [],
         },
       ],
-      groupMembers: { "platform/core": [{ userId: 200, accessLevel: 40, expiresAt: null }] },
+      groupMembers: { "platform/core": [{ userId: 200, level: 40, expiresAt: null }] },
     });
     const connector = createGitLabConnector({
       connection: { baseUrl: stub.url, protectedAccounts: ["svc-bot@example.com"] },
       secrets: { tokenEnv: stub.state.token },
     });
     const account = { externalId: "200", login: "svc-bot" };
-    const ref = { object: "group:platform/core", accessLevel: "developer" as const };
+    const ref = { object: "group:platform/core", level: "developer" as const };
     expect(await connector.revoke(account, ref)).toMatchObject({ result: "changed" });
     expect(await connector.grant(account, ref)).toMatchObject({ result: "changed" });
     await expect(connector.disableAccount(account)).rejects.toMatchObject({
@@ -1266,8 +1492,8 @@ describe("GitLab connector", () => {
       ],
       groupMembers: {
         "platform/core": [
-          { userId: 1, accessLevel: 50, expiresAt: null },
-          { userId: 200, accessLevel: 40, expiresAt: null },
+          { userId: 1, level: 50, expiresAt: null },
+          { userId: 200, level: 40, expiresAt: null },
         ],
       },
     });
@@ -1280,8 +1506,8 @@ describe("GitLab connector", () => {
       secrets: { tokenEnv: stub.state.token },
     });
 
-    const groupRef = { object: "group:platform/core", accessLevel: "developer" as const };
-    const projectRef = { object: "project:platform/api", accessLevel: "developer" as const };
+    const groupRef = { object: "group:platform/core", level: "developer" as const };
+    const projectRef = { object: "project:platform/api", level: "developer" as const };
 
     for (const target of [{ externalId: "1", login: "root" }, { externalId: "1" }]) {
       await expect(connector.revoke(target, groupRef)).rejects.toMatchObject({
@@ -1318,8 +1544,8 @@ describe("GitLab connector", () => {
       reason: "protected_account",
     });
 
-    expect(stub.state.groupMembers.get("platform/core")?.get(1)?.accessLevel).toBe(50);
-    expect(stub.state.groupMembers.get("platform/core")?.get(200)?.accessLevel).toBe(40);
+    expect(stub.state.groupMembers.get("platform/core")?.get(1)?.level).toBe(50);
+    expect(stub.state.groupMembers.get("platform/core")?.get(200)?.level).toBe(40);
     expect(stub.state.projectMembers.get("platform/api")?.size ?? 0).toBe(0);
     expect(
       stub.requests.some(

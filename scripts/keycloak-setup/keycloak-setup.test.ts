@@ -305,6 +305,9 @@ describe("keycloak:setup on a realm without the permissions", () => {
     const output = outcome.lines.join("\n");
     expect(output).toContain("Changed");
     expect(output).toMatch(/pass +dopusk-admin: reset the password +403/);
+    expect(output).toMatch(/pass +dopusk-admin: map roles +403/);
+    expect(output).toMatch(/pass +probe account: map roles +204/);
+    expect(output).toMatch(/pass +map realm-admin-custom to an account +403/);
     expect(output).toMatch(/pass +create a group +201/);
     expect(output).not.toContain("FAIL");
     expect(output).toContain("Verified");
@@ -322,11 +325,65 @@ describe("keycloak:setup on a realm without the permissions", () => {
     });
     expect(created.status).toBe(201);
 
-    const reset = await api.request(`/users/${await userId("dopusk-admin")}/reset-password`, {
+    const dopuskAdminId = await userId("dopusk-admin");
+    const reset = await api.request(`/users/${dopuskAdminId}/reset-password`, {
       method: "PUT",
       body: JSON.stringify({ type: "password", value: "not-a-real-password", temporary: false }),
     });
     expect(reset.status).toBe(403);
+
+    const adminRolesBefore = await fixture.adminApi.expectOk(
+      `/users/${dopuskAdminId}/role-mappings`,
+    );
+    const mapProtected = await api.request(`/users/${dopuskAdminId}/role-mappings/realm`, {
+      method: "POST",
+      body: JSON.stringify([]),
+    });
+    expect(mapProtected.status).toBe(403);
+    expect(await fixture.adminApi.expectOk(`/users/${dopuskAdminId}/role-mappings`)).toEqual(
+      adminRolesBefore,
+    );
+
+    const aliceId = await userId("alice");
+    const appViewer = await api.expectOk<RoleRep>("/roles/app-viewer");
+    expect(
+      (
+        await api.request(`/users/${aliceId}/role-mappings/realm`, {
+          method: "POST",
+          body: JSON.stringify([appViewer]),
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await api.expectOk<RoleRep[]>(`/users/${aliceId}/role-mappings/realm`)).some(
+        (role) => role.id === appViewer.id,
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await api.request(`/users/${aliceId}/role-mappings/realm`, {
+          method: "DELETE",
+          body: JSON.stringify([appViewer]),
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await api.expectOk<RoleRep[]>(`/users/${aliceId}/role-mappings/realm`)).some(
+        (role) => role.id === appViewer.id,
+      ),
+    ).toBe(false);
+
+    for (const forbiddenName of ["realm-admin-custom", "composite-forbidden"]) {
+      const forbiddenRole = await api.expectOk<RoleRep>(`/roles/${forbiddenName}`);
+      expect(
+        (
+          await api.request(`/users/${aliceId}/role-mappings/realm`, {
+            method: "POST",
+            body: JSON.stringify([forbiddenRole]),
+          })
+        ).status,
+      ).toBe(403);
+    }
 
     const probes = await checkKeycloakPerms({
       baseUrl: fixture.baseUrl,
@@ -343,6 +400,9 @@ describe("keycloak:setup on a realm without the permissions", () => {
       probeUnprotectedResetPassword: false,
     });
     expect(probes.probes.filter((probe) => !probe.passed)).toEqual([]);
+    expect(
+      probes.probes.some((probe) => probe.name === `deny-protected-map-roles:${PROTECTED_PROBE}`),
+    ).toBe(true);
     expect(probes.passed).toBe(true);
   }, 180_000);
 
@@ -512,6 +572,7 @@ describe("keycloak:setup on a realm without the permissions", () => {
       const output = failed.lines.join("\n");
       expect(failed.exitCode).toBe(3);
       expect(output).toMatch(/FAIL +map realm-admin-custom to a group +expected 403, got 204/);
+      expect(output).toMatch(/FAIL +map realm-admin-custom to an account +expected 403, got 204/);
       expect(output).not.toMatch(/FAIL .*dopusk-admin/);
       expect(await probeLeftovers()).toEqual([]);
     } finally {
@@ -569,6 +630,25 @@ describe("keycloak:setup on a realm without the permissions", () => {
       expect(denials.length).toBeGreaterThan(20);
       expect(denials.filter((probe) => probe.actual === 403)).toEqual([]);
       expect(denials.filter((probe) => probe.actual === null)).toEqual([]);
+      expect(probes.find((probe) => probe.name === "probe account: map roles")).toEqual({
+        name: "probe account: map roles",
+        expected: 204,
+        actual: 204,
+      });
+      for (const username of FIXTURE_PROTECTED_USERS) {
+        expect(probes.find((probe) => probe.name === `${username}: map roles`)).toEqual({
+          name: `${username}: map roles`,
+          expected: 403,
+          actual: 204,
+        });
+      }
+      expect(probes.find((probe) => probe.name === "map realm-admin-custom to an account")).toEqual(
+        {
+          name: "map realm-admin-custom to an account",
+          expected: 403,
+          actual: 204,
+        },
+      );
       expect(await snapshot()).toEqual(before);
       expect(await probeLeftovers()).toEqual([]);
     } finally {

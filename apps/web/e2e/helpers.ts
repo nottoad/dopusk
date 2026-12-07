@@ -122,7 +122,7 @@ export async function createKeycloakUser(prefix: string): Promise<E2eUser> {
   return {
     username,
     email,
-    fullName: `${firstName} ${lastName}`,
+    fullName: `${lastName} ${firstName}`,
   };
 }
 
@@ -209,7 +209,7 @@ export async function signInInBrowser(
 
 export async function submitAccessRequest(
   page: Page,
-  systemAndCode: string,
+  itemName: string,
   justification: string,
 ): Promise<string> {
   await page.getByRole("link", { name: "Catalog", exact: true }).click();
@@ -217,10 +217,11 @@ export async function submitAccessRequest(
 
   const row = page
     .locator("tbody tr")
-    .filter({ has: page.getByText(systemAndCode, { exact: true }) });
+    .filter({ has: page.getByRole("link", { name: itemName, exact: true }) });
   await expect(row).toBeVisible();
-  await row.getByRole("button", { name: "Request" }).click();
+  await row.getByRole("button", { name: /^Add to request: / }).click();
 
+  await page.getByRole("button", { name: "Continue to request" }).click();
   await page.getByRole("button", { name: "Next: duration and justification" }).click();
   await expect(page).toHaveURL(/\/requests\/new/);
 

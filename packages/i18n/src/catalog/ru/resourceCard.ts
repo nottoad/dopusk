@@ -75,6 +75,7 @@ export const resourceCard = {
   "resourceCard.sidebar.properties": "Свойства",
   "resourceCard.sidebar.system": "Система",
   "resourceCard.sidebar.code": "Код",
+  "resourceCard.sidebar.address": "Адрес",
   "resourceCard.sidebar.approvalClass": "Класс согласования",
   "resourceCard.sidebar.approvals": "Число согласований",
   "resourceCard.sidebar.duration": "Срок",

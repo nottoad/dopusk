@@ -1,12 +1,19 @@
 import { type HttpHandler, HttpResponse, http } from "msw";
 import type {
   CurrentApprovers,
+  HierarchyResponse,
   OutboxStatus,
   RejectionReason,
   RouteKey,
+  SshCertificateResult,
   TimelineStep,
 } from "../src/index";
-import { ROUTES } from "../src/index";
+import {
+  DEFAULT_ROLE_LEVELS,
+  NAMING_PATTERN_PRESETS,
+  ROUTES,
+  updateHierarchyBodySchema,
+} from "../src/index";
 import {
   createAdminCatalogItem,
   createAdminEntitlementDetail,
@@ -85,6 +92,8 @@ export interface ContractMockController {
 }
 
 const DEFAULT_TASK_POLL_SEQUENCE: readonly OutboxStatus[] = ["queued", "done"];
+const SSH_CA_PUBLIC_KEY =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICPvTsncn4W5IrbtklgZR25SzHG5mOFy7Ldr9ahTNEp1";
 
 // 1x1 transparent PNG bytes for systems.icon mock responses.
 const PNG_1X1 = new Uint8Array([
@@ -139,6 +148,7 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
       return "own_role";
     case "drift.accept":
     case "drift.enforce":
+    case "drift.enforceAccount":
     case "externalAccounts.link":
       return "own_account";
     default:
@@ -173,9 +183,21 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
 
   const taskPolls = new Map<number, number>();
   const checkTaskIds = new Set<number>();
+  const sshTaskIds = new Set<number>();
+  const vpnProfileTaskIds = new Set<number>();
   let nextTaskId = 901;
   let profileLocale: "ru" | "en" = "en";
   let profileTheme: "light" | "dark" | "system" = "system";
+  let hierarchy: HierarchyResponse = {
+    levels: DEFAULT_ROLE_LEVELS.map((words) => [...words]),
+    systems: createAdminSettingsResponse().config.systems.map(({ code, type }) => ({
+      code,
+      patterns: [],
+      supportsNaming: ["keycloak", "google-workspace", "postgres"].includes(type),
+    })),
+    presets: [...NAMING_PATTERN_PRESETS],
+    revision: 1,
+  };
 
   const allocateTaskId = (): number => {
     const id = nextTaskId;
@@ -187,6 +209,8 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
   const resetTaskPolls = (): void => {
     taskPolls.clear();
     checkTaskIds.clear();
+    sshTaskIds.clear();
+    vpnProfileTaskIds.clear();
     nextTaskId = 901;
   };
 
@@ -220,6 +244,11 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         return HttpResponse.json({ status: "not_ready" as const }, { status: 503 });
       }
       return HttpResponse.json({ status: "ready" as const });
+    }),
+
+    "auth.providers": http.get(url("auth.providers"), () => {
+      const err = maybeScenarioError("auth.providers");
+      return err ?? HttpResponse.json({ providers: [{ id: "mock-oidc", name: "Demo" }] });
     }),
 
     "auth.handler": http.all(url("auth.handler"), () => {
@@ -267,13 +296,49 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const pollIndex = taskPolls.get(id) ?? 0;
       const status = sequence[Math.min(pollIndex, sequence.length - 1)] ?? "done";
       taskPolls.set(id, pollIndex + 1);
+      if (sshTaskIds.has(id)) {
+        const result = {
+          serial: String(id),
+          certificate: "Mock SSH certificate",
+          validAfter: MOCK_NOW,
+          validBefore: "2026-11-27T20:40:00Z",
+          principals: ["lab.deploy"],
+        } satisfies SshCertificateResult;
+        return HttpResponse.json(
+          createTaskResponse({
+            id,
+            status,
+            operation: "issue_ssh_certificate",
+            ...(status === "done" ? { result } : {}),
+          }),
+        );
+      }
       return HttpResponse.json(
         createTaskResponse({
           id,
           status,
           ...(checkTaskIds.has(id) ? { operation: "check_connection" } : {}),
+          ...(vpnProfileTaskIds.has(id)
+            ? {
+                operation: "issue_vpn_profile",
+                ...(status === "done" ? { result: { deviceId: String(id) } } : {}),
+              }
+            : {}),
         }),
       );
+    }),
+
+    "ssh.create": http.post(url("ssh.create"), () => {
+      const err = maybeScenarioError("ssh.create");
+      if (err) return err;
+      const taskId = allocateTaskId();
+      sshTaskIds.add(taskId);
+      return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    "ssh.list": http.get(url("ssh.list"), () => {
+      const err = maybeScenarioError("ssh.list");
+      return err ?? HttpResponse.json({ items: [], nextCursor: null });
     }),
 
     "catalog.list": http.get(url("catalog.list"), ({ request }) => {
@@ -311,6 +376,11 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json({ items, nextCursor: null });
     }),
 
+    "catalog.tags": http.get(
+      url("catalog.tags"),
+      () => maybeScenarioError("catalog.tags") ?? HttpResponse.json({ items: [] }),
+    ),
+
     "catalog.get": http.get(url("catalog.get"), ({ params }) => {
       const err = maybeScenarioError("catalog.get");
       if (err) return err;
@@ -341,6 +411,11 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         nextCursor: null,
       });
     }),
+
+    "adminCatalog.tags": http.get(
+      url("adminCatalog.tags"),
+      () => maybeScenarioError("adminCatalog.tags") ?? HttpResponse.json({ items: [] }),
+    ),
 
     "adminEntitlements.get": http.get(url("adminEntitlements.get"), ({ params }) => {
       const err = maybeScenarioError("adminEntitlements.get");
@@ -416,6 +491,16 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createEntitlementOwnersResponse({ entitlementId }));
     }),
 
+    "adminEntitlements.setCovers": http.put(url("adminEntitlements.setCovers"), ({ params }) => {
+      const err = maybeScenarioError("adminEntitlements.setCovers");
+      if (err) return err;
+      const entitlementId = parsePositiveParam(params.id, 10);
+      return HttpResponse.json({
+        entitlementId,
+        covers: { includes: [], includedIn: [], removed: [] },
+      });
+    }),
+
     "adminSystems.setOwners": http.put(url("adminSystems.setOwners"), ({ params }) => {
       const err = maybeScenarioError("adminSystems.setOwners");
       if (err) return err;
@@ -446,6 +531,15 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
           etag: '"2026-11-27T12:00:00Z"',
         },
       });
+    }),
+
+    "systems.sshCa": http.get(url("systems.sshCa"), ({ params }) => {
+      const err = maybeScenarioError("systems.sshCa");
+      if (err) return err;
+      if (params.code !== "ssh-lab") {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      return HttpResponse.json({ caPublicKey: SSH_CA_PUBLIC_KEY, additionalTrustedKeys: [] });
     }),
 
     "requests.create": http.post(url("requests.create"), async ({ request }) => {
@@ -662,6 +756,18 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createRevokeGrantResponse({ id, revokeReason }));
     }),
 
+    "grants.changeLevel": http.post(url("grants.changeLevel"), () => {
+      const err = maybeScenarioError("grants.changeLevel");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({
+          id: 215,
+          items: [createRequestItemDetail({ kind: "level", grantId: 101, level: "maintainer" })],
+        }),
+        { status: 201 },
+      );
+    }),
+
     "grants.extend": http.post(url("grants.extend"), () => {
       const err = maybeScenarioError("grants.extend");
       if (err) return err;
@@ -685,6 +791,41 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       if (err) return err;
       return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
     }),
+
+    "vpn.sendProfile": http.post(url("vpn.sendProfile"), () => {
+      const err = maybeScenarioError("vpn.sendProfile");
+      if (err) return err;
+      const taskId = allocateTaskId();
+      vpnProfileTaskIds.add(taskId);
+      return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    "vpn.pickupProfile": http.post(
+      url("vpn.pickupProfile"),
+      () =>
+        maybeScenarioError("vpn.pickupProfile") ??
+        HttpResponse.json(
+          { sealed: "AgAA".repeat(384) },
+          { headers: { "cache-control": "no-store" } },
+        ),
+    ),
+
+    "vpn.grantDevices": http.get(
+      url("vpn.grantDevices"),
+      () => maybeScenarioError("vpn.grantDevices") ?? HttpResponse.json({ items: [] }),
+    ),
+
+    "vpn.personDevices": http.get(
+      url("vpn.personDevices"),
+      () => maybeScenarioError("vpn.personDevices") ?? HttpResponse.json({ items: [] }),
+    ),
+
+    "vpn.revokeDevice": http.delete(
+      url("vpn.revokeDevice"),
+      () =>
+        maybeScenarioError("vpn.revokeDevice") ??
+        HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 }),
+    ),
 
     "people.list": http.get(url("people.list"), () => {
       const err = maybeScenarioError("people.list");
@@ -787,6 +928,28 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
           previousStatus: "disabled",
           userUnblocked: true,
           accountsReenabled: 0,
+        })
+      );
+    }),
+    "people.mergePreview": http.get(url("people.mergePreview"), () => {
+      const err = maybeScenarioError("people.mergePreview");
+      return (
+        err ??
+        HttpResponse.json({
+          canMerge: true,
+          blockers: [],
+          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
+        })
+      );
+    }),
+    "people.merge": http.post(url("people.merge"), () => {
+      const err = maybeScenarioError("people.merge");
+      return (
+        err ??
+        HttpResponse.json({
+          canMerge: true,
+          blockers: [],
+          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
         })
       );
     }),
@@ -1074,6 +1237,15 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
     }),
 
+    "drift.enforceAccount": http.post(url("drift.enforceAccount"), () => {
+      const err = maybeScenarioError("drift.enforceAccount");
+      if (err) return err;
+      return HttpResponse.json(
+        { tasks: [{ driftId: 401, taskId: allocateTaskId() }] },
+        { status: 202 },
+      );
+    }),
+
     "externalAccounts.link": http.post(
       url("externalAccounts.link"),
       async ({ params, request }) => {
@@ -1084,6 +1256,27 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         const personId =
           typeof body.personId === "number" && Number.isInteger(body.personId) ? body.personId : 1;
         return HttpResponse.json(createExternalAccount({ id, personId }));
+      },
+    ),
+
+    "adminExternalAccounts.lookup": http.get(url("adminExternalAccounts.lookup"), () => {
+      const err = maybeScenarioError("adminExternalAccounts.lookup");
+      if (err) return err;
+      return HttpResponse.json({ account: null });
+    }),
+
+    "adminExternalAccounts.link": http.post(url("adminExternalAccounts.link"), ({ params }) => {
+      const err = maybeScenarioError("adminExternalAccounts.link");
+      if (err) return err;
+      return HttpResponse.json({ id: parsePositiveParam(params.id, 301) });
+    }),
+
+    "adminExternalAccounts.unlink": http.delete(
+      url("adminExternalAccounts.unlink"),
+      ({ params }) => {
+        const err = maybeScenarioError("adminExternalAccounts.unlink");
+        if (err) return err;
+        return HttpResponse.json({ id: parsePositiveParam(params.id, 301) });
       },
     ),
 
@@ -1157,6 +1350,38 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
           revision,
         }),
       );
+    }),
+
+    "hierarchy.get": http.get(url("hierarchy.get"), () => {
+      return maybeScenarioError("hierarchy.get") ?? HttpResponse.json(hierarchy);
+    }),
+
+    "hierarchy.update": http.put(url("hierarchy.update"), async ({ request }) => {
+      const error = maybeScenarioError("hierarchy.update");
+      if (error) return error;
+      const patch = updateHierarchyBodySchema.safeParse(await readJsonRecord(request));
+      if (!patch.success)
+        return HttpResponse.json(createErrorEnvelope("validation"), { status: 422 });
+      if (patch.data.revision !== hierarchy.revision) {
+        return HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), {
+          status: 409,
+        });
+      }
+      const { levels, systems } = patch.data;
+      hierarchy = {
+        ...hierarchy,
+        levels: levels ?? hierarchy.levels,
+        systems: hierarchy.systems.map((system) => ({
+          ...system,
+          patterns: systems?.[system.code]?.patterns ?? system.patterns,
+        })),
+        revision: hierarchy.revision + 1,
+      };
+      return HttpResponse.json(hierarchy);
+    }),
+
+    "hierarchy.preview": http.post(url("hierarchy.preview"), () => {
+      return maybeScenarioError("hierarchy.preview") ?? HttpResponse.json({ systems: [] });
     }),
 
     "setup.get": http.get(url("setup.get"), () => {

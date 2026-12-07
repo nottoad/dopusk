@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Connector, ConnectorAccount, ExternalRef } from "../src/connector";
-import { ConnectorError } from "../src/error";
+import { ConnectorError, type ConnectorErrorReason } from "../src/error";
 
 export interface ConnectorFixtureOptions {
   // 1-based page of `listObjects` and `listMembers` that fails with a server error;
@@ -22,8 +22,14 @@ export type ConnectorFixtureFactory<TRef extends ExternalRef = ExternalRef> = (
   options?: ConnectorFixtureOptions,
 ) => ConnectorFixture<TRef> | Promise<ConnectorFixture<TRef>>;
 
+interface ConnectorContractOptions {
+  readonly unlistedObjectReason?: ConnectorErrorReason;
+  readonly paginated?: boolean;
+}
+
 export function runConnectorContract<TRef extends ExternalRef>(
   factory: ConnectorFixtureFactory<TRef>,
+  { unlistedObjectReason, paginated = true }: ConnectorContractOptions = {},
 ): void {
   describe("connector contract", () => {
     it("describe() names the type and capabilities, and its external_ref schema requires `object`", async () => {
@@ -68,11 +74,21 @@ export function runConnectorContract<TRef extends ExternalRef>(
       await expect(connector.revoke(account, ref)).resolves.toMatchObject({ result: "already" });
     });
 
-    it("revoke on a missing object is `already`", async () => {
+    const revokeMissingObject = unlistedObjectReason
+      ? `revoke on an unlisted object is \`permanent\` with \`${unlistedObjectReason}\``
+      : "revoke on a missing object is `already`";
+    it(revokeMissingObject, async () => {
       const { connector, missingRef, account } = await factory();
-      await expect(connector.revoke(account, missingRef)).resolves.toMatchObject({
-        result: "already",
-      });
+      if (unlistedObjectReason) {
+        await expect(connector.revoke(account, missingRef)).rejects.toMatchObject({
+          kind: "permanent",
+          reason: unlistedObjectReason,
+        });
+      } else {
+        await expect(connector.revoke(account, missingRef)).resolves.toMatchObject({
+          result: "already",
+        });
+      }
     });
 
     it("revoke for a missing account is `already`", async () => {
@@ -100,21 +116,24 @@ export function runConnectorContract<TRef extends ExternalRef>(
       await expect(call).rejects.toMatchObject({ kind: "permanent", reason: "account_missing" });
     });
 
-    it("grant on a missing object is `permanent` with `group_missing`", async () => {
+    const missingObjectReason = unlistedObjectReason ?? "group_missing";
+    it(`grant on a missing object is \`permanent\` with \`${missingObjectReason}\``, async () => {
       const { connector, missingRef, account } = await factory();
       const call = connector.grant(account, missingRef);
       await expect(call).rejects.toBeInstanceOf(ConnectorError);
-      await expect(call).rejects.toMatchObject({ kind: "permanent", reason: "group_missing" });
+      await expect(call).rejects.toMatchObject({ kind: "permanent", reason: missingObjectReason });
     });
 
-    it("a failing later page makes listObjects and listMembers fail instead of returning a truncated list", async () => {
-      const { connector, ref } = await factory({ failOnPage: 2 });
-      const objects = connector.listObjects();
-      await expect(objects).rejects.toBeInstanceOf(ConnectorError);
-      await expect(objects).rejects.toMatchObject({ kind: "retryable" });
-      const members = connector.listMembers(ref.object);
-      await expect(members).rejects.toBeInstanceOf(ConnectorError);
-      await expect(members).rejects.toMatchObject({ kind: "retryable" });
-    });
+    if (paginated) {
+      it("a failing later page makes listObjects and listMembers fail instead of returning a truncated list", async () => {
+        const { connector, ref } = await factory({ failOnPage: 2 });
+        const objects = connector.listObjects();
+        await expect(objects).rejects.toBeInstanceOf(ConnectorError);
+        await expect(objects).rejects.toMatchObject({ kind: "retryable" });
+        const members = connector.listMembers(ref.object);
+        await expect(members).rejects.toBeInstanceOf(ConnectorError);
+        await expect(members).rejects.toMatchObject({ kind: "retryable" });
+      });
+    }
   });
 }

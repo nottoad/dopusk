@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 const TAG = /^v(\d{4})\.([1-9]|1[0-2])\.([1-9]\d*)$/;
@@ -145,7 +146,7 @@ function section(commit: Commit): string {
   return SECTIONS.some(([key]) => key === type) ? type : "maintenance";
 }
 
-function renderNotes(
+function renderChanges(
   release: Release,
   commits: readonly Commit[],
   addedMigrations: readonly string[],
@@ -156,7 +157,7 @@ function renderNotes(
     const key = section(commit);
     groups.set(key, [...(groups.get(key) ?? []), `- ${commit.subject}`]);
   }
-  const out: string[] = [`Changes since ${release.previous}.`, ""];
+  const out: string[] = [`<details><summary>All changes since ${release.previous}</summary>`, ""];
   for (const [key, title] of SECTIONS) {
     const lines = groups.get(key);
     if (lines) out.push(`## ${title}`, "", ...lines, "");
@@ -177,8 +178,11 @@ function renderNotes(
     out.push(
       `Database migrations: ${names}. Rolling back to an earlier version needs a restore from a backup.`,
       "",
+      "Rollback without restore: no",
+      "",
     );
   }
+  out.push("</details>", "");
   return out.join("\n");
 }
 
@@ -193,12 +197,65 @@ function gitLines(cwd: string, ...args: string[]): string[] {
   return res.out.split("\n").filter(Boolean);
 }
 
+function hasBalancedDetails(notes: string): boolean {
+  const html = Bun.markdown.html(notes);
+  const tokens = /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+  let depth = 0;
+  for (const [, closing, tag] of html.matchAll(tokens)) {
+    if (tag?.toLowerCase() !== "details") continue;
+    depth += closing ? -1 : 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+function readWrittenNotes(cwd: string, sha: string, version: string): string {
+  const path = `docs/releases/${version}.md`;
+  const result = git(cwd, "show", `${sha}:${path}`);
+  if (!result.ok) {
+    throw new ReleaseRefused(
+      `Missing ${path} at the release commit. Add it in the release pull request.`,
+    );
+  }
+  const required = ["Release notes", "Upgrade notes"];
+  const boundary = `Release artifacts ${crypto.randomUUID()}`;
+  const recognized = [...required, boundary];
+  const omit = () => "";
+  const headings = new Set(
+    Bun.markdown
+      .render(`${result.out.trimEnd()}\n\n## ${boundary}\n`, {
+        heading(text, { level }) {
+          return level === 2 && recognized.includes(text) ? `${text}\n` : "";
+        },
+        paragraph: omit,
+        blockquote: omit,
+        list: omit,
+        code: omit,
+        html: omit,
+        table: omit,
+      })
+      .split("\n"),
+  );
+  if (!headings.has(boundary)) {
+    throw new ReleaseRefused(`${path} leaves a Markdown or HTML block open before Artifacts.`);
+  }
+  if (!hasBalancedDetails(result.out)) {
+    throw new ReleaseRefused(`${path} has unbalanced <details> tags.`);
+  }
+  for (const heading of required) {
+    if (!headings.has(heading)) {
+      throw new ReleaseRefused(`${path} is missing the ## ${heading} heading.`);
+    }
+  }
+  return result.out;
+}
+
 export function planRelease(
   cwd: string,
   ref: string,
   sha: string,
   now: Date,
-): { release: Release; notes: string } {
+): { release: Release; notes: string; changes: string } {
   if (!ref.startsWith(HEADS)) {
     throw new ReleaseRefused(`release from a branch, not ${ref}`);
   }
@@ -221,6 +278,7 @@ export function planRelease(
     branchTags: onBranch ? gitLines(cwd, "tag", "--merged", remote) : [],
     migrations: changed([]),
   });
+  const notes = readWrittenNotes(cwd, sha, release.version);
   const commits = previous
     ? git(cwd, "log", "--no-merges", "--format=%s%x1f%b%x1e", `${previous}..${sha}`)
         .out.split("\x1e")
@@ -231,7 +289,7 @@ export function planRelease(
           return { subject, body };
         })
     : [];
-  return { release, notes: renderNotes(release, commits, changed(["--diff-filter=A"])) };
+  return { release, notes, changes: renderChanges(release, commits, changed(["--diff-filter=A"])) };
 }
 
 if (import.meta.main) {
@@ -245,16 +303,24 @@ if (import.meta.main) {
   });
   if (!values.ref || !values.sha || !values.notes) {
     console.error(
-      "Usage: bun scripts/release/plan.ts --ref refs/heads/<branch> --sha <commit> --notes <path>",
+      "Usage: bun scripts/release/plan.ts --ref refs/heads/<branch> --sha <commit> --notes <directory>",
     );
     process.exit(2);
   }
   try {
-    const { release, notes } = planRelease(process.cwd(), values.ref, values.sha, new Date());
-    writeFileSync(values.notes, notes);
+    const { release, notes, changes } = planRelease(
+      process.cwd(),
+      values.ref,
+      values.sha,
+      new Date(),
+    );
+    mkdirSync(values.notes, { recursive: true });
+    writeFileSync(join(values.notes, "notes.md"), notes);
+    writeFileSync(join(values.notes, "changes.md"), changes);
     console.log(`version=${release.version}`);
     console.log(`tag=${release.tag}`);
     console.log(`latest=${release.latest}`);
+    console.log(`previous=${release.previous ?? ""}`);
   } catch (error) {
     if (!(error instanceof ReleaseRefused)) throw error;
     console.error(`::error::${error.message}`);

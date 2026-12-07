@@ -43,6 +43,7 @@ export const metrics = {
   "metrics.metric.offboardingMedian": "Оффбординг, медиана",
   "metrics.metric.weekExtra": "Неделя с\u00a0{date}: лишнее право",
   "metrics.metric.weekMissing": "Неделя с\u00a0{date}: отсутствующее право",
+  "metrics.metric.weekObject": "Неделя с\u00a0{date}: настройки группы",
   "metrics.metric.catalogChanges": "Изменения",
   "metrics.metric.importOrphans": "Учётки без привязки",
   "metrics.metric.importExtra": "Лишние права",

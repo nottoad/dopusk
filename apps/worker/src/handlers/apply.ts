@@ -14,6 +14,8 @@ import {
   flushTransactionAuditLogs,
   type OutboxFailureInfo,
   type OutboxRegistry,
+  outboxIdempotencyKey,
+  resolveEffectiveReconcileMode,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
@@ -115,9 +117,19 @@ export function registerApplyHandler(
         committedTrx = trx;
         const entitlement = await trx
           .selectFrom("entitlement")
-          .select(["id", "system_id", "code", "name", "external_ref", "revision"])
+          .select([
+            "id",
+            "system_id",
+            "code",
+            "name",
+            "external_ref",
+            "revision",
+            "reconcile_mode",
+            "retired_at",
+          ])
           .where("id", "=", task.entitlementId)
-          .forUpdate()
+          // Reconciliation can still insert rows that reference this entitlement.
+          .forNoKeyUpdate()
           .executeTakeFirst();
 
         if (!entitlement) {
@@ -136,6 +148,75 @@ export function registerApplyHandler(
           throw new TaskError("permanent", `Target system ${entitlement.system_id} not found`, {
             code: "unknown",
           });
+        }
+
+        const drift = await trx
+          .selectFrom("drift_event")
+          .select(["id", "last_error"])
+          .where("entitlement_id", "=", entitlement.id)
+          .where("kind", "=", "object")
+          .where("resolved_at", "is", null)
+          .forUpdate()
+          .executeTakeFirst();
+        const currentTask = await trx
+          .selectFrom("outbox_task")
+          .select("requested_by")
+          .where("id", "=", task.id)
+          .executeTakeFirst();
+        const requestedBy = currentTask === undefined ? task.requestedBy : currentTask.requested_by;
+        const auditContext = {
+          taskId: Number(task.id),
+          entitlementId: Number(entitlement.id),
+          entitlementCode: entitlement.code,
+          entitlementName: entitlement.name,
+          systemCode: system.code,
+          systemName: system.name,
+        };
+        if (requestedBy === null) {
+          if (!drift) {
+            return { result: "skipped" as const };
+          }
+          const systemCeiling =
+            deps.config.systems.find((entry) => entry.code === system.code)?.reconcileCeiling ??
+            "observe";
+          const effective = resolveEffectiveReconcileMode({
+            entitlementMode: entitlement.reconcile_mode,
+            systemCeiling,
+            globalCeiling: deps.config.reconcileCeiling,
+          });
+          if (effective.mode !== "enforce") {
+            await audit(
+              trx,
+              SYSTEM_ACTOR,
+              {
+                action: AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
+                objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                objectId: Number(drift.id),
+                details: {
+                  ...auditContext,
+                  operation: task.operation,
+                  mode: "automatic",
+                  skipReason: effective.reason,
+                  entitlementMode: entitlement.reconcile_mode,
+                  systemCeiling,
+                  effectiveMode: effective.mode,
+                  ...(deps.config.reconcileCeiling !== undefined
+                    ? { globalCeiling: deps.config.reconcileCeiling }
+                    : {}),
+                },
+              },
+              { clock: ctx.clock, secretValues },
+            );
+            return { result: "skipped" as const, reason: effective.reason };
+          }
+          if (
+            drift.last_error !== null ||
+            entitlement.retired_at !== null ||
+            task.idempotencyKey !==
+              outboxIdempotencyKey.applyEntitlement(entitlement.id, entitlement.revision)
+          ) {
+            return { result: "skipped" as const };
+          }
         }
 
         let connector: Connector;
@@ -186,6 +267,31 @@ export function registerApplyHandler(
           toTaskError(error, secretValues, system.code);
         }
 
+        if (drift) {
+          const resolution = applied.result === "changed" ? "enforced" : "disappeared";
+          await trx
+            .updateTable("drift_event")
+            .set({ resolved_at: ctx.clock.now(), resolution, last_error: null })
+            .where("id", "=", drift.id)
+            .execute();
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.DRIFT_RESOLVED,
+              objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+              objectId: Number(drift.id),
+              details: {
+                ...auditContext,
+                reason: resolution === "enforced" ? "reconcile_enforced" : "disappeared",
+                result: applied.result,
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+        }
+
         if (applied.result === "already") {
           return {
             result: "already" as const,
@@ -204,11 +310,11 @@ export function registerApplyHandler(
         };
 
         let actorName = "system";
-        if (task.requestedBy !== null) {
+        if (requestedBy !== null) {
           const requester = await trx
             .selectFrom("person")
             .select(["full_name", "login"])
-            .where("id", "=", task.requestedBy)
+            .where("id", "=", requestedBy)
             .executeTakeFirst();
           if (requester) {
             actorName = requester.full_name.trim() || requester.login;
@@ -288,11 +394,25 @@ export function registerApplyHandler(
 
       const entitlement = await trx
         .selectFrom("entitlement")
-        .select(["id", "name", "system_id"])
+        .select(["id", "name", "system_id", "revision"])
         .where("id", "=", task.entitlementId)
         .executeTakeFirst();
       if (!entitlement) {
         return;
+      }
+
+      if (
+        task.requestedBy !== null ||
+        task.idempotencyKey ===
+          outboxIdempotencyKey.applyEntitlement(entitlement.id, entitlement.revision)
+      ) {
+        await trx
+          .updateTable("drift_event")
+          .set({ last_error: reasonCode })
+          .where("entitlement_id", "=", entitlement.id)
+          .where("kind", "=", "object")
+          .where("resolved_at", "is", null)
+          .execute();
       }
 
       const system = await trx

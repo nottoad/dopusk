@@ -32,28 +32,32 @@ import {
 import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { useApplyWait } from "../../lib/useApplyWait";
 import {
   adminCatalogQueryOptions,
+  adminCatalogTagsQueryOptions,
   adminEntitlementQueryOptions,
   applyEntitlementMutationOptions,
   catalogKeys,
   deleteEntitlementMutationOptions,
+  effectiveSettingsQueryOptions,
   meQueryOptions,
   restoreEntitlementMutationOptions,
   retireEntitlementMutationOptions,
   systemsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
+import { CatalogItemSummary, type CatalogRowHeader } from "../catalog/CatalogItemSummary";
+import { CatalogTagFilter } from "../catalog/CatalogTagChips";
+import { selectedCatalogTags, toggleCatalogTag } from "../catalog/catalogTags";
 import {
   CATALOG_ADMIN_GROUP_MODE_STORAGE_KEY,
   CATALOG_GROUP_THRESHOLD,
   type CatalogGroupMode,
   groupCatalogRows,
-  parseAccessCode,
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "../catalog/grouping";
@@ -77,10 +81,12 @@ import {
 export interface CatalogAdminFilters {
   q?: string;
   system?: string;
+  tag?: string | string[];
   draft?: boolean;
   notRequestable?: boolean;
   noOwners?: boolean;
   noDescription?: boolean;
+  noTags?: boolean;
   notApplied?: boolean;
   retired?: boolean;
 }
@@ -88,6 +94,7 @@ export interface CatalogAdminFilters {
 export interface CatalogAdminListViewProps {
   filters: CatalogAdminFilters;
   onFiltersChange: (next: CatalogAdminFilters, replace?: boolean) => void;
+  tabs?: ReactNode;
 }
 
 const QUICK_FILTER_KEYS = [
@@ -95,6 +102,7 @@ const QUICK_FILTER_KEYS = [
   "notRequestable",
   "noOwners",
   "noDescription",
+  "noTags",
   "notApplied",
 ] as const;
 type QuickFilterKey = "all" | (typeof QUICK_FILTER_KEYS)[number];
@@ -158,7 +166,11 @@ function ApplyTaskPoller({
   return null;
 }
 
-export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminListViewProps) {
+export function CatalogAdminListView({
+  filters,
+  onFiltersChange,
+  tabs,
+}: CatalogAdminListViewProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
@@ -166,13 +178,30 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
 
   const meQuery = useQuery(meQueryOptions());
   const me = meQuery.data;
+  const settings = useQuery(effectiveSettingsQueryOptions()).data;
   const isAdmin = me?.role === "admin";
   const canViewSection = Boolean(me && (me.role === "admin" || me.owns.length > 0));
+  const tagsQuery = useQuery({
+    ...adminCatalogTagsQueryOptions({
+      system: filters.system,
+      retired: filters.retired ? undefined : false,
+    }),
+    enabled: isAdmin,
+  });
+  const handleToggleTag = useCallback(
+    (tag: string) => {
+      const next = toggleCatalogTag(selectedCatalogTags(filters.tag), tag);
+      onFiltersChange({ ...filters, tag: next, noTags: next ? undefined : filters.noTags });
+    },
+    [filters, onFiltersChange],
+  );
 
   const apiQuery: AdminCatalogListQuery = useMemo(
     () => ({
       q: filters.q || undefined,
       system: filters.system || undefined,
+      tag: filters.tag,
+      noTags: filters.noTags,
       draft: filters.draft ? true : undefined,
       requestable: filters.notRequestable ? false : undefined,
       noOwners: filters.noOwners ? true : undefined,
@@ -207,6 +236,8 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
   const hasActiveFilters = Boolean(
     filters.q ||
       filters.system ||
+      filters.tag?.length ||
+      filters.noTags ||
       filters.draft ||
       filters.notRequestable ||
       filters.noOwners ||
@@ -291,6 +322,8 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
       notRequestable: next === "notRequestable" ? true : undefined,
       noOwners: next === "noOwners" ? true : undefined,
       noDescription: next === "noDescription" ? true : undefined,
+      noTags: next === "noTags" ? true : undefined,
+      tag: next === "noTags" ? undefined : filters.tag,
       notApplied: next === "notApplied" ? true : undefined,
     });
   };
@@ -469,6 +502,9 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     (i) => !i.retired && i.applyState === "failed" && !applyTaskIds[i.id],
   ).length;
 
+  const shouldGroup = items.length >= CATALOG_GROUP_THRESHOLD;
+  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+
   const columns = useMemo(() => {
     const baseCols = [
       ...(isAdmin
@@ -507,7 +543,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
         header: () => t("catalogAdmin.colResource"),
         cell: ({ row }) => {
           const item = row.original;
-          const role = parseAccessCode(item.code).role;
           return (
             <div className="cell-cut">
               <div className="row gap-ui-12 min-w-0">
@@ -518,23 +553,17 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                   iconAt={item.system.iconAt}
                   size={32}
                 />
-                <div className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0">
-                  <div className="row flex-wrap gap-2">
-                    <Link to={`/catalog/${item.id}` as "/"} className="b cut row-link">
-                      {item.name}
-                    </Link>
-                    {role ? (
-                      <Tag>
-                        <span className="mono" title={role}>
-                          {role}
-                        </span>
-                      </Tag>
-                    ) : null}
-                    {!item.isRequestable ? <Tag>{t("common.notRequestableTag")}</Tag> : null}
-                  </div>
-                  <span className="sm mu mono whitespace-normal wrap-anywhere">
-                    {item.system.name} · {item.code}
-                  </span>
+                <CatalogItemSummary
+                  item={item}
+                  header={rowHeader}
+                  selectedTags={selectedCatalogTags(filters.tag)}
+                  onToggleTag={handleToggleTag}
+                  className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0 gap-ui-4"
+                  subtitleClassName="sm mu mono whitespace-normal wrap-anywhere"
+                  badges={
+                    !item.isRequestable ? <Tag>{t("common.notRequestableTag")}</Tag> : undefined
+                  }
+                >
                   <span
                     className="sm mu mono whitespace-normal wrap-anywhere catalog-admin-ext-line"
                     title={item.externalObject}
@@ -558,7 +587,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                           }),
                     ]}
                   />
-                </div>
+                </CatalogItemSummary>
               </div>
             </div>
           );
@@ -601,7 +630,9 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
           if (owners.length === 0) {
             return <Tag tone="warn">{t("catalogAdmin.noOwnersBadge")}</Tag>;
           }
-          return <OwnerNames owners={owners} href={`/catalog/${row.original.id}`} />;
+          return (
+            <OwnerNames owners={owners} resourceId={row.original.id} viewer={{ me, settings }} />
+          );
         },
       }),
       columnHelper.display({
@@ -758,12 +789,17 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     allSelected,
     applyErrors,
     applyTaskIds,
+    filters.tag,
+    handleToggleTag,
     isAdmin,
     locale,
+    me,
     navigate,
+    rowHeader,
     selectableItems,
     selectedIds,
     selectedItems.length,
+    settings,
     t,
   ]);
 
@@ -777,7 +813,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
 
   const tableRows = table.getCoreRowModel().rows;
-  const shouldGroup = tableRows.length >= CATALOG_GROUP_THRESHOLD;
   const otherGroupLabel = t("catalogAdmin.groupOther");
 
   const groupedRows = useMemo(() => {
@@ -815,6 +850,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
       <PageHead
         title={isAdmin ? t("catalogAdmin.title") : t("catalogAdmin.ownerTitle")}
         lead={!isAdmin ? t("catalogAdmin.ownerLead") : undefined}
+        tabs={tabs}
         summary={
           meQuery.isLoading || (isAdmin && summaryCatalog.query.isLoading)
             ? { state: "loading", label: t("catalogAdmin.summaryUnit") }
@@ -921,6 +957,11 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
               ))}
             </select>
           </div>
+          <CatalogTagFilter
+            options={tagsQuery.data?.items}
+            selected={selectedCatalogTags(filters.tag)}
+            onToggle={handleToggleTag}
+          />
           <PillGroup
             label={t("catalogAdmin.colState")}
             value={quickFilter}
@@ -931,6 +972,7 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
               { value: "notRequestable", label: t("catalogAdmin.filterNotRequestable") },
               { value: "noOwners", label: t("catalogAdmin.filterNoOwners") },
               { value: "noDescription", label: t("catalogAdmin.filterNoDescription") },
+              { value: "noTags", label: t("catalogAdmin.filterNoTags") },
               { value: "notApplied", label: t("catalogAdmin.filterNotApplied") },
             ]}
           />
@@ -1017,7 +1059,6 @@ export function CatalogAdminListView({ filters, onFiltersChange }: CatalogAdminL
                               <GroupHeader
                                 title={group.title}
                                 count={group.rows.length}
-                                note={group.note}
                                 first={gIdx === 0}
                               />
                             </td>

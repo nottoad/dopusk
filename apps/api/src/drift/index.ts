@@ -6,6 +6,7 @@ import {
   acceptDrift,
   type Clock,
   type DriftNotifier,
+  enforceAccountDrift,
   enforceDrift,
   getReconcileSummary,
   linkExternalAccount,
@@ -15,6 +16,7 @@ import {
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { getAuditCorrelationId } from "../audit";
+import { buildConnectorSchemaMap } from "../catalog/schemas";
 
 export interface DriftHandlersDeps {
   db: DopuskDatabase;
@@ -29,6 +31,7 @@ export interface DriftHandlersDeps {
 export type DriftHandlerKeys =
   | "drift.accept"
   | "drift.enforce"
+  | "drift.enforceAccount"
   | "drift.list"
   | "externalAccounts.link"
   | "reconcile.runs"
@@ -37,6 +40,7 @@ export type DriftHandlerKeys =
 export function createDriftHandlers(
   deps: DriftHandlersDeps,
 ): Pick<ContractHandlers, DriftHandlerKeys> {
+  const schemas = buildConnectorSchemaMap(deps.config.systems);
   const mutationContext = () => ({
     clock: deps.clock,
     correlationId: getAuditCorrelationId(),
@@ -80,6 +84,21 @@ export function createDriftHandlers(
       return enforceDrift(deps.db, actor, params.id, {
         config: deps.config,
         outbox: deps.outbox,
+        schemas,
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+      });
+    },
+    "drift.enforceAccount": async ({ request, params }) => {
+      const actor = await deps.resolveRequestActor(request);
+      if (!deps.outbox) {
+        throw new AppError("internal", "Queue is unavailable");
+      }
+      return enforceAccountDrift(deps.db, actor, params.id, {
+        config: deps.config,
+        outbox: deps.outbox,
+        schemas,
         clock: deps.clock,
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,

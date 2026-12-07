@@ -57,6 +57,7 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
         : (systems[0]?.code ?? "")
       : (search.system ?? "");
   const selectedSystem = systems.find((s) => s.code === selectedSystemCode) ?? systems[0];
+  const isKubernetes = selectedSystem?.type === "kubernetes";
 
   const [report, setReport] = useState<WizardReportState | null>(null);
   const [refreshMutationError, setRefreshMutationError] = useState<ConnectorErrorReason | null>(
@@ -116,12 +117,19 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
     }
   }, [search.step]);
 
+  const groupsLabel = t(
+    isKubernetes ? "catalogImport.step.namespaces" : "catalogImport.step.groups",
+  );
   const progressSteps: ProgressStep[] = useMemo(
     () => [
       {
         id: "groups",
-        label: t("catalogImport.step.groups"),
-        caption: t("catalogImport.step.groupsCaption"),
+        label: groupsLabel,
+        caption: t(
+          isKubernetes
+            ? "catalogImport.step.namespacesCaption"
+            : "catalogImport.step.groupsCaption",
+        ),
         state: search.step === "groups" ? "current" : "done",
       },
       {
@@ -138,13 +146,13 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
         state: search.step === "summary" ? "current" : "upcoming",
       },
     ],
-    [search.step, t],
+    [groupsLabel, isKubernetes, search.step, t],
   );
 
   const stepIndex = search.step === "groups" ? 1 : search.step === "members" ? 2 : 3;
   const activeStepLabel =
     search.step === "groups"
-      ? t("catalogImport.step.groups")
+      ? groupsLabel
       : search.step === "members"
         ? t("catalogImport.step.members")
         : t("catalogImport.step.summary");
@@ -176,12 +184,14 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
         <PageHead
           crumbs={
             <>
-              <Link to="/admin/catalog">{t("catalogAdmin.title")}</Link>
+              <Link to="/catalog" search={{ tab: "manage" }}>
+                {t("catalogAdmin.title")}
+              </Link>
               <span aria-hidden="true">/</span>
               <span>{t("catalogImport.crumbsCurrent")}</span>
             </>
           }
-          title={t("catalogImport.title")}
+          title={t(isKubernetes ? "catalogImport.kubernetesTitle" : "catalogImport.title")}
           lead={t("catalogImport.lead")}
           who={
             <div className="grow shrink basis-full text-ink">
@@ -265,6 +275,7 @@ export function CatalogImportView({ search, onSearchChange }: CatalogImportViewP
           <CatalogImportMembersStep
             entitlementIds={search.entitlement ?? []}
             systemName={selectedSystem?.name ?? selectedSystemCode}
+            isKubernetes={isKubernetes}
             hasGroupsReport={Boolean(report?.groupsReport)}
             isRefreshingSnapshot={isRefreshingSnapshot}
             refreshErrorCode={refreshErrorCode}

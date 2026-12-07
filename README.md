@@ -45,20 +45,30 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 
 ## Features
 
-- **Access catalog** — systems and entitlements with owners, classes and expiry rules.
-- **Multi-item requests** — one or two approval steps; you can never approve your own request.
-- **Automatic grant and revoke** through connectors; expiry, when set, is strict.
-- **Onboarding and offboarding** in a single operation.
-- **Reconciliation** — dopusk is the source of truth; drift is reported (`observe`) or fixed (`enforce`).
-- **Append-only audit log** enforced by database roles and a trigger.
-- **Web panel** in English and Russian, light and dark themes.
+- **Home** — open work tools from active grants with links in one launcher, pin frequent tiles in the browser and jump to waiting approvals or expiring access from **Now**.
+- **Access catalog & requests** — systems, owners, tags, approval classes, coverage links and expiry rules in one place; add multiple items to a request, for yourself or someone else.
+- **Approvals & auto-approval** — one or two steps with separation of duties and email or messenger notifications; optionally auto-approve step one when an owner requests their standard item for someone else.
+- **Expiry & revocation** — extension reminders, early give-up and grant level changes; expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`, while onboarding and offboarding run in one flow.
+- **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.
+- **Catalog & member import** — import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then roll out from `observe` to `enforce`.
+- **Hash-chained audit log** — each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.
+- **MCP adapter** — optional stdio and HTTP server with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit ([MCP server](docs/MCP.md)).
+- **Out of the SSO path** — if dopusk is down, granted access keeps working; connector secrets stay isolated in `worker` and never enter the database.
 
 ## Connectors
 
-Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic.
+Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. OIDC sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [Installation](docs/INSTALL.md)).
 
-- **Keycloak** — groups, group roles, membership and accounts. OIDC sign-in uses Keycloak ([Installation](docs/INSTALL.md)).
-- **GitLab** — project and group members with expiry, users.
+- **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
+- **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
+- **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import.
+- **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
+- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked.
+- **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
+- **Tailscale** — scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.
+- **Headscale** — scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.
+- **SSH certificates** — short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.
+- **WireGuard / AmneziaWG** — peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.
 - **Connector kit** — extensible interface (`packages/connector-kit`) for adding more systems.
 
 ## Architecture
@@ -159,6 +169,7 @@ Full documentation index by audience: [docs/README.md](docs/README.md).
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | system architecture, data model, state machines, reliability, connectors, risks |
 | [adr/](docs/adr/) | architecture decision records |
 | [API.md](docs/API.md) | canonical HTTP routes and error envelope |
+| [MCP.md](docs/MCP.md) | optional stdio and HTTP MCP adapter, scoped credentials and tools |
 | [STACK.md](docs/STACK.md) | stack and pinned versions |
 | [TESTING.md](docs/TESTING.md) | test policy and minimum automated test scope |
 | [UI.md](docs/UI.md) | web panel tokens, surfaces, components, page templates, screen behavior, graphics |

@@ -23,6 +23,7 @@ export const FAKE_CONNECTOR_SCHEMA: ConnectorSchema<FakeExternalRef> = {
 };
 
 export interface FakeConnectorOptions {
+  readonly capabilities?: ConnectorSchema["capabilities"];
   readonly accounts?: readonly ConnectorAccount[];
   // object → group name
   readonly groups?: Readonly<Record<string, string>>;
@@ -69,6 +70,7 @@ export class FakeConnector implements Connector<FakeExternalRef> {
 
   private readonly pageSize: number;
   private readonly failOnPage: number | undefined;
+  private readonly capabilities: ConnectorSchema["capabilities"];
 
   constructor(options: FakeConnectorOptions = {}) {
     for (const account of options.accounts ?? []) {
@@ -85,10 +87,11 @@ export class FakeConnector implements Connector<FakeExternalRef> {
     }
     this.pageSize = options.pageSize ?? 2;
     this.failOnPage = options.failOnPage;
+    this.capabilities = options.capabilities ?? FAKE_CONNECTOR_SCHEMA.capabilities;
   }
 
   describe(): ConnectorSchema<FakeExternalRef> {
-    return FAKE_CONNECTOR_SCHEMA;
+    return { ...FAKE_CONNECTOR_SCHEMA, capabilities: this.capabilities };
   }
 
   async check(): Promise<ConnectionCheck> {

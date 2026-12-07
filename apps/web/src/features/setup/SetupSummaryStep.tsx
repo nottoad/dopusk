@@ -18,9 +18,11 @@ import { useI18n } from "../../lib/i18n";
 import {
   adminSettingsQueryOptions,
   completeSetupMutationOptions,
+  meQueryOptions,
   reconcileSummaryQueryOptions,
   setupKeys,
 } from "../../services";
+import { linkInText, PersonLink } from "../links";
 import { useSignInLabels } from "../settings/SignInGroup";
 import { BlockErrorState } from "../shell/StateScreens";
 import { HelpPanel, StepActions, StepFrame } from "./SetupLayout";
@@ -62,6 +64,7 @@ export function SetupSummaryStep({
   const { productName } = useRouteContext({ from: "__root__" });
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQueryOptions());
   const labels = useSignInLabels();
   const settingsQuery = useQuery(adminSettingsQueryOptions());
   const driftQuery = useQuery(reconcileSummaryQueryOptions());
@@ -131,7 +134,15 @@ export function SetupSummaryStep({
     {
       id: "sign-in",
       label: t("setup.step.signIn"),
-      facts: signInFacts,
+      facts: settingsQuery.data?.telemetry
+        ? `${signInFacts} · ${t(
+            !settingsQuery.data.settings.telemetry.enabled ||
+              settingsQuery.data.telemetry.reason === "config" ||
+              settingsQuery.data.telemetry.reason === "stand"
+              ? "settings.telemetry.summaryOff"
+              : "settings.telemetry.summaryOn",
+          )}`
+        : signInFacts,
       status: statuses["sign-in"],
       href: stepHref("sign-in"),
     },
@@ -228,13 +239,16 @@ export function SetupSummaryStep({
             </span>
           </div>
         ) : null}
-        {completed && state.completedBy ? (
+        {state.completedAt && state.completedBy ? (
           <div className="sunk setup-note">
             <span className="sm">
-              {t("setup.summary.finishedNote", {
-                date: formatDate(state.completedAt as string, locale, "short"),
-                person: state.completedBy.fullName,
-              })}
+              {linkInText(
+                t("setup.summary.finishedNote", {
+                  date: formatDate(state.completedAt, locale, "short"),
+                }),
+                "person",
+                <PersonLink person={state.completedBy} viewer={{ me }} variant="inline" />,
+              )}
             </span>
           </div>
         ) : null}
@@ -271,7 +285,7 @@ export function SetupSummaryStep({
                     count: formatNumber(state.catalog.notRequestable, locale),
                   })}{" "}
                   ·{" "}
-                  <Link to="/admin/catalog" search={{ notRequestable: true }}>
+                  <Link to="/catalog" search={{ tab: "manage", notRequestable: true }}>
                     {t("nav.catalogAdmin")}
                   </Link>
                 </>

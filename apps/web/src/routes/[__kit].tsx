@@ -15,6 +15,9 @@ import {
   CountBadge,
   DateField,
   EmptyState,
+  ExternalLinkIcon,
+  GroupHeader,
+  HomeIcon,
   MiniProgress,
   MoreHorizontalIcon,
   PageHead,
@@ -24,8 +27,11 @@ import {
   PanelFooter,
   PanelHeader,
   PillGroup,
+  PinIcon,
   ProgressSteps,
   RadioGroup,
+  ResourceTile,
+  ResourceTiles,
   SelectField,
   StatusBadge,
   Summary,
@@ -44,8 +50,9 @@ import {
   useToast,
 } from "@dopusk/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { EntityLink, type EntityLinkViewer, PersonLink } from "../features/links";
 import { useI18n } from "../lib/i18n";
 
 const LazyDataLayerShowcase = import.meta.env.DEV
@@ -81,6 +88,10 @@ interface SampleGrantRow {
 
 const SAMPLE_DATE = new Date("2026-11-27T12:40:05Z");
 const MAX_EXPIRY_DATE = new Date("2027-02-25T00:00:00Z");
+const linkViewer: EntityLinkViewer = {
+  me: { role: "user", person: { id: 1 } },
+  settings: { accessVisibility: "all", requestVisibility: "all" },
+};
 
 const SIZE_SAMPLES = [
   {
@@ -242,6 +253,271 @@ const SAMPLE_ROWS: readonly SampleGrantRow[] = [
   },
 ];
 
+interface SampleResourceTile {
+  id: string;
+  name: string;
+  host: string;
+  href: string;
+  group: "apps" | "gitlab";
+  glyph: number;
+  rolesCount: number;
+  expiringDays: number | null;
+}
+
+const SAMPLE_TILES: readonly SampleResourceTile[] = [
+  {
+    id: "grafana",
+    name: "Grafana",
+    host: "grafana.example.com",
+    href: "https://grafana.example.com",
+    group: "apps",
+    glyph: 7,
+    rolesCount: 2,
+    expiringDays: 3,
+  },
+  {
+    id: "airflow",
+    name: "Airflow",
+    host: "airflow.example.com",
+    href: "https://airflow.example.com",
+    group: "apps",
+    glyph: 4,
+    rolesCount: 1,
+    expiringDays: null,
+  },
+  {
+    id: "kibana-prod",
+    name: "Kibana — prod",
+    host: "kibana.prod.example.com",
+    href: "https://kibana.prod.example.com",
+    group: "apps",
+    glyph: 6,
+    rolesCount: 1,
+    expiringDays: null,
+  },
+  {
+    id: "kibana-stage",
+    name: "Kibana — stage",
+    host: "kibana.stage.example.com",
+    href: "https://kibana.stage.example.com",
+    group: "apps",
+    glyph: 6,
+    rolesCount: 1,
+    expiringDays: null,
+  },
+  {
+    id: "long-service",
+    name: "Observability metrics and tracing portal",
+    host: "observability-metrics.example.com/dashboards/overview",
+    href: "https://observability-metrics.example.com/dashboards/overview",
+    group: "apps",
+    glyph: 9,
+    rolesCount: 3,
+    expiringDays: null,
+  },
+  {
+    id: "gl-api",
+    name: "platform/api",
+    host: "git.example.com/platform/api",
+    href: "https://git.example.com/platform/api",
+    group: "gitlab",
+    glyph: 3,
+    rolesCount: 1,
+    expiringDays: 5,
+  },
+  {
+    id: "gl-deploy",
+    name: "tools/deploy",
+    host: "git.example.com/tools/deploy",
+    href: "https://git.example.com/tools/deploy",
+    group: "gitlab",
+    glyph: 3,
+    rolesCount: 1,
+    expiringDays: null,
+  },
+];
+
+function ResourceTilesShowcase() {
+  const { t, locale } = useI18n();
+  const [tilesMode, setTilesMode] = useState<"tiles" | "skeleton" | "empty">("tiles");
+  const [pinnedIds, setPinnedIds] = useState<readonly string[]>(["grafana", "gl-api"]);
+  const pinButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const id = pendingFocusId.current;
+    if (!id) return;
+    pendingFocusId.current = null;
+    pinButtonRefs.current.get(id)?.focus();
+  }, [pinnedIds]);
+
+  const togglePin = (id: string) => {
+    pendingFocusId.current = id;
+    setPinnedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const renderTile = (tile: SampleResourceTile) => {
+    const pinned = pinnedIds.includes(tile.id);
+    const expiringDaysText =
+      tile.expiringDays !== null ? formatUnitDays(tile.expiringDays, locale) : undefined;
+    const rolesLabel =
+      tile.rolesCount > 1
+        ? selectPlural(tile.rolesCount, locale, {
+            one: t("kit.tiles.rolesOne", { count: tile.rolesCount }),
+            few: t("kit.tiles.rolesFew", { count: tile.rolesCount }),
+            many: t("kit.tiles.rolesOther", { count: tile.rolesCount }),
+            other: t("kit.tiles.rolesOther", { count: tile.rolesCount }),
+          })
+        : undefined;
+
+    return (
+      <ResourceTile
+        key={tile.id}
+        name={tile.name}
+        host={tile.host}
+        href={tile.href}
+        openLabel={t("kit.tiles.openAria", { resource: tile.name })}
+        glyph={tile.glyph}
+        expiringLabel={expiringDaysText}
+        expiringTitle={
+          expiringDaysText ? t("kit.tiles.expiringTitle", { days: expiringDaysText }) : undefined
+        }
+        rolesLabel={rolesLabel}
+        pinned={pinned}
+        pinLabel={
+          pinned
+            ? t("kit.tiles.unpinAria", { resource: tile.name })
+            : t("kit.tiles.pinAria", { resource: tile.name })
+        }
+        pinTitle={pinned ? t("kit.tiles.unpinTitle") : t("kit.tiles.pinTitle")}
+        onTogglePin={() => togglePin(tile.id)}
+        pinButtonRef={(node) => {
+          if (node) {
+            pinButtonRefs.current.set(tile.id, node);
+          } else {
+            pinButtonRefs.current.delete(tile.id);
+          }
+        }}
+      />
+    );
+  };
+
+  const pinnedTiles = SAMPLE_TILES.filter((tile) => pinnedIds.includes(tile.id));
+  const appTiles = SAMPLE_TILES.filter(
+    (tile) => tile.group === "apps" && !pinnedIds.includes(tile.id),
+  );
+  const gitlabTiles = SAMPLE_TILES.filter(
+    (tile) => tile.group === "gitlab" && !pinnedIds.includes(tile.id),
+  );
+
+  const groups = [
+    {
+      id: "pinned",
+      title: t("kit.tiles.grpPinned"),
+      note: t("kit.tiles.grpPinnedNote"),
+      tiles: pinnedTiles,
+    },
+    {
+      id: "apps",
+      title: t("kit.tiles.grpApps"),
+      note: t("kit.tiles.grpAppsNote"),
+      tiles: appTiles,
+    },
+    {
+      id: "gitlab",
+      title: t("kit.tiles.grpGitlab"),
+      note: t("kit.tiles.grpGitlabNote"),
+      tiles: gitlabTiles,
+    },
+  ].filter((group) => group.tiles.length > 0);
+
+  return (
+    <Panel>
+      <PanelHeader
+        title={t("kit.section.tiles")}
+        subtitle={t("kit.section.tilesSub")}
+        actions={
+          <div className="acts">
+            <Button
+              variant={tilesMode === "tiles" ? "secondary" : "tertiary"}
+              size="sm"
+              onClick={() => setTilesMode("tiles")}
+            >
+              {t("kit.tiles.toggleTiles")}
+            </Button>
+            <Button
+              variant={tilesMode === "empty" ? "secondary" : "tertiary"}
+              size="sm"
+              onClick={() => setTilesMode("empty")}
+            >
+              {t("kit.tiles.toggleEmpty")}
+            </Button>
+            <Button
+              variant={tilesMode === "skeleton" ? "secondary" : "tertiary"}
+              size="sm"
+              onClick={() => setTilesMode("skeleton")}
+            >
+              {t("kit.tiles.toggleSkeleton")}
+            </Button>
+          </div>
+        }
+      />
+      <PanelBody>
+        {tilesMode === "tiles" ? (
+          groups.map((group, idx) => (
+            <div key={group.id}>
+              <GroupHeader
+                title={group.title}
+                count={group.tiles.length}
+                note={group.note}
+                first={idx === 0}
+              />
+              <ResourceTiles>{group.tiles.map(renderTile)}</ResourceTiles>
+            </div>
+          ))
+        ) : (
+          <ResourceTiles
+            loading={tilesMode === "skeleton"}
+            skeletonCount={6}
+            empty={
+              <EmptyState
+                art="empty"
+                title={t("kit.tiles.emptyTitle")}
+                description={t("kit.tiles.emptyBody")}
+                action={
+                  <Button variant="primary" size="sm">
+                    {t("kit.tiles.emptyAction")}
+                  </Button>
+                }
+              />
+            }
+          />
+        )}
+      </PanelBody>
+      <PanelFooter
+        count={
+          tilesMode === "skeleton"
+            ? t("kit.tiles.footerLoading")
+            : t("kit.tiles.footerCount", {
+                count: tilesMode === "empty" ? 0 : SAMPLE_TILES.length,
+              })
+        }
+        note={t("kit.tiles.footerNote")}
+        actions={
+          <div className="row gap-ui-12" aria-hidden="true">
+            <HomeIcon size={16} />
+            <ExternalLinkIcon size={16} />
+            <PinIcon size={16} />
+            <PinIcon size={16} filled />
+          </div>
+        }
+      />
+    </Panel>
+  );
+}
+
 function SummaryShowcase() {
   const { t } = useI18n();
   const summaryLabel = t("kit.section.summary");
@@ -303,6 +579,11 @@ function SummaryShowcase() {
 
 function KitPage() {
   const { t, locale } = useI18n();
+  const linkPerson = {
+    id: 2,
+    login: t("kit.mono.login"),
+    fullName: t("kit.mono.sampleApprover"),
+  };
   const { productName } = Route.useRouteContext();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -506,7 +787,7 @@ function KitPage() {
               void navigate({ search: (prev) => ({ ...prev, tab: nextTab }) })
             }
             items={[
-              { value: "all", label: t("kit.tabs.all"), count: 10 },
+              { value: "all", label: t("kit.tabs.all"), count: 11 },
               { value: "long", label: t("kit.tabs.long"), count: longTags.length },
             ]}
           />
@@ -800,6 +1081,8 @@ function KitPage() {
             <PanelFooter count={t("kit.table.footerCount")} note={t("kit.table.footerNote")} />
           </Panel>
 
+          <ResourceTilesShowcase />
+
           <Panel>
             <PanelHeader title={t("kit.section.overlays")} />
             <PanelBody pad>
@@ -928,6 +1211,23 @@ function KitPage() {
                     );
                   })}
                 </div>
+                <div className="row gap-ui-16 flex-wrap">
+                  <PersonLink
+                    person={linkPerson}
+                    viewer={linkViewer}
+                    avatarSize={24}
+                    variant="who"
+                  />
+                  <PersonLink
+                    person={linkPerson}
+                    viewer={{
+                      ...linkViewer,
+                      settings: { accessVisibility: "admins", requestVisibility: "participants" },
+                    }}
+                    avatarSize={24}
+                    variant="who"
+                  />
+                </div>
               </PanelBody>
             </Panel>
 
@@ -937,6 +1237,12 @@ function KitPage() {
                 subtitle={t("kit.section.systemsSub")}
               />
               <PanelBody pad>
+                <EntityLink
+                  target={{ kind: "resource", id: 10 }}
+                  label={t("kit.mono.sampleResource")}
+                  viewer={linkViewer}
+                  variant="inline"
+                />
                 <div className="col gap-ui-16">
                   <div className="acts">
                     {Array.from({ length: SYSTEM_GLYPHS }, (_, glyph) => (

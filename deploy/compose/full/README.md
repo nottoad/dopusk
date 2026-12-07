@@ -113,8 +113,10 @@ Skip the restore only if the release notes explicitly say `Rollback without rest
 The database lives in the volume `postgres_data`; `docker compose down -v` deletes it together with the realm (`keycloak_data`) and Grafana (`grafana_data`). For a trial, recreating the stack is faster than a restore:
 
 ```sh
-docker compose exec -T postgres pg_dump -U dopusk -Fc dopusk > "dopusk-$(date +%F).dump"
+docker compose exec -T postgres pg_dump --no-unlogged-table-data -U dopusk -Fc dopusk > "dopusk-$(date +%F).dump"
 ```
+
+The planned VPN browser download will store sealed profile remainders awaiting pickup in `vpn_profile_pickup`. This `UNLOGGED` table will be empty after restoring a dump made with the command above or after PostgreSQL crash recovery. Its rows will also be absent on replicas. Losing pending pickups is expected. [Backup requirements](../../../docs/runbooks/README.md#requirements)
 
 Restore as in [database-restore.md](../../../docs/runbooks/database-restore.md): `docker compose stop worker api` stands in for `worker.replicas: 0`, then `pg_restore`, then `docker compose up -d`.
 

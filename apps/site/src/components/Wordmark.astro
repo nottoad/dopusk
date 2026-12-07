@@ -1,0 +1,15 @@
+---
+import wordmark from "site-brand/wordmark.svg?url";
+import wordmarkDark from "site-brand/wordmark-dark.svg?url";
+
+interface Props {
+  home: string;
+}
+
+const { home } = Astro.props;
+---
+
+<a class="site-brand" href={home}>
+  <img class="site-light-img" src={wordmark} alt="dopusk" width="71" height="24">
+  <img class="site-dark-img" src={wordmarkDark} alt="dopusk" width="71" height="24">
+</a>

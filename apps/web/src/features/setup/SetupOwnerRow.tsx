@@ -5,24 +5,27 @@ import type {
   PersonDirectoryItem,
 } from "@dopusk/contract";
 import { selectPlural } from "@dopusk/i18n";
-import { Avatar, ConfirmDialog, OwnerChip, SystemMark, useToast } from "@dopusk/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ConfirmDialog, OwnerChip, SystemMark, useToast } from "@dopusk/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   adminCatalogQueryOptions,
   catalogKeys,
+  meQueryOptions,
   setSystemOwnersMutationOptions,
   setupKeys,
   systemKeys,
 } from "../../services";
+import { PersonLink } from "../links";
 import { PersonSearch } from "./PersonSearch";
 
 export function SetupOwnerRow({ system }: { system: AdminSystemSummary }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQueryOptions());
   const mutation = useMutation(setSystemOwnersMutationOptions());
   const [error, setError] = useState<string | null>(null);
   const [pendingLast, setPendingLast] = useState<{ owner: OwnerPerson; unowned: number } | null>(
@@ -139,8 +142,7 @@ export function SetupOwnerRow({ system }: { system: AdminSystemSummary }) {
             {owners.map((owner) => (
               <OwnerChip
                 key={owner.id}
-                avatar={<Avatar seed={owner.login} size={24} />}
-                label={owner.fullName}
+                label={<PersonLink person={owner} viewer={{ me }} avatarSize={24} className="b" />}
                 removeLabel={t("systemDetail.owners.removeAria", { person: owner.fullName })}
                 disabled={mutation.isPending}
                 onRemove={() => void requestRemove(owner)}

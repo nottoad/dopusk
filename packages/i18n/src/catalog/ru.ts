@@ -9,8 +9,13 @@ import { catalog } from "./ru/catalog";
 import { catalogAdmin } from "./ru/catalogAdmin";
 import { catalogImport } from "./ru/catalogImport";
 import { common } from "./ru/common";
+import { coverage } from "./ru/coverage";
 import { demo } from "./ru/demo";
 import { drift } from "./ru/drift";
+import { email } from "./ru/email";
+import { github } from "./ru/github";
+import { hierarchy } from "./ru/hierarchy";
+import { home } from "./ru/home";
 import { kit } from "./ru/kit";
 import { metrics } from "./ru/metrics";
 import { myAccess } from "./ru/myAccess";
@@ -26,6 +31,7 @@ import { resourceCard } from "./ru/resourceCard";
 import { settings } from "./ru/settings";
 import { setup } from "./ru/setup";
 import { shell } from "./ru/shell";
+import { ssh } from "./ru/ssh";
 import { state } from "./ru/state";
 import { status } from "./ru/status";
 import { systemDetail } from "./ru/systemDetail";
@@ -42,8 +48,13 @@ export const ru = {
   ...catalogAdmin,
   ...catalogImport,
   ...common,
+  ...coverage,
   ...demo,
   ...drift,
+  ...email,
+  ...github,
+  ...hierarchy,
+  ...home,
   ...kit,
   ...metrics,
   ...myAccess,
@@ -59,6 +70,7 @@ export const ru = {
   ...settings,
   ...setup,
   ...shell,
+  ...ssh,
   ...state,
   ...status,
   ...systemDetail,

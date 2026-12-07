@@ -25,8 +25,14 @@ const BASE_YAML = `
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -66,6 +72,19 @@ afterEach(() => {
 });
 
 describe("packages/config", () => {
+  it("defaults telemetry on and honors an explicit opt-out", () => {
+    expect(loadConfig({}, { yaml: BASE_YAML }).telemetry?.enabled).toBe(true);
+    expect(loadConfig({ DOPUSK_TELEMETRY: "off" }, { yaml: BASE_YAML }).telemetry?.enabled).toBe(
+      false,
+    );
+    expect(
+      loadConfig(
+        { DOPUSK_TELEMETRY: "on" },
+        { yaml: `${BASE_YAML}\ntelemetry: { enabled: false }` },
+      ).telemetry?.enabled,
+    ).toBe(false);
+  });
+
   it("derives product, metrics, env, DB role, and image names from name.ts", () => {
     expect(PRODUCT_NAME).toBe("dopusk");
     expect(ENV_PREFIX).toBe("DOPUSK_");
@@ -86,13 +105,16 @@ describe("packages/config", () => {
     const standPath = resolve(import.meta.dir, "../../../deploy/compose/config.stand.yaml");
     const standCfg = loadConfig({ DOPUSK_CONFIG: standPath });
     expect(standCfg.env).toBe("stand");
-    expect(standCfg.systems.map((s) => s.code)).toEqual(["keycloak"]);
+    expect(standCfg.systems.map((s) => s.code)).toEqual(["keycloak", "kubernetes"]);
   });
 
   it("applies defaults and rejects invalid values with field paths", () => {
     const valid = loadConfig({}, { yaml: BASE_YAML });
     expect(valid.env).toBe("production");
     expect(valid.auth.sessionLifetime).toBe(12 * 60 * 60 * 1000);
+    expect(valid.auth.providers[0]?.id).toBe("keycloak");
+    expect(valid.auth.providers[0]?.hostedDomain).toBeUndefined();
+    expect(valid.auth.providers[0]?.scopes).toEqual(["openid", "profile", "email"]);
     expect(valid.systems[1]?.reconcileCeiling).toBe("observe");
     expect(valid.observability.metricsPort).toBe(DEFAULT_METRICS_PORT);
     expect(valid.observability.otlpEndpoint).toBeUndefined();
@@ -272,6 +294,28 @@ describe("packages/config", () => {
     );
     const loaded = loadConfig({}, { yaml: neutralYaml });
     expect(loaded.systems[0]?.connection.publicKey).toBe("pk-123");
+  });
+
+  it.each([
+    "tlsCryptKey",
+    "TLS_CRYPT_KEY",
+    "headerProtectionKey",
+    "presharedKey",
+    "agentClientKey",
+    "openvpnCaKey",
+  ])("rejects a raw VPN secret under connection: %s", (key) => {
+    const yaml = `${BASE_YAML}
+  - code: vpn
+    name: VPN
+    type: vpn
+    connection:
+      endpoints:
+        gateway:
+          ${key}: fixture-value
+`;
+    expect(() => loadConfig({}, { yaml })).toThrow(
+      `systems.2.connection.endpoints.gateway.${key}: Raw secrets are forbidden`,
+    );
   });
 
   it("accepts client ids as forbiddenRoles.clients keys and keeps the raw secret check", () => {
@@ -985,5 +1029,150 @@ describe("strict config keys and schedule intervals", () => {
         },
       ),
     ).toThrow(/auth.*sessionLifetme/);
+  });
+
+  it("defaults provider emailTrust to claim and validates claim, always, and never", () => {
+    const defaultsCfg = loadConfig({}, { yaml: BASE_YAML });
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.auth.providers[0], "emailTrust")?.value,
+    ).toBe("claim");
+
+    for (const mode of ["claim", "always", "never"] as const) {
+      const cfg = loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            `      system: keycloak\n      emailTrust: ${mode}`,
+          ),
+        },
+      );
+      expect(Object.getOwnPropertyDescriptor(cfg.auth.providers[0], "emailTrust")?.value).toBe(
+        mode,
+      );
+    }
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            "      system: keycloak\n      emailTrust: sometimes",
+          ),
+        },
+      ),
+    ).toThrow(/auth\.providers\.0\.emailTrust/);
+  });
+
+  it("defaults systems[].offboardingUnmanagedAccess to remove and rejects invalid values", () => {
+    const defaultsCfg = loadConfig({}, { yaml: BASE_YAML });
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[0], "offboardingUnmanagedAccess")?.value,
+    ).toBe("remove");
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[1], "offboardingUnmanagedAccess")?.value,
+    ).toBe("remove");
+
+    for (const mode of ["remove", "keep"] as const) {
+      const cfg = loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            `    reconcileCeiling: enforce\n    offboardingUnmanagedAccess: ${mode}`,
+          ),
+        },
+      );
+      expect(
+        Object.getOwnPropertyDescriptor(cfg.systems[0], "offboardingUnmanagedAccess")?.value,
+      ).toBe(mode);
+    }
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            "    reconcileCeiling: enforce\n    offboardingUnmanagedAccess: delete",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.0\.offboardingUnmanagedAccess/);
+  });
+
+  it("validates optional provider require.claim and require.anyOf", () => {
+    const withoutRequire = loadConfig({}, { yaml: BASE_YAML });
+    expect(withoutRequire.auth.providers[0]?.require).toBeUndefined();
+
+    const withRequire = loadConfig(
+      {},
+      {
+        yaml: BASE_YAML.replace(
+          "      system: keycloak",
+          [
+            "      system: keycloak",
+            "      require:",
+            "        claim: groups_direct",
+            "        anyOf:",
+            "          - platform/dopusk",
+            "          - platform/ops",
+          ].join("\n"),
+        ),
+      },
+    );
+    expect(withRequire.auth.providers[0]?.require).toEqual({
+      claim: "groups_direct",
+      anyOf: ["platform/dopusk", "platform/ops"],
+    });
+
+    const invalidCases: Array<[string, RegExp]> = [
+      ["      require: {}", /auth\.providers\.0\.require\.(claim|anyOf)/],
+      ["      require:\n        claim: groups", /auth\.providers\.0\.require\.anyOf/],
+      [
+        "      require:\n        anyOf:\n          - platform/dopusk",
+        /auth\.providers\.0\.require\.claim/,
+      ],
+      [
+        "      require:\n        claim: '   '\n        anyOf:\n          - platform/dopusk",
+        /auth\.providers\.0\.require\.claim/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf: []",
+        /auth\.providers\.0\.require\.anyOf/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf: platform/dopusk",
+        /auth\.providers\.0\.require\.anyOf/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - ''",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - '   '",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - 123",
+        /auth\.providers\.0\.require\.anyOf\.0/,
+      ],
+      [
+        "      require:\n        claim: groups\n        anyOf:\n          - platform/dopusk\n        extra: true",
+        /auth\.providers\.0\.require.*extra/,
+      ],
+    ];
+
+    for (const [snippet, expectedPath] of invalidCases) {
+      expect(() =>
+        loadConfig(
+          {},
+          {
+            yaml: BASE_YAML.replace("      system: keycloak", `      system: keycloak\n${snippet}`),
+          },
+        ),
+      ).toThrow(expectedPath);
+    }
   });
 });

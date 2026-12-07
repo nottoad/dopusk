@@ -30,15 +30,18 @@ export interface SettingsFormValues {
   requestVisibility: RequestVisibility;
   standardMode: StandardApproverMode;
   privilegedRequired: "1" | "2";
+  autoApproveOwnerRequests: boolean;
   justification: JustificationPolicy;
   standardTerm: ClassTermFormValues;
   privilegedTerm: ClassTermFormValues;
   requestForOthers: RequestForOthersPolicy;
+  leadsManagementEnabled: boolean;
   autoCancelDays: string;
   registrationMode: RegistrationMode;
   allowedDomains: string[];
   extensionWindowDays: string;
   defaultLanguage: Locale;
+  telemetryEnabled: boolean;
 }
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
@@ -47,6 +50,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   approvals: {
     standardMode: "owner_or_admin",
     privilegedRequired: 1,
+    autoApproveOwnerRequests: false,
   },
   justification: "always",
   terms: {
@@ -62,6 +66,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
     },
   },
   requestForOthers: "all",
+  leadsManagementEnabled: false,
   autoCancelDays: 14,
   registration: {
     mode: "closed",
@@ -69,6 +74,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   },
   extensionWindowDays: 14,
   defaultLanguage: "ru",
+  telemetry: { enabled: true },
 };
 
 const positiveIntStringSchema = z
@@ -193,15 +199,18 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     requestVisibility: settings.requestVisibility,
     standardMode: settings.approvals.standardMode,
     privilegedRequired: settings.approvals.privilegedRequired === 2 ? "2" : "1",
+    autoApproveOwnerRequests: settings.approvals.autoApproveOwnerRequests,
     justification: settings.justification,
     standardTerm: classTermToFormValues(settings.terms.standard),
     privilegedTerm: classTermToFormValues(settings.terms.privileged),
     requestForOthers: settings.requestForOthers,
+    leadsManagementEnabled: settings.leadsManagementEnabled,
     autoCancelDays: String(settings.autoCancelDays),
     registrationMode: settings.registration.mode,
     allowedDomains: [...settings.registration.allowedDomains],
     extensionWindowDays: String(settings.extensionWindowDays),
     defaultLanguage: settings.defaultLanguage,
+    telemetryEnabled: settings.telemetry.enabled,
   };
 }
 
@@ -210,6 +219,7 @@ export type SettingsFieldId =
   | "requestVisibility"
   | "privilegedRequired"
   | "standardMode"
+  | "autoApproveOwnerRequests"
   | "justification"
   | "standardTerm.perpetualDefault"
   | "standardTerm.defaultDays"
@@ -220,11 +230,13 @@ export type SettingsFieldId =
   | "privilegedTerm.maxDays"
   | "privilegedTerm.reminderDays"
   | "requestForOthers"
+  | "leadsManagementEnabled"
   | "autoCancelDays"
   | "registrationMode"
   | "allowedDomains"
   | "extensionWindowDays"
-  | "defaultLanguage";
+  | "defaultLanguage"
+  | "telemetryEnabled";
 
 export interface SettingsDiffEntry {
   field: SettingsFieldId;
@@ -284,6 +296,9 @@ export function getModifiedFieldSet(
   if (values.standardMode !== baseline.approvals.standardMode) {
     modified.add("standardMode");
   }
+  if (values.autoApproveOwnerRequests !== baseline.approvals.autoApproveOwnerRequests) {
+    modified.add("autoApproveOwnerRequests");
+  }
   if (values.justification !== baseline.justification) {
     modified.add("justification");
   }
@@ -322,6 +337,9 @@ export function getModifiedFieldSet(
   if (values.requestForOthers !== baseline.requestForOthers) {
     modified.add("requestForOthers");
   }
+  if (values.leadsManagementEnabled !== baseline.leadsManagementEnabled) {
+    modified.add("leadsManagementEnabled");
+  }
 
   const nextAutoCancel = parseNonNegativeInt(values.autoCancelDays);
   if (nextAutoCancel !== baseline.autoCancelDays) {
@@ -339,6 +357,9 @@ export function getModifiedFieldSet(
   }
   if (values.defaultLanguage !== baseline.defaultLanguage) {
     modified.add("defaultLanguage");
+  }
+  if (values.telemetryEnabled !== baseline.telemetry.enabled) {
+    modified.add("telemetryEnabled");
   }
 
   return modified;
@@ -413,6 +434,9 @@ export function buildUpdateSettingsBody(
   if (modified.has("privilegedRequired")) {
     approvalsPatch.privilegedRequired = values.privilegedRequired === "2" ? 2 : 1;
   }
+  if (modified.has("autoApproveOwnerRequests")) {
+    approvalsPatch.autoApproveOwnerRequests = values.autoApproveOwnerRequests;
+  }
   if (Object.keys(approvalsPatch).length > 0) {
     settings.approvals = approvalsPatch;
   }
@@ -460,6 +484,9 @@ export function buildUpdateSettingsBody(
   if (modified.has("requestForOthers")) {
     settings.requestForOthers = values.requestForOthers;
   }
+  if (modified.has("leadsManagementEnabled")) {
+    settings.leadsManagementEnabled = values.leadsManagementEnabled;
+  }
   if (modified.has("autoCancelDays")) {
     const val = parseNonNegativeInt(values.autoCancelDays);
     if (val !== null) {
@@ -485,6 +512,9 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("defaultLanguage")) {
     settings.defaultLanguage = values.defaultLanguage;
+  }
+  if (modified.has("telemetryEnabled")) {
+    settings.telemetry = { enabled: values.telemetryEnabled };
   }
 
   return {

@@ -33,6 +33,7 @@ export function formatMetricsReportCsv(report: MetricsReportResponse): string {
   for (const week of report.driftByWeek) {
     rows.push([`driftByWeek.${week.weekStart}.extra`, week.extra]);
     rows.push([`driftByWeek.${week.weekStart}.missing`, week.missing]);
+    rows.push([`driftByWeek.${week.weekStart}.object`, week.object]);
   }
 
   rows.push(["catalogChangesCount", report.catalogChangesCount]);

@@ -3,6 +3,7 @@ export {
   type ExpiryRunResult,
   expireGrants,
 } from "./expiry";
+export { requestGrantLevelChange } from "./level-change";
 export { listMyGrants } from "./mine";
 export type { GrantNotifierEvent } from "./notifications";
 export { revokeGrant } from "./revoke";

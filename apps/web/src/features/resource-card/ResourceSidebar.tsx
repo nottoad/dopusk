@@ -1,6 +1,5 @@
-import type { CatalogDetail, ConnectorErrorReason } from "@dopusk/contract";
+import { type CatalogDetail, type ConnectorErrorReason, parseResourceLink } from "@dopusk/contract";
 import {
-  Avatar,
   Button,
   ConfirmDialog,
   InfoDialog,
@@ -24,8 +23,10 @@ import {
   applyEntitlementMutationOptions,
   catalogKeys,
   deleteEntitlementMutationOptions,
+  meQueryOptions,
   restoreEntitlementMutationOptions,
   retireEntitlementMutationOptions,
+  useEffectiveSettings,
 } from "../../services";
 import {
   formatTermSummary,
@@ -37,11 +38,15 @@ import {
   renderEntitlementState,
 } from "../catalog-admin/CatalogAdminShared";
 import { getConnectorActionHint } from "../drift/driftHelpers";
+import { type EntityLinkViewer, PersonLink, SystemLink } from "../links";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { useJobPoll } from "../tasks/useJobPoll";
+import { HierarchyLinks } from "./HierarchyLinks";
 
 export interface ResourceSidebarProps {
   detail: CatalogDetail;
+  viewer: EntityLinkViewer;
   isOwnerOrAdmin: boolean;
   isAdmin: boolean;
   showLifecycle?: boolean;
@@ -51,6 +56,7 @@ type LifecycleConfirmKind = "retire" | "restore" | "delete";
 
 export function ResourceSidebar({
   detail,
+  viewer,
   isOwnerOrAdmin,
   isAdmin,
   showLifecycle = false,
@@ -59,10 +65,12 @@ export function ResourceSidebar({
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQueryOptions());
+  const { data: settings } = useEffectiveSettings();
 
   const adminDetailQuery = useQuery({
     ...adminEntitlementQueryOptions(detail.id),
-    enabled: isAdmin && showLifecycle,
+    enabled: isOwnerOrAdmin,
   });
 
   const applyMutation = useMutation(applyEntitlementMutationOptions());
@@ -134,6 +142,8 @@ export function ResourceSidebar({
         : null
       : effectiveApplyState && getApplyStateHint(effectiveApplyState, detail.system.name, t);
   const effectiveMode = detail.effectiveMode ?? detail.reconcileMode;
+  const maxLevel = detail.levels?.at(-1);
+  const address = detail.link ? parseResourceLink(detail.link.url) : undefined;
 
   const handleLifecycleConfirm = () => {
     if (!lifecycleConfirm || !adminDetail) return;
@@ -191,7 +201,7 @@ export function ResourceSidebar({
         setLifecycleConfirm(null);
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         toast.showSuccess(t("catalogAdmin.toast.deleted", { name: adminDetail.name }));
-        void navigate({ to: "/admin/catalog" as "/" });
+        void navigate({ to: "/catalog", search: { tab: "manage" } });
       },
       onError: (err) => {
         const message = getErrorDisplay(err, locale).description;
@@ -217,7 +227,7 @@ export function ResourceSidebar({
                     iconAt={detail.system.iconAt}
                     size={24}
                   />
-                  <span>{detail.system.name}</span>
+                  <SystemLink system={detail.system} viewer={viewer} />
                 </span>
               </dd>
             </div>
@@ -225,6 +235,40 @@ export function ResourceSidebar({
               <dt>{t("resourceCard.sidebar.code")}</dt>
               <dd className="mono13">{detail.code}</dd>
             </div>
+            {address ? (
+              <div>
+                <dt>{t("resourceCard.sidebar.address")}</dt>
+                <dd>
+                  <a
+                    className="mono underline wrap-anywhere"
+                    href={address.href}
+                    title={address.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {address.host}
+                  </a>
+                </dd>
+              </div>
+            ) : null}
+            {detail.tags.length ? (
+              <div>
+                <dt>{t("catalog.tags.label")}</dt>
+                <dd className="catalog-tags">
+                  {detail.tags.map((tag) => (
+                    <Link
+                      key={tag}
+                      to="/catalog"
+                      search={{ tag }}
+                      className="tag catalog-tag-action"
+                      title={tag}
+                    >
+                      <span className="cut">{tag}</span>
+                    </Link>
+                  ))}
+                </dd>
+              </div>
+            ) : null}
             <div>
               <dt>{t("resourceCard.sidebar.approvalClass")}</dt>
               <dd>{getApprovalClassLabel(detail.approvalClass, t)}</dd>
@@ -236,6 +280,22 @@ export function ResourceSidebar({
                   ? t("catalogAdmin.form.approvalsTwo")
                   : t("catalogAdmin.form.approvalsOne")}
               </dd>
+            </div>
+            {detail.defaultLevel && maxLevel ? (
+              <>
+                <div>
+                  <dt>{t("common.defaultAccessLevel")}</dt>
+                  <dd>{accessLevelLabel(detail.defaultLevel, t)}</dd>
+                </div>
+                <div>
+                  <dt>{t("common.maxAccessLevel")}</dt>
+                  <dd>{accessLevelLabel(maxLevel, t)}</dd>
+                </div>
+              </>
+            ) : null}
+            <div>
+              <dt>{t("common.managedBy")}</dt>
+              <dd>{t(`common.managedBy.${detail.managedBy}`)}</dd>
             </div>
             <div>
               <dt>{t("resourceCard.sidebar.duration")}</dt>
@@ -330,19 +390,13 @@ export function ResourceSidebar({
             <div>
               {detail.owners.map((owner) => (
                 <div key={owner.id} className="li">
-                  <Avatar seed={owner.login} size={24} />
-                  <div className="col min-w-0 flex-fill">
-                    <Link
-                      to={`/people/${owner.id}` as "/"}
-                      className="b cut"
-                      title={owner.fullName}
-                    >
-                      {owner.fullName}
-                    </Link>
-                    <span className="sm mu mono cut" title={owner.login}>
-                      {owner.login}
-                    </span>
-                  </div>
+                  <PersonLink
+                    person={owner}
+                    viewer={{ me, settings }}
+                    avatarSize={24}
+                    showLogin
+                    className="b flex-fill"
+                  />
                   {owner.inherited ? <Tag>{t("catalogAdmin.form.inheritedFromSystem")}</Tag> : null}
                 </div>
               ))}
@@ -350,6 +404,13 @@ export function ResourceSidebar({
           )}
         </PanelBody>
       </Panel>
+
+      {isOwnerOrAdmin && adminDetail?.covers ? (
+        <HierarchyLinks
+          detail={adminDetail}
+          canEdit={isAdmin && !detail.levels && !detail.retired}
+        />
+      ) : null}
 
       {isAdmin && showLifecycle ? (
         <Panel>

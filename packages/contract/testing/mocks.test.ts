@@ -4,6 +4,7 @@ import { getResponse, type HttpHandler } from "msw";
 import type { z } from "zod";
 import {
   type App,
+  accountLinkResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
   adminSettingsResponseSchema,
@@ -13,17 +14,23 @@ import {
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
   auditListResponseSchema,
+  authProvidersResponseSchema,
   catalogDetailSchema,
   catalogListResponseSchema,
+  catalogTagsResponseSchema,
   deleteEntitlementResponseSchema,
   driftAcceptResponseSchema,
+  driftEnforceAccountResponseSchema,
   driftListResponseSchema,
   effectiveSettingsResponseSchema,
   entitlementHoldersResponseSchema,
   entitlementOwnersResponseSchema,
   errorEnvelopeSchema,
+  externalAccountLookupResponseSchema,
   externalAccountSchema,
   grantsMineResponseSchema,
+  hierarchyPreviewResponseSchema,
+  hierarchyResponseSchema,
   importGroupsApplyResponseSchema,
   importGroupsPreviewResponseSchema,
   importMembersApplyResponseSchema,
@@ -37,6 +44,7 @@ import {
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
+  personMergePreviewResponseSchema,
   ROUTE_KEYS,
   ROUTES,
   type RouteKey,
@@ -49,8 +57,11 @@ import {
   retireEntitlementResponseSchema,
   revokeGrantResponseSchema,
   revokeSessionsResponseSchema,
+  setEntitlementCoversResponseSchema,
   setupCompletionSchema,
   setupStateResponseSchema,
+  sshCaResponseSchema,
+  sshCertificateListResponseSchema,
   systemObjectsResponseSchema,
   systemOwnersResponseSchema,
   systemsListResponseSchema,
@@ -58,12 +69,16 @@ import {
   taskResponseSchema,
   updateAdminSettingsResponseSchema,
   userSessionsResponseSchema,
+  vpnDevicesResponseSchema,
+  vpnGrantDevicesResponseSchema,
+  vpnProfilePickupResponseSchema,
 } from "../src/index";
 import { contractHandlerMap, contractHandlers, createContractMocks } from "./index";
 
 const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }> = {
   "probes.healthz": { status: 200 },
   "probes.readyz": { status: 200 },
+  "auth.providers": { status: 200, schema: authProvidersResponseSchema },
   "auth.handler": { status: 200 },
   "me.get": { status: 200, schema: meResponseSchema },
   "me.update": { status: 200, schema: meResponseSchema },
@@ -71,10 +86,14 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "me.revokeSession": { status: 200, schema: revokeSessionsResponseSchema },
   "me.revokeOtherSessions": { status: 200, schema: revokeSessionsResponseSchema },
   "tasks.get": { status: 200, schema: taskResponseSchema },
+  "ssh.create": { status: 202, schema: taskAcceptedSchema },
+  "ssh.list": { status: 200, schema: sshCertificateListResponseSchema },
   "catalog.list": { status: 200, schema: catalogListResponseSchema },
+  "catalog.tags": { status: 200, schema: catalogTagsResponseSchema },
   "catalog.get": { status: 200, schema: catalogDetailSchema },
   "entitlements.holders": { status: 200, schema: entitlementHoldersResponseSchema },
   "adminCatalog.list": { status: 200, schema: adminCatalogListResponseSchema },
+  "adminCatalog.tags": { status: 200, schema: catalogTagsResponseSchema },
   "adminEntitlements.get": { status: 200, schema: adminEntitlementDetailSchema },
   "adminEntitlements.create": { status: 201, schema: adminEntitlementDetailSchema },
   "adminEntitlements.update": { status: 200, schema: adminEntitlementDetailSchema },
@@ -83,9 +102,11 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "adminEntitlements.delete": { status: 200, schema: deleteEntitlementResponseSchema },
   "adminEntitlements.apply": { status: 202, schema: taskAcceptedSchema },
   "adminEntitlements.setOwners": { status: 200, schema: entitlementOwnersResponseSchema },
+  "adminEntitlements.setCovers": { status: 200, schema: setEntitlementCoversResponseSchema },
   "adminSystems.setOwners": { status: 200, schema: systemOwnersResponseSchema },
   "systems.list": { status: 200, schema: systemsListResponseSchema },
   "systems.icon": { status: 200 },
+  "systems.sshCa": { status: 200, schema: sshCaResponseSchema },
   "requests.create": { status: 201, schema: requestDetailSchema },
   "requests.list": { status: 200, schema: requestsListResponseSchema },
   "requests.get": { status: 200, schema: requestDetailSchema },
@@ -96,13 +117,21 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "requestItems.decision": { status: 200, schema: itemDecisionResponseSchema },
   "grants.mine": { status: 200, schema: grantsMineResponseSchema },
   "grants.revoke": { status: 200, schema: revokeGrantResponseSchema },
+  "grants.changeLevel": { status: 201, schema: requestDetailSchema },
   "grants.extend": { status: 201, schema: requestDetailSchema },
   "grants.retry": { status: 202, schema: taskAcceptedSchema },
   "grants.close": { status: 202, schema: taskAcceptedSchema },
+  "vpn.sendProfile": { status: 202, schema: taskAcceptedSchema },
+  "vpn.pickupProfile": { status: 200, schema: vpnProfilePickupResponseSchema },
+  "vpn.grantDevices": { status: 200, schema: vpnGrantDevicesResponseSchema },
+  "vpn.personDevices": { status: 200, schema: vpnDevicesResponseSchema },
+  "vpn.revokeDevice": { status: 202, schema: taskAcceptedSchema },
   "people.list": { status: 200, schema: peopleListResponseSchema },
   "adminPeople.update": { status: 200, schema: personDirectoryItemSchema },
   "people.get": { status: 200, schema: personCardSchema },
   "people.reactivate": { status: 200, schema: reactivatePersonResponseSchema },
+  "people.mergePreview": { status: 200, schema: personMergePreviewResponseSchema },
+  "people.merge": { status: 200, schema: personMergePreviewResponseSchema },
   "onboarding.create": { status: 201, schema: requestDetailSchema },
   "onboarding.check": { status: 200, schema: onboardingCheckResponseSchema },
   "onboarding.retryAccount": { status: 202, schema: taskAcceptedSchema },
@@ -129,10 +158,17 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "reconcile.summary": { status: 200, schema: reconcileSummaryResponseSchema },
   "drift.accept": { status: 200, schema: driftAcceptResponseSchema },
   "drift.enforce": { status: 202, schema: taskAcceptedSchema },
+  "drift.enforceAccount": { status: 202, schema: driftEnforceAccountResponseSchema },
   "externalAccounts.link": { status: 200, schema: externalAccountSchema },
+  "adminExternalAccounts.lookup": { status: 200, schema: externalAccountLookupResponseSchema },
+  "adminExternalAccounts.link": { status: 200, schema: accountLinkResponseSchema },
+  "adminExternalAccounts.unlink": { status: 200, schema: accountLinkResponseSchema },
   "settings.effective": { status: 200, schema: effectiveSettingsResponseSchema },
   "adminSettings.get": { status: 200, schema: adminSettingsResponseSchema },
   "adminSettings.update": { status: 200, schema: updateAdminSettingsResponseSchema },
+  "hierarchy.get": { status: 200, schema: hierarchyResponseSchema },
+  "hierarchy.update": { status: 200, schema: hierarchyResponseSchema },
+  "hierarchy.preview": { status: 200, schema: hierarchyPreviewResponseSchema },
   "setup.get": { status: 200, schema: setupStateResponseSchema },
   "setup.complete": { status: 200, schema: setupCompletionSchema },
   "audit.list": { status: 200, schema: auditListResponseSchema },
@@ -141,6 +177,7 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
 
 function materializePath(path: string): string {
   if (path === "/api/auth/*") return "/api/auth/session";
+  if (path === ROUTES["systems.sshCa"].path) return path.replace(":code", "ssh-lab");
   return path
     .replaceAll(":code", "keycloak")
     .replaceAll(":requestId", "220")
@@ -150,6 +187,8 @@ function materializePath(path: string): string {
 function defaultQuery(path: string): string {
   if (path === "/api/admin/catalog/import/preview") return "?system=keycloak";
   if (path === "/api/admin/catalog/import/members/preview") return "?entitlement=10";
+  if (path === ROUTES["adminExternalAccounts.lookup"].path) return "?system=github&login=casey-dev";
+  if (path === ROUTES["adminExternalAccounts.unlink"].path) return "?personId=2";
   return "";
 }
 
@@ -207,9 +246,14 @@ function defaultBody(method: string, path: string): unknown {
     case "/api/admin/catalog/import/members/apply":
       return { entitlementIds: [10] };
     case "/api/external-accounts/:id/link":
+    case "/api/admin/external-accounts/:id/link":
       return { personId: 1 };
     case "/api/admin/settings":
       return { settings: { autoCancelDays: 14 }, revision: 1 };
+    case "/api/admin/hierarchy":
+      return { levels: [["viewer"], ["admin"]], revision: 1 };
+    case "/api/admin/hierarchy/preview":
+      return {};
     default:
       return undefined;
   }

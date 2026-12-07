@@ -1,4 +1,9 @@
-import type { CatalogDetail, MyGrant, RequestDetail } from "@dopusk/contract";
+import type {
+  AdminEntitlementDetail,
+  CatalogDetail,
+  MyGrant,
+  RequestDetail,
+} from "@dopusk/contract";
 import {
   createCatalogDetail,
   createGitLabSystemRef,
@@ -11,8 +16,54 @@ import {
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { getMockScenario } from "./controller";
+import { githubMockEntitlement, githubMockSystem } from "./githubHandlers";
+import { getMockAccessLevels, submitMockGrantLevel } from "./grantLevels";
+import {
+  kubernetesMockEntitlement,
+  kubernetesMockGrantId,
+  kubernetesMockPrefix,
+} from "./kubernetes";
+import { getMockGrantLevelChange } from "./requestsHandlers";
+import { getMockActor } from "./sessionHandlers";
+import { demoOpenVpnGrant, demoVpnGrant } from "./vpnDownload";
 
 const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
+  {
+    id: 111,
+    entitlement: {
+      id: githubMockEntitlement.id,
+      code: githubMockEntitlement.code,
+      name: githubMockEntitlement.name,
+      approvalClass: githubMockEntitlement.approvalClass,
+      term: { perpetual: true },
+    },
+    system: { ...githubMockEntitlement.system, connectorType: githubMockSystem.type },
+    status: "active",
+    level: githubMockEntitlement.externalRef.level,
+    validFrom: MOCK_NOW,
+    approvedBy: [createSecondPersonSummary()],
+    origin: "request",
+    canExtend: false,
+    canChangeLevel: false,
+  },
+  {
+    id: kubernetesMockGrantId,
+    entitlement: {
+      id: kubernetesMockEntitlement.id,
+      code: kubernetesMockEntitlement.code,
+      name: kubernetesMockEntitlement.name,
+      approvalClass: kubernetesMockEntitlement.approvalClass,
+      term: kubernetesMockEntitlement.term,
+    },
+    system: kubernetesMockEntitlement.system,
+    status: "active",
+    level: kubernetesMockEntitlement.externalRef.level,
+    validFrom: MOCK_NOW,
+    approvedBy: [createSecondPersonSummary()],
+    origin: "request",
+    canExtend: false,
+    canChangeLevel: true,
+  },
   {
     id: 101,
     entitlement: {
@@ -28,15 +79,23 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       mark: 0,
       iconAt: undefined,
     }),
+    link: { url: "https://grafana.example.com/", source: "manual", label: "Grafana" },
     status: "active",
     validFrom: "2026-10-28T10:00:00Z",
     expiresAt: "2026-11-27T23:59:00Z",
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: true,
+    canChangeLevel: false,
   },
   {
     id: 102,
+    covered: {
+      by: { id: 12, name: "Platform Maintainer" },
+      source: "structure",
+      level: "maintainer",
+      until: "2026-12-18T00:00:00Z",
+    },
     entitlement: {
       id: 11,
       code: "platform-oncall",
@@ -45,12 +104,15 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       term: { perpetual: false, defaultDays: 90, maxDays: 180 },
     },
     system: createGitLabSystemRef({ iconAt: undefined }),
+    link: { url: "https://gitlab.example.com/platform/on-call", source: "snapshot" },
     status: "active",
+    level: "developer",
     validFrom: "2026-09-07T09:00:00Z",
     expiresAt: "2026-12-06T00:00:00Z",
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: true,
+    canChangeLevel: true,
   },
   {
     id: 103,
@@ -62,18 +124,20 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       term: { perpetual: false, defaultDays: 90, maxDays: 180 },
     },
     system: createGitLabSystemRef({ iconAt: undefined }),
+    link: { url: "https://gitlab.example.com/platform", source: "snapshot" },
     status: "active",
     validFrom: "2026-09-19T12:00:00Z",
     expiresAt: "2026-12-18T00:00:00Z",
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: true,
+    canChangeLevel: false,
   },
   {
     id: 104,
     entitlement: {
       id: 13,
-      code: "grafana-editors",
+      code: "grafana-editor",
       name: "Dashboard Editor",
       approvalClass: "standard",
       term: { perpetual: true },
@@ -84,11 +148,13 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       mark: 0,
       iconAt: undefined,
     }),
+    link: { url: "https://grafana.example.com/", source: "manual", label: "Grafana" },
     status: "active",
     validFrom: "2026-08-14T11:30:00Z",
     approvedBy: [],
     origin: "import",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 105,
@@ -100,11 +166,13 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       term: { perpetual: true },
     },
     system: createGitLabSystemRef({ iconAt: undefined }),
+    link: { url: "https://gitlab.example.com/platform/backend", source: "snapshot" },
     status: "active",
     validFrom: "2026-09-01T08:15:00Z",
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 106,
@@ -121,11 +189,13 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
       mark: 7,
       iconAt: undefined,
     }),
+    link: { url: "https://sonar.example.com/", source: "manual" },
     status: "active",
     validFrom: "2026-09-10T10:00:00Z",
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 107,
@@ -147,6 +217,7 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 108,
@@ -169,6 +240,7 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 109,
@@ -185,6 +257,27 @@ const INITIAL_ACTIVE_GRANTS: readonly MyGrant[] = [
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
     canExtend: false,
+    canChangeLevel: false,
+  },
+  {
+    id: 112,
+    entitlement: {
+      id: 32,
+      code: "lab-ssh-deploy",
+      name: "Lab deploy",
+      approvalClass: "standard",
+      term: { perpetual: true },
+    },
+    system: {
+      ...createSystemSummaryRef({ code: "ssh-lab", name: "SSH Lab", mark: 11, iconAt: undefined }),
+      connectorType: "ssh-ca",
+    },
+    status: "active",
+    validFrom: MOCK_NOW,
+    approvedBy: [],
+    origin: "import",
+    canExtend: false,
+    canChangeLevel: false,
   },
 ];
 
@@ -212,6 +305,7 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
     revokeReason: "expired",
     revokedAt: "2026-11-20T00:05:00Z",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 92,
@@ -235,6 +329,7 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
     revokeReason: "manual",
     revokedAt: "2026-11-18T14:20:00Z",
     canExtend: false,
+    canChangeLevel: false,
   },
   {
     id: 93,
@@ -247,6 +342,7 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
     },
     system: createGitLabSystemRef({ iconAt: undefined }),
     status: "revoked",
+    level: "reporter",
     validFrom: "2026-10-01T09:30:00Z",
     expiresAt: "2026-12-30T00:00:00Z",
     approvedBy: [createSecondPersonSummary()],
@@ -254,6 +350,7 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
     revokeReason: "given_up",
     revokedAt: "2026-11-15T09:10:00Z",
     canExtend: false,
+    canChangeLevel: false,
   },
   ...Array.from({ length: 52 }, (_, index) => {
     const id = 1001 + index;
@@ -279,34 +376,95 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
       revokeReason: (index % 2 === 0 ? "expired" : "manual") as "expired" | "manual",
       revokedAt: "2026-11-01T09:00:00Z",
       canExtend: false,
+      canChangeLevel: false,
     };
   }),
 ];
 
-export function createMyAccessMockHandlers() {
+export function createMyAccessMock(
+  getEntitlement: (id: number) => AdminEntitlementDetail | undefined,
+) {
   let activeGrants: MyGrant[] = INITIAL_ACTIVE_GRANTS.map((g) => ({ ...g }));
   let historyGrants: MyGrant[] = INITIAL_HISTORY_GRANTS.map((g) => ({ ...g }));
   const createdRequests = new Map<number, RequestDetail>();
   let nextRequestId = 215;
   let nextItemId = 510;
 
-  return [
+  const handlers = [
     http.get("*/api/grants/mine", ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
       const sp = new URL(request.url).searchParams;
       const isHistory = sp.get("history") === "true";
-      const all = isHistory ? historyGrants : activeGrants;
+      const all = isHistory
+        ? historyGrants
+        : import.meta.env.MODE === "demo"
+          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant]
+          : activeGrants;
       const limitRaw = Number(sp.get("limit") ?? "50");
       const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;
       const cursorRaw = Number(sp.get("cursor") ?? "0");
       const offset = Number.isInteger(cursorRaw) && cursorRaw >= 0 ? cursorRaw : 0;
-      const slice = all.slice(offset, offset + limit);
+      const slice = all.slice(offset, offset + limit).map((grant) => {
+        if (isHistory) return grant;
+        const { level, pending } = getMockGrantLevelChange(grant.id);
+        const currentLevel = level ?? grant.level;
+        const isKubernetes = grant.system.code === kubernetesMockEntitlement.system.code;
+        const entitlement = isKubernetes ? getEntitlement(grant.entitlement.id) : undefined;
+        const hasAlternativeLevel = isKubernetes
+          ? entitlement?.retired === false &&
+            (getMockAccessLevels(entitlement)?.levels.some((option) => option !== currentLevel) ??
+              false)
+          : grant.canChangeLevel;
+        return {
+          ...grant,
+          level: currentLevel,
+          covered:
+            grant.status === "active" &&
+            activeGrants.some(
+              (other) =>
+                other.status === "active" &&
+                other.entitlement.id === grant.covered?.by.id &&
+                (!other.expiresAt ||
+                  (grant.expiresAt !== undefined && other.expiresAt >= grant.expiresAt)),
+            )
+              ? grant.covered
+              : undefined,
+          ...(grant.status === "active" && isKubernetes
+            ? { kubernetesUsername: `${kubernetesMockPrefix}demo-${getMockActor().person.id}` }
+            : {}),
+          canChangeLevel:
+            hasAlternativeLevel &&
+            grant.status === "active" &&
+            !pending &&
+            grant.pendingExtensionItemId === undefined,
+          canExtend: grant.canExtend && !pending,
+          pendingLevelItemId: pending?.itemId,
+          pendingLevelRequestId: pending?.requestId,
+        };
+      });
       const nextCursor = offset + slice.length < all.length ? String(offset + slice.length) : null;
       return HttpResponse.json({
         items: slice,
         nextCursor,
         serverTime: MOCK_NOW,
       });
+    }),
+
+    http.post("*/api/grants/:id/level", ({ params, request }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const grant = activeGrants.find((item) => item.id === Number(params.id));
+      if (!grant) {
+        return HttpResponse.json(
+          { code: "not_found", message: "Grant not found" },
+          { status: 404 },
+        );
+      }
+      return submitMockGrantLevel(
+        request,
+        grant,
+        getEntitlement(grant.entitlement.id),
+        getMockActor().person,
+      );
     }),
 
     http.post("*/api/grants/:id/extend", async ({ params, request }) => {
@@ -388,6 +546,7 @@ export function createMyAccessMockHandlers() {
           revokeReason,
           revokedAt: MOCK_NOW,
           canExtend: false,
+          canChangeLevel: false,
         },
         ...historyGrants,
       ];
@@ -466,4 +625,14 @@ export function createMyAccessMockHandlers() {
       });
     }),
   ];
+
+  return {
+    handlers,
+    getKubernetesGrant() {
+      const grant = activeGrants.find(({ id }) => id === kubernetesMockGrantId);
+      if (!grant) return undefined;
+      const { level } = getMockGrantLevelChange(grant.id);
+      return { ...grant, level: level ?? grant.level };
+    },
+  };
 }

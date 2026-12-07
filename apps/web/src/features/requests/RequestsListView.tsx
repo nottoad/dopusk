@@ -1,7 +1,6 @@
 import type { RequestListItem, RequestsListQuery } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
 import {
-  Avatar,
   Button,
   EmptyState,
   FilterSelect,
@@ -26,6 +25,7 @@ import { Fragment, useCallback, useMemo } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { meQueryOptions, requestsListQueryOptions, useEffectiveSettings } from "../../services";
+import { type EntityLinkViewer, PersonLink } from "../links";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { useInfiniteList } from "../lists/useInfiniteList";
@@ -36,7 +36,6 @@ import {
   formatRequestNumber,
   formatRequestNumberPrefix,
   formatSummaryRequestsUnit,
-  getAvatarKind,
   getRequestStatusBadgeProps,
   getRequestTypeLabel,
 } from "./requestFormatters";
@@ -69,11 +68,13 @@ function RequestListTable({
   tab,
   locale,
   t,
+  viewer,
 }: {
   rows: readonly RequestListItem[];
   tab: RequestsTab;
   locale: "ru" | "en";
   t: ReturnType<typeof useI18n>["t"];
+  viewer: EntityLinkViewer;
 }) {
   const columns = useMemo(
     () => [
@@ -109,49 +110,34 @@ function RequestListTable({
         header: () => (tab === "forMe" ? t("requests.colRequestedBy") : t("requests.colRecipient")),
         cell: ({ row }) => {
           const req = row.original;
-          if (tab === "forMe") {
-            return (
-              <div className="cell-cut">
-                <div className="row gap-ui-8 min-w-0">
-                  <Avatar seed={req.author.login} kind={getAvatarKind(req.author)} size={24} />
-                  <span className="cut" title={req.author.fullName}>
-                    {req.author.fullName}
-                  </span>
-                </div>
-              </div>
-            );
+          const isSelfRequest = req.author.id === req.beneficiary.id;
+          if (tab === "sent" && isSelfRequest) {
+            return <span className="mu">{t("requests.forThemselves")}</span>;
           }
-          if (tab === "sent") {
-            if (req.author.id === req.beneficiary.id) {
-              return <span className="mu">{t("requests.forThemselves")}</span>;
-            }
+          if (tab !== "all") {
             return (
               <div className="cell-cut">
-                <div className="row gap-ui-8 min-w-0">
-                  <Avatar
-                    seed={req.beneficiary.login}
-                    kind={getAvatarKind(req.beneficiary)}
-                    size={24}
-                  />
-                  <span className="cut" title={req.beneficiary.fullName}>
-                    {req.beneficiary.fullName}
-                  </span>
-                </div>
+                <PersonLink
+                  person={tab === "forMe" ? req.author : req.beneficiary}
+                  viewer={viewer}
+                  avatarSize={24}
+                  className="justify-self-start"
+                />
               </div>
             );
           }
           return (
             <div className="cell-cut">
               <div className="row gap-ui-8 min-w-0">
-                <Avatar seed={req.author.login} kind={getAvatarKind(req.author)} size={24} />
-                <span
-                  className="cut"
-                  title={`${req.author.fullName} → ${req.beneficiary.fullName}`}
-                >
-                  {req.author.id === req.beneficiary.id
-                    ? `${req.author.fullName} (${t("requests.forThemselves")})`
-                    : `${req.author.fullName} → ${req.beneficiary.fullName}`}
-                </span>
+                <PersonLink person={req.author} viewer={viewer} avatarSize={24} />
+                {isSelfRequest ? (
+                  <span className="cut">({t("requests.forThemselves")})</span>
+                ) : (
+                  <>
+                    <span className="mu shrink-0">→</span>
+                    <PersonLink person={req.beneficiary} viewer={viewer} />
+                  </>
+                )}
               </div>
             </div>
           );
@@ -197,7 +183,7 @@ function RequestListTable({
         ),
       }),
     ],
-    [locale, t, tab],
+    [locale, t, tab, viewer],
   );
 
   const table = useTable({
@@ -688,7 +674,13 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
                 }
               />
             ) : (
-              <RequestListTable rows={filteredItems} tab={activeTab} locale={locale} t={t} />
+              <RequestListTable
+                rows={filteredItems}
+                tab={activeTab}
+                locale={locale}
+                t={t}
+                viewer={{ me, settings: effectiveSettings }}
+              />
             )}
           </PanelBody>
 

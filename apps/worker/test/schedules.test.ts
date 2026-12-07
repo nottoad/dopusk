@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
+import { createOutboxRegistry } from "@dopusk/core";
 import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import {
@@ -28,8 +29,6 @@ function makeConfig(dbUrl: string, withSystems: boolean): AppConfig {
     {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-      DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-      DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
       DOPUSK_AUTH_IDENTITY_SYSTEM: "gitlab-sys",
       DOPUSK_DATABASE_URL: dbUrl,
       GITLAB_TEST_TOKEN: "gl-test-token",
@@ -40,8 +39,7 @@ function makeConfig(dbUrl: string, withSystems: boolean): AppConfig {
         "app:",
         "  baseUrl: https://dopusk.example.com",
         "auth:",
-        "  issuer: https://idp.example.com/realms/main",
-        "  clientId: dopusk-web",
+        "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
         "  identitySystem: gitlab-sys",
         ...systemsYaml,
         "",
@@ -120,10 +118,146 @@ describe("worker stale schedule cleanup", () => {
           EXPIRY_SCHEDULE,
           REMINDERS_SCHEDULE,
           SECRET_EXPIRY_SCHEDULE,
+          "vpn.pickup_cleanup",
         ].sort(),
       );
     } finally {
       await workerWithoutSystems.stop();
+    }
+  }, 30_000);
+
+  it("revokes old unclaimed browser devices and enqueues sync even without pickup rows", async () => {
+    const clock = new ManualClock("2026-06-01T15:00:00.000Z");
+    const db = tdb.appDb;
+    const { id: personId } = await db
+      .insertInto("person")
+      .values({ login: "pickup-holder", full_name: "Pickup Holder", status: "active" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: systemId } = await db
+      .insertInto("target_system")
+      .values({ code: "gateway", name: "Gateway", connector_type: "vpn", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: entitlementId } = await db
+      .insertInto("entitlement")
+      .values({ system_id: systemId, code: "vpn", name: "VPN", external_ref: { object: "wg" } })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: grantId } = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: personId,
+        entitlement_id: entitlementId,
+        origin: "bootstrap",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const createDevice = (number: number, ageMs: number, deliveredAt: Date | null = null) =>
+      db
+        .insertInto("vpn_device")
+        .values({
+          grant_id: grantId,
+          person_id: personId,
+          system_id: systemId,
+          name: `Browser ${number}`,
+          endpoint: "wg",
+          protocol: "wireguard",
+          origin: "browser",
+          public_key: Buffer.alloc(32, number).toString("base64"),
+          address: `192.0.2.${number}`,
+          created_at: new Date(clock.now().getTime() - ageMs),
+          delivered_at: deliveredAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+    const expired = await createDevice(1, 300_001);
+    const delivered = await createDevice(2, 300_001, clock.now());
+    const recent = await createDevice(3, 0);
+    await db
+      .insertInto("vpn_profile_pickup")
+      .values({
+        device_id: expired.id,
+        person_id: personId,
+        sealed: Buffer.alloc(1150),
+        expires_at: new Date(clock.now().getTime() - 1),
+      })
+      .execute();
+
+    const worker = createWorker({
+      config: makeConfig(tdb.appUrl, false),
+      db,
+      clock,
+      registry: createOutboxRegistry().register("sync_grant", { execute: async () => {} }),
+      port: 0,
+      hostname: "127.0.0.1",
+      pollingIntervalSeconds: 0.5,
+    });
+    const schedule = "vpn.pickup_cleanup";
+    const runCleanup = async () => {
+      const jobId = await worker.boss.send(schedule, {});
+      if (!jobId) throw new Error("Cleanup job was not queued");
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const job = await worker.boss.getJobById(schedule, jobId);
+        if (job?.state === "completed") return;
+        await Bun.sleep(50);
+      }
+      throw new Error("Cleanup job did not complete");
+    };
+    const readDevices = () =>
+      db
+        .selectFrom("vpn_device")
+        .select(["id", "revoked_at"])
+        .where("grant_id", "=", grantId)
+        .orderBy("id")
+        .execute();
+    const readSyncTasks = () =>
+      db
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "=", grantId)
+        .execute();
+
+    try {
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("access_grant")
+          .select("id")
+          .where("id", "=", grantId)
+          .forUpdate()
+          .executeTakeFirstOrThrow();
+        await worker.start();
+        const schedules = await worker.boss.getSchedules();
+        expect(schedules.find(({ name }) => name === schedule)?.cron).toBe("* * * * *");
+        await worker.boss.unschedule(schedule);
+        await runCleanup();
+        expect(await db.selectFrom("vpn_profile_pickup").select("device_id").execute()).toEqual([
+          { device_id: expired.id },
+        ]);
+        expect(await readSyncTasks()).toEqual([]);
+      });
+      await runCleanup();
+      expect(await db.selectFrom("vpn_profile_pickup").select("device_id").execute()).toEqual([]);
+      expect(await readDevices()).toEqual([
+        { id: expired.id, revoked_at: clock.now() },
+        { id: delivered.id, revoked_at: null },
+        { id: recent.id, revoked_at: null },
+      ]);
+      expect(await readSyncTasks()).toHaveLength(1);
+
+      clock.advanceBy(300_001);
+      await runCleanup();
+      expect(await readDevices()).toEqual([
+        { id: expired.id, revoked_at: new Date("2026-06-01T15:00:00.000Z") },
+        { id: delivered.id, revoked_at: null },
+        { id: recent.id, revoked_at: clock.now() },
+      ]);
+      expect(await readSyncTasks()).toHaveLength(2);
+    } finally {
+      await worker.stop();
     }
   }, 30_000);
 });

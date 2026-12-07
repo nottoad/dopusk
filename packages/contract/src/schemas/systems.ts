@@ -20,8 +20,20 @@ export const connectionCheckPermissionSchema = z.enum([
   "groups_view_members",
   "groups_manage_memberships",
   "roles_view",
+  "roles_bind",
   "clients_view",
   "users_view",
+  "delegated_admin",
+  "postgres_create_role",
+  "postgres_signal_backend",
+  "postgres_sql_role_management",
+  "postgres_group_role",
+  "postgres_role_admin_option",
+  "postgres_role_isolation",
+  "policy_view",
+  "policy_manage",
+  "users_manage",
+  "users_map_roles",
 ]);
 export type ConnectionCheckPermission = z.infer<typeof connectionCheckPermissionSchema>;
 
@@ -36,6 +48,20 @@ export const connectionCheckWarningSchema = z.enum([
   "fine_grained_permissions_disabled",
   "admin_permissions_disabled",
   "token_details_unavailable",
+  "delegated_admin_unsafe",
+  "nested_groups",
+  "permissions_excessive",
+  "level_roles_missing",
+  "postgres_provider_connector_required",
+  "postgres_role_writable",
+  "policy_read_only",
+  "policy_externally_managed",
+  "policy_group_missing",
+  "vpn_endpoint_missing",
+  "vpn_endpoint_read_only",
+  "vpn_revocation_dir_missing",
+  "vpn_management_unavailable",
+  "vpn_agent_version_mismatch",
 ]);
 export type ConnectionCheckWarning = z.infer<typeof connectionCheckWarningSchema>;
 

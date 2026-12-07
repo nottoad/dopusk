@@ -1,10 +1,9 @@
 import type { AppConfig } from "@dopusk/config";
-import { GITLAB_CONNECTOR_TYPE } from "@dopusk/connector-gitlab";
-import { KEYCLOAK_CONNECTOR_TYPE } from "@dopusk/connector-keycloak";
 import { ConnectorError } from "@dopusk/connector-kit";
 import {
   type Clock,
   collectOutboxMetrics,
+  getConnectorSchema,
   OUTBOX_OPERATIONS,
   type OutboxMetricsRecorder,
   type OutboxOperation,
@@ -26,18 +25,10 @@ const REQUEST_STATUSES = [
   "failed",
 ] as const;
 
-const DRIFT_KINDS = ["extra", "missing"] as const;
+const DRIFT_KINDS = ["extra", "missing", "object", "account"] as const;
 const CONNECTOR_FAILURE_KINDS = ["retryable", "permanent"] as const;
-const CREDENTIAL_LABELS: Readonly<Record<string, string>> = {
-  [GITLAB_CONNECTOR_TYPE]: "admin_token",
-  [KEYCLOAK_CONNECTOR_TYPE]: "client_secret",
-};
 const DEFAULT_REFRESH_INTERVAL_MS = 15_000;
 const DEFAULT_OUTCOME_REFRESH_MIN_INTERVAL_MS = 100;
-
-function credentialLabelFor(systemType: string): string {
-  return CREDENTIAL_LABELS[systemType] ?? "credential";
-}
 
 const connectorErrorCounters = new WeakMap<AppMeter, AppCounter>();
 const secretRejectedCounters = new WeakMap<AppMeter, AppCounter>();
@@ -157,7 +148,7 @@ export function createWorkerMetricsMonitor(deps: WorkerMetricsMonitorDeps): Work
     }
     secretRejected.add(0, {
       system: system.code,
-      credential: credentialLabelFor(system.type),
+      credential: getConnectorSchema(system.type)?.credentialLabel ?? "credential",
     });
   }
 
@@ -227,8 +218,11 @@ export function createWorkerMetricsMonitor(deps: WorkerMetricsMonitorDeps): Work
         deps.db.selectFrom("target_system").select(["id", "code"]).execute(),
         deps.db
           .selectFrom("drift_event as d")
-          .innerJoin("entitlement as e", "e.id", "d.entitlement_id")
-          .innerJoin("target_system as s", "s.id", "e.system_id")
+          .leftJoin("entitlement as e", "e.id", "d.entitlement_id")
+          .leftJoin("external_account as a", "a.id", "d.external_account_id")
+          .innerJoin("target_system as s", (join) =>
+            join.on((eb) => eb(eb.ref("s.id"), "=", eb.fn.coalesce("e.system_id", "a.system_id"))),
+          )
           .select((eb) => [
             "s.code as system",
             "d.kind as kind",

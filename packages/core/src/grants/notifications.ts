@@ -4,6 +4,13 @@ import type { Transaction } from "kysely";
 
 export type GrantNotifierEvent =
   | {
+      event: "grant.level_change_failed";
+      dedupeKey: string;
+      recipientId: number;
+      recipients: readonly number[];
+      payload: { requestId: number; resource: string; reasonCode: ConnectorErrorReason };
+    }
+  | {
       event: "grant.active";
       dedupeKey: string;
       recipientId: number;
@@ -12,6 +19,7 @@ export type GrantNotifierEvent =
         grantId: number;
         resource: string;
         recipientName: string;
+        connectorType?: string;
         expiresAt: string | null;
       };
     }
@@ -73,6 +81,7 @@ export async function notifyGrantActive(
     recipients: readonly number[];
     resource: string;
     recipientName: string;
+    connectorType: string;
     expiresAt: Date | null;
   },
 ): Promise<void> {
@@ -85,6 +94,7 @@ export async function notifyGrantActive(
       grantId: Number(input.grantId),
       resource: input.resource,
       recipientName: input.recipientName,
+      connectorType: input.connectorType,
       expiresAt: input.expiresAt === null ? null : input.expiresAt.toISOString(),
     },
   });

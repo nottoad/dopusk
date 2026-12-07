@@ -1,0 +1,37 @@
+@layer components {
+  .entity-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-8);
+    min-width: 0;
+    max-width: 100%;
+    border-radius: var(--radius-xs);
+    vertical-align: middle;
+  }
+
+  .entity-link.who-link {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .entity-link-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  a.entity-link {
+    text-decoration: none;
+  }
+
+  a.entity-link-inline .entity-link-label,
+  a.entity-link:is(:hover, :focus-visible) .entity-link-label {
+    text-decoration: underline;
+    text-decoration-color: var(--field);
+    text-underline-offset: var(--size-3);
+  }
+
+  a.entity-link:is(:hover, :focus-visible) .entity-link-label {
+    text-decoration-color: currentColor;
+  }
+}

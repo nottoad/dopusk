@@ -5,6 +5,7 @@ export {
   generateOpenApiDocument,
 } from "./app";
 export * from "./common";
+export * from "./naming";
 export {
   ROUTE_KEYS,
   ROUTES,
@@ -16,10 +17,14 @@ export * from "./schemas/auth";
 export * from "./schemas/catalog";
 export * from "./schemas/drift";
 export * from "./schemas/grants";
+export * from "./schemas/hierarchy";
 export * from "./schemas/import";
 export * from "./schemas/people";
 export * from "./schemas/requests";
 export * from "./schemas/settings";
 export * from "./schemas/setup";
+export * from "./schemas/ssh";
 export * from "./schemas/systems";
+export * from "./schemas/telemetry";
 export * from "./schemas/users";
+export * from "./schemas/vpn";

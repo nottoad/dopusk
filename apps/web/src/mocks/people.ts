@@ -1,4 +1,9 @@
-import type { OffboardingProgress, PersonCard, PersonDirectoryItem } from "@dopusk/contract";
+import type {
+  LinkExternalAccountBody,
+  OffboardingProgress,
+  PersonCard,
+  PersonDirectoryItem,
+} from "@dopusk/contract";
 import {
   createErrorEnvelope,
   createExternalAccount,
@@ -16,6 +21,8 @@ import {
 import { HttpResponse, http } from "msw";
 import { getMockScenario } from "./controller";
 import { getDemoPersonById, matchesMockPersonSearch, withDemoDirectory } from "./demoPeople";
+import { githubMockSystem } from "./githubHandlers";
+import { getMockGrantLevelChange } from "./requestsHandlers";
 
 const grafanaSystem = createSystemSummaryRef({
   code: "grafana",
@@ -337,6 +344,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
         grants: [
           {
             grantId: 199,
+            entitlementId: 10,
             entitlementName: "Grafana Editor",
             system: grafanaSystem,
             status: "revoked",
@@ -351,7 +359,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
       ? []
       : [
           createPersonGrant({
-            id: 110 + item.id,
+            id: item.id === PERSON_7.id ? 204 : 110 + item.id,
             entitlement: {
               id: 11,
               code: "gitlab-core",
@@ -359,6 +367,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
               system: gitlabSystem,
             },
             status: "active",
+            level: item.id === PERSON_7.id ? "maintainer" : "developer",
             origin: item.kind === "service" ? "bootstrap" : "request",
             validFrom: "2026-10-15T10:00:00Z",
             expiresAt: item.kind === "guest" ? "2026-12-10T00:00:00Z" : undefined,
@@ -467,6 +476,13 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
 }
 
 const statefulCards = new Map<number, PersonCard>();
+
+export function getLoadedPersonGrant(id: number) {
+  for (const card of statefulCards.values()) {
+    const grant = card.grants.find((item) => item.id === id);
+    if (grant) return { grant, person: card.person };
+  }
+}
 const offboardPollStep = new Map<number, number>();
 const revokingGrantPolls = new Map<number, number>();
 let nextOffboardRequestId = 310;
@@ -618,7 +634,64 @@ function stripEmail(item: PersonDirectoryItem): PersonDirectoryItem {
   return rest;
 }
 
+const mockAccount = createExternalAccount({
+  id: 9810,
+  system: {
+    code: githubMockSystem.code,
+    name: githubMockSystem.name,
+    mark: githubMockSystem.mark,
+  },
+  login: "casey-dev",
+  externalId: "8121",
+  personId: undefined,
+  email: undefined,
+  createdByDopusk: false,
+});
+let mockAccountPersonId: number | undefined;
+
 export const devPeopleHandlers = [
+  http.get("*/api/admin/external-accounts", ({ request }) => {
+    if (!isMockAdmin()) {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "admin_required" } }),
+        { status: 403 },
+      );
+    }
+    const query = new URL(request.url).searchParams;
+    const { id, externalId, login, system } = mockAccount;
+    const matched =
+      mockAccountPersonId === undefined &&
+      query.get("system") === system.code &&
+      query.get("login")?.trim().toLowerCase() === login;
+    return HttpResponse.json({ account: matched ? { id, login, externalId } : null });
+  }),
+
+  http.post("*/api/admin/external-accounts/:id/link", async ({ params, request }) => {
+    if (Number(params.id) !== mockAccount.id) return undefined;
+    const { personId } = (await request.json()) as LinkExternalAccountBody;
+    const card = getOrCreateCard(personId);
+    if (!card) return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+    mockAccountPersonId = personId;
+    statefulCards.set(personId, {
+      ...card,
+      accounts: [...(card.accounts ?? []), { ...mockAccount, personId, manualLink: true }],
+    });
+    return HttpResponse.json({ id: mockAccount.id });
+  }),
+
+  http.delete("*/api/admin/external-accounts/:id/link", ({ params }) => {
+    if (Number(params.id) !== mockAccount.id || mockAccountPersonId === undefined) return undefined;
+    const card = getOrCreateCard(mockAccountPersonId);
+    if (card) {
+      statefulCards.set(mockAccountPersonId, {
+        ...card,
+        accounts: card.accounts?.filter(({ id }) => id !== mockAccount.id),
+      });
+    }
+    mockAccountPersonId = undefined;
+    return HttpResponse.json({ id: mockAccount.id });
+  }),
+
   http.get("*/api/people", ({ request }) => {
     if (getMockScenario() !== "default") return undefined;
 
@@ -676,7 +749,14 @@ export const devPeopleHandlers = [
       return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
     }
 
-    const updated = advanceStatefulCard(id, card);
+    const state = advanceStatefulCard(id, card);
+    const updated = {
+      ...state,
+      grants: state.grants.map((grant) => ({
+        ...grant,
+        level: getMockGrantLevelChange(grant.id).level ?? grant.level,
+      })),
+    };
     const admin = isMockAdmin();
     if (admin) {
       return HttpResponse.json(updated);
@@ -740,6 +820,7 @@ export const devPeopleHandlers = [
     const activeOrPendingGrants = card.grants.filter((g) => g.status !== "revoked");
     const grants = activeOrPendingGrants.map((g) => ({
       grantId: g.id,
+      entitlementId: g.entitlement.id,
       entitlementName: g.entitlement.name,
       system: g.entitlement.system,
       status: "revoking" as const,

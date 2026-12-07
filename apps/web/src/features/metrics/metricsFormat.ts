@@ -367,6 +367,14 @@ export function flattenMetricsReport(report: MetricsReportResponse): MetricRow[]
         unit: "count",
         after: week.missing,
       },
+      {
+        key: `driftByWeek.${weekStart}.object`,
+        group: "driftByWeek",
+        labelKey: "metrics.metric.weekObject",
+        weekStart,
+        unit: "count",
+        after: week.object,
+      },
     );
   }
   rows.push(...TAIL_METRICS.map((metric) => toRow(report, metric)));

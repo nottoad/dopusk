@@ -19,6 +19,7 @@ export const AUDIT_ACTION = {
   GRANT_ACTIVATED: "grant.granted",
   GRANT_CLOSED: "grant.closed",
   GRANT_EXTENDED: "grant.extended",
+  GRANT_LEVEL_CHANGED: "grant.level_changed",
   GRANT_FAILED: "grant.failed",
   GRANT_RETRIED: "grant.retried",
   GRANT_REVOKED: "grant.revoked",
@@ -37,14 +38,19 @@ export const AUDIT_ACTION = {
   FIRST_ADMIN_BOOTSTRAPPED: "admin.bootstrapped",
   CLI_COMMAND_EXECUTED: "cli.command",
   ADMIN_SIGNED_IN: "admin.sign_in",
+  AUTH_ACCOUNT_LINKED: "auth_account.linked",
   IMPORT_APPLIED: "import.applied",
   EXTERNAL_ACCOUNT_LINKED: "external_account.linked",
+  EXTERNAL_ACCOUNT_UNLINKED: "external_account.unlinked",
   PERSON_REACTIVATED: "person.reactivated",
   PERSON_UPDATED: "person.updated",
+  PERSON_MERGED: "person.merged",
   DRIFT_ENFORCE_ENQUEUED: "drift.enforce_enqueued",
   DRIFT_ENFORCE_SKIPPED: "drift.enforce_skipped",
   DRIFT_RESOLVED: "drift.resolved",
   CONNECTOR_SERVICE_ACCOUNT_OP: "connector.service_account",
+  SSH_CERTIFICATE_ISSUED: "ssh_certificate.issued",
+  VPN_PROFILE_ISSUED: "vpn_profile.issued",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -58,6 +64,7 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.GRANT_ACTIVATED,
   AUDIT_ACTION.GRANT_CLOSED,
   AUDIT_ACTION.GRANT_EXTENDED,
+  AUDIT_ACTION.GRANT_LEVEL_CHANGED,
   AUDIT_ACTION.GRANT_FAILED,
   AUDIT_ACTION.GRANT_RETRIED,
   AUDIT_ACTION.GRANT_REVOKED,
@@ -76,14 +83,19 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.FIRST_ADMIN_BOOTSTRAPPED,
   AUDIT_ACTION.CLI_COMMAND_EXECUTED,
   AUDIT_ACTION.ADMIN_SIGNED_IN,
+  AUDIT_ACTION.AUTH_ACCOUNT_LINKED,
   AUDIT_ACTION.IMPORT_APPLIED,
   AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED,
+  AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
   AUDIT_ACTION.PERSON_REACTIVATED,
   AUDIT_ACTION.PERSON_UPDATED,
+  AUDIT_ACTION.PERSON_MERGED,
   AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
   AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
   AUDIT_ACTION.DRIFT_RESOLVED,
   AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+  AUDIT_ACTION.SSH_CERTIFICATE_ISSUED,
+  AUDIT_ACTION.VPN_PROFILE_ISSUED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
@@ -100,6 +112,8 @@ export const AUDIT_OBJECT_TYPE = {
   DRIFT_EVENT: "drift_event",
   SETTING: "setting",
   CLI: "cli",
+  SSH_CERTIFICATE: "ssh_certificate",
+  VPN_DEVICE: "vpn_device",
 } as const;
 
 export type AuditObjectType = (typeof AUDIT_OBJECT_TYPE)[keyof typeof AUDIT_OBJECT_TYPE];
@@ -116,6 +130,8 @@ export const AUDIT_OBJECT_TYPES = [
   AUDIT_OBJECT_TYPE.DRIFT_EVENT,
   AUDIT_OBJECT_TYPE.SETTING,
   AUDIT_OBJECT_TYPE.CLI,
+  AUDIT_OBJECT_TYPE.SSH_CERTIFICATE,
+  AUDIT_OBJECT_TYPE.VPN_DEVICE,
 ] as const;
 
 export const auditObjectTypeSchema = z.enum(AUDIT_OBJECT_TYPES);
@@ -191,6 +207,7 @@ export const metricsReportResponseSchema = z.object({
       weekStart: z.string().min(1),
       extra: z.number().int().nonnegative(),
       missing: z.number().int().nonnegative(),
+      object: z.number().int().nonnegative(),
     }),
   ),
   catalogChangesCount: z.number().int().nonnegative(),

@@ -69,7 +69,7 @@ it("shows the same UTC expiry in My access, the person card and the catalog", as
 
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: ["/access"] }),
     context: { productName: "dopusk" },
   });
 

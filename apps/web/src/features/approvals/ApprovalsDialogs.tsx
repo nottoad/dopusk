@@ -4,6 +4,7 @@ import { ConfirmDialog, Tag, TextField } from "@dopusk/ui";
 import { useForm } from "@tanstack/react-form";
 import { useEffect, useRef } from "react";
 import { useI18n } from "../../lib/i18n";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import { createRejectCommentSchema, extractFormFieldError, formatRequestNumber } from "./utils";
 
 export interface RejectItemDialogProps {
@@ -254,6 +255,11 @@ export function BulkDecisionDialog({
             {entry.entitlement.name}
           </span>
           <span className="row sm mu gap-ui-8 shrink-0">
+            {entry.level !== undefined ? (
+              <span>
+                {t("common.accessLevelValue", { level: accessLevelLabel(entry.level, t) })}
+              </span>
+            ) : null}
             {showStep && entry.stepsTotal === 2 ? (
               <span>{t("status.approvalStep", { step: entry.step, total: entry.stepsTotal })}</span>
             ) : null}

@@ -19,11 +19,11 @@ If the answer is not in `docs/` or the issue contradicts `docs/ARCHITECTURE.md`,
 
 Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package-layers.json`):
 
-- **Tiers (bottom-up):** `0: config, i18n` → `1: observability, connector-kit, contract` → `2: db` → `3: core` → `4: connector-keycloak, connector-gitlab, notify, ui` → `apps` (`api`, `worker`, `web`, `cli`, `site`, `telemetry`).
+- **Tiers (bottom-up):** `0: config, i18n` → `1: observability, connector-kit, contract` → `2: db` → `3: core` → `4: connector-*, notify, ui` → `apps` (`api`, `worker`, `web`, `cli`, `site`, `mcp`, `telemetry`, `vpn-agent`).
 - **Direction:** Packages import only their own or lower tiers; dependency cycles and `apps`-to-`apps` imports are forbidden.
-- **Connectors:** `core` and `apps/api` may import from `connector-*` only the `/schema` subpath (no network code).
+- **Connectors:** `core`, `apps/api`, and `apps/web` may import from `connector-*` only the `/schema` subpath (no network code).
 - **Runtime purity:** `packages/core` forbids `Bun.*`, runtime `node:*` (type-only allowed), `fetch`, and `elysia`; `elysia` is allowed only in `packages/contract` and `apps/api`.
-- **Exports:** Packages expose only `./src/index.ts` (`connector-keycloak` and `connector-gitlab` also expose `./schema: ./src/schema.ts`; `ui` also exposes `./styles.css: ./src/styles/index.css` and `./art: ./src/art/dopusk-art.ts` for the script-free landing page); deep imports and cross-package relative imports are forbidden. A package may also expose `./testing: ./testing/index.ts` with test doubles, importable only from test files (`test/`, `*.test.ts`) and from `apps/web/src/mocks/**`, never from the rest of `src/`.
+- **Exports:** The default package entry is `./src/index.ts`. The tier 4 `connector-*` packages also expose `./schema: ./src/schema.ts`. The `ui` package also exposes `./styles.css: ./src/styles/index.css` and `./art: ./src/art/dopusk-art.ts` for the static Astro landing page. Deep imports and cross-package relative imports are forbidden. A package may also expose `./testing: ./testing/index.ts` with test doubles, importable only from test files (`test/`, `*.test.ts`) and from `apps/web/src/mocks/**`, never from the rest of `src/`.
 - **Dependencies:** Inter-package imports use `@dopusk/*` with `workspace:*`; external dependencies use `catalog:`.
 - **Composition root:** `apps/*/src/main.ts` is the only entry that reads `env`, loads config, wires adapters, and starts `createApp`/`worker` under `if (import.meta.main)`.
 - **Environment:** `process.env` and `Bun.env` are allowed only in `packages/config` and `apps/*/src/main.ts`.
@@ -42,7 +42,7 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 **Layers.**
 - Tier order, bottom-up: `packages/contract` → `packages/db` → `packages/core`; `core` imports both `contract` and `db`. `packages/connector-kit` sits at tier 1, `connector-*` and `notify` at tier 4, above `core`. Imports go top-down only (a package imports only its own or lower tiers), no cycles, another package only through its public entry.
 - `apps/api`, `apps/worker`, `apps/cli`, `apps/web` are thin adapters over `core`; business rules live in `core`.
-- `apps/api` and `core` import from `connector-*` only the `/schema` subpath. `api` never calls external systems (except the IdP for sign-in): external work is a `worker` job via "task + poll".
+- `core`, `apps/api`, and `apps/web` import from `connector-*` only the `/schema` subpath. `api` never calls external systems (except the IdP for sign-in). External work is a `worker` job via "task + poll".
 - Only `worker` receives connector secrets. The database holds no secrets.
 - Environment is read only in `packages/config`; time only through `Clock` — no `Date.now()` or `new Date()` in use cases.
 
@@ -88,6 +88,7 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 3. `bun run neutral:check` passes; the diff has no secrets and nothing organization-specific.
 4. The diff has nothing extra: unrelated edits, debug output, commented-out code.
 5. API change — `docs/API.md` and the DTOs in `packages/contract` are updated in the same PR; decision change — `docs/` in the same PR.
+6. New connector or user-facing feature — `README.md`, `README.ru.md`, and the site (`apps/site`, EN and RU) are updated in the same PR.
 
 Gate levels: L0 — touched tests locally; L2 — full suites in CI on the pull request (L2=CI).
 
@@ -98,15 +99,16 @@ Fill in `.github/PULL_REQUEST_TEMPLATE.md`. Keep the summary short, without emoj
 ## Commands
 
 Run the local checks and affected tests before opening or updating a pull request.
-Pull request CI runs the full suites. See [the testing policy](docs/TESTING.md) for local debugging commands.
+Pull request CI runs the full suites, so they are not repeated locally. See [the testing policy](docs/TESTING.md) for local debugging commands.
 
 - `bun install` installs dependencies locally. Pull request CI uses `bun install --frozen-lockfile`.
 - `bun run check` runs Biome, layer and i18n checks, and web lint locally and in pull request CI.
 - `bun run typecheck` checks TypeScript types locally and in pull request CI.
 - `bun run neutral:check` checks for installation-specific data locally and in pull request CI.
-- `bun test` with affected backend test files runs them locally. A bare `bun test` also collects `apps/web`, which needs Vitest.
+- `bun test` with affected backend test files runs them locally. A bare `bun test` also discovers the Vitest and telemetry receiver files. Run those suites with `bun run test:web` and `bun run test:telemetry` respectively.
 - `bun run --cwd apps/web test` with affected web test files runs them locally in Vitest.
-- `bun run test` runs the full backend and telemetry suites for local debugging (Docker required for testcontainers). Pull request CI runs the same suites with coverage for the backend.
+- `bun run test` runs the CI backend suites plus `apps/mcp`, followed by the telemetry receiver suite, for local debugging. Docker is required for backend testcontainers and Node.js for the receiver. Pull request CI runs the same suites with coverage for the backend.
+- `bun run test:telemetry` runs the telemetry receiver suite through Node.js and Wrangler in pull request CI.
 - `bun run test:web` runs the full Vitest suite for `apps/web` in pull request CI.
 - `bun run e2e` runs the three Playwright scenarios in `apps/web/e2e/` in pull request CI.
 - Run `bun run stand:up` only to inspect or try a change by hand. It starts the local stand (PostgreSQL, Keycloak, Mailpit, GitLab stub, `api`, and `worker`).

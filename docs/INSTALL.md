@@ -12,7 +12,7 @@ The examples in [`deploy/examples/`](../deploy/examples/) are the starting point
 
 CI renders and validates the three files together with the chart; `bun run neutral:check` keeps them free of names, addresses and secrets of a real installation.
 
-Without Kubernetes, [`deploy/compose/minimal`](../deploy/compose/minimal/README.md) runs the same three processes on one host with Docker Compose — PostgreSQL, a one-shot `migrate`, `api` and `worker` — with public URLs and client IDs in `config.yaml` and secrets in `.env`. Steps [2](#2-keycloak-realm), [3](#3-gitlab-token) and [8](#8-first-sign-in) apply to both; everything else on this page describes the chart. [`deploy/compose/full`](../deploy/compose/full/README.md) adds Keycloak with a demo realm, Mailpit, Prometheus and Grafana to try everything on one host; it is a demo, not for production.
+Without Kubernetes, [`deploy/compose/minimal`](../deploy/compose/minimal/README.md) runs the same three processes on one host with Docker Compose — PostgreSQL, a one-shot `migrate`, `api` and `worker` — with public URLs and client IDs in `config.yaml` and secrets in `.env`. To connect a WireGuard, AmneziaWG, or OpenVPN gateway, use [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml) (see [Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose)); the Helm chart still rejects `type: vpn`. Steps [2](#2-keycloak-realm), [3](#3-gitlab-token) and [8](#8-first-sign-in) apply to both; everything else on this page describes the chart. [`deploy/compose/full`](../deploy/compose/full/README.md) adds Keycloak with a demo realm, Mailpit, Prometheus and Grafana to try everything on one host; it is a demo, not for production.
 
 ## Try it in GitHub Codespaces
 
@@ -31,8 +31,8 @@ To look around before installing, [open the repository in GitHub Codespaces](htt
 - **Argo CD**, or **Helm** for a command-line install (the chart is validated with Helm 4.3.1).
 - **External Secrets Operator**, or any other way to create the three Secrets the chart reads; for a trial the chart can create them from the values (step 4).
 - **PostgreSQL 18**, built with ICU support (included in official packages and images and CloudNativePG images): one database and two roles (step 1).
-- **Keycloak 26.8.2 or newer**: the realm for sign-in (step 2).
-- **GitLab**: a dedicated administrator account and a token (step 3).
+- **Sign-in provider**: a [Keycloak realm](#2-keycloak-realm) or [Google Workspace](#google-workspace).
+- **GitLab**, if used: a dedicated administrator account and a token (step 3).
 - **The image and the chart** on GHCR: `ghcr.io/nottoad/dopusk` and `oci://ghcr.io/nottoad/charts/dopusk`, directly or through the registry pull-through cache of the installation (step 6). The image is published for `linux/amd64` and `linux/arm64`: one tag is a multi-architecture index, and the container runtime pulls the variant that matches the node.
 
 ## Processes and their secrets
@@ -45,6 +45,20 @@ To look around before installing, [open the repository in GitHub Codespaces](htt
 
 Only `worker` holds the secrets of the connectors. `api` leaves the cluster only for sign-in: its NetworkPolicy allows egress to the database, the IdP and DNS. The emergency commands run in a pod of `api`.
 
+### Usage statistics and outbound traffic
+
+By default, the worker sends an [anonymous usage report](TELEMETRY.md) once a
+day over HTTPS to `telemetry.dopusk.dev/v1/report`. The chart's worker egress
+rules govern that connection. If the receiver is unreachable, the worker
+skips the report. Preview or disable reports in **Usage statistics** in the
+setup wizard or under **Settings**. To disable them across a Helm installation,
+set `telemetry.enabled: false`. For deployments without the chart, set
+`DOPUSK_TELEMETRY=off` for the API and worker.
+
+### Worker cloud identity
+
+The chart creates a dedicated ServiceAccount for `worker`, named after the worker Deployment. Bind the cloud identity to that account and set any provider annotations under `worker.serviceAccount.annotations` (for example `eks.amazonaws.com/role-arn`). If the provider needs an explicit token projection, set `worker.serviceAccount.projectedToken.enabled: true`, specify its `audience`, and set `path` to an absolute file path in a dedicated directory. The token is off by default and the chart mounts it read-only in `worker` when enabled. Automatic Kubernetes API token mounting stays disabled for both `api` and `worker`.
+
 ### The secrets
 
 | Secret | Key | Process | Content |
@@ -55,12 +69,17 @@ Only `worker` holds the secrets of the connectors. `api` leaves the cluster only
 | `dopusk-worker-secrets` | `DOPUSK_DATABASE_URL` | `worker` | The same connection string of the application role |
 | | `DOPUSK_KEYCLOAK_CLIENT_SECRET` | `worker` | Secret of the Keycloak service client |
 | | `GITLAB_ADMIN_TOKEN` | `worker` | Token of the dedicated GitLab administrator account |
+| | `DOPUSK_GOOGLE_WORKSPACE_KEY` | `worker` | Service account JSON for the Google Workspace connector, if configured |
+| | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | OAuth client secret for the configured Tailscale tailnet |
+| | `DOPUSK_HEADSCALE_API_KEY` | `worker` | API key for the configured Headscale server |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Incoming webhook of a messenger or webhook channel; only when a channel in `notify.channels` names this variable. Without channels the Secret needs no webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Example variable name for the SMTP relay account when `notify.email.smtp.userEnv` is set and email is enabled |
 | | `DOPUSK_SMTP_PASSWORD` | `worker` | Password of the SMTP relay account. Used with `notify.email.enabled`, either SMTP `user` or `userEnv`, and `secrets.worker.smtp.enabled` |
 | `dopusk-migrate-secrets` | `DOPUSK_DATABASE_URL` | `migrate` | Connection string of the schema owner |
 
 The names of the Secrets, of their keys and of the connector variables are values (`secrets.*`, `systems[].secrets`); the table shows the defaults that the examples keep. The database stores no secret.
+
+Raw secret values are forbidden inside `systems[].connection` (keys such as `agentClientKey`, `openvpnCaKey`, `openvpnTlsCryptKey`, `presharedKey`, `tlsCryptKey`, or `passphrase` are rejected at config load); `systems[].secrets` stores only environment variable names. Only `worker` reads and requires every variable named in `systems[].secrets` — setting connector secrets in `api`'s environment triggers a startup warning, and `migrate` does not read them. For VPN gateways (including OpenVPN), see [Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose) and [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml).
 
 ## Installation order
 
@@ -88,20 +107,111 @@ Keycloak 26.8.2 or newer: the service client is configured through fine-grained 
 3. User profile: the `email` attribute is read-only for users; only administrators edit it.
 4. SMTP: configured. A new account receives its password by the "set password" email of the realm; without SMTP, onboarding fails.
 
-**Sign-in client.** A confidential client (for example `dopusk-web`) with the standard flow enabled and the redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Its ID goes to `auth.clientId`, its secret to `DOPUSK_OIDC_CLIENT_SECRET`, the issuer of the realm to `auth.issuer`.
+**Sign-in client.** A confidential client (for example `dopusk-web`) with the standard flow enabled and the redirect URI `{app.baseUrl}/api/auth/callback/keycloak`. Its ID goes to `auth.providers[].clientId`, its secret to `DOPUSK_OIDC_CLIENT_SECRET`, the issuer of the realm to `auth.providers[].issuer`.
+
+For another OIDC issuer, set `auth.providers[].issuer`, `auth.providers[].clientId` and a stable `auth.providers[].id`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` with the issuer. Keep the provider ID stable for existing installations because it is part of each stored sign-in account's identity.
+
+To require a Google Workspace domain, set `auth.providers[].hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
+
+Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
+
+Optional `emailTrust` sets whether dopusk trusts email addresses from the provider (`claim` by default):
+
+- `claim` (default for `type: oidc`): trusts email only when the provider reports `email_verified: true`.
+- `always`: treats email from the provider as verified without requiring `email_verified` (use only for trusted corporate directories such as Entra ID when the claim is omitted).
+- `never`: never trusts email for `person` matching, `domain` registration, `bootstrapAdmin`, or account linking (use for public services where users choose their own email).
+
+When a user with an existing `auth_user` signs in through a second provider whose `emailTrust` trusts the email (and the existing user's email is also verified), dopusk links the second provider account (`auth_account`) to the existing user and records `auth_account.linked` in the audit log. Keep `claim` or `always` limited to corporate identity providers: overall sign-in security depends on the weakest provider allowed to link by email.
+
+When upgrading an existing installation, move the old single-provider fields into the list and preserve the exact former `auth.providerId` as `id` (`keycloak` was the default). Stored sign-in accounts use this ID, so changing it prevents their owners from signing in. The old fields and `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` are rejected at startup. The API warns when stored sign-in accounts reference providers missing from the list.
+
+For example, add GitLab as another OIDC provider next to Keycloak:
+
+```yaml
+auth:
+  identitySystem: keycloak
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+      emailTrust: claim
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
+      system: gitlab
+      emailTrust: claim
+```
+
+Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`, `profile` and `email`, and make its secret available to API. Any SSO system exposing OIDC can be configured the same way. Add each issuer and its discovery, token, user-info and JWKS endpoints to API egress; in Helm use `networkPolicy.api.additionalIdps` for further destinations.
+
+**Requiring a token claim to sign in.** Any `type: oidc` provider accepts an optional `require` block with `claim` (the exact claim name in the verified ID token) and `anyOf` (a non-empty list of accepted string values). The claim in the verified ID token may be a single string or an array of strings; sign-in proceeds when at least one value matches exactly, and a verified ID token without a matching value is refused with `membership_required` before creating or updating any database rows. dopusk reads the claim only from the verified ID token — never from `userinfo`, the access token, or callback request data. With `require` configured, the provider must include `email` in the ID token (as with `hostedDomain`); otherwise sign-in fails with `unable_to_get_user_info`. The check runs on every sign-in (first and repeat), while an already open session remains valid up to `auth.sessionLifetime` (12 hours by default); use **Block sign-in** or offboarding to end sessions immediately.
+
+- **GitLab** — put direct group paths in `groups_direct` (GitLab includes `groups_direct` in the ID token, whereas inherited `groups` is returned only by `userinfo` and is not read by `require`; use `claim: groups` only if your issuer emits `groups` in the ID token):
+
+  ```yaml
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
+      system: gitlab
+      emailTrust: claim
+      require:
+        claim: groups_direct # or `groups` when emitted in the ID token
+        anyOf: [platform/dopusk]
+  ```
+
+- **Keycloak** — add a **Group Membership** (`oidc-group-membership-mapper`) or role protocol mapper to the sign-in client (`dopusk-web`) with **Add to ID token** enabled, emitting a flat claim such as `groups` (with full paths when enabled) or `roles`:
+
+  ```yaml
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+      require:
+        claim: groups
+        anyOf: [/dopusk-users]
+  ```
+
+- **Microsoft Entra ID** — configure a `groups` token claim or App Roles (`roles`) on the app registration and set `emailTrust: always` if the tenant omits `email_verified`. Entra ID enforces a group-count limit in ID tokens (over 200 groups triggers a group overage indicator `_claim_names` / `hasgroups` and omits `groups` from the token), which causes `require` on `groups` to refuse sign-in; prefer App Roles (`roles`) or assign-filtered security groups on the enterprise application to stay below the limit:
+
+  ```yaml
+    - id: entra
+      name: Microsoft Entra ID
+      type: oidc
+      issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+      clientId: <app-client-id>
+      clientSecretEnv: DOPUSK_ENTRA_OIDC_SECRET
+      emailTrust: always
+      require:
+        claim: roles # or `groups` (with group IDs) when below Entra's token group limit
+        anyOf: [dopusk.member]
+  ```
 
 **Service client of the connector.** The recipe with every policy and permission is in [`adr/0002-keycloak-service-client.md`](adr/0002-keycloak-service-client.md); in short:
 
 - A confidential client (for example `dopusk-service`) with service accounts enabled, without the standard flow and without direct access grants, with full scope off, the `kc-admin-api` default client scope and only `realm-management:view-realm` on its service account.
   Its secret goes to `DOPUSK_KEYCLOAK_CLIENT_SECRET` and reaches `worker` only.
   In the values it is the system of type `keycloak`: `connection.baseUrl`, `connection.realm`, `connection.clientId`; its `code` is `auth.identitySystem`.
-- **Allowed**: all users of the realm (create, add to groups, disable, end sessions, send the "set password" email), all groups (create, manage members), assigning roles to groups, viewing clients.
-- **Targeted deny on protected accounts**: the service client can read protected users and manage their ordinary group memberships, but cannot change, disable or reset the accounts. The recipe includes users holding privileged roles, and the required `protectedUsernames` list adds dopusk administrators and the break-glass account. It denies membership changes to groups holding privileged roles and configured `protectedGroups`, including their descendants. List extra accounts in `systems[].connection.protectedAccounts` for account protection inside dopusk.
+- **Allowed**: all users of the realm (create, add to groups, disable, end sessions, send the "set password" email, map and remove direct roles), all groups (create, manage members), assigning roles to groups and unprotected users, viewing clients.
+- **Targeted deny on protected accounts**: the service client can read protected users and manage their ordinary group memberships, but cannot change, disable, reset or change direct roles on the accounts. The recipe includes users holding privileged roles, and the required `protectedUsernames` list adds dopusk administrators and the break-glass account. It denies membership changes to groups holding privileged roles and configured `protectedGroups`, including their descendants. List extra accounts in `systems[].connection.protectedAccounts` for account protection inside dopusk.
+- **Direct user roles**: `systems[].connection.directRoles.mode` defaults to `remove` (set `ignore` if the installation manages direct user roles outside dopusk). In `remove` mode, grant revocation removes direct assignments of the revoked catalog item's roles (except the realm default role and `keep` entries) and the connection check reports `users_map_roles` as missing until the full `dopusk keycloak-setup` is re-run on the realm; `ignore` skips direct-role removal and silences that check. `systems[].connection.directRoles.keep` lists role identifiers (`realm:<name>`, `client:<client>:<name>`) to leave untouched; the realm default role does not need to be listed. See [ADOPTION.md §4 (Keycloak)](ADOPTION.md#keycloak).
 - **Composite roles in the catalog**: when an entitlement is created or edited, the catalog rejects the forbidden roles by name at once (the built-in denylist and `connection.forbiddenRoles`). A composite role that contains a forbidden role, at any depth, is recognised from the snapshot: at each snapshot the connector marks such roles, and the catalog rejects the marked ones. Both checks compare role names without the spaces around them: a role that differs from a forbidden one only by those spaces is forbidden too; letter case is kept. This works only after the first successful snapshot refresh that follows a change of roles in the realm; until then only the names are checked. `snapshot.interval` (15 minutes by default) is how often a refresh is scheduled, not a bound on this delay: a refresh that waits in the queue, fails or cannot reach Keycloak pushes the protection later. A composite created or changed after the last snapshot, or in a realm that has no snapshot yet, is not caught, and an entitlement saved earlier is not checked again until it is edited. The deny permission of the service client is the guard that holds in Keycloak itself: re-run its setup after every change of roles.
 - **Accepted residual risks**: on unprotected accounts Keycloak 26.8.2 cannot separate changing the email (and sending the "set password" email to the new address) and resetting the password from disabling an account, so the service client can do both; the full list is in the ADR.
   The mitigations are the deny on the protected accounts, the read-only email in the profile, the secret on `worker` only, the audit of every operation and the expiry warnings on the secret. Revisit when Keycloak is upgraded.
 
-**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file and three variables:
+**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file and three variables:
 
 | Variable | Value |
 |---|---|
@@ -178,16 +288,67 @@ spec:
 
 `kubectl -n dopusk logs job/dopusk-keycloak-setup` ends with `Verified: the service client can do what dopusk needs and none of what the setup denies.` To run it again, delete the Job and apply the file anew. The NetworkPolicies of the chart do not select this Job; where the namespace denies egress by default, allow it to reach Keycloak. When the image comes from a private mirror, add `imagePullSecrets` as in [step 6](#6-image).
 
-When a dopusk administrator is added or removed, update `protectedUsernames` and run the Job again with `--protect-only`. Re-run it after role or group membership changes so the static FGAP targets stay current. Test the permissions against a test realm only, with the denial probe of [Verifying the connectors](#verifying-the-connectors).
+When a dopusk administrator is added or removed, update `protectedUsernames` and run the Job again with `--protect-only`. Re-run the full Job after role or group membership changes, and after upgrading to a release whose recipe adds a permission (such as `Users:map-roles`), so the static FGAP targets and scopes stay current. A full run always grants `Users:map-roles`, whatever `directRoles.mode` says: an installation that does not want it removes the `map-roles` scope from `dopusk-users-allow` after each full run. `--protect-only` passes with or without that scope. Test the permissions against a test realm only, with the denial probe of [Verifying the connectors](#verifying-the-connectors).
 
 ### 3. GitLab token
 
 - A **dedicated administrator account** of the instance: the token never belongs to the account of a working person.
 - A personal access token with the scope `api`; with Admin Mode enabled on the instance the token also carries `admin_mode`. The connection check in the panel names a missing scope.
 - Valid for one year. It lives in the secret store, reaches `worker` only and is rotated on expiry or compromise. Put its expiry day into `secretExpiresAt` of the GitLab system: dopusk warns 30 and 7 days before it.
-- The token acts on the whole instance. Limit the connector with `connection.scope`: the groups and projects it may list and change (`groups`, `projects`), and `usernamePrefix` when onboarding or disabling users. On a working instance start with the few groups that are needed.
+- The token acts on the whole instance. Use `connection.scope.groups` and `connection.scope.projects` for individual targets. Use `connection.scope.groupTrees` to include a group and all its subgroups. Set `connection.scope.treeProjects: true` to include projects in those groups. It defaults to `false`. Use `connection.scope.usernamePrefix` to limit onboarding and account disabling. On a working instance start with the few groups that are needed.
+- Snapshot refresh marks accounts GitLab identifies as bots or internal users. Reconciliation skips their memberships.
 - **Protected accounts**: active dopusk administrators and accounts in `systems[].connection.protectedAccounts` are protected from account disabling and password emails; reconciliation and enforcement can change their ordinary memberships. GitLab `root` and each connector's own service account remain protected from membership changes. Disabled or banned administrators are not protected from account disabling so offboarding can complete.
 - Set `connection.oidcProvider` (and `connection.createAccounts: true` if dopusk should provision missing GitLab accounts).
+
+### Google Workspace
+
+Enable the Admin SDK API in a Google Cloud project and create a dedicated service
+account. Assign it a custom Workspace admin role to read users and groups and
+manage group members. Start with direct access. For domain-wide delegation, add
+`connection.delegatedAdmin` with the email of a dedicated Workspace user and
+authorize only the three scopes in [ADR-0005](adr/0005-google-workspace-service-account.md).
+Grant Super Admin privileges only to the human administrator who authorizes
+delegation. Keep the service account JSON in the worker's Secret and set the
+expiry or rotation deadline in `secretExpiresAt`.
+
+```yaml
+systems:
+  - code: workspace
+    name: Google Workspace
+    type: google-workspace
+    connection:
+      domain: example.com
+      scope:
+        groups: [engineering@example.com]
+      forbiddenGroups: [workspace-admins@example.com]
+    secrets:
+      serviceAccountKeyEnv: DOPUSK_GOOGLE_WORKSPACE_KEY
+    secretExpiresAt: "2027-03-01"
+    reconcileCeiling: observe
+```
+
+`connection.domain` is the Workspace domain. `customerId` can select an entire
+Workspace customer for directory reads. `scope.groupDomain` defaults to the
+domain. `scope.groups` and `forbiddenGroups` contain group email addresses.
+`protectedAccounts` can list account addresses or IDs whose membership the
+connector must preserve. Allow the worker to reach `oauth2.googleapis.com` and
+`admin.googleapis.com` over HTTPS through its egress policy.
+
+For Google sign-in, add a provider with `issuer: https://accounts.google.com`,
+`id: google`, `hostedDomain: example.com` and `system: workspace`. Set its
+`clientId`, `clientSecretEnv` and the API's OAuth client
+secret from a separate web application OAuth client. Register
+`{app.baseUrl}/api/auth/callback/google` as its redirect URI. Allow API egress to
+the issuer and the token, user-info and JWKS endpoints in its discovery document.
+Plan any move from an existing provider around the stored provider ID and account
+links.
+In the panel, run **Check connection**, refresh the snapshot and open
+**Import**. The connector manages direct group membership. Offboarding removes
+dopusk-managed memberships and blocks sign-in to dopusk. Manage the Workspace
+account in Google. External members are visible as extra access in reconciliation
+when they have no catalog grant. Groups with indirect members can be observed.
+A current snapshot must show direct membership only before enabling automatic
+enforcement. Rotate the key as described in [ADR-0005](adr/0005-google-workspace-service-account.md).
 
 ### 4. Secrets
 
@@ -248,8 +409,8 @@ Copy `deploy/chart/values.example.yaml` into the repository of the installation 
 |---|---|---|
 | `dopusk.example.com` | Public HTTPS address of the panel | `app.baseUrl`, `httpRoute.hostnames[]` |
 | `admin@example.com` | Email of the first administrator | `bootstrapAdmin` |
-| `idp.example.com`, `main` | Host and realm of Keycloak | `auth.issuer`, `connection.baseUrl` and `connection.realm` of the Keycloak system |
-| `dopusk-web`, `dopusk-service` | IDs of the sign-in client and of the service client | `auth.clientId`, `connection.clientId` of the Keycloak system |
+| `idp.example.com`, `main` | Host and realm of Keycloak | `auth.providers[].issuer`, `connection.baseUrl` and `connection.realm` of the Keycloak system |
+| `dopusk-web`, `dopusk-service` | IDs of the sign-in client and of the service client | `auth.providers[].clientId`, `connection.clientId` of the Keycloak system |
 | `git.example.com` | Host of GitLab | `connection.baseUrl` of the GitLab system |
 | `keycloak` | OIDC provider name on GitLab accounts | `connection.oidcProvider` of the GitLab system |
 | `example/tooling` | Groups the connector may manage | `connection.scope.groups` of the GitLab system |
@@ -331,6 +492,219 @@ Sign-in trusts the verified email of the IdP. Do not enable "Trust email" on an 
 - Two administrators exist.
 - With email on: `worker` is Ready, and a test request produces the email "request submitted" ([Email](#email)).
 
+## Connecting a PostgreSQL target
+
+Use PostgreSQL 16 or newer and a dedicated worker login. Each entry of type `postgres` covers one cluster. Run this setup as a cluster administrator, using group roles whose privileges are maintained by the installation:
+
+```sql
+CREATE ROLE app_ro NOLOGIN;
+GRANT SELECT ON reporting.summary TO app_ro;
+CREATE ROLE dopusk_conn LOGIN CREATEROLE;
+GRANT app_ro TO dopusk_conn WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT pg_signal_backend TO dopusk_conn WITH INHERIT TRUE, SET FALSE;
+```
+
+Set up authentication for `dopusk_conn` separately. Store its PostgreSQL connection URL in the worker's Secret and expose the key via `worker.extraEnv` or `worker.extraEnvFrom`. Connect directly to one database on the cluster, or use a session-mode pooler, so the worker can hold an advisory lock through session termination. Use `sslmode=verify-full` with the target's trusted CA. Allow worker egress to the target in the installation's NetworkPolicy. Keep the URL out of the config file and out of the API and migration environments.
+
+```yaml
+systems:
+  - code: pg-dev
+    name: Development database
+    type: postgres
+    connection:
+      accounts: personal
+      roles: [app_ro]
+      accountRoles: []
+      adoptExisting: false
+      protectedAccounts: [app_service]
+    secrets:
+      urlEnv: DOPUSK_PG_DEV_URL
+    reconcileCeiling: observe
+```
+
+Run the normal migration step to register the system. In **Systems**, run **Test connection**, review its warnings, and refresh the snapshot. Include only read-only roles in `roles`. The check flags table and column write privileges in the database named by the URL. If the role is also used in other databases on the cluster, verify its privileges there separately. Catalog entries use the exact group role name, with at most 63 ASCII characters. Names start with a letter or underscore and can also contain digits, periods and hyphens.
+
+Configure personal sign-in in PostgreSQL with an authentication method that needs no role password, such as certificate, LDAP or GSSAPI authentication. Bind the external identity to the lowercase dopusk login. Personal logins must follow the same role naming rules as the group roles. A deployment that only supports PostgreSQL password authentication cannot use newly provisioned personal roles. See [ADR-0004](adr/0004-database-access.md).
+
+Set `accounts: jit` to create accounts with `NOLOGIN` and enable sign-in during a grant. When enabling JIT on an existing target, first switch existing personal roles that hold no managed access to `NOLOGIN` and end their sessions. To adopt a pre-existing personal role, enable `adoptExisting`, give `dopusk_conn` `ADMIN OPTION` with `INHERIT FALSE, SET FALSE` on that role, and prepare its authentication separately. The connector must be its only member. Start an adopted role without a grant at `NOLOGIN`.
+
+Use `accountRoles` for pre-existing authentication roles without data access. These roles and the requestable group list `roles` are disjoint. Give the connector `ADMIN OPTION` on each authentication role with `INHERIT FALSE, SET FALSE`, as for the access groups. For AWS RDS IAM authentication, set `accountRoles: [rds_iam]` and enable RDS IAM authentication on the cluster. In IAM, grant `rds-db:connect` for each person and their exact PostgreSQL login. dopusk adds the SQL membership when it creates the account. [AWS RDS database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+
+## Connecting a Kubernetes cluster
+
+Configure this connector in the application's `config.yaml` on a deployment
+that manages that file directly. The release chart's `systems` values reject
+`type: kubernetes`. The steps below use application configuration and
+deployment-managed worker secrets.
+
+Each target cluster is a separate `kubernetes` system and requires Kubernetes 1.30 or later. Set up human authentication through the same issuer as dopusk and verify the username mapping before granting access. See [Kubernetes access](ADMIN.md#kubernetes-access).
+
+1. In the target cluster, choose the managed namespaces and create a namespace for the connector's ServiceAccount if needed. Adapt [rbac.yaml](../deploy/kubernetes/rbac.yaml) and [fence.yaml](../deploy/kubernetes/fence.yaml) together. The ServiceAccount name and namespace must match the identity in `fence.yaml`. Keep its namespace and all infrastructure namespaces out of the managed set. Use one namespaced RoleBinding for each managed namespace and keep the `bind` rule restricted to the named ClusterRoles.
+2. Set `connection.scope.namespaces` to the same managed namespaces, `connection.levels` to the same ClusterRoles in ascending order, and `connection.subject.prefix` to the prefix in the admission policy and the API server's OIDC mapping. Reserve that prefix for human users of the configured issuer. Review the actual permissions of each ClusterRole, including aggregated rules. Add infrastructure namespaces to `connection.denyNamespaces` and break-glass usernames to `connection.protectedSubjects`.
+3. Apply the admission policies and their bindings using a cluster administrator context. Then apply the RBAC manifest. The policies use `Deny` and validate this ServiceAccount's writes, including the stored binding on delete. Keep the policy and binding names from the examples so the checks can identify the denials.
+4. Request an expiring API token for the dedicated ServiceAccount with `kubectl create token dopusk-connector -n dopusk --duration=24h`. Pipe its output directly into your secret store. Use the actual expiration granted by the API server when scheduling renewal. Map `systems[].secrets.tokenEnv` to `DOPUSK_KUBERNETES_TOKEN` and inject that variable only into the worker environment. Restart `worker` on rotation so it picks up the new token.
+5. Set `connection.server` to the target's HTTPS API URL. For a private CA, set `connection.caCert` to the PEM CA bundle. Allow worker egress to the endpoint and port in the deployment's network policy. Run `dopusk config print` to validate the configuration, then run `dopusk migrate` to sync the system.
+6. In **Systems**, test the connection and resolve permission warnings. Refresh the snapshot and check the namespaces, the cluster if enabled, and their access levels. Start with `reconcileCeiling: observe` and use the [reconciliation rollout](ADMIN.md#reconciliation-and-drift) before enabling enforcement.
+
+### Opt in to cluster-wide access
+
+Set `connection.scope.cluster: true` to enable the `cluster` catalog object.
+Set `connection.clusterLevels` to the ordered ClusterRoles the system may grant.
+It defaults to `[view]`. Keep that list identical to the cluster admission
+policy's ladder and to the `bind` rule's `resourceNames` in
+`dopusk-connector-clusterbindings`. Allow named `get` on the union of both
+ladders in `dopusk-connector-read`. Use the same OIDC prefix in both policies.
+
+At cluster scope, the built-in `edit` and `admin` roles, and any role that can
+read Secrets or create Pods, are equivalent to cluster administration.
+Put every catalog item that can grant any of those roles in the privileged
+approval class.
+
+The separate cluster role permits `get`, `list`, `create` and `delete` for
+ClusterRoleBindings. Apply the mandatory cluster admission policy and its
+binding before granting those permissions. The RBAC example defines the role.
+Create the binding to the connector ServiceAccount explicitly once the policy
+is in place.
+
+```sh
+kubectl create clusterrolebinding dopusk-connector-clusterbindings \
+  --clusterrole=dopusk-connector-clusterbindings \
+  --serviceaccount=dopusk:dopusk-connector
+```
+
+The connection check verifies that a valid dry-run create succeeds and that the
+cluster policy rejects a binding with a foreign name. Run the
+[live verification](#verifying-kubernetes) on a test cluster before the pilot.
+
+For Kubernetes RBAC and admission details, see the [Kubernetes RBAC reference](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) and the [ValidatingAdmissionPolicy reference](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+
+## Connecting an SSH certificate authority
+
+Generate a separate Ed25519 CA key pair for each trust zone and store the private key in the installation's secret store. Inject its complete unencrypted OpenSSH or PKCS#8 PEM value into the `worker` environment only.
+
+This release signs with Ed25519. The planned hybrid option, `ssh-mldsa44-ed25519`, is unavailable. Use the default and leave `caAlgorithm` unset.
+
+```bash
+ssh-keygen -t ed25519 -N '' -f dopusk_user_ca
+```
+
+Add the system to `systems` in the Helm values or the application configuration. Paste the contents of `dopusk_user_ca.pub` into `caPublicKey`. With Helm, add the private key to the Secret named by `secrets.worker.existingSecret` under the name from `caPrivateKeyEnv`.
+
+```yaml
+systems:
+  - code: ssh-prod
+    name: Production servers
+    type: ssh-ca
+    reconcileCeiling: "off"
+    connection:
+      caPublicKey: "<contents of dopusk_user_ca.pub>"
+      additionalTrustedKeys: []
+      certTtl: 8h
+      hostGroups:
+        web-prod: [deploy, audit]
+    secrets:
+      caPrivateKeyEnv: DOPUSK_SSH_PROD_CA_KEY
+```
+
+The certificate lifetime defaults to `8h` and accepts whole hours up to `24h`. Trusted public keys, including rotation keys in `additionalTrustedKeys`, are unique to each SSH system. `forbiddenLogins` defaults to `[root]`.
+
+`connection.extensions` defaults to `[permit-pty]` so SSH sessions can allocate a terminal. An explicit list replaces the default. Use `extensions: []` for automation that needs no certificate extensions. Allowed values are `permit-pty`, `permit-agent-forwarding`, `permit-port-forwarding`, `permit-X11-forwarding`, `permit-user-rc`, and `no-touch-required`.
+
+Agent, port, and X11 forwarding are disabled by default. Agent forwarding lets processes with access to the agent socket on the remote host authenticate with identities loaded in your local agent. Port forwarding can expose services reachable from the client or server to other networks. For SSH jump hosts, prefer `ssh -J` over agent forwarding. [OpenSSH client manual](https://man.openbsd.org/ssh.1)
+
+For a tunnel-only zone, use a separate `ssh-ca` system with its own CA and set `extensions: [permit-port-forwarding]`. To allow only local forwarding to specific destinations, set `AllowTcpForwarding local` on the zone's hosts and add `permitopen` before each principal in `AuthorizedPrincipalsFile`, for example `permitopen="192.0.2.10:5432" web-prod.deploy`. [OpenSSH server configuration](https://man.openbsd.org/sshd_config.5) and [key options](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)
+
+`connection.sourceAddresses` is an optional list of IPv4 or IPv6 addresses and CIDR ranges. It becomes a `source-address` critical option, which requires the client address seen by `sshd` to match a list entry. The default empty list adds no source-address restriction.
+
+Run the normal migration step to register the system. In **Systems**, open it, run **Test connection**, and refresh the snapshot. The connection check verifies that the worker's Ed25519 private key matches `caPublicKey`. Import the snapshot into the catalog to create one draft for each group and local login in `hostGroups`. In this example the drafts have principals `web-prod.deploy` and `web-prod.audit`. Manage which hosts belong to each group in your infrastructure configuration.
+
+Use the **Server setup** section on the system page when configuring OpenSSH. The [example files](../deploy/examples/ssh/) show the drop-in and principals file. Install them through your infrastructure tooling on hosts in the trust zone where `sshd` includes `/etc/ssh/sshd_config.d/*.conf`.
+
+```text
+# /etc/ssh/sshd_config.d/40-dopusk.conf
+TrustedUserCAKeys /etc/ssh/dopusk_user_ca.pub
+AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+```
+
+Put `caPublicKey` and any `additionalTrustedKeys` into `/etc/ssh/dopusk_user_ca.pub`, one key per line. Create one principals file per local account, owned by `root:root` with mode `0644`. For example, on hosts in `web-prod`, put `web-prod.deploy` in `/etc/ssh/auth_principals/deploy`. Provision local accounts and their `sudo` rules with your infrastructure tooling. Before reloading `sshd`, validate its syntax with `sshd -t` and confirm both settings in `sshd -T`. Keep an emergency SSH account or key managed outside dopusk so operators can still connect if issuance is unavailable.
+
+With an active grant, the holder opens **My access → Get SSH certificate**,
+provides their public key and downloads the signed certificate. Administrators
+can inspect a person's certificates under **People**. See [SSH access items](ADMIN.md#ssh-access-items)
+for catalog and audit details.
+
+For rotation and emergency removal of trust, see [ADR-0008](adr/0008-ssh-certificate-authority.md) and the [credential compromise runbook](runbooks/credential-compromise.md#compromised-ssh-certificate-authority).
+
+## Connecting Tailscale and Headscale
+
+Follow [the administrator setup](ADMIN.md#tailscale-and-headscale) to create the
+credentials and declare the groups. Add the relevant entries to `systems`.
+
+```yaml
+systems:
+  - code: tailscale
+    name: Tailscale
+    type: tailscale
+    connection:
+      tailnet: "-"
+      oauthClientId: example-client
+      scope:
+        groups: [staff]
+    secrets:
+      oauthClientSecretEnv: DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET
+    reconcileCeiling: observe
+  - code: headscale
+    name: Headscale
+    type: headscale
+    connection:
+      baseUrl: https://headscale.example.com
+      scope:
+        groups: [staff]
+    secrets:
+      apiKeyEnv: DOPUSK_HEADSCALE_API_KEY
+    reconcileCeiling: observe
+```
+
+`tailnet: "-"` uses the tailnet associated with the Tailscale OAuth client.
+Give the worker HTTPS egress to `api.tailscale.com` and the configured
+Headscale URL as applicable. Use HTTPS for Headscale. An HTTP loopback
+address is allowed for local verification.
+
+With Helm, store each credential in `secrets.worker.existingSecret` under
+the key named by its environment variable in `systems[].secrets`. Use
+`secrets.worker.connectorKeys` if a credential has a different Secret or key
+name. When running without Helm, set the variables in the worker's
+environment. Run the normal migration step to register the systems, then
+check each connection and refresh its snapshot in the panel.
+
+## Connecting a VPN gateway (Compose)
+
+The Helm chart does not include VPN support: `systems[].type` in [`deploy/chart/values.schema.json`](../deploy/chart/values.schema.json) still rejects `vpn`. Install VPN gateways (WireGuard, AmneziaWG, and OpenVPN) with Docker Compose using [`deploy/compose/minimal/compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`deploy/compose/minimal/config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml), or another deployment that passes `config.yaml` and `worker` environment variables directly.
+
+From `deploy/compose/minimal/`:
+
+```sh
+install -m 644 config.vpn.example.yaml config.yaml
+# Set DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD, and
+# for OpenVPN DOPUSK_VPN_OPENVPN_CA_KEY and DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY in .env
+docker compose -f compose.yaml -f compose.vpn.yaml config -q
+docker compose -f compose.yaml -f compose.vpn.yaml up -d
+```
+
+`compose.vpn.yaml` injects VPN and SMTP variables into `worker` alone (`api` and `migrate` receive none):
+
+| Environment variable | `systems[].secrets` key | Required | Content |
+|---|---|---|---|
+| `DOPUSK_VPN_CLIENT_KEY` | `agentClientKeyEnv` | Always (`type: vpn`) | Worker's pinned self-signed mTLS client private key PEM |
+| `DOPUSK_VPN_OPENVPN_CA_KEY` | `openvpnCaKeyEnv` | When an `openvpn` endpoint is configured | OpenVPN client CA private key PEM (`PKCS#1`, `PKCS#8`, or `SEC1`; RSA, P-256, or P-384) |
+| `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY` | `openvpnTlsCryptKeyEnv` | When an `openvpn` endpoint is configured | OpenVPN static control-channel key PEM (`tls-crypt` or `tls-auth`) |
+| `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` | `openvpnCaKeyPassphraseEnv` | Only for an encrypted adopted CA key | Passphrase for `openvpnCaKeyEnv` |
+| `DOPUSK_SMTP_USER`, `DOPUSK_SMTP_PASSWORD` | — | Always with the stock `compose.vpn.yaml` (`:?`), see below | SMTP relay credentials for profile emails |
+
+Format multiline PEM keys in `.env` as a single double-quoted line with `\n` escapes (for example `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`). Keep `openvpnCaKeyPassphraseEnv` commented out in `config.yaml` unless `openvpnCaKeyEnv` is encrypted and `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` is non-empty: `worker` requires every variable listed in `systems[].secrets` to be set and non-empty at startup. In `compose.vpn.yaml`, the three OpenVPN variables default to empty (`:-`) so WireGuard/AmneziaWG-only Compose deployments can omit them. The stock `compose.vpn.yaml` requires `DOPUSK_SMTP_USER` and `DOPUSK_SMTP_PASSWORD` through `:?`, so Compose fails on variable substitution when they are unset or empty. For an SMTP relay without authentication, remove `userEnv` and `passwordEnv` from `config.yaml` and these two lines from `compose.vpn.yaml`.
+
+For building and installing `dopusk-vpn-agent`, generating a dedicated OpenVPN client CA (`dopusk vpn-ca init`), configuring `server.conf`, and verifying issuance and revocation, see [Connecting a VPN gateway](ADMIN.md#connecting-a-vpn-gateway). To adopt an existing OpenVPN PKI, see [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways).
+
 ## Exposing the panel
 
 The chart publishes the `api` Service (`service.port`, 80 by default). Two ways are built in, both off by default and independent of each other: turn on the one the cluster has, or neither when the installation brings its own object.
@@ -397,7 +771,6 @@ Valid event names for `notify.routes` (in addition to `"*"`):
 | `grant.expiry_reminder` | Grant is approaching expiry |
 | `grant.revoked` | Grant revoked |
 | `request.auto_cancelled` | Pending request automatically cancelled after timeout |
-| `request.auto_cancel_warning` | Pending request will be automatically cancelled soon |
 | `offboarding.completed` | Person offboarding completed |
 | `drift.detected` | Drift detected between expected and actual access |
 | `drift.extra_removed` | Extra external access removed by drift enforcement |
@@ -484,7 +857,7 @@ worker:
 - `extraEnvFrom` exposes every key of the named Secret or ConfigMap to that process as a variable. Name only objects whose keys the process may see: a Secret with connector tokens never belongs to `api`.
 - The chart renders `DOPUSK_ENV`, `DOPUSK_CONFIG` and `DOPUSK_CLOCK_FILE` itself and refuses them in `extraEnv`: the installation always runs in production without a clock offset. The chart cannot see the keys behind `extraEnvFrom`; keep these three out of there as well.
 - The volume names `config` and `tmp` are taken by the chart.
-- A `DOPUSK_*` variable overrides the same setting of the config file for the process that gets it. Only scalar settings have one; the `systems` list has none. Set the variable for every process that reads the setting: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_ISSUER`, `DOPUSK_AUTH_CLIENT_ID`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. Most of them have a chart value; prefer the value.
+- A `DOPUSK_*` variable overrides the same setting of the config file for the process that gets it. Only scalar settings have one; the `systems` list has none. Set the variable for every process that reads the setting: `DOPUSK_APP_BASE_URL`, `DOPUSK_DB_MAX_CONNECTIONS`, `DOPUSK_AUTH_IDENTITY_SYSTEM`, `DOPUSK_AUTH_SESSION_LIFETIME`, `DOPUSK_LIFECYCLE_EXPIRY_EVERY`, `DOPUSK_SNAPSHOT_INTERVAL`, `DOPUSK_OTLP_ENDPOINT`, `DOPUSK_METRICS_PORT`, `DOPUSK_BOOTSTRAP_ADMIN`, `DOPUSK_RECONCILE_CEILING`. Most of them have a chart value; prefer the value.
 - Four process runtime variables configure HTTP binding and static assets outside the YAML config: `DOPUSK_HOST` (bind address, default `0.0.0.0`, falls back to `HOST`), `DOPUSK_PORT` (HTTP port of `api`, default `3000`, falls back to `PORT`; the container image sets `DOPUSK_PORT=3000`), `DOPUSK_WORKER_PORT` (HTTP probe port of `worker`, default `3001`, falls back to `DOPUSK_PORT` then `PORT` — set `DOPUSK_WORKER_PORT` explicitly when running `worker` from the container image so it does not bind `3000`), and `DOPUSK_STATIC_DIR` (directory with built web assets served by `api`, set to `/app/apps/web/dist` in the container image).
 - `extraVolumes` and `extraVolumeMounts` are not checked beyond their names; a mistake in a volume source shows when Kubernetes admits the pod.
 
@@ -504,6 +877,7 @@ Before the pilot, confirm once that the Keycloak service client and the GitLab t
      role: app-viewer     # existing realm role, assigned to the test group
      checkPerms:
        protectedUsers: [dopusk-verify-protected] # disabled fixture account only
+       unprotectedUser: dopusk-verify-unprotected # disabled fixture account, not protected
        privilegedGroup: dopusk-verify-privileged  # separate group holding a forbidden role
        forbiddenRealmRoles: [app-admin]            # privileged realm roles that must stay unassignable
        forbiddenCompositeRoles: [ops-lead]         # composite roles that include one of them
@@ -523,7 +897,44 @@ Name a Keycloak group dedicated to the run: the run leaves the group with exactl
 
 Before running, create a disabled fictional account with the `dopusk-verify-` prefix in the separate `privilegedGroup`, assign a forbidden role to that group, and re-run `keycloak-setup`. The ordinary test group must not contain the account. `kc:check-perms` refuses other account names and enabled accounts. It checks ordinary membership can be added and removed, privileged group membership is denied, and account changes are denied using invalid inputs. Use only a test realm.
 
+Create one more disabled account with the prefix for `unprotectedUser`, outside the privileged group and holding none of `benignCompositeRoles`. `kc:check-perms` assigns each of these roles to it and removes it again, and refuses to run while the account already holds one. Forbidden role mappings go to a `dopusk-verify-probe-<id>` account that the probe creates and deletes; if the `allow-delete-probe-account` row fails, delete that account by hand.
+
 What a run leaves behind: the Keycloak test group with its role, one disabled Keycloak account and one blocked GitLab user per run, named `<prefix>kc-<id>` and `<prefix>gl-<id>`; the memberships are revoked and GitLab users are never deleted. Only a failed `check` of a system stops its changing steps: when `read objects` fails, the test account of that system is still created. The output carries no address and no secret value, but it names the realm, the client, the roles, the groups and the login prefix: check it before pasting it into a task. The exit code is `0` when every check passed, `1` when one failed and `2` when the suite refused.
+
+### Verifying Kubernetes
+
+Run this target manually from a checkout against a dedicated test cluster. CI
+uses an API stub. Prepare one test namespace and a connector ServiceAccount
+with the RBAC and both admission policies from the
+[installation steps](#connecting-a-kubernetes-cluster). Set the test prefix
+in both admission policies. Reserve it for the verification fixture users.
+
+```yaml
+kubernetes:
+  testNamespace: team-a
+  prefix: dopusk-verify-
+  levels: [view, edit, admin]
+  clusterLevels: [view]
+```
+
+Set `DOPUSK_VERIFY_CONFIG` to the configuration file and supply the test
+API server and ServiceAccount token through `DOPUSK_VERIFY_KUBERNETES_SERVER`
+and `DOPUSK_VERIFY_KUBERNETES_TOKEN`. Set `kubernetes.caCert` to the cluster's
+PEM CA bundle if needed. The namespace ladder must include `view`. Use the
+ladders from the test manifests.
+
+```sh
+bun run verify:connectors kubernetes --dry-run
+bun run verify:connectors kubernetes
+```
+
+The target requires a test namespace and a prefix beginning with
+`dopusk-verify-` before it calls the API. It verifies required permissions
+and denial probes, then sends allowed and denied `dryRun=All` creates to
+both binding endpoints. After the checks pass, it creates and removes one
+`view` RoleBinding in the test namespace for the fictional
+`<prefix>verify-<runId>` user. The report names the fixture for inspection
+if cleanup fails.
 
 ## Emergency commands
 
@@ -537,9 +948,14 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ```
 
 - `set-role` grants or removes the administrator role when nobody can do it in the panel: the first administrator when sign-in is impossible, or when no administrator is left.
-- `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked and the accounts are no longer marked as disabled. Grants are not restored: enable the accounts in Keycloak and GitLab by hand and request the access anew.
+- `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked, and a task enables each account dopusk disabled in Keycloak and GitLab. Systems whose connector cannot enable accounts only have the disabled mark cleared. Grants are not restored: request the access anew.
 
 ## Settings reference
+
+For VPN gateway connection and the current agent's scope, see
+[Connecting a VPN gateway (Compose)](#connecting-a-vpn-gateway-compose),
+[Connecting a VPN gateway](ADMIN.md#connecting-a-vpn-gateway), and
+[Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways).
 
 The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/chart/values.yaml) with their defaults; every other key is in the [README of the chart](../deploy/chart/README.md#values). Durations are written as `30s`, `10m`, `12h`, `14d`.
 
@@ -547,23 +963,31 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 
 | Key | Default | Sets |
 |---|---|---|
-| `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel: the base of links in notifications and of the OIDC redirect URI `{app.baseUrl}/api/auth/callback/keycloak` |
+| `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel, used for links in notifications and the OIDC redirect URI `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | empty | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | empty | Emergency switch of reconciliation: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems. `enforce` is rejected: it is set per system |
-| `auth.issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm for sign-in |
-| `auth.clientId` | `dopusk-web` | OIDC sign-in client |
-| `auth.clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
+| `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](TELEMETRY.md). Set it to `false` to disable reporting for the installation |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
+| `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
+| `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider |
+| `auth.providers[].type` | `oidc` | Sign-in protocol; only `oidc` is supported |
+| `auth.providers[].system` | unset | Optional system whose external accounts match the provider's subject identifiers |
+| `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
+| `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
+| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
-| `auth.identitySystem` | `keycloak` | Code of the system whose accounts carry the sign-in identifier; must match a `systems[].code` |
+| `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding; must match a `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
-| `systems[].type` | — | Connector: `keycloak` or `gitlab` |
-| `systems[].connection` | — | Address and settings of the system, without secrets. Both connectors accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Names of the variables that hold the secrets: Keycloak `clientSecretEnv`, GitLab `tokenEnv` |
+| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
+| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |
+| `systems[].offboardingUnmanagedAccess` | `remove` | Whether offboarding also removes unmanaged access after disabling an account: snapshot memberships within system scope and, in Keycloak, direct roles except the realm default role and `connection.directRoles.keep`: `remove` or `keep` |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked; must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `snapshot.interval` | `15m` | How often the snapshot of the external systems refreshes; reconciliation runs after it. Must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `outbox.retryLimit` | `10` | Maximum number of attempts |
@@ -587,7 +1011,7 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `secrets.api.existingSecret` | `dopusk-api-secrets` | Secret of `api`; the name of the Secret the chart creates with `secrets.create` |
 | `secrets.api.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |
 | `secrets.api.sessionSecretKey` | `DOPUSK_AUTH_SECRET` | Key with the session secret |
-| `secrets.api.oidcClientSecretKey` | `DOPUSK_OIDC_CLIENT_SECRET` | Key with the secret of the sign-in client |
+| API Secret keys | provider `clientSecretEnv` | Each provider secret uses its environment variable name as the Secret key |
 | `secrets.api.stringData` | `{}` | Key to value of the Secret of `api`; only with `secrets.create: true` |
 | `secrets.worker.existingSecret` | `dopusk-worker-secrets` | Secret of `worker` |
 | `secrets.worker.databaseUrlKey` | `DOPUSK_DATABASE_URL` | Key with the connection string of the application role |
@@ -613,15 +1037,48 @@ The keys of the image, the ServiceAccounts, the workloads (replicas, ports, prob
 
 ### Upgrade
 
+For 2026.12.3 → 2026.12.4, follow the [maintenance procedure](#upgrade-from-2026123-to-2026124). Check the target release notes for upgrade and rollback requirements on every version change.
+
 1. **Back up the database first.** Take a PostgreSQL backup before every upgrade; daily backups and a verified restore are required ([runbooks](runbooks/README.md#requirements)).
 2. **Validate the values.** Check the release notes for removed or renamed keys (step 8) and render locally with the target chart version (`helm template ... -f values.yaml`, step 5).
-3. **Upgrade the chart.** Raise the chart version (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`, or update `targetRevision` in Argo CD and sync). The `migrate` Job runs first as a `pre-upgrade` hook; new `api` and `worker` pods roll out only after `migrate` succeeds. Because new migrations remain compatible with the previous version of the code, running pods stay healthy during `migrate`. If `migrate` fails, the upgrade stops before replacing `api` and `worker`; if a `worker` pod ever starts against a schema older than its migrations, it refuses to start and exits before serving probes, while `api` `/readyz` returns `503`. On a running `worker`, `/healthz` returns `503` if the `pg-boss` queue stops.
+3. **Upgrade the chart.** Raise the chart version (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`, or update `targetRevision` in Argo CD and sync). The `migrate` Job runs first as a `pre-upgrade` hook; new `api` and `worker` pods roll out only after `migrate` succeeds. Check the release-specific instructions before leaving old pods running during that hook. A `worker` pod started against a schema older than its migrations exits before serving probes, and `api` `/readyz` returns `503`. On a running `worker`, `/healthz` returns `503` if the `pg-boss` queue stops.
 4. **Verify.** Confirm the `migrate` Job completed, `kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` succeeds, and `GET /readyz` returns `200`.
 
 ### Rollback
 
 - **Restore the database before rolling back.** Follow [database-restore.md](runbooks/database-restore.md) with the pre-upgrade backup. Set `worker.replicas: 0` and `reconcileCeiling: observe`, restore PostgreSQL, and roll back the chart to the version matching the backup's schema with the worker still stopped. Inspect unfinished `outbox_task` rows and expired grants before starting `worker` in `observe` mode. Review drift before removing the override.
 - **Skip the restore only if the release notes explicitly say `Rollback without restore: yes` for the previous release.** This requires that the upgrade added no dopusk migrations and left the pg-boss schema unchanged. Run `helm rollback dopusk <revision> --namespace dopusk`, or revert `targetRevision` in Argo CD and sync. A Helm rollback does not revert database or queue migrations.
+
+### Upgrade from 2026.12.3 to 2026.12.4
+
+This upgrade applies migrations 007–019. Schedule downtime for installations with GitLab. Migration 010 renames the GitLab catalog and membership JSON field `accessLevel` to `level`. The old API and worker expect the old field name. For a single-host deployment, follow the [Compose procedure](../deploy/compose/README.md#upgrade-from-2026123-to-2026124-with-compose).
+
+Run the PostgreSQL checks in this procedure as the schema owner, using the database credentials configured for `migrate`.
+
+1. **Prepare the window.** Keep the 2026.12.3 chart, image (including its digest), values and Secret references available for recovery. Render the 2026.12.4 chart with your values and use the matching 2026.12.4 image. Set the global `reconcileCeiling: observe` for the window and lower any per-system `enforce` ceilings to `observe`. The ceiling limits automatic reconciliation. Pause API clients and operator changes during the window because explicit actions and queued jobs can still change access. Prepare GitLab API clients to send `externalRef.level` (and optional `maxLevel`) and read `level` on individual grants.
+2. **Rehearse on a copy.** Take a PostgreSQL backup that includes the application and `pgboss` schemas. Restore it to an isolated database with the required roles and verify that the 2026.12.3 migration history, audit records and queued tasks are present. Run the preflight query below before rehearsing the upgrade. Allow time for migration 007 to lock `audit_event` while it backfills the hash chain. If a development build has already recorded migration 016 in `kysely_migration`, compare its actual VPN constraints and indexes with the release [schema dump](../packages/db/schema.dump.sql) before proceeding. Resolve any differences before upgrading that database.
+3. **Stop the old processes and take the rollback backup.** For GitLab, scale both deployments to zero before starting the migration Job. Pause automated sync and any controllers that would restart the old pods. With the default namespace and release name:
+
+   ```sh
+   kubectl -n dopusk scale deploy/dopusk-api deploy/dopusk-worker --replicas=0
+   kubectl -n dopusk get pods -l 'app.kubernetes.io/instance=dopusk,app.kubernetes.io/component in (api,worker)'
+   ```
+
+   Wait until all old pods, including terminating pods, have gone. For other installations, stop writes while taking the rollback backup. Record queued tasks and, if applicable, observed GitLab membership levels. Take the final PostgreSQL backup before migration and verify that this backup restores.
+4. **Run migration 014 preflight.** Repeat this query on the quiesced database. It must return zero rows. Each result identifies a grant with more than one open request item. Resolve the affected requests and their queued work before proceeding.
+
+   ```sql
+   SELECT grant_id, count(*)
+   FROM request_item
+   WHERE grant_id IS NOT NULL AND status IN ('pending', 'approved')
+   GROUP BY grant_id
+   HAVING count(*) > 1;
+   ```
+
+5. **Upgrade.** Run `helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version 2026.12.4 --namespace dopusk -f values.yaml`, or manually sync the 2026.12.4 Argo CD revision after stopping the old deployments. Confirm the pre-upgrade `migrate` Job completes before the new processes start. If it fails, keep the old GitLab processes stopped while you diagnose the Job and decide whether to retry or restore.
+6. **Verify before resuming changes.** Check the Deployment rollouts, `GET /readyz` on `api` and `GET /healthz` on `worker` (both `200`). Check existing sign-in. From an operator environment that can reach PostgreSQL, run `dopusk audit verify` using the 2026.12.4 CLI, the `migrate` configuration and the schema-owner database credentials referenced by `secrets.migrate`. Require exit status `0`. See [Verifying the audit log](ADMIN.md#verifying-the-audit-log). Compare `queued` and `failed` tasks with the saved state and confirm the queue is processing and returning to its usual level. See the [queue runbook](runbooks/connector-failure-queue-backlog.md#2-inspect-the-outbox-queue-and-unrevoked-expired-grants). Test the GitLab and Keycloak connections and refresh their snapshots in `observe`. Check GitLab direct and inherited levels, scope and protected roles before restoring the usual ceilings and resuming automated sync and writes.
+
+**Rollback without restore: no.** Stop both API and worker, then restore the final pre-upgrade PostgreSQL backup. Redeploy the matching 2026.12.3 chart and image with `worker.replicas: 0` and `reconcileCeiling: observe`. Review queued tasks, expired grants and changes made to connected systems since the backup before restarting the worker in `observe`. External grants, SSH certificates and VPN peers must be reviewed separately from the database restore. Check health and drift before restoring the usual ceilings. Follow the [database restore runbook](runbooks/database-restore.md).
 
 ### Routine maintenance
 

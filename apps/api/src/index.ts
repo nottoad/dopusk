@@ -62,11 +62,14 @@ import { createPeopleHandlers, createPeopleReadHandlers } from "./people";
 import { createRequestHandlers } from "./requests";
 import { createAdminUserHandlers } from "./roles";
 import { createSettingsHandlers } from "./settings";
+import { createHierarchyHandlers } from "./settings/hierarchy";
 import { createSetupHandlers } from "./setup";
 import { createSnapshotHandlers } from "./snapshot";
+import { createSshHandlers } from "./ssh";
 import { createSystemHandlers } from "./systems";
 import { createTaskHandlers } from "./tasks";
 import { createTimelineHandlers } from "./timeline";
+import { createVpnHandlers } from "./vpn";
 
 export {
   type ApiAuth,
@@ -388,11 +391,29 @@ export function createApp(deps: ApiDeps): ApiApp {
   });
   const lifecycle = {
     onStart: async () => {
-      try {
-        await refreshAdminCount();
-      } catch {
-        logger.error("Failed to refresh the admin count at API startup");
-      }
+      await Promise.all([
+        (async () => {
+          try {
+            const rows = await deps.db
+              .selectFrom("auth_account")
+              .select("provider_id")
+              .distinct()
+              .execute();
+            const configured = new Set(deps.config.auth.providers.map((provider) => provider.id));
+            const missing = rows.map((row) => row.provider_id).filter((id) => !configured.has(id));
+            if (missing.length)
+              logger.warn?.(
+                "Existing sign-in accounts use providers absent from auth.providers; preserve previous provider IDs when upgrading",
+                { providers: missing },
+              );
+          } catch {
+            logger.error("Failed to check configured sign-in providers at API startup");
+          }
+        })(),
+        refreshAdminCount().catch(() => {
+          logger.error("Failed to refresh the admin count at API startup");
+        }),
+      ]);
     },
     onStop: async () => {
       try {
@@ -403,6 +424,9 @@ export function createApp(deps: ApiDeps): ApiApp {
     },
   };
   const handlers: ContractHandlers = {
+    "auth.providers": () => ({
+      providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
+    }),
     "auth.handler": ({ request }) => deps.auth.handler(request),
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));
@@ -448,6 +472,7 @@ export function createApp(deps: ApiDeps): ApiApp {
       db: deps.db,
       config: deps.config,
       clock,
+      outbox,
       resolveRequestActor,
       secretValues,
     }),
@@ -495,6 +520,14 @@ export function createApp(deps: ApiDeps): ApiApp {
       secretValues,
       notify: settingsNotify,
     }),
+    ...createHierarchyHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      resolveRequestActor,
+      logger,
+      secretValues,
+    }),
     ...createSetupHandlers({
       db: deps.db,
       config: deps.config,
@@ -516,8 +549,23 @@ export function createApp(deps: ApiDeps): ApiApp {
       resolveRequestActor,
     }),
     ...createSystemHandlers({ db: deps.db, resolveRequestActor }),
+    ...createSshHandlers({
+      db: deps.db,
+      systems: deps.config.systems,
+      clock,
+      outbox,
+      resolveRequestActor,
+    }),
     ...createMetricsReportHandlers({ db: deps.db, clock, resolveRequestActor }),
     ...createTaskHandlers({ db: deps.db, resolveRequestActor }),
+    ...createVpnHandlers({
+      db: deps.db,
+      systems: deps.config.systems,
+      clock,
+      outbox,
+      resolveRequestActor,
+      secretValues,
+    }),
   };
 
   const apiGroup = new Elysia({ prefix: "/api" });

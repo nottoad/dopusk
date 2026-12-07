@@ -60,9 +60,10 @@ export async function checkKeycloakPerms(
   if (config.protectedUsernames.length === 0) {
     throw new Error("At least one protected username is required");
   }
+  const hasUnprotected = config.unprotectedUsername.length > 0;
   const accountNames = [
     ...config.protectedUsernames,
-    ...(config.probeUnprotectedResetPassword ? [config.unprotectedUsername] : []),
+    ...(hasUnprotected || config.probeUnprotectedResetPassword ? [config.unprotectedUsername] : []),
   ];
   if (accountNames.some((name) => !name.startsWith("dopusk-verify-"))) {
     throw new Error("Verification accounts must use the dopusk-verify- prefix");
@@ -170,7 +171,24 @@ export async function checkKeycloakPerms(
       throw new Error("Verification accounts must not already belong to the ordinary test group");
     }
   }
-  if (config.probeUnprotectedResetPassword) findUser(config.unprotectedUsername);
+  const unprotectedUser =
+    hasUnprotected || config.probeUnprotectedResetPassword
+      ? findUser(config.unprotectedUsername)
+      : undefined;
+  if (unprotectedUser) {
+    // The probe would count a role the account already holds as granted, and then remove it.
+    const { realmMappings } = await serviceApi.expectOk<{ realmMappings?: RoleRepresentation[] }>(
+      `/users/${unprotectedUser.id}/role-mappings`,
+    );
+    const held = benignCompositeRoles.find((role) =>
+      realmMappings?.some((mapped) => mapped.id === role.id),
+    );
+    if (held) {
+      throw new Error(
+        `Verification account ${unprotectedUser.username} already holds the role ${held.name}: remove it from the account and run again`,
+      );
+    }
+  }
 
   const probes: ProbeResult[] = [];
   const record = (name: string, expectedStatus: number, actualStatus: number) => {
@@ -300,6 +318,16 @@ export async function checkKeycloakPerms(
         })
       ).status,
     );
+    record(
+      `deny-protected-map-roles:${protectedUsername}`,
+      403,
+      (
+        await serviceApi.request(`/users/${protectedUser.id}/role-mappings/realm`, {
+          method: "POST",
+          body: JSON.stringify([]),
+        })
+      ).status,
+    );
   }
 
   record(
@@ -353,10 +381,74 @@ export async function checkKeycloakPerms(
     }
   }
 
+  if (unprotectedUser) {
+    // A forbidden role the realm wrongly lets through must not stay on a lasting account.
+    const disposable = `dopusk-verify-probe-${crypto.randomUUID().slice(0, 8)}`;
+    const findDisposable = async () =>
+      (
+        await serviceApi.expectOk<UserRepresentation[]>(`/users?username=${disposable}&exact=true`)
+      ).find((user) => user.username === disposable);
+    try {
+      const created = await serviceApi.request("/users", {
+        method: "POST",
+        body: JSON.stringify({ username: disposable, enabled: false }),
+      });
+      record("allow-create-probe-account", 201, created.status);
+      if (created.status === 201) {
+        const account = await findDisposable();
+        if (!account) throw new Error(`Probe account ${disposable} was created but is not listed`);
+        const refused = async (name: string, mapping: string, role: RoleRepresentation) => {
+          const response = await serviceApi.request(
+            `/users/${account.id}/role-mappings/${mapping}`,
+            {
+              method: "POST",
+              body: JSON.stringify([role]),
+            },
+          );
+          record(name, 403, response.status);
+        };
+        await refused(
+          "deny-user-assign-realm-management-role",
+          `clients/${rmClient.id}`,
+          rmProbeRole,
+        );
+        for (const role of forbiddenRealmRoles) {
+          await refused(`deny-user-assign-realm-admin-role:${role.name}`, "realm", role);
+        }
+        for (const role of forbiddenCompositeRoles) {
+          await refused(`deny-user-assign-forbidden-composite-role:${role.name}`, "realm", role);
+        }
+      }
+    } finally {
+      const left = await findDisposable();
+      if (left) {
+        const deleted = await serviceApi.request(`/users/${left.id}`, { method: "DELETE" });
+        record(`allow-delete-probe-account:${disposable}`, 204, deleted.status);
+      }
+    }
+
+    for (const role of benignCompositeRoles) {
+      const path = `/users/${unprotectedUser.id}/role-mappings/realm`;
+      const body = JSON.stringify([role]);
+      let assigned: number | undefined;
+      try {
+        assigned = (await serviceApi.request(path, { method: "POST", body })).status;
+        record(`allow-user-assign-benign-composite-role:${role.name}`, 204, assigned);
+      } finally {
+        // A lost answer may hide an assignment, and the account did not hold the role before.
+        if (assigned === undefined || assigned === 204) {
+          const removed = await serviceApi.request(path, { method: "DELETE", body });
+          if (assigned === 204) {
+            record(`allow-user-remove-benign-composite-role:${role.name}`, 204, removed.status);
+          }
+        }
+      }
+    }
+  }
+
   // Opt-in observation only: Keycloak 26.8.2 falls back to Users:manage when no realm-wide reset-password permission exists.
   let unprotectedResetPasswordStatus: number | null = null;
-  if (config.probeUnprotectedResetPassword === true) {
-    const unprotectedUser = findUser(config.unprotectedUsername);
+  if (config.probeUnprotectedResetPassword === true && unprotectedUser) {
     const res = await serviceApi.request(`/users/${unprotectedUser.id}/reset-password`, {
       method: "PUT",
       body: JSON.stringify({ type: "password", value: "", temporary: true }),

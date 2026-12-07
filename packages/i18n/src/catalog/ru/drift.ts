@@ -6,6 +6,7 @@ export const drift = {
   "drift.summary.aria": "Сводка открытых расхождений",
   "drift.summary.extra": "лишних",
   "drift.summary.missing": "отсутствующих",
+  "drift.summary.object": "настройки группы",
   "drift.tabs.aria": "Разделы сверки",
   "drift.tabs.drift": "Расхождения",
   "drift.tabs.closed": "Закрытые",
@@ -41,9 +42,11 @@ export const drift = {
   "drift.filterSystemAria": "Фильтр по\u00a0системе",
   "drift.filterAllSystems": "Все системы",
   "drift.filterKindAria": "Фильтр по\u00a0виду расхождения",
+  "drift.filterAllManagement": "Любой режим ведения",
   "drift.filterAllKinds": "Все",
   "drift.filterExtra": "Лишние",
   "drift.filterMissing": "Отсутствующие",
+  "drift.filterObject": "Настройки группы",
 
   "drift.col.access": "Доступ",
   "drift.col.mode": "Режим",
@@ -55,10 +58,16 @@ export const drift = {
 
   "drift.kind.extra": "лишнее",
   "drift.kind.missing": "отсутствующее",
+  "drift.kind.object": "настройки группы",
+  "drift.kind.account": "состояние учётной записи",
   "drift.kind.differentLevel": "другой уровень",
   "drift.note.noSuchAccess": "в\u00a0dopusk такого доступа нет",
   "drift.unlinkedAccount": "Учётка без человека",
   "drift.unlinkedHint": "сначала привяжите к\u00a0сотруднику",
+  "drift.accountState.disabledInSource": "Отключена в\u00a0{system}",
+  "drift.accountState.disabledByDopusk": "Отключена dopusk",
+  "drift.accountState.notInSystem": "Нет в\u00a0системе",
+  "drift.observeNoAutoRemove": "В\u00a0режиме наблюдения dopusk сам не\u00a0снимает доступ",
   "drift.ownAccountCaption": "решает другой администратор",
   "drift.status.inProgress": "Выполняется",
   "drift.status.notEnforced": "не\u00a0приведено",
@@ -71,6 +80,7 @@ export const drift = {
 
   "drift.action.accept": "Принять",
   "drift.action.enforce": "Привести",
+  "drift.action.removeAllAccess": "Снять все доступы ({count})",
   "drift.action.grantAgain": "Выдать снова",
   "drift.action.link": "Привязать к\u00a0сотруднику",
 
@@ -86,12 +96,25 @@ export const drift = {
   "drift.enforceExtra.confirm": "Снять право",
   "drift.enforceExtra.toast": "Приведено: {resource}",
 
+  "drift.enforceAccount.title": "Снять все лишние доступы у\u00a0{account}?",
+  "drift.enforceAccount.descriptionOne":
+    "У\u00a0{account} в\u00a0{system} будет снят {count} открытый лишний доступ. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.descriptionFew":
+    "У\u00a0{account} в\u00a0{system} будут сняты все {count} открытых лишних доступа. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.descriptionOther":
+    "У\u00a0{account} в\u00a0{system} будут сняты все {count} открытых лишних доступов. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.toast": "Снятие поставлено в\u00a0очередь для {account} ({count})",
+
   "drift.enforceMissing.title": "Выдать {access} снова для {target}?",
   "drift.enforceMissing.description": "Право будет выдано повторно в\u00a0{system} для {account}.",
   "drift.enforceMissing.levelNote":
     "{levelText}. Возврат уровня может понизить текущие права в\u00a0{system}.",
   "drift.enforceMissing.confirm": "Выдать снова",
   "drift.enforceMissing.toast": "Выдано заново: {resource}",
+  "drift.enforceObject.title": "Привести настройки группы для {access}?",
+  "drift.enforceObject.description":
+    "dopusk применит роли из\u00a0каталога в\u00a0{system} и\u00a0удалит лишние. Если группы нет, dopusk её создаст.",
+  "drift.enforceObject.toast": "Настройки группы применены для {resource}",
 
   "drift.link.title": "Привязать учётку {account} к\u00a0сотруднику",
   "drift.link.description":
@@ -115,6 +138,7 @@ export const drift = {
   "drift.runs.colChecked": "Проверено",
   "drift.runs.colExtra": "Лишних",
   "drift.runs.colMissing": "Отсутствующих",
+  "drift.runs.colObject": "Объекты",
   "drift.runs.colEnforced": "Приведено",
   "drift.runs.colStatus": "Статус",
   "drift.runs.statusDone": "Завершён",

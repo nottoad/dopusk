@@ -52,7 +52,9 @@ export function ItemStageTimeline({
                 {stage.state === "failed" ? <XIcon size={12} /> : null}
               </span>
               <span className="request-stage-label">{stage.label}</span>
-              {stage.detail ? <span className="request-stage-detail">{stage.detail}</span> : null}
+              {stage.detail ? (
+                <span className="request-stage-detail">{stage.detailContent ?? stage.detail}</span>
+              ) : null}
               <StageTime at={stage.at} locale={locale} />
             </div>
             {stage.steps?.length ? (
@@ -62,7 +64,9 @@ export function ItemStageTimeline({
                     <span className="request-stage-dot" aria-hidden="true" />
                     <span className="mu">{step.label}</span>
                     {step.detail ? (
-                      <span className="request-stage-detail">{step.detail}</span>
+                      <span className="request-stage-detail">
+                        {step.detailContent ?? step.detail}
+                      </span>
                     ) : null}
                     <StageTime at={step.at} locale={locale} />
                   </li>

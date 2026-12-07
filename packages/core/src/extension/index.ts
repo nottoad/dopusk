@@ -1,6 +1,6 @@
 export { decideRequestItemWithExtension } from "./approval";
 export {
-  cancelPendingExtensions,
+  cancelPendingGrantChanges,
   ExtensionBusyError,
   waitForExtensionHolders,
 } from "./cancel";

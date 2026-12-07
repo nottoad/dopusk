@@ -1,4 +1,9 @@
-import type { ExtendGrantBody, GrantsMineQuery, RevokeGrantBody } from "@dopusk/contract";
+import type {
+  ChangeGrantLevelBody,
+  ExtendGrantBody,
+  GrantsMineQuery,
+  RevokeGrantBody,
+} from "@dopusk/contract";
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { unwrapEden } from "../lib/errors";
@@ -26,6 +31,13 @@ export function extendGrantMutationOptions() {
   return mutationOptions({
     mutationFn: async ({ id, body }: { id: number; body: ExtendGrantBody }) =>
       unwrapEden(await api.api.grants({ id }).extend.post(body)),
+  });
+}
+
+export function changeGrantLevelMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ id, body }: { id: number; body: ChangeGrantLevelBody }) =>
+      unwrapEden(await api.api.grants({ id }).level.post(body)),
   });
 }
 

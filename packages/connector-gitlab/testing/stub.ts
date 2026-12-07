@@ -9,9 +9,10 @@ interface GitLabStubUser {
   id: number;
   username: string;
   name: string;
-  state: "active" | "blocked" | "deactivated";
+  state: "active" | "blocked" | "deactivated" | "ldap_blocked" | "banned";
   email: string | null;
   identities: GitLabStubIdentity[];
+  bot?: boolean;
 }
 
 interface GitLabStubGroup {
@@ -32,7 +33,7 @@ interface GitLabStubProject {
 
 interface GitLabStubMemberEntry {
   userId: number;
-  accessLevel: number;
+  level: number;
   expiresAt: string | null;
 }
 
@@ -155,7 +156,7 @@ function formatMember(user: GitLabStubUser, entry: GitLabStubMemberEntry) {
     username: user.username,
     name: user.name,
     state: user.state,
-    access_level: entry.accessLevel,
+    access_level: entry.level,
     expires_at: entry.expiresAt,
   };
 }
@@ -259,10 +260,10 @@ function createDefaultGitLabStubData(): Required<
       },
     ],
     groupMembers: {
-      "platform/core": [{ userId: 102, accessLevel: 30, expiresAt: null }],
+      "platform/core": [{ userId: 102, level: 30, expiresAt: null }],
     },
     inheritedGroupMembers: {
-      "platform/core": [{ userId: 103, accessLevel: 40, expiresAt: null }],
+      "platform/core": [{ userId: 103, level: 40, expiresAt: null }],
     },
     projectMembers: {},
   };
@@ -445,6 +446,9 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
       const providerFilter = parsedUrl.searchParams.get("provider")?.trim();
 
       let filtered = [...state.users.values()].sort((a, b) => a.id - b.id);
+      if (parsedUrl.searchParams.get("exclude_humans") === "true") {
+        filtered = filtered.filter((user) => user.bot === true);
+      }
       if (usernameFilter) {
         filtered = filtered.filter((user) => user.username.toLowerCase() === usernameFilter);
       }
@@ -461,7 +465,11 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
       if (state.failOnPage === paged.page) {
         return jsonResponse({ message: "500 Internal Server Error" }, 500);
       }
-      return jsonResponse(paged.slice, 200, paged.headers);
+      return jsonResponse(
+        paged.slice.map(({ bot: _bot, ...user }) => user),
+        200,
+        paged.headers,
+      );
     }
 
     if (segments.length === 1 && segments[0] === "users" && req.method === "POST") {
@@ -557,6 +565,33 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
       return jsonResponse(true, 201);
     }
 
+    if (
+      segments.length === 3 &&
+      segments[0] === "users" &&
+      segments[2] === "unblock" &&
+      req.method === "POST"
+    ) {
+      if (!hasApiScope || !state.isAdmin) {
+        return jsonResponse({ message: "403 Forbidden" }, 403);
+      }
+      if (state.adminModeEnabled && !state.tokenScopes.includes("admin_mode")) {
+        return jsonResponse(
+          { message: "403 Forbidden - Admin Mode is enabled and token lacks admin_mode scope" },
+          403,
+        );
+      }
+      const userId = Number(segments[1]);
+      const user = Number.isInteger(userId) ? state.users.get(userId) : undefined;
+      if (!user) {
+        return jsonResponse({ message: "404 User Not Found" }, 404);
+      }
+      if (user.state !== "blocked") {
+        return jsonResponse({ message: "403 Forbidden - The user cannot be unblocked" }, 403);
+      }
+      user.state = "active";
+      return jsonResponse(true, 201);
+    }
+
     if (segments.length === 2 && segments[0] === "users" && req.method === "GET") {
       const userId = Number(segments[1]);
       const user = Number.isInteger(userId) ? state.users.get(userId) : undefined;
@@ -581,6 +616,33 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
         return jsonResponse({ message: "404 Group Not Found" }, 404);
       }
       return jsonResponse(group);
+    }
+
+    if (segments[0] === "groups" && segments.length === 3 && req.method === "GET") {
+      const group = findGroup(state, segments[1] ?? "");
+      const collection = segments[2];
+      if (group && collection === "descendant_groups") {
+        const descendants = [...state.groups.values()].filter((candidate) =>
+          candidate.full_path.startsWith(`${group.full_path}/`),
+        );
+        const paged = paginate(descendants, pageParam, perPageParam);
+        return jsonResponse(paged.slice, 200, paged.headers);
+      }
+      if (group && collection === "projects") {
+        const includeSubgroups = parsedUrl.searchParams.get("include_subgroups") === "true";
+        const projects = [...state.projects.values()].filter((project) => {
+          const namespace = project.path_with_namespace.slice(
+            0,
+            project.path_with_namespace.lastIndexOf("/"),
+          );
+          return (
+            namespace === group.full_path ||
+            (includeSubgroups && namespace.startsWith(`${group.full_path}/`))
+          );
+        });
+        const paged = paginate(projects, pageParam, perPageParam);
+        return jsonResponse(paged.slice, 200, paged.headers);
+      }
     }
 
     if (segments.length === 1 && segments[0] === "projects" && req.method === "GET") {
@@ -663,20 +725,20 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
           unknown
         >;
         const userId = Number(payload.user_id);
-        const accessLevel = Number(payload.access_level);
+        const level = Number(payload.access_level);
         const expiresAt = typeof payload.expires_at === "string" ? payload.expires_at : null;
 
         if (!Number.isInteger(userId) || !state.users.has(userId)) {
           return jsonResponse({ message: "404 User Not Found" }, 404);
         }
-        if (!VALID_ACCESS_LEVELS.has(accessLevel)) {
+        if (!VALID_ACCESS_LEVELS.has(level)) {
           return jsonResponse({ message: { access_level: ["is invalid"] } }, 400);
         }
         if (directMap.has(userId)) {
           return jsonResponse({ message: "Member already exists" }, 409);
         }
 
-        const entry: GitLabStubMemberEntry = { userId, accessLevel, expiresAt };
+        const entry: GitLabStubMemberEntry = { userId, level, expiresAt };
         directMap.set(userId, entry);
         if (isGroup) {
           state.groupMembers.set(targetKey, directMap);
@@ -714,8 +776,8 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
           const payload = (
             parsedBody && typeof parsedBody === "object" ? parsedBody : {}
           ) as Record<string, unknown>;
-          const accessLevel = Number(payload.access_level);
-          if (!VALID_ACCESS_LEVELS.has(accessLevel)) {
+          const level = Number(payload.access_level);
+          if (!VALID_ACCESS_LEVELS.has(level)) {
             return jsonResponse({ message: { access_level: ["is invalid"] } }, 400);
           }
           const expiresAt =
@@ -725,7 +787,7 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
                 ? payload.expires_at
                 : existing.expiresAt;
 
-          const updated: GitLabStubMemberEntry = { userId, accessLevel, expiresAt };
+          const updated: GitLabStubMemberEntry = { userId, level, expiresAt };
           directMap.set(userId, updated);
           return jsonResponse(formatMember(user, updated));
         }

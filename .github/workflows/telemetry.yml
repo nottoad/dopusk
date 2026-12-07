@@ -123,6 +123,22 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TELEMETRY_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
+          ACCESS_AUD: ${{ vars.ACCESS_AUD }}
         run: |
+          if [[ -z "$ACCESS_TEAM_DOMAIN" ]]; then
+            echo "::error::Set ACCESS_TEAM_DOMAIN in the cloudflare environment."
+            exit 1
+          fi
+          if [[ -z "$ACCESS_AUD" ]]; then
+            echo "::error::Set ACCESS_AUD in the cloudflare environment."
+            exit 1
+          fi
+          if [[ ! "$ACCESS_TEAM_DOMAIN" =~ ^https://[a-z0-9-]+\.cloudflareaccess\.com$ ]]; then
+            echo "::error::ACCESS_TEAM_DOMAIN must match https://<team-name>.cloudflareaccess.com with no trailing characters."
+            exit 1
+          fi
+
           bun run wrangler d1 migrations apply DB --remote --config wrangler.deploy.toml
-          bun run wrangler deploy --config wrangler.deploy.toml
+          bun run wrangler deploy --config wrangler.deploy.toml \
+            --var "ACCESS_TEAM_DOMAIN:$ACCESS_TEAM_DOMAIN" "ACCESS_AUD:$ACCESS_AUD"

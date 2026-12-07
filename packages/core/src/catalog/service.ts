@@ -1,17 +1,20 @@
 import { type AppConfig, getEffectiveSystemCeiling } from "@dopusk/config";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
-import type {
-  AdminEntitlementDetail,
-  AdminSettings,
-  ApprovalClass,
-  CatalogTerm,
-  CreateEntitlementBody,
-  DeleteEntitlementResponse,
-  ReconcileMode,
-  RetireEntitlementResponse,
-  RevisionBody,
-  TermPolicy,
-  UpdateEntitlementBody,
+import {
+  type AdminEntitlementDetail,
+  type AdminSettings,
+  type ApprovalClass,
+  type CatalogTerm,
+  type CreateEntitlementBody,
+  type DeleteEntitlementResponse,
+  linkModeSchema,
+  type ManagedBy,
+  managedBySchema,
+  type ReconcileMode,
+  type RetireEntitlementResponse,
+  type RevisionBody,
+  type TermPolicy,
+  type UpdateEntitlementBody,
 } from "@dopusk/contract";
 import type { DB, DopuskDatabase, Entitlement, Json, TargetSystem } from "@dopusk/db";
 import { type Selectable, sql, type Transaction } from "kysely";
@@ -27,8 +30,11 @@ import { requireAdmin, type UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError, type ValidationIssue } from "../errors";
 import type { OutboxService } from "../outbox";
+import { snapshotGroupEnforceBlock } from "../reconcile/group-membership";
 import { getSettings } from "../settings";
+import { lockSettings, readLeadsManagementEnabled } from "../settings/read-key";
 import { applyStateOf } from "./apply-state";
+import { coverDetails, loadCoverageGraph } from "./coverage";
 import {
   assertSnapshotRolesAllowed,
   externalObject,
@@ -37,8 +43,10 @@ import {
   toContractExternalRef,
   validateExternalRef,
 } from "./external-ref";
+import { adminLinkFields, linkForWrite } from "./links";
 import { ownersByEntitlement } from "./owners";
 import { recalculateRequestStatuses } from "./request-status";
+import { normalizeTags } from "./tags";
 
 export type CatalogDb = DopuskDatabase | Transaction<DB>;
 type EntitlementRow = Selectable<Entitlement>;
@@ -286,6 +294,12 @@ export function capMode(mode: ReconcileMode, ceiling: ReconcileMode): ReconcileM
   return MODE_RANK[mode] <= MODE_RANK[ceiling] ? mode : ceiling;
 }
 
+// Retirement closes an item for requests without touching its stored flag,
+// so restore re-applies it.
+export function isRequestable(row: Pick<EntitlementRow, "is_requestable" | "retired_at">): boolean {
+  return row.is_requestable && row.retired_at === null;
+}
+
 export function systemCeiling(systemCode: string, config: AppConfig): ReconcileMode {
   const configured = config.systems.find((entry) => entry.code === systemCode);
   return getEffectiveSystemCeiling(
@@ -325,6 +339,9 @@ function auditSnapshot(row: EntitlementRow, systemCode: string): Record<string, 
     name: row.name,
     description: row.description,
     details: row.details,
+    tags: row.tags,
+    linkMode: row.link_mode,
+    link: row.link,
     externalRef: toContractExternalRef(row.external_ref),
     approvalClass: asApprovalClass(row.approval_class),
     termPolicy: asTermPolicy(row.term_policy),
@@ -332,6 +349,7 @@ function auditSnapshot(row: EntitlementRow, systemCode: string): Record<string, 
     maxTermDays: row.max_term_days,
     approvalsRequired: row.approvals_required,
     isRequestable: row.is_requestable,
+    managedBy: row.managed_by,
     reconcileMode: asReconcileMode(row.reconcile_mode),
     retiredAt: row.retired_at === null ? null : row.retired_at.toISOString(),
   };
@@ -343,25 +361,38 @@ export async function loadDetail(
   system: SystemRow,
   options: Pick<CatalogOptions, "config">,
 ): Promise<AdminEntitlementDetail> {
-  const [settings, owners, activeGrants, pendingItems, latestTask] = await Promise.all([
-    getSettings(db),
-    ownersByEntitlement(db, [row]).then((owners) => owners.get(row.id) ?? []),
-    countActiveGrants(db, row.id),
-    db
-      .selectFrom("request_item")
-      .select((eb) => eb.fn.countAll<string>().as("cnt"))
-      .where("entitlement_id", "=", row.id)
-      .where("status", "=", "pending")
-      .executeTakeFirst(),
-    db
-      .selectFrom("outbox_task")
-      .select(["status", "last_error", "result"])
-      .where("entitlement_id", "=", row.id)
-      .where("operation", "=", "apply_entitlement")
-      .orderBy("id", "desc")
-      .limit(1)
-      .executeTakeFirst(),
-  ]);
+  const object = externalObject(row.external_ref);
+  const [settings, owners, activeGrants, pendingItems, latestTask, coverage, snapshot] =
+    await Promise.all([
+      getSettings(db),
+      ownersByEntitlement(db, [row]).then((owners) => owners.get(row.id) ?? []),
+      countActiveGrants(db, row.id),
+      db
+        .selectFrom("request_item")
+        .select((eb) => eb.fn.countAll<string>().as("cnt"))
+        .where("entitlement_id", "=", row.id)
+        .where("status", "=", "pending")
+        .executeTakeFirst(),
+      db
+        .selectFrom("outbox_task")
+        .select(["status", "last_error", "result"])
+        .where("entitlement_id", "=", row.id)
+        .where("operation", "=", "apply_entitlement")
+        .orderBy("id", "desc")
+        .limit(1)
+        .executeTakeFirst(),
+      loadCoverageGraph(db, [row.system_id], options.config.systems),
+      object === null
+        ? undefined
+        : db
+            .selectFrom("external_object")
+            .select("attrs")
+            .where("system_id", "=", row.system_id)
+            .where("kind", "=", "group")
+            .where("parent_external_id", "=", "")
+            .where("external_id", "=", object)
+            .executeTakeFirst(),
+    ]);
 
   const ceiling = systemCeiling(system.code, options.config);
   const reconcileMode = asReconcileMode(row.reconcile_mode);
@@ -381,8 +412,10 @@ export async function loadDetail(
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
     ...(row.details !== null ? { details: row.details } : {}),
-    externalObject: externalObject(row.external_ref) ?? "",
-    externalRef: externalRef ?? { object: externalObject(row.external_ref) ?? "" },
+    tags: row.tags,
+    ...adminLinkFields(row, snapshot?.attrs),
+    externalObject: object ?? "",
+    externalRef: externalRef ?? { object: object ?? "" },
     owners,
     term: toTerm(row, settings),
     termPolicy: asTermPolicy(row.term_policy),
@@ -391,8 +424,9 @@ export async function loadDetail(
     approvalClass,
     approvalsRequired: resolveApprovalsRequired(configuredApprovals, approvalClass, settings),
     ...(configuredApprovals !== null ? { configuredApprovalsRequired: configuredApprovals } : {}),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     draft: !row.is_requestable && row.reconcile_mode === "off",
+    managedBy: managedBySchema.parse(row.managed_by),
     reconcileMode,
     effectiveMode: capMode(reconcileMode, ceiling),
     ceiling,
@@ -402,7 +436,39 @@ export async function loadDetail(
     ...(row.retired_at !== null ? { retiredAt: row.retired_at.toISOString() } : {}),
     activeGrantsCount: activeGrants,
     pendingItemsCount: Number(pendingItems?.cnt ?? 0),
+    covers: coverDetails(coverage, row.id),
+    nameParts: coverage.nameParts.get(row.id),
   };
+}
+
+function assertManagementMode(managedBy: ManagedBy, reconcileMode: ReconcileMode): void {
+  if (managedBy === "leads" && reconcileMode === "enforce") {
+    throw new AppError("conflict", "Access managed by leads cannot use enforce mode", {
+      reason: "managed_by_leads",
+    });
+  }
+}
+
+async function assertLeadsManagementEnabled(trx: Transaction<DB>): Promise<void> {
+  await lockSettings(trx);
+  if (!(await readLeadsManagementEnabled(trx))) {
+    throw new AppError("conflict", "Leads management is disabled", {
+      reason: "leads_management_disabled",
+    });
+  }
+}
+
+async function assertEnforceAllowed(
+  trx: Transaction<DB>,
+  system: SystemRow,
+  ref: Json,
+  schemas: ConnectorSchemaMap,
+): Promise<void> {
+  const schema = Object.hasOwn(schemas, system.code) ? schemas[system.code] : undefined;
+  const reason = await snapshotGroupEnforceBlock(trx, schema, system.id, ref);
+  if (reason) {
+    throw new AppError("conflict", "Group membership does not allow enforce mode", { reason });
+  }
 }
 
 export async function createEntitlement(
@@ -414,14 +480,21 @@ export async function createEntitlement(
   const admin = requireAdmin(actor);
   return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit: record }) => {
     const system = await loadSystemByCode(trx, input.system);
+    const managedBy = input.managedBy ?? "dopusk";
+    if (managedBy === "leads") await assertLeadsManagementEnabled(trx);
+    assertManagementMode(managedBy, input.reconcileMode);
     const externalRef = validateExternalRef(options.schemas, system.code, input.externalRef);
     await assertSnapshotRolesAllowed(trx, system.id, externalRef);
+    if (input.reconcileMode === "enforce") {
+      await assertEnforceAllowed(trx, system, externalRef, options.schemas);
+    }
     const term = resolveTermFields(
       input.termPolicy,
       input.defaultTermDays ?? null,
       input.maxTermDays ?? null,
       input.defaultTermDays !== undefined && input.maxTermDays === undefined,
     );
+    const link = linkForWrite(input.linkMode ?? "auto", input.link ?? null);
 
     let inserted: EntitlementRow;
     try {
@@ -433,6 +506,8 @@ export async function createEntitlement(
           name: input.name,
           description: input.description ?? null,
           details: input.details ?? null,
+          tags: normalizeTags(input.tags ?? [], "tags"),
+          ...link,
           external_ref: externalRef,
           approval_class: input.approvalClass,
           term_policy: term.termPolicy,
@@ -440,6 +515,7 @@ export async function createEntitlement(
           max_term_days: term.maxTermDays,
           approvals_required: input.approvalsRequired ?? null,
           is_requestable: input.isRequestable,
+          managed_by: managedBy,
           reconcile_mode: input.reconcileMode,
         })
         .returningAll()
@@ -478,6 +554,10 @@ export async function updateEntitlement(
     if (input.revision !== current.revision) {
       throw staleRevision(current.revision);
     }
+    if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
+    const managedBy = input.managedBy ?? managedBySchema.parse(current.managed_by);
+    const reconcileMode = input.reconcileMode ?? asReconcileMode(current.reconcile_mode);
+    assertManagementMode(managedBy, reconcileMode);
     const system = await loadSystem(trx, current.system_id);
 
     let externalRef: Json = current.external_ref;
@@ -518,12 +598,19 @@ export async function updateEntitlement(
       }
       externalRef = validated;
     }
+    if (reconcileMode === "enforce" && (input.reconcileMode !== undefined || refChanged)) {
+      await assertEnforceAllowed(trx, system, externalRef, options.schemas);
+    }
 
     const term = resolveTermFields(
       input.termPolicy ?? asTermPolicy(current.term_policy),
       input.defaultTermDays === undefined ? current.default_term_days : input.defaultTermDays,
       input.maxTermDays === undefined ? current.max_term_days : input.maxTermDays,
       input.defaultTermDays !== undefined && input.maxTermDays === undefined,
+    );
+    const link = linkForWrite(
+      input.linkMode ?? linkModeSchema.parse(current.link_mode),
+      input.link === undefined ? current.link : input.link,
     );
 
     let updated: EntitlementRow;
@@ -534,6 +621,8 @@ export async function updateEntitlement(
           name: input.name ?? current.name,
           description: input.description === undefined ? current.description : input.description,
           details: input.details === undefined ? current.details : input.details,
+          tags: input.tags === undefined ? current.tags : normalizeTags(input.tags, "tags"),
+          ...link,
           external_ref: externalRef,
           approval_class: input.approvalClass ?? current.approval_class,
           term_policy: term.termPolicy,
@@ -543,8 +632,12 @@ export async function updateEntitlement(
             input.approvalsRequired === undefined
               ? current.approvals_required
               : input.approvalsRequired,
-          is_requestable: input.isRequestable ?? current.is_requestable,
-          reconcile_mode: input.reconcileMode ?? current.reconcile_mode,
+          is_requestable:
+            current.retired_at !== null
+              ? current.is_requestable
+              : (input.isRequestable ?? current.is_requestable),
+          managed_by: managedBy,
+          reconcile_mode: reconcileMode,
           revision: current.revision + 1,
         })
         .where("id", "=", current.id)
@@ -755,6 +848,7 @@ export async function deleteEntitlement(
         .selectFrom("drift_event")
         .select("id")
         .where("entitlement_id", "=", current.id)
+        .where("kind", "!=", "object")
         .limit(1)
         .executeTakeFirst(),
     ]);
@@ -784,6 +878,11 @@ export async function deleteEntitlement(
       await trx.deleteFrom("outbox_task").where("entitlement_id", "=", current.id).execute();
     }
 
+    await trx
+      .deleteFrom("drift_event")
+      .where("entitlement_id", "=", current.id)
+      .where("kind", "=", "object")
+      .execute();
     await trx.deleteFrom("entitlement").where("id", "=", current.id).execute();
     const receipt = await record({
       action: AUDIT_ACTION.CATALOG_CHANGED,

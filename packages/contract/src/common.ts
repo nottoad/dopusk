@@ -1,5 +1,44 @@
 import { z } from "zod";
 
+const MAX_RESOURCE_LINK_LENGTH = 2048;
+
+export function parseResourceLink(value: string): URL | undefined {
+  if (
+    value.length > MAX_RESOURCE_LINK_LENGTH ||
+    /[\s\p{Cc}*]/u.test(value) ||
+    value.includes("${") ||
+    !/^https?:\/\//i.test(value)
+  ) {
+    return undefined;
+  }
+  try {
+    const url = new URL(value);
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password &&
+      url.href.length <= MAX_RESOURCE_LINK_LENGTH
+    ) {
+      return url;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export const resourceLinkUrlSchema = z
+  .string({ error: "invalid_link" })
+  .refine((value) => parseResourceLink(value) !== undefined, { error: "invalid_link" })
+  .meta({ format: "uri", maxLength: MAX_RESOURCE_LINK_LENGTH });
+
+export const resourceLinkSchema = z.object({
+  url: resourceLinkUrlSchema,
+  source: z.enum(["manual", "snapshot"]),
+  label: z.string().min(1).optional(),
+});
+export type ResourceLink = z.infer<typeof resourceLinkSchema>;
+
 const ERROR_CODES = [
   "unauthenticated",
   "forbidden",
@@ -18,6 +57,7 @@ export const REJECTION_REASONS = [
   "registration_closed",
   "domain_not_allowed",
   "account_not_linked",
+  "membership_required",
   "own_request",
   "own_role",
   "last_admin",
@@ -35,6 +75,7 @@ export const REJECTION_REASONS = [
   "previous_step_approver",
   "not_eligible",
   "holder_only",
+  "vpn_download_holder_only",
   "revoke_not_allowed",
   "give_up_only",
   "request_for_others_off",
@@ -43,6 +84,11 @@ export const REJECTION_REASONS = [
   "item_not_pending",
   "no_pending_step",
   "snapshot_missing",
+  "group_membership_unverified",
+  "managed_by_leads",
+  "leads_management_disabled",
+  "leads_management_in_use",
+  "nested_groups",
   "external_object_taken",
   "external_object_locked",
   "confirmation_required",
@@ -52,15 +98,31 @@ export const REJECTION_REASONS = [
   "apply_running",
   "already_resolved",
   "missing_not_acceptable",
-  "access_level_mismatch",
+  "object_not_acceptable",
+  "account_not_acceptable",
+  "apply_not_supported",
+  "account_action_not_supported",
+  "level_not_allowed",
+  "level_below_inherited",
+  "cover_self",
+  "cover_other_system",
+  "cover_has_levels",
+  "cover_reverse_link",
   "open_grant_exists",
   "protected_account",
   "no_external_account",
   "grant_not_active",
+  "vpn_endpoint_unknown",
+  "vpn_device_limit",
   "account_linked",
+  "account_login_ambiguous",
+  "account_link_not_manual",
+  "identity_system_manual_link",
   "email_mismatch",
   "person_has_account",
   "extension_pending",
+  "level_change_pending",
+  "level_unchanged",
   "not_retryable",
   "not_failed",
   "not_offboarded",
@@ -74,6 +136,19 @@ export const REJECTION_REASONS = [
   "enqueue_failed",
   "request_unavailable",
   "cross_origin_request",
+  "merge_blocked",
+  "merge_same_system_account",
+  "merge_open_grant_conflict",
+  "merge_source_has_sign_in",
+  "merge_in_progress",
+  "merge_open_request",
+  "merge_same_item_decision",
+  "merge_derived_account_grant",
+  "merge_derived_account_row",
+  "merge_owner_request_conflict",
+  "merge_identity_link_untrusted",
+  "merge_person_disabled",
+  "person_merged",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
@@ -180,6 +255,8 @@ export type PersonStatus = z.infer<typeof personStatusSchema>;
 export const approvalClassSchema = z.enum(["standard", "privileged"]);
 export type ApprovalClass = z.infer<typeof approvalClassSchema>;
 
+export const coverSourceSchema = z.enum(["structure", "name", "admin"]);
+
 export const termPolicySchema = z.enum(["class", "fixed", "perpetual"]);
 export type TermPolicy = z.infer<typeof termPolicySchema>;
 
@@ -212,7 +289,7 @@ export const requestStatusSchema = z.enum([
 ]);
 export type RequestStatus = z.infer<typeof requestStatusSchema>;
 
-export const requestItemKindSchema = z.enum(["grant", "extension"]);
+export const requestItemKindSchema = z.enum(["grant", "extension", "level", "revocation"]);
 
 export const requestItemStatusSchema = z.enum([
   "pending",
@@ -250,18 +327,31 @@ export const connectorErrorReasonSchema = z.enum([
   "account_missing",
   "group_missing",
   "role_missing",
+  "level_not_allowed",
   "system_denied",
   "protected_account",
+  "unmanaged_access",
   "email_missing",
   "email_mismatch",
   "mail_not_configured",
+  "account_ldap_blocked",
+  "account_banned",
   "system_unavailable",
+  "vpn_endpoint_unknown",
+  "vpn_address_pool_exhausted",
+  "vpn_device_limit",
+  "vpn_key_in_use",
+  "vpn_account_unsupported",
+  "ssh_grant_inactive",
+  "ssh_key_unsupported",
+  "ssh_ca_algorithm_unavailable",
   "unknown",
 ]);
 export type ConnectorErrorReason = z.infer<typeof connectorErrorReasonSchema>;
 
 export const outboxOperationSchema = z.enum([
   "sync_grant",
+  "issue_vpn_profile",
   "ensure_account",
   "disable_account",
   "apply_entitlement",
@@ -269,6 +359,8 @@ export const outboxOperationSchema = z.enum([
   "check_connection",
   "notify",
   "resolve_drift",
+  "issue_ssh_certificate",
+  "enable_account",
 ]);
 export type OutboxOperation = z.infer<typeof outboxOperationSchema>;
 
@@ -278,7 +370,7 @@ export type OutboxStatus = z.infer<typeof outboxStatusSchema>;
 export const reconcileRunStatusSchema = z.enum(["running", "done", "failed"]);
 export type ReconcileRunStatus = z.infer<typeof reconcileRunStatusSchema>;
 
-export const driftKindSchema = z.enum(["extra", "missing"]);
+export const driftKindSchema = z.enum(["extra", "missing", "object", "account"]);
 export type DriftKind = z.infer<typeof driftKindSchema>;
 
 export const driftResolutionSchema = z.enum(["enforced", "accepted", "disappeared"]);
@@ -335,12 +427,28 @@ export const ownerPersonSchema = z.object({
 });
 export type OwnerPerson = z.infer<typeof ownerPersonSchema>;
 
+export const accessLevelSchema = z.string().min(1);
+
+export type CoverSource = z.infer<typeof coverSourceSchema>;
+
+const coverPositionSchema = z.object({ id: positiveIdSchema, name: z.string().min(1) });
+export const coverageSchema = z.object({
+  by: coverPositionSchema,
+  source: coverSourceSchema,
+  until: isoDatetimeSchema.optional(),
+  level: accessLevelSchema.optional(),
+});
+export type Coverage = z.infer<typeof coverageSchema>;
+
+export const coverLinkSchema = coverPositionSchema.extend({ source: coverSourceSchema });
+
 export const externalRefSchema = z
   .object({
     object: z.string().min(1),
     realmRoles: z.array(z.string()).optional(),
     clientRoles: z.record(z.string(), z.array(z.string())).optional(),
-    accessLevel: z.string().optional(),
+    level: accessLevelSchema.optional(),
+    maxLevel: accessLevelSchema.optional(),
   })
   .catchall(z.unknown());
 export type ExternalRef = z.infer<typeof externalRefSchema>;

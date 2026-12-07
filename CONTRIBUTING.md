@@ -50,11 +50,22 @@ bun run neutral:check  # no secrets, personal emails or org-specific data in tra
 bun run typecheck      # TypeScript checks across workspace packages
 ```
 
+The [CI workflow](.github/workflows/ci.yml) runs static checks and schema
+validation, two backend test groups, and web and telemetry tests in independent
+jobs. The backend jobs cover the same Bun test directories as `bun run test`,
+including `apps/mcp`, with a 60-second timeout per test and a coverage report for
+each group. The Keycloak job runs its files sequentially on a separate runner.
+The other backend job runs files in parallel. The web and telemetry job runs
+both suites even if either backend job fails. A bare `bun test` collects both
+suites. Use
+`bun run test:telemetry` for the Node.js Worker and D1 harness, and
+`bun run test:web` for Vitest.
+
 Optionally set `DOPUSK_NEUTRAL_WORDS_FILE` to a file outside the repository (one word per line) to also check for organization-specific words during `bun run neutral:check`.
 
 Run `bun run db:schema:check` if your change affects the database schema.
 
-CI runs the full backend suite with testcontainers, telemetry tests, web tests, and E2E on the pull request. You can also run the suites locally for debugging with `bun run test` (backend and telemetry), `bun run test:web` (web), and `bun run e2e` (Playwright). See [docs/TESTING.md](docs/TESTING.md) for test commands.
+CI runs the full backend suite with testcontainers, telemetry tests, web tests, and E2E on the pull request. You can also run the suites locally for debugging with `bun run test` (backend suites and the telemetry receiver), `bun run test:telemetry` (only the telemetry receiver, through Node.js and Wrangler), `bun run test:web` (web), and `bun run e2e` (Playwright). See [docs/TESTING.md](docs/TESTING.md) for test commands.
 
 ## Commit format and DCO
 
@@ -85,7 +96,7 @@ A pull request merges only after these four checks pass for its latest revision:
 
 | Check | What it runs |
 |---|---|
-| **Check, typecheck, and test** | Lint and layer boundaries (`bun run check`), the neutrality check, dashboard and alert rule consistency, TypeScript, the database schema dump, backend tests, telemetry tests, and web tests |
+| **Check, typecheck, and test** | Requires success from **Static checks and database schema**, **Backend tests**, **Backend tests (Keycloak)**, and **Web and telemetry tests**. A failed, cancelled, or skipped job blocks this check. |
 | **Verify DCO sign-off** | A correctly formatted `Signed-off-by` trailer on every non-merge commit, with an exception for Dependabot’s own pull requests |
 | **Lint and validate Helm chart** | Helm lint and render tests, Kubernetes schema validation, Prometheus alert rule tests, and validation of the minimal and full Compose deployments |
 | **Build, scan, and verify image** | The image built from the pull request: a vulnerability scan that fails on high or critical findings with a fix, no test code or development packages inside, and `migrate`, `api` and `worker` running as non-root on a read-only filesystem |

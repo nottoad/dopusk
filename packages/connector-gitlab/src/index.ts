@@ -1,4 +1,3 @@
-export type { GitLabConnectionCheck } from "./gitlab-connector";
 export {
   createGitLabConnector,
   formatGitLabExpiresAt,

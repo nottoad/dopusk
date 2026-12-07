@@ -1,3 +1,4 @@
+import { type SystemConfig, systemClock } from "@dopusk/config";
 import type {
   CancelReason,
   ConnectorErrorReason,
@@ -6,13 +7,14 @@ import type {
   RequestItemDetail,
   TimelineStep,
 } from "@dopusk/contract";
-import { connectorErrorReasonSchema } from "@dopusk/contract";
+import { accessLevelSchema, connectorErrorReasonSchema } from "@dopusk/contract";
 import type { Json } from "@dopusk/db";
 import { sql } from "kysely";
 import type { Actor } from "../actor";
 import { type ItemApprovers, resolveApproversForItems, type StepApprovers } from "../approvals";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../audit";
 import type { Clock } from "../clock";
+import { levelChangeJobItemId } from "../grants/change";
 import {
   type Caller,
   callerOf,
@@ -25,6 +27,7 @@ import { assertCanReadRequest, buildRequestDetail } from "../requests/read";
 export interface RequestTimelineOptions {
   clock?: Clock;
   identitySystemCode: string;
+  systems?: readonly SystemConfig[];
 }
 
 interface GrantSummary {
@@ -180,11 +183,13 @@ async function loadLatestGrantSyncTasks(
 ): Promise<{
   latestByGrantId: Map<string, GrantSyncTasks>;
   activeByTaskId: Map<string, SyncTaskSummary>;
+  levelByItemId: Map<string, SyncTaskSummary>;
 }> {
   const latestByGrantId = new Map<string, GrantSyncTasks>();
   const activeByTaskId = new Map<string, SyncTaskSummary>();
+  const levelByItemId = new Map<string, SyncTaskSummary>();
   if (grantIds.length === 0) {
-    return { latestByGrantId, activeByTaskId };
+    return { latestByGrantId, activeByTaskId, levelByItemId };
   }
 
   const rows = await db
@@ -226,13 +231,18 @@ async function loadLatestGrantSyncTasks(
       createdAt: row.created_at,
       finishedAt: row.finished_at,
     };
+    const levelItemId = levelChangeJobItemId(row.idempotency_key);
+    if (levelItemId !== undefined) {
+      if (!levelByItemId.has(levelItemId)) levelByItemId.set(levelItemId, task);
+      continue;
+    }
     tasks[phase] ??= task;
     if (phase === "active") {
       activeByTaskId.set(row.id, task);
     }
   }
 
-  return { latestByGrantId, activeByTaskId };
+  return { latestByGrantId, activeByTaskId, levelByItemId };
 }
 
 async function loadItemAuditContext(
@@ -246,6 +256,7 @@ async function loadItemAuditContext(
   escalatedDecisions: Set<string>;
   extensionTaskByItemId: Map<string, string>;
   outcomeByItemId: Map<string, ProvisionOutcome>;
+  changedLevelsByItemId: Map<string, { at: Date; previousLevel?: string; level: string }>;
 }> {
   const cancelByItemId = new Map<string, CancelAuditInfo>();
   const failedByItemId = new Map<string, FailedAuditInfo>();
@@ -253,6 +264,10 @@ async function loadItemAuditContext(
   const escalatedDecisions = new Set<string>();
   const extensionTaskByItemId = new Map<string, string>();
   const outcomeByItemId = new Map<string, ProvisionOutcome>();
+  const changedLevelsByItemId = new Map<
+    string,
+    { at: Date; previousLevel?: string; level: string }
+  >();
   const context = {
     cancelByItemId,
     failedByItemId,
@@ -260,6 +275,7 @@ async function loadItemAuditContext(
     escalatedDecisions,
     extensionTaskByItemId,
     outcomeByItemId,
+    changedLevelsByItemId,
   };
 
   if (itemIds.length === 0) {
@@ -290,7 +306,11 @@ async function loadItemAuditContext(
           eb.or([
             eb("action", "=", AUDIT_ACTION.GRANT_FAILED),
             eb.and([
-              eb("action", "in", [AUDIT_ACTION.GRANT_EXTENDED, AUDIT_ACTION.GRANT_ACTIVATED]),
+              eb("action", "in", [
+                AUDIT_ACTION.GRANT_EXTENDED,
+                AUDIT_ACTION.GRANT_ACTIVATED,
+                AUDIT_ACTION.GRANT_LEVEL_CHANGED,
+              ]),
               eb(sql<string>`${eb.ref("details")}->>'requestItemId'`, "in", itemIds),
             ]),
           ]),
@@ -330,7 +350,22 @@ async function loadItemAuditContext(
       continue;
     }
 
-    if (row.action === AUDIT_ACTION.GRANT_ACTIVATED) {
+    if (
+      row.action === AUDIT_ACTION.GRANT_ACTIVATED ||
+      row.action === AUDIT_ACTION.GRANT_LEVEL_CHANGED
+    ) {
+      if (row.action === AUDIT_ACTION.GRANT_LEVEL_CHANGED) {
+        const itemId = auditId(details?.requestItemId);
+        const level = accessLevelSchema.safeParse(details?.level);
+        const previousLevel = accessLevelSchema.safeParse(details?.previousLevel);
+        if (itemId && level.success && !changedLevelsByItemId.has(itemId)) {
+          changedLevelsByItemId.set(itemId, {
+            at: row.occurred_at,
+            level: level.data,
+            ...(previousLevel.success ? { previousLevel: previousLevel.data } : {}),
+          });
+        }
+      }
       const itemId = auditId(details?.requestItemId);
       const outcome = asProvisionOutcome(details?.result);
       if (itemId !== undefined && outcome !== undefined && !outcomeByItemId.has(itemId)) {
@@ -365,6 +400,9 @@ async function loadItemAuditContext(
         !failedByItemId.has(row.object_id)
       ) {
         failedByItemId.set(row.object_id, info);
+      } else if (details?.operation === "level_change") {
+        const itemId = auditId(details.requestItemId);
+        if (itemId && !failedByItemId.has(itemId)) failedByItemId.set(itemId, info);
       } else if (
         row.object_type === AUDIT_OBJECT_TYPE.ACCESS_GRANT &&
         !failedByGrantId.has(row.object_id)
@@ -419,16 +457,19 @@ function buildItemTimeline(
     extensionTaskId?: string;
     extensionTask?: SyncTaskSummary;
     outcome?: ProvisionOutcome;
+    levelTask?: SyncTaskSummary;
+    changedLevels?: { at: Date; previousLevel?: string; level: string };
     escalatedDecisions: ReadonlySet<string>;
     cancelAudit?: CancelAuditInfo;
     failedAudit?: FailedAuditInfo;
   },
 ): TimelineStep[] {
+  const { canOpenCard: _canOpenCard, ...author } = detail.author;
   const steps: TimelineStep[] = [
     {
       stage: "submitted",
       at: detail.createdAt,
-      actor: detail.author,
+      actor: author,
     },
   ];
 
@@ -452,9 +493,11 @@ function buildItemTimeline(
       ? new Date(item.decisions[item.decisions.length - 1]?.decidedAt ?? detail.createdAt)
       : undefined;
   const syncTask =
-    ctx.extensionTaskId !== undefined
-      ? ctx.extensionTask
-      : selectSyncTask(item.kind, ctx.syncTasks, lastDecisionAt);
+    item.kind === "level" || item.kind === "revocation"
+      ? ctx.levelTask
+      : ctx.extensionTaskId !== undefined
+        ? ctx.extensionTask
+        : selectSyncTask(item.kind, ctx.syncTasks, lastDecisionAt);
   const metadataTask = item.kind === "extension" ? ctx.extensionTask : syncTask;
   const provisioningAt = syncTask?.createdAt ?? ctx.grant?.validFrom;
 
@@ -493,6 +536,7 @@ function buildItemTimeline(
         steps.push(toProvisioningStep(provisioningAt, metadataTask));
       }
       const provisionedAt = (
+        ctx.changedLevels?.at ??
         (syncTask?.status === "done" ? syncTask.finishedAt : undefined) ??
         (item.kind === "grant" ? ctx.grant?.validFrom : undefined) ??
         lastDecisionAt ??
@@ -508,6 +552,14 @@ function buildItemTimeline(
         stage: "provisioned",
         at: provisionedAt,
         ...(outcome !== undefined ? { outcome } : {}),
+        ...(ctx.changedLevels
+          ? {
+              level: ctx.changedLevels.level,
+              ...(ctx.changedLevels.previousLevel !== undefined
+                ? { previousLevel: ctx.changedLevels.previousLevel }
+                : {}),
+            }
+          : {}),
       });
       return steps;
     }
@@ -534,7 +586,14 @@ async function buildRequestTimelineDetail(
   caller: Caller,
   options: RequestTimelineOptions,
 ): Promise<RequestDetail> {
-  const detail = await buildRequestDetail(db, request, caller, options.identitySystemCode);
+  const detail = await buildRequestDetail(
+    db,
+    request,
+    caller,
+    options.identitySystemCode,
+    (options.clock ?? systemClock).now(),
+    options.systems,
+  );
   const pendingItemIds = detail.items
     .filter((item) => item.status === "pending")
     .map((item) => item.id);
@@ -562,7 +621,7 @@ async function buildRequestTimelineDetail(
     const cancelAudit = auditCtx.cancelByItemId.get(itemIdStr);
     const failedAudit =
       auditCtx.failedByItemId.get(itemIdStr) ??
-      (grant ? auditCtx.failedByGrantId.get(grant.id) : undefined);
+      (grant && item.kind !== "level" ? auditCtx.failedByGrantId.get(grant.id) : undefined);
 
     const currentStep = item.status === "pending" ? approvers?.step : undefined;
     const currentApprovers =
@@ -586,6 +645,8 @@ async function buildRequestTimelineDetail(
         extensionTaskId,
         extensionTask: extensionTask?.grantId === grant?.id ? extensionTask : undefined,
         outcome: auditCtx.outcomeByItemId.get(itemIdStr),
+        levelTask: syncTasks.levelByItemId.get(itemIdStr),
+        changedLevels: auditCtx.changedLevelsByItemId.get(itemIdStr),
         escalatedDecisions: auditCtx.escalatedDecisions,
         cancelAudit,
         failedAudit,

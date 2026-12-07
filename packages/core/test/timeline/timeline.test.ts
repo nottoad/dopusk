@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { requestDetailSchema, type TimelineStep } from "@dopusk/contract";
+import { personSummarySchema, requestDetailSchema, type TimelineStep } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import {
@@ -283,7 +283,11 @@ describe("core request timeline", () => {
     expect(stdAfter?.canDecide).toBe(false);
     expect(stdAfter?.currentStep).toBeUndefined();
     expect(stdAfter?.timeline).toEqual([
-      { stage: "submitted", at: submittedAt.toISOString(), actor: detailAsAdmin1.author },
+      {
+        stage: "submitted",
+        at: submittedAt.toISOString(),
+        actor: personSummarySchema.parse(detailAsAdmin1.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -306,7 +310,11 @@ describe("core request timeline", () => {
       people: [expect.objectContaining({ id: admin2.personId, fullName: "Oleg Admin" })],
     });
     expect(privStep2ForAdmin2?.timeline).toEqual([
-      { stage: "submitted", at: submittedAt.toISOString(), actor: detailAsAdmin2.author },
+      {
+        stage: "submitted",
+        at: submittedAt.toISOString(),
+        actor: personSummarySchema.parse(detailAsAdmin2.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -416,7 +424,11 @@ describe("core request timeline", () => {
     expect(JSON.stringify(failedDetail)).not.toContain(TECHNICAL_TEXT);
     expect(failedDetail.items[0]?.grantId).toBe(Number(grant.id));
     expect(failedDetail.items[0]?.timeline).toEqual([
-      { stage: "submitted", at: createdAt.toISOString(), actor: failedDetail.author },
+      {
+        stage: "submitted",
+        at: createdAt.toISOString(),
+        actor: personSummarySchema.parse(failedDetail.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -464,7 +476,11 @@ describe("core request timeline", () => {
       await getRequestTimelineDetail(db, user1, Number(req.id), timelineOptions),
     );
     expect(retriedDetail.items[0]?.timeline).toEqual([
-      { stage: "submitted", at: createdAt.toISOString(), actor: retriedDetail.author },
+      {
+        stage: "submitted",
+        at: createdAt.toISOString(),
+        actor: personSummarySchema.parse(retriedDetail.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -527,7 +543,11 @@ describe("core request timeline", () => {
     );
     expect(detail.items[0]?.cancelReason).toBe("retired");
     expect(detail.items[0]?.timeline).toEqual([
-      { stage: "submitted", at: createdAt.toISOString(), actor: detail.author },
+      {
+        stage: "submitted",
+        at: createdAt.toISOString(),
+        actor: personSummarySchema.parse(detail.author),
+      },
       {
         stage: "cancelled",
         at: cancelledAt.toISOString(),
@@ -799,7 +819,11 @@ describe("core request timeline", () => {
     const extDetail = accessDetail.items.find((i) => i.id === Number(extItem.id));
     const rejDetail = accessDetail.items.find((i) => i.id === Number(rejItem.id));
     expect(extDetail?.timeline).toEqual([
-      { stage: "submitted", at: createdAt.toISOString(), actor: accessDetail.author },
+      {
+        stage: "submitted",
+        at: createdAt.toISOString(),
+        actor: personSummarySchema.parse(accessDetail.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -809,7 +833,11 @@ describe("core request timeline", () => {
       { stage: "provisioned", at: extApprovedAt.toISOString() },
     ]);
     expect(rejDetail?.timeline).toEqual([
-      { stage: "submitted", at: createdAt.toISOString(), actor: accessDetail.author },
+      {
+        stage: "submitted",
+        at: createdAt.toISOString(),
+        actor: personSummarySchema.parse(accessDetail.author),
+      },
       {
         stage: "rejected",
         step: 1,
@@ -966,7 +994,11 @@ describe("core request timeline", () => {
       );
     const firstDetail = await readDetail();
     const grantedSteps: TimelineStep[] = [
-      { stage: "submitted", at: submittedAt.toISOString(), actor: firstDetail.author },
+      {
+        stage: "submitted",
+        at: submittedAt.toISOString(),
+        actor: personSummarySchema.parse(firstDetail.author),
+      },
       {
         stage: "approved",
         step: 1,
@@ -1097,7 +1129,7 @@ describe("core request timeline", () => {
     const submittedStep: TimelineStep = {
       stage: "submitted",
       at: submittedAt.toISOString(),
-      actor: detail.author,
+      actor: personSummarySchema.parse(detail.author),
     };
     const approvedStep: TimelineStep = {
       stage: "approved",

@@ -71,6 +71,7 @@ const standConfig = loadConfig(
     DOPUSK_AUTH_SECRET: "stand-config-session-secret-32-bytes",
     DOPUSK_OIDC_CLIENT_SECRET: "stand-config-oidc-secret-value",
     DOPUSK_KEYCLOAK_CLIENT_SECRET: "stand-config-keycloak-secret-value",
+    DOPUSK_KUBERNETES_TOKEN: "stand-config-kubernetes-token-value",
   },
   { profile: "worker", yaml: standYaml },
 );

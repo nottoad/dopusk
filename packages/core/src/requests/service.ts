@@ -1,9 +1,10 @@
-import { systemClock } from "@dopusk/config";
+import { type AppConfig, systemClock } from "@dopusk/config";
 import type {
   AdminSettings,
   CancelCommentBody,
   CancelReason,
   CatalogTerm,
+  Coverage,
   CreateRequestBody,
   CreateRequestItemInput,
   RequestDetail,
@@ -12,6 +13,7 @@ import type {
 import type { DB, DopuskDatabase, Entitlement, RequestItem } from "@dopusk/db";
 import type { Selectable, Transaction } from "kysely";
 import type { Actor } from "../actor";
+import { autoApproveOwnerRequest } from "../approvals/service";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
@@ -23,10 +25,20 @@ import {
   flushTransactionAuditLogs,
 } from "../audit";
 import { recalculateRequestStatuses } from "../catalog";
+import {
+  bestCoverage,
+  coversLevel,
+  coversTerm,
+  isBelowInherited,
+  loadCoverageGraph,
+  loadCoveringGrants,
+} from "../catalog/coverage";
+import { resolveRequestedLevel } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
+import { findSystemConnection } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
-import type { WorkerScheduleRegistration } from "../outbox";
+import type { OutboxService, WorkerScheduleRegistration } from "../outbox";
 import { getEffectiveSettings, getSettings } from "../settings";
 import {
   type Caller,
@@ -34,7 +46,9 @@ import {
   lockRequestRow,
   PERSON_COLUMNS,
   type RequestRow,
+  requireRequestPrincipal,
   requireUser,
+  toCaller,
 } from "./common";
 import {
   notifyAutoCancelled,
@@ -47,11 +61,13 @@ import {
 import { buildRequestDetail, stepsTotalOf } from "./read";
 
 export interface RequestOptions {
+  config?: Pick<AppConfig, "systems">;
   clock?: Clock;
   correlationId?: string;
   logger?: AuditLogger;
   secretValues?: readonly string[];
   identitySystemCode?: string;
+  outbox?: OutboxService;
   notify: RequestNotifier;
 }
 
@@ -61,7 +77,7 @@ const AUTO_CANCEL_ACTOR: Actor = { kind: "system", login: "system" };
 const AUTO_CANCEL_SCHEDULE_NAME = "requests.auto_cancel";
 const DEFAULT_AUTO_CANCEL_CRON = "0 * * * *";
 
-type EntitlementRow = Selectable<Entitlement>;
+type EntitlementRow = Selectable<Entitlement> & { connector_type: string; system_code: string };
 type ItemRow = Selectable<RequestItem>;
 type RecordAudit = AuditedTransactionContext["audit"];
 
@@ -69,11 +85,12 @@ interface PreparedItem {
   index: number;
   entitlement: EntitlementRow;
   requestedUntil: Date | null;
+  level: string | null;
 }
 
 interface ItemConflict {
   index: number;
-  reason: "open_grant_exists" | "already_requested";
+  reason: "open_grant_exists" | "already_requested" | "level_below_inherited";
   reference: { index: number; entitlementId: number; grantId?: number; pendingItemId?: number };
 }
 
@@ -161,7 +178,8 @@ export async function createRequest(
   input: CreateRequestBody,
   options: RequestOptions,
 ): Promise<RequestDetail> {
-  const user = requireUser(actor);
+  const principal = requireRequestPrincipal(actor);
+  const caller = toCaller(principal);
   if (input.items.length === 0) {
     throw new AppError("validation", "Request validation failed", {
       issues: [{ path: "items", message: "At least one item is required" }],
@@ -169,21 +187,21 @@ export async function createRequest(
   }
   return auditedTransaction(
     db,
-    { actor: user, ...auditOptions(options) },
-    async ({ trx, audit: record, clock }) => {
+    { actor: principal, ...auditOptions(options) },
+    async ({ trx, audit: record, clock, correlationId }) => {
       const now = clock.now();
       const settings = await getSettings(trx);
-      const beneficiaryId = String(input.beneficiaryId ?? user.personId);
-      if (beneficiaryId !== String(user.personId)) {
+      const beneficiaryId = String(input.beneficiaryId ?? principal.personId);
+      if (beneficiaryId !== String(principal.personId)) {
         // Both refusals precede the recipient lock and every conflict check. While requests are
         // visible only to participants, a refusal would reveal whether the recipient has a pending
         // item; admins read every request in that mode, so they may still request for others.
-        if (settings.requestVisibility === "participants" && user.role !== "admin") {
+        if (settings.requestVisibility === "participants" && !caller.isAdmin) {
           throw new AppError("forbidden", "Requesting for another person is closed", {
             reason: "request_for_others_closed",
           });
         }
-        if (!(await getEffectiveSettings(trx, user)).requestForOthers) {
+        if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
           throw new AppError("forbidden", "Requesting for another person is not allowed", {
             reason: "request_for_others_off",
           });
@@ -216,9 +234,11 @@ export async function createRequest(
       ].sort((a, b) => Number(a) - Number(b))) {
         const row = await trx
           .selectFrom("entitlement")
-          .selectAll()
-          .where("id", "=", entitlementId)
-          .forUpdate()
+          .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+          .selectAll("entitlement")
+          .select(["target_system.connector_type", "target_system.code as system_code"])
+          .where("entitlement.id", "=", entitlementId)
+          .forUpdate("entitlement")
           .executeTakeFirst();
         if (row) {
           entitlements.set(row.id, row);
@@ -237,7 +257,7 @@ export async function createRequest(
           continue;
         }
         if (!entitlement.is_requestable || entitlement.retired_at !== null) {
-          issues.push({ path: `${path}.entitlementId`, message: "Access is not requestable" });
+          issues.push({ path: `${path}.entitlementId`, message: "not_requestable" });
           continue;
         }
         if (seen.has(entitlement.id)) {
@@ -253,7 +273,17 @@ export async function createRequest(
           issues.push(term.issue);
           continue;
         }
-        prepared.push({ index, entitlement, requestedUntil: term.until });
+        const connection = findSystemConnection(
+          options.config?.systems,
+          entitlement.system_code,
+          entitlement.connector_type,
+        );
+        const level = resolveRequestedLevel(entitlement, item.level, connection);
+        if (level === undefined) {
+          issues.push({ path: `${path}.level`, message: "level_not_allowed" });
+          continue;
+        }
+        prepared.push({ index, entitlement, requestedUntil: term.until, level });
       }
       const privileged = prepared.some((item) => item.entitlement.approval_class === "privileged");
       if (justification === "" && (settings.justification === "always" || privileged)) {
@@ -264,7 +294,8 @@ export async function createRequest(
       }
 
       const entitlementIds = prepared.map((item) => item.entitlement.id);
-      const [grants, pendingItems] = await Promise.all([
+      const positions = prepared.map(({ entitlement }) => entitlement);
+      const [grants, pendingItems, graph] = await Promise.all([
         trx
           .selectFrom("access_grant")
           .select(["id", "entitlement_id"])
@@ -280,7 +311,24 @@ export async function createRequest(
           .where("request_item.status", "=", "pending")
           .where("request_item.entitlement_id", "in", entitlementIds)
           .execute(),
+        loadCoverageGraph(
+          trx,
+          [...new Set(positions.map(({ system_id }) => system_id))],
+          options.config?.systems,
+        ),
       ]);
+      const coverage = await loadCoveringGrants(
+        trx,
+        graph,
+        positions,
+        beneficiaryId,
+        now,
+        settings,
+        caller,
+      );
+      const visibleCoverage = new Map<number, Coverage>();
+      const auditCoverage = new Map<number, Coverage>();
+      let requiresCoverageJustification = false;
       const conflicts: ItemConflict[] = [];
       for (const item of prepared) {
         const entitlementId = item.entitlement.id;
@@ -306,22 +354,49 @@ export async function createRequest(
               pendingItemId: Number(pending.id),
             },
           });
+        } else if (
+          isBelowInherited(graph, entitlementId, item.level, coverage.all.get(entitlementId))
+        ) {
+          conflicts.push({
+            index: item.index,
+            reason: "level_below_inherited",
+            reference: { index: item.index, entitlementId: Number(entitlementId) },
+          });
+        }
+
+        const applicable = (coverage.all.get(entitlementId) ?? []).filter((candidate) =>
+          coversLevel(candidate, item.level),
+        );
+        const visible = (coverage.visible.get(entitlementId) ?? []).filter((candidate) =>
+          coversLevel(candidate, item.level),
+        );
+        const covered = bestCoverage(applicable);
+        const shown = bestCoverage(visible);
+        if (covered) auditCoverage.set(Number(entitlementId), covered);
+        if (shown) visibleCoverage.set(Number(entitlementId), shown);
+        if (visible.some((candidate) => coversTerm(candidate, item.requestedUntil))) {
+          requiresCoverageJustification = true;
         }
       }
       if (conflicts.length > 0) {
         // One answer for any conflict, so neither its kind, its item nor an identifier leaks.
-        if (!mayKnowRecipientState(settings, callerOf(user), beneficiaryId)) {
+        if (!mayKnowRecipientState(settings, caller, beneficiaryId)) {
           throw new AppError("conflict", "The request cannot be sent for this person", {
             reason: "request_unavailable",
           });
         }
-        throw new AppError("conflict", "Recipient already has requested access", {
+        throw new AppError("conflict", "Requested access conflicts with the recipient's access", {
           reason: conflicts[0]?.reason,
           issues: conflicts.map((conflict) => ({
-            path: `items.${conflict.index}.entitlementId`,
+            path: `items.${conflict.index}.${conflict.reason === "level_below_inherited" ? "level" : "entitlementId"}`,
             message: conflict.reason,
           })),
           items: conflicts.map((conflict) => conflict.reference),
+        });
+      }
+      if (justification === "" && requiresCoverageJustification) {
+        throw new AppError("validation", "Justification is required", {
+          issues: [{ path: "justification", message: "Justification is required" }],
         });
       }
 
@@ -329,7 +404,7 @@ export async function createRequest(
         .insertInto("request")
         .values({
           kind: "access",
-          author_id: String(user.personId),
+          author_id: String(principal.personId),
           beneficiary_id: beneficiaryId,
           justification,
           created_at: now,
@@ -343,6 +418,7 @@ export async function createRequest(
             request_id: request.id,
             entitlement_id: item.entitlement.id,
             requested_until: item.requestedUntil,
+            level: item.level,
           })),
         )
         .returningAll()
@@ -357,15 +433,57 @@ export async function createRequest(
       const insertedByEntitlement = new Map(items.map((item) => [item.entitlement_id, item]));
       const notifiable = prepared.map((item) => ({
         id: insertedByEntitlement.get(item.entitlement.id)?.id ?? "",
+        entitlementId: Number(item.entitlement.id),
         entitlementName: item.entitlement.name,
         requestedUntil: item.requestedUntil,
         stepsTotal: stepsTotalOf(item.entitlement, settings),
       }));
+      const receipt = await record({
+        action: AUDIT_ACTION.REQUEST_SENT,
+        objectType: AUDIT_OBJECT_TYPE.REQUEST,
+        objectId: Number(request.id),
+        details: {
+          beneficiaryId: Number(beneficiaryId),
+          personName: beneficiary.full_name,
+          items: notifiable.map((item) => {
+            const cover = auditCoverage.get(item.entitlementId);
+            return {
+              itemId: Number(item.id),
+              entitlementName: item.entitlementName,
+              requestedUntil: item.requestedUntil?.toISOString() ?? null,
+              ...(cover
+                ? {
+                    coveredBy: {
+                      entitlementId: cover.by.id,
+                      entitlementName: cover.by.name,
+                      source: cover.source,
+                      ...(cover.until ? { until: cover.until } : {}),
+                    },
+                  }
+                : {}),
+            };
+          }),
+        },
+      });
+      const automatic = await autoApproveOwnerRequest(
+        { trx, actor: principal, clock, correlationId },
+        {
+          request,
+          requesterName: requester.full_name,
+          items,
+          entitlements,
+          settings,
+          now,
+          notify: options.notify,
+          outbox: options.outbox,
+          secretValues: options.secretValues,
+        },
+      );
       await notifyAwaitingApproval(
         trx,
         options.notify,
         { id: request.id, requesterName: requester.full_name },
-        notifiable,
+        notifiable.filter((item) => !automatic.decidedItemIds.has(item.id)),
         clock,
       );
       await notifySubmitted(trx, options.notify, {
@@ -389,24 +507,16 @@ export async function createRequest(
         );
       }
 
-      const receipt = await record({
-        action: AUDIT_ACTION.REQUEST_SENT,
-        objectType: AUDIT_OBJECT_TYPE.REQUEST,
-        objectId: Number(request.id),
-        details: {
-          beneficiaryId: Number(beneficiaryId),
-          personName: beneficiary.full_name,
-          items: notifiable.map((item) => ({
-            itemId: Number(item.id),
-            entitlementName: item.entitlementName,
-            requestedUntil: item.requestedUntil?.toISOString() ?? null,
-          })),
-        },
-      });
-      return {
-        result: await buildRequestDetail(trx, request, callerOf(user)),
-        audit: receipt,
-      };
+      const result = await buildRequestDetail(
+        trx,
+        automatic.decidedItemIds.size > 0 ? await lockRequestRow(trx, request.id) : request,
+        caller,
+      );
+      for (const item of result.items) {
+        const covered = visibleCoverage.get(item.entitlement.id);
+        if (covered && item.status === "pending") item.covered = covered;
+      }
+      return { result, audits: [receipt, ...automatic.receipts] };
     },
   );
 }

@@ -26,8 +26,10 @@ import { isUserBanned, requireAuth } from "../auth";
 import { isResourceOwner, ownersByEntitlement } from "../catalog/owners";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { hasManualAccountLink } from "../external-accounts/manual-link";
 import { lastRevokeErrors } from "../grants/revoke-errors";
 import { loadOffboardingProgress } from "../offboarding";
+import { isDelegatedAgent, toCaller } from "../requests/common";
 import { canReadRequest } from "../requests/read";
 import { getSettings } from "../settings";
 
@@ -353,6 +355,7 @@ async function loadPersonGrants(
       "access_grant.entitlement_id",
       "access_grant.request_item_id",
       "access_grant.status",
+      "access_grant.level",
       "access_grant.origin",
       "access_grant.valid_from",
       "access_grant.expires_at",
@@ -402,6 +405,7 @@ async function loadPersonGrants(
       system: toSystemRef(row),
     },
     status: row.status as GrantStatus,
+    ...(row.level !== null ? { level: row.level } : {}),
     ...(revokeErrors.has(row.id) ? { lastRevokeError: revokeErrors.get(row.id) } : {}),
     origin: row.origin as GrantOrigin,
     validFrom: row.valid_from.toISOString(),
@@ -718,6 +722,7 @@ async function loadAdminAccounts(
       "target_system.icon_at as system_icon_at",
       "external_object.attrs as snapshot_attrs",
     ])
+    .select(hasManualAccountLink.as("manual_link"))
     .where("external_account.person_id", "=", personId)
     .orderBy("target_system.code", "asc")
     .orderBy("external_account.id", "asc")
@@ -733,6 +738,7 @@ async function loadAdminAccounts(
       ...(email !== undefined ? { email } : {}),
       ...(row.person_id !== null ? { personId: Number(row.person_id) } : {}),
       createdByDopusk: row.created_by_dopusk,
+      ...(row.manual_link ? { manualLink: true } : {}),
       createdAt: row.created_at.toISOString(),
       ...(row.disabled_at !== null ? { disabledAt: row.disabled_at.toISOString() } : {}),
     };
@@ -745,7 +751,7 @@ export async function getPersonCard(
   id: number,
   options: PersonCardOptions = {},
 ): Promise<PersonCard> {
-  const caller = callerOf(actor);
+  const caller = isDelegatedAgent(actor) ? toCaller(actor) : callerOf(actor);
   const person = await db
     .selectFrom("person")
     .selectAll()
@@ -844,6 +850,7 @@ export async function listEntitlementHolders(
     .innerJoin("person", "person.id", "access_grant.person_id")
     .select([
       "access_grant.id as grant_id",
+      "access_grant.level",
       "access_grant.origin",
       "access_grant.valid_from",
       "access_grant.expires_at",
@@ -876,6 +883,7 @@ export async function listEntitlementHolders(
   const items: EntitlementHolder[] = page.map((row) => ({
     person: toPersonSummary(row),
     grantId: Number(row.grant_id),
+    ...(row.level !== null ? { level: row.level } : {}),
     origin: row.origin as GrantOrigin,
     validFrom: row.valid_from.toISOString(),
     ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),

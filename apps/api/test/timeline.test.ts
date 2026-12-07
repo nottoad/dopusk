@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { errorEnvelopeSchema, requestDetailSchema } from "@dopusk/contract";
+import { errorEnvelopeSchema, personSummarySchema, requestDetailSchema } from "@dopusk/contract";
 import {
   type Actor,
   AUDIT_ACTION,
@@ -28,8 +28,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-timeline-session-secret-32-bytes",
@@ -41,8 +39,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -418,7 +421,11 @@ describe("Timeline HTTP API (GET /api/requests/:id)", () => {
       expect(visible.status).toBe(200);
       const parsed = requestDetailSchema.parse(visible.body);
       expect(parsed.items[0]?.timeline).toEqual([
-        { stage: "submitted", at: parsed.createdAt, actor: parsed.author },
+        {
+          stage: "submitted",
+          at: parsed.createdAt,
+          actor: personSummarySchema.parse(parsed.author),
+        },
         {
           stage: "cancelled",
           at: expect.any(String),

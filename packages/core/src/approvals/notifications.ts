@@ -50,7 +50,10 @@ export type ApprovalNotifier = (
 
 export async function notifyStep2AwaitingApproval(
   trx: Transaction<DB>,
-  notify: ApprovalNotifier,
+  notify: (
+    trx: Transaction<DB>,
+    event: Extract<ApprovalNotifierEvent, { event: "request.awaiting_approval" }>,
+  ) => Promise<unknown>,
   event: {
     requestId: number;
     itemId: number;
@@ -78,7 +81,10 @@ export async function notifyStep2AwaitingApproval(
 
 export async function notifyItemApproved(
   trx: Transaction<DB>,
-  notify: ApprovalNotifier,
+  notify: (
+    trx: Transaction<DB>,
+    event: Extract<ApprovalNotifierEvent, { event: "item.approved" }>,
+  ) => Promise<unknown>,
   event: {
     requestId: number;
     itemId: number;

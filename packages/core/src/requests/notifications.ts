@@ -1,9 +1,11 @@
 import type { DB } from "@dopusk/db";
 import type { Transaction } from "kysely";
+import type { ApprovalNotifierEvent } from "../approvals/notifications";
 import { resolveApproversForItems } from "../approvals/pool";
 import type { Clock } from "../clock";
 
 export type RequestNotifierEvent =
+  | Extract<ApprovalNotifierEvent, { event: "item.approved" }>
   | {
       event: "request.awaiting_approval";
       dedupeKey: string;
@@ -61,6 +63,15 @@ export type RequestNotifier = (
   event: RequestNotifierEvent,
 ) => Promise<unknown>;
 
+export type AwaitingApprovalEvent = Extract<
+  RequestNotifierEvent,
+  { event: "request.awaiting_approval" }
+>;
+export type AwaitingApprovalNotifier = (
+  trx: Transaction<DB>,
+  event: AwaitingApprovalEvent,
+) => Promise<unknown>;
+
 interface NotifiableItem {
   id: string;
   entitlementName: string;
@@ -75,7 +86,7 @@ function expiryOf(item: NotifiableItem): string | null {
 // The channel gets one message per item; each pool gets an email about its own items.
 export async function notifyAwaitingApproval(
   trx: Transaction<DB>,
-  notify: RequestNotifier,
+  notify: AwaitingApprovalNotifier,
   request: { id: string; requesterName: string },
   items: readonly NotifiableItem[],
   clock?: Clock,

@@ -1,18 +1,18 @@
 import type { RevokeGrantBody, RevokeGrantResponse } from "@dopusk/contract";
-import type { DB, DopuskDatabase } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import type { DopuskDatabase } from "@dopusk/db";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
 import type { UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import {
-  cancelPendingExtensions,
+  cancelPendingGrantChanges,
   ExtensionBusyError,
   type ExtensionNotifier,
   waitForExtensionHolders,
 } from "../extension";
 import type { OutboxService } from "../outbox";
+import { grantChangeAuthority, submitGrantChange } from "./change";
 import { normalizeGrantId } from "./service";
 import { cancelUndeliveredItems } from "./undelivered";
 
@@ -30,31 +30,6 @@ export interface RevokeGrantOptions {
 function normalizeComment(comment: string | undefined): string | undefined {
   const trimmed = comment?.trim();
   return trimmed ? trimmed : undefined;
-}
-
-async function isEntitlementOwnerInTrx(
-  trx: Transaction<DB>,
-  personId: string,
-  entitlementId: string,
-  systemId: string,
-): Promise<boolean> {
-  const [direct, inherited] = await Promise.all([
-    trx
-      .selectFrom("entitlement_owner")
-      .select("person_id")
-      .where("entitlement_id", "=", entitlementId)
-      .where("person_id", "=", personId)
-      .limit(1)
-      .executeTakeFirst(),
-    trx
-      .selectFrom("system_owner")
-      .select("person_id")
-      .where("system_id", "=", systemId)
-      .where("person_id", "=", personId)
-      .limit(1)
-      .executeTakeFirst(),
-  ]);
-  return direct !== undefined || inherited !== undefined;
 }
 
 export async function revokeGrant(
@@ -96,7 +71,7 @@ async function revokeGrantOnce(
   body: RevokeGrantBody,
   options: RevokeGrantOptions,
 ): Promise<RevokeGrantResponse> {
-  return auditedTransaction(
+  return auditedTransaction<RevokeGrantResponse>(
     db,
     {
       actor,
@@ -138,14 +113,14 @@ async function revokeGrantOnce(
           .executeTakeFirstOrThrow(),
       ]);
 
-      const callerPersonId = String(actor.personId);
-      const isAdmin = actor.role === "admin";
-      const isHolder = grant.person_id === callerPersonId;
-      const isOwner = isAdmin
-        ? false
-        : await isEntitlementOwnerInTrx(trx, callerPersonId, entitlement.id, entitlement.system_id);
+      const { isHolder, managesAccess, peerApproval } = await grantChangeAuthority(
+        trx,
+        actor,
+        grant,
+        entitlement.system_id,
+      );
 
-      if (!isAdmin && !isOwner && !isHolder) {
+      if (!managesAccess && !isHolder) {
         throw new AppError("forbidden", "You do not have permission to revoke this grant", {
           reason: "revoke_not_allowed",
         });
@@ -160,7 +135,7 @@ async function revokeGrantOnce(
         }
         revokeReason = "given_up";
       } else {
-        if (!isAdmin && !isOwner) {
+        if (!managesAccess) {
           throw new AppError("forbidden", "Holders must revoke their own access with giveUp", {
             reason: "give_up_only",
           });
@@ -181,6 +156,31 @@ async function revokeGrantOnce(
         });
       }
 
+      if (peerApproval) {
+        const { result, audit } = await submitGrantChange(
+          trx,
+          {
+            actor,
+            grant,
+            kind: "revocation",
+            entitlementName: entitlement.name,
+            justification: comment ?? "",
+            peerApproval: true,
+            stepsTotal: 1,
+          },
+          { clock, record, notify: options.notify, outbox: options.outbox },
+        );
+        return {
+          result: {
+            id: Number(grant.id),
+            status: grant.status,
+            revokeReason,
+            requestId: result.id,
+          },
+          audit,
+        };
+      }
+
       await trx
         .updateTable("access_grant")
         .set({ status: "revoking", revoke_reason: revokeReason })
@@ -193,6 +193,17 @@ async function revokeGrantOnce(
         grantStatus: "revoking",
         expiresAt: grant.expires_at,
         requestedBy: actor.personId,
+      });
+
+      await cancelPendingGrantChanges(trx, grant.id, {
+        now: clock.now(),
+        notify: options.notify,
+        record,
+      });
+      await cancelUndeliveredItems(trx, [grant.id], "grant_revoked", {
+        now: clock.now(),
+        record,
+        ...(comment !== undefined ? { comment } : {}),
       });
 
       const receipt = await record({
@@ -212,17 +223,6 @@ async function revokeGrantOnce(
           reason: revokeReason,
           ...(comment !== undefined ? { comment } : {}),
         },
-      });
-
-      await cancelUndeliveredItems(trx, [grant.id], "grant_revoked", {
-        now: clock.now(),
-        record,
-        ...(comment !== undefined ? { comment } : {}),
-      });
-      await cancelPendingExtensions(trx, grant.id, {
-        now: clock.now(),
-        notify: options.notify,
-        record,
       });
 
       return {

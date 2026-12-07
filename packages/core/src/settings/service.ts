@@ -9,12 +9,15 @@ import type {
   UpdateAdminSettingsResponse,
 } from "@dopusk/contract";
 import { type DB, type DopuskDatabase, pickSystemGlyph } from "@dopusk/db";
-import { sql, type Transaction } from "kysely";
+import type { Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
 import { requireAdmin, requireAuth } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { isDelegatedAgent } from "../requests/common";
+import { clearTelemetryState, getTelemetryStatus } from "../telemetry/service";
+import { lockSettings } from "./read-key";
 import {
   collectPatchedSettingKeys,
   DEFAULT_ADMIN_SETTINGS,
@@ -181,6 +184,7 @@ export async function getAdminSettings(
   db: SettingsDb,
   actor: Actor | null,
   config: AppConfig,
+  clock: Clock = systemClock,
 ): Promise<AdminSettingsResponse> {
   requireAdmin(actor);
   const [{ settings, revision }, readonlyConfig, lastChange] = await Promise.all([
@@ -192,6 +196,7 @@ export async function getAdminSettings(
     settings,
     revision,
     config: readonlyConfig,
+    telemetry: await getTelemetryStatus(db, config, clock, settings.telemetry.enabled),
     ...lastChange,
   };
 }
@@ -202,14 +207,15 @@ export async function getEffectiveSettings(
 ): Promise<EffectiveSettingsResponse> {
   const authed = requireAuth(actor);
   const settings = await getSettings(db);
+  const principal = authed.kind === "user" || isDelegatedAgent(authed) ? authed : undefined;
 
   let requestForOthers = false;
   if (settings.requestForOthers === "all") {
     requestForOthers = true;
-  } else if (authed.kind === "user" && authed.role === "admin") {
+  } else if (principal?.role === "admin") {
     requestForOthers = true;
-  } else if (settings.requestForOthers === "owners_admins" && authed.kind === "user") {
-    requestForOthers = await isAnyResourceOwner(db, authed.personId);
+  } else if (settings.requestForOthers === "owners_admins" && principal) {
+    requestForOthers = await isAnyResourceOwner(db, principal.personId);
   }
 
   return {
@@ -255,8 +261,7 @@ export async function updateAdminSettings(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
-      // Serialize updates even when `setting` has 0 rows so concurrent initial writes race cleanly.
-      await sql`SELECT pg_advisory_xact_lock(hashtext('dopusk.setting'))`.execute(trx);
+      await lockSettings(trx);
 
       const rows = await selectSettingRows(trx).forUpdate().execute();
 
@@ -276,6 +281,25 @@ export async function updateAdminSettings(
         parsedInput.settings,
       );
       const nextRevision = currentRevision + 1;
+
+      if (parsedInput.settings.leadsManagementEnabled === false) {
+        const { count } = await trx
+          .selectFrom("entitlement")
+          .select(({ fn }) => fn.countAll<number | string>().as("count"))
+          .where("managed_by", "=", "leads")
+          .executeTakeFirstOrThrow();
+        const leadsCount = Number(count);
+        if (leadsCount > 0) {
+          throw new AppError("conflict", `Catalog items managed by leads: ${leadsCount}`, {
+            reason: "leads_management_in_use",
+            count: leadsCount,
+          });
+        }
+      }
+
+      if (parsedInput.settings.telemetry?.enabled === false) {
+        await clearTelemetryState(trx);
+      }
 
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};

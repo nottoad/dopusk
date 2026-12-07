@@ -10,9 +10,14 @@ import {
   flushTransactionAuditLogs,
 } from "../audit";
 import type { Clock } from "../clock";
-import { cancelPendingExtensions, ExtensionBusyError, type ExtensionNotifier } from "../extension";
+import {
+  cancelPendingGrantChanges,
+  ExtensionBusyError,
+  type ExtensionNotifier,
+} from "../extension";
 import type { OutboxService } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
+import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
@@ -70,11 +75,16 @@ export async function transitionExpiredGrant(
     clock: Clock;
     correlationId?: string;
     secretValues?: readonly string[];
-    notify?: GrantNotifier;
+    notify?: ExtensionNotifier & GrantNotifier;
   },
 ): Promise<"revoked" | "revoking"> {
   const { grant, entitlement, person, requestItem } = target;
   const status = effectiveMode === "enforce" ? "revoking" : "revoked";
+  await cancelPendingGrantChanges(trx, grant.id, {
+    now: options.now,
+    notify: options.notify,
+    record: (input) => audit(trx, SYSTEM_ACTOR, input, options),
+  });
   await trx
     .updateTable("access_grant")
     .set({
@@ -84,6 +94,9 @@ export async function transitionExpiredGrant(
     })
     .where("id", "=", grant.id)
     .execute();
+  if (status === "revoked") {
+    await revokeGrantDevices(trx, grant.id, options.now);
+  }
 
   await audit(
     trx,
@@ -153,19 +166,6 @@ async function expireSingleGrant(
       return false;
     }
 
-    if (options.notify) {
-      await cancelPendingExtensions(trx, grant.id, {
-        now,
-        notify: options.notify,
-        record: (input) =>
-          audit(trx, SYSTEM_ACTOR, input, {
-            clock,
-            correlationId,
-            secretValues: options.secretValues,
-          }),
-      });
-    }
-
     const [entitlement, person] = await Promise.all([
       trx
         .selectFrom("entitlement")
@@ -212,7 +212,7 @@ async function expireSingleGrant(
 
     return true;
   });
-  // A pending extension held by a concurrent decision rolls the expiry back; the next run expires
+  // An open change held by a concurrent decision rolls the expiry back; the next run expires
   // the grant, as it does a grant whose lock another transaction holds.
   const transitioned = await expiry.catch((error: unknown) => {
     if (error instanceof ExtensionBusyError) {

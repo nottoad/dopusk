@@ -28,6 +28,10 @@ export const notify = {
   "notify.grant.active.body":
     "Получатель: {person}, срок: {term}. Проверьте в\u00a0«Моих доступах».",
 
+  "notify.grant.level_change_failed.title": "Не\u00a0удалось изменить уровень доступа: {resource}",
+  "notify.grant.level_change_failed.body": "Уровень доступа остался прежним. {reason}.",
+  "notify.item.cancelled_grant_revoked.title": "Изменение доступа отменено: {resource}",
+  "notify.item.cancelled_grant_revoked.body": "{reason}.",
   "notify.grant.failed.title": "Доступ не\u00a0выдан: {resource}",
   "notify.grant.failed.body": "Получатель: {person}, {date}: {reason}. {action}.",
 
@@ -45,17 +49,13 @@ export const notify = {
   "notify.request.auto_cancelled.title": "Заявка отменена: №\u00a0{request}",
   "notify.request.auto_cancelled.body": "Автор: {person}, {date}: {reason}. {action}.",
 
-  "notify.request.auto_cancel_warning.title": "Позиция отменится через {days}: {resource}",
-  "notify.request.auto_cancel_warning.body":
-    "Заявка №\u00a0{request} ждёт решения с\u00a0{date}. Напомните согласующим.",
-
   "notify.offboarding.completed.title": "Сотрудник отключён: {person}",
   "notify.offboarding.completed.body":
     "Завершено {date}: отозвано доступов: {revokedCount}, с\u00a0ошибкой: {failedCount}.",
 
   "notify.drift.detected.title": "Найдены расхождения: {system}",
   "notify.drift.detected.body":
-    "Прогон {date}: лишних прав: {extraCount}, отсутствующих: {missingCount}. Проверьте в\u00a0разделе «Сверка».",
+    "Прогон {date}: лишних прав: {extraCount}, отсутствующих: {missingCount}, расхождений в\u00a0настройках групп: {objectCount}, учётных записей: {accountCount}. Проверьте в\u00a0разделе «Сверка».",
 
   "notify.drift.extra_removed.title": "Лишнее право снято: {resource}",
   "notify.drift.extra_removed.body":
@@ -72,6 +72,13 @@ export const notify = {
   "notify.secret.rejected.title": "Секрет не\u00a0принят: {system}",
   "notify.secret.rejected.body":
     "Система {system} отклонила {credentialName} {date}. Обновите секрет и\u00a0повторите.",
+
+  "notify.vpn.device_created.title": "Создано устройство VPN: {resource}",
+  "notify.vpn.device_created.body":
+    "Устройство «{deviceName}» добавлено {date}. Если вы его не\u00a0узнаёте, отзовите его в\u00a0разделе «Мои доступы».",
+
+  "notify.vpn.profile_failed.title": "Профиль VPN не\u00a0отправлен: {resource}",
+  "notify.vpn.profile_failed.body": "Письмо не\u00a0доставлено {date}: {reason}. {action}.",
 
   "notify.role.granted.title": "Назначен администратор: {person}",
   "notify.role.granted.body":
@@ -90,7 +97,7 @@ export const notify = {
 
   "notify.cli.person_reactivated.title": "Сотрудник восстановлен через CLI: {person}",
   "notify.cli.person_reactivated.body":
-    "Выполнено {date}. Гранты не\u00a0возвращены; включите учётные записи в\u00a0системах по\u00a0инструкции.",
+    "Выполнено {date}. Гранты не\u00a0возвращены. dopusk включает отключённые им учётные записи, где это возможно; в\u00a0остальных системах включите их по\u00a0инструкции.",
 
   "notify.account.linked.title": "Учётная запись привязана к\u00a0сотруднику: {person}",
   "notify.account.linked.body":

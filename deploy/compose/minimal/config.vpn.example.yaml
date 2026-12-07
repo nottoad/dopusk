@@ -1,0 +1,110 @@
+# Example dopusk configuration for minimal Docker Compose with a WireGuard/AmneziaWG/OpenVPN gateway.
+# Copy to config.yaml, replace the example URLs, certificates and CIDRs, and start with:
+#   docker compose -f compose.yaml -f compose.vpn.yaml up -d
+# Keep secrets (DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER, DOPUSK_SMTP_PASSWORD, and for OpenVPN
+# DOPUSK_VPN_OPENVPN_CA_KEY, DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY) in .env.
+env: production
+app:
+  baseUrl: https://dopusk.example.com
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+  identitySystem: keycloak
+notify:
+  # Optional: add an administrators' channel under notify.channels and route
+  # vpn.profile_failed to it under notify.routes for terminal profile delivery alerts.
+  email:
+    enabled: true
+    from: "dopusk <noreply@example.com>"
+    smtp:
+      host: smtp.example.com
+      port: 587
+      security: starttls
+      userEnv: DOPUSK_SMTP_USER
+      passwordEnv: DOPUSK_SMTP_PASSWORD
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+      clientId: dopusk-service
+    secrets:
+      clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
+  - code: gitlab
+    name: GitLab
+    type: gitlab
+    connection:
+      baseUrl: https://git.example.com
+    secrets:
+      tokenEnv: GITLAB_ADMIN_TOKEN
+  - code: vpn-eu
+    name: VPN EU
+    type: vpn
+    reconcileCeiling: observe
+    # Track mTLS certificate expiry (reminders 30 and 7 days before):
+    # secretExpiresAt: "2027-12-04"
+    connection:
+      agentUrl: https://vpn-eu.example.com:7443
+      # Pinned self-signed leaf certificate(s) of the gateway agent (CA:FALSE, SAN matching agentUrl).
+      # Paste two certificates with distinct subjects during zero-downtime rotation.
+      agentServerCertificates: |
+        -----BEGIN CERTIFICATE-----
+        <replace with gateway agent certificate PEM>
+        -----END CERTIFICATE-----
+      # Public self-signed mTLS client certificate of worker (must be trusted in agent trustedClientsFile).
+      agentClientCertificate: |
+        -----BEGIN CERTIFICATE-----
+        <replace with worker client certificate PEM>
+        -----END CERTIFICATE-----
+      endpoints:
+        wg:
+          protocol: wireguard
+          addressPool: 198.51.100.0/24
+          publicAddress: vpn-eu.example.com:51820
+          routes:
+            - 203.0.113.0/24
+          dns:
+            - 203.0.113.53
+          keepalive: 25
+          maxDevicesPerPerson: 3
+        awg:
+          protocol: amneziawg
+          addressPool: 192.0.2.0/24
+          publicAddress: vpn-eu.example.com:51821
+          routes:
+            - 203.0.113.0/24
+          dns:
+            - 203.0.113.53
+          keepalive: 25
+          maxDevicesPerPerson: 3
+        # Optional OpenVPN endpoint (also enable openvpnCaKeyEnv and openvpnTlsCryptKeyEnv under secrets):
+        # ovpn:
+        #   protocol: openvpn
+        #   caCertificate: |
+        #     -----BEGIN CERTIFICATE-----
+        #     <replace with output of: dopusk vpn-ca init --cn "dopusk-openvpn-ca" --key-out openvpn-ca.key>
+        #     -----END CERTIFICATE-----
+        #   publicAddress: vpn-eu.example.com:1194
+        #   proto: udp
+        #   controlChannel: tls-crypt
+        #   certLifetimeDays: 365
+        #   maxDevicesPerPerson: 3
+        #   # serverName: vpn-eu.example.com
+        #   clientOptions:
+        #     - persist-key
+        #     - persist-tun
+    secrets:
+      agentClientKeyEnv: DOPUSK_VPN_CLIENT_KEY
+      # Required when an openvpn endpoint is configured above:
+      # openvpnCaKeyEnv: DOPUSK_VPN_OPENVPN_CA_KEY
+      # openvpnTlsCryptKeyEnv: DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY
+      # Optional passphrase if openvpnCaKeyEnv is an encrypted adopted CA key:
+      # openvpnCaKeyPassphraseEnv: DOPUSK_VPN_OPENVPN_CA_PASSPHRASE

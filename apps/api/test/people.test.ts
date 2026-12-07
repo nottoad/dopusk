@@ -8,8 +8,9 @@ import {
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
+  personMergePreviewResponseSchema,
 } from "@dopusk/contract";
-import { type Actor, AUDIT_ACTION } from "@dopusk/core";
+import { type Actor, AUDIT_ACTION, createOutbox } from "@dopusk/core";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -21,7 +22,7 @@ import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/test
 import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { ApiApp } from "../src/index";
-import { createPeopleReadHandlers } from "../src/people";
+import { createPeopleHandlers, createPeopleReadHandlers } from "../src/people";
 import { createTestApp } from "./app";
 import { blockOutboundNetwork } from "./offline";
 
@@ -30,8 +31,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-people-read-session-secret-32b",
@@ -43,8 +42,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -474,6 +478,13 @@ describe("People directory, person cards and access holders API", () => {
         ...createPeopleReadHandlers({
           db,
           clock,
+          resolveRequestActor: resolveActor,
+        }),
+        ...createPeopleHandlers({
+          db,
+          config,
+          clock,
+          outbox: createOutbox({ boss }),
           resolveRequestActor: resolveActor,
         }),
       },
@@ -1034,6 +1045,245 @@ describe("People directory, person cards and access holders API", () => {
           team: null,
         },
       },
+    });
+  });
+
+  describe("person merge", () => {
+    let keptId: number;
+    let sourceId: number;
+    let keycloakId: string;
+    let gitlabId: string;
+
+    const mergePath = (id: number) => `/api/people/${id}/merge`;
+    const previewPath = (id: number, source: number) =>
+      `/api/people/${id}/merge-preview?sourceId=${source}`;
+    const insertPerson = async (login: string, fullName: string, email: string | null) =>
+      Number(
+        (
+          await db
+            .insertInto("person")
+            .values({ login, full_name: fullName, email, kind: "employee", status: "active" })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id,
+      );
+    const personRow = (id: number) =>
+      db
+        .selectFrom("person")
+        .select(["status", "email", "merged_into"])
+        .where("id", "=", String(id))
+        .executeTakeFirstOrThrow();
+    const outboxCount = async () =>
+      Number(
+        (
+          await db
+            .selectFrom("outbox_task")
+            .select((eb) => eb.fn.countAll<string>().as("count"))
+            .executeTakeFirstOrThrow()
+        ).count,
+      );
+
+    beforeAll(async () => {
+      const systemId = async (code: string) =>
+        (
+          await db
+            .selectFrom("target_system")
+            .select("id")
+            .where("code", "=", code)
+            .executeTakeFirstOrThrow()
+        ).id;
+      keycloakId = await systemId("keycloak");
+      gitlabId = await systemId("gitlab");
+      // A kept person with an account of its own in Keycloak and a source known only to GitLab.
+      keptId = await insertPerson("merge.kept", "Merge Kept", null);
+      sourceId = await insertPerson("merge.source", "Merge Source", "merge.source@example.com");
+      await db
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: keycloakId,
+            external_id: "kc-merge-kept",
+            login: "merge.kept",
+            person_id: String(keptId),
+            created_by_dopusk: true,
+          },
+          {
+            system_id: gitlabId,
+            external_id: "gl-merge-source",
+            login: "merge.source",
+            person_id: String(sourceId),
+            created_by_dopusk: false,
+          },
+        ])
+        .execute();
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: gitlabId,
+          code: "gl-merge",
+          name: "GL Merge",
+          external_ref: { object: "group:merge" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(sourceId),
+          entitlement_id: entitlement.id,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+        })
+        .execute();
+    });
+
+    it("answers 401 without a session and 403 to a non-admin before reading the body or query", async () => {
+      for (const [method, path, body] of [
+        ["GET", previewPath(keptId, sourceId)],
+        ["POST", mergePath(keptId), { sourceId }],
+      ] as const) {
+        expect((await call(method, path)).status).toBe(401);
+        expect(await call(method, path, "alice", body)).toMatchObject({
+          status: 403,
+          body: { code: "forbidden", details: { reason: "admin_required" } },
+        });
+      }
+      expect(
+        (await call("GET", `${mergePath(keptId)}-preview?sourceId=not-a-number`, "alice")).status,
+      ).toBe(403);
+      expect((await call("POST", mergePath(keptId), "alice", ["invalid"])).status).toBe(403);
+    });
+
+    it("previews the move and merges in one transaction with one audit event and no queued task", async () => {
+      const expected = {
+        canMerge: true,
+        blockers: [],
+        moves: { accounts: 1, grants: 1, requests: 0, approvals: 0, owners: 0 },
+      };
+      const tasksBefore = await outboxCount();
+
+      const preview = await call("GET", previewPath(keptId, sourceId), "admin");
+
+      expect(preview.status).toBe(200);
+      expect(personMergePreviewResponseSchema.parse(preview.body)).toEqual(expected);
+
+      const merged = await call("POST", mergePath(keptId), "admin", { sourceId });
+
+      expect(merged.status).toBe(200);
+      expect(merged.body).toEqual(preview.body);
+      expect(await personRow(keptId)).toMatchObject({
+        status: "active",
+        email: "merge.source@example.com",
+        merged_into: null,
+      });
+      expect(await personRow(sourceId)).toMatchObject({
+        status: "disabled",
+        email: null,
+        merged_into: String(keptId),
+      });
+      const holders = await db
+        .selectFrom("external_account")
+        .select(["external_id", "person_id"])
+        .where("external_id", "in", ["kc-merge-kept", "gl-merge-source"])
+        .orderBy("external_id")
+        .execute();
+      expect(holders).toEqual([
+        { external_id: "gl-merge-source", person_id: String(keptId) },
+        { external_id: "kc-merge-kept", person_id: String(keptId) },
+      ]);
+      expect(await outboxCount()).toBe(tasksBefore);
+
+      const events = await db
+        .selectFrom("audit_event")
+        .selectAll()
+        .where("action", "=", AUDIT_ACTION.PERSON_MERGED)
+        .execute();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        object_type: "person",
+        object_id: String(keptId),
+        actor_kind: "user",
+        actor_login: "dir.admin",
+        details: {
+          login: "merge.kept",
+          mergedPersonId: sourceId,
+          mergedLogin: "merge.source",
+          moved: expected.moves,
+        },
+      });
+    });
+
+    it("refuses a blocked merge with the full list, validates input and changes nothing", async () => {
+      // The kept person now holds a GitLab account, so another GitLab account cannot join it.
+      const other = await insertPerson("merge.other", "Merge Other", "merge.other@example.com");
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: gitlabId,
+          external_id: "gl-merge-other",
+          login: "merge.other",
+          person_id: String(other),
+        })
+        .execute();
+      const blockers = [{ reason: "merge_same_system_account", systemCode: "gitlab" }];
+
+      expect(await call("GET", previewPath(keptId, other), "admin")).toMatchObject({
+        status: 200,
+        body: { canMerge: false, blockers },
+      });
+      const before = await personRow(other);
+      const refused = await call("POST", mergePath(keptId), "admin", { sourceId: other });
+
+      expect(refused.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(refused.body)).toMatchObject({
+        code: "conflict",
+        details: { reason: "merge_blocked" },
+      });
+      expect((refused.body as { details: { blockers: unknown } }).details.blockers).toEqual(
+        blockers,
+      );
+      expect(await personRow(other)).toEqual(before);
+
+      // The administrator's own person is refused on either side.
+      expect(
+        await call("POST", mergePath(people.admin), "admin", { sourceId: other }),
+      ).toMatchObject({
+        status: 409,
+        body: {
+          code: "conflict",
+          details: {
+            reason: "merge_blocked",
+            blockers: [{ reason: "own_account", personId: people.admin }],
+          },
+        },
+      });
+      expect(
+        await call("POST", mergePath(keptId), "admin", { sourceId: people.admin }),
+      ).toMatchObject({
+        status: 409,
+        body: {
+          details: {
+            blockers: expect.arrayContaining([{ reason: "own_account", personId: people.admin }]),
+          },
+        },
+      });
+
+      expect((await call("POST", mergePath(keptId), "admin", { sourceId: 0 })).status).toBe(422);
+      expect((await call("POST", mergePath(keptId), "admin", {})).status).toBe(422);
+      expect(
+        (await call("GET", `${mergePath(keptId)}-preview?sourceId=not-a-number`, "admin")).status,
+      ).toBe(422);
+      expect((await call("GET", `${mergePath(keptId)}-preview`, "admin")).status).toBe(422);
+      expect(
+        await call("POST", mergePath(keptId), "admin", { sourceId: 999_999_999 }),
+      ).toMatchObject({
+        status: 404,
+        body: { code: "not_found" },
+      });
+      expect(
+        await call("GET", `/api/people/999999/merge-preview?sourceId=${other}`, "admin"),
+      ).toMatchObject({ status: 404, body: { code: "not_found" } });
     });
   });
 });

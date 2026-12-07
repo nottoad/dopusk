@@ -9,7 +9,7 @@ export const en = {
   meta: {
     title: "dopusk — self-hosted access management (open source IGA)",
     description:
-      "Keycloak and GitLab access lifecycle: access requests and approvals, automatic grant, expiry revocation, drift reconciliation and append-only audit log.",
+      "Self-hosted access lifecycle across IdPs, Git, databases, Kubernetes, SSH and VPN: requests, approvals, expiry revocation, drift reconciliation and audit.",
   },
   skip: "Skip to content",
   theme: { label: "Theme", system: "System theme", light: "Light theme", dark: "Dark theme" },
@@ -30,7 +30,7 @@ export const en = {
     primary: "Install dopusk",
     secondary: "View on GitHub",
     demo: "Try the demo",
-    status: "Open source · Apache-2.0 · zero telemetry",
+    status: "Open source · Apache-2.0 · optional anonymous usage reports",
     artLabel:
       "The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, and reconciliation that keeps connected systems in line with the catalog.",
     imageAlt:
@@ -134,53 +134,124 @@ export const en = {
     lead: "Keep target systems aligned without sitting in the SSO sign-in path of your tools.",
     cards: [
       {
+        icon: "grid",
+        title: "Home",
+        text: "Open work tools from active grants with links in one launcher, pin frequent tiles in the browser and jump to waiting approvals or expiring access from Now.",
+      },
+      {
         art: "catalog",
-        title: "Access catalog",
-        text: "Model systems, owners, approval classes and expiry rules in one place. Request for yourself or a teammate.",
+        title: "Access catalog & requests",
+        text: "Systems, owners, tags, approval classes, coverage links and expiry rules in one place. Add multiple items to a request, for yourself or someone else.",
       },
       {
         art: "approvals",
-        title: "One or two approvals",
-        text: "Privileged access can require two decisions from different people, with email and messenger notifications.",
+        title: "Approvals & auto-approval",
+        text: "One or two steps with separation of duties and email or messenger notifications. Optionally auto-approve step one when an owner requests their standard item for someone else.",
       },
       {
         art: "expiry",
-        title: "Expiry & offboarding",
-        text: "Reminders let holders extend or give up access before expiry. Offboarding revokes every grant in one operation.",
+        title: "Expiry & revocation",
+        text: "Extension reminders, early give-up and grant level changes. Expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`; onboarding and offboarding run in one flow.",
       },
       {
         art: "drift",
         title: "Drift reconciliation",
-        text: "Scheduled checks compare target systems with dopusk. Record drift in observe mode or fix it in enforce mode.",
+        text: "Scheduled checks compare target systems with dopusk for extra and missing access, plus Keycloak group settings. Record drift in `observe` or fix it in `enforce`.",
+      },
+      {
+        icon: "inbox",
+        title: "Catalog & member import",
+        text: "Import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then move from `observe` to `enforce`.",
       },
       {
         art: "audit",
-        title: "Append-only audit",
-        text: "Every decision, grant and revocation writes in the same transaction and is protected by database roles and a trigger.",
+        title: "Hash-chained audit log",
+        text: "Each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.",
+      },
+      {
+        icon: "terminal",
+        title: "MCP adapter",
+        text: "Optional stdio and HTTP server with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit.",
       },
       {
         art: "isolated",
         title: "Out of the SSO path",
-        text: "If dopusk is down, granted access keeps working. Connector secrets stay isolated in the worker process.",
+        text: "If dopusk is down, granted access keeps working. Connector secrets stay isolated in the `worker` process and never enter the database.",
       },
     ],
   },
   connectors: {
     eyebrow: "Connectors",
-    title: "Start with today’s systems, extend to yours",
-    lead: "Two connectors ship today; the connector kit isolates target integrations from the core lifecycle.",
+    title: "Ten connectors out of the box, plus a connector kit",
+    lead: "Idempotent connectors across identity, Git, databases, clusters, SSH and VPN; the connector kit isolates new integrations from the core lifecycle.",
     items: [
       {
         kind: "keycloak",
         title: "Keycloak",
         badge: "Available",
-        text: "Groups, group roles, membership, accounts and OIDC sign-in.",
+        text: "Groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.",
       },
       {
         kind: "gitlab",
         title: "GitLab",
         badge: "Available",
-        text: "Project and group members with expiry dates, plus user provisioning.",
+        text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
+      },
+      {
+        id: "github",
+        icon: "gitCompare",
+        title: "GitHub",
+        badge: "Available",
+        text: "Scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import.",
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "Available",
+        text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
+      },
+      {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "Available",
+        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked.",
+      },
+      {
+        id: "kubernetes",
+        icon: "server",
+        title: "Kubernetes",
+        badge: "Available",
+        text: "Scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and admission policy.",
+      },
+      {
+        id: "tailscale",
+        icon: "globe",
+        title: "Tailscale",
+        badge: "Available",
+        text: "Scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.",
+      },
+      {
+        id: "headscale",
+        icon: "settings",
+        title: "Headscale",
+        badge: "Available",
+        text: "Scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.",
+      },
+      {
+        id: "ssh-ca",
+        icon: "key",
+        title: "SSH certificates",
+        badge: "Available",
+        text: "Short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.",
+      },
+      {
+        id: "vpn",
+        icon: "plug",
+        title: "WireGuard / AmneziaWG",
+        badge: "Available",
+        text: "Peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.",
       },
       {
         kind: "kit",
@@ -196,7 +267,7 @@ export const en = {
     lead: "Run `api`, `worker` and `migrate` from a single container image with strict secret isolation.",
     arch: {
       ariaLabel:
-        "Architecture diagram: Browser connects to dopusk api over HTTPS. dopusk api uses IdP over OIDC for sign-in only and connects to PostgreSQL over SQL. dopusk worker connects to PostgreSQL over SQL, holds connector secrets, manages target systems via connectors such as Keycloak and GitLab, and sends email or messenger notifications.",
+        "Architecture diagram: Browser connects to dopusk api over HTTPS. dopusk api uses IdP over OIDC for sign-in only and connects to PostgreSQL over SQL. dopusk worker connects to PostgreSQL over SQL, holds connector secrets, manages target systems via connectors (IdP, Git, databases, Kubernetes, SSH, VPN), and sends email or messenger notifications.",
       https: "HTTPS",
       sql: "SQL",
       oidc: "OIDC",
@@ -213,7 +284,7 @@ export const en = {
       workerSub: "holds secrets",
       systems: "Target systems",
       systemsSub: "via connectors",
-      systemsExamples: "e.g. Keycloak, GitLab",
+      systemsExamples: "IdP, Git, DB, SSH, VPN",
       notify: "Notifications",
       notifySub: "email, messenger",
     },
@@ -221,6 +292,7 @@ export const en = {
       "`api` and `worker` communicate only through PostgreSQL.",
       "Only `worker` reaches external systems and holds connector secrets; the database holds none.",
       "State change, audit entry and outbox job commit in one transaction.",
+      "By default, `worker` sends one anonymous usage report a day with the version and size ranges. Turn it off in Settings or with `DOPUSK_TELEMETRY=off`.",
     ],
     link: { label: "Read the architecture guide", path: "docs/ARCHITECTURE.md" },
   },
@@ -265,7 +337,7 @@ export const en = {
         id: "k8s",
         icon: "settings",
         label: "Kubernetes",
-        summary: "Deploy with Helm using your PostgreSQL database and Keycloak realm",
+        summary: "Deploy with Helm using your PostgreSQL database and OIDC provider",
         commands: [
           "helm upgrade --install dopusk oci://ghcr.io/nottoad/charts/dopusk \\",
           "  --namespace dopusk --create-namespace \\",
@@ -317,6 +389,7 @@ export const en = {
         links: [
           { label: "Administrator guide", path: "docs/ADMIN.md" },
           { label: "Installation", path: "docs/INSTALL.md" },
+          { label: "Usage reports", path: "docs/TELEMETRY.md" },
           { label: "Adoption", path: "docs/ADOPTION.md" },
           { label: "Runbooks", path: "docs/runbooks/" },
         ],
@@ -326,6 +399,7 @@ export const en = {
         links: [
           { label: "Architecture", path: "docs/ARCHITECTURE.md" },
           { label: "API", path: "docs/API.md" },
+          { label: "MCP", path: "docs/MCP.md" },
           { label: "Contributing", path: "CONTRIBUTING.md" },
         ],
       },

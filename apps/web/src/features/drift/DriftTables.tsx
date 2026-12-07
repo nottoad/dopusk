@@ -6,7 +6,6 @@ import type {
 } from "@dopusk/contract";
 import { formatDateTime, formatNumber, getReasonText, type Locale } from "@dopusk/i18n";
 import {
-  Avatar,
   Button,
   GroupHeader,
   MoreHorizontalIcon,
@@ -16,17 +15,26 @@ import {
   SystemMark,
   Tag,
 } from "@dopusk/ui";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { Fragment, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
+import { meQueryOptions } from "../../services";
+import { PersonLink } from "../links";
 import { ActionHint } from "../lists/ActionHint";
 import { TableMeta } from "../lists/TableMeta";
 import {
   getAccountLabel,
+  getAccountStateLabel,
+  getAccountStateTagTone,
   getClosedResolutionText,
   getConnectorActionHint,
+  getDriftLevelText,
   getModeLabelKey,
+  getNextRunText,
+  getObjectDriftText,
+  getOpenExtraCountForAccount,
   shouldShowNextRunLabel,
 } from "./driftHelpers";
 
@@ -45,6 +53,7 @@ export interface DriftItemsTableProps {
   groupByKind?: boolean;
   onAccept: (item: DriftItem) => void;
   onEnforce: (item: DriftItem) => void;
+  onEnforceAccount: (item: DriftItem) => void;
   onLink: (item: DriftItem) => void;
 }
 
@@ -57,9 +66,11 @@ export function DriftItemsTable({
   groupByKind = true,
   onAccept,
   onEnforce,
+  onEnforceAccount,
   onLink,
 }: DriftItemsTableProps) {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
 
   const columns = useMemo(() => {
     const baseCols = [
@@ -68,26 +79,35 @@ export function DriftItemsTable({
         header: () => t("drift.col.access"),
         cell: ({ row }) => {
           const item = row.original;
-          const subtitle = `${item.entitlement.system.name} · ${item.entitlement.code}`;
+          const entitlement = item.entitlement;
+          const subtitle = entitlement
+            ? `${item.system.name} · ${entitlement.code}`
+            : item.system.name;
           return (
             <div className="cell-cut">
               <div className="row gap-ui-12 min-w-0">
                 <SystemMark
-                  name={item.entitlement.system.name}
-                  code={item.entitlement.system.code}
-                  mark={item.entitlement.system.mark}
-                  iconAt={item.entitlement.system.iconAt}
+                  name={item.system.name}
+                  code={item.system.code}
+                  mark={item.system.mark}
+                  iconAt={item.system.iconAt}
                   size={32}
                 />
                 <div className="col flex-1 min-w-0">
-                  <Link
-                    to="/admin/catalog/$id"
-                    params={{ id: String(item.entitlement.id) }}
-                    className="b cut row-link"
-                    title={item.entitlement.name}
-                  >
-                    {item.entitlement.name}
-                  </Link>
+                  {entitlement ? (
+                    <Link
+                      to="/admin/catalog/$id"
+                      params={{ id: String(entitlement.id) }}
+                      className="b cut row-link"
+                      title={entitlement.name}
+                    >
+                      {entitlement.name}
+                    </Link>
+                  ) : (
+                    <span className="b cut" title={t("drift.kind.account")}>
+                      {t("drift.kind.account")}
+                    </span>
+                  )}
                   <span className="sm mu mono whitespace-normal wrap-anywhere" title={subtitle}>
                     {subtitle}
                   </span>
@@ -110,12 +130,9 @@ export function DriftItemsTable({
           return (
             <div className="col gap-ui-4">
               <span>{t(getModeLabelKey(item.effectiveMode))}</span>
+              <span className="sm mu">{t(`common.managedBy.${item.managedBy}`)}</span>
               {showNextRun ? (
-                <span className="sm mu">
-                  {item.kind === "extra"
-                    ? getReasonText(locale, "drift", "will_remove")
-                    : getReasonText(locale, "drift", "will_grant")}
-                </span>
+                <span className="sm mu">{getNextRunText(item.kind, locale)}</span>
               ) : mode === "open" && item.effectiveMode === "observe" && !isInProgress ? (
                 <span className="sm mu">{t("resourceCard.drift.observeOnly")}</span>
               ) : null}
@@ -128,32 +145,50 @@ export function DriftItemsTable({
         header: () => t("drift.col.account"),
         cell: ({ row }) => {
           const item = row.original;
+          if (item.kind === "object") return null;
           const accountLabel = getAccountLabel(item);
           const accountSub = item.account?.email ?? accountLabel;
+          const accountState = item.account?.sourceState;
+          const accountStateLabel = getAccountStateLabel(item, t);
+          const showObserveHint =
+            Boolean(accountState) &&
+            item.kind === "extra" &&
+            mode === "open" &&
+            item.effectiveMode === "observe";
           return (
             <div className="cell-cut">
               {item.person ? (
-                <div className="row gap-2 min-w-0">
-                  <Avatar seed={item.person.login} size={24} />
-                  <div className="col min-w-0">
-                    <span className="b cut" title={item.person.fullName}>
-                      {item.person.fullName}
-                    </span>
-                    <span className="sm mu mono cut" title={accountSub}>
-                      {accountLabel}
-                    </span>
-                  </div>
+                <div className="col items-start min-w-0 gap-1">
+                  <PersonLink person={item.person} viewer={{ me }} avatarSize={24} className="b" />
+                  <span className="sm mu mono cut ms-8 self-stretch" title={accountSub}>
+                    {accountLabel}
+                  </span>
+                  {accountState && accountStateLabel ? (
+                    <div className="ms-8">
+                      <Tag tone={getAccountStateTagTone(accountState)}>{accountStateLabel}</Tag>
+                    </div>
+                  ) : null}
+                  {showObserveHint ? (
+                    <span className="sm mu ms-8">{t("drift.observeNoAutoRemove")}</span>
+                  ) : null}
                 </div>
               ) : (
                 <div className="col gap-1">
-                  <div>
+                  <div className="row gap-ui-4 flex-wrap">
+                    {accountState && accountStateLabel ? (
+                      <Tag tone={getAccountStateTagTone(accountState)}>{accountStateLabel}</Tag>
+                    ) : null}
                     <Tag tone="warn">{t("drift.unlinkedAccount")}</Tag>
                   </div>
                   <span className="sm mu mono cut" title={accountSub}>
                     {accountLabel}
                   </span>
                   {item.kind === "extra" && mode === "open" ? (
-                    <span className="sm mu">{t("drift.unlinkedHint")}</span>
+                    showObserveHint ? (
+                      <span className="sm mu">{t("drift.observeNoAutoRemove")}</span>
+                    ) : !accountState ? (
+                      <span className="sm mu">{t("drift.unlinkedHint")}</span>
+                    ) : null
                   ) : null}
                 </div>
               )}
@@ -167,6 +202,8 @@ export function DriftItemsTable({
         cell: ({ row }) => {
           const item = row.original;
           const effectiveError = item.lastError ?? localErrors[item.id] ?? null;
+          const objectDetails = getObjectDriftText(item, locale);
+          const levelText = getDriftLevelText(item, locale, t);
           const actionHint = effectiveError ? getConnectorActionHint(locale, effectiveError) : null;
           const isGroupIssue =
             effectiveError === "group_missing" || effectiveError === "role_missing";
@@ -174,23 +211,15 @@ export function DriftItemsTable({
           return (
             <div className="col min-w-0 gap-ui-4">
               <span className="b">
-                {item.kind === "extra"
-                  ? t("drift.kind.extra")
-                  : item.level
-                    ? t("drift.kind.differentLevel")
-                    : t("drift.kind.missing")}
+                {item.kind === "missing" && item.level
+                  ? t("drift.kind.differentLevel")
+                  : t(`drift.kind.${item.kind}`)}
               </span>
               {item.kind === "extra" ? (
                 <span className="sm mu">{t("drift.note.noSuchAccess")}</span>
               ) : null}
-              {mode === "open" && item.kind === "missing" && item.level ? (
-                <span className="sm mu">
-                  {getReasonText(locale, "drift", "level_differs", {
-                    actual: item.level.actual,
-                    expected: item.level.expected,
-                  })}
-                </span>
-              ) : null}
+              {levelText ? <span className="sm mu">{levelText}</span> : null}
+              {objectDetails ? <span className="sm mu">{objectDetails}</span> : null}
               {effectiveError ? (
                 <div className="col gap-ui-4">
                   <StatusBadge
@@ -204,7 +233,7 @@ export function DriftItemsTable({
                     reason={getReasonText(locale, "connector", effectiveError)}
                   />
                   {actionHint ? <span className="sm mu">{actionHint}</span> : null}
-                  {isGroupIssue ? (
+                  {isGroupIssue && item.entitlement ? (
                     <Link
                       to="/admin/catalog/$id"
                       params={{ id: String(item.entitlement.id) }}
@@ -260,7 +289,9 @@ export function DriftItemsTable({
                   label={t(labelKey)}
                 />
                 {resolution !== "disappeared" ? (
-                  <span className="sm mu">{getClosedResolutionText(item, locale, resolution)}</span>
+                  <span className="sm mu">
+                    {getClosedResolutionText(item, locale, resolution, t)}
+                  </span>
                 ) : null}
               </div>
             );
@@ -294,12 +325,59 @@ export function DriftItemsTable({
 
             const hasError = Boolean(item.lastError ?? localErrors[item.id]);
 
-            if (item.kind === "missing") {
+            if (item.kind !== "extra") {
+              const action =
+                item.kind === "object" ? "drift.action.enforce" : "drift.action.grantAgain";
               return (
                 <span>
                   <Button variant="secondary" size="sm" onClick={() => onEnforce(item)}>
-                    {hasError ? t("common.retry") : t("drift.action.grantAgain")}
+                    {t(hasError ? "common.retry" : action)}
                   </Button>
+                </span>
+              );
+            }
+
+            const openExtraCount = getOpenExtraCountForAccount(item, items);
+
+            if (item.account?.sourceState) {
+              const menuItems: PopoverMenuItem[] = [
+                ...(!item.person && item.account.email?.trim()
+                  ? [
+                      {
+                        id: "link",
+                        label: t("drift.action.link"),
+                        onSelect: () => onLink(item),
+                      },
+                    ]
+                  : []),
+                ...(item.person && item.person.status !== "disabled"
+                  ? [
+                      {
+                        id: "accept",
+                        label: t("drift.action.accept"),
+                        onSelect: () => onAccept(item),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "enforce",
+                  label: hasError ? t("common.retry") : t("drift.action.enforce"),
+                  danger: true,
+                  onSelect: () => onEnforce(item),
+                },
+              ];
+
+              return (
+                <span>
+                  <Button variant="secondary" size="sm" onClick={() => onEnforceAccount(item)}>
+                    {t("drift.action.removeAllAccess", { count: openExtraCount })}
+                  </Button>
+                  <PopoverMenu
+                    triggerVariant="icon"
+                    trigger={<MoreHorizontalIcon />}
+                    triggerLabel={t("common.moreActions")}
+                    items={menuItems}
+                  />
                 </span>
               );
             }
@@ -318,6 +396,16 @@ export function DriftItemsTable({
                   danger: true,
                   onSelect: () => onEnforce(item),
                 },
+                ...(item.account && openExtraCount > 0
+                  ? [
+                      {
+                        id: "enforce-account",
+                        label: t("drift.action.removeAllAccess", { count: openExtraCount }),
+                        danger: true,
+                        onSelect: () => onEnforceAccount(item),
+                      },
+                    ]
+                  : []),
               ];
 
               return (
@@ -349,6 +437,16 @@ export function DriftItemsTable({
                 danger: true,
                 onSelect: () => onEnforce(item),
               },
+              ...(item.account && openExtraCount > 0
+                ? [
+                    {
+                      id: "enforce-account",
+                      label: t("drift.action.removeAllAccess", { count: openExtraCount }),
+                      danger: true,
+                      onSelect: () => onEnforceAccount(item),
+                    },
+                  ]
+                : []),
             ];
 
             return (
@@ -370,7 +468,20 @@ export function DriftItemsTable({
     }
 
     return baseCols;
-  }, [inFlightTasks, localErrors, locale, mode, onAccept, onEnforce, onLink, summary, t]);
+  }, [
+    inFlightTasks,
+    items,
+    localErrors,
+    locale,
+    me,
+    mode,
+    onAccept,
+    onEnforce,
+    onEnforceAccount,
+    onLink,
+    summary,
+    t,
+  ]);
 
   const table = useTable({
     features: driftTableFeatures,
@@ -384,9 +495,11 @@ export function DriftItemsTable({
   const groups = useMemo(() => {
     const extra = items.filter((i) => i.kind === "extra");
     const missing = items.filter((i) => i.kind === "missing");
+    const object = items.filter((i) => i.kind === "object");
     return [
       { id: "extra", title: t("drift.filterExtra"), rows: extra },
       { id: "missing", title: t("drift.filterMissing"), rows: missing },
+      { id: "object", title: t("drift.filterObject"), rows: object },
     ].filter((g) => g.rows.length > 0);
   }, [items, t]);
 
@@ -556,6 +669,11 @@ export function ReconcileRunsTable({ runs }: ReconcileRunsTableProps) {
         cell: ({ row }) => renderRunMetric(row.original.missingFound, locale),
       }),
       runColumnHelper.display({
+        id: "object",
+        header: () => t("drift.runs.colObject"),
+        cell: ({ row }) => renderRunMetric(row.original.objectFound, locale),
+      }),
+      runColumnHelper.display({
         id: "enforced",
         header: () => t("drift.runs.colEnforced"),
         cell: ({ row }) => renderRunMetric(row.original.enforced, locale),
@@ -599,6 +717,7 @@ export function ReconcileRunsTable({ runs }: ReconcileRunsTableProps) {
     checked: { label: t("drift.runs.colChecked"), className: "num col-p-low" },
     extra: { label: t("drift.runs.colExtra"), className: "num col-fit" },
     missing: { label: t("drift.runs.colMissing"), className: "num col-fit" },
+    object: { label: t("drift.runs.colObject"), className: "num col-fit" },
     enforced: { label: t("drift.runs.colEnforced"), className: "num col-p-low" },
     status: { label: t("drift.runs.colStatus"), className: "col-fit" },
   };

@@ -1,5 +1,6 @@
 {{- $fullName := include "dopusk.fullname" . -}}
 {{- $secretEnvNames := include "dopusk.workerSecretEnvNames" . | fromJsonArray -}}
+{{- $projectedToken := .Values.worker.serviceAccount.projectedToken -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,7 +30,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      serviceAccountName: {{ include "dopusk.serviceAccountName" . }}
+      serviceAccountName: {{ include "dopusk.workerServiceAccountName" . }}
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -118,6 +119,11 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $projectedToken.enabled }}
+            - name: workload-identity-token
+              mountPath: {{ $projectedToken.path | dir | quote }}
+              readOnly: true
+            {{- end }}
             {{- with .Values.worker.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -127,6 +133,14 @@ spec:
             name: {{ $fullName }}
         - name: tmp
           emptyDir: {}
+        {{- if $projectedToken.enabled }}
+        - name: workload-identity-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $projectedToken.audience | quote }}
+                  path: {{ $projectedToken.path | base | quote }}
+        {{- end }}
         {{- with .Values.worker.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

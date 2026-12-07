@@ -1,0 +1,69 @@
+---
+import { publicDir } from "astro:config/server";
+import appIcon from "site-brand/app-icon.svg?url";
+import favicon from "site-brand/favicon.ico?url";
+import touchIcon from "site-brand/png/app-icon-180.png?url";
+import { en } from "../messages/en.ts";
+import { ru } from "../messages/ru.ts";
+import type { Messages } from "../messages/types.ts";
+import { notFoundLangScript } from "../not-found.ts";
+import { buildCsp, pngSize, SITE_URL, structuredData } from "../site.ts";
+import { themeScript } from "../theme.ts";
+import "../site.css";
+
+type Props = { m: Messages } & ({ indexed: true } | { indexed: false; fallback?: Messages });
+
+const { m, indexed } = Astro.props;
+const fallback = Astro.props.indexed ? undefined : Astro.props.fallback;
+const scripts = fallback ? [themeScript, notFoundLangScript(fallback)] : [themeScript];
+const title = indexed ? m.meta.title : `${m.notFound.title} — dopusk`;
+const canonical = `${SITE_URL}${m.path}`;
+const ogImage = `${SITE_URL}/${m.ogImage}`;
+const ogSize = indexed ? pngSize(new URL(m.ogImage, publicDir)) : undefined;
+const alternate = m.locale === "en" ? ru : en;
+---
+
+<!doctype html>
+<html lang={m.locale} class="dk">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content={buildCsp(scripts)}>
+    <meta name="color-scheme" content="light dark">
+    {scripts.map((script) => <script is:inline set:html={script}></script>)}
+    <title>{title}</title>
+    {ogSize ? (
+      <>
+        <meta name="description" content={m.meta.description}>
+        <link rel="canonical" href={canonical}>
+        {[en, ru].map((locale) => (
+          <link rel="alternate" hreflang={locale.locale} href={`${SITE_URL}${locale.path}`}>
+        ))}
+        <link rel="alternate" hreflang="x-default" href={`${SITE_URL}/`}>
+        <meta property="og:type" content="website">
+        <meta property="og:site_name" content="dopusk">
+        <meta property="og:url" content={canonical}>
+        <meta property="og:title" content={title}>
+        <meta property="og:description" content={m.meta.description}>
+        <meta property="og:locale" content={m.ogLocale}>
+        <meta property="og:locale:alternate" content={alternate.ogLocale}>
+        <meta property="og:image" content={ogImage}>
+        <meta property="og:image:type" content="image/png">
+        <meta property="og:image:width" content={ogSize.width}>
+        <meta property="og:image:height" content={ogSize.height}>
+        <meta property="og:image:alt" content={m.hero.imageAlt}>
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:image" content={ogImage}>
+        <script is:inline type="application/ld+json" set:html={structuredData(m)}></script>
+      </>
+    ) : (
+      <meta name="robots" content="noindex">
+    )}
+    <link rel="icon" href={favicon} sizes="48x48">
+    <link rel="icon" href={appIcon} type="image/svg+xml">
+    <link rel="apple-touch-icon" href={touchIcon}>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

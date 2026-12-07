@@ -15,6 +15,7 @@
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as Char91__kitChar93RouteImport } from "./routes/[__kit]";
+import { Route as AccessRouteImport } from "./routes/access";
 import { Route as ApprovalsRouteImport } from "./routes/approvals";
 import { Route as AuditRouteImport } from "./routes/audit";
 import { Route as DriftRouteImport } from "./routes/drift";
@@ -49,6 +50,11 @@ const IndexRoute = IndexRouteImport.update({
 const Char91__kitChar93Route = Char91__kitChar93RouteImport.update({
   id: "/__kit",
   path: "/__kit",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const AccessRoute = AccessRouteImport.update({
+  id: "/access",
+  path: "/access",
   getParentRoute: () => rootRouteImport,
 } as any);
 const ApprovalsRoute = ApprovalsRouteImport.update({
@@ -180,6 +186,7 @@ const RequestsNewReviewRoute = RequestsNewReviewRouteImport.update({
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/__kit": typeof Char91__kitChar93Route;
+  "/access": typeof AccessRoute;
   "/approvals": typeof ApprovalsRoute;
   "/audit": typeof AuditRoute;
   "/drift": typeof DriftRoute;
@@ -209,6 +216,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/__kit": typeof Char91__kitChar93Route;
+  "/access": typeof AccessRoute;
   "/approvals": typeof ApprovalsRoute;
   "/audit": typeof AuditRoute;
   "/drift": typeof DriftRoute;
@@ -237,6 +245,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
   "/__kit": typeof Char91__kitChar93Route;
+  "/access": typeof AccessRoute;
   "/approvals": typeof ApprovalsRoute;
   "/audit": typeof AuditRoute;
   "/drift": typeof DriftRoute;
@@ -268,6 +277,7 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/__kit"
+    | "/access"
     | "/approvals"
     | "/audit"
     | "/drift"
@@ -297,6 +307,7 @@ export interface FileRouteTypes {
   to:
     | "/"
     | "/__kit"
+    | "/access"
     | "/approvals"
     | "/audit"
     | "/drift"
@@ -324,6 +335,7 @@ export interface FileRouteTypes {
     | "__root__"
     | "/"
     | "/__kit"
+    | "/access"
     | "/approvals"
     | "/audit"
     | "/drift"
@@ -354,6 +366,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   Char91__kitChar93Route: typeof Char91__kitChar93Route;
+  AccessRoute: typeof AccessRoute;
   ApprovalsRoute: typeof ApprovalsRoute;
   AuditRoute: typeof AuditRoute;
   DriftRoute: typeof DriftRoute;
@@ -390,6 +403,13 @@ declare module "@tanstack/react-router" {
       path: "/__kit";
       fullPath: "/__kit";
       preLoaderRoute: typeof Char91__kitChar93RouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/access": {
+      id: "/access";
+      path: "/access";
+      fullPath: "/access";
+      preLoaderRoute: typeof AccessRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/approvals": {
@@ -599,6 +619,7 @@ const AdminCatalogRouteWithChildren = AdminCatalogRoute._addFileChildren(AdminCa
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   Char91__kitChar93Route: Char91__kitChar93Route,
+  AccessRoute: AccessRoute,
   ApprovalsRoute: ApprovalsRoute,
   AuditRoute: AuditRoute,
   DriftRoute: DriftRoute,

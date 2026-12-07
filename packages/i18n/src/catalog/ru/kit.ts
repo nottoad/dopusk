@@ -1,6 +1,7 @@
 export const kit = {
   // Витрина кита (/__kit)
   "kit.title": "Набор компонентов",
+  "kit.cardBody.title": "Тело карточки с\u00a0отступами",
   "kit.lead": "Базовые компоненты, токены, шрифты, состояния и\u00a0графика для {name}.",
   "kit.crumbs.root": "Главная",
   "kit.crumbs.kit": "Набор",
@@ -30,6 +31,9 @@ export const kit = {
   "kit.section.badges": "Статусы, бейджи и\u00a0ход позиции",
   "kit.section.table": "Таблица с\u00a0подзаголовками групп",
   "kit.section.tableSub": "группировка от\u00a07\u00a0строк с\u00a0якорем в\u00a0первой колонке",
+  "kit.section.tiles": "Плитки ресурсов",
+  "kit.section.tilesSub":
+    "встроенные метки на\u00a0утопленных плитках, закрепление и\u00a0сетка в\u00a02\u00a0колонки на\u00a0телефоне",
   "kit.section.overlays": "Окно подтверждения и\u00a0тосты",
   "kit.section.states": "Картинки состояний",
   "kit.section.statesSub": "только направление B, 96 и\u00a048\u00a0px, плюс строчный вариант",
@@ -93,6 +97,32 @@ export const kit = {
   "kit.table.remainingDays": "из\u00a0{days}",
   "kit.table.footerCount": "1–8\u00a0из\u00a08",
   "kit.table.footerNote": "Бессрочные доступы продлевать не\u00a0нужно.",
+
+  "kit.tiles.toggleTiles": "Показать плитки",
+  "kit.tiles.toggleSkeleton": "Показать скелет",
+  "kit.tiles.toggleEmpty": "Показать пустоту",
+  "kit.tiles.grpPinned": "Закреплённые",
+  "kit.tiles.grpPinnedNote": "закреплено сверху в\u00a0этом примере",
+  "kit.tiles.grpApps": "Приложения",
+  "kit.tiles.grpAppsNote": "ссылки из\u00a0каталога",
+  "kit.tiles.grpGitlab": "GitLab",
+  "kit.tiles.grpGitlabNote": "ссылки из\u00a0снимка",
+  "kit.tiles.openAria": "Открыть «{resource}» в\u00a0новой вкладке",
+  "kit.tiles.pinAria": "Закрепить «{resource}»",
+  "kit.tiles.unpinAria": "Открепить «{resource}»",
+  "kit.tiles.pinTitle": "Закрепить",
+  "kit.tiles.unpinTitle": "Открепить",
+  "kit.tiles.expiringTitle": "Истекает через {days}",
+  "kit.tiles.rolesOne": "{count}\u00a0роль",
+  "kit.tiles.rolesFew": "{count}\u00a0роли",
+  "kit.tiles.rolesOther": "{count}\u00a0ролей",
+  "kit.tiles.emptyTitle": "Ссылок на\u00a0ресурсы пока нет",
+  "kit.tiles.emptyBody":
+    "У\u00a0Ваших действующих доступов не\u00a0указаны адреса перехода. Права и\u00a0сроки\u00a0— в\u00a0«Моих доступах».",
+  "kit.tiles.emptyAction": "Открыть «Мои доступы»",
+  "kit.tiles.footerCount": "Ресурсов со\u00a0ссылками: {count}",
+  "kit.tiles.footerLoading": "Загрузка ресурсов",
+  "kit.tiles.footerNote": "Иконки: Главная, внешняя ссылка, булавка (обычная и\u00a0закреплённая).",
 
   "kit.dialog.revokeTitle": "Отозвать 3\u00a0доступа у\u00a0Елены Соколовой?",
   "kit.dialog.revokeBody":

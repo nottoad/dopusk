@@ -20,6 +20,7 @@ import {
   createRequestDetail,
   createRequestItemDetail,
   createRequestListItem,
+  createSecondPersonSummary,
   createSetupState,
   createSystemSummaryRef,
 } from "@dopusk/contract/testing";
@@ -88,6 +89,7 @@ const person = createPersonSummary({
   title: undefined,
   team: undefined,
 });
+const recipient = createSecondPersonSummary();
 
 function screenResponses(scenario: Scenario) {
   const count = scenario === "empty" ? 0 : scenario === "small" || scenario === "hidden" ? 1 : 49;
@@ -123,7 +125,7 @@ function screenResponses(scenario: Scenario) {
       "/api/requests/214",
       createRequestDetail({
         author: person,
-        beneficiary: person,
+        beneficiary: scenario === "large" ? recipient : person,
         canCancel: false,
         items: list(
           (id) =>
@@ -299,6 +301,19 @@ async function checkScreen(
     }
     if (scenario === "large" && screen.largeSegments) {
       await expect(summary.locator(".sleg > span"), label).toHaveCount(screen.largeSegments);
+    }
+    if (screen.path === "/requests/214" && scenario !== "error") {
+      const participants = header.locator(".who");
+      await expect(
+        participants.getByRole("link", { name: person.fullName }),
+        label,
+      ).toHaveAttribute("href", `/people/${person.id}`);
+      if (scenario === "large") {
+        await expect(
+          participants.getByRole("link", { name: recipient.fullName }),
+          label,
+        ).toHaveAttribute("href", `/people/${recipient.id}`);
+      }
     }
     const after = await measureHeader(header);
     console.log(`${label}\t${before?.height ?? "absent"} → ${after?.height ?? "absent"}`);

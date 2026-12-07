@@ -1,10 +1,14 @@
 import type { ApprovalQueueItem } from "@dopusk/contract";
-import { Avatar, StatusBadge, SystemMark, Tag } from "@dopusk/ui";
+import { StatusBadge, SystemMark, Tag } from "@dopusk/ui";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useI18n } from "../../lib/i18n";
+import { meQueryOptions, useEffectiveSettings } from "../../services";
+import { PersonLink, ResourceLink } from "../links";
 import { TableMeta } from "../lists/TableMeta";
-import { formatElapsedDuration, formatRequestNumber, mapPersonKindToAvatar } from "./utils";
+import { formatRequestItemLevel } from "../requests/requestFormatters";
+import { formatElapsedDuration, formatRequestNumber } from "./utils";
 
 const noApproverFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof noApproverFeatures, ApprovalQueueItem>();
@@ -15,6 +19,9 @@ export interface NoApproverTableProps {
 
 export function NoApproverTable({ items }: NoApproverTableProps) {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
+  const { data: settings } = useEffectiveSettings();
+  const viewer = { me, settings };
 
   const columns = [
     columnHelper.display({
@@ -23,7 +30,13 @@ export function NoApproverTable({ items }: NoApproverTableProps) {
       cell: ({ row }) => {
         const item = row.original;
         const { entitlement, requestId } = item;
-        const subtitle = `${entitlement.system.name} · ${entitlement.code}`;
+        const subtitle = [
+          entitlement.system.name,
+          entitlement.code,
+          formatRequestItemLevel(item, t),
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <div className="cell-cut">
             <div className="row gap-ui-12 min-w-0">
@@ -36,9 +49,7 @@ export function NoApproverTable({ items }: NoApproverTableProps) {
               />
               <div className="col flex-1 min-w-0">
                 <div className="row gap-ui-8 min-w-0">
-                  <span className="b cut" title={entitlement.name}>
-                    {entitlement.name}
-                  </span>
+                  <ResourceLink resource={entitlement} viewer={viewer} className="b" />
                   {entitlement.approvalClass === "privileged" ? (
                     <Tag>{t("common.privileged")}</Tag>
                   ) : null}
@@ -68,46 +79,16 @@ export function NoApproverTable({ items }: NoApproverTableProps) {
       cell: ({ row }) => {
         const item = row.original;
         const isSelf = item.author.id === item.beneficiary.id;
-        if (isSelf) {
-          return (
-            <div className="cell-cut">
-              <div className="row gap-ui-8 min-w-0">
-                <Avatar
-                  seed={item.author.login}
-                  kind={mapPersonKindToAvatar(item.author.kind)}
-                  size={24}
-                />
-                <span className="cut" title={item.author.fullName}>
-                  {item.author.fullName}
-                </span>
-              </div>
-            </div>
-          );
-        }
         return (
           <div className="cell-cut">
             <div className="row flex-wrap gap-x-ui-8 gap-y-ui-4 min-w-0">
-              <span className="row gap-ui-8 min-w-0">
-                <Avatar
-                  seed={item.author.login}
-                  kind={mapPersonKindToAvatar(item.author.kind)}
-                  size={24}
-                />
-                <span className="cut" title={item.author.fullName}>
-                  {item.author.fullName}
-                </span>
-              </span>
-              <span className="mu">{t("approvals.requestedForConnector")}</span>
-              <span className="row gap-ui-8 min-w-0">
-                <Avatar
-                  seed={item.beneficiary.login}
-                  kind={mapPersonKindToAvatar(item.beneficiary.kind)}
-                  size={24}
-                />
-                <span className="cut" title={item.beneficiary.fullName}>
-                  {item.beneficiary.fullName}
-                </span>
-              </span>
+              <PersonLink person={item.author} viewer={viewer} avatarSize={24} />
+              {!isSelf ? (
+                <>
+                  <span className="mu">{t("approvals.requestedForConnector")}</span>
+                  <PersonLink person={item.beneficiary} viewer={viewer} avatarSize={24} />
+                </>
+              ) : null}
             </div>
           </div>
         );

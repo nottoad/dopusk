@@ -293,6 +293,7 @@ export async function getMetricsReport(
         weekStartExpr.as("week_start"),
         sql<string>`count(*) filter (where kind = 'extra')`.as("extra"),
         sql<string>`count(*) filter (where kind = 'missing')`.as("missing"),
+        sql<string>`count(*) filter (where kind = 'object')`.as("object"),
       ])
       .where(inPeriod(sql.ref("detected_at"), from, to))
       .groupBy(weekStartExpr)
@@ -382,6 +383,7 @@ export async function getMetricsReport(
       weekStart: row.week_start,
       extra: Number(row.extra),
       missing: Number(row.missing),
+      object: Number(row.object),
     })),
     catalogChangesCount: Number(catalogChangesRow.cnt),
     importCounts: {

@@ -112,4 +112,36 @@ describe("audit_event append-only enforcement", () => {
       /audit_event is append-only/,
     );
   });
+
+  it("denies the application role direct access to the chain head", async () => {
+    await expectPgErrorCode(
+      () => sql`SELECT event_id FROM dopusk_audit.chain_head`.execute(db.appDb),
+      "42501",
+    );
+    await expectPgErrorCode(
+      () => sql`UPDATE dopusk_audit.chain_head SET event_id = NULL`.execute(db.appDb),
+      "42501",
+    );
+  });
+
+  it("uses a trusted search path for audit functions and keeps definer functions private", async () => {
+    const { rows } = await sql<{
+      name: string;
+      trusted_path: boolean | null;
+      private_definer: boolean;
+    }>`
+      SELECT p.proname AS name,
+        'search_path=pg_catalog, pg_temp' = ANY(p.proconfig) AS trusted_path,
+        NOT p.prosecdef OR NOT pg_catalog.has_function_privilege(
+          ${DB_APP_ROLE}, p.oid, 'EXECUTE'
+        ) AS private_definer
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'dopusk_audit'
+      ORDER BY p.proname
+    `.execute(db.ownerDb);
+
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.filter((fn) => !fn.trusted_path || !fn.private_definer)).toEqual([]);
+  });
 });

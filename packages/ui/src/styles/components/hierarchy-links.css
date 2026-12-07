@@ -1,0 +1,18 @@
+@layer components {
+  .coverage-badge {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--spacing-ui-4);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .coverage-badge .st {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .hierarchy-link .row-link {
+    overflow-wrap: anywhere;
+  }
+}

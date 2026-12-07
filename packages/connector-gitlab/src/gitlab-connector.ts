@@ -15,7 +15,7 @@ import type {
   GrantOptions,
   MutationResult,
 } from "@dopusk/connector-kit";
-import { ConnectorError } from "@dopusk/connector-kit";
+import { ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
 import { z } from "zod";
 import {
   formatGitLabAccessLevel,
@@ -37,10 +37,6 @@ import {
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_PER_PAGE = 100;
 
-export type GitLabConnectionCheck = ConnectionCheck & {
-  readonly tokenExpiresAt?: Date;
-};
-
 export class GitLabRetryableError extends ConnectorError {
   constructor(reason: ConnectorErrorReason, technical: string, retryAfterMs?: number) {
     super(
@@ -53,10 +49,9 @@ export class GitLabRetryableError extends ConnectorError {
   }
 }
 
-// Tells the worker a rejected token apart from other `system_denied` errors.
-export class GitLabSecretRejectedError extends ConnectorError {
+export class GitLabSecretRejectedError extends ConnectorSecretRejectedError {
   constructor(technical: string) {
-    super("permanent", "system_denied", technical);
+    super(technical);
     this.name = "GitLabSecretRejectedError";
   }
 }
@@ -105,6 +100,7 @@ const gitlabUserSchema = z.object({
   state: z.string(),
   email: z.string().nullable().optional(),
   identities: z.array(gitlabIdentitySchema).optional(),
+  bot: z.boolean().optional(),
 });
 
 const gitlabMemberSchema = z.object({
@@ -275,7 +271,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return GITLAB_CONNECTOR_SCHEMA;
   }
 
-  async check(): Promise<GitLabConnectionCheck> {
+  async check(): Promise<ConnectionCheck> {
     const missingPermissions: ConnectionCheckPermission[] = [];
     const warnings: ConnectionCheckWarning[] = [];
 
@@ -309,7 +305,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     }
 
     let scopes: string[] = [];
-    let tokenExpiresAt: Date | undefined;
+    let credentialExpiresAt: Date | undefined;
     try {
       const tokenResp = await this.rawRequest("GET", "/personal_access_tokens/self", {
         allowStatuses: [401, 403, 404],
@@ -327,7 +323,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
           "GET /personal_access_tokens/self",
         );
         scopes = tokenInfo.scopes;
-        tokenExpiresAt = parseGitLabDate(tokenInfo.expires_at);
+        credentialExpiresAt = parseGitLabDate(tokenInfo.expires_at);
         if (tokenInfo.revoked === true || tokenInfo.active === false) {
           missingPermissions.push("authentication");
         }
@@ -371,7 +367,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
           version,
           missingPermissions,
           warnings: [...warnings, "no_response"],
-          ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
+          ...(credentialExpiresAt ? { credentialExpiresAt } : {}),
         };
       }
       throw error;
@@ -380,7 +376,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     const details = {
       ...(version !== undefined ? { version } : {}),
       warnings,
-      ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
+      ...(credentialExpiresAt ? { credentialExpiresAt } : {}),
     };
     if (missingPermissions.length > 0) {
       return { ...details, reachable: true, missingPermissions, error: { code: "system_denied" } };
@@ -401,20 +397,57 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   async listObjects(): Promise<readonly ExternalObject[]> {
     const tokenUser = await this.getTokenUser();
 
-    const groups = this.allowedScope.restricted
-      ? await this.fetchScopedGroups(this.allowedScope.groups)
+    const scope = this.allowedScope;
+    const groups = scope.restricted
+      ? await this.fetchScopedGroups([...new Set([...scope.groups, ...scope.groupTrees])])
       : await this.fetchAllPages("/groups?order_by=id&sort=asc", gitlabGroupSchema);
 
-    const projects = this.allowedScope.restricted
-      ? await this.fetchScopedProjects(this.allowedScope.projects)
+    const projects = scope.restricted
+      ? await this.fetchScopedProjects(scope.projects)
       : await this.fetchAllPages("/projects?simple=true&order_by=id&sort=asc", gitlabProjectSchema);
 
-    const users = await this.fetchAllPages("/users?order_by=id&sort=asc", gitlabUserSchema);
+    for (const root of scope.groupTrees) {
+      const group = groups.find((candidate) => candidate.full_path === root);
+      if (!group) continue;
 
-    return [
+      const descendants = await this.fetchAllPages(
+        `/groups/${group.id}/descendant_groups?order_by=id&sort=asc`,
+        gitlabGroupSchema,
+      );
+      for (const descendant of descendants) groups.push(descendant);
+
+      if (scope.treeProjects) {
+        const treeProjects = await this.fetchAllPages(
+          `/groups/${group.id}/projects?simple=true&include_subgroups=true&with_shared=false&order_by=id&sort=asc`,
+          gitlabProjectSchema,
+        );
+        for (const project of treeProjects) projects.push(project);
+      }
+    }
+
+    const resources = new Map<string, ExternalObject>();
+    for (const object of [
       ...groups.map((group) => this.mapGroupObject(group)),
       ...projects.map((project) => this.mapProjectObject(project)),
-      ...users.map((user) => this.mapUserObject(user, tokenUser.id)),
+    ]) {
+      if (isObjectAllowedByScope(object.externalId, scope)) {
+        resources.set(object.externalId, object);
+      }
+    }
+
+    const users = await this.fetchAllPages("/users?order_by=id&sort=asc", gitlabUserSchema);
+    const bots = await this.fetchAllPages(
+      "/users?exclude_humans=true&order_by=id&sort=asc",
+      gitlabUserSchema,
+    );
+    const accounts = new Map(users.map((user) => [user.id, user]));
+    for (const bot of bots) {
+      accounts.set(bot.id, { ...(accounts.get(bot.id) ?? bot), bot: true });
+    }
+
+    return [
+      ...resources.values(),
+      ...Array.from(accounts.values(), (user) => this.mapUserObject(user, tokenUser.id)),
     ];
   }
 
@@ -444,7 +477,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
         login: member.username,
       },
       attrs: {
-        accessLevel: formatGitLabAccessLevel(member.access_level),
+        level: formatGitLabAccessLevel(member.access_level),
         accessLevelCode: member.access_level,
         ...(member.expires_at ? { expiresAt: member.expires_at } : {}),
       },
@@ -469,11 +502,18 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     // Scope check runs before any network call so out-of-scope targets cause zero requests.
     this.assertScopeAllowed(parsedObj.canonical);
     assertNumericUserId(account.externalId);
+    const selected = gitlabExternalRefSchema.shape.level.safeParse(
+      options?.level ?? parsedRef.level,
+    );
+    if (!selected.success) {
+      throw new ConnectorError("permanent", "unknown", "Invalid GitLab grant level");
+    }
+    const level = selected.data;
     await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
-    const targetLevel = gitlabAccessLevelToNumber(parsedRef.accessLevel);
+    const targetLevel = gitlabAccessLevelToNumber(level);
     const targetExpiresAt = formatGitLabExpiresAt(options?.expiresAt);
 
     const existingResp = await this.rawRequest(
@@ -511,7 +551,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       return {
         result: "changed",
         details: {
-          accessLevel: parsedRef.accessLevel,
+          level,
           expiresAt: desiredExpires,
         },
       };
@@ -550,7 +590,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       return {
         result: "changed",
         details: {
-          accessLevel: parsedRef.accessLevel,
+          level,
           expiresAt: desiredExpires,
         },
       };
@@ -563,7 +603,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return {
       result: "changed",
       details: {
-        accessLevel: parsedRef.accessLevel,
+        level,
         expiresAt: targetExpiresAt ?? null,
       },
     };
@@ -751,8 +791,71 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return { result: "changed" };
   }
 
+  async enableAccount(account: ConnectorAccount): Promise<MutationResult> {
+    assertNumericUserId(account.externalId);
+    if (this.isProtectedAccount([account.externalId, account.login])) {
+      this.throwProtectedAccount(account.login ?? account.externalId);
+    }
+    if (account.login !== undefined) {
+      this.assertUsernameAllowed(account.login.trim());
+    }
+
+    const userResp = await this.rawRequest("GET", `/users/${account.externalId}`, {
+      allowStatuses: [404],
+    });
+    if (userResp.status === 404) {
+      throw new ConnectorError(
+        "permanent",
+        "account_missing",
+        `GitLab user "${account.externalId}" not found`,
+      );
+    }
+
+    const user = this.parseJson(
+      userResp.bodyText,
+      gitlabUserSchema,
+      `GET /users/${account.externalId}`,
+    );
+    await this.assertResolvedUserNotProtected(user);
+    this.assertUsernameAllowed(user.username);
+
+    if (user.state === "active") {
+      return { result: "already" };
+    }
+    // Only a block made through the API is undone here; other states have their own owners.
+    if (user.state === "ldap_blocked") {
+      throw new ConnectorError(
+        "permanent",
+        "account_ldap_blocked",
+        `GitLab user "${user.id}" is blocked by LDAP`,
+      );
+    }
+    if (user.state === "banned") {
+      throw new ConnectorError("permanent", "account_banned", `GitLab user "${user.id}" is banned`);
+    }
+    if (user.state !== "blocked") {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        `GitLab user "${user.id}" is in state "${user.state}" and cannot be unblocked`,
+      );
+    }
+
+    const unblockResp = await this.rawRequest("POST", `/users/${user.id}/unblock`, {
+      allowStatuses: [404],
+    });
+    if (unblockResp.status === 404) {
+      throw new ConnectorError(
+        "permanent",
+        "account_missing",
+        `GitLab user "${user.id}" not found`,
+      );
+    }
+    return { result: "changed" };
+  }
+
   private assertScopeAllowed(canonicalObject: string): void {
-    if (!isObjectAllowedByScope(canonicalObject, this.connection.scope)) {
+    if (!isObjectAllowedByScope(canonicalObject, this.allowedScope)) {
       throw new ConnectorError(
         "permanent",
         "system_denied",
@@ -1019,7 +1122,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     };
   }
 
-  private mapUserObject(user: GitLabUser, tokenUserId?: number): ExternalObject {
+  private mapUserObject(user: GitLabUser, tokenUserId: number): ExternalObject {
     const identities = user.identities ?? [];
     const externUid = extractExternUid(identities, this.connection.oidcProvider);
     return {
@@ -1033,8 +1136,9 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
         state: user.state,
         enabled: user.state === "active",
         identities,
+        ...(user.bot === true ? { bot: true } : {}),
         ...(externUid !== undefined ? { externUid } : {}),
-        ...(tokenUserId !== undefined && user.id === tokenUserId ? { tokenAccount: true } : {}),
+        ...(user.id === tokenUserId ? { tokenAccount: true } : {}),
       },
     };
   }

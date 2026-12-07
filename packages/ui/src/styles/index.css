@@ -18,6 +18,7 @@
 @import "./components/picker.css";
 @import "./components/toast.css";
 @import "./components/dialog.css";
+@import "./components/vpn-download.css";
 @import "./components/setting-row.css";
 @import "./components/side-panel.css";
 @import "./components/menu.css";
@@ -26,11 +27,15 @@
 @import "./components/table.css";
 @import "./components/catalog-admin-table.css";
 @import "./components/catalog-groups.css";
+@import "./components/hierarchy-links.css";
+@import "./components/import-tree.css";
 @import "./components/people-card-table.css";
 @import "./components/request-detail.css";
 @import "./components/markdown.css";
 @import "./components/action-hint.css";
 @import "./components/owners.css";
+@import "./components/resource-tiles.css";
+@import "./components/entity-link.css";
 @import "./components/row-link.css";
 @import "./components/site.css";
 @import "./components/demo.css";

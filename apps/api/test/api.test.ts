@@ -23,8 +23,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
@@ -32,7 +30,10 @@ const TEST_ENV: Record<string, string> = {
 };
 
 function makeTestConfig(): AppConfig {
-  return loadConfig(TEST_ENV, { profile: "api" });
+  return loadConfig(TEST_ENV, {
+    profile: "api",
+    yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+  });
 }
 
 function createFakeDb(): DopuskDatabase {
@@ -383,6 +384,7 @@ describe("API scaffold", () => {
         "/usr/bin/env",
         "NODE_ENV=production",
         ...Object.entries(TEST_ENV).map(([key, value]) => `${key}=${value}`),
+        `DOPUSK_CONFIG=${resolve(import.meta.dir, "../../../config.example.yaml")}`,
         "DOPUSK_HOST=127.0.0.1",
         "DOPUSK_PORT=0",
         "DOPUSK_METRICS_PORT=0",

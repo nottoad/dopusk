@@ -1,3 +1,4 @@
+import { NOTIFY_EMAIL_CHANNEL } from "@dopusk/config";
 import {
   formatDate,
   formatNumber,
@@ -91,6 +92,7 @@ function renderByEvent<K extends NotificationEventName>(
   payload: NotificationPayloadMap[K],
   locale: Locale,
   baseUrl: string,
+  channel: string,
 ): { title: string; body: string; linkLabel: string; link: string } {
   switch (event) {
     case "request.awaiting_approval": {
@@ -136,14 +138,31 @@ function renderByEvent<K extends NotificationEventName>(
     }
     case "grant.active": {
       const p = payload as NotificationPayloadMap["grant.active"];
+      const body = renderBody(locale, "notify.grant.active.body", {
+        person: p.recipientName,
+        term: formatTerm(p.expiresAt, locale),
+      });
       return {
         title: translate(locale, "notify.grant.active.title", { resource: p.resource }),
-        body: renderBody(locale, "notify.grant.active.body", {
-          person: p.recipientName,
-          term: formatTerm(p.expiresAt, locale),
-        }),
+        body:
+          p.connectorType === "github" && channel === NOTIFY_EMAIL_CHANNEL
+            ? `${body} ${translate(locale, "github.invitation.email")}`
+            : body,
         linkLabel: translate(locale, "notify.link.openMyAccess"),
-        link: buildUiLink(baseUrl, "/"),
+        link: buildUiLink(baseUrl, "/access"),
+      };
+    }
+    case "grant.level_change_failed": {
+      const p = payload as NotificationPayloadMap["grant.level_change_failed"];
+      return {
+        title: translate(locale, "notify.grant.level_change_failed.title", {
+          resource: p.resource,
+        }),
+        body: renderBody(locale, "notify.grant.level_change_failed.body", {
+          reason: getReasonText(locale, "connector", p.reasonCode),
+        }),
+        linkLabel: translate(locale, "notify.link.openRequest"),
+        link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
       };
     }
     case "grant.failed": {
@@ -186,7 +205,7 @@ function renderByEvent<K extends NotificationEventName>(
           date: formatDate(p.expiresAt, locale, "long"),
         }),
         linkLabel: translate(locale, "notify.link.openMyAccess"),
-        link: buildUiLink(baseUrl, `/?extend=${p.grantId}`),
+        link: buildUiLink(baseUrl, `/access?extend=${p.grantId}`),
       };
     }
     case "grant.revoked": {
@@ -199,7 +218,7 @@ function renderByEvent<K extends NotificationEventName>(
           reason: getReasonText(locale, "revoke", p.reasonCode),
         }),
         linkLabel: translate(locale, "notify.link.openMyAccess"),
-        link: buildUiLink(baseUrl, "/"),
+        link: buildUiLink(baseUrl, "/access"),
       };
     }
     case "request.auto_cancelled": {
@@ -214,21 +233,6 @@ function renderByEvent<K extends NotificationEventName>(
           date: formatDate(p.cancelledAt, locale, "long"),
           reason: getReasonText(locale, "cancel", "auto_cancel_timeout", { days: daysText }),
           action: resolveReasonAction(locale, "cancel", "auto_cancel_timeout"),
-        }),
-        linkLabel: translate(locale, "notify.link.openRequest"),
-        link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
-      };
-    }
-    case "request.auto_cancel_warning": {
-      const p = payload as NotificationPayloadMap["request.auto_cancel_warning"];
-      return {
-        title: translate(locale, "notify.request.auto_cancel_warning.title", {
-          days: formatUnitDays(p.daysRemaining, locale),
-          resource: p.resource,
-        }),
-        body: renderBody(locale, "notify.request.auto_cancel_warning.body", {
-          request: String(p.requestId),
-          date: formatDate(p.requestedAt, locale, "long"),
         }),
         linkLabel: translate(locale, "notify.link.openRequest"),
         link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
@@ -255,6 +259,8 @@ function renderByEvent<K extends NotificationEventName>(
           date: formatDate(p.detectedAt, locale, "long"),
           extraCount: formatNumber(p.extraCount, locale),
           missingCount: formatNumber(p.missingCount, locale),
+          objectCount: formatNumber(p.objectCount ?? 0, locale),
+          accountCount: formatNumber(p.accountCount ?? 0, locale),
         }),
         linkLabel: translate(locale, "notify.link.openReconciliation"),
         link: buildUiLink(baseUrl, "/drift"),
@@ -313,6 +319,31 @@ function renderByEvent<K extends NotificationEventName>(
         }),
         linkLabel: translate(locale, "notify.link.openSystems"),
         link: buildUiLink(baseUrl, "/admin/systems"),
+      };
+    }
+    case "vpn.device_created": {
+      const p = payload as NotificationPayloadMap["vpn.device_created"];
+      return {
+        title: translate(locale, "notify.vpn.device_created.title", { resource: p.resource }),
+        body: renderBody(locale, "notify.vpn.device_created.body", {
+          deviceName: p.deviceName,
+          date: formatDate(p.occurredAt, locale, "long"),
+        }),
+        linkLabel: translate(locale, "notify.link.openMyAccess"),
+        link: buildUiLink(baseUrl, "/access"),
+      };
+    }
+    case "vpn.profile_failed": {
+      const p = payload as NotificationPayloadMap["vpn.profile_failed"];
+      return {
+        title: translate(locale, "notify.vpn.profile_failed.title", { resource: p.resource }),
+        body: renderBody(locale, "notify.vpn.profile_failed.body", {
+          date: formatDate(p.occurredAt, locale, "long"),
+          reason: getReasonText(locale, "connector", p.reasonCode),
+          action: resolveReasonAction(locale, "connector", p.reasonCode),
+        }),
+        linkLabel: translate(locale, "notify.link.openCatalog"),
+        link: buildUiLink(baseUrl, `/admin/catalog/${p.entitlementId}`),
       };
     }
     case "role.granted": {
@@ -442,7 +473,7 @@ function renderByEvent<K extends NotificationEventName>(
           date: formatDate(p.changedAt, locale, "long"),
         }),
         linkLabel: translate(locale, "notify.link.openCatalog"),
-        link: buildUiLink(baseUrl, "/admin/catalog"),
+        link: buildUiLink(baseUrl, "/catalog?tab=manage"),
       };
     }
     case "settings.changed": {
@@ -511,6 +542,19 @@ function renderByEvent<K extends NotificationEventName>(
         link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
       };
     }
+    case "item.cancelled_grant_revoked": {
+      const p = payload as NotificationPayloadMap["item.cancelled_grant_revoked"];
+      return {
+        title: translate(locale, "notify.item.cancelled_grant_revoked.title", {
+          resource: p.resource,
+        }),
+        body: renderBody(locale, "notify.item.cancelled_grant_revoked.body", {
+          reason: getReasonText(locale, "cancel", "grant_revoked"),
+        }),
+        linkLabel: translate(locale, "notify.link.openRequest"),
+        link: buildUiLink(baseUrl, `/requests/${p.requestId}`),
+      };
+    }
     case "extension.cancelled_grant_revoked": {
       const p = payload as NotificationPayloadMap["extension.cancelled_grant_revoked"];
       return {
@@ -555,6 +599,7 @@ export function renderNotification(input: RenderNotificationInput): RenderedNoti
     parsedPayload,
     input.locale,
     input.baseUrl,
+    input.channel,
   );
   const message = `${title}\n${body}\n${linkLabel}: ${link}`;
   return {

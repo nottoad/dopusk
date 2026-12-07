@@ -66,7 +66,7 @@ function mockMe(me: MeResponse) {
 
 describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
   it("shows navigation matching role and ownership from GET /api/me (three cases)", async () => {
-    // Case 1: Regular user (4 items, no Approvals, no Administration)
+    // Case 1: Regular user (no Approvals or Administration)
     let approvalsCalled = 0;
     mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
     mockServer.use(
@@ -78,9 +78,11 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
 
     renderShellApp("/");
     const userNav = await screen.findByRole("navigation", { name: "Primary navigation" });
-    await waitFor(() => {
-      expect(within(userNav).getByText("My access")).toBeDefined();
-    });
+    const userMyAccess = await within(userNav).findByRole("link", { name: "My access" });
+    const userHome = within(userNav).getByRole("link", { name: "Home" });
+    expect(userHome.getAttribute("href")).toBe("/");
+    expect(userHome.getAttribute("aria-current")).toBe("page");
+    expect(userMyAccess.getAttribute("href")).toBe("/access");
     expect(within(userNav).getByText("Catalog")).toBeDefined();
     expect(within(userNav).getByText("Requests")).toBeDefined();
     expect(within(userNav).getByText("People")).toBeDefined();
@@ -95,19 +97,31 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     mockServer.resetHandlers();
     mockMe(createMeResponse({ role: "user", owns: [10], adminCount: undefined }));
 
-    renderShellApp("/");
+    const { router } = renderShellApp("/?tab=history&filter=expiring&q=team");
     const ownerNav = await screen.findByRole("navigation", { name: "Primary navigation" });
     await waitFor(() => {
       expect(within(ownerNav).getByText("Approvals")).toBeDefined();
       expect(within(ownerNav).getByText("1")).toBeDefined();
     });
+    const ownerHome = within(ownerNav).getByRole("link", { name: "Home" });
+    expect(ownerHome.getAttribute("href")).toBe("/");
+    expect(ownerHome.hasAttribute("aria-current")).toBe(false);
+    const ownerMyAccess = within(ownerNav).getByRole("link", { name: "My access" });
+    expect(ownerMyAccess.getAttribute("href")).toBe("/access");
+    expect(ownerMyAccess.getAttribute("aria-current")).toBe("page");
+    expect(router.state.location.pathname).toBe("/access");
+    expect(router.state.location.search).toMatchObject({
+      tab: "history",
+      filter: "expiring",
+      q: "team",
+    });
     expect(within(ownerNav).getByText("For owners")).toBeDefined();
-    expect(within(ownerNav).getByText("My resources")).toBeDefined();
+    expect(within(ownerNav).queryByText("My resources")).toBeNull();
     expect(within(ownerNav).queryByText("Administration")).toBeNull();
     expect(within(ownerNav).queryByText("Catalog management")).toBeNull();
     expect(within(ownerNav).queryByText("Systems")).toBeNull();
 
-    // Case 3: Admin (full set, Administration heading + 7 admin items)
+    // Case 3: Admin (full set, including Administration)
     cleanup();
     mockServer.resetHandlers();
     mockMe(createMeResponse({ role: "admin", owns: [10, 11], adminCount: 1 }));
@@ -117,8 +131,11 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     await waitFor(() => {
       expect(within(adminNav).getByText("Administration")).toBeDefined();
     });
+    expect(within(adminNav).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
+    expect(within(adminNav).getByRole("link", { name: "My access" }).getAttribute("href")).toBe(
+      "/access",
+    );
     for (const label of [
-      "My access",
       "Catalog",
       "Requests",
       "People",
@@ -126,13 +143,13 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       "Onboarding",
       "Reconciliation",
       "Audit log",
-      "Catalog management",
       "Users and roles",
       "Systems",
       "Settings",
     ]) {
       expect(within(adminNav).getByText(label)).toBeDefined();
     }
+    expect(within(adminNav).queryByText("Catalog management")).toBeNull();
     expect(
       screen.getByText(
         "There is only one admin. Add a second one so that someone can approve your requests.",
@@ -201,6 +218,20 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     expect(adminSystemsRequests).toBe(0);
   });
 
+  it("links to My access from forbidden and unknown pages", async () => {
+    mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
+    const destinations = [];
+
+    for (const path of ["/admin/systems", "/missing-section"]) {
+      renderShellApp(path);
+      const action = await screen.findByRole("link", { name: "Go to My access" });
+      destinations.push(action.getAttribute("href"));
+      cleanup();
+    }
+
+    expect(destinations).toEqual(["/access", "/access"]);
+  });
+
   it("displays distinct messages for each sign-in denied reason without navigation", async () => {
     const cases: Array<[string, string]> = [
       ["person_disabled", "Account is disabled. Contact an admin."],
@@ -219,7 +250,7 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
         expect(screen.getByText(expectedText)).toBeDefined();
       });
       expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeDefined();
+      expect(await screen.findByRole("button", { name: "Sign in with SSO (Demo)" })).toBeDefined();
       cleanup();
 
       renderShellApp(`/login?error=${reason}`);
@@ -252,13 +283,16 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
         }
         return HttpResponse.json({ items: [] });
       }),
+      http.get("*/api/auth/providers", () =>
+        HttpResponse.json({ providers: [{ id: "google", name: "Google" }] }),
+      ),
       http.post("*/api/auth/sign-in/social", async ({ request }) => {
         const body = (await request.json()) as {
           provider?: string;
           callbackURL?: string;
           errorCallbackURL?: string;
         };
-        expect(body.provider).toBe("keycloak");
+        expect(body.provider).toBe("google");
         expect(body.callbackURL).toBe("/admin/systems?q=key");
         expect(body.errorCallbackURL).toBe("/login");
         socialSignInCalls += 1;
@@ -299,10 +333,10 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     await waitFor(() => {
       expect(onUnauth).toHaveBeenCalled();
       expect(screen.getByText("Session expired")).toBeDefined();
-      expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeDefined();
+      expect(screen.getByRole("button", { name: "Sign in with SSO (Google)" })).toBeDefined();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO (Google)" }));
 
     await waitFor(() => {
       expect(socialSignInCalls).toBe(1);
@@ -371,7 +405,7 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     );
   });
 
-  it("allows resource owners read-only access to /admin/catalog and blocks regular users and /admin/catalog/new", async () => {
+  it("allows resource owners read-only access to /admin/catalog, shows regular users the catalog and blocks /admin/catalog/new", async () => {
     let adminCatalogRequests = 0;
     mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
     mockServer.use(
@@ -381,10 +415,12 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       }),
     );
 
-    renderShellApp("/admin/catalog");
+    const employee = renderShellApp("/admin/catalog");
     await waitFor(() => {
-      expect(screen.getByText("No access")).toBeDefined();
+      expect(employee.router.state.location.pathname).toBe("/catalog");
     });
+    expect(await screen.findByRole("heading", { name: "Access catalog" })).toBeDefined();
+    expect(screen.queryByText("No access")).toBeNull();
     expect(adminCatalogRequests).toBe(0);
 
     cleanup();

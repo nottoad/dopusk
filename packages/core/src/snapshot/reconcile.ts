@@ -1,8 +1,17 @@
 import type { ExternalMember, ExternalObject } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
+import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import {
+  composeFullName,
+  type LockedSyncPerson,
+  lockSyncPeople,
+  type PersonNameFormat,
+  type ProfileSyncItem,
+  syncPersonProfiles,
+} from "../people/sync";
 
 export interface ApplySystemSnapshotInput {
   systemId: string | number;
@@ -10,7 +19,13 @@ export interface ApplySystemSnapshotInput {
   identitySystemCode: string;
   objects: readonly ExternalObject[];
   membersByGroup: ReadonlyMap<string, readonly ExternalMember[]>;
+  // How the identity system writes a full name into first and last name; defaults to "lastFirst".
+  nameFormat?: PersonNameFormat;
+  // Timestamp captured before reading from the target system; defaults to clock.now().
+  observedAt?: Date;
   clock: Clock;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
 }
 
 interface SnapshotApplyCounts {
@@ -20,7 +35,8 @@ interface SnapshotApplyCounts {
   memberships: number;
   accountsCreated: number;
   accountsLinked: number;
-  peopleEnriched: number;
+  peopleUpdated: number;
+  peopleEmailConflicts: number;
 }
 
 export interface ApplySystemSnapshotResult {
@@ -48,12 +64,23 @@ interface ParsedAccountSnapshot {
   login: string | null;
   email: string | null;
   sub: string | null;
+  fullName: string | null;
   title: string | null;
   team: string | null;
 }
 
 const INSERT_BATCH_SIZE = 500;
 const MAX_FAVICON_BYTES = 65_536;
+const MAX_SNAPSHOT_LOCK_ATTEMPTS = 10;
+
+class RetrySnapshotWithPeopleError extends Error {
+  readonly personIds: readonly string[];
+
+  constructor(personIds: readonly string[]) {
+    super("Retry snapshot after pre-locking discovered people");
+    this.personIds = personIds;
+  }
+}
 
 function nonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") {
@@ -71,15 +98,23 @@ function normalizedEmail(value: unknown): string | null {
 function parseAccountSnapshot(
   obj: ExternalObject,
   isIdentitySystem: boolean,
+  nameFormat: PersonNameFormat,
 ): ParsedAccountSnapshot {
   const attrs = obj.attrs;
   const login = nonEmptyString(attrs.login) ?? nonEmptyString(obj.name);
   const rawEmail = normalizedEmail(attrs.email);
   // Sign-in system accounts may link by email only when the IdP marks the address verified.
-  const email = isIdentitySystem && attrs.emailVerified !== true ? null : rawEmail;
-  const sub = isIdentitySystem
-    ? obj.externalId
-    : (nonEmptyString(attrs.externUid) ?? nonEmptyString(attrs.sub));
+  const external = attrs.external === true;
+  const email = external || (isIdentitySystem && attrs.emailVerified !== true) ? null : rawEmail;
+  const sub = external
+    ? null
+    : isIdentitySystem
+      ? obj.externalId
+      : (nonEmptyString(attrs.externUid) ?? nonEmptyString(attrs.sub));
+  const fullName =
+    isIdentitySystem && !external
+      ? composeFullName(attrs.firstName, attrs.lastName, nameFormat)
+      : null;
   const title = isIdentitySystem ? nonEmptyString(attrs.title) : null;
   const team = isIdentitySystem ? nonEmptyString(obj.attrs.team) : null;
 
@@ -88,6 +123,7 @@ function parseAccountSnapshot(
     login,
     email,
     sub,
+    fullName,
     title,
     team,
   };
@@ -249,25 +285,53 @@ async function resolveEmailToPersonsMap(
   return map;
 }
 
-async function reconcileSnapshotAccounts(
+interface ReconcileAccountsResult {
+  accountsCreated: number;
+  accountsLinked: number;
+  peopleUpdated: number;
+  peopleEmailConflicts: number;
+}
+
+interface ReconcileAccountsContext {
+  systemId: string;
+  systemCode: string;
+  identitySystemCode: string;
+  isIdentitySystem: boolean;
+  nameFormat: PersonNameFormat;
+  clock: Clock;
+  correlationId: string;
+  secretValues?: readonly string[];
+}
+
+interface ExistingExternalAccountRow {
+  id: string;
+  external_id: string;
+  login: string | null;
+  person_id: string | null;
+}
+
+async function readExistingAccounts(
   trx: Transaction<DB>,
   systemId: string,
-  identitySystemCode: string,
-  isIdentitySystem: boolean,
-  accountObjects: readonly ExternalObject[],
-): Promise<{ accountsCreated: number; accountsLinked: number; peopleEnriched: number }> {
-  if (accountObjects.length === 0) {
-    return { accountsCreated: 0, accountsLinked: 0, peopleEnriched: 0 };
-  }
-
-  const parsed = accountObjects.map((obj) => parseAccountSnapshot(obj, isIdentitySystem));
-  const existingRows = await trx
+  lock: boolean,
+): Promise<ExistingExternalAccountRow[]> {
+  const query = trx
     .selectFrom("external_account")
     .select(["id", "external_id", "login", "person_id"])
     .where("system_id", "=", systemId)
-    .forUpdate()
-    .execute();
+    .orderBy("id");
+  return (lock ? query.forUpdate() : query).execute();
+}
 
+async function resolveAccountTargets(
+  trx: Transaction<DB>,
+  identitySystemCode: string,
+  parsed: readonly ParsedAccountSnapshot[],
+  existingRows: readonly ExistingExternalAccountRow[],
+): Promise<{
+  existingByExternalId: Map<string, ExistingExternalAccountRow>;
+  resolvedPersonByExternalId: Map<string, string | null>;
+}> {
   const existingByExternalId = new Map(existingRows.map((row) => [row.external_id, row]));
   const linkedPersonIdsInSystem = new Set<string>();
   for (const row of existingRows) {
@@ -290,8 +354,6 @@ async function reconcileSnapshotAccounts(
 
   const subToPersonId = await resolveSubToPersonMap(trx, identitySystemCode, subsToResolve);
   const resolvedPersonByExternalId = new Map<string, string | null>();
-  let accountsCreated = 0;
-  let accountsLinked = 0;
 
   // Pass 1: preserve existing links and resolve new links by identity system sub first.
   const pass2Accounts: ParsedAccountSnapshot[] = [];
@@ -299,13 +361,6 @@ async function reconcileSnapshotAccounts(
     const existing = existingByExternalId.get(acc.externalId);
     if (existing && existing.person_id !== null) {
       resolvedPersonByExternalId.set(acc.externalId, existing.person_id);
-      if (acc.login !== null && acc.login !== existing.login) {
-        await trx
-          .updateTable("external_account")
-          .set({ login: acc.login })
-          .where("id", "=", existing.id)
-          .execute();
-      }
       continue;
     }
 
@@ -313,29 +368,6 @@ async function reconcileSnapshotAccounts(
     if (bySub !== undefined && !linkedPersonIdsInSystem.has(bySub)) {
       linkedPersonIdsInSystem.add(bySub);
       resolvedPersonByExternalId.set(acc.externalId, bySub);
-      accountsLinked += 1;
-      if (existing) {
-        await trx
-          .updateTable("external_account")
-          .set({
-            person_id: bySub,
-            ...(acc.login !== null ? { login: acc.login } : {}),
-          })
-          .where("id", "=", existing.id)
-          .execute();
-      } else {
-        await trx
-          .insertInto("external_account")
-          .values({
-            system_id: systemId,
-            external_id: acc.externalId,
-            login: acc.login,
-            person_id: bySub,
-            created_by_dopusk: false,
-          })
-          .execute();
-        accountsCreated += 1;
-      }
       continue;
     }
 
@@ -357,7 +389,6 @@ async function reconcileSnapshotAccounts(
   const emailToPersons = await resolveEmailToPersonsMap(trx, emailsToResolve);
 
   for (const acc of pass2Accounts) {
-    const existing = existingByExternalId.get(acc.externalId);
     let targetPersonId: string | null = null;
     if (acc.email !== null && emailCountInPass2.get(acc.email) === 1) {
       const matches = emailToPersons.get(acc.email);
@@ -369,20 +400,121 @@ async function reconcileSnapshotAccounts(
         }
       }
     }
-
     resolvedPersonByExternalId.set(acc.externalId, targetPersonId);
+  }
+
+  return { existingByExternalId, resolvedPersonByExternalId };
+}
+
+function buildProfileSyncItems(
+  parsed: readonly ParsedAccountSnapshot[],
+  resolvedPersonByExternalId: ReadonlyMap<string, string | null>,
+  systemCode: string,
+): ProfileSyncItem[] {
+  return parsed.flatMap((acc) => {
+    const personId = resolvedPersonByExternalId.get(acc.externalId);
+    return personId
+      ? [
+          {
+            personId,
+            systemCode,
+            accountExternalId: acc.externalId,
+            profile: {
+              email: acc.email,
+              fullName: acc.fullName,
+              title: acc.title,
+              team: acc.team,
+            },
+          },
+        ]
+      : [];
+  });
+}
+
+async function reconcileSnapshotAccounts(
+  trx: Transaction<DB>,
+  ctx: ReconcileAccountsContext,
+  accountObjects: readonly ExternalObject[],
+  forceLockPersonIds?: ReadonlySet<string>,
+): Promise<ReconcileAccountsResult> {
+  const { systemId, identitySystemCode, isIdentitySystem } = ctx;
+  if (accountObjects.length === 0) {
+    return { accountsCreated: 0, accountsLinked: 0, peopleUpdated: 0, peopleEmailConflicts: 0 };
+  }
+
+  const parsed = accountObjects.map((obj) =>
+    parseAccountSnapshot(obj, isIdentitySystem, ctx.nameFormat),
+  );
+
+  // Lock all potential people before external_account, in the same order as other writers.
+  let lockedPeople: ReadonlyMap<string, LockedSyncPerson> | undefined;
+  if (isIdentitySystem) {
+    const previewRows = await readExistingAccounts(trx, systemId, false);
+    const previewTargets = await resolveAccountTargets(
+      trx,
+      identitySystemCode,
+      parsed,
+      previewRows,
+    );
+    const emails = [...new Set(parsed.map((acc) => acc.email).filter((email) => email !== null))];
+    const emailCandidates = await resolveEmailToPersonsMap(trx, emails);
+    const candidateIds = new Set(forceLockPersonIds);
+    for (const row of previewRows) {
+      if (row.person_id !== null) candidateIds.add(row.person_id);
+    }
+    for (const id of previewTargets.resolvedPersonByExternalId.values()) {
+      if (id !== null) candidateIds.add(id);
+    }
+    for (const ids of emailCandidates.values()) {
+      for (const id of ids) candidateIds.add(id);
+    }
+    lockedPeople = await lockSyncPeople(trx, [...candidateIds]);
+  }
+
+  const existingRows = await readExistingAccounts(trx, systemId, true);
+  const { existingByExternalId, resolvedPersonByExternalId } = await resolveAccountTargets(
+    trx,
+    identitySystemCode,
+    parsed,
+    existingRows,
+  );
+
+  const finalSyncItems = isIdentitySystem
+    ? buildProfileSyncItems(parsed, resolvedPersonByExternalId, ctx.systemCode)
+    : [];
+  if (isIdentitySystem && lockedPeople !== undefined) {
+    const missingIds = new Set<string>();
+    for (const row of existingRows) {
+      if (row.person_id !== null && !lockedPeople.has(row.person_id)) missingIds.add(row.person_id);
+    }
+    for (const item of finalSyncItems) {
+      if (!lockedPeople.has(item.personId)) missingIds.add(item.personId);
+    }
+    if (missingIds.size > 0) {
+      // Retry in a new transaction to preserve person -> external_account lock order.
+      throw new RetrySnapshotWithPeopleError([...missingIds]);
+    }
+  }
+
+  let accountsCreated = 0;
+  let accountsLinked = 0;
+  for (const acc of parsed) {
+    const existing = existingByExternalId.get(acc.externalId);
+    const resolvedPersonId = resolvedPersonByExternalId.get(acc.externalId) ?? null;
     if (existing) {
-      if (targetPersonId !== null || (acc.login !== null && acc.login !== existing.login)) {
+      const newPersonId = existing.person_id === null ? resolvedPersonId : null;
+      const newLogin = acc.login !== null && acc.login !== existing.login ? acc.login : null;
+      if (newPersonId !== null || newLogin !== null) {
         await trx
           .updateTable("external_account")
           .set({
-            ...(targetPersonId !== null ? { person_id: targetPersonId } : {}),
-            ...(acc.login !== null ? { login: acc.login } : {}),
+            ...(newPersonId !== null ? { person_id: newPersonId } : {}),
+            ...(newLogin !== null ? { login: newLogin } : {}),
           })
           .where("id", "=", existing.id)
           .execute();
       }
-      if (targetPersonId !== null) {
+      if (newPersonId !== null) {
         accountsLinked += 1;
       }
     } else {
@@ -392,75 +524,31 @@ async function reconcileSnapshotAccounts(
           system_id: systemId,
           external_id: acc.externalId,
           login: acc.login,
-          person_id: targetPersonId,
+          person_id: resolvedPersonId,
           created_by_dopusk: false,
         })
         .execute();
       accountsCreated += 1;
-      if (targetPersonId !== null) {
+      if (resolvedPersonId !== null) {
         accountsLinked += 1;
       }
     }
   }
 
-  let peopleEnriched = 0;
+  let peopleUpdated = 0;
+  let peopleEmailConflicts = 0;
   if (isIdentitySystem) {
-    const enrichCandidates = parsed.filter(
-      (acc) =>
-        (acc.title !== null || acc.team !== null) &&
-        resolvedPersonByExternalId.get(acc.externalId) !== null &&
-        resolvedPersonByExternalId.get(acc.externalId) !== undefined,
-    );
-    const personIds = [
-      ...new Set(
-        enrichCandidates
-          .map((acc) => resolvedPersonByExternalId.get(acc.externalId))
-          .filter((id): id is string => id !== null && id !== undefined),
-      ),
-    ];
-
-    if (personIds.length > 0) {
-      const personRows = await trx
-        .selectFrom("person")
-        .select(["id", "title", "team"])
-        .where("id", "in", personIds)
-        .forUpdate()
-        .execute();
-      const personById = new Map(personRows.map((row) => [row.id, row]));
-
-      for (const acc of enrichCandidates) {
-        const personId = resolvedPersonByExternalId.get(acc.externalId);
-        if (!personId) continue;
-        const person = personById.get(personId);
-        if (!person) continue;
-
-        const nextTitle =
-          acc.title !== null && (person.title === null || person.title.trim() === "")
-            ? acc.title
-            : undefined;
-        const nextTeam =
-          acc.team !== null && (person.team === null || person.team.trim() === "")
-            ? acc.team
-            : undefined;
-
-        if (nextTitle !== undefined || nextTeam !== undefined) {
-          await trx
-            .updateTable("person")
-            .set({
-              ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-              ...(nextTeam !== undefined ? { team: nextTeam } : {}),
-            })
-            .where("id", "=", personId)
-            .execute();
-          if (nextTitle !== undefined) person.title = nextTitle;
-          if (nextTeam !== undefined) person.team = nextTeam;
-          peopleEnriched += 1;
-        }
-      }
-    }
+    const synced = await syncPersonProfiles(trx, finalSyncItems, {
+      clock: ctx.clock,
+      correlationId: ctx.correlationId,
+      secretValues: ctx.secretValues,
+      lockedPeople,
+    });
+    peopleUpdated = synced.updated;
+    peopleEmailConflicts = synced.emailConflicts;
   }
 
-  return { accountsCreated, accountsLinked, peopleEnriched };
+  return { accountsCreated, accountsLinked, peopleUpdated, peopleEmailConflicts };
 }
 
 export async function applySystemSnapshot(
@@ -468,58 +556,87 @@ export async function applySystemSnapshot(
   input: ApplySystemSnapshotInput,
 ): Promise<ApplySystemSnapshotResult> {
   const systemId = String(input.systemId);
-  const snapshotAt = input.clock.now();
+  const snapshotAt = input.observedAt ?? input.clock.now();
   const isIdentitySystem = input.systemCode === input.identitySystemCode;
   const { rows, accountObjects, counts } = buildSnapshotRows(input.objects, input.membersByGroup);
-
-  const accountStats = await db.transaction().execute(async (trx) => {
-    const system = await trx
-      .selectFrom("target_system")
-      .select(["id"])
-      .where("id", "=", systemId)
-      .forUpdate()
-      .executeTakeFirst();
-
-    if (!system) {
-      throw new AppError("not_found", `Target system ${systemId} not found`);
-    }
-
-    await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
-
-    for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
-      const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
-      await trx
-        .insertInto("external_object")
-        .values(
-          batch.map((row) => ({
-            system_id: systemId,
-            kind: row.kind,
-            external_id: row.external_id,
-            parent_external_id: row.parent_external_id,
-            name: row.name,
-            attrs: row.attrs,
-            seen_at: snapshotAt,
-          })),
-        )
-        .execute();
-    }
-
-    return reconcileSnapshotAccounts(
-      trx,
-      systemId,
-      input.identitySystemCode,
-      isIdentitySystem,
-      accountObjects,
-    );
-  });
-
-  return {
-    snapshotAt,
-    counts: {
-      ...counts,
-      ...accountStats,
-    },
+  const accountsContext: ReconcileAccountsContext = {
+    systemId,
+    systemCode: input.systemCode,
+    identitySystemCode: input.identitySystemCode,
+    isIdentitySystem,
+    nameFormat: input.nameFormat ?? "lastFirst",
+    clock: input.clock,
+    correlationId: crypto.randomUUID(),
+    secretValues: input.secretValues,
   };
+
+  const forceLockPersonIds = new Set<string>();
+  for (let attempt = 1; attempt <= MAX_SNAPSHOT_LOCK_ATTEMPTS; attempt += 1) {
+    let committedTrx: Transaction<DB> | undefined;
+    try {
+      const accountStats = await db.transaction().execute(async (trx) => {
+        committedTrx = trx;
+        const system = await trx
+          .selectFrom("target_system")
+          .select(["id"])
+          .where("id", "=", systemId)
+          .forNoKeyUpdate()
+          .executeTakeFirst();
+
+        if (!system) {
+          throw new AppError("not_found", `Target system ${systemId} not found`);
+        }
+
+        await trx.deleteFrom("external_object").where("system_id", "=", systemId).execute();
+
+        for (let idx = 0; idx < rows.length; idx += INSERT_BATCH_SIZE) {
+          const batch = rows.slice(idx, idx + INSERT_BATCH_SIZE);
+          await trx
+            .insertInto("external_object")
+            .values(
+              batch.map((row) => ({
+                system_id: systemId,
+                kind: row.kind,
+                external_id: row.external_id,
+                parent_external_id: row.parent_external_id,
+                name: row.name,
+                attrs: row.attrs,
+                seen_at: snapshotAt,
+              })),
+            )
+            .execute();
+        }
+
+        return reconcileSnapshotAccounts(trx, accountsContext, accountObjects, forceLockPersonIds);
+      });
+      if (committedTrx) {
+        flushTransactionAuditLogs(committedTrx, input.logger);
+      }
+      return {
+        snapshotAt,
+        counts: {
+          ...counts,
+          ...accountStats,
+        },
+      };
+    } catch (error) {
+      if (committedTrx) {
+        discardTransactionAuditLogs(committedTrx);
+      }
+      if (error instanceof RetrySnapshotWithPeopleError) {
+        if (attempt < MAX_SNAPSHOT_LOCK_ATTEMPTS) {
+          for (const id of error.personIds) {
+            forceLockPersonIds.add(id);
+          }
+          continue;
+        }
+        throw new AppError("conflict", "Snapshot profile sync exceeded lock retry limit");
+      }
+      throw error;
+    }
+  }
+
+  throw new AppError("conflict", "Snapshot profile sync exceeded lock retry limit");
 }
 
 export async function saveSystemFavicon(

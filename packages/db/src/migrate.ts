@@ -99,6 +99,14 @@ export async function migrateToLatest<T>(
       migrationFolder,
     }),
   });
+  const migrations = await migrator.getMigrations();
+  const latestApplied = migrations.filter(({ executedAt }) => executedAt !== undefined).at(-1);
+  const firstPending = migrations.find(({ executedAt }) => executedAt === undefined);
+  if (latestApplied && firstPending && firstPending.name < latestApplied.name) {
+    throw new Error(
+      `Migration ${firstPending.name} sorts before the latest applied migration ${latestApplied.name}. Assign it a new number above the applied migrations.`,
+    );
+  }
 
   const { error, results } = await migrator.migrateToLatest();
   if (error) {

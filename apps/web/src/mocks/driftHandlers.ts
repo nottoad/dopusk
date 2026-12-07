@@ -1,5 +1,6 @@
 import type {
   DriftItem,
+  OutboxOperation,
   PersonDirectoryItem,
   ReconcileMode,
   ReconcileRun,
@@ -69,7 +70,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "extra",
       entitlement: {
         id: 10,
-        code: "grafana-editors",
+        code: "grafana-editor",
         name: "Dashboard Editor",
         system: KEYCLOAK_SYS,
       },
@@ -95,6 +96,8 @@ function createInitialDriftItems(): DriftItem[] {
     createDriftItem({
       id: 402,
       kind: "extra",
+      managedBy: "leads",
+      actualLevel: "developer",
       entitlement: {
         id: 14,
         code: "backend-developers",
@@ -128,6 +131,8 @@ function createInitialDriftItems(): DriftItem[] {
         externalId: "kc-user-contractor",
         login: "ext.contractor",
         email: "contractor@example.org",
+        sourceState: "disabled_in_source",
+        openExtraCount: 1,
       },
       person: undefined,
       runId: 801,
@@ -198,7 +203,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "missing",
       entitlement: {
         id: 10,
-        code: "grafana-editors",
+        code: "grafana-editor",
         name: "Dashboard Editor",
         system: KEYCLOAK_SYS,
       },
@@ -250,6 +255,25 @@ function createInitialDriftItems(): DriftItem[] {
       runId: 802,
       detectedAt: "2026-11-27T12:10:00Z",
       isOwnAccount: true,
+    }),
+    createDriftItem({
+      id: 408,
+      kind: "object",
+      entitlement: {
+        id: 10,
+        code: "grafana-editor",
+        name: "Dashboard Editor",
+        system: KEYCLOAK_SYS,
+      },
+      effectiveMode: "enforce",
+      account: undefined,
+      person: undefined,
+      object: {
+        missingRoles: ["realm:dashboard-editor"],
+        extraRoles: ["client:dashboards:writer"],
+      },
+      runId: 801,
+      detectedAt: "2026-11-27T09:15:00Z",
     }),
     createDriftItem({
       id: 391,
@@ -419,6 +443,7 @@ function createInitialRuns(): ReconcileRun[] {
       entitlementsChecked: 14,
       extraFound: 2,
       missingFound: 1,
+      objectFound: 1,
       enforced: 2,
     }),
     createReconcileRun({
@@ -474,7 +499,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
   let driftItems = createInitialDriftItems();
   const runs = createInitialRuns();
   let nextTaskId = 3200;
-  const tasks = new Map<number, { driftId: number; polls: number }>();
+  const tasks = new Map<number, { driftId: number; polls: number; operation: OutboxOperation }>();
 
   return [
     http.get("*/api/drift", ({ request }) => {
@@ -482,13 +507,15 @@ export function createDriftDevHandlers(): HttpHandler[] {
       const url = new URL(request.url);
       const system = url.searchParams.get("system");
       const kind = url.searchParams.get("kind");
+      const managedBy = url.searchParams.get("managedBy");
       const entitlement = url.searchParams.get("entitlement");
       const openParam = url.searchParams.get("open");
 
       const items = driftItems.filter((item) => {
-        if (system && item.entitlement.system.code !== system) return false;
+        if (system && item.system.code !== system) return false;
         if (kind && item.kind !== kind) return false;
-        if (entitlement && String(item.entitlement.id) !== entitlement) return false;
+        if (managedBy && item.managedBy !== managedBy) return false;
+        if (entitlement && String(item.entitlement?.id ?? "") !== entitlement) return false;
         if (openParam === "true" && item.resolution) return false;
         if (openParam === "false" && !item.resolution) return false;
         return true;
@@ -530,7 +557,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
       const systems = [KEYCLOAK_SYS, GITLAB_SYS, GRAFANA_SYS].map((sys) => {
         const lastRun = runs.find((r) => r.system.code === sys.code);
         const openDriftCount = driftItems.filter(
-          (d) => !d.resolution && d.entitlement.system.code === sys.code,
+          (d) => !d.resolution && d.system.code === sys.code,
         ).length;
         return {
           system: sys,
@@ -563,7 +590,10 @@ export function createDriftDevHandlers(): HttpHandler[] {
           {
             code: "conflict",
             message: "Cannot accept this item",
-            details: { reason: "missing_not_acceptable" },
+            details: {
+              reason:
+                current.kind === "object" ? "object_not_acceptable" : "missing_not_acceptable",
+            },
           },
           { status: 409 },
         );
@@ -598,8 +628,46 @@ export function createDriftDevHandlers(): HttpHandler[] {
       }
       const taskId = nextTaskId;
       nextTaskId += 1;
-      tasks.set(taskId, { driftId: id, polls: 0 });
+      const operation =
+        current.kind === "object"
+          ? "apply_entitlement"
+          : current.kind === "missing"
+            ? "sync_grant"
+            : "resolve_drift";
+      tasks.set(taskId, { driftId: id, polls: 0, operation });
       return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    http.post("*/api/drift/accounts/:id/enforce", ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const accountId = Number(params.id);
+      const openExtra = driftItems.filter(
+        (item) => item.kind === "extra" && !item.resolution && item.account?.id === accountId,
+      );
+      if (openExtra.some((item) => item.isOwnAccount)) {
+        return HttpResponse.json(
+          { code: "forbidden", message: "Own account", details: { reason: "own_account" } },
+          { status: 403 },
+        );
+      }
+      if (openExtra.length === 0) {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "No open extra drift items for this account",
+            details: { reason: "already_resolved" },
+          },
+          { status: 409 },
+        );
+      }
+      const started: Array<{ driftId: number; taskId: number }> = [];
+      for (const item of openExtra) {
+        const taskId = nextTaskId;
+        nextTaskId += 1;
+        tasks.set(taskId, { driftId: item.id, polls: 0, operation: "resolve_drift" });
+        started.push({ driftId: item.id, taskId });
+      }
+      return HttpResponse.json({ tasks: started }, { status: 202 });
     }),
 
     http.get("*/api/tasks/:id", ({ params }) => {
@@ -609,7 +677,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
       if (!entry) return undefined;
       entry.polls += 1;
       const status = entry.polls >= 2 ? "done" : "queued";
-      if (status === "done") {
+      if (status === "done" && entry.operation !== "apply_entitlement") {
         driftItems = driftItems.map((item) =>
           item.id === entry.driftId
             ? {
@@ -624,7 +692,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
       return HttpResponse.json(
         createTaskResponse({
           id,
-          operation: "resolve_drift",
+          operation: entry.operation,
           status,
           finishedAt: status === "done" ? new Date().toISOString() : undefined,
         }),

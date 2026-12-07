@@ -1,8 +1,9 @@
-import type { AuditEvent } from "@dopusk/contract";
+import { type AuditEvent, positiveIdSchema } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
-import { Avatar, Button } from "@dopusk/ui";
+import { Button } from "@dopusk/ui";
 import { Link } from "@tanstack/react-router";
 import { useI18n } from "../../lib/i18n";
+import { type EntityLinkViewer, linkInText, PersonLink } from "../links";
 import {
   formatAuditFields,
   formatDetailValue,
@@ -34,12 +35,25 @@ const HANDLED_DETAIL_KEYS = new Set([
 
 const SECRET_KEY_RE = /secret|token|password|credential|private|apikey|api_key/i;
 
+export function getAuditHolder(details: AuditEvent["details"], t: ReturnType<typeof useI18n>["t"]) {
+  const name = readNonEmptyString(details.personName);
+  const login = readNonEmptyString(details.personLogin);
+  const value = details.personId;
+  const id = positiveIdSchema.safeParse(
+    typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,
+  ).data;
+  const label = name && login ? `${name} (${login})` : (name ?? login);
+  const fullName = label ?? (id ? t("audit.object.numberPrefix", { id }) : undefined);
+  return fullName ? { id, fullName } : undefined;
+}
+
 export interface AuditExpandedDetailsProps {
   event: AuditEvent;
+  viewer: EntityLinkViewer;
   onShowRelated: (correlationId: string) => void;
 }
 
-export function AuditExpandedDetails({ event, onShowRelated }: AuditExpandedDetailsProps) {
+export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpandedDetailsProps) {
   const { t, locale } = useI18n();
   const { details } = event;
 
@@ -48,12 +62,21 @@ export function AuditExpandedDetails({ event, onShowRelated }: AuditExpandedDeta
   const reasonText = resolveAuditReason(details, locale);
   const commentText = readNonEmptyString(details.comment);
   const approvedBy = readNonEmptyString(details.approvedBy);
-  const personName = readNonEmptyString(details.personName);
-  const personLogin = readNonEmptyString(details.personLogin);
-  const holderLabel =
-    personName && personLogin
-      ? `${personName} (${personLogin})`
-      : (personName ?? personLogin ?? null);
+  const holder = getAuditHolder(details, t);
+  const isAgent = event.actorKind === "agent";
+  const actor = (
+    <PersonLink
+      person={{
+        id: event.actorId,
+        fullName: event.actorLogin,
+        kind: isAgent ? "service" : undefined,
+      }}
+      viewer={viewer}
+      variant="inline"
+      avatarSize={24}
+      className={isAgent ? undefined : "mono13"}
+    />
+  );
 
   const isExtension = isExtensionAuditEvent(event);
   const beforeVal = details.before !== undefined ? details.before : details.previousExpiry;
@@ -93,16 +116,10 @@ export function AuditExpandedDetails({ event, onShowRelated }: AuditExpandedDeta
           <dd>
             {event.actorKind === "system" ? (
               <span>{t("audit.detail.performedByAuto", { login: event.actorLogin })}</span>
-            ) : event.actorKind === "agent" ? (
-              <span className="row gap-ui-8">
-                <Avatar seed={event.actorLogin} kind="service" size={24} />
-                <span>{t("audit.detail.performedByAgent", { login: event.actorLogin })}</span>
-              </span>
+            ) : isAgent ? (
+              linkInText(t("audit.detail.performedByAgent"), "login", actor)
             ) : (
-              <span className="row gap-ui-8">
-                <Avatar seed={event.actorLogin} kind="person" size={24} />
-                <span className="mono13">{event.actorLogin}</span>
-              </span>
+              actor
             )}
           </dd>
         </div>
@@ -123,10 +140,12 @@ export function AuditExpandedDetails({ event, onShowRelated }: AuditExpandedDeta
           </dd>
         </div>
 
-        {holderLabel ? (
+        {holder ? (
           <div>
             <dt>{t("audit.detail.holder")}</dt>
-            <dd>{holderLabel}</dd>
+            <dd>
+              <PersonLink person={holder} viewer={viewer} variant="inline" />
+            </dd>
           </div>
         ) : null}
 

@@ -1,0 +1,24 @@
+---
+import { renderArchDiagram } from "../arch-diagram.ts";
+import type { Messages } from "../messages/types.ts";
+import { repoUrl } from "../site.ts";
+import InlineCode from "./InlineCode.astro";
+import SectionHeading from "./SectionHeading.astro";
+
+interface Props {
+  runs: Messages["runs"];
+}
+
+const { runs } = Astro.props;
+---
+
+<section id="how-it-runs" class="site-band" aria-labelledby="how-it-runs-h">
+  <div class="site-wrap site-stack">
+    <SectionHeading id="how-it-runs" eyebrow={runs.eyebrow} title={runs.title} lead={runs.lead} split />
+    <Fragment set:html={renderArchDiagram(runs.arch)} />
+    <ul class="site-facts">
+      {runs.facts.map((fact) => <li class="site-fact"><InlineCode text={fact} /></li>)}
+    </ul>
+    <p class="site-link-row"><a class="site-link" href={repoUrl(runs.link.path)}>{runs.link.label}</a></p>
+  </div>
+</section>

@@ -1,9 +1,14 @@
+import { GITHUB_CONNECTOR_TYPE } from "@dopusk/connector-github/schema";
+import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
+import { SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca/schema";
 import {
   type AdminEntitlementDetail,
   type ApprovalClass,
   approvalClassSchema,
   type ConnectorErrorReason,
   type ExternalRef,
+  type ManagedBy,
+  managedBySchema,
   type OwnerPerson,
   type PersonDirectoryItem,
   type ReconcileMode,
@@ -44,15 +49,45 @@ import {
   systemObjectsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
+import { GitLabLevelFields, ReconciliationFields } from "../catalog-admin/CatalogAccessFields";
 import {
   countRemovedKeycloakRoles,
   extractKeycloakRoles,
-  getModeLabel,
+  getMembershipFields,
   isApplyPending,
 } from "../catalog-admin/CatalogAdminShared";
 import { CatalogDetailsField } from "../catalog-admin/CatalogDetailsField";
+import {
+  type CatalogTagDraft,
+  CatalogTagInput,
+  catalogTagDraftSchema,
+  catalogTagErrorText,
+  changedCatalogTags,
+} from "../catalog-admin/CatalogTagInput";
+import { catalogSnapshotObjectsQueryOptions } from "../catalog-admin/catalogSnapshotObjects";
+import { GitHubCatalogFields } from "../catalog-admin/GitHubCatalogFields";
+import { githubCatalogIssues, githubExternalRef } from "../catalog-admin/githubCatalogModel";
 import { KeycloakGroupSection } from "../catalog-admin/KeycloakGroupSection";
+import { KubernetesCatalogFields } from "../catalog-admin/KubernetesCatalogFields";
+import {
+  kubernetesCatalogIssues,
+  kubernetesExternalRef,
+} from "../catalog-admin/kubernetesCatalogModel";
 import { OwnerPicker } from "../catalog-admin/OwnerPicker";
+import {
+  type ResourceLinkDraft,
+  ResourceLinkField,
+  resourceLinkDraftError,
+  resourceLinkDraftSchema,
+} from "../catalog-admin/ResourceLinkField";
+import { SshCatalogFields } from "../catalog-admin/SshCatalogFields";
+import {
+  buildSshPrincipal,
+  getSshCatalogError,
+  type SshCatalogDraft,
+  splitSshPrincipal,
+  sshCatalogFieldsSchema,
+} from "../catalog-admin/sshCatalogModel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -67,7 +102,9 @@ export interface ResourceEditTabProps {
 interface EditFormValues {
   name: string;
   description: string;
+  tags: CatalogTagDraft;
   details: string;
+  resourceLink: ResourceLinkDraft;
   isRequestable: boolean;
   approvalClass: ApprovalClass;
   approvalsChoice: "class" | "1" | "2";
@@ -75,21 +112,21 @@ interface EditFormValues {
   defaultTermDays: string;
   maxTermDays: string;
   externalObject: string;
+  ssh: SshCatalogDraft;
   realmRoles: string[];
   clientRoles: Record<string, string[]>;
-  gitlabAccessLevel: string;
+  gitlabLevel: string;
+  gitlabMaxLevel: string;
+  githubLevel: string;
+  githubMaxLevel: string;
+  kubernetesLevel: string;
+  kubernetesMaxLevel: string;
+  managedBy: ManagedBy;
+  memberRole: string;
   reconcileMode: ReconcileMode;
 }
 
 type PendingEditConfirm = { kind: "enforce" } | { kind: "removeRoles"; affectedCount: number };
-
-const GITLAB_LEVELS = [
-  { value: "guest", label: "Guest" },
-  { value: "reporter", label: "Reporter" },
-  { value: "developer", label: "Developer" },
-  { value: "maintainer", label: "Maintainer" },
-  { value: "owner", label: "Owner" },
-] as const;
 
 function normalizeIsoTimestamp(value: string | Date | null | undefined): string | null {
   if (typeof value === "string") return value;
@@ -102,7 +139,9 @@ function buildEditValues(detail: AdminEntitlementDetail | undefined): EditFormVa
     return {
       name: "",
       description: "",
+      tags: { items: [], input: "" },
       details: "",
+      resourceLink: { linkMode: "auto", link: "" },
       isRequestable: true,
       approvalClass: "standard",
       approvalsChoice: "class",
@@ -110,23 +149,33 @@ function buildEditValues(detail: AdminEntitlementDetail | undefined): EditFormVa
       defaultTermDays: "30",
       maxTermDays: "90",
       externalObject: "",
+      ssh: splitSshPrincipal(""),
       realmRoles: [],
       clientRoles: {},
-      gitlabAccessLevel: "developer",
+      gitlabLevel: "developer",
+      gitlabMaxLevel: "",
+      githubLevel: "",
+      githubMaxLevel: "",
+      kubernetesLevel: "",
+      kubernetesMaxLevel: "",
+      managedBy: "dopusk",
+      memberRole: "MEMBER",
       reconcileMode: "observe",
     };
   }
 
   const kcRoles = extractKeycloakRoles(detail.externalRef);
-  const accessLevel =
-    typeof detail.externalRef.accessLevel === "string" && detail.externalRef.accessLevel.length > 0
-      ? detail.externalRef.accessLevel
+  const level =
+    typeof detail.externalRef.level === "string" && detail.externalRef.level.length > 0
+      ? detail.externalRef.level
       : "developer";
 
   return {
     name: detail.name,
     description: detail.description ?? "",
+    tags: { items: detail.tags, input: "" },
     details: detail.details ?? "",
+    resourceLink: { linkMode: detail.linkMode, link: detail.link ?? "" },
     isRequestable: detail.isRequestable,
     approvalClass: detail.approvalClass,
     approvalsChoice: detail.configuredApprovalsRequired
@@ -136,9 +185,17 @@ function buildEditValues(detail: AdminEntitlementDetail | undefined): EditFormVa
     defaultTermDays: String(detail.defaultTermDays ?? detail.term.defaultDays ?? 30),
     maxTermDays: String(detail.maxTermDays ?? detail.term.maxDays ?? 90),
     externalObject: detail.externalRef.object || detail.externalObject,
+    ssh: splitSshPrincipal(detail.externalRef.object || detail.externalObject),
     realmRoles: kcRoles.realmRoles,
     clientRoles: kcRoles.clientRoles,
-    gitlabAccessLevel: accessLevel,
+    gitlabLevel: level,
+    gitlabMaxLevel: detail.externalRef.maxLevel ?? "",
+    githubLevel: detail.externalRef.level ?? "",
+    githubMaxLevel: detail.externalRef.maxLevel ?? "",
+    kubernetesLevel: detail.externalRef.level ?? "",
+    kubernetesMaxLevel: detail.externalRef.maxLevel ?? "",
+    managedBy: detail.managedBy,
+    memberRole: detail.externalRef.memberRole === "MANAGER" ? "MANAGER" : "MEMBER",
     reconcileMode: detail.reconcileMode,
   };
 }
@@ -165,12 +222,24 @@ export function ResourceEditTab({
   const selectedSystem = systems.find((s) => s.code === detail?.system.code);
   const systemCode = detail?.system.code ?? "";
   const systemType = selectedSystem?.type ?? systemCode;
+  const isSshCa = systemType === SSH_CA_CONNECTOR_TYPE;
+  const sshConnection = isSshCa ? selectedSystem?.connection : undefined;
+  const isGitHub = systemType === GITHUB_CONNECTOR_TYPE;
+  const isKubernetes = systemType === KUBERNETES_CONNECTOR_TYPE;
+  const kubernetesConnection = isKubernetes ? selectedSystem?.connection : undefined;
+  const membershipFields = getMembershipFields(systemType);
   const systemCeiling = detail?.ceiling ?? selectedSystem?.effectiveCeiling ?? "observe";
 
-  const objectsQuery = useQuery({
+  const needsGroupSnapshot = isGitHub || isKubernetes;
+  const singlePageObjectsQuery = useQuery({
     ...systemObjectsQueryOptions(systemCode),
-    enabled: Boolean(systemCode),
+    enabled: Boolean(systemCode) && !needsGroupSnapshot,
   });
+  const groupObjectsQuery = useQuery({
+    ...catalogSnapshotObjectsQueryOptions(systemCode, "group"),
+    enabled: needsGroupSnapshot,
+  });
+  const objectsQuery = needsGroupSnapshot ? groupObjectsQuery : singlePageObjectsQuery;
 
   const updateMutation = useMutation(updateEntitlementMutationOptions());
   const setOwnersMutation = useMutation(setEntitlementOwnersMutationOptions());
@@ -202,20 +271,51 @@ export function ResourceEditTab({
         .object({
           name: z.string().trim().min(1, t("catalogAdmin.err.nameRequired")),
           description: z.string(),
+          tags: catalogTagDraftSchema,
           details: z.string().max(4000, t("catalogAdmin.err.detailsLength")),
+          resourceLink: resourceLinkDraftSchema,
           isRequestable: z.boolean(),
           approvalClass: approvalClassSchema,
           approvalsChoice: z.enum(["class", "1", "2"]),
           termPolicy: termPolicySchema,
           defaultTermDays: z.string(),
           maxTermDays: z.string(),
-          externalObject: z.string().trim().min(1, t("catalogAdmin.err.objectRequired")),
+          externalObject: z
+            .string()
+            .trim()
+            .min(isSshCa || isKubernetes || isGitHub ? 0 : 1, t("catalogAdmin.err.objectRequired")),
+          ssh: sshCatalogFieldsSchema,
           realmRoles: z.array(z.string()),
           clientRoles: z.record(z.string(), z.array(z.string())),
-          gitlabAccessLevel: z.string(),
+          gitlabLevel: z.string(),
+          gitlabMaxLevel: z.string(),
+          githubLevel: z.string(),
+          githubMaxLevel: z.string(),
+          kubernetesLevel: z.string(),
+          kubernetesMaxLevel: z.string(),
+          managedBy: managedBySchema,
+          memberRole: z.enum(["MEMBER", "MANAGER"]),
           reconcileMode: reconcileModeSchema,
         })
         .superRefine((val, ctx) => {
+          const linkError = resourceLinkDraftError(val.resourceLink);
+          if (linkError) {
+            ctx.addIssue({ code: "custom", path: ["resourceLink"], message: t(linkError) });
+          }
+          if (isSshCa) {
+            const error = getSshCatalogError(val.ssh, sshConnection);
+            if (error) ctx.addIssue({ code: "custom", path: ["ssh"], message: t(error) });
+          }
+          if (isGitHub) {
+            for (const [field, error] of githubCatalogIssues(val)) {
+              ctx.addIssue({ code: "custom", path: [field], message: t(error) });
+            }
+          }
+          if (isKubernetes) {
+            for (const [field, error] of kubernetesCatalogIssues(val, kubernetesConnection)) {
+              ctx.addIssue({ code: "custom", path: [field], message: t(error) });
+            }
+          }
           if (val.termPolicy === "fixed") {
             const defNum = Number(val.defaultTermDays);
             const maxNum = Number(val.maxTermDays);
@@ -248,12 +348,24 @@ export function ResourceEditTab({
             }
           }
         }),
-    [t],
+    [isGitHub, isKubernetes, isSshCa, kubernetesConnection, sshConnection, t],
   );
 
   const initialValues = useMemo(() => buildEditValues(detail), [detail]);
 
   const buildExternalRef = (values: EditFormValues): ExternalRef => {
+    if (isSshCa) {
+      return { object: buildSshPrincipal(values.ssh) };
+    }
+    if (isGitHub) {
+      return githubExternalRef(values);
+    }
+    if (isKubernetes) {
+      return kubernetesExternalRef(values);
+    }
+    if (membershipFields) {
+      return membershipFields.externalRef(values.externalObject, values.memberRole);
+    }
     if (systemType === "keycloak") {
       return {
         object: values.externalObject.trim(),
@@ -264,7 +376,8 @@ export function ResourceEditTab({
     if (systemType === "gitlab") {
       return {
         object: values.externalObject.trim(),
-        accessLevel: values.gitlabAccessLevel,
+        level: values.gitlabLevel,
+        maxLevel: values.gitlabMaxLevel || undefined,
       };
     }
     return { object: values.externalObject.trim() };
@@ -280,12 +393,9 @@ export function ResourceEditTab({
     setConflictError(false);
 
     const externalRef = buildExternalRef(values);
+    const reconcileMode = isSshCa ? "off" : values.reconcileMode;
 
-    if (
-      values.reconcileMode === "enforce" &&
-      !flags.enforce &&
-      detail.reconcileMode !== "enforce"
-    ) {
+    if (reconcileMode === "enforce" && !flags.enforce && detail.reconcileMode !== "enforce") {
       setPendingConfirm({ kind: "enforce" });
       return;
     }
@@ -308,6 +418,7 @@ export function ResourceEditTab({
     const defaultTermDays =
       values.termPolicy === "fixed" ? Number(values.defaultTermDays) : undefined;
     const maxTermDays = values.termPolicy === "fixed" ? Number(values.maxTermDays) : undefined;
+    const { linkMode, link } = values.resourceLink;
 
     try {
       const updated = await updateMutation.mutateAsync({
@@ -320,6 +431,9 @@ export function ResourceEditTab({
               : values.description.trim() || null,
           details:
             values.details === (detail.details ?? "") ? undefined : values.details.trim() || null,
+          tags: changedCatalogTags(values.tags, detail.tags),
+          linkMode,
+          link: linkMode === "manual" ? link : null,
           externalRef,
           approvalClass: values.approvalClass,
           termPolicy: values.termPolicy,
@@ -327,7 +441,8 @@ export function ResourceEditTab({
           maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
           approvalsRequired: approvalsRequired ?? null,
           isRequestable: values.isRequestable,
-          reconcileMode: values.reconcileMode,
+          managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
+          reconcileMode,
           revision: detail.revision,
           ...(flags.removeRoles ? { confirm: true } : {}),
         },
@@ -377,8 +492,9 @@ export function ResourceEditTab({
       if (Object.keys(display.fieldErrors).length > 0) {
         const mapped: Record<string, string> = {};
         for (const [k, v] of Object.entries(display.fieldErrors)) {
-          mapped[k === "externalRef.object" ? "externalObject" : k] =
-            k === "details" ? t("catalogAdmin.err.detailsCharacters") : v;
+          const field =
+            k === "externalRef.object" ? "externalObject" : k.startsWith("tags.") ? "tags" : k;
+          mapped[field] ??= k === "details" ? t("catalogAdmin.err.detailsCharacters") : v;
         }
         setServerFieldErrors(mapped);
         setFormBannerError(t("catalogAdmin.form.errorSummary"));
@@ -398,7 +514,7 @@ export function ResourceEditTab({
         for (const issue of parsed.error.issues) {
           const path = issue.path[0];
           if (typeof path === "string" && !(path in fields)) {
-            fields[path] = issue.message;
+            fields[path] = path === "tags" ? catalogTagErrorText(issue.message, t) : issue.message;
           }
         }
         setConflictError(false);
@@ -596,6 +712,20 @@ export function ResourceEditTab({
                 />
               )}
             </form.Field>
+            <form.Field name="tags">
+              {(field) => (
+                <CatalogTagInput
+                  id="resource-edit-tags"
+                  value={field.state.value}
+                  error={serverFieldErrors.tags || field.state.meta.errors[0]}
+                  onChange={(value) => {
+                    setServerFieldErrors((prev) => ({ ...prev, tags: "" }));
+                    field.handleChange(value);
+                  }}
+                  onBlur={field.handleBlur}
+                />
+              )}
+            </form.Field>
             <form.Field name="details">
               {(field) => (
                 <CatalogDetailsField
@@ -610,6 +740,38 @@ export function ResourceEditTab({
                 />
               )}
             </form.Field>
+            <form.Subscribe
+              selector={({ values }) =>
+                isSshCa ? buildSshPrincipal(values.ssh) : values.externalObject.trim()
+              }
+            >
+              {(object) => (
+                <form.Field name="resourceLink">
+                  {(field) => {
+                    const linkError = field.state.meta.isBlurred
+                      ? resourceLinkDraftError(field.state.value)
+                      : undefined;
+                    return (
+                      <ResourceLinkField
+                        id="resource-edit-link"
+                        value={field.state.value}
+                        preview={object === detail.externalRef.object ? detail : undefined}
+                        systemName={detail.system.name}
+                        error={
+                          serverFieldErrors.link ||
+                          (linkError ? t(linkError) : field.state.meta.errors[0])
+                        }
+                        onChange={(value) => {
+                          setServerFieldErrors((prev) => ({ ...prev, link: "" }));
+                          field.handleChange(value);
+                        }}
+                        onBlur={field.handleBlur}
+                      />
+                    );
+                  }}
+                </form.Field>
+              )}
+            </form.Subscribe>
             <form.Field name="isRequestable">
               {(field) => (
                 <Checkbox
@@ -762,9 +924,15 @@ export function ResourceEditTab({
       <Panel>
         <PanelHeader
           title={
-            systemType === "keycloak"
-              ? t("catalogAdmin.form.sectionKeycloak")
-              : t("catalogAdmin.form.sectionExternal")
+            isSshCa
+              ? t("catalogAdmin.form.sectionSsh")
+              : isGitHub
+                ? t("github.catalog.title")
+                : isKubernetes
+                  ? t("catalogAdmin.form.sectionKubernetes")
+                  : systemType === "keycloak"
+                    ? t("catalogAdmin.form.sectionKeycloak")
+                    : t(membershipFields?.title ?? "catalogAdmin.form.sectionExternal")
           }
           actions={
             <SnapshotData
@@ -785,7 +953,96 @@ export function ResourceEditTab({
           }
         />
         <PanelBody pad>
-          {systemType === "keycloak" ? (
+          {isSshCa ? (
+            <form.Field name="ssh">
+              {(field) => (
+                <SshCatalogFields
+                  value={field.state.value}
+                  connection={sshConnection}
+                  error={serverFieldErrors.externalObject ?? field.state.meta.errors[0]?.toString()}
+                  readOnly={activeGrantsCount > 0}
+                  onBlur={field.handleBlur}
+                  onChange={field.handleChange}
+                />
+              )}
+            </form.Field>
+          ) : isGitHub ? (
+            <form.Field name="externalObject">
+              {(object) => (
+                <form.Field name="githubLevel">
+                  {(level) => (
+                    <form.Field name="githubMaxLevel">
+                      {(maxLevel) => (
+                        <GitHubCatalogFields
+                          idPrefix="resource-edit"
+                          connection={selectedSystem?.connection}
+                          snapshotObjects={objectsQuery.data?.items ?? []}
+                          isLoadingObjects={objectsQuery.isLoading}
+                          objectLocked={activeGrantsCount > 0}
+                          object={object.state.value}
+                          level={level.state.value}
+                          maxLevel={maxLevel.state.value}
+                          objectError={
+                            serverFieldErrors.externalObject ??
+                            object.state.meta.errors[0]?.toString()
+                          }
+                          levelError={
+                            serverFieldErrors["externalRef.level"] ??
+                            level.state.meta.errors[0]?.toString()
+                          }
+                          maxLevelError={
+                            serverFieldErrors["externalRef.maxLevel"] ??
+                            maxLevel.state.meta.errors[0]?.toString()
+                          }
+                          onObjectChange={object.handleChange}
+                          onLevelChange={level.handleChange}
+                          onMaxLevelChange={maxLevel.handleChange}
+                        />
+                      )}
+                    </form.Field>
+                  )}
+                </form.Field>
+              )}
+            </form.Field>
+          ) : isKubernetes ? (
+            <form.Field name="externalObject">
+              {(object) => (
+                <form.Field name="kubernetesLevel">
+                  {(level) => (
+                    <form.Field name="kubernetesMaxLevel">
+                      {(maxLevel) => (
+                        <KubernetesCatalogFields
+                          idPrefix="resource-edit"
+                          connection={kubernetesConnection}
+                          snapshotObjects={objectsQuery.data?.items ?? []}
+                          isLoadingObjects={objectsQuery.isLoading}
+                          namespaceLocked={activeGrantsCount > 0}
+                          object={object.state.value}
+                          level={level.state.value}
+                          maxLevel={maxLevel.state.value}
+                          objectError={
+                            serverFieldErrors.externalObject ??
+                            object.state.meta.errors[0]?.toString()
+                          }
+                          levelError={
+                            serverFieldErrors["externalRef.level"] ??
+                            level.state.meta.errors[0]?.toString()
+                          }
+                          maxLevelError={
+                            serverFieldErrors["externalRef.maxLevel"] ??
+                            maxLevel.state.meta.errors[0]?.toString()
+                          }
+                          onObjectChange={object.handleChange}
+                          onLevelChange={level.handleChange}
+                          onMaxLevelChange={maxLevel.handleChange}
+                        />
+                      )}
+                    </form.Field>
+                  )}
+                </form.Field>
+              )}
+            </form.Field>
+          ) : systemType === "keycloak" ? (
             <form.Subscribe
               selector={(s) => ({
                 externalObject: s.values.externalObject,
@@ -838,14 +1095,21 @@ export function ResourceEditTab({
                   return (
                     <TextField
                       id="resource-edit-external-object"
-                      label={t("catalogAdmin.form.externalObjectPath")}
-                      placeholder={t("catalogAdmin.form.externalObjectPlaceholder")}
+                      label={t(membershipFields?.label ?? "catalogAdmin.form.externalObjectPath")}
+                      placeholder={t(
+                        membershipFields?.placeholder ??
+                          "catalogAdmin.form.externalObjectPlaceholder",
+                      )}
                       hint={
                         activeGrantsCount > 0
                           ? t("catalogAdmin.form.groupPathLocked")
-                          : t("catalogAdmin.form.externalObjectHint")
+                          : t(membershipFields?.hint ?? "catalogAdmin.form.externalObjectHint")
                       }
-                      value={field.state.value}
+                      value={
+                        membershipFields
+                          ? field.state.value.replace(/^group:/, "")
+                          : field.state.value
+                      }
                       readOnly={activeGrantsCount > 0}
                       error={err}
                       onBlur={field.handleBlur}
@@ -855,16 +1119,42 @@ export function ResourceEditTab({
                 }}
               </form.Field>
 
-              {systemType === "gitlab" ? (
-                <form.Field name="gitlabAccessLevel">
+              {membershipFields ? (
+                <form.Field name="memberRole">
                   {(field) => (
                     <SelectField
-                      id="resource-edit-gitlab-level"
-                      label={t("catalogAdmin.form.gitlabAccessLevel")}
+                      id="resource-edit-member-role"
+                      label={t("catalogAdmin.form.googleMemberRole")}
                       value={field.state.value}
-                      options={GITLAB_LEVELS}
+                      options={membershipFields.roles.map((value) => ({
+                        value,
+                        label: t(
+                          value === "MANAGER"
+                            ? "catalogAdmin.form.googleRole.MANAGER"
+                            : "catalogAdmin.form.googleRole.MEMBER",
+                        ),
+                      }))}
                       onValueChange={field.handleChange}
                     />
+                  )}
+                </form.Field>
+              ) : null}
+              {systemType === "gitlab" ? (
+                <form.Field name="gitlabLevel">
+                  {(level) => (
+                    <form.Field name="gitlabMaxLevel">
+                      {(maxLevel) => (
+                        <GitLabLevelFields
+                          idPrefix="resource-edit"
+                          level={level.state.value}
+                          maxLevel={maxLevel.state.value}
+                          onLevelChange={level.handleChange}
+                          onMaxLevelChange={maxLevel.handleChange}
+                          levelError={serverFieldErrors["externalRef.level"]}
+                          maxLevelError={serverFieldErrors["externalRef.maxLevel"]}
+                        />
+                      )}
+                    </form.Field>
                   )}
                 </form.Field>
               ) : null}
@@ -905,36 +1195,34 @@ export function ResourceEditTab({
       <Panel>
         <PanelHeader title={t("catalogAdmin.form.sectionReconcile")} />
         <PanelBody pad>
-          <form.Field name="reconcileMode">
-            {(field) => (
-              <div className="col gap-ui-8">
-                <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
-                <PillGroup
-                  label={t("catalogAdmin.form.reconcileMode")}
-                  value={field.state.value}
-                  onValueChange={(nextMode) => {
-                    field.handleChange(nextMode);
-                    setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                  }}
-                  options={[
-                    { value: "off", label: t("catalogAdmin.mode.off") },
-                    { value: "observe", label: t("catalogAdmin.mode.observe") },
-                    { value: "enforce", label: t("catalogAdmin.mode.enforce") },
-                  ]}
-                />
-                <span className="hint">
-                  {t("catalogAdmin.form.systemCeiling", {
-                    system: selectedSystem?.name ?? detail.system.name,
-                    mode: getModeLabel(systemCeiling, t),
-                  })}
-                </span>
-                {field.state.value === "observe" ? (
-                  <span className="hint">{t("resourceCard.sidebar.modeHint.observe")}</span>
-                ) : null}
-                {field.state.value === "enforce" ? (
-                  <span className="hint">{t("catalogAdmin.form.enforceHint")}</span>
-                ) : null}
-              </div>
+          <form.Field name="managedBy">
+            {(managedBy) => (
+              <form.Field name="reconcileMode">
+                {(mode) => (
+                  <ReconciliationFields
+                    managedBy={managedBy.state.value}
+                    initialManagedBy={detail.managedBy}
+                    leadsManagementEnabled={
+                      settingsQuery.data?.settings.leadsManagementEnabled === true
+                    }
+                    mode={mode.state.value}
+                    reconcileOffOnly={isSshCa}
+                    systemName={selectedSystem?.name ?? detail.system.name}
+                    systemCeiling={systemCeiling}
+                    onManagedByChange={(value) => {
+                      managedBy.handleChange(value);
+                      if (value === "leads" && mode.state.value === "enforce") {
+                        mode.handleChange("observe");
+                        setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                      }
+                    }}
+                    onModeChange={(value) => {
+                      mode.handleChange(value);
+                      setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                    }}
+                  />
+                )}
+              </form.Field>
             )}
           </form.Field>
         </PanelBody>

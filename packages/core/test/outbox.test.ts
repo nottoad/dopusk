@@ -175,7 +175,7 @@ describe("core outbox and worker runner", () => {
     await tdb?.stop();
   }, 60_000);
 
-  it("enqueues all 8 subject variants passing DB CHECK constraints and rejects secret-like payload fields", async () => {
+  it("enqueues every subject variant passing DB CHECK constraints and rejects secret-like payload fields", async () => {
     const apiBoss = createApiBoss(tdb.appUrl);
     apiBoss.on("error", () => {});
     await apiBoss.start();
@@ -191,6 +191,7 @@ describe("core outbox and worker runner", () => {
           priority: 5,
           requestedBy: personId,
         },
+        { operation: "issue_vpn_profile", grantId },
         { operation: "ensure_account", personId, systemId, inviteOnly: true },
         { operation: "disable_account", personId, systemId, priority: 10 },
         { operation: "apply_entitlement", entitlementId, revision: 1 },
@@ -198,6 +199,8 @@ describe("core outbox and worker runner", () => {
         { operation: "check_connection", systemId },
         { operation: "notify", notificationId },
         { operation: "resolve_drift", driftEventId },
+        { operation: "issue_ssh_certificate", personId, systemId, idempotencyKey: "ssh-test" },
+        { operation: "enable_account", personId, systemId },
       ];
 
       expect(variants.map((v) => v.operation)).toEqual([...OUTBOX_OPERATIONS]);
@@ -216,7 +219,7 @@ describe("core outbox and worker runner", () => {
         }
       });
 
-      expect(createdIds).toHaveLength(8);
+      expect(createdIds).toHaveLength(variants.length);
       const actual = await tdb.appDb
         .selectFrom("outbox_task")
         .select(["id", "idempotency_key"])
@@ -225,6 +228,7 @@ describe("core outbox and worker runner", () => {
       expect(actual.map((row) => row.idempotency_key).sort()).toEqual(
         [
           `sync_grant:${grantId}:pending:perpetual`,
+          `issue_vpn_profile:${grantId}`,
           `ensure_account:${personId}:${systemId}:invite`,
           `disable_account:${personId}:${systemId}`,
           `apply_entitlement:${entitlementId}:1`,
@@ -232,6 +236,8 @@ describe("core outbox and worker runner", () => {
           `check_connection:${systemId}`,
           `notify:${notificationId}`,
           `resolve_drift:${driftEventId}`,
+          "ssh-test",
+          `enable_account:${personId}:${systemId}`,
         ].sort(),
       );
       const jobCounts = await sql<{ task_id: string; count: string }>`
@@ -239,7 +245,7 @@ describe("core outbox and worker runner", () => {
         FROM pgboss.job WHERE data->>'taskId' = ANY(${createdIds}::text[])
         GROUP BY data->>'taskId'
       `.execute(tdb.ownerDb);
-      expect(jobCounts.rows).toHaveLength(8);
+      expect(jobCounts.rows).toHaveLength(variants.length);
       expect(jobCounts.rows.every((row) => row.count === "1")).toBe(true);
       const otherSystem = await tdb.ownerDb
         .insertInto("target_system")

@@ -2,7 +2,6 @@ import type { ConnectorErrorReason, RequestDetail, RequestItemDetail } from "@do
 import { formatDateTime, getReasonText } from "@dopusk/i18n";
 import {
   ActivityLog,
-  Avatar,
   Button,
   ChevronDownIcon,
   EmptyState,
@@ -26,7 +25,7 @@ import {
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
@@ -42,6 +41,7 @@ import {
   retryGrantMutationOptions,
   useEffectiveSettings,
 } from "../../services";
+import { type EntityLinkViewer, linkInText, PersonLink, ResourceLink } from "../links";
 import {
   getOnboardingBeneficiaryStatusBadge,
   getOnboardingPageLead,
@@ -66,11 +66,11 @@ import {
   formatAttemptsCount,
   formatCurrentApprovers,
   formatRequestDetailTitle,
+  formatRequestItemLevel,
   formatRequestNumber,
   formatRequestNumberPrefix,
   formatSummaryGrantedUnit,
   getApproversEscalation,
-  getAvatarKind,
   getConnectorReasonDetail,
   getFailedReasonFromItem,
   getItemStatusBadgeProps,
@@ -79,6 +79,39 @@ import {
 
 export interface RequestDetailViewProps {
   requestId: number;
+}
+
+function CurrentApprovers({ item, viewer }: { item: RequestItemDetail; viewer: EntityLinkViewer }) {
+  const { t } = useI18n();
+  const approvers = item.currentApprovers;
+  const people = approvers?.people?.filter((person) => person.fullName) ?? [];
+  if (!approvers || approvers.noApprover || people.length === 0) {
+    return formatCurrentApprovers(item, t);
+  }
+
+  const names = people.map((person, index) => (
+    <Fragment key={person.id}>
+      {index > 0 ? ", " : null}
+      <PersonLink
+        person={person}
+        viewer={viewer}
+        avatarSize={index < 2 ? 32 : undefined}
+        variant="inline"
+      />
+    </Fragment>
+  ));
+  if (approvers.kind === "admins") {
+    return (
+      <>
+        {t("requests.nowDecideAdmins")} · {names}
+      </>
+    );
+  }
+  const key =
+    approvers.kind === "owners_or_admins"
+      ? "requests.nowDecideOwnersOrAdmins"
+      : "requests.nowDecideOwners";
+  return linkInText(t(key), "owners", names);
 }
 
 function CatalogCartLink({
@@ -142,7 +175,7 @@ function AdminFailureGuidance({
     <div className="row gap-ui-8 flex-wrap">
       {actionText ? <span className="sm mu">{actionText}</span> : null}
       {showCatalogLink ? (
-        <Link to={"/admin/catalog" as "/"} className="sm">
+        <Link to="/catalog" search={{ tab: "manage" }} className="sm">
           {t("requests.openCatalogAdmin")}
         </Link>
       ) : showSystemsLink ? (
@@ -207,6 +240,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const me = meQuery.data;
   const isAdmin = me?.role === "admin";
   const effectiveSettings = settingsQuery.data;
+  const linkViewer = { me, settings: effectiveSettings };
   const detail = detailQuery.data;
 
   const invalidateRequestQueries = () => {
@@ -451,7 +485,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   };
 
   const renderGrantActions = (item: RequestItemDetail, primary: boolean) => {
-    if (!isAdmin || item.grantId === undefined) return null;
+    if (!isAdmin || item.grantId === undefined || item.kind === "level") return null;
     const task = grantTasks[item.grantId];
     if (task) {
       return (
@@ -650,23 +684,28 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
     (item) =>
       (item.status === "failed" &&
         isAdmin &&
+        item.kind !== "level" &&
         item.grantId !== undefined &&
         !grantTasks[item.grantId]) ||
       (item.status === "pending" && item.canDecide),
   )?.id;
 
   const visibleActivity = showAllActivity ? activityEntries : activityEntries.slice(0, 8);
-  const requestTypeLabel = getRequestTypeLabel(
-    detail.kind,
-    detail.items.some((i) => i.kind === "extension"),
-    t,
-  );
+  const isLevelChange = detail.items.length > 0 && detail.items.every((i) => i.kind === "level");
+  const requestTypeLabel = isLevelChange
+    ? t("requests.typeLevelChange")
+    : getRequestTypeLabel(
+        detail.kind,
+        detail.items.some((i) => i.kind === "extension"),
+        t,
+      );
 
   const isApprover =
     needsDecisionCount > 0 ||
     detail.items.some((i) => i.decisions.some((d) => d.approver.id === me?.person.id));
   const isReadOnlyViewer = !isRequester && !isRecipient && !isApprover && !isAdmin;
-  const canRequestAgain = !isReadOnlyViewer && detail.kind === "access" && detail.items.length > 0;
+  const canRequestAgain =
+    !isReadOnlyViewer && detail.kind === "access" && detail.items.length > 0 && !isLevelChange;
   const showHeaderActions = detail.canCancel || canRequestAgain;
 
   const requestAgainIds = detail.items.map((item) => item.entitlement.id).join(",");
@@ -742,8 +781,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         }
         who={
           <>
-            <Avatar seed={detail.author.login} kind={getAvatarKind(detail.author)} size={24} />
-            <span className="b">{detail.author.fullName}</span>
+            <PersonLink person={detail.author} viewer={linkViewer} avatarSize={24} variant="who" />
             {isSelfRequest ? (
               <span>{t("requests.requestedForSelf")}</span>
             ) : isRecipient ? (
@@ -751,12 +789,12 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
             ) : (
               <>
                 <span>{t("requests.requestedForPerson")}</span>
-                <Avatar
-                  seed={detail.beneficiary.login}
-                  kind={getAvatarKind(detail.beneficiary)}
-                  size={24}
+                <PersonLink
+                  person={detail.beneficiary}
+                  viewer={linkViewer}
+                  avatarSize={24}
+                  variant="who"
                 />
-                <span className="b">{detail.beneficiary.fullName}</span>
               </>
             )}
             {detail.kind === "onboarding" ? (
@@ -892,7 +930,15 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                         <div className="col flex-1 min-w-0 gap-ui-4">
                           <div className="row gap-ui-8 flex-wrap">
                             <span className="b">
-                              {t("requests.nowNotGranted", { resource: item.entitlement.name })}
+                              {linkInText(
+                                t("requests.nowNotGranted"),
+                                "resource",
+                                <ResourceLink
+                                  resource={item.entitlement}
+                                  viewer={linkViewer}
+                                  variant="inline"
+                                />,
+                              )}
                             </span>
                             <Tag tone="err">{t("status.notGranted")}</Tag>
                           </div>
@@ -950,10 +996,15 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                         />
                         <div className="col flex-1 min-w-0 gap-ui-4">
                           <span className="b">
-                            {t("requests.nowIsGranting", {
-                              resource: item.entitlement.name,
-                              system: item.entitlement.system.name,
-                            })}
+                            {linkInText(
+                              t("requests.nowIsGranting", { system: item.entitlement.system.name }),
+                              "resource",
+                              <ResourceLink
+                                resource={item.entitlement}
+                                viewer={linkViewer}
+                                variant="inline"
+                              />,
+                            )}
                           </span>
                           <span className="sm mu">
                             {retrySummary || t("requests.nowGrantingHint")}
@@ -975,27 +1026,27 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
 
                   return (
                     <div key={`now-${item.id}`} className="li flex-wrap">
-                      <div className="row gap-ui-4">
-                        {approverPeople.length > 0 ? (
-                          approverPeople
-                            .slice(0, 2)
-                            .map((p) => (
-                              <Avatar key={p.id} seed={p.login} kind={getAvatarKind(p)} size={32} />
-                            ))
-                        ) : (
-                          <span className="av sunk" aria-hidden="true">
-                            {item.currentApprovers?.kind === "admins" ? (
-                              <UserCogIcon size={16} />
-                            ) : (
-                              <UsersIcon size={16} />
-                            )}
-                          </span>
-                        )}
-                      </div>
+                      {approverPeople.length === 0 ? (
+                        <span className="av sunk" aria-hidden="true">
+                          {item.currentApprovers?.kind === "admins" ? (
+                            <UserCogIcon size={16} />
+                          ) : (
+                            <UsersIcon size={16} />
+                          )}
+                        </span>
+                      ) : null}
                       <div className="col flex-1 min-w-0 gap-ui-4">
                         <div className="row gap-ui-8 flex-wrap">
                           <span className="b">
-                            {t("requests.nowAwaitsDecision", { resource: item.entitlement.name })}
+                            {linkInText(
+                              t("requests.nowAwaitsDecision"),
+                              "resource",
+                              <ResourceLink
+                                resource={item.entitlement}
+                                viewer={linkViewer}
+                                variant="inline"
+                              />,
+                            )}
                           </span>
                           {item.canDecide ? (
                             <Tag tone="now">{t("common.needsYourDecision")}</Tag>
@@ -1006,7 +1057,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                             step: pendingStep,
                             total: item.stepsTotal,
                           })}{" "}
-                          · {formatCurrentApprovers(item, t)}
+                          · <CurrentApprovers item={item} viewer={linkViewer} />
                         </span>
                         {pendingEscalation === "no_other_owner" ? (
                           <span className="sm mu">{t("requests.nowEscalatedNoOtherOwner")}</span>
@@ -1089,6 +1140,11 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                 const failedReason =
                   item.status === "failed" ? getFailedReasonFromItem(item) : undefined;
                 const inlineItemError = itemActionErrors[item.id];
+                const applied = item.timeline.find((step) => step.stage === "provisioned");
+                const levelLabel = formatRequestItemLevel(
+                  { ...item, currentLevel: applied?.previousLevel ?? item.currentLevel },
+                  t,
+                );
 
                 return (
                   <div key={item.id} className={idx === 0 ? undefined : "border-t border-line"}>
@@ -1103,14 +1159,20 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
 
                       <div className="col flex-1 min-w-0 gap-ui-4">
                         <div className="row gap-ui-8 flex-wrap">
-                          <span className="b cut" title={item.entitlement.name}>
-                            {item.entitlement.name}
-                          </span>
+                          <ResourceLink
+                            resource={item.entitlement}
+                            viewer={linkViewer}
+                            variant="cell"
+                            className="b"
+                          />
                           {item.entitlement.approvalClass === "privileged" ? (
                             <Tag>{t("common.privileged")}</Tag>
                           ) : null}
                           {item.kind === "extension" ? (
                             <Tag>{t("requests.typeExtension")}</Tag>
+                          ) : null}
+                          {item.kind === "level" ? (
+                            <Tag>{t("requests.typeLevelChange")}</Tag>
                           ) : null}
                         </div>
 
@@ -1118,6 +1180,12 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                           <span>{item.entitlement.system.name}</span>
                           <span aria-hidden="true">·</span>
                           <span className="mono">{item.entitlement.code}</span>
+                          {levelLabel ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{levelLabel}</span>
+                            </>
+                          ) : null}
                         </div>
                         <div
                           className={
@@ -1217,7 +1285,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                         stages={progress.stages}
                         accessLink={
                           isRecipient ? (
-                            <Link to="/">{t("requests.openInMyAccess")}</Link>
+                            <Link to="/access">{t("requests.openInMyAccess")}</Link>
                           ) : (
                             <Link to="/people/$id" params={{ id: String(detail.beneficiary.id) }}>
                               {t("requests.openInPerson")}
@@ -1225,7 +1293,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                           )
                         }
                         rejectedAction={
-                          isReadOnlyViewer ? undefined : (
+                          isReadOnlyViewer || item.kind === "level" ? undefined : (
                             <CatalogCartLink itemIds={String(item.entitlement.id)}>
                               {t("requests.requestAgainItem")}
                             </CatalogCartLink>
@@ -1284,21 +1352,13 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                 <div>
                   <dt>{t("requests.colRequestedBy")}</dt>
                   <dd>
-                    <span className="row gap-ui-8 min-w-0">
-                      <Avatar
-                        seed={detail.author.login}
-                        kind={getAvatarKind(detail.author)}
-                        size={24}
-                      />
-                      <span className="col min-w-0">
-                        <span className="cut" title={detail.author.fullName}>
-                          {detail.author.fullName}
-                        </span>
-                        <span className="sm mu mono cut" title={detail.author.login}>
-                          {detail.author.login}
-                        </span>
-                      </span>
-                    </span>
+                    <PersonLink
+                      person={detail.author}
+                      viewer={linkViewer}
+                      avatarSize={24}
+                      variant="cell"
+                      showLogin
+                    />
                   </dd>
                 </div>
                 <div>
@@ -1307,21 +1367,13 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                     {isSelfRequest ? (
                       <span className="mu">{t("requests.forThemselves")}</span>
                     ) : (
-                      <span className="row gap-ui-8 min-w-0">
-                        <Avatar
-                          seed={detail.beneficiary.login}
-                          kind={getAvatarKind(detail.beneficiary)}
-                          size={24}
-                        />
-                        <span className="col min-w-0">
-                          <span className="cut" title={detail.beneficiary.fullName}>
-                            {detail.beneficiary.fullName}
-                          </span>
-                          <span className="sm mu mono cut" title={detail.beneficiary.login}>
-                            {detail.beneficiary.login}
-                          </span>
-                        </span>
-                      </span>
+                      <PersonLink
+                        person={detail.beneficiary}
+                        viewer={linkViewer}
+                        avatarSize={24}
+                        variant="cell"
+                        showLogin
+                      />
                     )}
                   </dd>
                 </div>

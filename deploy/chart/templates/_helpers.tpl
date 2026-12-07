@@ -51,6 +51,14 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 {{- end }}
 
+{{- define "dopusk.workerServiceAccountName" -}}
+{{- $name := printf "%s-worker" (include "dopusk.fullname" .) -}}
+{{- if eq $name (include "dopusk.serviceAccountName" .) -}}
+{{- fail (printf "serviceAccount.name must differ from the worker ServiceAccount name %q" $name) -}}
+{{- end -}}
+{{- $name -}}
+{{- end }}
+
 {{- define "dopusk.migrateServiceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
 {{- printf "%s-migrate" (include "dopusk.fullname" .) | trunc 63 | trimSuffix "-" }}
@@ -90,9 +98,7 @@ db:
   urlEnv: {{ .Values.db.urlEnv | quote }}
   maxConnections: {{ .Values.db.maxConnections }}
 auth:
-  issuer: {{ .Values.auth.issuer | quote }}
-  clientId: {{ .Values.auth.clientId | quote }}
-  clientSecretEnv: {{ .Values.auth.clientSecretEnv | quote }}
+  providers: {{- toYaml .Values.auth.providers | nindent 4 }}
   sessionSecretEnv: {{ .Values.auth.sessionSecretEnv | quote }}
   identitySystem: {{ .Values.auth.identitySystem | quote }}
   sessionLifetime: {{ .Values.auth.sessionLifetime | quote }}
@@ -119,6 +125,9 @@ systems:
     mark: {{ .mark }}
     {{- end }}
     reconcileCeiling: {{ .reconcileCeiling | default "observe" | quote }}
+    {{- if .offboardingUnmanagedAccess }}
+    offboardingUnmanagedAccess: {{ .offboardingUnmanagedAccess | quote }}
+    {{- end }}
   {{- end }}
   {{- else }} []
   {{- end }}
@@ -183,6 +192,11 @@ notify:
 {{- define "dopusk.configMapData" -}}
 DOPUSK_ENV: "production"
 DOPUSK_CONFIG: "/etc/dopusk/config.yaml"
+DOPUSK_VERSION: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+DOPUSK_DEPLOYMENT: "helm"
+{{- if not .Values.telemetry.enabled }}
+DOPUSK_TELEMETRY: "off"
+{{- end }}
 {{- if .Values.bootstrapAdmin }}
 DOPUSK_BOOTSTRAP_ADMIN: {{ .Values.bootstrapAdmin | quote }}
 {{- end }}
@@ -205,6 +219,23 @@ config.yaml: |
     configMapKeyRef:
       name: {{ $cmName }}
       key: DOPUSK_CONFIG
+- name: DOPUSK_VERSION
+  valueFrom:
+    configMapKeyRef:
+      name: {{ $cmName }}
+      key: DOPUSK_VERSION
+- name: DOPUSK_DEPLOYMENT
+  valueFrom:
+    configMapKeyRef:
+      name: {{ $cmName }}
+      key: DOPUSK_DEPLOYMENT
+{{- if not .root.Values.telemetry.enabled }}
+- name: DOPUSK_TELEMETRY
+  valueFrom:
+    configMapKeyRef:
+      name: {{ $cmName }}
+      key: DOPUSK_TELEMETRY
+{{- end }}
 {{- if and .includeBootstrapAdmin .root.Values.bootstrapAdmin }}
 - name: DOPUSK_BOOTSTRAP_ADMIN
   valueFrom:
@@ -298,6 +329,9 @@ config.yaml: |
 
 {{- define "dopusk.extraEnv" -}}
 {{- range . }}
+{{- if eq .name "DOPUSK_TELEMETRY" }}
+{{- fail "Use telemetry.enabled to turn off usage reports in the chart" }}
+{{- end }}
 {{- if has .name (list "DOPUSK_ENV" "DOPUSK_CONFIG" "DOPUSK_CLOCK_FILE") }}
 {{- fail (printf "extraEnv must not set %s: the chart pins it (production only, no clock offset)" .name) }}
 {{- end }}

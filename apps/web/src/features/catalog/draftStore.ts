@@ -41,6 +41,7 @@ export interface DraftCatalogItem {
   durationMode: DraftDurationMode;
   durationDays?: number;
   requestedUntilDate?: string;
+  level?: string;
 }
 
 export interface RequestDraft {
@@ -89,6 +90,7 @@ const draftItemSchema = z.object({
   durationMode: z.enum(["days", "date", "perpetual"]),
   durationDays: z.number().int().positive().optional(),
   requestedUntilDate: z.string().optional(),
+  level: z.string().min(1).optional(),
 });
 
 const requestDraftSchema = z.object({

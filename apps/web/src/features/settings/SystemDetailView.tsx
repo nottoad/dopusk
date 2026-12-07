@@ -1,3 +1,9 @@
+import { GITHUB_CONNECTOR_TYPE, githubConnectionSchema } from "@dopusk/connector-github/schema";
+import {
+  KUBERNETES_CONNECTOR_TYPE,
+  kubernetesConnectionSchema,
+} from "@dopusk/connector-kubernetes/schema";
+import { SSH_CA_CONNECTOR_TYPE, sshCaConnectionSchema } from "@dopusk/connector-ssh-ca/schema";
 import type {
   AdminCatalogItem,
   AdminSystemSummary,
@@ -28,7 +34,7 @@ import {
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -42,6 +48,7 @@ import {
   setSystemOwnersMutationOptions,
   systemKeys,
 } from "../../services";
+import { PersonLink, ResourceLink } from "../links";
 import {
   BlockErrorState,
   LostConnectionBanner,
@@ -56,11 +63,17 @@ import {
 } from "../snapshot/ConnectionCheckStatus";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { getConnectorError } from "../systems/connectionCheck";
+import { NamingHierarchyPanel } from "../systems/NamingHierarchyPanel";
 import { useJobPoll } from "../tasks/useJobPoll";
 
 const SECRET_KEY_RE = /secret|token|password|credential|private|apikey|api_key/i;
 const HTTP_URL_RE = /^https?:\/\/\S+$/i;
 const WRAP_STYLE = { whiteSpace: "normal", overflowWrap: "anywhere" } as const;
+const SSH_CA_FILE = "/etc/ssh/dopusk_user_ca.pub";
+const SSHD_DROP_IN = "/etc/ssh/sshd_config.d/40-dopusk.conf";
+const SSH_PRINCIPALS_DIRECTORY = "/etc/ssh/auth_principals";
+const SSHD_CONFIG = `TrustedUserCAKeys ${SSH_CA_FILE}\nAuthorizedPrincipalsFile ${SSH_PRINCIPALS_DIRECTORY}/%u`;
+const SSH_CA_KEY_FIELDS = ["caPublicKey", "additionalTrustedKeys"];
 
 interface ConnectionParam {
   key: string;
@@ -71,6 +84,10 @@ interface ConnectionParam {
 const CONNECTOR_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
   ["keycloak", "systemDetail.connection.connectorKeycloak"],
   ["gitlab", "systemDetail.connection.connectorGitlab"],
+  [GITHUB_CONNECTOR_TYPE, "github.connector"],
+  ["google-workspace", "systemDetail.connection.connectorGoogleWorkspace"],
+  [KUBERNETES_CONNECTOR_TYPE, "systemDetail.connection.connectorKubernetes"],
+  [SSH_CA_CONNECTOR_TYPE, "systemDetail.connection.connectorSshCa"],
 ]);
 
 const PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
@@ -80,6 +97,11 @@ const PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
   ["oidcProvider", "systemDetail.connection.param.oidcProvider"],
   ["createAccounts", "systemDetail.connection.param.createAccounts"],
   ["scope.groups", "systemDetail.connection.param.scopeGroups"],
+  ["domain", "systemDetail.connection.param.domain"],
+  ["customerId", "systemDetail.connection.param.customerId"],
+  ["delegatedAdmin", "systemDetail.connection.param.delegatedAdmin"],
+  ["scope.groupDomain", "systemDetail.connection.param.groupDomain"],
+  ["forbiddenGroups", "systemDetail.connection.param.forbiddenGroups"],
   ["scope.projects", "systemDetail.connection.param.scopeProjects"],
   ["scope.usernamePrefix", "systemDetail.connection.param.scopeUsernamePrefix"],
   ["protectedAccounts", "systemDetail.connection.param.protectedAccounts"],
@@ -93,6 +115,30 @@ const PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
   ["import.serviceAccounts", "systemDetail.connection.param.importServiceAccounts"],
   ["import.legacyAccounts", "systemDetail.connection.param.importLegacyAccounts"],
   ["import.externalAccounts", "systemDetail.connection.param.importExternalAccounts"],
+]);
+
+const KUBERNETES_PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
+  ["server", "systemDetail.connection.param.kubernetesServer"],
+  ["scope.namespaces", "systemDetail.connection.param.kubernetesNamespaces"],
+  ["scope.cluster", "systemDetail.connection.param.kubernetesClusterScope"],
+  ["levels", "systemDetail.connection.param.kubernetesLevels"],
+  ["clusterLevels", "systemDetail.connection.param.kubernetesClusterLevels"],
+  ["subject.claim", "systemDetail.connection.param.kubernetesClaim"],
+  ["subject.prefix", "systemDetail.connection.param.kubernetesPrefix"],
+  ["denyNamespaces", "systemDetail.connection.param.kubernetesDeniedNamespaces"],
+  ["protectedSubjects", "systemDetail.connection.param.kubernetesProtectedUsers"],
+  ["caCert", "systemDetail.connection.param.kubernetesCaCert"],
+]);
+
+const GITHUB_PARAM_LABEL_KEYS: ReadonlyMap<string, TranslationKey> = new Map([
+  ...PARAM_LABEL_KEYS,
+  ["org", "github.connection.org"],
+  ["appId", "github.connection.appId"],
+  ["installationId", "github.connection.installationId"],
+  ["scope.teams", "github.connection.teams"],
+  ["scope.org", "github.connection.orgScope"],
+  ["scope.repos", "github.connection.repos"],
+  ["import.excludeTeams", "github.connection.excludeTeams"],
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -113,16 +159,20 @@ function stringifyParam(raw: unknown): string | null {
   return null;
 }
 
-function listConnectionParams(connection: Record<string, unknown>, path = ""): ConnectionParam[] {
+function listConnectionParams(
+  connection: Record<string, unknown>,
+  labels: ReadonlyMap<string, TranslationKey>,
+  path = "",
+): ConnectionParam[] {
   const params: ConnectionParam[] = [];
   for (const [key, raw] of Object.entries(connection)) {
     if (SECRET_KEY_RE.test(key)) continue;
     const fullKey = path ? `${path}.${key}` : key;
     const value = stringifyParam(raw);
     if (value !== null) {
-      params.push({ key: fullKey, labelKey: PARAM_LABEL_KEYS.get(fullKey) ?? null, value });
+      params.push({ key: fullKey, labelKey: labels.get(fullKey) ?? null, value });
     } else if (isRecord(raw)) {
-      params.push(...listConnectionParams(raw, fullKey));
+      params.push(...listConnectionParams(raw, labels, fullKey));
     }
   }
   return params;
@@ -141,6 +191,7 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
 
   const meQuery = useQuery(meQueryOptions());
   const isAdmin = meQuery.data?.role === "admin";
+  const viewer = { me: meQuery.data };
 
   const systemsQuery = useQuery({
     ...adminSystemsQueryOptions(),
@@ -483,7 +534,22 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
   const isChecking = Boolean(checkTaskId) || checkMutation.isPending || checkPoll.isPolling;
   const isRefreshing = Boolean(refreshTaskId) || refreshMutation.isPending || refreshPoll.isPolling;
   const connectorLabelKey = CONNECTOR_LABEL_KEYS.get(system.type) ?? null;
-  const connectionParams = listConnectionParams(system.connection);
+  const isSshCa = system.type === SSH_CA_CONNECTOR_TYPE;
+  const sshCa = isSshCa ? sshCaConnectionSchema.safeParse(system.connection) : undefined;
+  const isKubernetes = system.type === KUBERNETES_CONNECTOR_TYPE;
+  const kubernetes = isKubernetes
+    ? kubernetesConnectionSchema.safeParse(system.connection)
+    : undefined;
+  const isGitHub = system.type === GITHUB_CONNECTOR_TYPE;
+  const github = isGitHub ? githubConnectionSchema.safeParse(system.connection) : undefined;
+  const connectionParams = listConnectionParams(
+    github?.success ? github.data : kubernetes?.success ? kubernetes.data : system.connection,
+    isGitHub
+      ? GITHUB_PARAM_LABEL_KEYS
+      : isKubernetes
+        ? KUBERNETES_PARAM_LABEL_KEYS
+        : PARAM_LABEL_KEYS,
+  ).filter(({ key }) => !isSshCa || !SSH_CA_KEY_FIELDS.includes(key));
 
   const copyValue = (value: string) => {
     void navigator.clipboard
@@ -570,8 +636,14 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
                     {currentOwners.map((owner) => (
                       <OwnerChip
                         key={owner.id}
-                        avatar={<Avatar seed={owner.login} size={24} />}
-                        label={owner.fullName}
+                        label={
+                          <PersonLink
+                            person={owner}
+                            viewer={viewer}
+                            avatarSize={24}
+                            className="b"
+                          />
+                        }
                         removeLabel={t("systemDetail.owners.removeAria", {
                           person: owner.fullName,
                         })}
@@ -699,9 +771,7 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
                   <div key={item.id} className="li flex-wrap sm:flex-nowrap justify-between">
                     <div className="col w-full sm:w-auto sm:flex-1 min-w-0 gap-ui-4">
                       <div className="row gap-ui-8">
-                        <span className="b cut" title={item.name}>
-                          {item.name}
-                        </span>
+                        <ResourceLink resource={item} viewer={viewer} className="b" />
                         {item.approvalClass === "privileged" ? (
                           <Tag>{t("common.privileged")}</Tag>
                         ) : null}
@@ -713,7 +783,12 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
                     <div className="row w-full sm:w-auto sm:max-w-xs gap-ui-8">
                       {item.owners.length > 0 ? (
                         <span className="sm mu">
-                          {item.owners.map((o) => o.fullName).join(", ")}
+                          {item.owners.map((owner, index) => (
+                            <Fragment key={owner.id}>
+                              {index > 0 ? ", " : null}
+                              <PersonLink person={owner} viewer={viewer} variant="inline" />
+                            </Fragment>
+                          ))}
                           {item.owners.every((o) => o.inherited)
                             ? ` (${t("systemDetail.access.inheritedNote")})`
                             : ""}
@@ -727,6 +802,46 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
               )}
             </PanelBody>
           </Panel>
+          {isAdmin ? <NamingHierarchyPanel code={code} /> : null}
+          {sshCa?.success ? (
+            <Panel>
+              <PanelHeader
+                title={t("systemDetail.ssh.title")}
+                subtitle={t("systemDetail.ssh.description")}
+              />
+              <PanelBody pad>
+                <div className="col gap-ui-16">
+                  {[
+                    {
+                      path: SSH_CA_FILE,
+                      contents: [
+                        ...new Set([sshCa.data.caPublicKey, ...sshCa.data.additionalTrustedKeys]),
+                      ].join("\n"),
+                    },
+                    { path: SSHD_DROP_IN, contents: SSHD_CONFIG },
+                  ].map(({ path, contents }) => (
+                    <div className="col gap-ui-4 min-w-0" key={path}>
+                      <div className="row justify-between gap-ui-8">
+                        <code className="sm mu wrap-anywhere">{path}</code>
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          aria-label={t("systemDetail.connection.copyAria", { label: path })}
+                          onClick={() => copyValue(`${contents}\n`)}
+                        >
+                          {t("systemDetail.connection.copy")}
+                        </Button>
+                      </div>
+                      <pre className="mono13 m-0 whitespace-pre-wrap wrap-anywhere">{contents}</pre>
+                    </div>
+                  ))}
+                  <p className="hint m-0">
+                    {t("systemDetail.ssh.principals", { directory: SSH_PRINCIPALS_DIRECTORY })}
+                  </p>
+                </div>
+              </PanelBody>
+            </Panel>
+          ) : null}
         </div>
 
         <aside className="stack">

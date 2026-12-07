@@ -7,17 +7,19 @@ import {
   getConfigSecretValues,
   loadConfig,
 } from "@dopusk/config";
-import { bootstrapFirstAdmin } from "@dopusk/core";
+import { bootstrapFirstAdmin, createOutbox, type OutboxService } from "@dopusk/core";
 import { createApiBoss, migrateDatabase } from "@dopusk/db";
 import { createNotifier, type Notifier } from "@dopusk/notify";
+import { verifyAuditChain } from "./audit";
 import { withDatabase } from "./database";
 import { createCli, executeAdminCommand } from "./index";
 import { keycloakSetup } from "./keycloak-setup/command";
 import { sensitiveValues } from "./keycloak-setup/config";
+import { runVpnCa } from "./vpn-ca";
 
-async function withCliNotifier<T>(
+async function withCliServices<T>(
   config: AppConfig,
-  fn: (notify: Notifier["notify"]) => Promise<T>,
+  fn: (services: { notify: Notifier["notify"]; outbox: OutboxService }) => Promise<T>,
 ): Promise<T> {
   const dbUrl = config.secrets.dbUrl;
   if (!dbUrl) {
@@ -41,10 +43,19 @@ async function withCliNotifier<T>(
     await starting;
   };
   const notifier = createNotifier({ boss, config, outboxConfig: config.outbox });
+  const outbox = createOutbox({ boss, outboxConfig: config.outbox });
   try {
-    return await fn(async (trx, event) => {
-      await ensureBossStarted();
-      return notifier.notify(trx, event);
+    return await fn({
+      notify: async (trx, event) => {
+        await ensureBossStarted();
+        return notifier.notify(trx, event);
+      },
+      outbox: {
+        enqueue: async (trx, task) => {
+          await ensureBossStarted();
+          return outbox.enqueue(trx, task);
+        },
+      },
     });
   } finally {
     if (starting) {
@@ -91,12 +102,17 @@ async function runKeycloakSetup(args: readonly string[]): Promise<number> {
 
 async function main(): Promise<void> {
   const argv = Bun.argv.slice(2);
+  if (argv[0] === "vpn-ca") {
+    process.exitCode = await runVpnCa(argv.slice(1));
+    return;
+  }
   // Talks to Keycloak only, with its own file and variables: the configuration of dopusk is not read.
   if (argv[0] === "keycloak-setup") {
     process.exitCode = await runKeycloakSetup(argv.slice(1));
     return;
   }
-  const profile = argv[0] === "migrate" || argv[0] === "admin" ? "migrate" : "none";
+  const profile =
+    argv[0] === "migrate" || argv[0] === "admin" || argv[0] === "audit" ? "migrate" : "none";
 
   try {
     const config = loadConfig(process.env, { profile });
@@ -109,7 +125,7 @@ async function main(): Promise<void> {
             connectionString: config.secrets.dbUrl ?? "",
           });
           if (config.bootstrapAdmin) {
-            await withCliNotifier(config, (notify) =>
+            await withCliServices(config, ({ notify }) =>
               bootstrapFirstAdmin(db, {
                 bootstrapAdmin: config.bootstrapAdmin,
                 clock,
@@ -126,8 +142,20 @@ async function main(): Promise<void> {
         spawnEntryProcess(resolve(import.meta.dir, "../../worker/src/main.ts"), args),
       runAdmin: async (args) =>
         withDatabase(config, (db) =>
-          withCliNotifier(config, (notify) => executeAdminCommand(db, config, args, clock, notify)),
+          withCliServices(config, (services) =>
+            executeAdminCommand(db, config, args, services, clock),
+          ),
         ),
+      runAuditVerify: async () => {
+        try {
+          return await withDatabase(config, verifyAuditChain);
+        } catch (error) {
+          const sanitize = createSanitizer(getConfigSecretValues(config));
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(`Audit verification failed: ${sanitize(message)}`);
+          return 1;
+        }
+      },
     });
     const exitCode = await cli.run(argv);
     if (exitCode !== 0) {

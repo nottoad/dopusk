@@ -1,3 +1,5 @@
+export { normalizeEmail } from "./email";
+
 import { readFileSync } from "node:fs";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { z } from "zod";
@@ -10,11 +12,15 @@ import {
   IMAGE_NAME,
   METRICS_PREFIX,
   PRODUCT_NAME,
+  TELEMETRY_REPORT_URL,
 } from "./name";
 import type {
+  EmailTrust,
   Mailbox,
   NotifyChannelConfig,
   NotifyConfig,
+  OffboardingUnmanagedAccess,
+  OidcClaimRequirement,
   ParsedRawConfig,
   ProcessProfile,
   ReconcileMode,
@@ -24,10 +30,12 @@ import type {
 } from "./schema";
 import {
   DEFAULT_METRICS_PORT,
+  EMAIL_TRUST_MODES,
   getEffectiveSystemCeiling,
   httpBaseUrlSchema,
   isSecretKeyName,
   NOTIFY_EMAIL_CHANNEL,
+  OFFBOARDING_UNMANAGED_ACCESS_MODES,
   parseMailbox,
   rawConfigSchema,
   scheduleIntervalToCron,
@@ -36,9 +44,12 @@ import {
 
 export type {
   ClockLike,
+  EmailTrust,
   Mailbox,
   NotifyChannelConfig,
   NotifyConfig,
+  OffboardingUnmanagedAccess,
+  OidcClaimRequirement,
   ReconcileMode,
   ReconcileOverride,
   SmtpSecurity,
@@ -50,6 +61,7 @@ export {
   createOffsetFileClock,
   DB_APP_ROLE,
   DEFAULT_METRICS_PORT,
+  EMAIL_TRUST_MODES,
   ENV_PREFIX,
   getEffectiveSystemCeiling,
   httpBaseUrlSchema,
@@ -57,11 +69,13 @@ export {
   isSecretKeyName,
   METRICS_PREFIX,
   NOTIFY_EMAIL_CHANNEL,
+  OFFBOARDING_UNMANAGED_ACCESS_MODES,
   PRODUCT_NAME,
   parseMailbox,
   scheduleIntervalToCron,
   splitKeyWords,
   systemClock,
+  TELEMETRY_REPORT_URL,
 };
 
 export interface ConfigIssue {
@@ -83,7 +97,7 @@ export class ConfigError extends Error {
 interface ProcessSecrets {
   dbUrl?: string;
   sessionSecret?: string;
-  oidcClientSecret?: string;
+  oidcClientSecrets?: Record<string, string>;
   connectors: Record<string, Record<string, string>>;
   notifyWebhooks?: Record<string, string>;
   smtpPassword?: string;
@@ -105,6 +119,8 @@ export function resolveNotifyChannel(
 
 export interface AppConfig extends ParsedRawConfig {
   profile: ProcessProfile;
+  version: string | null;
+  deployment: "helm" | "compose" | "other";
   secretPresence: Record<string, boolean>;
   secrets: ProcessSecrets;
 }
@@ -193,8 +209,16 @@ function collectDeclaredSecretEnvNames(rawObj: Record<string, unknown>): string[
 
   const auth = rawObj.auth;
   if (auth && typeof auth === "object") {
-    if ("clientSecretEnv" in auth && typeof auth.clientSecretEnv === "string") {
-      names.add(auth.clientSecretEnv);
+    if ("providers" in auth && Array.isArray(auth.providers)) {
+      for (const provider of auth.providers) {
+        if (
+          provider &&
+          typeof provider === "object" &&
+          "clientSecretEnv" in provider &&
+          typeof provider.clientSecretEnv === "string"
+        )
+          names.add(provider.clientSecretEnv);
+      }
     }
     if ("sessionSecretEnv" in auth && typeof auth.sessionSecretEnv === "string") {
       names.add(auth.sessionSecretEnv);
@@ -284,6 +308,14 @@ function applyEnvOverrides(
   const reconcileCeiling = getNonEmptyEnv(env, `${ENV_PREFIX}RECONCILE_CEILING`);
   if (reconcileCeiling !== undefined) merged.reconcileCeiling = reconcileCeiling;
 
+  const telemetry = getNonEmptyEnv(env, `${ENV_PREFIX}TELEMETRY`);
+  if (telemetry !== undefined && telemetry !== "on" && telemetry !== "off") {
+    throw new ConfigError("Expected on or off", [
+      { path: `${ENV_PREFIX}TELEMETRY`, message: "Expected on or off" },
+    ]);
+  }
+  if (telemetry === "off") ensureSection(merged, "telemetry").enabled = false;
+
   const clockFile = getNonEmptyEnv(env, `${ENV_PREFIX}CLOCK_FILE`);
   if (clockFile !== undefined) merged.clockFile = clockFile;
 
@@ -300,19 +332,10 @@ function applyEnvOverrides(
     db.maxConnections = Number.isNaN(parsedNum) ? dbMaxConn : parsedNum;
   }
 
-  const authIssuer = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_ISSUER`);
-  const authClientId = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_CLIENT_ID`);
   const authIdentitySystem = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_IDENTITY_SYSTEM`);
   const authSessionLifetime = getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_SESSION_LIFETIME`);
-  if (
-    authIssuer !== undefined ||
-    authClientId !== undefined ||
-    authIdentitySystem !== undefined ||
-    authSessionLifetime !== undefined
-  ) {
+  if (authIdentitySystem !== undefined || authSessionLifetime !== undefined) {
     const auth = ensureSection(merged, "auth");
-    if (authIssuer !== undefined) auth.issuer = authIssuer;
-    if (authClientId !== undefined) auth.clientId = authClientId;
     if (authIdentitySystem !== undefined) auth.identitySystem = authIdentitySystem;
     if (authSessionLifetime !== undefined) auth.sessionLifetime = authSessionLifetime;
   }
@@ -434,7 +457,10 @@ function resolveProfileSecrets(
 
   const dbUrl = trackEnv(parsed.db.urlEnv);
   const sessionSecret = trackEnv(parsed.auth.sessionSecretEnv);
-  const oidcClientSecret = trackEnv(parsed.auth.clientSecretEnv);
+  const oidcClientSecrets = parsed.auth.providers.map((provider) => ({
+    provider,
+    value: trackEnv(provider.clientSecretEnv),
+  }));
 
   const connectorEntries: Array<{
     systemCode: string;
@@ -508,13 +534,16 @@ function resolveProfileSecrets(
       secrets.sessionSecret = sessionSecret;
     }
 
-    if (oidcClientSecret === undefined) {
-      issues.push({
-        path: "auth.clientSecretEnv",
-        message: `Missing required OIDC client secret in env var ${parsed.auth.clientSecretEnv}`,
-      });
-    } else {
-      secrets.oidcClientSecret = oidcClientSecret;
+    secrets.oidcClientSecrets = {};
+    for (const [idx, entry] of oidcClientSecrets.entries()) {
+      if (entry.value === undefined) {
+        issues.push({
+          path: `auth.providers.${idx}.clientSecretEnv`,
+          message: `Missing required OIDC client secret in env var ${entry.provider.clientSecretEnv}`,
+        });
+      } else {
+        secrets.oidcClientSecrets[entry.provider.id] = entry.value;
+      }
     }
 
     for (const entry of connectorEntries) {
@@ -625,6 +654,22 @@ export function loadConfig(
 
   const initialSecrets = collectCandidateSecretValues(env, []);
   const rawYaml = readRawYamlObject(env, options, initialSecrets);
+  const auth = rawYaml.auth;
+  const legacyKeys = [
+    "issuer",
+    "clientId",
+    "providerId",
+    "hostedDomain",
+    "scopes",
+    "clientSecretEnv",
+  ];
+  const legacy = auth && typeof auth === "object" ? legacyKeys.filter((key) => key in auth) : [];
+  if (getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_ISSUER`)) legacy.push("DOPUSK_AUTH_ISSUER");
+  if (getNonEmptyEnv(env, `${ENV_PREFIX}AUTH_CLIENT_ID`)) legacy.push("DOPUSK_AUTH_CLIENT_ID");
+  if (legacy.length)
+    throw new ConfigError(
+      `Invalid configuration: ${legacy.join(", ")} moved to auth.providers[]. Preserve the former auth.providerId as the provider id to retain existing sign-ins.`,
+    );
   const declaredEnvNames = collectDeclaredSecretEnvNames(rawYaml);
   const secretValues = collectCandidateSecretValues(env, declaredEnvNames);
 
@@ -641,10 +686,14 @@ export function loadConfig(
   if (smtp && resolved.smtpUser !== undefined) {
     smtp.user = resolved.smtpUser;
   }
+  const version = getNonEmptyEnv(env, `${ENV_PREFIX}VERSION`);
+  const deployment = getNonEmptyEnv(env, `${ENV_PREFIX}DEPLOYMENT`);
 
   const config: AppConfig = {
     ...parsed,
     profile,
+    version: version !== undefined && /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(version) ? version : null,
+    deployment: deployment === "helm" || deployment === "compose" ? deployment : "other",
     secretPresence: resolved.secretPresence,
     secrets: resolved.secrets,
   };
@@ -656,7 +705,7 @@ export function getConfigSecretValues(config: AppConfig): string[] {
   const secretValueSet = new Set<string>(configRedactionValues.get(config) ?? []);
   if (config.secrets.dbUrl) secretValueSet.add(config.secrets.dbUrl);
   if (config.secrets.sessionSecret) secretValueSet.add(config.secrets.sessionSecret);
-  if (config.secrets.oidcClientSecret) secretValueSet.add(config.secrets.oidcClientSecret);
+  for (const val of Object.values(config.secrets.oidcClientSecrets ?? {})) secretValueSet.add(val);
   for (const map of Object.values(config.secrets.connectors)) {
     for (const val of Object.values(map)) {
       if (val) secretValueSet.add(val);
@@ -704,6 +753,7 @@ export function formatConfigForPrint(config: AppConfig): string {
     outbox: config.outbox,
     observability: config.observability,
     notify,
+    telemetry: config.telemetry,
     ...(config.bootstrapAdmin !== undefined ? { bootstrapAdmin: config.bootstrapAdmin } : {}),
     ...(config.reconcileCeiling !== undefined ? { reconcileCeiling: config.reconcileCeiling } : {}),
     ...(config.clockFile !== undefined ? { clockFile: config.clockFile } : {}),

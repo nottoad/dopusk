@@ -5,6 +5,7 @@ import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction }
 import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError, type ValidationIssue } from "../errors";
+import { assertNoOpenGrantChange } from "../grants/change";
 import { normalizeGrantId } from "../grants/service";
 import { callerOf, PERSON_COLUMNS, requireUser } from "../requests/common";
 import { notifyAwaitingApproval, type RequestNotifier } from "../requests/notifications";
@@ -117,20 +118,7 @@ export async function requestExtension(
         throw new AppError("validation", "Request validation failed", { issues });
       }
 
-      const pending = await trx
-        .selectFrom("request_item")
-        .select("id")
-        .where("grant_id", "=", grant.id)
-        .where("status", "=", "pending")
-        .limit(1)
-        .executeTakeFirst();
-      if (pending) {
-        throw new AppError("conflict", "Grant already has a pending extension", {
-          reason: "extension_pending",
-          grantId: Number(grant.id),
-          pendingItemId: Number(pending.id),
-        });
-      }
+      await assertNoOpenGrantChange(trx, grant.id);
 
       const request = await trx
         .insertInto("request")
@@ -150,6 +138,7 @@ export async function requestExtension(
           entitlement_id: grant.entitlement_id,
           kind: "extension",
           grant_id: grant.id,
+          level: grant.level,
           requested_until: until,
         })
         .returningAll()

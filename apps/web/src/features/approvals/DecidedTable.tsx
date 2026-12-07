@@ -1,11 +1,15 @@
-import type { DecidedApprovalItem } from "@dopusk/contract";
+import type { ApprovalQueueItem, DecidedApprovalItem } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
-import { Avatar, StatusBadge, SystemMark, Tag } from "@dopusk/ui";
+import { StatusBadge, SystemMark, Tag } from "@dopusk/ui";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useI18n } from "../../lib/i18n";
+import { meQueryOptions, useEffectiveSettings } from "../../services";
+import { PersonLink, ResourceLink } from "../links";
 import { TableMeta } from "../lists/TableMeta";
-import { formatRequestNumber, mapPersonKindToAvatar } from "./utils";
+import { formatRequestItemLevel } from "../requests/requestFormatters";
+import { formatRequestNumber } from "./utils";
 
 const decidedFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof decidedFeatures, DecidedApprovalItem>();
@@ -16,6 +20,22 @@ export interface DecidedTableProps {
 
 export function DecidedTable({ items }: DecidedTableProps) {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
+  const { data: settings } = useEffectiveSettings();
+  const viewer = { me, settings };
+
+  function renderPeople({ author, beneficiary }: ApprovalQueueItem, avatarSize?: 24) {
+    const recipient = <PersonLink person={beneficiary} viewer={viewer} avatarSize={avatarSize} />;
+    if (!author.canOpenCard || author.id === beneficiary.id) return recipient;
+
+    return (
+      <span className="row flex-wrap gap-x-ui-8 gap-y-ui-4 min-w-0">
+        <PersonLink person={author} viewer={viewer} avatarSize={avatarSize} />
+        <span>{t("approvals.requestedForConnector")}</span>
+        {recipient}
+      </span>
+    );
+  }
 
   const columns = [
     columnHelper.display({
@@ -24,7 +44,13 @@ export function DecidedTable({ items }: DecidedTableProps) {
       cell: ({ row }) => {
         const entry = row.original;
         const { entitlement, requestId } = entry.item;
-        const subtitle = `${entitlement.system.name} · ${entitlement.code}`;
+        const subtitle = [
+          entitlement.system.name,
+          entitlement.code,
+          formatRequestItemLevel(entry.item, t),
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <div className="cell-cut">
             <div className="row gap-ui-12 min-w-0">
@@ -37,9 +63,7 @@ export function DecidedTable({ items }: DecidedTableProps) {
               />
               <div className="col flex-1 min-w-0">
                 <div className="row gap-ui-8 min-w-0">
-                  <span className="b cut" title={entitlement.name}>
-                    {entitlement.name}
-                  </span>
+                  <ResourceLink resource={entitlement} viewer={viewer} className="b" />
                   {entitlement.approvalClass === "privileged" ? (
                     <Tag>{t("common.privileged")}</Tag>
                   ) : null}
@@ -66,23 +90,7 @@ export function DecidedTable({ items }: DecidedTableProps) {
     columnHelper.display({
       id: "recipient",
       header: () => t("approvals.colRecipient"),
-      cell: ({ row }) => {
-        const { beneficiary } = row.original.item;
-        return (
-          <div className="cell-cut">
-            <div className="row gap-ui-8 min-w-0">
-              <Avatar
-                seed={beneficiary.login}
-                kind={mapPersonKindToAvatar(beneficiary.kind)}
-                size={24}
-              />
-              <span className="cut" title={beneficiary.fullName}>
-                {beneficiary.fullName}
-              </span>
-            </div>
-          </div>
-        );
-      },
+      cell: ({ row }) => <div className="cell-cut">{renderPeople(row.original.item, 24)}</div>,
     }),
     columnHelper.display({
       id: "decision",
@@ -161,7 +169,11 @@ export function DecidedTable({ items }: DecidedTableProps) {
                     {cell.column.id === "access" ? (
                       <TableMeta
                         low={[formatDateTime(row.original.decidedAt, locale)]}
-                        med={[row.original.item.beneficiary.fullName]}
+                        med={[
+                          row.original.item.beneficiary.canOpenCard
+                            ? renderPeople(row.original.item)
+                            : row.original.item.beneficiary.fullName,
+                        ]}
                       />
                     ) : null}
                   </td>

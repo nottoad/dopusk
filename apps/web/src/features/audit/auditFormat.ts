@@ -15,7 +15,6 @@ import {
   formatDateTime,
   getCatalog,
   type Locale,
-  type ReasonGroup,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
@@ -36,7 +35,7 @@ export interface AuditSearch {
   correlationId?: string;
 }
 
-const REASON_GROUPS: readonly ReasonGroup[] = ["revoke", "cancel", "connector", "drift", "auth"];
+const REASON_GROUPS = ["revoke", "cancel", "connector", "drift", "auth", "approval"] as const;
 const UNRESOLVED_PLACEHOLDER_RE = /\{[A-Za-z0-9_]+\}/;
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -51,6 +50,7 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.GRANT_ACTIVATED]: "audit.action.grantActivated",
   [AUDIT_ACTION.GRANT_CLOSED]: "audit.action.grantClosed",
   [AUDIT_ACTION.GRANT_EXTENDED]: "audit.action.grantExtended",
+  [AUDIT_ACTION.GRANT_LEVEL_CHANGED]: "audit.action.grantLevelChanged",
   [AUDIT_ACTION.GRANT_FAILED]: "audit.action.grantFailed",
   [AUDIT_ACTION.GRANT_RETRIED]: "audit.action.grantRetried",
   [AUDIT_ACTION.GRANT_REVOKED]: "audit.action.grantRevoked",
@@ -69,14 +69,19 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.FIRST_ADMIN_BOOTSTRAPPED]: "audit.action.firstAdminBootstrapped",
   [AUDIT_ACTION.CLI_COMMAND_EXECUTED]: "audit.action.cliCommandExecuted",
   [AUDIT_ACTION.ADMIN_SIGNED_IN]: "audit.action.adminSignedIn",
+  [AUDIT_ACTION.AUTH_ACCOUNT_LINKED]: "audit.action.authAccountLinked",
   [AUDIT_ACTION.IMPORT_APPLIED]: "audit.action.importApplied",
   [AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED]: "audit.action.externalAccountLinked",
+  [AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED]: "audit.action.externalAccountUnlinked",
   [AUDIT_ACTION.PERSON_REACTIVATED]: "audit.action.personReactivated",
   [AUDIT_ACTION.PERSON_UPDATED]: "audit.action.personUpdated",
+  [AUDIT_ACTION.PERSON_MERGED]: "audit.action.personMerged",
   [AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED]: "audit.action.driftEnforceEnqueued",
   [AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED]: "audit.action.driftEnforceSkipped",
   [AUDIT_ACTION.DRIFT_RESOLVED]: "audit.action.driftResolved",
   [AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP]: "audit.action.connectorServiceAccountOp",
+  [AUDIT_ACTION.SSH_CERTIFICATE_ISSUED]: "audit.action.sshCertificateIssued",
+  [AUDIT_ACTION.VPN_PROFILE_ISSUED]: "audit.action.vpnProfileIssued",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;
@@ -93,6 +98,8 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.DRIFT_EVENT]: "audit.object.driftEvent",
   [AUDIT_OBJECT_TYPE.SETTING]: "audit.object.setting",
   [AUDIT_OBJECT_TYPE.CLI]: "audit.object.cli",
+  [AUDIT_OBJECT_TYPE.SSH_CERTIFICATE]: "audit.object.sshCertificate",
+  [AUDIT_OBJECT_TYPE.VPN_DEVICE]: "audit.object.vpnDevice",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;
@@ -462,17 +469,24 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   requestVisibility: "settings.requestVisibility.label",
   justification: "settings.justification.label",
   requestForOthers: "settings.requestForOthers.label",
+  leadsManagementEnabled: "settings.leadsManagement.label",
   autoCancelDays: "settings.autoCancel.label",
   extensionWindowDays: "settings.extensionWindow.label",
   defaultLanguage: "settings.language.label",
+  "telemetry.enabled": "settings.telemetry.title",
   "registration.mode": "settings.registration.mode.label",
   "registration.allowedDomains": "settings.registration.domains.label",
   "approvals.standardMode": "settings.approvals.standardMode.label",
   "approvals.privilegedRequired": "settings.approvals.privilegedCount.label",
+  "approvals.autoApproveOwnerRequests": "settings.approvals.ownerAutoApproval.label",
   perpetualDefault: "settings.terms.perpetualDefault",
   defaultDays: "settings.terms.colDefault",
   maxDays: "settings.terms.colMax",
   reminderDays: "settings.terms.colReminders",
+  email: "audit.field.email",
+  fullName: "audit.field.fullName",
+  title: "audit.field.title",
+  team: "audit.field.team",
 };
 
 function detailRecord(value: unknown): Record<string, unknown> | undefined {
@@ -595,8 +609,17 @@ export function formatAuditRowBriefDetails(
     parts.push(t("audit.detail.reasonInline", { reason }));
   }
 
-  const beforeVal = details.before !== undefined ? details.before : details.previousExpiry;
-  const afterVal = details.after !== undefined ? details.after : details.newExpiry;
+  const isLevelChange = event.action === AUDIT_ACTION.GRANT_LEVEL_CHANGED;
+  const beforeVal = isLevelChange
+    ? details.previousLevel
+    : details.before !== undefined
+      ? details.before
+      : details.previousExpiry;
+  const afterVal = isLevelChange
+    ? details.level
+    : details.after !== undefined
+      ? details.after
+      : details.newExpiry;
   if (beforeVal !== undefined && afterVal !== undefined) {
     if (detailRecord(beforeVal) || detailRecord(afterVal)) {
       parts.push(...formatAuditFields(beforeVal, afterVal, locale, t));

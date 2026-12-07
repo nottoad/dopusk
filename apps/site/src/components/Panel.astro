@@ -1,0 +1,59 @@
+---
+import type { Locale, Messages } from "../messages/types.ts";
+import Icon from "./Icon.astro";
+import Screenshot from "./Screenshot.astro";
+import SectionHeading from "./SectionHeading.astro";
+import WindowBar from "./WindowBar.astro";
+
+interface Props {
+  locale: Locale;
+  panel: Messages["panel"];
+}
+
+const { locale, panel } = Astro.props;
+---
+
+<section id="panel" class="site-band surface" aria-labelledby="panel-h">
+  <div class="site-wrap site-stack">
+    <SectionHeading id="panel" eyebrow={panel.eyebrow} title={panel.title} lead={panel.lead} split />
+    <div class="site-shots">
+      <div class="site-grp-tabs" role="radiogroup" aria-label={panel.switcherLabel}>
+        {panel.groups.map((group, index) => (
+          <label class="site-grp-tab">
+            <input class="site-grp-radio" type="radio" name="panel-group" checked={index === 0}>
+            <span class="site-ic sm"><Icon name={group.icon} /></span>
+            <span class="site-grp-tx"><span class="site-h3">{group.label}</span><span class="site-tx site-grp-hint">{group.hint}</span></span>
+          </label>
+        ))}
+      </div>
+      <div class="site-grp-panels">
+        {panel.groups.map((group) => (
+          <div class="site-gal" data-group={group.id}>
+            <div class="site-gal-stage">
+              {group.screens.map((screen) => (
+                <figure class="site-gal-frame" data-screen={screen.id}>
+                  <div class="site-window">
+                    <WindowBar title={screen.label} />
+                    <Screenshot locale={locale} file={screen.file} alt={screen.alt} class="site-shot-img" />
+                  </div>
+                  <figcaption class="site-shot-cap">{screen.caption}</figcaption>
+                </figure>
+              ))}
+            </div>
+            <div class="site-gal-thumbs" role="radiogroup" aria-label={group.label}>
+              {group.screens.map((screen, index) => (
+                <label class="site-thumb">
+                  <input class="site-gal-radio" type="radio" name={`panel-${group.id}`} checked={index === 0}>
+                  <span class="site-thumb-img" aria-hidden="true">
+                    <Screenshot locale={locale} file={screen.file} alt={screen.label} class="site-thumb-pic" />
+                  </span>
+                  <span class="site-tx site-thumb-tx">{screen.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+</section>

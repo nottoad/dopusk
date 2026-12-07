@@ -1,5 +1,10 @@
-import { type AppConfig, redactSecrets } from "@dopusk/config";
+import { type AppConfig, redactSecrets, systemClock } from "@dopusk/config";
+import { createGitHubConnector, GITHUB_CONNECTOR_TYPE } from "@dopusk/connector-github";
 import { createGitLabConnector, GITLAB_CONNECTOR_TYPE } from "@dopusk/connector-gitlab";
+import {
+  createGoogleWorkspaceConnector,
+  GOOGLE_WORKSPACE_CONNECTOR_TYPE,
+} from "@dopusk/connector-google-workspace";
 import { createKeycloakConnector, KEYCLOAK_CONNECTOR_TYPE } from "@dopusk/connector-keycloak";
 import {
   type Connector,
@@ -8,13 +13,43 @@ import {
   createConnector,
   UnknownConnectorTypeError,
 } from "@dopusk/connector-kit";
+import { createKubernetesConnector } from "@dopusk/connector-kubernetes";
+import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
+import { createPostgresConnector, POSTGRES_CONNECTOR_TYPE } from "@dopusk/connector-postgres";
+import { createSshCaConnector, SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca";
+import {
+  createHeadscaleConnector,
+  createTailscaleConnector,
+  HEADSCALE_CONNECTOR_TYPE,
+  TAILSCALE_CONNECTOR_TYPE,
+} from "@dopusk/connector-tailscale";
+import { createVpnConnector, VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn";
 import type { Clock } from "@dopusk/core";
 
-export function createDefaultConnectorRegistry(clock?: Clock): ConnectorRegistry {
+export function createDefaultConnectorRegistry(
+  clock?: Clock,
+  version?: string | null,
+): ConnectorRegistry {
   return {
     [KEYCLOAK_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createKeycloakConnector(context, clock ? { clock } : undefined),
+    [GITHUB_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createGitHubConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [GITLAB_CONNECTOR_TYPE]: (context: ConnectorContext) => createGitLabConnector(context),
+    [GOOGLE_WORKSPACE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createGoogleWorkspaceConnector(
+        context,
+        clock ? { now: () => clock.now().getTime() } : undefined,
+      ),
+    [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
+    [POSTGRES_CONNECTOR_TYPE]: createPostgresConnector,
+    [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createHeadscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
+    [SSH_CA_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createSshCaConnector(context, clock ?? systemClock),
+    [TAILSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createTailscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
+    [VPN_CONNECTOR_TYPE]: (context: ConnectorContext) => createVpnConnector(context, version),
   };
 }
 

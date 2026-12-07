@@ -4,7 +4,9 @@ import { Avatar, Button, EmptyState, PillGroup, SystemMark, Tag, XIcon } from "@
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { ActionHint } from "../lists/ActionHint";
+import { allowedRequestLevels } from "../request-form/accessLevel";
 import { CatalogSidePanel } from "./CatalogSidePanel";
+import { CoverageBadge } from "./CoverageBadge";
 import type { DraftCatalogItem, DraftPerson, RequestDraft } from "./draftStore";
 import { PersonPicker } from "./PersonPicker";
 
@@ -12,7 +14,8 @@ export type CartItemStatus =
   | { kind: "ok" }
   | { kind: "already_granted"; expiresAt?: string }
   | { kind: "pending" }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "inherited" };
 
 export function resolveCartItemStatus(
   item: DraftCatalogItem,
@@ -29,7 +32,7 @@ export function resolveCartItemStatus(
   if (live.pendingItemId !== undefined) {
     return { kind: "pending" };
   }
-  return { kind: "ok" };
+  return allowedRequestLevels(live)?.length === 0 ? { kind: "inherited" } : { kind: "ok" };
 }
 
 export interface CartPanelProps {
@@ -270,6 +273,7 @@ export function CartPanel({
         <div className="pnl-rows">
           {itemStatuses.map(({ item, status }) => {
             const isExcluded = status.kind !== "ok";
+            const covered = catalogItemsById.get(item.entitlementId)?.covered;
             return (
               <div key={item.entitlementId} className="pnl-row">
                 <SystemMark
@@ -294,6 +298,12 @@ export function CartPanel({
                   <span className="sm mu mono cut" title={`${item.system.name} · ${item.code}`}>
                     {item.system.name} · {item.code}
                   </span>
+                  {covered && (status.kind === "ok" || status.kind === "inherited") ? (
+                    <CoverageBadge covered={covered} />
+                  ) : null}
+                  {status.kind === "inherited" ? (
+                    <span className="sm text-warn">{t("reason.auth.level_below_inherited")}</span>
+                  ) : null}
                   {status.kind === "already_granted" ? (
                     <span className="sm text-warn">
                       {status.expiresAt

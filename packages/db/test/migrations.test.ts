@@ -10,6 +10,7 @@ import {
   createServicePool,
   listMigrationNames,
   MIGRATION_NAMES,
+  migrateToLatest,
 } from "../src/index";
 
 describe("migration catalog", () => {
@@ -51,6 +52,23 @@ describe("migration catalog", () => {
 
     expect(MIGRATION_NAMES.length).toBeGreaterThan(0);
     expect([...MIGRATION_NAMES]).toEqual(applied.rows.map((row) => row.name));
+  });
+
+  it("identifies a backfilled migration and leaves all pending migrations unapplied", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dopusk-migrations-"));
+    tempDirs.push(dir);
+    for (const name of [...MIGRATION_NAMES, "015_reserved", "999_future"]) {
+      writeFileSync(join(dir, `${name}.ts`), "export async function up() {}\n");
+    }
+
+    const before = await checkSchemaVersion(tdb.ownerDb);
+    await expect(migrateToLatest(tdb.ownerDb, dir)).rejects.toThrow(
+      `Migration 015_reserved sorts before the latest applied migration ${before.appliedMigrations.at(-1)}. Assign it a new number above the applied migrations.`,
+    );
+    expect(await checkSchemaVersion(tdb.ownerDb, listMigrationNames(dir))).toMatchObject({
+      appliedMigrations: before.appliedMigrations,
+      missingMigrations: ["015_reserved", "999_future"],
+    });
   });
 
   it("checks schema version for matching, newer, older, and unmigrated databases", async () => {

@@ -222,7 +222,7 @@ describe("core requests", () => {
       ),
     ).rejects.toMatchObject({
       code: "validation",
-      details: { issues: [{ path: "items.2.entitlementId" }] },
+      details: { issues: [{ path: "items.2.entitlementId", message: "not_requestable" }] },
     });
 
     await expect(
@@ -240,7 +240,7 @@ describe("core requests", () => {
       ),
     ).rejects.toMatchObject({
       code: "validation",
-      details: { issues: [{ path: "items.1.entitlementId" }] },
+      details: { issues: [{ path: "items.1.entitlementId", message: "not_requestable" }] },
     });
 
     const afterCount = Number(
@@ -542,8 +542,6 @@ describe("core requests", () => {
         {
           DOPUSK_ENV: "test",
           DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-          DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-          DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
           DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
           DOPUSK_DATABASE_URL: testDb.appUrl,
           DOPUSK_AUTH_SECRET: "core-req-multi-session-secret-32b",
@@ -556,8 +554,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak

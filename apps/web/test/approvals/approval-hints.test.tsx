@@ -8,7 +8,7 @@ import {
 import { ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { I18nProvider } from "../../src/lib/i18n";
@@ -94,18 +94,19 @@ it("does not imply another approval for a decided one-step privileged item", asy
   expect(hint.textContent).not.toContain("second approval");
 });
 
-it("toggles only the clicked item and opens the request from the group link", async () => {
+it("toggles only the clicked row and follows the resource link without selecting it", async () => {
   const router = renderApprovals("/approvals?tab=awaiting", 1);
   const checkbox = await screen.findByRole("checkbox", { name: "Select: Grafana Editor" });
   const otherCheckbox = screen.getByRole("checkbox", { name: "Select: Core Repository" });
 
-  fireEvent.click(screen.getByText("Grafana Editor"));
+  const row = screen.getByRole("row", { name: /Select: Grafana Editor/ });
+  fireEvent.click(row);
 
   expect(checkbox.getAttribute("aria-checked")).toBe("true");
   expect(otherCheckbox.getAttribute("aria-checked")).toBe("false");
   expect(router.state.location.pathname).toBe("/approvals");
 
-  fireEvent.click(screen.getByRole("row", { name: /Select: Grafana Editor/ }));
+  fireEvent.click(row);
   expect(checkbox.getAttribute("aria-checked")).toBe("false");
 
   fireEvent.click(screen.getByRole("button", { name: "More actions: Grafana Editor" }));
@@ -113,7 +114,15 @@ it("toggles only the clicked item and opens the request from the group link", as
   expect(checkbox.getAttribute("aria-checked")).toBe("false");
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
-  fireEvent.click(screen.getByRole("link", { name: "Open request 0214" }));
+  fireEvent.click(within(row).getByRole("link", { name: "Grafana Editor" }));
+  expect(checkbox.getAttribute("aria-checked")).toBe("false");
+  expect(otherCheckbox.getAttribute("aria-checked")).toBe("false");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/catalog/10"));
+});
+
+it("opens the request from the group link", async () => {
+  const router = renderApprovals("/approvals?tab=awaiting", 1);
+  fireEvent.click(await screen.findByRole("link", { name: "Open request 0214" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/requests/214"));
 });
 

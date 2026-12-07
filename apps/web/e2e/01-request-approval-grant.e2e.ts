@@ -23,7 +23,7 @@ test("Scenario 1: employee submits a request, owner approves, member appears in 
 
     const requestId = await submitAccessRequest(
       employeePage,
-      "Keycloak · qa-team",
+      "QA Team",
       `Need QA Team access for release smoke verification (${employee.username})`,
     );
 
@@ -38,7 +38,7 @@ test("Scenario 1: employee submits a request, owner approves, member appears in 
       })
       .toContain(employee.username);
 
-    await employeePage.goto("/");
+    await employeePage.goto("/access");
     const myAccessRow = employeePage
       .locator("tbody tr")
       .filter({ has: employeePage.getByText("Keycloak · qa-team", { exact: true }) });

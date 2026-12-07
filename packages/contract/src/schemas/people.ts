@@ -10,6 +10,7 @@ export const reactivatePersonResponseSchema = z.object({
 export type ReactivatePersonResponse = z.infer<typeof reactivatePersonResponseSchema>;
 
 import {
+  accessLevelSchema,
   connectorErrorReasonSchema,
   createListQuerySchema,
   createListResponseSchema,
@@ -68,10 +69,42 @@ export const externalAccountSchema = z.object({
   email: z.string().optional(),
   personId: positiveIdSchema.optional(),
   createdByDopusk: z.boolean(),
+  manualLink: z.literal(true).optional(),
   createdAt: isoDatetimeSchema,
   disabledAt: isoDatetimeSchema.optional(),
 });
 export type ExternalAccount = z.infer<typeof externalAccountSchema>;
+
+const accountLookupTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .regex(/^[^\0]+$/);
+
+export const externalAccountLookupQuerySchema = z.object({
+  system: accountLookupTextSchema,
+  login: accountLookupTextSchema,
+});
+export type ExternalAccountLookupQuery = z.infer<typeof externalAccountLookupQuerySchema>;
+
+export const externalAccountLookupResponseSchema = z.object({
+  account: externalAccountSchema
+    .pick({ id: true, externalId: true })
+    .extend({
+      login: z.string().min(1),
+    })
+    .nullable(),
+});
+export type ExternalAccountLookupResponse = z.infer<typeof externalAccountLookupResponseSchema>;
+
+export const unlinkExternalAccountQuerySchema = z.object({
+  personId: paramIdSchema,
+});
+export type UnlinkExternalAccountQuery = z.infer<typeof unlinkExternalAccountQuerySchema>;
+
+export const accountLinkResponseSchema = externalAccountSchema.pick({ id: true });
+export type AccountLinkResponse = z.infer<typeof accountLinkResponseSchema>;
 
 const personGrantSchema = z.object({
   id: positiveIdSchema,
@@ -82,6 +115,7 @@ const personGrantSchema = z.object({
     system: systemSummaryRefSchema,
   }),
   status: grantStatusSchema,
+  level: accessLevelSchema.optional(),
   lastRevokeError: connectorErrorReasonSchema.optional(),
   origin: grantOriginSchema,
   validFrom: isoDatetimeSchema,
@@ -111,6 +145,19 @@ const personHistoryEntrySchema = z.object({
 });
 export type PersonHistoryEntry = z.infer<typeof personHistoryEntrySchema>;
 
+const offboardingRemainingMembershipSchema = z.object({
+  object: z.string().min(1),
+  name: z.string().min(1).optional(),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingMembership = z.infer<typeof offboardingRemainingMembershipSchema>;
+
+const offboardingRemainingDirectRoleSchema = z.object({
+  role: z.string().min(1),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingDirectRole = z.infer<typeof offboardingRemainingDirectRoleSchema>;
+
 const offboardingProgressSchema = z.object({
   requestId: positiveIdSchema,
   status: requestStatusSchema,
@@ -123,11 +170,16 @@ const offboardingProgressSchema = z.object({
       login: z.string().optional(),
       status: outboxStatusSchema,
       error: connectorErrorReasonSchema.optional(),
+      removedMemberships: z.array(z.string().min(1)).optional(),
+      remainingMemberships: z.array(offboardingRemainingMembershipSchema).optional(),
+      removedDirectRoles: z.array(z.string().min(1)).optional(),
+      remainingDirectRoles: z.array(offboardingRemainingDirectRoleSchema).optional(),
     }),
   ),
   grants: z.array(
     z.object({
       grantId: positiveIdSchema,
+      entitlementId: positiveIdSchema.optional(),
       entitlementName: z.string(),
       system: systemSummaryRefSchema,
       status: grantStatusSchema,
@@ -167,6 +219,53 @@ export const personCardSchema = z.object({
   offboarding: offboardingProgressSchema.optional(),
 });
 export type PersonCard = z.infer<typeof personCardSchema>;
+
+// One row per rule of a refused merge, pointing at what breaks it.
+export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
+  z.object({ reason: z.literal("merge_same_system_account"), systemCode: z.string().min(1) }),
+  z.object({ reason: z.literal("merge_open_grant_conflict"), entitlementId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_source_has_sign_in") }),
+  z.object({
+    reason: z.literal("merge_in_progress"),
+    grantId: positiveIdSchema.optional(),
+    taskId: positiveIdSchema.optional(),
+  }),
+  z.object({ reason: z.literal("merge_open_request"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_same_item_decision"), requestItemId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_derived_account_grant"), grantId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_derived_account_row"), accountId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_owner_request_conflict"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_identity_link_untrusted"), accountId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_person_disabled"), personId: positiveIdSchema }),
+  z.object({ reason: z.literal("own_account"), personId: positiveIdSchema }),
+]);
+export type PersonMergeBlocker = z.infer<typeof personMergeBlockerSchema>;
+
+export const personMergeMovesSchema = z.object({
+  accounts: z.number().int().nonnegative(),
+  grants: z.number().int().nonnegative(),
+  requests: z.number().int().nonnegative(),
+  approvals: z.number().int().nonnegative(),
+  owners: z.number().int().nonnegative(),
+});
+export type PersonMergeMoves = z.infer<typeof personMergeMovesSchema>;
+
+export const personMergePreviewQuerySchema = z.object({
+  sourceId: z.coerce.number().int().positive(),
+});
+export type PersonMergePreviewQuery = z.infer<typeof personMergePreviewQuerySchema>;
+
+export const personMergeBodySchema = z.object({
+  sourceId: positiveIdSchema,
+});
+export type PersonMergeBody = z.infer<typeof personMergeBodySchema>;
+
+export const personMergePreviewResponseSchema = z.object({
+  canMerge: z.boolean(),
+  blockers: z.array(personMergeBlockerSchema),
+  moves: personMergeMovesSchema,
+});
+export type PersonMergePreviewResponse = z.infer<typeof personMergePreviewResponseSchema>;
 
 export const onboardingCreateBodySchema = z.object({
   login: z.string().min(1),

@@ -9,12 +9,15 @@ import {
   type Connector,
   type ConnectorAccount,
   ConnectorError,
+  type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
   type MutationResult,
 } from "@dopusk/connector-kit";
 import {
   type Actor,
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
   createOutbox,
   decideRequestItemWithExtension,
   enqueueOutboxTask,
@@ -40,8 +43,6 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
   DOPUSK_APP_LANGUAGE: "en",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "worker-offboard-session-secret-32b",
@@ -55,8 +56,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -92,11 +98,22 @@ class StubSystemConnector implements Connector {
   readonly schema: ConnectorSchema<KeycloakExternalRef>;
   readonly accounts = new Map<string, { externalId: string; login: string; disabled: boolean }>();
   readonly memberships = new Map<string, Set<string>>();
+  // Direct roles held by external ID; the refused ones stay and are reported with a reason.
+  readonly directRoles = new Map<string, string[]>();
+  readonly refusedDirectRoles = new Set<string>();
+  readonly directRoleRemovalAccountDisabledStates: boolean[] = [];
   failRevoke: ConnectorError | undefined;
+  readonly failRevokeByObject = new Map<string, ConnectorError>();
+  readonly failRevokeOnceByObject = new Map<string, ConnectorError>();
   failDisable: ConnectorError | undefined;
+  // Accounts deleted in the system itself: the system answers "not found" for them.
+  readonly goneAccountIds = new Set<string>();
   grantHook: (() => Promise<void>) | undefined;
   revokeHook: (() => Promise<void>) | undefined;
+  disableHook: (() => Promise<void>) | undefined;
   ensureCalls = 0;
+  disableCalls = 0;
+  removeDirectRolesCalls = 0;
 
   constructor(type: "keycloak" | "gitlab") {
     this.schema = {
@@ -135,6 +152,15 @@ class StubSystemConnector implements Connector {
 
   async revoke(account: ConnectorAccount, ref: KeycloakExternalRef): Promise<MutationResult> {
     await this.revokeHook?.();
+    const onceFault = this.failRevokeOnceByObject.get(ref.object);
+    if (onceFault) {
+      this.failRevokeOnceByObject.delete(ref.object);
+      throw onceFault;
+    }
+    const objectFault = this.failRevokeByObject.get(ref.object);
+    if (objectFault) {
+      throw objectFault;
+    }
     if (this.failRevoke) {
       throw this.failRevoke;
     }
@@ -168,8 +194,13 @@ class StubSystemConnector implements Connector {
   }
 
   async disableAccount(account: ConnectorAccount): Promise<MutationResult> {
+    this.disableCalls += 1;
+    await this.disableHook?.();
     if (this.failDisable) {
       throw this.failDisable;
+    }
+    if (this.goneAccountIds.has(account.externalId)) {
+      throw new ConnectorError("permanent", "account_missing", "Account not found");
     }
     for (const entry of this.accounts.values()) {
       if (entry.externalId === account.externalId) {
@@ -181,6 +212,30 @@ class StubSystemConnector implements Connector {
       }
     }
     return { result: "already" };
+  }
+
+  async removeAccountDirectRoles(account: ConnectorAccount) {
+    this.removeDirectRolesCalls += 1;
+    const entry = [...this.accounts.values()].find(
+      (item) => item.externalId === account.externalId,
+    );
+    const isDisabled = entry ? entry.disabled : true;
+    this.directRoleRemovalAccountDisabledStates.push(isDisabled);
+    if (!isDisabled) {
+      throw new Error("removeAccountDirectRoles called before account was disabled");
+    }
+    const roles = this.directRoles.get(account.externalId) ?? [];
+    const removed = roles.filter((role) => !this.refusedDirectRoles.has(role)).sort();
+    const remainingRoles = roles.filter((role) => this.refusedDirectRoles.has(role));
+    this.directRoles.set(account.externalId, remainingRoles);
+    const reason: ConnectorErrorReason = "system_denied";
+    return {
+      removedDirectRoles: removed,
+      remainingDirectRoles: remainingRoles
+        .map((role) => ({ role, reason }))
+        .sort((a, b) => a.role.localeCompare(b.role)),
+      hasRetryableFailure: false,
+    };
   }
 }
 
@@ -501,6 +556,86 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     expect(metricsText).toContain("offboarding_to_revoked_duration_seconds");
   }, 30_000);
 
+  it("completes the offboarding request when an account was deleted in the system", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    glConnector.failRevoke = undefined;
+    glConnector.failDisable = undefined;
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "carol.gone",
+        full_name: "Carol Gone",
+        email: "carol.gone@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    kcConnector.accounts.set("carol.gone", {
+      externalId: "kc-carol-gone",
+      login: "carol.gone",
+      disabled: false,
+    });
+    glConnector.accounts.set("carol.gone", {
+      externalId: "gl-carol-gone",
+      login: "carol.gone",
+      disabled: false,
+    });
+    kcConnector.goneAccountIds.add("kc-carol-gone");
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: kcSystemId,
+          external_id: "kc-carol-gone",
+          login: "carol.gone",
+          person_id: person.id,
+        },
+        {
+          system_id: glSystemId,
+          external_id: "gl-carol-gone",
+          login: "carol.gone",
+          person_id: person.id,
+        },
+      ])
+      .execute();
+
+    const reqDetail = await offboardPerson(
+      db,
+      adminActor,
+      Number(person.id),
+      { justification: "Employee left" },
+      offboardOptions(),
+    );
+
+    await waitUntil(async () => {
+      const row = await db
+        .selectFrom("request")
+        .select(["status"])
+        .where("id", "=", String(reqDetail.id))
+        .executeTakeFirst();
+      return row?.status === "completed" || row?.status === "failed";
+    });
+    const request = await db
+      .selectFrom("request")
+      .select(["status"])
+      .where("id", "=", String(reqDetail.id))
+      .executeTakeFirstOrThrow();
+    expect(request.status).toBe("completed");
+
+    const card = await getPersonCard(db, adminActor, Number(person.id), { clock });
+    expect(card.offboarding?.accounts).toHaveLength(2);
+    expect(card.offboarding?.accounts.every((a) => a.status === "done")).toBe(true);
+    const accounts = await db
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("person_id", "=", person.id)
+      .execute();
+    expect(accounts.every((a) => a.disabled_at !== null)).toBe(true);
+  }, 30_000);
+
   it("revokes a grant approved moments before offboarding (including in-flight sync_grant), handles revoking without an account, and skips ensure_account for disabled people", async () => {
     const firstKcEntId = kcEntIds[0];
     const firstGlEntId = glEntIds[0];
@@ -817,5 +952,701 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     expect(completedCard.offboarding?.status).toBe("completed");
     expect(completedCard.offboarding?.accounts.every((a) => a.status === "done")).toBe(true);
     expect(completedCard.offboarding?.grants.every((g) => g.status === "revoked")).toBe(true);
+  }, 40_000);
+
+  it("removes unmanaged snapshot memberships after disabling, surfaces partial failure with reason, retries remaining, and repeats as already", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "dana.offbmem",
+        full_name: "Dana Offbmem",
+        email: "dana.offbmem@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("dana.offbmem", {
+      externalId: "kc-dana",
+      login: "dana.offbmem",
+      disabled: false,
+    });
+    kcConnector.memberships.set("/kc-extra-1", new Set(["kc-dana"]));
+    kcConnector.memberships.set("/kc-extra-fail", new Set(["kc-dana"]));
+    kcConnector.memberships.set("/kc-extra-2", new Set(["kc-dana"]));
+
+    const ext = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-dana",
+        login: "dana.offbmem",
+        person_id: person.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-1",
+          parent_external_id: "",
+          name: "Extra One",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-fail",
+          parent_external_id: "",
+          name: "Extra Fail",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-2",
+          parent_external_id: "",
+          name: "Extra Two",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-1",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-fail",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-2",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    kcConnector.failRevokeByObject.set(
+      "/kc-extra-fail",
+      new ConnectorError("permanent", "system_denied", "Group removal denied"),
+    );
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Unmanaged membership cleanup" },
+        offboardOptions(),
+      );
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "failed" || row?.status === "completed";
+      }, 20_000);
+
+      // Account disabled and the two healthy groups were removed despite the failing one.
+      expect(kcConnector.accounts.get("dana.offbmem")?.disabled).toBe(true);
+      expect(kcConnector.memberships.get("/kc-extra-1")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.memberships.get("/kc-extra-2")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.memberships.get("/kc-extra-fail")?.has("kc-dana")).toBe(true);
+
+      const failedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(failedCard.offboarding?.status).toBe("failed");
+      expect(failedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "failed",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2"],
+        remainingMemberships: [
+          { object: "/kc-extra-fail", name: "Extra Fail", reason: "system_denied" },
+        ],
+      });
+
+      const firstAudit = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", ext.id)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(firstAudit.details).toMatchObject({
+        operation: "disable_account",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2"],
+        remainingMemberships: [
+          { object: "/kc-extra-fail", name: "Extra Fail", reason: "system_denied" },
+        ],
+      });
+
+      // Clear the fault and retry on the already-disabled account -> removes the remaining group.
+      kcConnector.failRevokeByObject.clear();
+      const disableCallsBeforeRetry = kcConnector.disableCalls;
+      const retryRes = await retryOffboarding(db, adminActor, Number(person.id), offboardOptions());
+      expect(retryRes.tasks).toHaveLength(1);
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "completed";
+      }, 20_000);
+
+      expect(kcConnector.memberships.get("/kc-extra-fail")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+
+      const retryTaskRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", String(retryRes.tasks[0]))
+        .executeTakeFirstOrThrow();
+      expect(retryTaskRow.status).toBe("done");
+      expect(retryTaskRow.result).toEqual({
+        result: "changed",
+        externalId: "kc-dana",
+        removedMemberships: ["/kc-extra-fail"],
+      });
+
+      const completedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(completedCard.offboarding?.status).toBe("completed");
+      expect(completedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "done",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2", "/kc-extra-fail"],
+      });
+      expect(
+        Object.getOwnPropertyDescriptor(
+          completedCard.offboarding?.accounts[0],
+          "remainingMemberships",
+        )?.value,
+      ).toBeUndefined();
+
+      // Repeating disable_account when nothing remains returns already without calling disableAccount again.
+      const repeatTask = await db.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "disable_account",
+          personId: person.id,
+          systemId: kcSystemId,
+          payload: { requestId: reqDetail.id },
+        }),
+      );
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("outbox_task")
+          .select("status")
+          .where("id", "=", repeatTask.id)
+          .executeTakeFirst();
+        return row?.status === "done" || row?.status === "failed";
+      }, 15_000);
+      const repeatRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", repeatTask.id)
+        .executeTakeFirstOrThrow();
+      expect(repeatRow.status).toBe("done");
+      expect(repeatRow.result).toEqual({ result: "already", externalId: "kc-dana" });
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+    } finally {
+      kcConnector.failRevokeByObject.clear();
+    }
+  }, 40_000);
+
+  it("completes offboarding when concurrent disable_account tasks interleave before outbox marks done", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+    glConnector.failRevoke = undefined;
+    glConnector.failDisable = undefined;
+    glConnector.failRevokeByObject.clear();
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "irene.race",
+        full_name: "Irene Race",
+        email: "irene.race@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("irene.race", {
+      externalId: "kc-irene",
+      login: "irene.race",
+      disabled: false,
+    });
+    glConnector.accounts.set("irene.race", {
+      externalId: "gl-irene",
+      login: "irene.race",
+      disabled: false,
+    });
+
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: kcSystemId,
+          external_id: "kc-irene",
+          login: "irene.race",
+          person_id: person.id,
+        },
+        {
+          system_id: glSystemId,
+          external_id: "gl-irene",
+          login: "irene.race",
+          person_id: person.id,
+        },
+      ])
+      .execute();
+
+    let releaseKcTaskLock!: () => void;
+    const kcTaskLockRelease = new Promise<void>((resolve) => {
+      releaseKcTaskLock = resolve;
+    });
+    let kcTaskLocked!: () => void;
+    const kcTaskLockedPromise = new Promise<void>((resolve) => {
+      kcTaskLocked = resolve;
+    });
+    let holdTxPromise: Promise<void> | undefined;
+
+    // Hold FOR UPDATE on the Keycloak outbox_task row while kc disable finishes,
+    // forcing GitLab to finish and mark done BEFORE Keycloak's outbox row turns done.
+    kcConnector.disableHook = async () => {
+      holdTxPromise = db.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("outbox_task")
+          .select("id")
+          .where("operation", "=", "disable_account")
+          .where("person_id", "=", person.id)
+          .where("system_id", "=", kcSystemId)
+          .forUpdate()
+          .executeTakeFirstOrThrow();
+        kcTaskLocked();
+        await kcTaskLockRelease;
+      });
+      await kcTaskLockedPromise;
+    };
+
+    // Wait until Keycloak's handler has committed disabled_at (and entered the blocked done update)
+    // before letting GitLab finish its disable_account task.
+    glConnector.disableHook = async () => {
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("external_account")
+          .select("disabled_at")
+          .where("person_id", "=", person.id)
+          .where("system_id", "=", kcSystemId)
+          .executeTakeFirst();
+        return row?.disabled_at !== null;
+      }, 15_000);
+    };
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Concurrent disable_account completion race" },
+        offboardOptions(),
+      );
+
+      // Wait until GitLab's disable_account task is done while Keycloak's outbox_task is still held queued.
+      await waitUntil(async () => {
+        const glTask = await db
+          .selectFrom("outbox_task")
+          .select("status")
+          .where("operation", "=", "disable_account")
+          .where("person_id", "=", person.id)
+          .where("system_id", "=", glSystemId)
+          .executeTakeFirst();
+        return glTask?.status === "done";
+      }, 20_000);
+
+      // Release Keycloak's outbox_task row so it can commit status='done'.
+      releaseKcTaskLock();
+      await holdTxPromise;
+
+      await waitUntil(async () => {
+        const kcTask = await db
+          .selectFrom("outbox_task")
+          .select("status")
+          .where("operation", "=", "disable_account")
+          .where("person_id", "=", person.id)
+          .where("system_id", "=", kcSystemId)
+          .executeTakeFirst();
+        return kcTask?.status === "done";
+      }, 15_000);
+
+      const finalReq = await db
+        .selectFrom("request")
+        .select(["status", "closed_at"])
+        .where("id", "=", String(reqDetail.id))
+        .executeTakeFirstOrThrow();
+      expect(finalReq.status).toBe("completed");
+      expect(finalReq.closed_at).not.toBeNull();
+    } finally {
+      kcConnector.disableHook = undefined;
+      glConnector.disableHook = undefined;
+      releaseKcTaskLock();
+      await holdTxPromise?.catch(() => {});
+    }
+  }, 40_000);
+
+  it("keeps offboarding in_progress during retryable membership failure and preserves priorRemoved across automatic retry", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+    kcConnector.failRevokeOnceByObject.clear();
+    glConnector.failRevoke = undefined;
+    glConnector.failDisable = undefined;
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "evan.retryable",
+        full_name: "Evan Retryable",
+        email: "evan.retryable@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("evan.retryable", {
+      externalId: "kc-evan",
+      login: "evan.retryable",
+      disabled: false,
+    });
+    glConnector.accounts.set("evan.retryable", {
+      externalId: "gl-evan",
+      login: "evan.retryable",
+      disabled: false,
+    });
+    kcConnector.memberships.set("/kc-ret-1", new Set(["kc-evan"]));
+    kcConnector.memberships.set("/kc-ret-flaky", new Set(["kc-evan"]));
+    kcConnector.memberships.set("/kc-ret-2", new Set(["kc-evan"]));
+
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: kcSystemId,
+          external_id: "kc-evan",
+          login: "evan.retryable",
+          person_id: person.id,
+        },
+        {
+          system_id: glSystemId,
+          external_id: "gl-evan",
+          login: "evan.retryable",
+          person_id: person.id,
+        },
+      ])
+      .execute();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-ret-1",
+          parent_external_id: "",
+          name: "Ret One",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-ret-flaky",
+          parent_external_id: "",
+          name: "Ret Flaky",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-ret-2",
+          parent_external_id: "",
+          name: "Ret Two",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-evan",
+          parent_external_id: "/kc-ret-1",
+          name: "evan.retryable",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-evan",
+          parent_external_id: "/kc-ret-flaky",
+          name: "evan.retryable",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-evan",
+          parent_external_id: "/kc-ret-2",
+          name: "evan.retryable",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    kcConnector.failRevokeOnceByObject.set(
+      "/kc-ret-flaky",
+      new ConnectorError("retryable", "system_unavailable", "Transient 503"),
+    );
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Retryable membership cleanup test" },
+        offboardOptions(),
+      );
+
+      // While Keycloak task is queued for retry after attempt 1 (with disabled_at set) and GitLab is done,
+      // the offboarding request must stay in_progress.
+      await waitUntil(async () => {
+        const [kcTask, glTask] = await Promise.all([
+          db
+            .selectFrom("outbox_task")
+            .select(["status", "last_error"])
+            .where("operation", "=", "disable_account")
+            .where("person_id", "=", person.id)
+            .where("system_id", "=", kcSystemId)
+            .executeTakeFirst(),
+          db
+            .selectFrom("outbox_task")
+            .select(["status"])
+            .where("operation", "=", "disable_account")
+            .where("person_id", "=", person.id)
+            .where("system_id", "=", glSystemId)
+            .executeTakeFirst(),
+        ]);
+        return (
+          glTask?.status === "done" && kcTask?.status === "queued" && kcTask.last_error !== null
+        );
+      }, 20_000);
+
+      const midReq = await db
+        .selectFrom("request")
+        .select("status")
+        .where("id", "=", String(reqDetail.id))
+        .executeTakeFirstOrThrow();
+      expect(midReq.status).toBe("in_progress");
+
+      // Automatic retry of the same outbox_task succeeds and merges attempt 1's removedMemberships with attempt 2's.
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "completed";
+      }, 25_000);
+
+      const kcFinalTask = await db
+        .selectFrom("outbox_task")
+        .select(["status", "attempts", "result"])
+        .where("operation", "=", "disable_account")
+        .where("person_id", "=", person.id)
+        .where("system_id", "=", kcSystemId)
+        .executeTakeFirstOrThrow();
+      expect(kcFinalTask.status).toBe("done");
+      expect(kcFinalTask.attempts).toBe(2);
+      expect(kcFinalTask.result).toEqual({
+        result: "changed",
+        externalId: "kc-evan",
+        removedMemberships: ["/kc-ret-1", "/kc-ret-2", "/kc-ret-flaky"],
+      });
+    } finally {
+      kcConnector.failRevokeOnceByObject.clear();
+    }
+  }, 40_000);
+
+  it("removes direct roles after disabling, shows a refused role on the step, and finishes it on retry", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+    kcConnector.failRevokeOnceByObject.clear();
+    kcConnector.directRoleRemovalAccountDisabledStates.length = 0;
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "gina.offbroles",
+        full_name: "Gina Offbroles",
+        email: "gina.offbroles@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("gina.offbroles", {
+      externalId: "kc-gina",
+      login: "gina.offbroles",
+      disabled: false,
+    });
+    kcConnector.directRoles.set("kc-gina", [
+      "realm:app-viewer",
+      "client:sample-app:sample-reader",
+      "realm:app-editor",
+    ]);
+    kcConnector.refusedDirectRoles.add("realm:app-editor");
+
+    const ext = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-gina",
+        login: "gina.offbroles",
+        person_id: person.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Direct role cleanup" },
+        offboardOptions(),
+      );
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "failed" || row?.status === "completed";
+      }, 20_000);
+
+      // The account is disabled and the two allowed roles are removed despite the refused one.
+      expect(kcConnector.accounts.get("gina.offbroles")?.disabled).toBe(true);
+      expect(kcConnector.directRoles.get("kc-gina")).toEqual(["realm:app-editor"]);
+
+      const failedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(failedCard.offboarding?.status).toBe("failed");
+      expect(failedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "failed",
+        error: "system_denied",
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+      });
+
+      const firstAudit = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", ext.id)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(firstAudit.details).toMatchObject({
+        operation: "disable_account",
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+      });
+
+      // Retry on the already-disabled account removes the role that was refused.
+      kcConnector.refusedDirectRoles.clear();
+      const disableCallsBeforeRetry = kcConnector.disableCalls;
+      const retryRes = await retryOffboarding(db, adminActor, Number(person.id), offboardOptions());
+      expect(retryRes.tasks).toHaveLength(1);
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "completed";
+      }, 20_000);
+
+      expect(kcConnector.directRoles.get("kc-gina")).toEqual([]);
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+      expect(kcConnector.directRoleRemovalAccountDisabledStates).toEqual([true, true]);
+
+      const retryTaskRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", String(retryRes.tasks[0]))
+        .executeTakeFirstOrThrow();
+      expect(retryTaskRow.status).toBe("done");
+      expect(retryTaskRow.result).toEqual({
+        result: "changed",
+        externalId: "kc-gina",
+        removedDirectRoles: ["realm:app-editor"],
+      });
+
+      // The step lists every role removed across the attempts and nothing as remaining.
+      const completedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(completedCard.offboarding?.status).toBe("completed");
+      expect(completedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "done",
+        removedDirectRoles: [
+          "client:sample-app:sample-reader",
+          "realm:app-editor",
+          "realm:app-viewer",
+        ],
+      });
+      expect(
+        Object.getOwnPropertyDescriptor(
+          completedCard.offboarding?.accounts[0],
+          "remainingDirectRoles",
+        )?.value,
+      ).toBeUndefined();
+    } finally {
+      kcConnector.refusedDirectRoles.clear();
+      kcConnector.directRoleRemovalAccountDisabledStates.length = 0;
+    }
   }, 40_000);
 });

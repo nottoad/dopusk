@@ -1,4 +1,5 @@
 import type {
+  ApprovalQueueItem,
   OnboardingCreateBody,
   PersonSummary,
   RequestDetail,
@@ -15,6 +16,7 @@ import {
   createSystemSummaryRef,
   createTaskAccepted,
   createTaskResponse,
+  MOCK_NOW,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { BASE_CATALOG_ITEMS } from "./catalogHandlers";
@@ -135,6 +137,7 @@ function buildInitialRequests(): Map<number, RequestDetail> {
         }),
         createRequestItemDetail({
           id: 502,
+          level: "maintainer",
           entitlement: {
             id: 11,
             code: "gitlab-core",
@@ -683,6 +686,33 @@ function buildInitialRequests(): Map<number, RequestDetail> {
     }),
   );
 
+  map.set(
+    208,
+    createRequestDetail({
+      id: 208,
+      author: OLEG,
+      beneficiary: OLEG,
+      justification: "Need to manage branch protection during the release.",
+      items: [
+        createRequestItemDetail({
+          id: 519,
+          entitlement: {
+            id: 11,
+            code: "gitlab-core",
+            name: "Core Repository",
+            system: GITLAB_SYS,
+            approvalClass: "privileged",
+            approvalsRequired: 2,
+          },
+          grantId: 112,
+          kind: "level",
+          currentLevel: "developer",
+          level: "maintainer",
+          canDecide: true,
+        }),
+      ],
+    }),
+  );
   return map;
 }
 
@@ -741,6 +771,91 @@ function toListItem(detail: RequestDetail): RequestListItem {
   };
 }
 
+export function saveCreatedRequest(detail: RequestDetail): RequestDetail {
+  const saved = {
+    ...detail,
+    id: nextRequestId++,
+    items: detail.items.map((item) => ({ ...item, id: nextItemId++ })),
+  };
+  requestsStore.set(saved.id, saved);
+  return saved;
+}
+
+function completeMockLevelItem(item: RequestItemDetail, at: string): RequestItemDetail {
+  return {
+    ...item,
+    status: "provisioned",
+    currentLevel: undefined,
+    timeline: [
+      ...item.timeline,
+      {
+        stage: "provisioned",
+        at,
+        outcome: "changed",
+        previousLevel: item.currentLevel,
+        level: item.level,
+      },
+    ],
+  };
+}
+
+function advanceMockLevelRequest(detail: RequestDetail): RequestDetail {
+  if (!detail.items.some((item) => item.kind === "level" && item.status === "approved")) {
+    return detail;
+  }
+  const updated = recomputeRequestStatus({
+    ...detail,
+    items: detail.items.map((item) =>
+      item.kind === "level" && item.status === "approved"
+        ? completeMockLevelItem(item, MOCK_NOW)
+        : item,
+    ),
+  });
+  requestsStore.set(updated.id, updated);
+  return updated;
+}
+
+export function getMockGrantLevelChange(grantId: number) {
+  let level: string | undefined;
+  let pending: { itemId: number; requestId: number } | undefined;
+  for (const request of requestsStore.values()) {
+    if (!request.items.some((item) => item.kind === "level" && item.grantId === grantId)) continue;
+    for (const item of advanceMockLevelRequest(request).items) {
+      if (item.kind !== "level" || item.grantId !== grantId) continue;
+      if (item.status === "provisioned") level = item.level;
+      if (item.status === "pending") pending = { itemId: item.id, requestId: request.id };
+    }
+  }
+  return { level, pending };
+}
+
+export function mockLevelApprovals(): ApprovalQueueItem[] {
+  return Array.from(requestsStore.values()).flatMap((detail) =>
+    detail.items.flatMap((item) =>
+      item.kind === "level" && item.status === "pending" && item.canDecide
+        ? [
+            {
+              itemId: item.id,
+              requestId: detail.id,
+              requestKind: detail.kind,
+              requestCreatedAt: detail.createdAt,
+              justification: detail.justification,
+              author: detail.author,
+              beneficiary: detail.beneficiary,
+              kind: item.kind,
+              entitlement: item.entitlement,
+              grantId: item.grantId,
+              currentLevel: item.currentLevel,
+              level: item.level,
+              step: item.currentStep ?? 1,
+              stepsTotal: item.stepsTotal,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
 export const requestsDevHandlers = [
   http.get("*/api/requests", ({ request }) => {
     if (getMockScenario() !== "default") return undefined;
@@ -793,7 +908,7 @@ export const requestsDevHandlers = [
         { status: 404 },
       );
     }
-    return HttpResponse.json(detail);
+    return HttpResponse.json(advanceMockLevelRequest(detail));
   }),
 
   http.post("*/api/requests/:id/cancel", async ({ params, request }) => {
@@ -884,7 +999,7 @@ export const requestsDevHandlers = [
       if (!target) continue;
       const step = target.currentStep ?? 1;
       const isFinalApproval = decision === "approved" && step >= target.stepsTotal;
-      const updatedItem: RequestItemDetail = {
+      const decidedItem: RequestItemDetail = {
         ...target,
         status: decision === "rejected" ? "rejected" : isFinalApproval ? "provisioned" : "pending",
         currentStep: decision === "approved" && !isFinalApproval ? 2 : target.currentStep,
@@ -917,9 +1032,15 @@ export const requestsDevHandlers = [
                 actor: ELENA,
                 comment: body.comment,
               },
-          ...(isFinalApproval ? [{ stage: "provisioned" as const, at: nowIso }] : []),
+          ...(isFinalApproval && target.kind !== "level"
+            ? [{ stage: "provisioned" as const, at: nowIso }]
+            : []),
         ],
       };
+      const updatedItem =
+        isFinalApproval && target.kind === "level"
+          ? completeMockLevelItem(decidedItem, nowIso)
+          : decidedItem;
       const shouldCreateAccount =
         detail.kind === "onboarding" &&
         isFinalApproval &&

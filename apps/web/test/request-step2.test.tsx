@@ -1,7 +1,9 @@
+import { type CreateRequestBody, createRequestBodySchema } from "@dopusk/contract";
 import {
   createCatalogItem,
   createEffectiveSettings,
   createMeResponse,
+  createRequestDetail,
 } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
@@ -44,12 +46,19 @@ function setupStep2Scenario() {
     code: "grafana-editors",
     term: { perpetual: false, defaultDays: 90, maxDays: 180 },
     approvalClass: "standard",
+    levels: ["guest", "reporter", "developer", "maintainer"],
+    defaultLevel: "developer",
   });
   const settings = createEffectiveSettings({
     justificationRequired: { standard: true, privileged: true },
   });
 
+  const submitted: CreateRequestBody[] = [];
   mockServer.use(
+    http.post("*/api/requests", async ({ request }) => {
+      submitted.push(createRequestBodySchema.parse(await request.json()));
+      return HttpResponse.json(createRequestDetail(), { status: 201 });
+    }),
     http.get("*/api/me", () => HttpResponse.json(me)),
     http.get("*/api/settings/effective", () => HttpResponse.json(settings)),
     http.get("*/api/catalog", () =>
@@ -87,14 +96,19 @@ function setupStep2Scenario() {
     </QueryClientProvider>,
   );
 
-  return { history };
+  return { history, submitted };
 }
 
 describe("RequestStep2View duration recovery", () => {
   it("proceeds to review after fixing an invalid date via the 90 days pill", async () => {
-    const { history } = setupStep2Scenario();
+    const { history, submitted } = setupStep2Scenario();
 
     await screen.findByText("Grafana Editor");
+    expect(screen.getByRole("button", { name: "Developer" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Owner" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reporter" }));
     fireEvent.click(screen.getByRole("button", { name: "Until date" }));
 
     const dateInput = await screen.findByLabelText("Until date");
@@ -112,7 +126,9 @@ describe("RequestStep2View duration recovery", () => {
     await waitFor(() => {
       expect(history.location.pathname).toBe("/requests/new/review");
     });
-    await screen.findByRole("button", { name: "Send request" });
+    expect(await screen.findByText("Level Reporter")).toBeDefined();
+    fireEvent.click(await screen.findByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(submitted[0]?.items[0]?.level).toBe("reporter"));
   });
 
   it("proceeds to review after fixing an invalid date with a valid date", async () => {

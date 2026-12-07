@@ -1,17 +1,24 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  type KubernetesConnection,
+  kubernetesConnectionSchema,
+} from "../../packages/connector-kubernetes/src/schema";
 
 export const VERIFY_CONFIG_FILE_ENV = "DOPUSK_VERIFY_CONFIG";
 export const KEYCLOAK_BASE_URL_ENV = "DOPUSK_VERIFY_KEYCLOAK_BASE_URL";
 export const KEYCLOAK_CLIENT_SECRET_ENV = "DOPUSK_VERIFY_KEYCLOAK_CLIENT_SECRET";
 export const GITLAB_BASE_URL_ENV = "DOPUSK_VERIFY_GITLAB_BASE_URL";
 export const GITLAB_TOKEN_ENV = "DOPUSK_VERIFY_GITLAB_TOKEN";
+const KUBERNETES_SERVER_ENV = "DOPUSK_VERIFY_KUBERNETES_SERVER";
+const KUBERNETES_TOKEN_ENV = "DOPUSK_VERIFY_KUBERNETES_TOKEN";
 export const DEFAULT_VERIFY_CONFIG_FILE = "verify-connectors.yaml";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
 export interface CheckPermsConfig {
   readonly protectedUsers: readonly string[];
+  readonly unprotectedUser: string;
   readonly privilegedGroup: string;
   readonly forbiddenRealmRoles: readonly string[];
   readonly forbiddenCompositeRoles: readonly string[];
@@ -44,6 +51,12 @@ export interface VerifyConfig {
   readonly emailDomain: string;
 }
 
+export interface KubernetesVerifyConfig {
+  readonly connection: KubernetesConnection;
+  readonly token: string;
+  readonly testNamespace: string;
+}
+
 // Anything that stops the suite before its first call.
 export class VerifyRefusedError extends Error {
   constructor(message: string) {
@@ -57,6 +70,8 @@ const SECRET_ENV = [
   [GITLAB_TOKEN_ENV, "secret"],
   [KEYCLOAK_BASE_URL_ENV, "address"],
   [GITLAB_BASE_URL_ENV, "address"],
+  [KUBERNETES_TOKEN_ENV, "secret"],
+  [KUBERNETES_SERVER_ENV, "address"],
 ] as const;
 
 // Values and hosts that must never reach the output.
@@ -138,8 +153,7 @@ function readSecret(env: Env, name: string): string {
   return value;
 }
 
-export function loadVerifyConfig(env: Env, options: { yaml?: string } = {}): VerifyConfig {
-  let yaml = options.yaml;
+function readVerifyRoot(env: Env, yaml: string | undefined): Record<string, unknown> {
   if (yaml === undefined) {
     const file = resolve(env[VERIFY_CONFIG_FILE_ENV]?.trim() || DEFAULT_VERIFY_CONFIG_FILE);
     try {
@@ -160,6 +174,42 @@ export function loadVerifyConfig(env: Env, options: { yaml?: string } = {}): Ver
     throw invalid(reason);
   }
   if (!isRecord(root)) throw invalid("expected a mapping");
+  return root;
+}
+
+export function loadKubernetesVerifyConfig(
+  env: Env,
+  yaml: string | undefined,
+): KubernetesVerifyConfig {
+  const kubernetes = mapping(readVerifyRoot(env, yaml), "kubernetes", "the root");
+  const testNamespace = requiredText(kubernetes, "testNamespace", "kubernetes");
+  const prefix = requiredText(kubernetes, "prefix", "kubernetes");
+  if (!prefix.startsWith("dopusk-verify-")) {
+    throw new VerifyRefusedError("kubernetes.prefix must start with dopusk-verify-");
+  }
+  const connection = kubernetesConnectionSchema.safeParse({
+    server: readAddress(env, KUBERNETES_SERVER_ENV),
+    subject: { prefix },
+    scope: { namespaces: [testNamespace], cluster: true },
+    caCert: kubernetes.caCert,
+    levels: kubernetes.levels,
+    clusterLevels: kubernetes.clusterLevels,
+  });
+  if (!connection.success) {
+    throw invalid("check the Kubernetes testNamespace, server, CA and ladders");
+  }
+  if (!connection.data.levels.includes("view")) {
+    throw new VerifyRefusedError("kubernetes.levels must include view");
+  }
+  return {
+    connection: connection.data,
+    token: readSecret(env, KUBERNETES_TOKEN_ENV),
+    testNamespace,
+  };
+}
+
+export function loadVerifyConfig(env: Env, options: { yaml?: string } = {}): VerifyConfig {
+  const root = readVerifyRoot(env, options.yaml);
   const keycloak = mapping(root, "keycloak", "the root");
   const gitlab = mapping(root, "gitlab", "the root");
 
@@ -188,8 +238,12 @@ export function loadVerifyConfig(env: Env, options: { yaml?: string } = {}): Ver
   }
   const checkPerms = mapping(keycloak, "checkPerms", "keycloak");
   const protectedUsers = requiredList(checkPerms, "protectedUsers", "keycloak.checkPerms");
-  if (protectedUsers.some((name) => !name.startsWith("dopusk-verify-"))) {
+  const unprotectedUser = requiredText(checkPerms, "unprotectedUser", "keycloak.checkPerms");
+  if ([...protectedUsers, unprotectedUser].some((name) => !name.startsWith("dopusk-verify-"))) {
     throw new VerifyRefusedError("verification accounts must use the dopusk-verify- prefix");
+  }
+  if (protectedUsers.includes(unprotectedUser)) {
+    throw invalid("keycloak.checkPerms.unprotectedUser must not be a protected account");
   }
   const privilegedGroup = requiredText(checkPerms, "privilegedGroup", "keycloak.checkPerms");
   if (privilegedGroup === group || privilegedGroup.includes("/")) {
@@ -208,6 +262,7 @@ export function loadVerifyConfig(env: Env, options: { yaml?: string } = {}): Ver
       role: requiredText(keycloak, "role", "keycloak"),
       checkPerms: {
         protectedUsers,
+        unprotectedUser,
         privilegedGroup,
         forbiddenRealmRoles: requiredList(checkPerms, "forbiddenRealmRoles", "keycloak.checkPerms"),
         forbiddenCompositeRoles: requiredList(

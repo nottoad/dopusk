@@ -3,11 +3,15 @@ export const CONNECTOR_ERROR_REASONS = [
   "account_missing",
   "group_missing",
   "role_missing",
+  "level_not_allowed",
   "system_denied",
   "protected_account",
+  "unmanaged_access",
   "email_missing",
   "email_mismatch",
   "mail_not_configured",
+  "account_ldap_blocked",
+  "account_banned",
   "system_unavailable",
   "unknown",
 ] as const;
@@ -34,5 +38,12 @@ export class ConnectorError extends Error {
     this.kind = kind;
     this.reason = reason;
     this.retryAfterMs = options?.retryAfterMs;
+  }
+}
+
+export class ConnectorSecretRejectedError extends ConnectorError {
+  constructor(technical: string) {
+    super("permanent", "system_denied", technical);
+    this.name = "ConnectorSecretRejectedError";
   }
 }

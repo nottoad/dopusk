@@ -146,7 +146,7 @@ const FEATURED_AUDIT_EVENTS: readonly AuditEvent[] = [
     details: {
       entitlementId: 13,
       entitlementName: "Dashboard Editor",
-      entitlementCode: "grafana-editors",
+      entitlementCode: "grafana-editor",
       personId: 5,
       personLogin: "ivan.petrov",
       personName: "Ivan Petrov",
@@ -295,7 +295,7 @@ function buildGeneratedEvents(): AuditEvent[] {
     },
   ] as const;
 
-  // Generate 56 additional events (ids 2053 down to 1998) across Nov & Oct 2026
+  // Generate 56 additional events (ids 2053 down to 1998) reaching about a month back
   const baseMs = Date.parse("2026-11-23T12:00:00Z");
   for (let i = 0; i < 56; i += 1) {
     const id = 2053 - i;
@@ -328,10 +328,22 @@ function buildGeneratedEvents(): AuditEvent[] {
   return generated;
 }
 
-export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = [
+// Event times above are written as of this instant and moved to the current hour, so the page's
+// relative periods do not age out of the fixtures.
+const AUTHORED_AT_MS = Date.parse("2026-11-29T12:00:00Z");
+
+function moveToCurrentHour(events: readonly AuditEvent[]): AuditEvent[] {
+  const shiftMs = Math.floor(Date.now() / 3_600_000) * 3_600_000 - AUTHORED_AT_MS;
+  return events.map((event) => ({
+    ...event,
+    occurredAt: new Date(Date.parse(event.occurredAt) + shiftMs).toISOString(),
+  }));
+}
+
+export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = moveToCurrentHour([
   ...FEATURED_AUDIT_EVENTS,
   ...buildGeneratedEvents(),
-];
+]);
 
 function parseFromBoundary(raw: string): number | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {

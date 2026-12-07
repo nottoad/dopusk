@@ -21,6 +21,7 @@ export function createTimelineHandlers(
       return getRequestTimelineDetail(deps.db, actor, params.id, {
         clock: deps.clock,
         identitySystemCode: deps.config.auth.identitySystem,
+        systems: deps.config.systems,
       });
     },
   };

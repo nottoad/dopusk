@@ -24,7 +24,7 @@ export function NoAccessState({ requiredAccess = "admin", description }: NoAcces
         title={t("state.noAccessTitle")}
         description={body}
         action={
-          <Link to="/" className="btn s">
+          <Link to="/access" className="btn s">
             {t("state.goToMyAccess")}
           </Link>
         }
@@ -43,7 +43,7 @@ export function NotFoundState() {
         title={t("state.notFoundTitle")}
         description={t("state.notFoundBody")}
         action={
-          <Link to="/" className="btn s">
+          <Link to="/access" className="btn s">
             {t("state.goToMyAccess")}
           </Link>
         }

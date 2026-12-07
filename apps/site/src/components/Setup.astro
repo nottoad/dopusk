@@ -1,0 +1,51 @@
+---
+import type { Locale, Messages } from "../messages/types.ts";
+import { repoUrl } from "../site.ts";
+import Icon from "./Icon.astro";
+import InlineCode from "./InlineCode.astro";
+import Screenshot from "./Screenshot.astro";
+import SectionHeading from "./SectionHeading.astro";
+import WindowBar from "./WindowBar.astro";
+
+interface Props {
+  locale: Locale;
+  setup: Messages["setup"];
+}
+
+const { locale, setup } = Astro.props;
+---
+
+<section id="setup" class="site-band" aria-labelledby="setup-h">
+  <div class="site-wrap site-stack">
+    <div class="site-setup">
+      <div class="site-setup-copy">
+        <SectionHeading id="setup" eyebrow={setup.eyebrow} title={setup.title} lead={setup.lead} />
+        <p class="site-link-row"><a class="site-link" href={repoUrl(setup.link.path)}>{setup.link.label}</a></p>
+      </div>
+      <figure class="site-setup-shot">
+        <div class="site-window">
+          <WindowBar title={setup.screen.label} />
+          <Screenshot locale={locale} file="setup.png" alt={setup.screen.alt} class="site-shot-img" />
+        </div>
+      </figure>
+    </div>
+    <div class="site-steps">
+      <ol class="site-step-list">
+        {setup.steps.map((step, index) => (
+          <li class="site-step">
+            <span class="site-kicker site-step-n" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+            <h3 class="site-h3">{step.title}</h3>
+            <p class="site-tx"><InlineCode text={step.text} /></p>
+          </li>
+        ))}
+      </ol>
+      <div class="site-result">
+        <span class="site-ic site-result-ic"><Icon name="inbox" size={18} /></span>
+        <div class="site-result-tx">
+          <h3 class="site-h3">{setup.result.title}</h3>
+          <p class="site-tx"><InlineCode text={setup.result.text} /></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

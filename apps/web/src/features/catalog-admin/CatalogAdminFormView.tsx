@@ -1,15 +1,18 @@
+import { GITHUB_CONNECTOR_TYPE } from "@dopusk/connector-github/schema";
+import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
+import { SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca/schema";
 import {
   type AdminEntitlementDetail,
   type ApprovalClass,
   approvalClassSchema,
   type ConnectorErrorReason,
   type ExternalRef,
+  type ManagedBy,
+  managedBySchema,
   type OwnerPerson,
   type PersonDirectoryItem,
   type ReconcileMode,
   reconcileModeSchema,
-  type SnapshotObject,
-  type SystemObjectsQuery,
   type TermPolicy,
   termPolicySchema,
 } from "@dopusk/contract";
@@ -53,27 +56,54 @@ import {
   retireEntitlementMutationOptions,
   setEntitlementOwnersMutationOptions,
   systemKeys,
-  systemObjectsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
 import { getConnectorActionHint } from "../drift/driftHelpers";
 import { BlockErrorState, NoAccessState, NotFoundState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
+import { GitLabLevelFields, ReconciliationFields } from "./CatalogAccessFields";
 import {
   countRemovedKeycloakRoles,
   ENTITLEMENT_APPLY_WAIT_LIMITS,
   extractKeycloakRoles,
   getApplyStateHint,
-  getModeLabel,
+  getMembershipFields,
   isApplyPending,
   isEntitlementApplyPending,
   renderApplyState,
   renderEntitlementState,
 } from "./CatalogAdminShared";
 import { CatalogDetailsField } from "./CatalogDetailsField";
+import {
+  type CatalogTagDraft,
+  CatalogTagInput,
+  catalogTagDraftSchema,
+  catalogTagErrorText,
+  changedCatalogTags,
+  collectCatalogTags,
+} from "./CatalogTagInput";
+import { catalogSnapshotObjectsQueryOptions } from "./catalogSnapshotObjects";
+import { GitHubCatalogFields } from "./GitHubCatalogFields";
+import { githubCatalogIssues, githubExternalRef } from "./githubCatalogModel";
 import { KeycloakGroupSection } from "./KeycloakGroupSection";
+import { KubernetesCatalogFields } from "./KubernetesCatalogFields";
+import { kubernetesCatalogIssues, kubernetesExternalRef } from "./kubernetesCatalogModel";
 import { OwnerPicker } from "./OwnerPicker";
+import {
+  type ResourceLinkDraft,
+  ResourceLinkField,
+  resourceLinkDraftError,
+  resourceLinkDraftSchema,
+} from "./ResourceLinkField";
+import { SshCatalogFields } from "./SshCatalogFields";
+import {
+  buildSshPrincipal,
+  getSshCatalogError,
+  type SshCatalogDraft,
+  splitSshPrincipal,
+  sshCatalogFieldsSchema,
+} from "./sshCatalogModel";
 
 export interface CatalogAdminFormViewProps {
   mode: "create" | "edit";
@@ -85,7 +115,9 @@ interface ResourceFormValues {
   code: string;
   name: string;
   description: string;
+  tags: CatalogTagDraft;
   details: string;
+  resourceLink: ResourceLinkDraft;
   isRequestable: boolean;
   approvalClass: ApprovalClass;
   approvalsChoice: "class" | "1" | "2";
@@ -93,9 +125,17 @@ interface ResourceFormValues {
   defaultTermDays: string;
   maxTermDays: string;
   externalObject: string;
+  ssh: SshCatalogDraft;
   realmRoles: string[];
   clientRoles: Record<string, string[]>;
-  gitlabAccessLevel: string;
+  gitlabLevel: string;
+  gitlabMaxLevel: string;
+  githubLevel: string;
+  githubMaxLevel: string;
+  kubernetesLevel: string;
+  kubernetesMaxLevel: string;
+  managedBy: ManagedBy;
+  memberRole: string;
   reconcileMode: ReconcileMode;
 }
 
@@ -106,14 +146,6 @@ function normalizeIsoTimestamp(value: string | Date | null | undefined): string 
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
   return null;
 }
-
-const GITLAB_LEVELS = [
-  { value: "guest", label: "Guest" },
-  { value: "reporter", label: "Reporter" },
-  { value: "developer", label: "Developer" },
-  { value: "maintainer", label: "Maintainer" },
-  { value: "owner", label: "Owner" },
-] as const;
 
 type PendingConfirmKind = "removeRoles" | "enforce" | "retire" | "restore" | "delete";
 
@@ -133,7 +165,9 @@ function buildInitialValues(
       code: "",
       name: "",
       description: "",
+      tags: { items: [], input: "" },
       details: "",
+      resourceLink: { linkMode: "auto", link: "" },
       isRequestable: true,
       approvalClass: "standard",
       approvalsChoice: "class",
@@ -141,17 +175,25 @@ function buildInitialValues(
       defaultTermDays: "30",
       maxTermDays: "90",
       externalObject: "",
+      ssh: splitSshPrincipal(""),
       realmRoles: [],
       clientRoles: {},
-      gitlabAccessLevel: "developer",
+      gitlabLevel: "developer",
+      gitlabMaxLevel: "",
+      githubLevel: "",
+      githubMaxLevel: "",
+      kubernetesLevel: "",
+      kubernetesMaxLevel: "",
+      managedBy: "dopusk",
+      memberRole: "MEMBER",
       reconcileMode: "observe",
     };
   }
 
   const kcRoles = extractKeycloakRoles(detail.externalRef);
-  const accessLevel =
-    typeof detail.externalRef.accessLevel === "string" && detail.externalRef.accessLevel.length > 0
-      ? detail.externalRef.accessLevel
+  const level =
+    typeof detail.externalRef.level === "string" && detail.externalRef.level.length > 0
+      ? detail.externalRef.level
       : "developer";
 
   return {
@@ -159,7 +201,9 @@ function buildInitialValues(
     code: detail.code,
     name: detail.name,
     description: detail.description ?? "",
+    tags: { items: detail.tags, input: "" },
     details: detail.details ?? "",
+    resourceLink: { linkMode: detail.linkMode, link: detail.link ?? "" },
     isRequestable: detail.isRequestable,
     approvalClass: detail.approvalClass,
     approvalsChoice: detail.configuredApprovalsRequired
@@ -169,9 +213,17 @@ function buildInitialValues(
     defaultTermDays: String(detail.defaultTermDays ?? detail.term.defaultDays ?? 30),
     maxTermDays: String(detail.maxTermDays ?? detail.term.maxDays ?? 90),
     externalObject: detail.externalRef.object || detail.externalObject,
+    ssh: splitSshPrincipal(detail.externalRef.object || detail.externalObject),
     realmRoles: kcRoles.realmRoles,
     clientRoles: kcRoles.clientRoles,
-    gitlabAccessLevel: accessLevel,
+    gitlabLevel: level,
+    gitlabMaxLevel: detail.externalRef.maxLevel ?? "",
+    githubLevel: detail.externalRef.level ?? "",
+    githubMaxLevel: detail.externalRef.maxLevel ?? "",
+    kubernetesLevel: detail.externalRef.level ?? "",
+    kubernetesMaxLevel: detail.externalRef.maxLevel ?? "",
+    managedBy: detail.managedBy,
+    memberRole: detail.externalRef.memberRole === "MANAGER" ? "MANAGER" : "MEMBER",
     reconcileMode: detail.reconcileMode,
   };
 }
@@ -220,34 +272,20 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   const [selectedSystemCode, setSelectedSystemCode] = useState<string>("");
   const effectiveSystemCode =
     mode === "edit" && detail ? detail.system.code : selectedSystemCode || defaultSystemCode;
+  const selectedSystem = systems.find((s) => s.code === effectiveSystemCode) ?? systems[0];
+  const systemType = selectedSystem?.type ?? "";
+  const isSshCa = systemType === SSH_CA_CONNECTOR_TYPE;
+  const sshConnection = isSshCa ? selectedSystem?.connection : undefined;
+  const isGitHub = systemType === GITHUB_CONNECTOR_TYPE;
+  const isKubernetes = systemType === KUBERNETES_CONNECTOR_TYPE;
+  const kubernetesConnection = isKubernetes ? selectedSystem?.connection : undefined;
 
   const objectsQuery = useQuery({
-    queryKey: [...systemKeys.objects(effectiveSystemCode), "all"],
+    ...catalogSnapshotObjectsQueryOptions(
+      effectiveSystemCode,
+      isGitHub || isKubernetes ? "group" : undefined,
+    ),
     enabled: isAdmin && Boolean(effectiveSystemCode),
-    queryFn: async ({ signal }) => {
-      const items: SnapshotObject[] = [];
-      const seenCursors = new Set<string>();
-      let query: SystemObjectsQuery | undefined;
-      for (;;) {
-        const opts = systemObjectsQueryOptions(effectiveSystemCode, query);
-        if (typeof opts.queryFn !== "function") {
-          throw new Error("systemObjectsQueryOptions.queryFn is unavailable");
-        }
-        const page = await opts.queryFn({
-          queryKey: opts.queryKey,
-          client: queryClient,
-          meta: undefined,
-          signal,
-        });
-        items.push(...page.items);
-        const next = page.nextCursor;
-        if (!next || seenCursors.has(next)) {
-          return { ...page, items, nextCursor: null };
-        }
-        seenCursors.add(next);
-        query = { cursor: next };
-      }
-    },
   });
 
   const createMutation = useMutation(createEntitlementMutationOptions());
@@ -303,20 +341,51 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
             .regex(CODE_RE, t("catalogAdmin.err.codeFormat")),
           name: z.string().trim().min(1, t("catalogAdmin.err.nameRequired")),
           description: z.string(),
+          tags: catalogTagDraftSchema,
           details: z.string().max(4000, t("catalogAdmin.err.detailsLength")),
+          resourceLink: resourceLinkDraftSchema,
           isRequestable: z.boolean(),
           approvalClass: approvalClassSchema,
           approvalsChoice: z.enum(["class", "1", "2"]),
           termPolicy: termPolicySchema,
           defaultTermDays: z.string(),
           maxTermDays: z.string(),
-          externalObject: z.string().trim().min(1, t("catalogAdmin.err.objectRequired")),
+          externalObject: z
+            .string()
+            .trim()
+            .min(isSshCa || isKubernetes || isGitHub ? 0 : 1, t("catalogAdmin.err.objectRequired")),
+          ssh: sshCatalogFieldsSchema,
           realmRoles: z.array(z.string()),
           clientRoles: z.record(z.string(), z.array(z.string())),
-          gitlabAccessLevel: z.string(),
+          gitlabLevel: z.string(),
+          gitlabMaxLevel: z.string(),
+          githubLevel: z.string(),
+          githubMaxLevel: z.string(),
+          kubernetesLevel: z.string(),
+          kubernetesMaxLevel: z.string(),
+          managedBy: managedBySchema,
+          memberRole: z.enum(["MEMBER", "MANAGER"]),
           reconcileMode: reconcileModeSchema,
         })
         .superRefine((val, ctx) => {
+          const linkError = resourceLinkDraftError(val.resourceLink);
+          if (linkError) {
+            ctx.addIssue({ code: "custom", path: ["resourceLink"], message: t(linkError) });
+          }
+          if (isSshCa) {
+            const error = getSshCatalogError(val.ssh, sshConnection);
+            if (error) ctx.addIssue({ code: "custom", path: ["ssh"], message: t(error) });
+          }
+          if (isGitHub) {
+            for (const [field, error] of githubCatalogIssues(val)) {
+              ctx.addIssue({ code: "custom", path: [field], message: t(error) });
+            }
+          }
+          if (isKubernetes) {
+            for (const [field, error] of kubernetesCatalogIssues(val, kubernetesConnection)) {
+              ctx.addIssue({ code: "custom", path: [field], message: t(error) });
+            }
+          }
           if (val.termPolicy === "fixed") {
             const defNum = Number(val.defaultTermDays);
             const maxNum = Number(val.maxTermDays);
@@ -349,7 +418,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
             }
           }
         }),
-    [t],
+    [isGitHub, isKubernetes, isSshCa, kubernetesConnection, sshConnection, t],
   );
 
   const initialValues = useMemo(
@@ -358,6 +427,19 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   );
 
   const buildExternalRef = (values: ResourceFormValues, systemType: string): ExternalRef => {
+    if (systemType === SSH_CA_CONNECTOR_TYPE) {
+      return { object: buildSshPrincipal(values.ssh) };
+    }
+    if (systemType === GITHUB_CONNECTOR_TYPE) {
+      return githubExternalRef(values);
+    }
+    if (systemType === KUBERNETES_CONNECTOR_TYPE) {
+      return kubernetesExternalRef(values);
+    }
+    const fields = getMembershipFields(systemType);
+    if (fields) {
+      return fields.externalRef(values.externalObject, values.memberRole);
+    }
     if (systemType === "keycloak") {
       return {
         object: values.externalObject.trim(),
@@ -368,7 +450,8 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     if (systemType === "gitlab") {
       return {
         object: values.externalObject.trim(),
-        accessLevel: values.gitlabAccessLevel,
+        level: values.gitlabLevel,
+        maxLevel: values.gitlabMaxLevel || undefined,
       };
     }
     return {
@@ -387,9 +470,10 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     const sys = systems.find((s) => s.code === values.system);
     const systemType = sys?.type ?? values.system;
     const externalRef = buildExternalRef(values, systemType);
+    const reconcileMode = systemType === SSH_CA_CONNECTOR_TYPE ? "off" : values.reconcileMode;
 
     if (
-      values.reconcileMode === "enforce" &&
+      reconcileMode === "enforce" &&
       !flags.enforce &&
       (mode === "create" || detail?.reconcileMode !== "enforce")
     ) {
@@ -415,6 +499,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     const defaultTermDays =
       values.termPolicy === "fixed" ? Number(values.defaultTermDays) : undefined;
     const maxTermDays = values.termPolicy === "fixed" ? Number(values.maxTermDays) : undefined;
+    const { linkMode, link } = values.resourceLink;
 
     try {
       if (mode === "create") {
@@ -423,7 +508,10 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           code: values.code.trim(),
           name: values.name.trim(),
           description: values.description.trim() || undefined,
+          tags: collectCatalogTags(values.tags),
           details: values.details.trim() || undefined,
+          linkMode,
+          link: linkMode === "manual" ? link : undefined,
           externalRef,
           approvalClass: values.approvalClass,
           termPolicy: values.termPolicy,
@@ -431,7 +519,8 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           maxTermDays,
           approvalsRequired,
           isRequestable: values.isRequestable,
-          reconcileMode: values.reconcileMode,
+          managedBy: values.managedBy,
+          reconcileMode,
         });
 
         if (customOwners.length > 0) {
@@ -459,6 +548,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
               : values.description.trim() || null,
           details:
             values.details === (detail.details ?? "") ? undefined : values.details.trim() || null,
+          tags: changedCatalogTags(values.tags, detail.tags),
+          linkMode,
+          link: linkMode === "manual" ? link : null,
           externalRef,
           approvalClass: values.approvalClass,
           termPolicy: values.termPolicy,
@@ -466,7 +558,8 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
           approvalsRequired: approvalsRequired ?? null,
           isRequestable: values.isRequestable,
-          reconcileMode: values.reconcileMode,
+          managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
+          reconcileMode,
           revision: detail.revision,
           ...(flags.removeRoles ? { confirm: true } : {}),
         },
@@ -481,6 +574,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       }
 
       setConfirmFlags({ removeRoles: false, enforce: false });
+      form.setFieldValue("tags", { items: updated.tags, input: "" });
       await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       await queryClient.invalidateQueries({ queryKey: catalogKeys.adminDetail(entitlementId) });
 
@@ -507,8 +601,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       if (Object.keys(display.fieldErrors).length > 0) {
         const mapped: Record<string, string> = {};
         for (const [k, v] of Object.entries(display.fieldErrors)) {
-          mapped[k === "externalRef.object" ? "externalObject" : k] =
-            k === "details" ? t("catalogAdmin.err.detailsCharacters") : v;
+          const field =
+            k === "externalRef.object" ? "externalObject" : k.startsWith("tags.") ? "tags" : k;
+          mapped[field] ??= k === "details" ? t("catalogAdmin.err.detailsCharacters") : v;
         }
         setServerFieldErrors(mapped);
         setFormBannerError(t("catalogAdmin.form.errorSummary"));
@@ -530,7 +625,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         for (const issue of parsed.error.issues) {
           const path = issue.path[0];
           if (typeof path === "string" && !(path in fields)) {
-            fields[path] = issue.message;
+            fields[path] = path === "tags" ? catalogTagErrorText(issue.message, t) : issue.message;
           }
         }
         setFormBannerError(t("catalogAdmin.form.errorSummary"));
@@ -651,8 +746,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     );
   }
 
-  const selectedSystem = systems.find((s) => s.code === effectiveSystemCode) ?? systems[0];
-  const systemType = selectedSystem?.type ?? "";
+  const membershipFields = getMembershipFields(systemType);
   const systemCeiling = detail?.ceiling ?? selectedSystem?.effectiveCeiling ?? "observe";
   const activeGrantsCount = detail?.activeGrantsCount ?? 0;
   const pendingItemsCount = detail?.pendingItemsCount ?? 0;
@@ -796,7 +890,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         setPendingConfirm(null);
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         toast.showSuccess(t("catalogAdmin.toast.deleted", { name: detail.name }));
-        void navigate({ to: "/admin/catalog" as "/" });
+        void navigate({ to: "/catalog", search: { tab: "manage" } });
       },
       onError: (err) => {
         const message = getErrorDisplay(err, locale).description;
@@ -810,7 +904,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       <PageHead
         crumbs={
           <>
-            <Link to={"/admin/catalog" as "/"}>{t("catalogAdmin.form.crumbsCatalog")}</Link>
+            <Link to="/catalog" search={{ tab: "manage" }}>
+              {t("catalogAdmin.form.crumbsCatalog")}
+            </Link>
             <span aria-hidden="true">/</span>
             <span>
               {mode === "create" ? t("catalogAdmin.form.crumbsNew") : (detail?.name ?? "")}
@@ -888,6 +984,11 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                           field.handleChange(nextSys);
                           setSelectedSystemCode(nextSys);
                           form.setFieldValue("externalObject", "");
+                          form.setFieldValue("githubLevel", "");
+                          form.setFieldValue("githubMaxLevel", "");
+                          form.setFieldValue("kubernetesLevel", "");
+                          form.setFieldValue("kubernetesMaxLevel", "");
+                          form.setFieldValue("ssh", splitSshPrincipal(""));
                           form.setFieldValue("realmRoles", []);
                           form.setFieldValue("clientRoles", {});
                         }}
@@ -957,6 +1058,21 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                   )}
                 </form.Field>
 
+                <form.Field name="tags">
+                  {(field) => (
+                    <CatalogTagInput
+                      id="catalog-admin-tags"
+                      value={field.state.value}
+                      error={serverFieldErrors.tags || field.state.meta.errors[0]}
+                      onChange={(value) => {
+                        setServerFieldErrors((prev) => ({ ...prev, tags: "" }));
+                        field.handleChange(value);
+                      }}
+                      onBlur={field.handleBlur}
+                    />
+                  )}
+                </form.Field>
+
                 <form.Field name="details">
                   {(field) => (
                     <CatalogDetailsField
@@ -973,6 +1089,38 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                     />
                   )}
                 </form.Field>
+                <form.Subscribe
+                  selector={({ values }) =>
+                    isSshCa ? buildSshPrincipal(values.ssh) : values.externalObject.trim()
+                  }
+                >
+                  {(object) => (
+                    <form.Field name="resourceLink">
+                      {(field) => {
+                        const linkError = field.state.meta.isBlurred
+                          ? resourceLinkDraftError(field.state.value)
+                          : undefined;
+                        return (
+                          <ResourceLinkField
+                            id="catalog-admin-link"
+                            value={field.state.value}
+                            preview={object === detail?.externalRef.object ? detail : undefined}
+                            systemName={selectedSystem?.name ?? effectiveSystemCode}
+                            error={
+                              serverFieldErrors.link ||
+                              (linkError ? t(linkError) : field.state.meta.errors[0])
+                            }
+                            onChange={(value) => {
+                              setServerFieldErrors((prev) => ({ ...prev, link: "" }));
+                              field.handleChange(value);
+                            }}
+                            onBlur={field.handleBlur}
+                          />
+                        );
+                      }}
+                    </form.Field>
+                  )}
+                </form.Subscribe>
                 <form.Field name="isRequestable">
                   {(field) => (
                     <Checkbox
@@ -1125,9 +1273,15 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           <Panel>
             <PanelHeader
               title={
-                systemType === "keycloak"
-                  ? t("catalogAdmin.form.sectionKeycloak")
-                  : t("catalogAdmin.form.sectionExternal")
+                isSshCa
+                  ? t("catalogAdmin.form.sectionSsh")
+                  : isGitHub
+                    ? t("github.catalog.title")
+                    : isKubernetes
+                      ? t("catalogAdmin.form.sectionKubernetes")
+                      : systemType === "keycloak"
+                        ? t("catalogAdmin.form.sectionKeycloak")
+                        : t(membershipFields?.title ?? "catalogAdmin.form.sectionExternal")
               }
               actions={
                 <SnapshotData
@@ -1148,7 +1302,98 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
               }
             />
             <PanelBody pad>
-              {systemType === "keycloak" ? (
+              {isSshCa ? (
+                <form.Field name="ssh">
+                  {(field) => (
+                    <SshCatalogFields
+                      value={field.state.value}
+                      connection={sshConnection}
+                      error={
+                        serverFieldErrors.externalObject ?? field.state.meta.errors[0]?.toString()
+                      }
+                      readOnly={mode === "edit" && activeGrantsCount > 0}
+                      onBlur={field.handleBlur}
+                      onChange={field.handleChange}
+                    />
+                  )}
+                </form.Field>
+              ) : isGitHub ? (
+                <form.Field name="externalObject">
+                  {(object) => (
+                    <form.Field name="githubLevel">
+                      {(level) => (
+                        <form.Field name="githubMaxLevel">
+                          {(maxLevel) => (
+                            <GitHubCatalogFields
+                              idPrefix="catalog-admin"
+                              connection={selectedSystem?.connection}
+                              snapshotObjects={objectsQuery.data?.items ?? []}
+                              isLoadingObjects={objectsQuery.isLoading}
+                              objectLocked={mode === "edit" && activeGrantsCount > 0}
+                              object={object.state.value}
+                              level={level.state.value}
+                              maxLevel={maxLevel.state.value}
+                              objectError={
+                                serverFieldErrors.externalObject ??
+                                object.state.meta.errors[0]?.toString()
+                              }
+                              levelError={
+                                serverFieldErrors["externalRef.level"] ??
+                                level.state.meta.errors[0]?.toString()
+                              }
+                              maxLevelError={
+                                serverFieldErrors["externalRef.maxLevel"] ??
+                                maxLevel.state.meta.errors[0]?.toString()
+                              }
+                              onObjectChange={object.handleChange}
+                              onLevelChange={level.handleChange}
+                              onMaxLevelChange={maxLevel.handleChange}
+                            />
+                          )}
+                        </form.Field>
+                      )}
+                    </form.Field>
+                  )}
+                </form.Field>
+              ) : isKubernetes ? (
+                <form.Field name="externalObject">
+                  {(object) => (
+                    <form.Field name="kubernetesLevel">
+                      {(level) => (
+                        <form.Field name="kubernetesMaxLevel">
+                          {(maxLevel) => (
+                            <KubernetesCatalogFields
+                              idPrefix="catalog-admin"
+                              connection={kubernetesConnection}
+                              snapshotObjects={objectsQuery.data?.items ?? []}
+                              isLoadingObjects={objectsQuery.isLoading}
+                              namespaceLocked={mode === "edit" && activeGrantsCount > 0}
+                              object={object.state.value}
+                              level={level.state.value}
+                              maxLevel={maxLevel.state.value}
+                              objectError={
+                                serverFieldErrors.externalObject ??
+                                object.state.meta.errors[0]?.toString()
+                              }
+                              levelError={
+                                serverFieldErrors["externalRef.level"] ??
+                                level.state.meta.errors[0]?.toString()
+                              }
+                              maxLevelError={
+                                serverFieldErrors["externalRef.maxLevel"] ??
+                                maxLevel.state.meta.errors[0]?.toString()
+                              }
+                              onObjectChange={object.handleChange}
+                              onLevelChange={level.handleChange}
+                              onMaxLevelChange={maxLevel.handleChange}
+                            />
+                          )}
+                        </form.Field>
+                      )}
+                    </form.Field>
+                  )}
+                </form.Field>
+              ) : systemType === "keycloak" ? (
                 <form.Subscribe
                   selector={(s) => ({
                     externalObject: s.values.externalObject,
@@ -1205,14 +1450,23 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                       return (
                         <TextField
                           id="catalog-admin-external-object"
-                          label={t("catalogAdmin.form.externalObjectPath")}
-                          placeholder={t("catalogAdmin.form.externalObjectPlaceholder")}
+                          label={t(
+                            membershipFields?.label ?? "catalogAdmin.form.externalObjectPath",
+                          )}
+                          placeholder={t(
+                            membershipFields?.placeholder ??
+                              "catalogAdmin.form.externalObjectPlaceholder",
+                          )}
                           hint={
                             mode === "edit" && activeGrantsCount > 0
                               ? t("catalogAdmin.form.groupPathLocked")
-                              : t("catalogAdmin.form.externalObjectHint")
+                              : t(membershipFields?.hint ?? "catalogAdmin.form.externalObjectHint")
                           }
-                          value={field.state.value}
+                          value={
+                            membershipFields
+                              ? field.state.value.replace(/^group:/, "")
+                              : field.state.value
+                          }
                           readOnly={mode === "edit" && activeGrantsCount > 0}
                           error={err}
                           onBlur={field.handleBlur}
@@ -1222,16 +1476,42 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                     }}
                   </form.Field>
 
-                  {systemType === "gitlab" ? (
-                    <form.Field name="gitlabAccessLevel">
+                  {membershipFields ? (
+                    <form.Field name="memberRole">
                       {(field) => (
                         <SelectField
-                          id="catalog-admin-gitlab-level"
-                          label={t("catalogAdmin.form.gitlabAccessLevel")}
+                          id="catalog-admin-member-role"
+                          label={t("catalogAdmin.form.googleMemberRole")}
                           value={field.state.value}
-                          options={GITLAB_LEVELS}
+                          options={membershipFields.roles.map((value) => ({
+                            value,
+                            label: t(
+                              value === "MANAGER"
+                                ? "catalogAdmin.form.googleRole.MANAGER"
+                                : "catalogAdmin.form.googleRole.MEMBER",
+                            ),
+                          }))}
                           onValueChange={field.handleChange}
                         />
+                      )}
+                    </form.Field>
+                  ) : null}
+                  {systemType === "gitlab" ? (
+                    <form.Field name="gitlabLevel">
+                      {(level) => (
+                        <form.Field name="gitlabMaxLevel">
+                          {(maxLevel) => (
+                            <GitLabLevelFields
+                              idPrefix="catalog-admin"
+                              level={level.state.value}
+                              maxLevel={maxLevel.state.value}
+                              onLevelChange={level.handleChange}
+                              onMaxLevelChange={maxLevel.handleChange}
+                              levelError={serverFieldErrors["externalRef.level"]}
+                              maxLevelError={serverFieldErrors["externalRef.maxLevel"]}
+                            />
+                          )}
+                        </form.Field>
                       )}
                     </form.Field>
                   ) : null}
@@ -1272,36 +1552,34 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           <Panel>
             <PanelHeader title={t("catalogAdmin.form.sectionReconcile")} />
             <PanelBody pad>
-              <form.Field name="reconcileMode">
-                {(field) => (
-                  <div className="col gap-ui-8">
-                    <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
-                    <PillGroup
-                      label={t("catalogAdmin.form.reconcileMode")}
-                      value={field.state.value}
-                      onValueChange={(nextMode) => {
-                        field.handleChange(nextMode);
-                        setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                      }}
-                      options={[
-                        { value: "off", label: t("catalogAdmin.mode.off") },
-                        { value: "observe", label: t("catalogAdmin.mode.observe") },
-                        { value: "enforce", label: t("catalogAdmin.mode.enforce") },
-                      ]}
-                    />
-                    <span className="hint">
-                      {t("catalogAdmin.form.systemCeiling", {
-                        system: selectedSystem?.name ?? effectiveSystemCode,
-                        mode: getModeLabel(systemCeiling, t),
-                      })}
-                    </span>
-                    {field.state.value === "observe" ? (
-                      <span className="hint">{t("resourceCard.sidebar.modeHint.observe")}</span>
-                    ) : null}
-                    {field.state.value === "enforce" ? (
-                      <span className="hint">{t("catalogAdmin.form.enforceHint")}</span>
-                    ) : null}
-                  </div>
+              <form.Field name="managedBy">
+                {(managedBy) => (
+                  <form.Field name="reconcileMode">
+                    {(mode) => (
+                      <ReconciliationFields
+                        managedBy={managedBy.state.value}
+                        initialManagedBy={detail?.managedBy ?? "dopusk"}
+                        leadsManagementEnabled={
+                          settingsQuery.data?.settings.leadsManagementEnabled === true
+                        }
+                        mode={mode.state.value}
+                        reconcileOffOnly={isSshCa}
+                        systemName={selectedSystem?.name ?? effectiveSystemCode}
+                        systemCeiling={systemCeiling}
+                        onManagedByChange={(value) => {
+                          managedBy.handleChange(value);
+                          if (value === "leads" && mode.state.value === "enforce") {
+                            mode.handleChange("observe");
+                            setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                          }
+                        }}
+                        onModeChange={(value) => {
+                          mode.handleChange(value);
+                          setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                        }}
+                      />
+                    )}
+                  </form.Field>
                 )}
               </form.Field>
             </PanelBody>
@@ -1320,7 +1598,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                   ? t("catalogAdmin.form.createBtn")
                   : t("catalogAdmin.form.saveBtn")}
               </Button>
-              <Link to={"/admin/catalog" as "/"} className="btn t m">
+              <Link to="/catalog" search={{ tab: "manage" }} className="btn t m">
                 {t("common.cancel")}
               </Link>
               {mode === "create" ? (

@@ -181,7 +181,7 @@ export function SetupView({ step, onStepChange }: SetupViewProps) {
             </div>
           }
           actions={
-            <Link to="/" className="btn t" onClick={markSetupDeferred}>
+            <Link to="/access" className="btn t" onClick={markSetupDeferred}>
               {t("setup.notNow")}
             </Link>
           }

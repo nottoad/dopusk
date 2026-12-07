@@ -1,20 +1,22 @@
-import type {
-  AdminCatalogItem,
-  AdminEntitlementDetail,
-  AdminSystemSummary,
-  ApprovalClass,
-  ImportGroupPreviewItem,
-  ImportGroupSkipReason,
-  ImportMemberOrphan,
-  OwnerPerson,
-  PersonDirectoryItem,
-  ReconcileMode,
-  SnapshotObject,
+import {
+  type AdminCatalogItem,
+  type AdminEntitlementDetail,
+  type AdminSystemSummary,
+  type ApprovalClass,
+  catalogTagsInputSchema,
+  type ImportGroupPreviewItem,
+  type ImportMemberOrphan,
+  type OwnerPerson,
+  type PersonDirectoryItem,
+  parseResourceLink,
+  type ReconcileMode,
+  type SnapshotObject,
+  updateEntitlementBodySchema,
 } from "@dopusk/contract";
 import {
   createAdminEntitlementDetail,
-  createAdminSettingsResponse,
   createAdminSystemSummary,
+  createErrorEnvelope,
   createGitLabSystemRef,
   createMeResponse,
   createOwnerPerson,
@@ -25,9 +27,25 @@ import {
   MOCK_NOW,
 } from "@dopusk/contract/testing";
 import { type HttpHandler, HttpResponse, http } from "msw";
+import { canonicalCatalogTags } from "../features/catalog/catalogTags";
+import { getDevAdminSettings } from "./adminHandlers";
+import { gitLabImportSnapshotGroups, type SnapshotImportGroupDef } from "./catalogImportHandlers";
+import { readTagFilter, tagCounts, tagValidationError } from "./catalogTags";
 import { getMockScenario } from "./controller";
+import {
+  coverageEditorNameParts,
+  coverageViewerPosition,
+  createCoverageMock,
+} from "./coverageHandlers";
 import { demoPersonId } from "./demoPeople";
+import { githubMockEntitlement, githubMockRefError, githubMockSystem } from "./githubHandlers";
+import {
+  kubernetesMockEntitlement,
+  kubernetesMockRefError,
+  kubernetesMockSystem,
+} from "./kubernetes";
 import { getMockPersonById } from "./people";
+import { getMockActor } from "./sessionHandlers";
 
 function computeEffectiveMode(mode: ReconcileMode, ceiling: ReconcileMode): ReconcileMode {
   const rank: Record<ReconcileMode, number> = { off: 0, observe: 1, enforce: 2 };
@@ -130,17 +148,42 @@ function createInitialSystems(): AdminSystemSummary[] {
       mark: 1,
       lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
     }),
+    githubMockSystem,
+    createAdminSystemSummary({
+      code: "ssh-prod",
+      name: "Production servers",
+      type: "ssh-ca",
+      connection: {
+        caPublicKey:
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPCI25r3XjfjtDMwJgfpf5+SGKy9wl7rlXezLKaJfmsc",
+        additionalTrustedKeys: [
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDAAetrKi0dKOGpNbIWGGSaD7HR5u/avXvzKOuZDfR7j",
+        ],
+        certTtl: "8h",
+        hostGroups: { "web-prod": ["deploy", "audit"] },
+      },
+      reconcileCeiling: "off",
+      effectiveCeiling: "off",
+      snapshotAt: MOCK_NOW,
+      snapshotMissing: false,
+      mark: 2,
+      lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
+    }),
+    kubernetesMockSystem,
   ];
 }
 
 function createInitialEntitlements(): AdminEntitlementDetail[] {
   return [
+    kubernetesMockEntitlement,
     createAdminEntitlementDetail({
       id: 10,
+      nameParts: coverageEditorNameParts,
       system: createSystemSummaryRef(),
       code: "grafana-editor",
       name: "Grafana Editor",
       description: "Editor role in Grafana via Keycloak group",
+      tags: ["monitoring", "ops", "prod", "shared"],
       details: [
         "For engineers who maintain **team dashboards**.",
         "",
@@ -151,6 +194,11 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
         "Data source and user permissions stay with system administrators.",
       ].join("\n"),
       externalObject: "/grafana/editor",
+      autoLink: {
+        url: "https://grafana.example.com/",
+        source: "snapshot",
+        from: { client: "grafana", field: "home" },
+      },
       externalRef: {
         object: "/grafana/editor",
         realmRoles: ["grafana-editor"],
@@ -181,17 +229,30 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       pendingItemsCount: 1,
     }),
     createAdminEntitlementDetail({
+      ...coverageViewerPosition,
+      system: createSystemSummaryRef(),
+      description: undefined,
+      externalObject: "/grafana/observer",
+      externalRef: { object: "/grafana/observer" },
+    }),
+    createAdminEntitlementDetail({
       id: 11,
       system: createGitLabSystemRef(),
       code: "gitlab-core",
       name: "Core Repository",
       description: "Maintainer access to core engineering group",
+      tags: ["prod", "source"],
       externalObject: "group:engineering/core",
+      autoLink: { url: "https://git.example.com/engineering/core", source: "snapshot" },
       externalRef: {
         object: "group:engineering/core",
-        accessLevel: "maintainer",
+        level: "maintainer",
+        maxLevel: "maintainer",
       },
-      owners: [...(SYSTEM_INHERITED_OWNERS.gitlab ?? [])],
+      owners: [
+        ...(SYSTEM_INHERITED_OWNERS.gitlab ?? []),
+        createOwnerPerson({ id: 7, login: "maria.orlova", fullName: "Maria Orlova" }),
+      ],
       term: { perpetual: false, defaultDays: 30, maxDays: 90 },
       termPolicy: "fixed",
       defaultTermDays: 30,
@@ -217,6 +278,7 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       name: "Kubernetes Read-Only",
       description: "Cluster viewer access via Keycloak group",
       externalObject: "/k8s/readonly",
+      autoLinkMissing: "no_client",
       externalRef: {
         object: "/k8s/readonly",
         realmRoles: ["k8s-viewer"],
@@ -246,11 +308,17 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       code: "vpn-ops",
       name: "VPN Operations",
       description: undefined,
+      tags: ["network", "review"],
       externalObject: "/vpn/ops",
+      autoLinkMissing: "ambiguous",
+      linkCandidates: [
+        { client: "vpn", url: "https://vpn.example.com/" },
+        { client: "network-console", url: "https://network.example.com/" },
+      ],
       externalRef: {
         object: "/vpn/ops",
         realmRoles: ["vpn-user"],
-        clientRoles: {},
+        clientRoles: { vpn: ["user"], "network-console": ["operator"] },
       },
       owners: [],
       term: { perpetual: false, defaultDays: 30, maxDays: 90 },
@@ -275,6 +343,13 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       name: "Legacy Wiki",
       description: "Deprecated internal wiki readers group",
       externalObject: "/wiki/readers",
+      linkMode: "manual",
+      link: "https://wiki.example.com/archive",
+      autoLink: {
+        url: "https://wiki.example.com/",
+        source: "snapshot",
+        from: { client: "wiki", field: "root" },
+      },
       externalRef: {
         object: "/wiki/readers",
         realmRoles: [],
@@ -297,6 +372,24 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       activeGrantsCount: 2,
       pendingItemsCount: 0,
     }),
+    createAdminEntitlementDetail({
+      id: 19,
+      system: createSystemSummaryRef({ code: "ssh-prod", name: "Production servers", mark: 2 }),
+      code: "web-deploy",
+      name: "Web deployment shell",
+      description: "Deploy applications on the web servers.",
+      externalObject: "web-prod.deploy",
+      autoLinkMissing: "no_url",
+      externalRef: { object: "web-prod.deploy" },
+      owners: [],
+      reconcileMode: "off",
+      effectiveMode: "off",
+      ceiling: "off",
+      applyState: "not_needed",
+      activeGrantsCount: 0,
+      pendingItemsCount: 0,
+    }),
+    githubMockEntitlement,
     ...Array.from({ length: 50 }, (_, index) => {
       const id = index + 101;
       const isGitLab = index % 2 === 1;
@@ -308,8 +401,17 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
         description: `Generated access item ${id}`,
         externalObject: isGitLab ? `group:engineering/item-${id}` : `/groups/item-${id}`,
         externalRef: isGitLab
-          ? { object: `group:engineering/item-${id}`, accessLevel: "developer" }
+          ? { object: `group:engineering/item-${id}`, level: "developer" }
           : { object: `/groups/item-${id}`, realmRoles: [`role-${id}`], clientRoles: {} },
+        ...(index === 0
+          ? {
+              autoLink: {
+                url: "https://tools.example.com/",
+                source: "snapshot",
+                from: { client: "tools", field: "redirect" },
+              },
+            }
+          : { autoLinkMissing: "no_snapshot" }),
         owners: [...(SYSTEM_INHERITED_OWNERS[isGitLab ? "gitlab" : "keycloak"] ?? [])],
         term: { perpetual: false, defaultDays: 90, maxDays: 180 },
         termPolicy: "class",
@@ -464,9 +566,48 @@ function toCatalogListItem(detail: AdminEntitlementDetail): AdminCatalogItem {
     configuredApprovalsRequired: _cfg,
     activeGrantsCount: _ag,
     pendingItemsCount: _pi,
+    linkMode: _linkMode,
+    link: _link,
+    autoLink: _autoLink,
+    autoLinkMissing: _autoLinkMissing,
+    linkCandidates: _linkCandidates,
     ...rest
   } = detail;
   return rest;
+}
+
+const linkUpdateSchema = updateEntitlementBodySchema.pick({ linkMode: true, link: true });
+
+function readLinkUpdate(body: unknown, current?: AdminEntitlementDetail) {
+  const parsed = linkUpdateSchema.safeParse(body);
+  if (!parsed.success) {
+    return HttpResponse.json(
+      {
+        code: "validation",
+        message: "Invalid resource link settings",
+        details: {
+          issues: parsed.error.issues.map(({ path, message }) => ({
+            path: path.join("."),
+            message,
+          })),
+        },
+      },
+      { status: 422 },
+    );
+  }
+  const linkMode = parsed.data.linkMode ?? current?.linkMode ?? "auto";
+  if (linkMode !== "manual") return { linkMode, link: undefined };
+  const value = parsed.data.link === undefined ? current?.link : parsed.data.link;
+  const link = value ? parseResourceLink(value)?.href : undefined;
+  if (link) return { linkMode, link };
+  return HttpResponse.json(
+    {
+      code: "validation",
+      message: "A manual resource link is required",
+      details: { issues: [{ path: "link", message: "link_required" }] },
+    },
+    { status: 422 },
+  );
 }
 
 function countRolesInRef(ref: Record<string, unknown>): number {
@@ -511,13 +652,16 @@ function hasRemovedRoles(
 
 export interface CatalogAdminMockController {
   handlers: HttpHandler[];
+  coverageHandlers: HttpHandler[];
   getEntitlement: (id: number) => AdminEntitlementDetail | undefined;
+  getLeadsItemCount: () => number;
 }
 
 export function createCatalogAdminMock(): CatalogAdminMockController {
   const systems = createInitialSystems();
   let entitlements = createInitialEntitlements();
-  let nextEntitlementId = 20;
+  const coverage = createCoverageMock(() => entitlements);
+  let nextEntitlementId = 21;
   let nextTaskId = 1200;
   const tasks = new Map<
     number,
@@ -589,7 +733,8 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       const url = new URL(request.url);
       const kind = url.searchParams.get("kind");
       const q = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
-      const source = code === "gitlab" ? GITLAB_OBJECTS : KEYCLOAK_OBJECTS;
+      const source =
+        code === "ssh-prod" ? SSH_OBJECTS : code === "gitlab" ? GITLAB_OBJECTS : KEYCLOAK_OBJECTS;
       const filtered = source.filter((obj) => {
         if (kind && obj.kind !== kind) return false;
         if (q) {
@@ -663,9 +808,20 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       return HttpResponse.json({ items: slice, nextCursor });
     }),
 
-    http.get("*/api/admin/settings", () => {
+    http.get("*/api/admin/catalog/tags", ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
-      return HttpResponse.json(createAdminSettingsResponse());
+      if (getMockActor().role !== "admin") {
+        return HttpResponse.json({ code: "forbidden", message: "Admin required" }, { status: 403 });
+      }
+      const search = new URL(request.url).searchParams;
+      const system = search.get("system");
+      const retired = search.get("retired");
+      const items = entitlements.filter(
+        (item) =>
+          (!system || item.system.code === system) &&
+          (retired === null || item.retired === (retired === "true")),
+      );
+      return HttpResponse.json(tagCounts(items));
     }),
 
     http.get("*/api/admin/catalog", ({ request }) => {
@@ -680,6 +836,10 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       const noDescription = url.searchParams.get("noDescription");
       const notApplied = url.searchParams.get("notApplied");
       const retired = url.searchParams.get("retired");
+      const noTags = url.searchParams.get("noTags");
+      const tags = readTagFilter(url.searchParams);
+      const validatedTags = catalogTagsInputSchema.safeParse(tags);
+      if (!validatedTags.success) return tagValidationError(validatedTags.error, "tag");
 
       const me = createMeResponse();
       const items = entitlements
@@ -695,11 +855,14 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
           if (notApplied === "true" && item.applyState !== "failed") return false;
           if (retired === "false" && item.retired) return false;
           if (retired === "true" && !item.retired) return false;
+          if (noTags !== null && (item.tags.length === 0) !== (noTags === "true")) return false;
+          if (!tags.every((tag) => item.tags.includes(tag))) return false;
           if (q) {
             return (
               item.name.toLowerCase().includes(q) ||
               item.code.toLowerCase().includes(q) ||
               item.externalObject.toLowerCase().includes(q) ||
+              item.tags.some((tag) => tag.includes(q)) ||
               item.description?.toLowerCase().includes(q) === true
             );
           }
@@ -729,12 +892,24 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
           { status: 404 },
         );
       }
-      return HttpResponse.json(found);
+      return HttpResponse.json({ ...found, covers: coverage.coversFor(id) });
     }),
 
     http.post("*/api/admin/entitlements", async ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
+      if (getMockActor().role !== "admin") {
+        return HttpResponse.json({ code: "forbidden", message: "Admin required" }, { status: 403 });
+      }
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (body.managedBy === "leads" && !getDevAdminSettings().settings.leadsManagementEnabled) {
+        return HttpResponse.json(createErrorEnvelope("conflict", {}, "leads_management_disabled"), {
+          status: 409,
+        });
+      }
+      const tags = catalogTagsInputSchema.optional().safeParse(body.tags);
+      if (!tags.success) return tagValidationError(tags.error, "tags");
+      const linkUpdate = readLinkUpdate(body);
+      if (linkUpdate instanceof HttpResponse) return linkUpdate;
       const systemCode = typeof body.system === "string" ? body.system : "keycloak";
       const code = typeof body.code === "string" ? body.code : "";
       const name = typeof body.name === "string" ? body.name : "";
@@ -742,6 +917,10 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         typeof body.externalRef === "object" && body.externalRef !== null
           ? (body.externalRef as AdminEntitlementDetail["externalRef"])
           : { object: "" };
+      const sys = systems.find((s) => s.code === systemCode) ?? systems[0];
+      const refError =
+        githubMockRefError(sys, body.externalRef) ?? kubernetesMockRefError(sys, body.externalRef);
+      if (refError) return refError;
 
       if (entitlements.some((e) => e.system.code === systemCode && e.code === code)) {
         return HttpResponse.json(
@@ -769,7 +948,6 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         );
       }
 
-      const sys = systems.find((s) => s.code === systemCode) ?? systems[0];
       if (!sys) {
         return HttpResponse.json(
           { code: "not_found", message: "System not found" },
@@ -786,6 +964,17 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         body.reconcileMode === "off" || body.reconcileMode === "enforce"
           ? body.reconcileMode
           : "observe";
+      const managedBy = body.managedBy === "leads" ? "leads" : "dopusk";
+      if (managedBy === "leads" && reconcileMode === "enforce") {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "Invalid reconciliation mode",
+            details: { reason: "managed_by_leads" },
+          },
+          { status: 409 },
+        );
+      }
       const ceiling = sys?.effectiveCeiling ?? "observe";
       const approvalsRequired =
         body.approvalsRequired === 2 ||
@@ -800,8 +989,11 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         name,
         description: typeof body.description === "string" ? body.description : undefined,
         details: typeof body.details === "string" ? body.details : undefined,
+        tags: canonicalCatalogTags(tags.data ?? []),
         externalObject: externalRef.object,
         externalRef,
+        ...linkUpdate,
+        autoLinkMissing: "no_snapshot",
         owners: [...(SYSTEM_INHERITED_OWNERS[sys.code] ?? [])],
         approvalClass,
         approvalsRequired,
@@ -822,6 +1014,7 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
                 : { perpetual: true, defaultDays: 90, maxDays: 180 },
         isRequestable: body.isRequestable !== false,
         draft: false,
+        managedBy,
         reconcileMode,
         effectiveMode: computeEffectiveMode(reconcileMode, ceiling),
         ceiling,
@@ -841,12 +1034,17 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
 
     http.patch("*/api/admin/entitlements/:id", async ({ params, request }) => {
       if (getMockScenario() !== "default") return undefined;
+      if (getMockActor().role !== "admin") {
+        return HttpResponse.json({ code: "forbidden", message: "Admin required" }, { status: 403 });
+      }
       const id = Number(params.id);
       const current = entitlements.find((e) => e.id === id);
       if (!current) {
         return HttpResponse.json({ code: "not_found", message: "Not found" }, { status: 404 });
       }
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const tags = catalogTagsInputSchema.optional().safeParse(body.tags);
+      if (!tags.success) return tagValidationError(tags.error, "tags");
       if (body.revision !== current.revision) {
         return HttpResponse.json(
           {
@@ -858,12 +1056,24 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         );
       }
 
+      if (body.managedBy === "leads" && !getDevAdminSettings().settings.leadsManagementEnabled) {
+        return HttpResponse.json(createErrorEnvelope("conflict", {}, "leads_management_disabled"), {
+          status: 409,
+        });
+      }
+      const linkUpdate = readLinkUpdate(body, current);
+      if (linkUpdate instanceof HttpResponse) return linkUpdate;
+
       const nextRef =
         typeof body.externalRef === "object" && body.externalRef !== null
           ? (body.externalRef as AdminEntitlementDetail["externalRef"])
           : current.externalRef;
 
       const currentSys = systems.find((s) => s.code === current.system.code);
+      const ref = body.externalRef === undefined ? current.externalRef : body.externalRef;
+      const refError =
+        githubMockRefError(currentSys, ref) ?? kubernetesMockRefError(currentSys, ref);
+      if (refError) return refError;
       const isKeycloak = currentSys?.type === "keycloak" || current.system.code === "keycloak";
       const activeCount = current.activeGrantsCount ?? 0;
       if (
@@ -889,6 +1099,20 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         body.reconcileMode === "enforce"
           ? body.reconcileMode
           : current.reconcileMode;
+      const managedBy =
+        body.managedBy === "leads" || body.managedBy === "dopusk"
+          ? body.managedBy
+          : current.managedBy;
+      if (managedBy === "leads" && reconcileMode === "enforce") {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "Invalid reconciliation mode",
+            details: { reason: "managed_by_leads" },
+          },
+          { status: 409 },
+        );
+      }
       const approvalClass =
         body.approvalClass === "privileged" || body.approvalClass === "standard"
           ? body.approvalClass
@@ -922,7 +1146,14 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
 
       const updated: AdminEntitlementDetail = {
         ...current,
+        ...linkUpdate,
+        ...(nextRef.object !== current.externalObject && {
+          autoLink: undefined,
+          autoLinkMissing: "no_snapshot",
+          linkCandidates: undefined,
+        }),
         name: typeof body.name === "string" ? body.name : current.name,
+        tags: tags.data ? canonicalCatalogTags(tags.data) : current.tags,
         description:
           body.description === null
             ? undefined
@@ -954,6 +1185,7 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         isRequestable:
           typeof body.isRequestable === "boolean" ? body.isRequestable : current.isRequestable,
         draft: false,
+        managedBy,
         reconcileMode,
         effectiveMode: computeEffectiveMode(reconcileMode, current.ceiling),
         applyState: refChanged && isKeycloak ? "pending" : current.applyState,
@@ -1096,26 +1328,33 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
 
   return {
     handlers,
+    coverageHandlers: coverage.handlers,
+    getLeadsItemCount: () => entitlements.filter((item) => item.managedBy === "leads").length,
     getEntitlement(id: number) {
       advancePendingApply(id);
-      return entitlements.find((e) => e.id === id);
+      const found = entitlements.find((e) => e.id === id);
+      return found ? { ...found, covers: coverage.coversFor(id) } : undefined;
     },
   };
 }
 
-interface SnapshotImportGroupDef {
-  path: string;
-  name: string;
-  roles: string[];
-  members: number;
-  excluded?: boolean;
-  skipReason?: ImportGroupSkipReason;
-  approvalClass?: ApprovalClass;
-  perpetual?: boolean;
-  defaultDays?: number;
-}
+const SSH_OBJECTS: readonly SnapshotObject[] = ["web-prod.deploy", "web-prod.audit"].map(
+  (principal) => ({
+    kind: "group",
+    externalId: principal,
+    name: principal,
+    attrs: {},
+    seenAt: MOCK_NOW,
+  }),
+);
 
 const IMPORT_SNAPSHOT_GROUPS: Record<string, readonly SnapshotImportGroupDef[]> = {
+  "ssh-prod": SSH_OBJECTS.map(({ externalId }) => ({
+    path: externalId,
+    name: externalId,
+    roles: [],
+    members: 0,
+  })),
   keycloak: [
     {
       path: "/grafana/editor",
@@ -1183,39 +1422,45 @@ const IMPORT_SNAPSHOT_GROUPS: Record<string, readonly SnapshotImportGroupDef[]> 
       excluded: true,
     },
   ],
-  gitlab: [
+  gitlab: gitLabImportSnapshotGroups,
+  github: [
     {
-      path: "group:engineering/core",
-      name: "Core Repository",
-      roles: ["maintainer"],
-      members: 4,
-      approvalClass: "privileged",
-      perpetual: false,
-      defaultDays: 30,
-    },
-    {
-      path: "group:engineering/frontend",
-      name: "Frontend Engineering",
-      roles: ["developer"],
-      members: 6,
+      path: "org:engineering",
+      name: "Engineering organization",
+      roles: [],
+      members: 9,
+      accessLevels: ["member"],
+      suggestedAccessLevel: "member",
       approvalClass: "standard",
       perpetual: true,
     },
     {
-      path: "project:platform/infra",
-      name: "Platform Infrastructure",
-      roles: ["developer"],
-      members: 2,
-      approvalClass: "privileged",
+      path: "team:engineering/platform",
+      name: "Platform team",
+      roles: [],
+      members: 5,
+      accessLevels: ["member", "maintainer"],
+      suggestedAccessLevel: "member",
+      approvalClass: "standard",
       perpetual: false,
-      defaultDays: 30,
+      defaultDays: 90,
+    },
+    {
+      path: "team:engineering/docs",
+      name: "Documentation team",
+      roles: [],
+      members: 0,
+      accessLevels: ["member", "maintainer"],
+      suggestedAccessLevel: null,
+      approvalClass: "standard",
+      perpetual: true,
     },
   ],
 };
 
 function slugFromGroupPath(path: string): string {
   return path
-    .replace(/^(group|project):/, "")
+    .replace(/^(group|project|org|team):/, "")
     .replaceAll(/[^a-zA-Z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
@@ -1240,7 +1485,7 @@ function createCatalogImportHandlers(ctx: {
     const current = ctx.getEntitlements();
     for (let idx = 0; idx < entitlementIds.length; idx += 1) {
       const ent = current.find((e) => e.id === entitlementIds[idx]);
-      if (!ent) continue;
+      if (!ent || ent.system.code === "ssh-prod") continue;
       if (idx === 0) {
         list.push({
           entitlementId: ent.id,
@@ -1253,7 +1498,7 @@ function createCatalogImportHandlers(ctx: {
             entitlementId: ent.id,
             externalId: `ext-orphan-${ent.id}-3`,
             login: "maria.owner",
-            reason: "different_level",
+            reason: "level_not_allowed",
           });
         }
       } else if (idx === 1) {
@@ -1288,13 +1533,20 @@ function createCatalogImportHandlers(ctx: {
         const exists = current.some(
           (e) => !e.retired && e.system.code === systemCode && e.externalObject === def.path,
         );
+        const {
+          excluded,
+          approvalClass: _approvalClass,
+          perpetual: _perpetual,
+          defaultDays: _defaultDays,
+          ...preview
+        } = def;
+        const state = excluded ? "excluded" : exists ? "exists" : "new";
         return {
-          path: def.path,
-          name: def.name,
-          state: def.excluded ? "excluded" : exists ? "exists" : "new",
-          roles: def.roles,
-          members: def.members,
-          ...(def.skipReason ? { skipReason: def.skipReason } : {}),
+          ...preview,
+          state,
+          ...(preview.recommended === undefined
+            ? {}
+            : { recommended: state === "new" && preview.recommended }),
         };
       });
       return HttpResponse.json({
@@ -1310,11 +1562,21 @@ function createCatalogImportHandlers(ctx: {
       const body = (await request.json().catch(() => ({}))) as {
         system?: unknown;
         paths?: unknown;
+        accessLevels?: unknown;
+        maxAccessLevels?: unknown;
       };
       const systemCode = typeof body.system === "string" ? body.system : "keycloak";
       const paths = Array.isArray(body.paths)
         ? body.paths.filter((p): p is string => typeof p === "string")
         : [];
+      const accessLevels =
+        typeof body.accessLevels === "object" && body.accessLevels !== null
+          ? (body.accessLevels as Record<string, unknown>)
+          : {};
+      const maxAccessLevels =
+        typeof body.maxAccessLevels === "object" && body.maxAccessLevels !== null
+          ? (body.maxAccessLevels as Record<string, unknown>)
+          : {};
       const sys = ctx.getSystems().find((s) => s.code === systemCode) ?? ctx.getSystems()[0];
       const defs = IMPORT_SNAPSHOT_GROUPS[systemCode] ?? [];
 
@@ -1346,6 +1608,14 @@ function createCatalogImportHandlers(ctx: {
         const approvalClass: ApprovalClass = def.approvalClass ?? "standard";
         const isPerpetual = def.perpetual ?? approvalClass === "standard";
         const defaultDays = isPerpetual ? undefined : (def.defaultDays ?? 30);
+        const chosenLevel =
+          typeof accessLevels[path] === "string"
+            ? accessLevels[path]
+            : (def.suggestedAccessLevel ?? undefined);
+        const chosenMaxLevel =
+          typeof maxAccessLevels[path] === "string" ? maxAccessLevels[path] : undefined;
+        const isLevelSystem =
+          sys?.type === "github" || sys?.type === "gitlab" || sys?.type === "kubernetes";
         const newDraft = createAdminEntitlementDetail({
           id: ctx.allocateEntitlementId(),
           system: sys
@@ -1355,11 +1625,16 @@ function createCatalogImportHandlers(ctx: {
           name: def.name,
           description: `Imported group ${def.path}`,
           externalObject: def.path,
-          externalRef: {
-            object: def.path,
-            realmRoles: def.roles,
-            clientRoles: {},
-          },
+          externalRef:
+            sys?.type === "ssh-ca"
+              ? { object: def.path }
+              : isLevelSystem
+                ? {
+                    object: def.path,
+                    ...(chosenLevel ? { level: chosenLevel } : {}),
+                    ...(chosenMaxLevel ? { maxLevel: chosenMaxLevel } : {}),
+                  }
+                : { object: def.path, realmRoles: def.roles, clientRoles: {} },
           owners: [],
           termPolicy: isPerpetual ? "perpetual" : "class",
           term: isPerpetual ? { perpetual: true } : { perpetual: false, defaultDays, maxDays: 90 },
@@ -1435,12 +1710,14 @@ function createCatalogImportHandlers(ctx: {
       });
 
       const orphans = buildOrphans(matched.map((e) => e.id));
+      const newPeople = grants.reduce((total, grant) => total + grant.count, 0);
 
       return HttpResponse.json({
         snapshotAt: sys?.snapshotAt ?? MOCK_NOW,
         snapshotMissing: false,
         grants,
         orphans,
+        ...(newPeople > 0 ? { newPeople } : {}),
         termRange: {
           perpetualCount,
           ...(minDays !== undefined ? { minDays } : {}),

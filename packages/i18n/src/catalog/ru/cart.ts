@@ -25,7 +25,7 @@ export const cart = {
   "cart.personOverlapGranted": "{granted}\u00a0из\u00a0{total} уже есть",
   "cart.personOverlapPending": "{pending} на\u00a0рассмотрении",
   "cart.emptyTitle": "Пока ничего не\u00a0выбрано",
-  "cart.emptyBody": "Нажмите «Запросить» у\u00a0нужного доступа в\u00a0таблице.",
+  "cart.emptyBody": "Нажмите «Добавить» у\u00a0нужного доступа в\u00a0таблице.",
   "cart.privilegedNote": "согласует только администратор",
   "cart.excludedAlreadyGranted":
     "{person} уже имеет доступ до\u00a0{date}\u00a0· в\u00a0заявку не\u00a0войдёт",

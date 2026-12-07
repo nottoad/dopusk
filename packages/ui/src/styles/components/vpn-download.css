@@ -1,0 +1,25 @@
+@layer components {
+  .vpn-delivery {
+    display: grid;
+    gap: var(--size-12);
+    justify-items: start;
+  }
+
+  .vpn-delivery-choice.btn {
+    max-inline-size: 100%;
+    white-space: normal;
+    text-align: start;
+  }
+
+  .vpn-delivery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-8);
+  }
+
+  .vpn-delivery-qr {
+    inline-size: min(100%, var(--size-240));
+    /* The QR image uses the light palette in both themes. */
+    background: var(--raise);
+  }
+}

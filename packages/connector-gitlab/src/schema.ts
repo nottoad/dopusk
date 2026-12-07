@@ -45,13 +45,9 @@ export interface ParsedGitLabObject {
 }
 
 function isValidGitLabPath(path: string): boolean {
-  if (path.length === 0 || path.startsWith("/") || path.endsWith("/")) {
-    return false;
-  }
-  if (path.includes("//") || /[\s?#]/.test(path)) {
-    return false;
-  }
-  return true;
+  return path
+    .split("/")
+    .every((segment) => /^[\w.-]+$/.test(segment) && segment !== "." && segment !== "..");
 }
 
 export function parseGitLabObject(raw: string): ParsedGitLabObject | null {
@@ -77,24 +73,28 @@ const gitlabObjectRefSchema = z
     message: "Expected 'group:<path>' or 'project:<path>' without leading/trailing slashes",
   });
 
-export const gitlabExternalRefSchema = z.object({
-  object: gitlabObjectRefSchema,
-  accessLevel: z.enum(GITLAB_ACCESS_LEVEL_NAMES),
-});
+const gitlabLevelSchema = z.enum(GITLAB_ACCESS_LEVEL_NAMES);
+
+export const gitlabExternalRefSchema = z
+  .object({
+    object: gitlabObjectRefSchema,
+    level: gitlabLevelSchema,
+    maxLevel: gitlabLevelSchema.optional(),
+  })
+  .refine(
+    ({ level, maxLevel }) =>
+      maxLevel === undefined ||
+      gitlabAccessLevelToNumber(level) <= gitlabAccessLevelToNumber(maxLevel),
+    { path: ["maxLevel"], message: "Maximum level must be at least the default level" },
+  );
 
 export type GitLabExternalRef = z.output<typeof gitlabExternalRefSchema>;
 
 export const GITLAB_CONNECTOR_TYPE = "gitlab";
 
-const GITLAB_CONNECTOR_CAPABILITIES = ["ensureAccount", "disableAccount"] as const;
+const GITLAB_CONNECTOR_CAPABILITIES = ["ensureAccount", "disableAccount", "enableAccount"] as const;
 
 export const DEFAULT_GITLAB_PROTECTED_ACCOUNTS = ["root"] as const;
-
-export const GITLAB_CONNECTOR_SCHEMA: ConnectorSchema<GitLabExternalRef> = {
-  type: GITLAB_CONNECTOR_TYPE,
-  capabilities: GITLAB_CONNECTOR_CAPABILITIES,
-  externalRef: gitlabExternalRefSchema,
-};
 
 function stripKindPrefix(kind: GitLabObjectKind, value: string): string | null {
   const ownPrefix = `${kind}:`;
@@ -120,6 +120,8 @@ const gitlabScopeSchema = z
   .object({
     groups: z.array(makeScopePathSchema("group")).optional(),
     projects: z.array(makeScopePathSchema("project")).optional(),
+    groupTrees: z.array(makeScopePathSchema("group")).optional(),
+    treeProjects: z.boolean().optional(),
     // Enforced on user creation and disabling; not enforced on membership grant/revoke.
     usernamePrefix: z.string().trim().min(1).optional(),
   })
@@ -159,46 +161,101 @@ export const gitlabConnectionSchema = z
 
 export type GitLabConnectionConfig = z.output<typeof gitlabConnectionSchema>;
 
+export const GITLAB_CONNECTOR_SCHEMA: ConnectorSchema<GitLabExternalRef> = {
+  type: GITLAB_CONNECTOR_TYPE,
+  capabilities: GITLAB_CONNECTOR_CAPABILITIES,
+  externalRef: gitlabExternalRefSchema,
+  levels: (object) => (parseGitLabObject(object) ? GITLAB_ACCESS_LEVEL_NAMES : null),
+  ancestors: (object) => {
+    const parsed = parseGitLabObject(object);
+    if (!parsed) return [];
+    const segments = parsed.path.split("/");
+    const ancestors: string[] = [];
+    while (segments.length > 1) {
+      segments.pop();
+      ancestors.push(`group:${segments.join("/")}`);
+    }
+    return ancestors;
+  },
+  inScope: (connection, object) => {
+    const scope = resolveGitLabAllowedScope(connection?.scope);
+    return object === undefined ? scope.restricted : isObjectAllowedByScope(object, scope);
+  },
+  importLoginAllowed: (connection, login) => {
+    const prefix = scopeRecord(connection?.scope)?.usernamePrefix;
+    return (
+      typeof prefix !== "string" || isLoginAllowedByScope(login ?? "", { usernamePrefix: prefix })
+    );
+  },
+  accountDirectory: "external",
+  credentialLabel: "admin_token",
+  credentialName: "GitLab admin token",
+  supportsCredentialExpiryLookup: true,
+  supportsGroupImport: true,
+  groupImportRequiresAccessLevel: true,
+  membershipProtectedAccounts: DEFAULT_GITLAB_PROTECTED_ACCOUNTS,
+  connectionSchema: gitlabConnectionSchema,
+  secretKeys: ["tokenEnv"],
+};
+
 export interface GitLabAllowedScope {
   readonly restricted: boolean;
   readonly groups: readonly string[];
   readonly projects: readonly string[];
+  readonly groupTrees: readonly string[];
+  readonly treeProjects: boolean;
   readonly allowedObjects: ReadonlySet<string>;
 }
 
-export function resolveGitLabAllowedScope(scope?: GitLabScope): GitLabAllowedScope {
-  if (!scope || (scope.groups === undefined && scope.projects === undefined)) {
-    return {
-      restricted: false,
-      groups: [],
-      projects: [],
-      allowedObjects: new Set(),
-    };
+function scopeRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
   }
+  return value as Readonly<Record<string, unknown>>;
+}
 
-  const groups = (scope.groups ?? []).map((entry) => stripKindPrefix("group", entry) ?? entry);
-  const projects = (scope.projects ?? []).map(
-    (entry) => stripKindPrefix("project", entry) ?? entry,
-  );
-  const allowedObjects = new Set<string>([
-    ...groups.map((path) => `group:${path}`),
-    ...projects.map((path) => `project:${path}`),
-  ]);
+function scopePaths(entries: unknown, kind: GitLabObjectKind): string[] {
+  if (!Array.isArray(entries)) return [];
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    const path = typeof entry === "string" ? stripKindPrefix(kind, entry.trim()) : null;
+    if (path !== null) paths.add(path);
+  }
+  return [...paths];
+}
 
+export function resolveGitLabAllowedScope(value?: unknown): GitLabAllowedScope {
+  const scope = scopeRecord(value);
+  const groups = scopePaths(scope?.groups, "group");
+  const projects = scopePaths(scope?.projects, "project");
   return {
-    restricted: true,
+    restricted:
+      Array.isArray(scope?.groups) ||
+      Array.isArray(scope?.projects) ||
+      Array.isArray(scope?.groupTrees),
     groups,
     projects,
-    allowedObjects,
+    groupTrees: scopePaths(scope?.groupTrees, "group"),
+    treeProjects: scope?.treeProjects === true,
+    allowedObjects: new Set([
+      ...groups.map((path) => `group:${path}`),
+      ...projects.map((path) => `project:${path}`),
+    ]),
   };
 }
 
-export function isObjectAllowedByScope(object: string, scope?: GitLabScope): boolean {
-  const resolved = resolveGitLabAllowedScope(scope);
-  if (!resolved.restricted) {
+export function isObjectAllowedByScope(object: string, scope: GitLabAllowedScope): boolean {
+  if (!scope.restricted || scope.allowedObjects.has(object)) {
     return true;
   }
-  return resolved.allowedObjects.has(object);
+  const parsed = parseGitLabObject(object);
+  if (!parsed || (parsed.kind === "project" && !scope.treeProjects)) {
+    return false;
+  }
+  return scope.groupTrees.some(
+    (root) =>
+      (parsed.kind === "group" && parsed.path === root) || parsed.path.startsWith(`${root}/`),
+  );
 }
 
 export function isLoginAllowedByScope(login: string, scope?: GitLabScope): boolean {

@@ -1,0 +1,22 @@
+export const coverage = {
+  "coverage.grantedVia": "Уже есть через «{name}»",
+  "coverage.alsoVia": "Также есть через «{name}»",
+  "coverage.until": "{label} до {date}",
+  "coverage.level": "{label} · {level}",
+  "coverage.source.structure": "Наследование GitLab",
+  "coverage.source.name": "Связь по шаблону именования",
+  "coverage.source.admin": "Задано администратором",
+  "coverage.inheritedHint": "Для отдельной выдачи выберите уровень «{level}» или выше.",
+  "coverage.justificationRequired":
+    "Обоснуйте, зачем нужна отдельная выдача уже доступной позиции.",
+  "coverage.links": "Связи",
+  "coverage.includes": "Включает",
+  "coverage.includedIn": "Входит в",
+  "coverage.removed": "Убраны вручную",
+  "coverage.removeLink": "Убрать связь с «{name}»",
+  "coverage.restoreLink": "Вернуть",
+  "coverage.restoreLinkAria": "Вернуть связь с «{name}»",
+  "coverage.addLink": "Добавить связь",
+  "coverage.selectLink": "Доступ, который нужно включить",
+  "coverage.noCandidates": "В этой системе больше нет доступов, которые можно добавить.",
+} as const;

@@ -1,13 +1,32 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { REPO_URL, SITE_URL } from "../src/render.ts";
+import { ru } from "../src/messages/ru.ts";
+import { notFoundLangScript } from "../src/not-found.ts";
+import { REPO_URL, SITE_URL } from "../src/site.ts";
+import { themeScript } from "../src/theme.ts";
 
 interface Ref {
   page: string;
   url: string;
   resource: boolean;
 }
+
+function sha256Base64(text: string): string {
+  return createHash("sha256").update(text).digest("base64");
+}
+
+const THEME_SCRIPT_HASH = sha256Base64(themeScript);
+const NOT_FOUND_LANG_HASH = sha256Base64(notFoundLangScript(ru));
+const REQUIRED_PAGE_SCRIPTS: Record<string, readonly { label: string; hash: string }[]> = {
+  "index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
+  "ru/index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
+  "404.html": [
+    { label: "theme script", hash: THEME_SCRIPT_HASH },
+    { label: "404 language script", hash: NOT_FOUND_LANG_HASH },
+  ],
+  "ru/404.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
+};
 
 const siteDir = resolve(import.meta.dir, "..");
 const distDir = join(siteDir, "dist");
@@ -26,10 +45,12 @@ const RESOURCE_ATTRS: Record<string, string[]> = {
 };
 
 function listFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((entry) => {
-    const full = join(dir, entry);
-    return statSync(full).isDirectory() ? listFiles(full) : [full];
-  });
+  return readdirSync(dir)
+    .sort()
+    .flatMap((entry) => {
+      const full = join(dir, entry);
+      return statSync(full).isDirectory() ? listFiles(full) : [full];
+    });
 }
 
 function trackedFiles(): Set<string> {
@@ -58,15 +79,26 @@ function distFile(path: string): string {
   return clean === "" || clean.endsWith("/") ? `${clean}index.html` : clean;
 }
 
+function scriptPath(url: URL): string {
+  try {
+    return decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return "";
+  }
+}
+
 async function scanPage(
   page: string,
   html: string,
-): Promise<{ ids: Set<string>; refs: Ref[]; errors: string[] }> {
+  scriptFiles: ReadonlySet<string>,
+): Promise<{ ids: Set<string>; refs: Ref[]; loadedScripts: Set<string>; errors: string[] }> {
   const ids = new Set<string>();
   const refs: Ref[] = [];
   const errors: string[] = [];
   const policies: string[] = [];
-  const themeScripts: string[] = [];
+  const inlineScripts: string[] = [];
+  const loadedScripts = new Set<string>();
+  const pageUrl = new URL(`/${page}`, SITE_URL);
   let h1Count = 0;
   let inHead = false;
   let stylesheetSeen = false;
@@ -92,15 +124,40 @@ async function scanPage(
         const tag = el.tagName.toLowerCase();
         if (tag === "h1") h1Count += 1;
         if (tag === "script") {
-          const type = el.getAttribute("type");
+          const type = el.getAttribute("type")?.trim().toLowerCase();
           const src = el.getAttribute("src");
-          const jsonLd = type?.trim().toLowerCase() === "application/ld+json";
-          if (src !== null || (!jsonLd && (type !== null || el.hasAttribute("nomodule")))) {
-            errors.push(`dist/${page}: expected an inline theme script or JSON-LD`);
+          if (src !== null) {
+            const url = src.trim() ? URL.parse(src, pageUrl) : null;
+            if (url?.username || url?.password) {
+              errors.push(`dist/${page}: script src contains username or password`);
+            } else if (!url || url.origin !== pageUrl.origin || url.protocol !== pageUrl.protocol) {
+              errors.push(`dist/${page}: ${src} loads a script from another site`);
+            } else if (/%(?:2f|5c)/i.test(url.pathname)) {
+              errors.push(`dist/${page}: script src contains encoded path separators`);
+            } else if ((type !== undefined && type !== "module") || el.hasAttribute("nomodule")) {
+              errors.push(`dist/${page}: local scripts must be classic scripts or modules`);
+            } else {
+              const target = scriptPath(url);
+              if (!scriptFiles.has(target)) {
+                errors.push(
+                  `dist/${page}: ${src} must load a built .js file outside /${DEMO_DIR}/`,
+                );
+              } else {
+                loadedScripts.add(target);
+              }
+              if (policies.length !== 1) {
+                errors.push(`dist/${page}: local scripts must load after the CSP`);
+              }
+            }
+            return;
+          }
+          const jsonLd = type === "application/ld+json";
+          if (!jsonLd && (type !== undefined || el.hasAttribute("nomodule"))) {
+            errors.push(`dist/${page}: expected an inline head script or JSON-LD`);
           } else {
             if (!jsonLd && (!inHead || policies.length !== 1 || stylesheetSeen)) {
               errors.push(
-                `dist/${page}: the theme script must be in <head> after CSP and before CSS`,
+                `dist/${page}: inline scripts must be in <head> after CSP and before CSS`,
               );
             }
             inScript = true;
@@ -108,7 +165,7 @@ async function scanPage(
             el.onEndTag(() => {
               inScript = false;
               if (!jsonLd) {
-                themeScripts.push(scriptBody);
+                inlineScripts.push(scriptBody);
                 return;
               }
               try {
@@ -178,20 +235,41 @@ async function scanPage(
     .map((directive) => directive.trim())
     .filter((directive) => /^script-src(?:-elem|-attr)?(?:\s|$)/i.test(directive));
   const [scriptDirective = ""] = scriptDirectives ?? [];
-  const allowedHash = /^script-src\s+'sha256-([A-Za-z0-9+/]{43}=)'$/.exec(scriptDirective)?.[1];
-  if (policies.length !== 1 || scriptDirectives?.length !== 1 || !allowedHash) {
-    errors.push(`dist/${page}: the CSP must allow exactly one SHA-256 script hash`);
+  const [name, ...sources] = scriptDirective.split(/\s+/);
+  const hashSources = sources.filter((source) => source !== "'self'");
+  const selfCount = sources.length - hashSources.length;
+  const validScriptSrc =
+    name === "script-src" &&
+    selfCount <= 1 &&
+    hashSources.every((source) => /^'sha256-[A-Za-z0-9+/]{43}='$/.test(source));
+  if (policies.length !== 1 || scriptDirectives?.length !== 1 || !validScriptSrc) {
+    errors.push(`dist/${page}: the CSP must allow only SHA-256 script hashes and optional 'self'`);
+  } else if (loadedScripts.size > 0 && selfCount === 0) {
+    errors.push(`dist/${page}: the CSP must include 'self' when the page loads local scripts`);
+  } else if (loadedScripts.size === 0 && selfCount > 0) {
+    errors.push(`dist/${page}: the CSP must omit 'self' when the page has no local scripts`);
   }
-  const [themeScript] = themeScripts;
-  if (themeScripts.length !== 1 || !themeScript?.trim()) {
-    errors.push(`dist/${page}: expected exactly one executable inline theme script`);
-  } else if (
-    allowedHash &&
-    createHash("sha256").update(themeScript).digest("base64") !== allowedHash
-  ) {
-    errors.push(`dist/${page}: the CSP hash does not match the inline theme script`);
+  if (inlineScripts.length === 0 || inlineScripts.some((script) => !script.trim())) {
+    errors.push(`dist/${page}: expected non-empty inline head scripts`);
+  } else if (validScriptSrc) {
+    const scriptHashes = inlineScripts.map((script) => sha256Base64(script));
+    const allowedSet = new Set(hashSources);
+    const scriptSet = new Set(scriptHashes);
+    if (
+      allowedSet.size !== hashSources.length ||
+      scriptSet.size !== scriptHashes.length ||
+      scriptSet.size !== allowedSet.size ||
+      [...scriptSet].some((hash) => !allowedSet.has(`'sha256-${hash}'`))
+    ) {
+      errors.push(`dist/${page}: CSP hashes do not match the inline head scripts`);
+    }
+    for (const req of REQUIRED_PAGE_SCRIPTS[page] ?? []) {
+      if (!scriptSet.has(req.hash)) {
+        errors.push(`dist/${page}: missing the inline ${req.label}`);
+      }
+    }
   }
-  return { ids, refs, errors };
+  return { ids, refs, loadedScripts, errors };
 }
 
 function isFile(path: string): boolean {
@@ -255,37 +333,60 @@ export async function demoErrors(dist = distDir): Promise<string[]> {
   return errors;
 }
 
-async function main(): Promise<string[]> {
-  if (!existsSync(join(distDir, "index.html"))) {
-    return ["apps/site/dist/index.html is missing: run `bun run site:build` first"];
+async function siteCheck(
+  dist = distDir,
+): Promise<{ errors: string[]; pageCount: number; checked: number }> {
+  const errors: string[] = [];
+  for (const page of Object.keys(REQUIRED_PAGE_SCRIPTS)) {
+    if (!isFile(join(dist, page))) {
+      errors.push(`dist/${page} is missing: run \`bun run site:build\` first`);
+    }
   }
-  const errors = await demoErrors();
-  const files = listFiles(distDir)
-    .map((f) => relative(distDir, f).replaceAll("\\", "/"))
+  if (!existsSync(dist)) {
+    return { errors, pageCount: 0, checked: 0 };
+  }
+  errors.push(...(await demoErrors(dist)));
+  const files = listFiles(dist)
+    .map((f) => relative(dist, f).replaceAll("\\", "/"))
     .filter((f) => !f.startsWith(`${DEMO_DIR}/`));
-  for (const file of files.filter((f) => f.endsWith(".js") || f.endsWith(".mjs"))) {
-    errors.push(`dist/${file}: the site permits only the inline theme script`);
+  const scriptFiles = new Set(files.filter((file) => file.endsWith(".js")));
+  for (const file of files.filter((file) => file.endsWith(".mjs"))) {
+    errors.push(`dist/${file}: .mjs files are not permitted outside /${DEMO_DIR}/`);
   }
 
   const pages = new Map<string, Awaited<ReturnType<typeof scanPage>>>();
+  const unloadedScripts = new Set(scriptFiles);
   for (const page of files.filter((f) => f.endsWith(".html"))) {
-    const scanned = await scanPage(page, readFileSync(join(distDir, page), "utf8"));
+    const scanned = await scanPage(page, readFileSync(join(dist, page), "utf8"), scriptFiles);
     pages.set(page, scanned);
     errors.push(...scanned.errors);
+    for (const file of scanned.loadedScripts) unloadedScripts.delete(file);
+  }
+  for (const file of unloadedScripts) {
+    errors.push(`dist/${file}: JavaScript file is not loaded by any site page`);
   }
 
-  const sitemap = readFileSync(join(distDir, "sitemap.xml"), "utf8");
-  const sitemapRefs = [...sitemap.matchAll(/(?:<loc>|href=")([^<"]+)/g)].map(([, url = ""]) => ({
-    page: "sitemap.xml",
-    url,
-    resource: false,
-  }));
-  const robots = readFileSync(join(distDir, "robots.txt"), "utf8");
-  const robotsRefs = [...robots.matchAll(/^Sitemap:\s*(\S+)/gm)].map(([, url = ""]) => ({
-    page: "robots.txt",
-    url,
-    resource: false,
-  }));
+  const sitemapPath = join(dist, "sitemap.xml");
+  const sitemapRefs = isFile(sitemapPath)
+    ? [...readFileSync(sitemapPath, "utf8").matchAll(/(?:<loc>|href=")([^<"]+)/g)].map(
+        ([, url = ""]) => ({
+          page: "sitemap.xml",
+          url,
+          resource: false,
+        }),
+      )
+    : [];
+  if (!isFile(sitemapPath)) errors.push("dist/sitemap.xml is missing");
+
+  const robotsPath = join(dist, "robots.txt");
+  const robotsRefs = isFile(robotsPath)
+    ? [...readFileSync(robotsPath, "utf8").matchAll(/^Sitemap:\s*(\S+)/gm)].map(([, url = ""]) => ({
+        page: "robots.txt",
+        url,
+        resource: false,
+      }))
+    : [];
+  if (!isFile(robotsPath)) errors.push("dist/robots.txt is missing");
 
   const tracked = trackedFiles();
   const trackedDirs = new Set(
@@ -332,16 +433,25 @@ async function main(): Promise<string[]> {
     const target = pathPart.startsWith("/")
       ? distFile(pathPart)
       : distFile(join(base, pathPart).replaceAll("\\", "/"));
-    if (!existsSync(join(distDir, target))) {
+    if (!existsSync(join(dist, target))) {
       errors.push(`${where}: ${ref.url} points to dist/${target}, which was not built`);
     } else if (fragment && !pages.get(target)?.ids.has(fragment)) {
       errors.push(`${where}: ${ref.url} has no element with id ${fragment}`);
     }
   }
 
+  return { errors, pageCount: pages.size, checked };
+}
+
+export async function siteErrors(dist = distDir): Promise<string[]> {
+  return (await siteCheck(dist)).errors;
+}
+
+async function main(): Promise<string[]> {
+  const { errors, pageCount, checked } = await siteCheck();
   if (errors.length === 0) {
     console.log(
-      `site:check: ${pages.size} page CSP hashes and ${checked} links and resources checked`,
+      `site:check: ${pageCount} page CSP hashes and ${checked} links and resources checked`,
     );
   }
   return errors;

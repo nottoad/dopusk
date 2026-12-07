@@ -22,8 +22,10 @@ import {
   auditedTransaction,
 } from "../audit";
 import { requireAdmin } from "../auth";
+import { resolveRequestedLevel } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
+import { findSystemConnection } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
 import type { OutboxFailureInfo, OutboxService, OutboxTaskFor } from "../outbox";
 import { callerOf, PERSON_COLUMNS } from "../requests/common";
@@ -42,7 +44,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 const CONNECTOR_ERROR_REASON_SET: ReadonlySet<string> = new Set(connectorErrorReasonSchema.options);
 
-type EntitlementRow = Selectable<Entitlement>;
+type EntitlementRow = Selectable<Entitlement> & { connector_type: string; system_code: string };
 
 export interface OnboardingOptions {
   config: AppConfig;
@@ -359,9 +361,11 @@ export async function createOnboarding(
       ].sort((a, b) => Number(a) - Number(b))) {
         const row = await trx
           .selectFrom("entitlement")
-          .selectAll()
-          .where("id", "=", entitlementId)
-          .forUpdate()
+          .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+          .selectAll("entitlement")
+          .select(["target_system.connector_type", "target_system.code as system_code"])
+          .where("entitlement.id", "=", entitlementId)
+          .forUpdate("entitlement")
           .executeTakeFirst();
         if (row) {
           entitlements.set(row.id, row);
@@ -373,6 +377,7 @@ export async function createOnboarding(
         index: number;
         entitlement: EntitlementRow;
         requestedUntil: Date | null;
+        level: string | null;
       }> = [];
       const seen = new Set<string>();
 
@@ -384,7 +389,7 @@ export async function createOnboarding(
           continue;
         }
         if (!entitlement.is_requestable || entitlement.retired_at !== null) {
-          issues.push({ path: `${path}.entitlementId`, message: "Access is not requestable" });
+          issues.push({ path: `${path}.entitlementId`, message: "not_requestable" });
           continue;
         }
         if (seen.has(entitlement.id)) {
@@ -405,7 +410,17 @@ export async function createOnboarding(
           issues.push(term.issue);
           continue;
         }
-        prepared.push({ index, entitlement, requestedUntil: term.until });
+        const connection = findSystemConnection(
+          options.config.systems,
+          entitlement.system_code,
+          entitlement.connector_type,
+        );
+        const level = resolveRequestedLevel(entitlement, item.level, connection);
+        if (level === undefined) {
+          issues.push({ path: `${path}.level`, message: "level_not_allowed" });
+          continue;
+        }
+        prepared.push({ index, entitlement, requestedUntil: term.until, level });
       }
 
       if (issues.length > 0) {
@@ -500,6 +515,7 @@ export async function createOnboarding(
             request_id: request.id,
             entitlement_id: item.entitlement.id,
             requested_until: item.requestedUntil,
+            level: item.level,
           })),
         )
         .returningAll()

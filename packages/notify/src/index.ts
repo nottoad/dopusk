@@ -22,3 +22,4 @@ export {
   notify,
 } from "./notify";
 export { renderNotification } from "./render";
+export { createSecretEmailSender, type VpnProfileEmail } from "./secret-email";

@@ -26,6 +26,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { adminUsersQueryOptions, meQueryOptions } from "../../services";
+import { PersonLink } from "../links";
 import { ActionHint } from "../lists/ActionHint";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
@@ -213,14 +214,7 @@ export function UsersRolesView({
         }
         return (
           <div className="cell-cut">
-            <div className="col min-w-0">
-              <span className="cut" title={person.fullName}>
-                {person.fullName}
-              </span>
-              <span className="sm mu mono cut" title={person.login}>
-                {person.login}
-              </span>
-            </div>
+            <PersonLink person={person} viewer={{ me }} showLogin className="justify-self-start" />
           </div>
         );
       },

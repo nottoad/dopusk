@@ -2,6 +2,13 @@ import { type Mailbox, parseMailbox, type SmtpSecurity } from "@dopusk/config";
 import { TaskError } from "@dopusk/core";
 import nodemailer, { type Transporter } from "nodemailer";
 
+export interface EmailAttachment {
+  readonly filename: string;
+  readonly content: Buffer;
+  readonly contentType: string;
+  readonly cid?: string;
+}
+
 interface EmailMessage {
   readonly to: Mailbox;
   readonly subject: string;
@@ -9,6 +16,7 @@ interface EmailMessage {
   readonly html: string;
   readonly messageId: string;
   readonly headers: Readonly<Record<string, string>>;
+  readonly attachments?: readonly EmailAttachment[];
 }
 
 export interface EmailSender {
@@ -138,6 +146,7 @@ export function createSmtpSender(
           html: message.html,
           messageId: message.messageId,
           headers: { ...message.headers },
+          attachments: message.attachments && [...message.attachments],
         });
         const aborted = new Promise<never>((_, reject) => {
           signal.addEventListener("abort", () => reject(new Error("Delivery aborted")), {

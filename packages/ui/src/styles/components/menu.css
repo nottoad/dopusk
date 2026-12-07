@@ -1,12 +1,17 @@
 @layer components {
+  :has(> .menu-popup) {
+    z-index: 55;
+  }
+
   .menu-popup {
     min-width: var(--size-200);
+    max-height: var(--available-height);
+    overflow-y: auto;
     padding: var(--size-4);
     background: var(--raise);
     border: var(--line-thin) solid var(--line);
     border-radius: var(--radius-md);
     box-shadow: var(--sh-pop);
-    z-index: 55;
     outline: 0;
   }
 

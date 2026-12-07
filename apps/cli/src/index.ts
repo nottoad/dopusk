@@ -10,6 +10,7 @@ export interface CliDeps {
   runMigrate?: () => Promise<void>;
   runApi?: (args: readonly string[]) => Promise<number>;
   runAdmin?: (args: readonly string[]) => Promise<number>;
+  runAuditVerify?: () => Promise<number>;
   runWorker?: (args: readonly string[]) => Promise<number>;
 }
 
@@ -17,7 +18,8 @@ export interface CliApp {
   run: (argv: readonly string[]) => Promise<number>;
 }
 
-const CLI_USAGE = "Usage: dopusk <config print | migrate | api | admin | worker | keycloak-setup>";
+const CLI_USAGE =
+  "Usage: dopusk <config print | migrate | api | admin | audit verify | worker | keycloak-setup | vpn-ca init>";
 
 export function createCli(deps: CliDeps): CliApp {
   return {
@@ -50,6 +52,17 @@ export function createCli(deps: CliDeps): CliApp {
           return 1;
         }
         return deps.runAdmin(argv.slice(1));
+      }
+      if (argv[0] === "audit") {
+        if (argv.length !== 2 || argv[1] !== "verify") {
+          console.error("Usage: dopusk audit verify");
+          return 2;
+        }
+        if (!deps.runAuditVerify) {
+          console.error("audit verify handler is not configured");
+          return 1;
+        }
+        return deps.runAuditVerify();
       }
       if (argv[0] === "worker") {
         if (!deps.runWorker) {

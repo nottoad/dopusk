@@ -40,8 +40,13 @@ function makeConfig(options: ConfigOptions): AppConfig {
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 notify:
   channels:
@@ -388,7 +393,7 @@ describe("@dopusk/notify email delivery over SMTP", () => {
       /<(img|link|style|script|iframe|object|embed|video|audio)\b|src=|url\(/i,
     );
     expect([...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual([
-      "https://dopusk.example.com/",
+      "https://dopusk.example.com/access",
     ]);
   });
 

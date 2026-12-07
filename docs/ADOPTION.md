@@ -2,11 +2,13 @@
 
 This guide covers moving existing identity-provider groups and access memberships into `dopusk` without disrupting live access. For installation and secret wiring, see [INSTALL.md](INSTALL.md); for day-to-day catalog, import, and drift operations, see [ADMIN.md](ADMIN.md).
 
+Keep **Allow leads to manage access** off in **Settings → Catalog** so that all catalog access goes through dopusk. Enable it only for groups or projects where leads continue to grant access directly. The setting starts off on new and upgraded installations. See [Admin settings](ADMIN.md#admin-settings).
+
 ---
 
 ## 1. Boundary with Infrastructure-as-Code
 
-`dopusk` is the source of truth for IdP groups, group role mappings, and memberships. Infrastructure-as-code (such as Terraform) keeps only realm-level configuration and OIDC/SAML client definitions.
+`dopusk` is the source of truth for IdP groups, group role mappings, memberships, and the enabled state of linked people's accounts. Infrastructure-as-code (such as Terraform) keeps only realm-level configuration and OIDC/SAML client definitions.
 
 If Terraform previously managed IdP groups or group memberships, **do not** delete those resource blocks directly from Terraform configuration — removing them normally instructs Terraform to destroy the live groups and memberships. Detach them from Terraform state with `removed` blocks instead:
 
@@ -45,8 +47,23 @@ Keep `systems[].reconcileCeiling: observe` (the default) in configuration and le
 Open **Import groups and memberships** (`/admin/import`):
 
 1. **Import groups** from the latest snapshot. Imported entitlements start as drafts (`isRequestable: false`, `reconcileMode: off`) without modifying target systems. Groups carrying forbidden roles are excluded automatically.
-2. **Import memberships** for each imported entitlement, which switches `reconcileMode` from `off` to `observe`. Active grants are created with origin `import` (using `No expiry` when the class or item is perpetual, otherwise the configured default duration). Active external accounts with an email match existing people or automatically create an active `person` record and link the account; members matched to an already `disabled` `person` in `dopusk` are skipped without linking or creating a grant (remaining as `extra` drift). Accounts that are `disabled` in the source system, lack an email, or hold a different GitLab access level than the catalog item are listed under **Unlinked accounts** for manual review.
+2. **Import memberships** for each imported entitlement, which switches `reconcileMode` from `off` to `observe`. Active grants are created with origin `import` (using `No expiry` when the class or item is perpetual, otherwise the configured default duration). Import uses existing person links even when the snapshot has no email. For unlinked accounts with an email, it matches an existing person or creates an active `person` record and links the account. Members matched to a disabled person in `dopusk` are skipped and remain as `extra` drift. The **Unlinked accounts** list includes accounts disabled in the source system, unlinked accounts without an email, and members whose level falls outside the catalog item's allowed range.
+
 3. **Prepare the catalog:** assign resource owners, verify duration and approval settings, and open selected items for requests (**Open for requests** in **Catalog management**).
+
+For PostgreSQL personal targets, an existing person link takes the place of email matching. See [Initial population by import](ADMIN.md#initial-population-by-import) for the PostgreSQL scope and how to establish a link.
+
+#### GitLab group trees
+
+Use `connection.scope.groupTrees` to discover a group and its subgroups in each snapshot. Set `connection.scope.treeProjects: true` to include projects. GitLab inherits group access into subgroups and projects. The group import preview recommends the root and items with direct members who have a higher level there or lack membership in an ancestor. For the direct memberships that need a separate grant, the preview suggests the most common level and the highest level. Select `owner` explicitly when you intend to import that level.
+
+Membership import processes parents before their descendants. A direct membership covered by an active grant at the same or a higher level on an ancestor is counted as covered, including when that grant was imported in the same batch. Existing direct grants are retained.
+
+[GitLab group trees in Russian](ru/ADOPTION.md)
+
+For GitHub, the import API accepts organization and team objects from the configured snapshot scope. Use `connection.import.excludeTeams` to skip specified teams and `connection.import.excludeAccounts` to skip specified members; the same list also applies to reconciliation and manual **Enforce** (see [ADMIN.md](ADMIN.md)). Team memberships retain their observed `member` or `maintainer` level when allowed by the catalog item. Pending invitations are out of the membership import.
+
+For GitHub Enterprise Cloud with organization-level SAML SSO, the GitHub App reads linked SAML identities with its **Members: read** permission. If the SAML `nameId` is an email address, the snapshot can link the GitHub account to a person with a unique matching email. [GitHub's documentation on external identities](https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-membership-in-your-organization/exporting-member-information-for-your-organization)
 
 ### Step 3: Observe Drift
 
@@ -55,7 +72,11 @@ Let scheduled snapshot refreshes and reconciliation runs collect drift in `obser
 - **`extra` drift** (membership exists externally without an active grant): **Accept** to create an `import` grant (link unlinked accounts by matching email first), or **Enforce** / remove manually if the access should not exist.
 - **`missing` drift** (active grant exists without matching external membership, or with a different GitLab access level): **Grant again** to re-provision the expected access, or revoke the grant from the person or entitlement page if it is no longer needed.
 
-For GitLab, a database uniqueness constraint (`entitlement_object_uq` on `(system_id, external_ref->>'object')`) permits only one catalog entitlement per `group:<path>` or `project:<path>`, each with one fixed `accessLevel` (**one object — one level**). Keep `reconcileCeiling: observe` on GitLab (or narrow `connection.scope`) if managed groups contain members at other access levels that must not be overwritten or downgraded under `enforce`.
+GitLab permits one catalog entitlement per `group:<path>` or `project:<path>`, with a default level and an optional maximum. Reconciliation treats a direct membership as covered while an active grant on an ancestor grants at least that level. A higher direct level or an uncovered membership still produces `extra` drift. When an entitlement has its own active grant, reconciliation expects direct membership for that grant.
+
+Revoking a GitLab group membership also removes direct memberships below it, including memberships managed by leads. After the revoke, dopusk queues a sync to restore separately granted, still-active descendant memberships for the same person. Access to those items can be interrupted while the jobs run. A local expiry in `observe` mode leaves GitLab memberships in place.
+
+Migration 010 carries saved GitLab membership levels forward with the catalog references. Reconciliation, drift acceptance, and member imports can use those levels before the next snapshot refresh.
 
 ### Step 4: Enable `enforce` Selectively
 
@@ -65,3 +86,215 @@ Switch entitlements from `observe` to `enforce` (and raise `systems[].reconcileC
 > `enforce` mode has no safety brake, threshold limit, or delayed execution: on every reconciliation run, `worker` automatically removes all `extra` memberships and re-grants all `missing` memberships for entitlements whose effective mode is `enforce`.
 
 To halt automatic enforcement across all systems immediately without editing individual catalog items or system settings, set `DOPUSK_RECONCILE_CEILING=observe` (or `off`) and restart `worker`.
+
+## 3. Hand Over Kubernetes User Bindings
+
+[Русская версия](ru/ADOPTION.md)
+
+Keep the dopusk ServiceAccount, its RBAC, and the admission policy in Git. Hand over direct `User` subjects in RoleBindings for namespaces in `connection.scope.namespaces` and ClusterRoles in `connection.levels`. Group and ServiceAccount subjects, ClusterRoleBindings, and bindings to namespace Roles or ClusterRoles outside the configured ladder stay with their current owner.
+
+1. Refresh the Kubernetes snapshot and confirm the Kubernetes usernames are linked to the intended people in dopusk. Import the namespaces in the catalog wizard. New drafts allow only their selected level. To transfer users at several levels, set a maximum level on the catalog item before applying the membership import. Review the unlinked accounts and memberships outside the allowed levels before changing any existing bindings.
+2. Wait for the worker to create the dopusk RoleBindings. Use `kubectl -n team-a get rolebindings -l app.kubernetes.io/managed-by=dopusk -o yaml` to check the namespace, `User` subject, and `ClusterRole` reference for each grant you are transferring. Keep the existing binding until the corresponding dopusk binding is present at the same level.
+3. If GitOps manages an existing binding, coordinate the removal in Git. Keep the binding in place until the replacement is verified, then remove the transferred subjects from the manifest and sync. Preserve any other subjects on a shared binding. For a manually managed binding, remove just the transferred subjects or delete the binding if every subject was transferred.
+4. Refresh the snapshot and check **Reconciliation** in `observe` mode. Later revocations remove the dopusk RoleBinding. If `unmanaged_access` is reported, review the remaining direct bindings and remove any that should no longer grant access. Review Group and ClusterRoleBinding access separately because it can still grant permissions independently.
+
+## 4. Adopt Existing VPN Gateways
+
+[Русская версия](ru/ADOPTION.md#внедрение-существующих-vpn-шлюзов)
+
+Adopting an existing OpenVPN gateway preserves active client profiles and moves certificate revocation onto the gateway agent with one planned OpenVPN restart. Keep every gateway endpoint in `readOnly` mode in the agent configuration and keep `reconcileCeiling: observe` in `dopusk` until drift reaches zero.
+
+> [!IMPORTANT]
+> Never switch an OpenVPN endpoint out of `readOnly` before all active grants and devices are imported and reconciliation shows zero drift. Every mutating grant sync (grant extension, issuing an additional device, or `enforce` reconciliation) sends the full active device set stored in `dopusk` to the agent, and the agent revokes any managed serial omitted from that set. Reconciliation compares people and endpoints, not devices: before switching, confirm with `dopusk-vpn-agent status` that every serial listed for an account is stored on that person's grant.
+
+### OpenVPN CA and existing profiles
+
+1. **Choose the CA mode.** By default, initialize a dedicated client CA with `dopusk vpn-ca init --cn "<name>" --key-out <path>` (which creates an ECDSA CA with `basicConstraints: CA:TRUE` and `keyUsage: keyCertSign`) and keep the legacy CA for existing clients and the server certificate (a compromised `worker` then cannot forge the VPN server certificate). Alternatively, you can adopt an existing easy-rsa CA key via `secrets.openvpnCaKeyEnv` (and `secrets.openvpnCaKeyPassphraseEnv` if encrypted), though sharing one CA between clients and the server carries that broader signing blast radius. Any adopted CA must be an X.509 v3 CA certificate (`basicConstraints` `CA:TRUE`) whose `keyUsage` extension includes `keyCertSign`, paired with a matching RSA, ECDSA P-256, or ECDSA P-384 private key (`PKCS#1`, `PKCS#8`, or `SEC1`); a CA created from OpenSSL `v3_ca` defaults without `keyUsage` is rejected and must be reissued (or replaced with a dedicated client CA).
+2. **Configure the agent in `readOnly` and `dopusk` in `observe`.** Add the `openvpn` endpoint to `/etc/dopusk-vpn-agent/config.json` with `mode: "readOnly"`, `revocationDir`, `management`, and `serverCaFile`, include `<revocationDir>` in the systemd unit's `ReadWritePaths`, and create `revocationDir` with mode `0755` so the OpenVPN user can search it after dropping privileges. In `dopusk`, configure `connection.endpoints.<id>.caCertificate` with the signing CA certificate, keep `reconcileCeiling: observe`, and run **Test connection** (before switching `server.conf`, `vpn_endpoint_read_only` and `vpn_management_unavailable` warnings are expected, while `vpn_revocation_dir_missing` must not appear). While `vpn_management_unavailable` is active, only **Test connection** and `dopusk-vpn-agent import` work against the endpoint: **Refresh snapshot** and `dopusk-vpn-agent status` need the `management` socket and fail with an error until step 4 enables it.
+3. **Import existing certificates and revocations on the gateway host:**
+
+   ```sh
+   dopusk-vpn-agent import \
+     --endpoint ovpn \
+     --index /etc/easy-rsa/pki/index.txt \
+     --accounts /root/accounts.csv \
+     --revoked /root/crl-serials.txt \
+     --ca /etc/easy-rsa/pki/ca.crt
+   ```
+
+   - `accounts.csv` contains `account,serial` pairs mapping active (`V`) certificates to `dopusk` VPN accounts. Valid (`V`) rows omitted from `accounts.csv` are recorded as unmanaged credentials and surface as `extra` drift.
+   - Revoked (`R`) rows and any extra hex serials listed in `--revoked` (for serials present in `crl.pem` but missing from `index.txt`) are persisted as monotonic revocation tombstones in `state.json` and written as `0644` decimal marker files in `revocationDir`.
+   - Expired (`E`) rows are validated and skipped. The command reads only public metadata and prints no keys or passphrases. You can re-run `import` after updating `accounts.csv` to assign previously unmanaged serials before switching modes.
+4. **Switch OpenVPN in one planned IaC rollout.** Update `server.conf` once:
+   - replace `crl-verify crl.pem` with `crl-verify <revocationDir> dir`;
+   - add `management <unix-socket> unix` and restrict socket access with `management-client-user root` (or a dedicated group);
+   - in dedicated-CA mode, set `ca` to a PEM bundle containing both the legacy CA and the new `dopusk` client CA.
+
+   Restart OpenVPN once. Existing clients reconnect with unchanged profiles, subsequent revocations require no restarts, and the `management` socket becomes available to **Refresh snapshot** and `dopusk-vpn-agent status`.
+5. **Import grants and devices in `dopusk`.** Refresh the VPN system snapshot, link any unlinked VPN accounts to their people, and run catalog member import. Member import creates `origin: import` grants and `origin: 'imported'` `vpn_device` records (serial, expiry, and legacy CA issuer fingerprint for OpenVPN; public key and tunnel IPv4 address for WireGuard and AmneziaWG) in the same database transaction. If any snapshot device entry is incomplete, the transaction rolls back rather than creating a grant without its devices.
+
+   Two snapshot states cannot be imported, and either one rolls back the whole member import. A device without an `issuer` (a serial `dopusk` issued while the endpoint still accepted writes, typically for a grant that is now revoked) fails with `conflict`; a serial stored on a revoked device of an import grant that expired while the endpoint was `readOnly` fails with an internal error, because the serial is unique. Resolve both first: let `dopusk` apply its pending revocations before the endpoint is set to `readOnly`, and extend import grants before they expire. A serial of an already expired import grant cannot be adopted again: the person requests access anew, and member import leaves an account alone once its new grant is open.
+6. **Reach zero drift in `observe` mode.** Review **Reconciliation** (`/drift`) while the endpoint remains `readOnly`. Resolve every `extra` item until drift is zero. To keep the access, assign its serial in `accounts.csv`, run the agent `import` again, refresh the snapshot, and run catalog member import again: the import adds the serial to the person's existing `origin: import` grant and leaves the devices already stored untouched. To remove the access, add the serial to `--revoked` and run the agent `import` again. Resolve every `missing` item as well. Serials of an account whose open grant was issued through a request rather than import are not added to that grant.
+7. **Enable `enforce` only after verifying reconciliation and completing the switch.** Once step 6 confirms zero drift in `observe` and step 4 has restarted OpenVPN with `crl-verify <revocationDir> dir` and `management … unix`, switch the endpoint in `/etc/dopusk-vpn-agent/config.json` from `readOnly` to `enforce`, restart the agent (`systemctl restart dopusk-vpn-agent`), verify **Test connection** reports **Connected** with no warnings, and raise the entitlement and system `reconcileCeiling` to `enforce`. Stop issuing certificates with easy-rsa or the legacy CA immediately after the switch.
+
+### Revoking an unmanaged serial after enabling `enforce`
+
+Once OpenVPN uses `crl-verify <revocationDir> dir` (step 4), easy-rsa `crl.pem` is no longer consulted. After the endpoint is switched to `enforce` (step 7), revoke an unmanaged or stray legacy serial without restarting OpenVPN by running:
+
+```sh
+dopusk-vpn-agent revoke --endpoint ovpn --serial <hex-serial>
+```
+
+The command refuses to revoke serials managed by `dopusk`. You cannot revoke a single device or serial from the web UI: revoke the whole grant via **People** or the resource's **Holders** tab, or revoke a single device via `DELETE /api/vpn/devices/:id`. The command also refuses while the endpoint is in `readOnly` (before step 7), even though OpenVPN already reads `revocationDir` from step 4; before step 7, revoke an unmanaged serial by adding it to `--revoked` and re-running `dopusk-vpn-agent import` (step 6). For unmanaged serials in `enforce` mode, it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
+
+### WireGuard and AmneziaWG
+
+Catalog member import already adopts WireGuard and AmneziaWG snapshot devices (`public_key` and IPv4 `address`) as `origin: 'imported'` records in the same transaction as the grant, and address allocation skips imported addresses. Keep WireGuard and AmneziaWG endpoints in `readOnly` until drift is zero; live peer import (`dopusk-vpn-agent import --peers`) is planned separately.
+
+## 5. Close Access Paths Outside dopusk
+
+Restrict direct grants after membership import and before switching to `enforce`.
+Reconciliation runs after a successful snapshot refresh. Scheduled refreshes
+use `snapshot.interval` (default `15m`). In `enforce`, an extra membership can
+grant access until a refresh detects it and the revocation job runs.
+[Reconciliation and drift](ADMIN.md#reconciliation-and-drift)
+
+Review these access paths on the platforms before enabling enforcement.
+
+- **Keycloak:** dopusk manages group memberships and, on grant revocation,
+  removes direct assignments of the revoked catalog item's realm and client
+  roles unless `connection.directRoles.mode` is set to `ignore`. Default realm
+  roles and default groups, identity provider mappers, LDAP role or group
+  mappers, and roles granted indirectly through a directly assigned composite
+  role still grant access outside dopusk.
+- **GitLab:** dopusk reads direct memberships on catalog groups and projects.
+  Access inherited through a group shared with another group or project is
+  outside that list, as are pending email invitations.
+  [Direct group members](https://docs.gitlab.com/api/group_members/#list-all-group-members),
+  [direct project members](https://docs.gitlab.com/api/project_members/#list-all-direct-members-of-a-project),
+  [pending invitations](https://docs.gitlab.com/api/invitations/#list-all-pending-invitations-for-a-group-or-project)
+- **GitHub:** dopusk reconciles organization and team catalog items. Direct
+  repository access and pending repository collaborator invitations are outside
+  its scope. Snapshots include pending organization and team invitations, and
+  reconciliation can report an extra invitation when its account is already
+  known to dopusk. An invitation identified only by its invitation ID has no
+  matching account. Review pending invitations in GitHub as well.
+  [Organization invitations](https://docs.github.com/en/organizations/managing-membership-in-your-organization/inviting-users-to-join-your-organization),
+  [repository collaborators](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-outside-collaborators/adding-outside-collaborators-to-repositories-in-your-organization)
+- **VPN (OpenVPN):** Because the legacy CA remains in the server's `ca` bundle
+  while adopted profiles live, any certificate still issued by easy-rsa outside
+  dopusk is accepted by the server without appearing in dopusk's inventory.
+  Retire legacy CA issuance as soon as the switch completes, restrict the
+  management Unix socket with `management-client-user`, and revoke stray legacy
+  serials with `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>`.
+
+### Keycloak
+
+[Русская версия](ru/ADOPTION.md#keycloak-прямые-роли-и-обходные-пути)
+
+Catalog access in Keycloak is granted through group memberships. When a grant is
+revoked (manually, on expiry, on offboarding, or through **Enforce** on extra
+access), dopusk removes the user's membership in the catalog group and, under
+the default `connection.directRoles.mode: remove`, also removes direct realm and
+client role assignments that match the revoked catalog item's roles. The removed
+direct roles are recorded in the worker log (`connector-keycloak`, `Removed
+direct Keycloak roles on revoke`). If Keycloak
+denies removing a direct role (for example, `Users:map-roles` is missing on the
+service client, the account is protected, or an external user store rejects the
+write), dopusk still removes the group membership and reports `unmanaged_access`
+instead of marking the grant revoked.
+
+What dopusk leaves untouched on revocation:
+
+- the realm default role (`default-roles-<realm>`, identified by its role ID in
+  the realm settings) and every role in its composition (`offline_access`,
+  `uma_authorization`, account console roles, and any nested composite roles);
+- roles listed in `connection.directRoles.keep` (`realm:<name>` and
+  `client:<client>:<name>`);
+- direct roles that belong to other catalog items or are not part of the revoked
+  item;
+- catalog roles granted indirectly through a directly assigned composite role —
+  direct-role revocation in this version matches only the exact directly
+  assigned role, not roles nested inside another composite.
+
+Configuration keys on a Keycloak system (`systems[].connection.directRoles`):
+
+- `mode`: `remove` (default) removes matching direct roles on revocation;
+  `ignore` skips reading and removing user role mappings, preserving group-only
+  behavior for installations that intentionally manage direct roles outside
+  dopusk.
+- `keep`: list of role identifiers (`realm:<name>`, `client:<client>:<name>`)
+  that dopusk never removes. The realm default role does not need to be listed.
+
+Review these additional Keycloak access paths before relying on revocation and
+enforcement:
+
+- **Default roles and default groups:** Keycloak assigns
+  `default-roles-<realm>` and any configured default groups to every new user.
+  Keep application and catalog roles out of `default-roles-<realm>` and default
+  groups: dopusk never removes the realm default role, so roles placed there
+  reach every new user outside the catalog.
+- **External identity provider mappers:** OIDC and SAML identity provider
+  mappers can re-assign direct roles or group memberships on every sign-in,
+  restoring access right after dopusk revokes it. Limit IdP mappers to profile
+  attributes or remove role and group mappers for catalog-managed access.
+- **LDAP and user federation mappers:** LDAP role and group mappers can re-grant
+  roles during synchronization or reject Admin API removals (`unmanaged_access`).
+  Keep catalog-managed roles and groups outside LDAP mappers, or list
+  intentionally LDAP-managed roles in `connection.directRoles.keep`.
+
+### GitLab
+
+Group Owners can add group members and share groups with other groups. Project
+Maintainers and Owners can add direct project members. Sharing a project with a
+group requires the project Owner role. For everyday access, use `guest`,
+`reporter`, or `developer` as the dopusk catalog maximum. Reserve `maintainer`
+and `owner` for people who need to administer projects or groups.
+[Group membership](https://docs.gitlab.com/user/group/#add-users-to-a-group),
+[project membership](https://docs.gitlab.com/user/project/members/#add-users-to-a-project),
+[roles and permissions](https://docs.gitlab.com/user/permissions/),
+[sharing projects and groups](https://docs.gitlab.com/user/project/members/sharing_projects_groups/)
+
+The dopusk GitLab connector requires a Self-Managed instance administrator
+token. The GitLab.com settings below describe platform controls.
+[GitLab token](INSTALL.md#3-gitlab-token)
+
+| Setting | Availability | Action |
+| --- | --- | --- |
+| **Prevent group member invitations** (`disable_invite_members`) | Self-Managed and Dedicated, Premium and Ultimate, 18.0+ | Enable under **Admin > Settings > General > Visibility and access controls** to reserve invitations for instance administrators, including the dedicated dopusk account. Review sharing separately. [Admin settings](https://docs.gitlab.com/administration/settings/visibility_and_access_controls/#prevent-invitations-to-groups-and-projects), [GitLab 18.0 release notes](https://docs.gitlab.com/releases/18/gitlab-18-0-released/#disable-user-invitations) |
+| **Disable Group/Project members invitation** | GitLab.com, Premium and Ultimate, 18.0+ | On a top-level group with enterprise users, enable under **Settings > General > Permissions and group features** to block invitations in the group hierarchy, including invitations by Owners. [Group settings](https://docs.gitlab.com/user/group/manage/#prevent-invitations-to-a-group), [GitLab 18.0 release notes](https://docs.gitlab.com/releases/18/gitlab-18-0-released/#disable-user-invitations) |
+
+On Free, restrict membership management by keeping the standard Owner and
+Maintainer roles with designated administrators. On Free and Premium, review
+the following controls under **Settings > General > Permissions and group
+features** on the groups you manage.
+
+| Setting | Availability | Action |
+| --- | --- | --- |
+| **Projects in `group` cannot be shared with other groups** | Free and above, Self-Managed and GitLab.com | Enable to block project sharing. Check existing shares first because shared groups lose project access. Check subgroups for Owner overrides. [Prevent project sharing](https://docs.gitlab.com/user/project/members/sharing_projects_groups/#prevent-a-project-from-being-shared-with-groups) |
+| **Members cannot invite groups outside of `group` and its subgroups** | Free and above, Self-Managed and GitLab.com | Enable on the top-level group to prevent its subgroups and projects from inviting groups outside that hierarchy. Review shares inside the hierarchy separately. [Restrict group sharing](https://docs.gitlab.com/user/project/members/sharing_projects_groups/#prevent-inviting-groups-outside-the-group-hierarchy) |
+| **Users cannot be added to projects in this group** (`membership_lock`) | Premium and Ultimate, Self-Managed and GitLab.com | Enable under **Membership** where access should come through group membership. Set it on each relevant subgroup. The lock also blocks the API call dopusk uses to add direct project members. Keep it off on groups with projects that use `project:` catalog grants. Owners can still grant access through group membership or sharing, subject to the other controls. [Membership lock](https://docs.gitlab.com/user/group/access_and_permissions/#prevent-members-from-being-added-to-projects-in-a-group) |
+| **Allow users to request access** | Free and above, Self-Managed and GitLab.com | Clear it to route new requests through dopusk. On public projects, clear **Users can request access** under **Visibility, project features, permissions**. Review pending requests separately. [Group requests](https://docs.gitlab.com/user/group/access_and_permissions/#prevent-users-from-requesting-access-to-a-group), [project requests](https://docs.gitlab.com/user/project/members/#prevent-users-from-requesting-access-to-a-project) |
+| **Minimum role required to create projects** and **Roles allowed to create subgroups** | Free and above, Self-Managed and GitLab.com | Require at least Maintainer for project creation and restrict subgroup creation to Owners. [Project creation](https://docs.gitlab.com/user/group/#specify-who-can-add-projects-to-a-group), [subgroup creation](https://docs.gitlab.com/user/group/subgroups/#change-who-can-create-subgroups), [Groups API](https://docs.gitlab.com/api/groups/#update-group-attributes) |
+
+### GitHub
+
+Organization owners can invite people to join the organization. Team maintainers
+can add existing organization members to their teams. Repository admins can grant
+repository access to individuals and teams, including outside collaborators where
+organization policy allows it. Grant everyday access through the organization
+and team `member` levels in dopusk. Reserve team `maintainer` and repository
+**Admin** for designated administrators. Give teams **Maintain** or a lower
+repository role for everyday access.
+[Organization invitations](https://docs.github.com/en/organizations/managing-membership-in-your-organization/inviting-users-to-join-your-organization),
+[team maintainers](https://docs.github.com/en/organizations/organizing-members-into-teams/assigning-the-team-maintainer-role-to-a-team-member#about-team-maintainers),
+[repository roles](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization#permissions-for-each-role)
+
+Configure these controls under **Settings > Member privileges** for the organization.
+
+| Setting | Availability | Action |
+| --- | --- | --- |
+| **Base permissions** | Free, Team, Enterprise Cloud | Set to **No permission** to give members private repository access through assigned teams or other explicit grants. Internal repositories retain at least Read access. [Base permissions](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/setting-base-permissions-for-an-organization) |
+| **Allow members to create teams** | Free, Team, Enterprise Cloud | Clear under **Team creation rules** to reserve team creation for organization owners. [Team creation permissions](https://docs.github.com/en/organizations/managing-organization-settings/setting-team-creation-permissions-in-your-organization) |
+| **Repository creation** | Free, Team, Enterprise Cloud | Clear the repository types available to members. Organization owners can still create repositories. [Repository creation permissions](https://docs.github.com/en/organizations/managing-organization-settings/restricting-repository-creation-in-your-organization) |
+| **Allow repository administrators to invite outside collaborators to repositories for this organization** | Enterprise Cloud | Clear under **Repository outside collaborators** to restrict outside invitations to organization owners. An enterprise policy can set this restriction centrally. On Free and Team, limit who holds repository **Admin**, which includes this invitation permission. [Outside collaborator permissions](https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-organization-settings/setting-permissions-for-adding-outside-collaborators), [enterprise policy](https://docs.github.com/en/enterprise-cloud@latest/admin/enforcing-policies/enforcing-policies-for-your-enterprise/enforcing-repository-management-policies-in-your-enterprise#enforcing-a-policy-for-inviting-outside-collaborators-to-repositories) |

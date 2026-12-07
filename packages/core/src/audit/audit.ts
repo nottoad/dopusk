@@ -231,7 +231,9 @@ export async function audit(
     normalizeUuid(input.correlationId, "correlationId") ??
     normalizeUuid(options?.correlationId, "correlationId") ??
     crypto.randomUUID();
-  const sanitizedDetails = validateAuditDetails(input.details, options?.secretValues);
+  const details =
+    actor.kind === "agent" ? { ...input.details, credentialId: actor.agentId } : input.details;
+  const sanitizedDetails = validateAuditDetails(details, options?.secretValues);
   const occurredAt = (options?.clock ?? systemClock).now();
 
   const row = await trx
@@ -379,4 +381,95 @@ export async function recordAdminSignInIfAdmin(
       return { result: receipt.event, audit: receipt };
     },
   );
+}
+
+export interface RecordAuthAccountLinkedParams<T = void> {
+  userId: string;
+  providerId: string;
+  accountId: string;
+  clock: Clock;
+  correlationId?: string;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
+  details?: AuditDetails;
+  beforeAudit?: (trx: Transaction<DB>) => Promise<T>;
+}
+
+export async function recordAuthAccountLinked<T = void>(
+  db: DopuskDatabase,
+  params: RecordAuthAccountLinkedParams<T>,
+): Promise<AuditEvent> {
+  const clock = params.clock ?? systemClock;
+  const correlationId = normalizeUuid(params.correlationId, "correlationId") ?? crypto.randomUUID();
+  let capturedTrx: Transaction<DB> | undefined;
+
+  let event: AuditEvent;
+  try {
+    event = await db.transaction().execute(async (trx) => {
+      capturedTrx = trx;
+      if (params.beforeAudit) {
+        await params.beforeAudit(trx);
+      }
+
+      const row = await trx
+        .selectFrom("auth_user")
+        .leftJoin("person", "person.id", "auth_user.person_id")
+        .select([
+          "auth_user.role as role",
+          "auth_user.locale as locale",
+          "auth_user.email as email",
+          "person.id as person_id",
+          "person.login as login",
+        ])
+        .where("auth_user.id", "=", params.userId)
+        .executeTakeFirst();
+
+      const personId =
+        row?.person_id !== null && row?.person_id !== undefined ? Number(row.person_id) : undefined;
+      const actor: Actor =
+        row && personId !== undefined && row.login
+          ? {
+              kind: "user",
+              userId: params.userId,
+              personId,
+              login: row.login,
+              role: row.role === "admin" ? "admin" : "user",
+              locale: row.locale === "en" ? "en" : "ru",
+            }
+          : { kind: "system", login: "system" };
+
+      const receipt = await audit(
+        trx,
+        actor,
+        {
+          action: AUDIT_ACTION.AUTH_ACCOUNT_LINKED,
+          objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+          details: {
+            userId: params.userId,
+            ...(personId !== undefined ? { personId } : {}),
+            ...(row?.email ? { userEmail: row.email } : {}),
+            providerId: params.providerId,
+            accountId: params.accountId,
+            ...params.details,
+          },
+        },
+        {
+          clock,
+          correlationId,
+          secretValues: params.secretValues,
+        },
+      );
+      return receipt.event;
+    });
+  } catch (error) {
+    if (capturedTrx) {
+      discardTransactionAuditLogs(capturedTrx);
+    }
+    throw error;
+  }
+
+  if (capturedTrx) {
+    flushTransactionAuditLogs(capturedTrx, params.logger);
+  }
+  return event;
 }

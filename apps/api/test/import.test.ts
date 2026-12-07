@@ -31,8 +31,13 @@ it("previews GitLab access levels and applies an explicit choice per object", as
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -91,10 +96,7 @@ systems:
         attrs: {},
       })),
       membersByGroup: new Map([
-        [
-          group,
-          [{ account: { externalId: "1", login: "alice" }, attrs: { accessLevel: "developer" } }],
-        ],
+        [group, [{ account: { externalId: "1", login: "alice" }, attrs: { level: "developer" } }]],
       ]),
       clock,
     });
@@ -134,8 +136,8 @@ systems:
         .orderBy("code")
         .execute();
       expect(drafts.map((draft) => draft.external_ref)).toEqual([
-        { object: group, accessLevel: "maintainer" },
-        { object: project, accessLevel: "reporter" },
+        { object: group, level: "maintainer" },
+        { object: project, level: "reporter" },
       ]);
       expect(importGroupsPreviewResponseSchema.parse(previewBody).groups).toMatchObject([
         { path: group, state: "new", suggestedAccessLevel: "developer" },

@@ -42,6 +42,7 @@ export const metrics = {
   "metrics.metric.offboardingMedian": "Offboarding, median",
   "metrics.metric.weekExtra": "Week of {date}: extra access",
   "metrics.metric.weekMissing": "Week of {date}: missing access",
+  "metrics.metric.weekObject": "Week of {date}: group settings",
   "metrics.metric.catalogChanges": "Changes",
   "metrics.metric.importOrphans": "Unlinked accounts",
   "metrics.metric.importExtra": "Extra access",

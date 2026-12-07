@@ -25,8 +25,6 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
   DOPUSK_APP_LANGUAGE: "en",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "worker-metrics-session-secret-32-bytes",
@@ -44,8 +42,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -498,6 +501,7 @@ describe("dashboard, alert rules, and worker operational metrics", () => {
         operation: "apply_entitlement",
         entitlementId,
         idempotencyKey: "metrics-test-apply-entitlement-retryable",
+        requestedBy: personId,
       }),
     );
 
@@ -509,6 +513,12 @@ describe("dashboard, alert rules, and worker operational metrics", () => {
         .executeTakeFirst();
       return row?.status === "done";
     });
+    const applied = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("result")
+      .where("id", "=", applyTask.id)
+      .executeTakeFirstOrThrow();
+    expect(applied.result).toMatchObject({ result: "already" });
 
     let body = "";
     await waitUntil(async () => {

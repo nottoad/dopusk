@@ -80,6 +80,14 @@
       "type": "string",
       "enum": ["", "observe", "off"]
     },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" }
+      }
+    },
     "db": {
       "type": "object",
       "additionalProperties": false,
@@ -99,26 +107,45 @@
     "auth": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "issuer",
-        "clientId",
-        "clientSecretEnv",
-        "sessionSecretEnv",
-        "identitySystem",
-        "sessionLifetime"
-      ],
+      "required": ["providers", "sessionSecretEnv", "identitySystem", "sessionLifetime"],
       "properties": {
-        "issuer": {
-          "type": "string",
-          "pattern": "^https?://.+"
-        },
-        "clientId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "clientSecretEnv": {
-          "type": "string",
-          "pattern": "^[A-Z][A-Z0-9_]*$"
+        "providers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "type", "issuer", "clientId", "clientSecretEnv"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "const": "oidc" },
+              "issuer": { "type": "string", "pattern": "^https?://.+" },
+              "clientId": { "type": "string", "minLength": 1 },
+              "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+              "system": { "type": "string", "minLength": 1 },
+              "emailTrust": { "type": "string", "enum": ["claim", "always", "never"] },
+              "hostedDomain": { "type": "string", "format": "hostname" },
+              "require": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["claim", "anyOf"],
+                "properties": {
+                  "claim": { "type": "string", "minLength": 1 },
+                  "anyOf": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "scopes": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^\\S+$" }
+              }
+            }
+          }
         },
         "sessionSecretEnv": {
           "type": "string",
@@ -151,7 +178,16 @@
           },
           "type": {
             "type": "string",
-            "enum": ["keycloak", "gitlab"]
+            "enum": [
+              "keycloak",
+              "gitlab",
+              "google-workspace",
+              "github",
+              "postgres",
+              "tailscale",
+              "headscale",
+              "ssh-ca"
+            ]
           },
           "connection": {
             "type": "object"
@@ -178,6 +214,10 @@
           "reconcileCeiling": {
             "type": "string",
             "enum": ["off", "observe", "enforce"]
+          },
+          "offboardingUnmanagedAccess": {
+            "type": "string",
+            "enum": ["remove", "keep"]
           }
         },
         "allOf": [
@@ -224,6 +264,126 @@
                   },
                   "additionalProperties": false
                 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "google-workspace" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["connection", "secrets"],
+              "properties": {
+                "connection": { "$ref": "#/definitions/googleWorkspaceConnection" },
+                "secrets": {
+                  "type": "object",
+                  "required": ["serviceAccountKeyEnv"],
+                  "properties": {
+                    "serviceAccountKeyEnv": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9_]*$"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "github" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["secrets"],
+              "properties": {
+                "secrets": {
+                  "type": "object",
+                  "required": ["privateKeyEnv"],
+                  "properties": {
+                    "privateKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "postgres" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["secrets"],
+              "properties": {
+                "secrets": {
+                  "type": "object",
+                  "required": ["urlEnv"],
+                  "properties": {
+                    "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "tailscale" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["secrets"],
+              "properties": {
+                "secrets": {
+                  "type": "object",
+                  "required": ["oauthClientSecretEnv"],
+                  "properties": {
+                    "oauthClientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "headscale" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["secrets"],
+              "properties": {
+                "secrets": {
+                  "type": "object",
+                  "required": ["apiKeyEnv"],
+                  "properties": {
+                    "apiKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "ssh-ca" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["connection", "secrets", "reconcileCeiling"],
+              "properties": {
+                "connection": {
+                  "required": ["caPublicKey"],
+                  "properties": { "caPublicKey": { "type": "string", "minLength": 1 } }
+                },
+                "secrets": {
+                  "required": ["caPrivateKeyEnv"],
+                  "properties": { "caPrivateKeyEnv": { "type": "string" } },
+                  "additionalProperties": false
+                },
+                "reconcileCeiling": { "const": "off" }
               }
             }
           }
@@ -374,12 +534,7 @@
         "api": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "existingSecret",
-            "databaseUrlKey",
-            "sessionSecretKey",
-            "oidcClientSecretKey"
-          ],
+          "required": ["existingSecret", "databaseUrlKey", "sessionSecretKey"],
           "properties": {
             "existingSecret": {
               "type": "string",
@@ -388,7 +543,6 @@
             },
             "databaseUrlKey": { "type": "string", "minLength": 1 },
             "sessionSecretKey": { "type": "string", "minLength": 1 },
-            "oidcClientSecretKey": { "type": "string", "minLength": 1 },
             "stringData": { "$ref": "#/definitions/secretData" }
           }
         },
@@ -477,11 +631,36 @@
     "worker": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["replicas", "port"],
+      "required": ["replicas", "port", "serviceAccount"],
       "properties": {
         "replicas": { "type": "integer", "minimum": 0 },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "probePath": { "type": "string", "pattern": "^/" },
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectedToken"],
+          "properties": {
+            "annotations": { "$ref": "#/definitions/stringMap" },
+            "projectedToken": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "audience": { "type": "string" },
+                "path": { "type": "string", "pattern": "^(/[A-Za-z0-9_-][A-Za-z0-9._-]*){2,}$" }
+              },
+              "if": {
+                "properties": { "enabled": { "const": true } },
+                "required": ["enabled"]
+              },
+              "then": {
+                "required": ["audience", "path"],
+                "properties": { "audience": { "minLength": 1 } }
+              }
+            }
+          }
+        },
         "resources": { "$ref": "#/definitions/resources" },
         "livenessProbe": { "$ref": "#/definitions/probe" },
         "readinessProbe": { "$ref": "#/definitions/probe" },
@@ -648,7 +827,8 @@
               }
             },
             "database": { "$ref": "#/definitions/netpolTarget" },
-            "idp": { "$ref": "#/definitions/netpolTarget" }
+            "idp": { "$ref": "#/definitions/netpolTarget" },
+            "additionalIdps": { "type": "array", "items": { "$ref": "#/definitions/netpolTarget" } }
           }
         },
         "worker": {
@@ -797,6 +977,28 @@
       },
       "then": {
         "required": ["oidcProvider"]
+      }
+    },
+    "googleWorkspaceConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain"],
+      "properties": {
+        "domain": { "type": "string", "minLength": 1 },
+        "customerId": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+        "delegatedAdmin": { "type": "string", "format": "email" },
+        "createAccounts": { "const": false },
+        "manageAccounts": { "const": false },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "groups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "groupDomain": { "type": "string", "minLength": 1 }
+          }
+        },
+        "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "forbiddenGroups": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
     "envVar": {

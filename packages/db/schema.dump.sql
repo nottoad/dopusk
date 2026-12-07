@@ -19,6 +19,160 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: dopusk_audit; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA dopusk_audit;
+
+
+--
+-- Name: advance_head(); Type: FUNCTION; Schema: dopusk_audit; Owner: -
+--
+
+CREATE FUNCTION dopusk_audit.advance_head() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    BEGIN
+      UPDATE dopusk_audit.chain_head
+      SET chain_position = NEW.chain_position, event_id = NEW.id, event_hash = NEW.event_hash
+      WHERE singleton AND chain_position < NEW.chain_position;
+      RETURN NULL;
+    END
+    $$;
+
+
+--
+-- Name: first_broken_event(); Type: FUNCTION; Schema: dopusk_audit; Owner: -
+--
+
+CREATE FUNCTION dopusk_audit.first_broken_event() RETURNS bigint
+    LANGUAGE plpgsql STABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    DECLARE
+      head dopusk_audit.chain_head%ROWTYPE;
+      tail public.audit_event%ROWTYPE;
+      broken_id pg_catalog.int8;
+    BEGIN
+      SELECT * INTO STRICT head FROM dopusk_audit.chain_head WHERE singleton;
+
+      SELECT CASE
+        WHEN chain_position > prior_position + 1 AND previous_event_id IS DISTINCT FROM prior_id
+          THEN coalesce(previous_event_id, id)
+        ELSE id
+      END INTO broken_id
+      FROM (
+        SELECT id, chain_position, previous_event_id, previous_hash, event_hash,
+          dopusk_audit.hash_event(event) AS computed_hash,
+          pg_catalog.lag(chain_position, 1, 0::pg_catalog.int8) OVER chain AS prior_position,
+          pg_catalog.lag(id) OVER chain AS prior_id,
+          pg_catalog.lag(event_hash) OVER chain AS prior_hash
+        FROM public.audit_event AS event
+        WINDOW chain AS (ORDER BY chain_position)
+      ) AS events
+      WHERE chain_position <> prior_position + 1
+        OR previous_event_id IS DISTINCT FROM prior_id
+        OR previous_hash IS DISTINCT FROM prior_hash
+        OR event_hash IS DISTINCT FROM computed_hash
+      ORDER BY chain_position LIMIT 1;
+
+      IF FOUND THEN
+        RETURN broken_id;
+      END IF;
+
+      SELECT * INTO tail FROM public.audit_event ORDER BY chain_position DESC LIMIT 1;
+      IF head.chain_position <> coalesce(tail.chain_position, 0)
+        OR head.event_id IS DISTINCT FROM tail.id
+        OR head.event_hash IS DISTINCT FROM tail.event_hash THEN
+        RETURN coalesce(head.event_id, tail.id);
+      END IF;
+
+      RETURN NULL;
+    END
+    $$;
+
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- Name: audit_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audit_event (
+    id bigint NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    actor_kind text NOT NULL,
+    actor_id bigint,
+    actor_login text NOT NULL,
+    action text NOT NULL,
+    object_type text NOT NULL,
+    object_id bigint,
+    correlation_id uuid,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    chain_position bigint DEFAULT 0 NOT NULL,
+    previous_event_id bigint,
+    previous_hash bytea,
+    event_hash bytea DEFAULT '\x'::bytea NOT NULL,
+    CONSTRAINT audit_event_actor_kind_check CHECK ((actor_kind = ANY (ARRAY['user'::text, 'system'::text, 'agent'::text]))),
+    CONSTRAINT audit_event_chain_position_check CHECK ((chain_position > 0)),
+    CONSTRAINT audit_event_event_hash_check CHECK ((octet_length(event_hash) = 32)),
+    CONSTRAINT audit_event_previous_hash_check CHECK (((previous_hash IS NULL) OR (octet_length(previous_hash) = 32)))
+);
+
+
+--
+-- Name: hash_event(public.audit_event); Type: FUNCTION; Schema: dopusk_audit; Owner: -
+--
+
+CREATE FUNCTION dopusk_audit.hash_event(event public.audit_event) RETURNS bytea
+    LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+      SELECT pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
+        event.id, extract(epoch FROM event.occurred_at), event.actor_kind,
+        event.actor_id, event.actor_login, event.action, event.object_type, event.object_id,
+        event.correlation_id, event.details, event.chain_position, event.previous_event_id,
+        pg_catalog.encode(event.previous_hash, 'hex')
+      )::pg_catalog.text, 'UTF8'))
+    $$;
+
+
+--
+-- Name: prepare_event(); Type: FUNCTION; Schema: dopusk_audit; Owner: -
+--
+
+CREATE FUNCTION dopusk_audit.prepare_event() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    DECLARE
+      head dopusk_audit.chain_head%ROWTYPE;
+      prior public.audit_event%ROWTYPE;
+    BEGIN
+      SELECT * INTO STRICT head FROM dopusk_audit.chain_head WHERE singleton FOR UPDATE;
+
+      -- Earlier rows from a multi-row INSERT are visible before its AFTER triggers run.
+      SELECT * INTO prior FROM public.audit_event
+      WHERE chain_position > head.chain_position ORDER BY chain_position DESC LIMIT 1;
+      IF FOUND THEN
+        head.chain_position := prior.chain_position;
+        head.event_id := prior.id;
+        head.event_hash := prior.event_hash;
+      END IF;
+
+      NEW.chain_position := head.chain_position + 1;
+      NEW.previous_event_id := head.event_id;
+      NEW.previous_hash := head.event_hash;
+      NEW.event_hash := dopusk_audit.hash_event(NEW);
+      RETURN NEW;
+    END
+    $$;
+
+
+--
 -- Name: audit_event_append_only(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -31,9 +185,51 @@ CREATE FUNCTION public.audit_event_append_only() RETURNS trigger
     $$;
 
 
-SET default_tablespace = '';
+--
+-- Name: revoke_agent_tokens_for_person(); Type: FUNCTION; Schema: public; Owner: -
+--
 
-SET default_table_access_method = heap;
+CREATE FUNCTION public.revoke_agent_tokens_for_person() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+    BEGIN
+      UPDATE public.agent_token SET revoked_at = CURRENT_TIMESTAMP
+       WHERE person_id = NEW.id AND revoked_at IS NULL;
+      RETURN NEW;
+    END;
+    $$;
+
+
+--
+-- Name: revoke_agent_tokens_for_user(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.revoke_agent_tokens_for_user() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+    BEGIN
+      UPDATE public.agent_token SET revoked_at = CURRENT_TIMESTAMP
+       WHERE auth_user_id = NEW.id AND revoked_at IS NULL;
+      RETURN NEW;
+    END;
+    $$;
+
+
+--
+-- Name: chain_head; Type: TABLE; Schema: dopusk_audit; Owner: -
+--
+
+CREATE TABLE dopusk_audit.chain_head (
+    singleton boolean DEFAULT true NOT NULL,
+    chain_position bigint NOT NULL,
+    event_id bigint,
+    event_hash bytea,
+    CONSTRAINT chain_head_check CHECK ((((chain_position = 0) AND (event_id IS NULL) AND (event_hash IS NULL)) OR ((chain_position > 0) AND (event_id IS NOT NULL) AND (event_hash IS NOT NULL) AND (octet_length(event_hash) = 32)))),
+    CONSTRAINT chain_head_singleton_check CHECK (singleton)
+);
+
 
 --
 -- Name: access_grant; Type: TABLE; Schema: public; Owner: -
@@ -50,6 +246,7 @@ CREATE TABLE public.access_grant (
     expires_at timestamp with time zone,
     revoked_at timestamp with time zone,
     revoke_reason text,
+    level text,
     CONSTRAINT access_grant_check CHECK (((expires_at IS NULL) OR (expires_at > valid_from))),
     CONSTRAINT access_grant_check1 CHECK (((status = 'revoked'::text) = (revoked_at IS NOT NULL))),
     CONSTRAINT access_grant_check2 CHECK (((origin = 'request'::text) = (request_item_id IS NOT NULL))),
@@ -70,6 +267,25 @@ ALTER TABLE public.access_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: agent_token; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_token (
+    id uuid NOT NULL,
+    person_id bigint NOT NULL,
+    auth_user_id text NOT NULL,
+    token_hash text NOT NULL,
+    scopes text[] NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT agent_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '2160:00:00'::interval)))),
+    CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 4)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text]))),
+    CONSTRAINT agent_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
 );
 
 
@@ -101,25 +317,6 @@ ALTER TABLE public.approval ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
-);
-
-
---
--- Name: audit_event; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.audit_event (
-    id bigint NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
-    actor_kind text NOT NULL,
-    actor_id bigint,
-    actor_login text NOT NULL,
-    action text NOT NULL,
-    object_type text NOT NULL,
-    object_id bigint,
-    correlation_id uuid,
-    details jsonb DEFAULT '{}'::jsonb NOT NULL,
-    CONSTRAINT audit_event_actor_kind_check CHECK ((actor_kind = ANY (ARRAY['user'::text, 'system'::text, 'agent'::text])))
 );
 
 
@@ -221,7 +418,7 @@ CREATE TABLE public.auth_verification (
 CREATE TABLE public.drift_event (
     id bigint NOT NULL,
     run_id bigint NOT NULL,
-    entitlement_id bigint NOT NULL,
+    entitlement_id bigint,
     kind text NOT NULL,
     external_account_id bigint,
     grant_id bigint,
@@ -230,10 +427,10 @@ CREATE TABLE public.drift_event (
     resolution text,
     details jsonb DEFAULT '{}'::jsonb NOT NULL,
     last_error text,
-    CONSTRAINT drift_event_check CHECK ((((kind = 'extra'::text) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)) OR ((kind = 'missing'::text) AND (grant_id IS NOT NULL)))),
+    CONSTRAINT drift_event_check CHECK ((((kind = 'extra'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)) OR ((kind = 'missing'::text) AND (entitlement_id IS NOT NULL) AND (grant_id IS NOT NULL)) OR ((kind = 'object'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NULL) AND (grant_id IS NULL)) OR ((kind = 'account'::text) AND (entitlement_id IS NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)))),
     CONSTRAINT drift_event_check1 CHECK (((resolved_at IS NULL) = (resolution IS NULL))),
     CONSTRAINT drift_event_check2 CHECK (((resolution IS DISTINCT FROM 'accepted'::text) OR (kind = 'extra'::text))),
-    CONSTRAINT drift_event_kind_check CHECK ((kind = ANY (ARRAY['extra'::text, 'missing'::text]))),
+    CONSTRAINT drift_event_kind_check CHECK ((kind = ANY (ARRAY['extra'::text, 'missing'::text, 'object'::text, 'account'::text]))),
     CONSTRAINT drift_event_resolution_check CHECK ((resolution = ANY (ARRAY['enforced'::text, 'accepted'::text, 'disappeared'::text])))
 );
 
@@ -273,14 +470,39 @@ CREATE TABLE public.entitlement (
     revision integer DEFAULT 1 NOT NULL,
     retired_at timestamp with time zone,
     details text,
+    managed_by text DEFAULT 'dopusk'::text NOT NULL,
+    tags text[] DEFAULT '{}'::text[] NOT NULL,
+    link text,
+    link_mode text DEFAULT 'auto'::text NOT NULL,
     CONSTRAINT entitlement_approval_class_check CHECK ((approval_class = ANY (ARRAY['standard'::text, 'privileged'::text]))),
     CONSTRAINT entitlement_approvals_required_check CHECK ((approvals_required = ANY (ARRAY[1, 2]))),
     CONSTRAINT entitlement_check CHECK (((term_policy = 'fixed'::text) = ((default_term_days IS NOT NULL) AND (max_term_days IS NOT NULL)))),
     CONSTRAINT entitlement_check1 CHECK (((default_term_days IS NULL) OR ((default_term_days > 0) AND (default_term_days <= max_term_days)))),
     CONSTRAINT entitlement_details_check CHECK ((char_length(details) <= 4000)),
     CONSTRAINT entitlement_external_ref_check CHECK ((external_ref ? 'object'::text)),
+    CONSTRAINT entitlement_link_check CHECK (((link IS NULL) OR ((char_length(link) <= 2048) AND (link ~ '^https?://'::text)))),
+    CONSTRAINT entitlement_link_mode_check CHECK ((link_mode = ANY (ARRAY['auto'::text, 'manual'::text, 'none'::text]))),
+    CONSTRAINT entitlement_managed_by_check CHECK ((managed_by = ANY (ARRAY['dopusk'::text, 'leads'::text]))),
+    CONSTRAINT entitlement_managed_by_reconcile_mode_check CHECK (((managed_by = 'dopusk'::text) OR (reconcile_mode <> 'enforce'::text))),
+    CONSTRAINT entitlement_manual_link_check CHECK (((link_mode = 'manual'::text) = (link IS NOT NULL))),
     CONSTRAINT entitlement_reconcile_mode_check CHECK ((reconcile_mode = ANY (ARRAY['off'::text, 'observe'::text, 'enforce'::text]))),
+    CONSTRAINT entitlement_tags_check CHECK (((cardinality(tags) <= 10) AND (array_position(tags, NULL::text) IS NULL) AND (array_position(tags, ''::text) IS NULL))),
     CONSTRAINT entitlement_term_policy_check CHECK ((term_policy = ANY (ARRAY['class'::text, 'fixed'::text, 'perpetual'::text])))
+);
+
+
+--
+-- Name: entitlement_cover; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.entitlement_cover (
+    entitlement_id bigint NOT NULL,
+    covered_id bigint NOT NULL,
+    mode text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by bigint,
+    CONSTRAINT entitlement_cover_check CHECK ((entitlement_id <> covered_id)),
+    CONSTRAINT entitlement_cover_mode_check CHECK ((mode = ANY (ARRAY['add'::text, 'remove'::text])))
 );
 
 
@@ -321,7 +543,8 @@ CREATE TABLE public.external_account (
     person_id bigint,
     created_by_dopusk boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    disabled_at timestamp with time zone
+    disabled_at timestamp with time zone,
+    synced_email text
 );
 
 
@@ -444,8 +667,8 @@ CREATE TABLE public.outbox_task (
     requested_by bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
-    CONSTRAINT outbox_task_check CHECK ((((operation = 'sync_grant'::text) AND (num_nonnulls(grant_id) = 1) AND (num_nonnulls(person_id, system_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['ensure_account'::text, 'disable_account'::text])) AND (num_nonnulls(person_id, system_id) = 2) AND (num_nonnulls(grant_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'apply_entitlement'::text) AND (num_nonnulls(entitlement_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['refresh_snapshot'::text, 'check_connection'::text])) AND (num_nonnulls(system_id) = 1) AND (num_nonnulls(grant_id, person_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'notify'::text) AND (num_nonnulls(notification_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, drift_event_id) = 0)) OR ((operation = 'resolve_drift'::text) AND (num_nonnulls(drift_event_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, notification_id) = 0)))),
-    CONSTRAINT outbox_task_operation_check CHECK ((operation = ANY (ARRAY['sync_grant'::text, 'ensure_account'::text, 'disable_account'::text, 'apply_entitlement'::text, 'refresh_snapshot'::text, 'check_connection'::text, 'notify'::text, 'resolve_drift'::text]))),
+    CONSTRAINT outbox_task_check CHECK ((((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text])) AND (num_nonnulls(grant_id) = 1) AND (num_nonnulls(person_id, system_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text])) AND (num_nonnulls(person_id, system_id) = 2) AND (num_nonnulls(grant_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'apply_entitlement'::text) AND (num_nonnulls(entitlement_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['refresh_snapshot'::text, 'check_connection'::text])) AND (num_nonnulls(system_id) = 1) AND (num_nonnulls(grant_id, person_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'notify'::text) AND (num_nonnulls(notification_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, drift_event_id) = 0)) OR ((operation = 'resolve_drift'::text) AND (num_nonnulls(drift_event_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, notification_id) = 0)))),
+    CONSTRAINT outbox_task_operation_check CHECK ((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text, 'ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text, 'apply_entitlement'::text, 'refresh_snapshot'::text, 'check_connection'::text, 'notify'::text, 'resolve_drift'::text]))),
     CONSTRAINT outbox_task_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'done'::text, 'failed'::text])))
 );
 
@@ -479,8 +702,10 @@ CREATE TABLE public.person (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
+    merged_into bigint,
     CONSTRAINT person_check CHECK (((status = 'disabled'::text) = (disabled_at IS NOT NULL))),
     CONSTRAINT person_kind_check CHECK ((kind = ANY (ARRAY['employee'::text, 'guest'::text, 'legacy'::text, 'service'::text]))),
+    CONSTRAINT person_merged_into_check CHECK (((merged_into IS NULL) OR ((merged_into <> id) AND (status = 'disabled'::text)))),
     CONSTRAINT person_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'disabled'::text])))
 );
 
@@ -515,6 +740,8 @@ CREATE TABLE public.reconcile_run (
     missing_found integer DEFAULT 0 NOT NULL,
     enforced integer DEFAULT 0 NOT NULL,
     error text,
+    object_found integer DEFAULT 0 NOT NULL,
+    account_found integer DEFAULT 0 NOT NULL,
     CONSTRAINT reconcile_run_ceiling_check CHECK ((ceiling = ANY (ARRAY['off'::text, 'observe'::text, 'enforce'::text]))),
     CONSTRAINT reconcile_run_status_check CHECK ((status = ANY (ARRAY['running'::text, 'done'::text, 'failed'::text])))
 );
@@ -579,10 +806,14 @@ CREATE TABLE public.request_item (
     requested_until timestamp with time zone,
     status text DEFAULT 'pending'::text NOT NULL,
     cancel_reason text,
+    level text,
+    peer_approval boolean DEFAULT false NOT NULL,
     CONSTRAINT request_item_cancel_reason_check CHECK ((cancel_reason = ANY (ARRAY['author_cancelled'::text, 'retired'::text, 'auto_cancel_timeout'::text, 'offboarding'::text, 'term_passed'::text, 'already_granted'::text, 'grant_revoked'::text]))),
     CONSTRAINT request_item_check CHECK (((status = 'cancelled'::text) = (cancel_reason IS NOT NULL))),
-    CONSTRAINT request_item_check1 CHECK (((kind = 'extension'::text) = (grant_id IS NOT NULL))),
-    CONSTRAINT request_item_kind_check CHECK ((kind = ANY (ARRAY['grant'::text, 'extension'::text]))),
+    CONSTRAINT request_item_check1 CHECK (((kind = ANY (ARRAY['extension'::text, 'level'::text, 'revocation'::text])) = (grant_id IS NOT NULL))),
+    CONSTRAINT request_item_kind_check CHECK ((kind = ANY (ARRAY['grant'::text, 'extension'::text, 'level'::text, 'revocation'::text]))),
+    CONSTRAINT request_item_level_check CHECK (((kind <> 'level'::text) OR (level IS NOT NULL))),
+    CONSTRAINT request_item_peer_approval_check CHECK ((((NOT peer_approval) OR (kind = ANY (ARRAY['level'::text, 'revocation'::text]))) AND ((kind <> 'revocation'::text) OR peer_approval))),
     CONSTRAINT request_item_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text, 'provisioned'::text, 'failed'::text])))
 );
 
@@ -612,6 +843,52 @@ CREATE TABLE public.setting (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by bigint
 );
+
+
+--
+-- Name: ssh_certificate; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ssh_certificate (
+    serial bigint NOT NULL,
+    system_id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    task_id bigint NOT NULL,
+    ca_fingerprint text NOT NULL,
+    key_type text NOT NULL,
+    key_fingerprint text NOT NULL,
+    public_key text NOT NULL,
+    principals text[] NOT NULL,
+    key_id text NOT NULL,
+    valid_after timestamp with time zone NOT NULL,
+    valid_before timestamp with time zone NOT NULL,
+    certificate text NOT NULL,
+    issued_at timestamp with time zone NOT NULL,
+    CONSTRAINT ssh_certificate_check CHECK ((valid_before > valid_after)),
+    CONSTRAINT ssh_certificate_principals_check CHECK ((cardinality(principals) > 0))
+);
+
+
+--
+-- Name: ssh_certificate_grant; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ssh_certificate_grant (
+    serial bigint NOT NULL,
+    grant_id bigint NOT NULL
+);
+
+
+--
+-- Name: ssh_certificate_serial_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.ssh_certificate_serial_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
 --
@@ -660,6 +937,81 @@ ALTER TABLE public.target_system ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTIT
 
 
 --
+-- Name: vpn_device; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vpn_device (
+    id bigint NOT NULL,
+    grant_id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    system_id bigint NOT NULL,
+    endpoint text NOT NULL,
+    protocol text NOT NULL,
+    name text NOT NULL,
+    origin text NOT NULL,
+    public_key text,
+    address inet,
+    cert_serial text,
+    certificate text,
+    cert_not_after timestamp with time zone,
+    cert_issuer text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    delivered_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT vpn_device_active_imported_openvpn_check CHECK (((protocol <> 'openvpn'::text) OR (origin <> 'imported'::text) OR (revoked_at IS NOT NULL) OR ((NULLIF(btrim(cert_serial), ''::text) IS NOT NULL) AND (cert_not_after IS NOT NULL) AND (NULLIF(btrim(cert_issuer), ''::text) IS NOT NULL)))),
+    CONSTRAINT vpn_device_check CHECK (((protocol = 'openvpn'::text) = (address IS NULL))),
+    CONSTRAINT vpn_device_check1 CHECK (((protocol = 'openvpn'::text) OR (cert_serial IS NULL))),
+    CONSTRAINT vpn_device_check2 CHECK (((protocol = 'openvpn'::text) OR (public_key ~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'::text))),
+    CONSTRAINT vpn_device_check3 CHECK (((cert_serial IS NULL) = (cert_not_after IS NULL))),
+    CONSTRAINT vpn_device_check4 CHECK (((certificate IS NULL) OR (cert_serial IS NOT NULL))),
+    CONSTRAINT vpn_device_check5 CHECK (((origin = 'imported'::text) OR ((certificate IS NULL) = (cert_serial IS NULL)))),
+    CONSTRAINT vpn_device_check6 CHECK (((origin = ANY (ARRAY['emailed'::text, 'browser'::text])) OR (delivered_at IS NULL))),
+    CONSTRAINT vpn_device_emailed_openvpn_check CHECK (((protocol <> 'openvpn'::text) OR (origin <> ALL (ARRAY['emailed'::text, 'browser'::text])) OR (cert_serial IS NOT NULL))),
+    CONSTRAINT vpn_device_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
+    CONSTRAINT vpn_device_origin_check CHECK ((origin = ANY (ARRAY['browser'::text, 'own_key'::text, 'emailed'::text, 'imported'::text]))),
+    CONSTRAINT vpn_device_peer_origin_check CHECK (((protocol = 'openvpn'::text) OR (origin = ANY (ARRAY['emailed'::text, 'browser'::text, 'imported'::text])))),
+    CONSTRAINT vpn_device_protocol_check CHECK ((protocol = ANY (ARRAY['wireguard'::text, 'amneziawg'::text, 'openvpn'::text]))),
+    CONSTRAINT vpn_device_public_key_required_check CHECK (((public_key IS NOT NULL) OR ((protocol = 'openvpn'::text) AND (origin = 'imported'::text))))
+);
+
+
+--
+-- Name: vpn_device_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.vpn_device ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.vpn_device_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: vpn_profile_pickup; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE UNLOGGED TABLE public.vpn_profile_pickup (
+    device_id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    sealed bytea NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT vpn_profile_pickup_sealed_check CHECK (((octet_length(sealed) >= 1150) AND (octet_length(sealed) <= 16384)))
+)
+WITH (autovacuum_vacuum_threshold='0', autovacuum_vacuum_scale_factor='0', toast.autovacuum_vacuum_threshold='0', toast.autovacuum_vacuum_scale_factor='0');
+
+
+--
+-- Name: chain_head chain_head_pkey; Type: CONSTRAINT; Schema: dopusk_audit; Owner: -
+--
+
+ALTER TABLE ONLY dopusk_audit.chain_head
+    ADD CONSTRAINT chain_head_pkey PRIMARY KEY (singleton);
+
+
+--
 -- Name: access_grant access_grant_id_entitlement_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -684,6 +1036,22 @@ ALTER TABLE ONLY public.access_grant
 
 
 --
+-- Name: agent_token agent_token_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_token
+    ADD CONSTRAINT agent_token_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_token agent_token_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_token
+    ADD CONSTRAINT agent_token_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: approval approval_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -705,6 +1073,14 @@ ALTER TABLE ONLY public.approval
 
 ALTER TABLE ONLY public.approval
     ADD CONSTRAINT approval_request_item_id_step_key UNIQUE (request_item_id, step);
+
+
+--
+-- Name: audit_event audit_event_chain_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audit_event
+    ADD CONSTRAINT audit_event_chain_position_key UNIQUE (chain_position);
 
 
 --
@@ -785,6 +1161,14 @@ ALTER TABLE ONLY public.auth_verification
 
 ALTER TABLE ONLY public.drift_event
     ADD CONSTRAINT drift_event_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: entitlement_cover entitlement_cover_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_cover
+    ADD CONSTRAINT entitlement_cover_pkey PRIMARY KEY (entitlement_id, covered_id);
 
 
 --
@@ -940,6 +1324,30 @@ ALTER TABLE ONLY public.setting
 
 
 --
+-- Name: ssh_certificate_grant ssh_certificate_grant_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate_grant
+    ADD CONSTRAINT ssh_certificate_grant_pkey PRIMARY KEY (serial, grant_id);
+
+
+--
+-- Name: ssh_certificate ssh_certificate_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate
+    ADD CONSTRAINT ssh_certificate_pkey PRIMARY KEY (serial);
+
+
+--
+-- Name: ssh_certificate ssh_certificate_task_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate
+    ADD CONSTRAINT ssh_certificate_task_id_key UNIQUE (task_id);
+
+
+--
 -- Name: system_owner system_owner_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -964,6 +1372,22 @@ ALTER TABLE ONLY public.target_system
 
 
 --
+-- Name: vpn_device vpn_device_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_device
+    ADD CONSTRAINT vpn_device_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: vpn_profile_pickup vpn_profile_pickup_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_profile_pickup
+    ADD CONSTRAINT vpn_profile_pickup_pkey PRIMARY KEY (device_id);
+
+
+--
 -- Name: access_grant_entitlement_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -982,6 +1406,20 @@ CREATE INDEX access_grant_expiry_idx ON public.access_grant USING btree (expires
 --
 
 CREATE UNIQUE INDEX access_grant_open_uq ON public.access_grant USING btree (person_id, entitlement_id) WHERE (status = ANY (ARRAY['pending'::text, 'active'::text, 'revoking'::text]));
+
+
+--
+-- Name: agent_token_auth_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_token_auth_user_idx ON public.agent_token USING btree (auth_user_id);
+
+
+--
+-- Name: agent_token_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_token_person_idx ON public.agent_token USING btree (person_id);
 
 
 --
@@ -1027,6 +1465,13 @@ CREATE INDEX auth_verification_identifier_idx ON public.auth_verification USING 
 
 
 --
+-- Name: drift_event_open_account_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX drift_event_open_account_uq ON public.drift_event USING btree (external_account_id) WHERE ((resolved_at IS NULL) AND (kind = 'account'::text));
+
+
+--
 -- Name: drift_event_open_extra_uq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1041,10 +1486,31 @@ CREATE UNIQUE INDEX drift_event_open_missing_uq ON public.drift_event USING btre
 
 
 --
+-- Name: drift_event_open_object_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX drift_event_open_object_uq ON public.drift_event USING btree (entitlement_id) WHERE ((resolved_at IS NULL) AND (kind = 'object'::text));
+
+
+--
+-- Name: entitlement_cover_covered_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entitlement_cover_covered_idx ON public.entitlement_cover USING btree (covered_id);
+
+
+--
 -- Name: entitlement_object_uq; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX entitlement_object_uq ON public.entitlement USING btree (system_id, ((external_ref ->> 'object'::text)));
+
+
+--
+-- Name: entitlement_tags_gin_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entitlement_tags_gin_idx ON public.entitlement USING gin (tags);
 
 
 --
@@ -1104,10 +1570,94 @@ CREATE INDEX request_item_grant_idx ON public.request_item USING btree (grant_id
 
 
 --
+-- Name: request_item_open_change_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX request_item_open_change_uq ON public.request_item USING btree (grant_id) WHERE ((grant_id IS NOT NULL) AND (status = ANY (ARRAY['pending'::text, 'approved'::text])));
+
+
+--
 -- Name: request_item_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX request_item_pending_idx ON public.request_item USING btree (entitlement_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: ssh_certificate_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ssh_certificate_person_idx ON public.ssh_certificate USING btree (person_id, serial DESC);
+
+
+--
+-- Name: ssh_certificate_system_validity_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ssh_certificate_system_validity_idx ON public.ssh_certificate USING btree (system_id, valid_before);
+
+
+--
+-- Name: vpn_device_active_address_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX vpn_device_active_address_uq ON public.vpn_device USING btree (system_id, endpoint, address) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: vpn_device_active_grant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vpn_device_active_grant_idx ON public.vpn_device USING btree (grant_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: vpn_device_active_public_key_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX vpn_device_active_public_key_uq ON public.vpn_device USING btree (system_id, endpoint, public_key) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: vpn_device_cert_issuer_serial_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX vpn_device_cert_issuer_serial_uq ON public.vpn_device USING btree (cert_issuer, cert_serial) NULLS NOT DISTINCT WHERE (cert_serial IS NOT NULL);
+
+
+--
+-- Name: vpn_device_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vpn_device_person_idx ON public.vpn_device USING btree (person_id);
+
+
+--
+-- Name: person agent_token_person_deactivated; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_token_person_deactivated AFTER UPDATE OF status ON public.person FOR EACH ROW WHEN (((old.status = 'active'::text) AND (new.status <> 'active'::text))) EXECUTE FUNCTION public.revoke_agent_tokens_for_person();
+
+
+--
+-- Name: auth_user agent_token_user_changed; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_token_user_changed AFTER UPDATE OF banned, ban_expires, person_id ON public.auth_user FOR EACH ROW WHEN (((old.person_id IS DISTINCT FROM new.person_id) OR (new.banned AND ((NOT old.banned) OR (old.ban_expires IS DISTINCT FROM new.ban_expires))))) EXECUTE FUNCTION public.revoke_agent_tokens_for_user();
+
+
+--
+-- Name: audit_event audit_event_chain_advance; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_event_chain_advance AFTER INSERT ON public.audit_event FOR EACH ROW EXECUTE FUNCTION dopusk_audit.advance_head();
+
+
+--
+-- Name: audit_event audit_event_chain_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_event_chain_prepare BEFORE INSERT ON public.audit_event FOR EACH ROW EXECUTE FUNCTION dopusk_audit.prepare_event();
 
 
 --
@@ -1146,6 +1696,22 @@ ALTER TABLE ONLY public.access_grant
 
 ALTER TABLE ONLY public.access_grant
     ADD CONSTRAINT access_grant_request_item_id_fkey FOREIGN KEY (request_item_id) REFERENCES public.request_item(id);
+
+
+--
+-- Name: agent_token agent_token_auth_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_token
+    ADD CONSTRAINT agent_token_auth_user_id_fkey FOREIGN KEY (auth_user_id) REFERENCES public.auth_user(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_token agent_token_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_token
+    ADD CONSTRAINT agent_token_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id) ON DELETE CASCADE;
 
 
 --
@@ -1218,6 +1784,30 @@ ALTER TABLE ONLY public.drift_event
 
 ALTER TABLE ONLY public.drift_event
     ADD CONSTRAINT drift_event_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.reconcile_run(id);
+
+
+--
+-- Name: entitlement_cover entitlement_cover_covered_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_cover
+    ADD CONSTRAINT entitlement_cover_covered_id_fkey FOREIGN KEY (covered_id) REFERENCES public.entitlement(id) ON DELETE CASCADE;
+
+
+--
+-- Name: entitlement_cover entitlement_cover_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_cover
+    ADD CONSTRAINT entitlement_cover_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.person(id);
+
+
+--
+-- Name: entitlement_cover entitlement_cover_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement_cover
+    ADD CONSTRAINT entitlement_cover_entitlement_id_fkey FOREIGN KEY (entitlement_id) REFERENCES public.entitlement(id) ON DELETE CASCADE;
 
 
 --
@@ -1333,6 +1923,14 @@ ALTER TABLE ONLY public.outbox_task
 
 
 --
+-- Name: person person_merged_into_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_merged_into_fkey FOREIGN KEY (merged_into) REFERENCES public.person(id);
+
+
+--
 -- Name: reconcile_run reconcile_run_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1389,6 +1987,46 @@ ALTER TABLE ONLY public.setting
 
 
 --
+-- Name: ssh_certificate_grant ssh_certificate_grant_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate_grant
+    ADD CONSTRAINT ssh_certificate_grant_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.access_grant(id);
+
+
+--
+-- Name: ssh_certificate_grant ssh_certificate_grant_serial_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate_grant
+    ADD CONSTRAINT ssh_certificate_grant_serial_fkey FOREIGN KEY (serial) REFERENCES public.ssh_certificate(serial);
+
+
+--
+-- Name: ssh_certificate ssh_certificate_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate
+    ADD CONSTRAINT ssh_certificate_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: ssh_certificate ssh_certificate_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate
+    ADD CONSTRAINT ssh_certificate_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: ssh_certificate ssh_certificate_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ssh_certificate
+    ADD CONSTRAINT ssh_certificate_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.outbox_task(id);
+
+
+--
 -- Name: system_owner system_owner_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1402,6 +2040,67 @@ ALTER TABLE ONLY public.system_owner
 
 ALTER TABLE ONLY public.system_owner
     ADD CONSTRAINT system_owner_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id) ON DELETE CASCADE;
+
+
+--
+-- Name: vpn_device vpn_device_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_device
+    ADD CONSTRAINT vpn_device_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.access_grant(id);
+
+
+--
+-- Name: vpn_device vpn_device_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_device
+    ADD CONSTRAINT vpn_device_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: vpn_device vpn_device_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_device
+    ADD CONSTRAINT vpn_device_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: vpn_profile_pickup vpn_profile_pickup_device_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_profile_pickup
+    ADD CONSTRAINT vpn_profile_pickup_device_id_fkey FOREIGN KEY (device_id) REFERENCES public.vpn_device(id);
+
+
+--
+-- Name: vpn_profile_pickup vpn_profile_pickup_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vpn_profile_pickup
+    ADD CONSTRAINT vpn_profile_pickup_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: FUNCTION advance_head(); Type: ACL; Schema: dopusk_audit; Owner: -
+--
+
+REVOKE ALL ON FUNCTION dopusk_audit.advance_head() FROM PUBLIC;
+
+
+--
+-- Name: TABLE audit_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.audit_event TO dopusk_app;
+
+
+--
+-- Name: FUNCTION prepare_event(); Type: ACL; Schema: dopusk_audit; Owner: -
+--
+
+REVOKE ALL ON FUNCTION dopusk_audit.prepare_event() FROM PUBLIC;
 
 
 --
@@ -1419,6 +2118,13 @@ GRANT USAGE ON SEQUENCE public.access_grant_id_seq TO dopusk_app;
 
 
 --
+-- Name: TABLE agent_token; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_token TO dopusk_app;
+
+
+--
 -- Name: TABLE approval; Type: ACL; Schema: public; Owner: -
 --
 
@@ -1430,13 +2136,6 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.approval TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.approval_id_seq TO dopusk_app;
-
-
---
--- Name: TABLE audit_event; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT ON TABLE public.audit_event TO dopusk_app;
 
 
 --
@@ -1493,6 +2192,13 @@ GRANT USAGE ON SEQUENCE public.drift_event_id_seq TO dopusk_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.entitlement TO dopusk_app;
+
+
+--
+-- Name: TABLE entitlement_cover; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.entitlement_cover TO dopusk_app;
 
 
 --
@@ -1633,6 +2339,27 @@ GRANT USAGE ON SEQUENCE public.request_item_id_seq TO dopusk_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.setting TO dopusk_app;
+
+
+--
+-- Name: TABLE ssh_certificate; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.ssh_certificate TO dopusk_app;
+
+
+--
+-- Name: TABLE ssh_certificate_grant; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.ssh_certificate_grant TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE ssh_certificate_serial_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.ssh_certificate_serial_seq TO dopusk_app;
 
 
 --

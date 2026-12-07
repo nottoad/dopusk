@@ -209,7 +209,12 @@ export async function openCatalogCart(page: Page, view: StandView, item: Catalog
   const row = page.getByRole("row").filter({
     has: page.getByText(`${item.system.name} · ${item.code}`, { exact: true }),
   });
-  await row.getByRole("button", { name: t("common.request"), exact: true }).click();
+  await row
+    .getByRole("button", {
+      name: t("catalog.addToRequestAria", { resource: item.name }),
+      exact: true,
+    })
+    .click();
   await page.goto("/catalog?panel=cart");
   await expect(page.getByRole("button", { name: t("cart.nextStep") })).toBeVisible();
 }

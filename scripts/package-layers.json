@@ -4,7 +4,19 @@
     ["@dopusk/observability", "@dopusk/connector-kit", "@dopusk/contract"],
     ["@dopusk/db"],
     ["@dopusk/core"],
-    ["@dopusk/connector-keycloak", "@dopusk/connector-gitlab", "@dopusk/notify", "@dopusk/ui"]
+    [
+      "@dopusk/connector-keycloak",
+      "@dopusk/connector-github",
+      "@dopusk/connector-gitlab",
+      "@dopusk/connector-google-workspace",
+      "@dopusk/connector-kubernetes",
+      "@dopusk/connector-postgres",
+      "@dopusk/connector-ssh-ca",
+      "@dopusk/connector-tailscale",
+      "@dopusk/connector-vpn",
+      "@dopusk/notify",
+      "@dopusk/ui"
+    ]
   ],
   "apps": [
     "@dopusk/api",
@@ -12,8 +24,10 @@
     "@dopusk/web",
     "@dopusk/cli",
     "@dopusk/site",
-    "@dopusk/telemetry"
+    "@dopusk/mcp",
+    "@dopusk/telemetry",
+    "@dopusk/vpn-agent"
   ],
   "testOnly": ["@dopusk/testing"],
-  "schemaOnlyFromConnectors": ["@dopusk/core", "@dopusk/api"]
+  "schemaOnlyFromConnectors": ["@dopusk/core", "@dopusk/api", "@dopusk/web"]
 }

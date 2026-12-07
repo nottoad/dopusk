@@ -1,4 +1,38 @@
 @layer components {
+  .catalog-tags {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--size-4);
+    min-width: 0;
+  }
+
+  .catalog-tag-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-4);
+  }
+
+  .catalog-tag-action:not(:disabled):hover,
+  .catalog-tag-action[aria-pressed="true"] {
+    border-color: var(--ink2);
+    color: var(--ink);
+  }
+
+  .catalog-tag-action[aria-pressed="true"] {
+    font-weight: 600;
+  }
+
+  .catalog-tag-action:disabled {
+    color: var(--muted);
+  }
+
+  .catalog-tag-action svg {
+    flex: none;
+    width: var(--size-12);
+    height: var(--size-12);
+  }
+
   .catalog-group-ctl {
     display: inline-flex;
     align-items: center;
@@ -17,10 +51,14 @@
     max-width: 100%;
   }
 
-  .catalog-grp-row .grp b,
-  .catalog-grp-row .grp .gn {
+  .catalog-grp-row .grp b {
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+
+  /* Keeps cart toggle and header buttons at the width of their widest label across EN/RU so columns and header do not shift. */
+  .catalog-cart-btn {
+    min-width: var(--size-124);
   }
 }

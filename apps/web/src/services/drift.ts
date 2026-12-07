@@ -43,6 +43,13 @@ export function enforceDriftMutationOptions() {
   });
 }
 
+export function enforceAccountDriftMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (accountId: number) =>
+      unwrapEden(await api.api.drift.accounts({ id: accountId }).enforce.post()),
+  });
+}
+
 export function linkExternalAccountMutationOptions() {
   return mutationOptions({
     mutationFn: async ({ id, body }: { id: number; body: LinkExternalAccountBody }) =>

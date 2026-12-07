@@ -1,0 +1,1230 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
+import { FAKE_CONNECTOR_SCHEMA } from "@dopusk/connector-kit/testing";
+import type { PersonMergeBlocker } from "@dopusk/contract";
+import type { DopuskDatabase } from "@dopusk/db";
+import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
+import {
+  type Actor,
+  type AppError,
+  evaluateOidcSignIn,
+  type MergePersonOptions,
+  mergePersons,
+  previewPersonMerge,
+} from "../../src/index";
+import { runSystemReconcile } from "../../src/reconcile";
+
+const IDENTITY_SYSTEM = "merge-idp";
+const ADMIN_LOGIN = "merge.admin";
+const clock = new ManualClock("2026-12-07T12:00:00.000Z");
+const SSH_PUBLIC_KEY =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICPvTsncn4W5IrbtklgZR25SzHG5mOFy7Ldr9ahTNEp1";
+
+type PersonSeed = {
+  email?: string | null;
+  title?: string | null;
+  team?: string | null;
+  kind?: "employee" | "guest" | "legacy" | "service";
+  status?: "pending" | "active" | "disabled";
+};
+
+const connectorSchemas: ConnectorSchemaMap = {
+  "merge-ext-a": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "external" },
+  "merge-ext-b": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "external" },
+  "merge-ssh": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "derived" },
+  "merge-vpn": { ...FAKE_CONNECTOR_SCHEMA, accountDirectory: "derived" },
+};
+
+const NO_REFERENCES = {
+  accounts: 0,
+  grants: 0,
+  requestAuthors: 0,
+  requestBeneficiaries: 0,
+  approvals: 0,
+  entitlementOwners: 0,
+  systemOwners: 0,
+  notifications: 0,
+  outboxPeople: 0,
+  outboxRequesters: 0,
+  settings: 0,
+  covers: 0,
+  sshCertificates: 0,
+  vpnDevices: 0,
+  vpnPickups: 0,
+};
+
+async function refusalOf(run: () => Promise<unknown>): Promise<AppError> {
+  return run().then(
+    () => {
+      throw new Error("Expected the action to be refused");
+    },
+    (caught: unknown) => caught as AppError,
+  );
+}
+
+describe("admin merges one person into another", () => {
+  let tdb: TestDatabase;
+  let db: DopuskDatabase;
+  let admin: Actor;
+  let adminPersonId: number;
+  const systems = {} as Record<"extA" | "extB" | "vpn" | "ssh" | "identity", string>;
+
+  beforeAll(async () => {
+    tdb = await createTestDatabase();
+    db = tdb.ownerDb;
+    for (const [key, code, type] of [
+      ["extA", "merge-ext-a", "gitlab"],
+      ["extB", "merge-ext-b", "github"],
+      ["vpn", "merge-vpn", "vpn"],
+      ["ssh", "merge-ssh", "ssh-ca"],
+      ["identity", IDENTITY_SYSTEM, "keycloak"],
+    ] as const) {
+      const row = await db
+        .insertInto("target_system")
+        .values({ code, name: code, connector_type: type, mark: 0 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      systems[key] = row.id;
+    }
+    adminPersonId = Number(await seedPerson(ADMIN_LOGIN));
+    admin = {
+      kind: "user",
+      userId: "merge-admin",
+      personId: adminPersonId,
+      login: ADMIN_LOGIN,
+      role: "admin",
+      locale: "en",
+    };
+  }, 120_000);
+
+  afterAll(async () => {
+    await tdb?.stop();
+  }, 60_000);
+
+  const options = (): MergePersonOptions => ({
+    connectorSchemas,
+    identitySystem: IDENTITY_SYSTEM,
+    clock,
+  });
+
+  async function seedPerson(login: string, seed: PersonSeed = {}): Promise<string> {
+    const status = seed.status ?? "active";
+    const row = await db
+      .insertInto("person")
+      .values({
+        login,
+        full_name: login,
+        email: seed.email ?? null,
+        title: seed.title ?? null,
+        team: seed.team ?? null,
+        kind: seed.kind ?? "employee",
+        status,
+        ...(status === "disabled" ? { disabled_at: new Date("2026-12-01T00:00:00.000Z") } : {}),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function seedAccount(
+    system: string,
+    externalId: string,
+    personId: string | null,
+    syncedEmail: string | null = null,
+  ): Promise<string> {
+    const row = await db
+      .insertInto("external_account")
+      .values({
+        system_id: system,
+        external_id: externalId,
+        login: externalId,
+        person_id: personId,
+        synced_email: syncedEmail,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function seedEntitlement(system: string, code: string): Promise<string> {
+    const row = await db
+      .insertInto("entitlement")
+      .values({ system_id: system, code, name: code, external_ref: { object: `/${code}` } })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function seedGrant(
+    personId: string,
+    entitlementId: string,
+    status: "active" | "pending" | "revoking" | "revoked" = "active",
+  ): Promise<string> {
+    const row = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: personId,
+        entitlement_id: entitlementId,
+        origin: "import",
+        status,
+        valid_from: clock.now(),
+        ...(status === "revoked" ? { revoked_at: clock.now(), revoke_reason: "manual" } : {}),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function seedRequest(
+    authorId: string,
+    beneficiaryId: string,
+    entitlementId: string,
+    state: "closed" | "pending-item" | "approved-item" = "closed",
+  ): Promise<{ requestId: string; itemId: string }> {
+    const open = state !== "closed";
+    const request = await db
+      .insertInto("request")
+      .values({
+        author_id: authorId,
+        beneficiary_id: beneficiaryId,
+        justification: "Merge fixture",
+        status: open ? "in_progress" : "completed",
+        created_at: clock.now(),
+        ...(open ? {} : { closed_at: clock.now() }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const item = await db
+      .insertInto("request_item")
+      .values({
+        request_id: request.id,
+        entitlement_id: entitlementId,
+        kind: "grant",
+        status:
+          state === "closed" ? "provisioned" : state === "pending-item" ? "pending" : "approved",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { requestId: request.id, itemId: item.id };
+  }
+
+  async function seedApproval(itemId: string, approverId: string, step: 1 | 2): Promise<void> {
+    await db
+      .insertInto("approval")
+      .values({
+        request_item_id: itemId,
+        approver_id: approverId,
+        decision: "approved",
+        step,
+        decided_at: clock.now(),
+      })
+      .execute();
+  }
+
+  async function seedSignInUser(id: string, personId: string): Promise<void> {
+    await db
+      .insertInto("auth_user")
+      .values({
+        id,
+        name: id,
+        email: `${id}@example.com`,
+        role: "user",
+        person_id: personId,
+        locale: "en",
+      })
+      .execute();
+  }
+
+  async function seedTask(
+    operation: "ensure_account" | "issue_ssh_certificate" | "sync_grant",
+    subject: { personId: string; systemId: string } | { grantId: string; personId: string },
+    status: "queued" | "done" | "failed" = "done",
+  ): Promise<string> {
+    const row = await db
+      .insertInto("outbox_task")
+      .values({
+        operation,
+        status,
+        idempotency_key: `merge:${crypto.randomUUID()}`,
+        ...("grantId" in subject
+          ? { grant_id: subject.grantId }
+          : { person_id: subject.personId, system_id: subject.systemId }),
+        requested_by: subject.personId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function seedSnapshotObject(
+    system: string,
+    kind: "account" | "group" | "membership",
+    externalId: string,
+    parentExternalId = "",
+    attrs: string | Record<string, unknown> = "{}",
+  ): Promise<void> {
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: system,
+        kind,
+        parent_external_id: parentExternalId,
+        external_id: externalId,
+        name: externalId,
+        attrs: typeof attrs === "string" ? attrs : JSON.stringify(attrs),
+        seen_at: clock.now(),
+      })
+      .execute();
+  }
+
+  function personRow(id: string) {
+    return db.selectFrom("person").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+  }
+
+  async function countRows(table: "outbox_task" | "audit_event"): Promise<number> {
+    const row = await db
+      .selectFrom(table)
+      .select((eb) => eb.fn.countAll<string>().as("count"))
+      .executeTakeFirstOrThrow();
+    return Number(row.count);
+  }
+
+  function syncedEmailOf(externalId: string) {
+    return db
+      .selectFrom("external_account")
+      .select("synced_email")
+      .where("system_id", "=", systems.identity)
+      .where("external_id", "=", externalId)
+      .executeTakeFirstOrThrow();
+  }
+
+  // A first sign-in by an identity account whose address the provider has not confirmed.
+  function signIn(sub: string) {
+    return evaluateOidcSignIn(tdb.appDb, {
+      action: "create-user",
+      sub,
+      emailVerified: false,
+      identitySystem: IDENTITY_SYSTEM,
+      clock,
+    });
+  }
+
+  function mergeEvents(personId: string) {
+    return db
+      .selectFrom("audit_event")
+      .selectAll()
+      .where("action", "=", "person.merged")
+      .where("object_id", "=", personId)
+      .orderBy("id")
+      .execute();
+  }
+
+  function reconcile(system: string) {
+    return runSystemReconcile(tdb.appDb, system, {
+      clock,
+      ceiling: "observe",
+      notify: async () => {},
+    });
+  }
+
+  function openDrifts() {
+    return db.selectFrom("drift_event").select("id").where("resolved_at", "is", null).execute();
+  }
+
+  async function countReference(table: string, column: string, personId: string): Promise<number> {
+    const row = await sql<{ count: string }>`
+      SELECT count(*)::text AS count FROM ${sql.table(table)} WHERE ${sql.ref(column)} = ${personId}
+    `.execute(db);
+    return Number(row.rows[0]?.count ?? 0);
+  }
+
+  // Rows that still point at a person, one count per column that references person.id.
+  async function referencesTo(personId: string): Promise<typeof NO_REFERENCES> {
+    const count = (table: string, column: string) => countReference(table, column, personId);
+    const [
+      accounts,
+      grants,
+      requestAuthors,
+      requestBeneficiaries,
+      approvals,
+      entitlementOwners,
+      systemOwners,
+      notifications,
+      outboxPeople,
+      outboxRequesters,
+      settings,
+      covers,
+      sshCertificates,
+      vpnDevices,
+      vpnPickups,
+    ] = await Promise.all([
+      count("external_account", "person_id"),
+      count("access_grant", "person_id"),
+      count("request", "author_id"),
+      count("request", "beneficiary_id"),
+      count("approval", "approver_id"),
+      count("entitlement_owner", "person_id"),
+      count("system_owner", "person_id"),
+      count("notification", "recipient_id"),
+      count("outbox_task", "person_id"),
+      count("outbox_task", "requested_by"),
+      count("setting", "updated_by"),
+      count("entitlement_cover", "created_by"),
+      count("ssh_certificate", "person_id"),
+      count("vpn_device", "person_id"),
+      count("vpn_profile_pickup", "person_id"),
+    ]);
+    return {
+      accounts,
+      grants,
+      requestAuthors,
+      requestBeneficiaries,
+      approvals,
+      entitlementOwners,
+      systemOwners,
+      notifications,
+      outboxPeople,
+      outboxRequesters,
+      settings,
+      covers,
+      sshCertificates,
+      vpnDevices,
+      vpnPickups,
+    };
+  }
+
+  // Everything a merge of the two could change, for "nothing changed" checks.
+  async function stateOf(targetId: string, sourceId: string) {
+    const ids = [targetId, sourceId];
+    const [
+      people,
+      accounts,
+      grants,
+      requests,
+      approvals,
+      entitlementOwners,
+      systemOwners,
+      notifications,
+      tasks,
+      settings,
+      covers,
+      sshCertificates,
+      vpnDevices,
+      vpnPickups,
+    ] = await Promise.all([
+      db.selectFrom("person").selectAll().where("id", "in", ids).orderBy("id").execute(),
+      db
+        .selectFrom("external_account")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("id")
+        .execute(),
+      db
+        .selectFrom("access_grant")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("id")
+        .execute(),
+      db
+        .selectFrom("request")
+        .selectAll()
+        .where((eb) => eb.or([eb("author_id", "in", ids), eb("beneficiary_id", "in", ids)]))
+        .orderBy("id")
+        .execute(),
+      db.selectFrom("approval").selectAll().where("approver_id", "in", ids).orderBy("id").execute(),
+      db
+        .selectFrom("entitlement_owner")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("entitlement_id")
+        .execute(),
+      db
+        .selectFrom("system_owner")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("system_id")
+        .execute(),
+      db
+        .selectFrom("notification")
+        .selectAll()
+        .where("recipient_id", "in", ids)
+        .orderBy("id")
+        .execute(),
+      db
+        .selectFrom("outbox_task")
+        .selectAll()
+        .where((eb) => eb.or([eb("person_id", "in", ids), eb("requested_by", "in", ids)]))
+        .orderBy("id")
+        .execute(),
+      db.selectFrom("setting").selectAll().where("updated_by", "in", ids).orderBy("key").execute(),
+      db
+        .selectFrom("entitlement_cover")
+        .selectAll()
+        .where("created_by", "in", ids)
+        .orderBy("entitlement_id")
+        .execute(),
+      db
+        .selectFrom("ssh_certificate")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("serial")
+        .execute(),
+      db.selectFrom("vpn_device").selectAll().where("person_id", "in", ids).orderBy("id").execute(),
+      db
+        .selectFrom("vpn_profile_pickup")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("device_id")
+        .execute(),
+    ]);
+    return {
+      people,
+      accounts,
+      grants,
+      requests,
+      approvals,
+      entitlementOwners,
+      systemOwners,
+      notifications,
+      tasks,
+      settings,
+      covers,
+      sshCertificates,
+      vpnDevices,
+      vpnPickups,
+    };
+  }
+
+  async function expectRefused(
+    pair: { target: string; source: string },
+    blockers: PersonMergeBlocker[],
+    actor: Actor = admin,
+  ): Promise<void> {
+    const before = await stateOf(pair.target, pair.source);
+    const eventsBefore = await countRows("audit_event");
+
+    const error = await refusalOf(() =>
+      mergePersons(tdb.appDb, actor, Number(pair.target), Number(pair.source), options()),
+    );
+
+    expect(error).toMatchObject({
+      code: "conflict",
+      details: { reason: "merge_blocked", blockers },
+    });
+    expect(await stateOf(pair.target, pair.source)).toEqual(before);
+    expect(await countRows("audit_event")).toBe(eventsBefore);
+    expect(
+      await previewPersonMerge(
+        tdb.appDb,
+        actor,
+        Number(pair.target),
+        Number(pair.source),
+        options(),
+      ),
+    ).toMatchObject({ canMerge: false, blockers });
+  }
+
+  it("moves every reference of the source to the kept person in one transaction and leaves no drift", async () => {
+    const kept = await seedPerson("merge.kept.all", { team: "Core" });
+    const source = await seedPerson("merge.source.all", {
+      email: "source.all@example.com",
+      title: "Engineer",
+    });
+    const third = await seedPerson("merge.third.all");
+    await seedAccount(systems.extA, "ext-a:source", source);
+    await seedAccount(systems.extB, "ext-b:source", source);
+    const read = await seedEntitlement(systems.extA, "all-read");
+    const write = await seedEntitlement(systems.extA, "all-write");
+    const shared = await seedEntitlement(systems.extA, "all-shared");
+    const vpn = await seedEntitlement(systems.vpn, "all-vpn");
+    const sourceRead = await seedGrant(source, read, "active");
+    await seedGrant(source, write, "revoked");
+    await seedGrant(kept, write, "revoked");
+    const sourceVpn = await seedGrant(source, vpn, "revoked");
+    // The system knows the source account as a member of /all-read.
+    await seedSnapshotObject(systems.extA, "account", "ext-a:source");
+    await seedSnapshotObject(systems.extA, "group", "/all-read");
+    await seedSnapshotObject(systems.extA, "membership", "ext-a:source", "/all-read");
+    // History: a closed request of the source and a decision by the source on a foreign item.
+    await seedRequest(source, source, read);
+    const foreign = await seedRequest(third, third, shared);
+    await seedApproval(foreign.itemId, source, 1);
+    // Ownership: two rows move, the one both hold is dropped.
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: write, person_id: source },
+        { entitlement_id: shared, person_id: source },
+        { entitlement_id: shared, person_id: kept },
+      ])
+      .execute();
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: systems.extB, person_id: source })
+      .execute();
+    await db
+      .insertInto("notification")
+      .values({
+        event: "merge.fixture",
+        channel: "log",
+        dedupe_key: "merge:all",
+        recipient_id: source,
+        status: "sent",
+      })
+      .execute();
+    await seedTask("ensure_account", { personId: source, systemId: systems.extA });
+    await seedTask("sync_grant", { grantId: sourceRead, personId: source });
+    await db
+      .insertInto("setting")
+      .values({ key: "merge.all", value: {}, updated_by: source })
+      .execute();
+    await db
+      .insertInto("entitlement_cover")
+      .values({ entitlement_id: read, covered_id: write, mode: "add", created_by: source })
+      .execute();
+    const sshTask = await seedTask("issue_ssh_certificate", {
+      personId: source,
+      systemId: systems.ssh,
+    });
+    await db
+      .insertInto("ssh_certificate")
+      .values({
+        serial: "9007199254740999",
+        task_id: sshTask,
+        system_id: systems.ssh,
+        person_id: source,
+        key_type: "ssh-ed25519",
+        key_fingerprint: "SHA256:merge-key",
+        ca_fingerprint: "SHA256:merge-ca",
+        public_key: SSH_PUBLIC_KEY,
+        principals: ["lab.deploy"],
+        key_id: "dopusk:merge:9007199254740999",
+        valid_after: clock.now(),
+        valid_before: new Date(clock.now().getTime() + 3_600_000),
+        certificate: "example certificate",
+        issued_at: clock.now(),
+      })
+      .execute();
+    const device = await db
+      .insertInto("vpn_device")
+      .values({
+        grant_id: sourceVpn,
+        person_id: source,
+        system_id: systems.vpn,
+        endpoint: "wg",
+        protocol: "wireguard",
+        name: "Source device",
+        origin: "emailed",
+        public_key: Buffer.alloc(32, 7).toString("base64"),
+        address: "192.0.2.10",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("vpn_profile_pickup")
+      .values({
+        device_id: device.id,
+        person_id: source,
+        sealed: Buffer.alloc(1200, 1),
+        expires_at: clock.now(),
+      })
+      .execute();
+
+    expect(await reconcile(systems.extA)).toMatchObject({
+      status: "done",
+      extraFound: 0,
+      missingFound: 0,
+    });
+    const tasksBefore = await countRows("outbox_task");
+    const eventsBefore = await countRows("audit_event");
+
+    const result = await mergePersons(tdb.appDb, admin, Number(kept), Number(source), options());
+
+    expect(result).toEqual({
+      canMerge: true,
+      blockers: [],
+      moves: { accounts: 2, grants: 3, requests: 1, approvals: 1, owners: 2 },
+    });
+    expect(await referencesTo(source)).toEqual({ ...NO_REFERENCES, sshCertificates: 1 });
+    expect(await referencesTo(kept)).toEqual({
+      ...NO_REFERENCES,
+      accounts: 2,
+      grants: 4,
+      requestAuthors: 1,
+      requestBeneficiaries: 1,
+      approvals: 1,
+      entitlementOwners: 2,
+      systemOwners: 1,
+      notifications: 1,
+      outboxPeople: 2,
+      outboxRequesters: 3,
+      settings: 1,
+      covers: 1,
+      vpnDevices: 1,
+      vpnPickups: 1,
+    });
+    expect(await personRow(source)).toMatchObject({
+      status: "disabled",
+      merged_into: kept,
+      disabled_at: clock.now(),
+      email: null,
+    });
+    expect(await personRow(kept)).toMatchObject({
+      status: "active",
+      merged_into: null,
+      email: "source.all@example.com",
+      title: "Engineer",
+      team: "Core",
+    });
+    const sharedOwners = await db
+      .selectFrom("entitlement_owner")
+      .select("person_id")
+      .where("entitlement_id", "=", shared)
+      .execute();
+    expect(sharedOwners).toEqual([{ person_id: kept }]);
+
+    // Nothing was queued and the journal only gained the one merge event.
+    expect(await countRows("outbox_task")).toBe(tasksBefore);
+    const events = await mergeEvents(kept);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      action: "person.merged",
+      object_type: "person",
+      object_id: kept,
+      actor_kind: "user",
+      actor_id: String(adminPersonId),
+      actor_login: ADMIN_LOGIN,
+      details: {
+        login: "merge.kept.all",
+        mergedPersonId: Number(source),
+        mergedLogin: "merge.source.all",
+        moved: { accounts: 2, grants: 3, requests: 1, approvals: 1, owners: 2 },
+        before: { email: null, title: null },
+        after: { email: "source.all@example.com", title: "Engineer" },
+      },
+    });
+    expect(await countRows("audit_event")).toBe(eventsBefore + 1);
+
+    // The next reconcile sees the same memberships and the same grants.
+    expect(await reconcile(systems.extA)).toMatchObject({
+      status: "done",
+      extraFound: 0,
+      missingFound: 0,
+    });
+    expect(await openDrifts()).toEqual([]);
+  });
+
+  it("keeps the kept person's own profile and never takes an address a third person holds", async () => {
+    const own = await seedPerson("merge.kept.own-profile", {
+      email: "own.kept@example.com",
+      title: "Analyst",
+      team: "Data",
+    });
+    const ownSource = await seedPerson("merge.source.own-profile", {
+      email: "own.source@example.com",
+      title: "Engineer",
+      team: "Core",
+    });
+    await mergePersons(tdb.appDb, admin, Number(own), Number(ownSource), options());
+    expect(await personRow(own)).toMatchObject({
+      email: "own.kept@example.com",
+      title: "Analyst",
+      team: "Data",
+    });
+    expect((await personRow(ownSource)).email).toBeNull();
+
+    // The address belongs to a third employee; the source shares it as a legacy person.
+    const holder = await seedPerson("merge.third.holder", { email: "holder.third@example.com" });
+    const kept = await seedPerson("merge.kept.legacy-source");
+    const legacy = await seedPerson("merge.source.legacy", {
+      email: "holder.third@example.com",
+      kind: "legacy",
+    });
+    await mergePersons(tdb.appDb, admin, Number(kept), Number(legacy), options());
+    expect(await personRow(kept)).toMatchObject({ email: null, status: "active" });
+    expect(await personRow(legacy)).toMatchObject({ email: null, merged_into: kept });
+    expect((await personRow(holder)).email).toBe("holder.third@example.com");
+
+    // Even when nobody holds the address, a legacy or service source never fills A's empty email.
+    for (const kind of ["legacy", "service"] as const) {
+      const address = `${kind}.only@example.com`;
+      const noEmail = await seedPerson(`merge.kept.${kind}-no-fill`);
+      const nonEmployee = await seedPerson(`merge.source.${kind}-no-fill`, {
+        email: address,
+        kind,
+      });
+      await mergePersons(tdb.appDb, admin, Number(noEmail), Number(nonEmployee), options());
+      expect(await personRow(noEmail)).toMatchObject({ email: null, status: "active" });
+      expect(await personRow(nonEmployee)).toMatchObject({ email: null, merged_into: noEmail });
+      expect(
+        await evaluateOidcSignIn(tdb.appDb, {
+          action: "create-user",
+          email: address,
+          emailVerified: true,
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "registration_closed" });
+    }
+  });
+
+  it("refuses when both people have an account in one system and lists each shared system", async () => {
+    const target = await seedPerson("merge.kept.same-system");
+    const source = await seedPerson("merge.source.same-system");
+    for (const system of [systems.extA, systems.extB]) {
+      await seedAccount(system, `${system}:same-system:kept`, target);
+      await seedAccount(system, `${system}:same-system:source`, source);
+    }
+    await expectRefused({ target, source }, [
+      { reason: "merge_same_system_account", systemCode: "merge-ext-a" },
+      { reason: "merge_same_system_account", systemCode: "merge-ext-b" },
+    ]);
+  });
+
+  it("refuses when both people hold an open grant for one access", async () => {
+    const target = await seedPerson("merge.kept.grant-conflict");
+    const source = await seedPerson("merge.source.grant-conflict");
+    const first = await seedEntitlement(systems.extA, "conflict-first");
+    const second = await seedEntitlement(systems.extB, "conflict-second");
+    const closed = await seedEntitlement(systems.extA, "conflict-closed");
+    await seedGrant(target, first, "active");
+    const sourceFirst = await seedGrant(source, first, "revoking");
+    await seedGrant(target, second, "pending");
+    await seedGrant(source, second, "active");
+    await seedGrant(target, closed, "revoked");
+    await seedGrant(source, closed, "revoked");
+    await expectRefused({ target, source }, [
+      { reason: "merge_open_grant_conflict", entitlementId: Number(first) },
+      { reason: "merge_open_grant_conflict", entitlementId: Number(second) },
+      { reason: "merge_in_progress", grantId: Number(sourceFirst) },
+    ]);
+  });
+
+  it("refuses when the source has a sign-in user", async () => {
+    const target = await seedPerson("merge.kept.sign-in");
+    const source = await seedPerson("merge.source.sign-in");
+    await seedSignInUser("merge-source-user", source);
+    await expectRefused({ target, source }, [{ reason: "merge_source_has_sign_in" }]);
+  });
+
+  it("refuses while access changes of the source are still in flight", async () => {
+    const target = await seedPerson("merge.kept.in-flight");
+    const source = await seedPerson("merge.source.in-flight");
+    const pendingEnt = await seedEntitlement(systems.extA, "in-flight-pending");
+    const revokingEnt = await seedEntitlement(systems.extA, "in-flight-revoking");
+    const activeEnt = await seedEntitlement(systems.extA, "in-flight-active");
+    const pending = await seedGrant(source, pendingEnt, "pending");
+    const revoking = await seedGrant(source, revokingEnt, "revoking");
+    const active = await seedGrant(source, activeEnt, "active");
+    const personTask = await seedTask(
+      "ensure_account",
+      { personId: source, systemId: systems.extA },
+      "queued",
+    );
+    const grantTask = await seedTask("sync_grant", { grantId: active, personId: source }, "queued");
+    // A finished and a failed task block nothing.
+    await seedTask("ensure_account", { personId: source, systemId: systems.extB }, "failed");
+    await seedTask("sync_grant", { grantId: active, personId: target }, "done");
+    await expectRefused({ target, source }, [
+      { reason: "merge_in_progress", grantId: Number(pending) },
+      { reason: "merge_in_progress", grantId: Number(revoking) },
+      { reason: "merge_in_progress", taskId: Number(personTask) },
+      { reason: "merge_in_progress", taskId: Number(grantTask) },
+    ]);
+  });
+
+  it("refuses while the source has an open request as author or as beneficiary", async () => {
+    const target = await seedPerson("merge.kept.open-request");
+    const source = await seedPerson("merge.source.open-request");
+    const third = await seedPerson("merge.third.open-request");
+    const entitlement = await seedEntitlement(systems.extA, "open-request");
+    const authored = await seedRequest(source, source, entitlement, "pending-item");
+    const received = await seedRequest(third, source, entitlement, "pending-item");
+    await seedRequest(source, target, entitlement);
+    await expectRefused({ target, source }, [
+      { reason: "merge_open_request", requestId: Number(authored.requestId) },
+      { reason: "merge_open_request", requestId: Number(received.requestId) },
+    ]);
+  });
+
+  it("refuses when both people decided the same request item", async () => {
+    const target = await seedPerson("merge.kept.same-item");
+    const source = await seedPerson("merge.source.same-item");
+    const third = await seedPerson("merge.third.same-item");
+    const entitlement = await seedEntitlement(systems.extA, "same-item");
+    const shared = await seedRequest(third, third, entitlement);
+    const separate = await seedRequest(third, third, entitlement);
+    await seedApproval(shared.itemId, target, 1);
+    await seedApproval(shared.itemId, source, 2);
+    await seedApproval(separate.itemId, source, 1);
+    await expectRefused({ target, source }, [
+      { reason: "merge_same_item_decision", requestItemId: Number(shared.itemId) },
+    ]);
+  });
+
+  it("refuses an open grant of the source in a system that names accounts after the person", async () => {
+    const target = await seedPerson("merge.kept.derived");
+    const source = await seedPerson("merge.source.derived");
+    const open = await seedEntitlement(systems.vpn, "derived-open");
+    const closed = await seedEntitlement(systems.vpn, "derived-closed");
+    const grant = await seedGrant(source, open, "active");
+    await seedGrant(source, closed, "revoked");
+    await seedAccount(systems.vpn, "vpn:derived-open", source);
+    await expectRefused({ target, source }, [
+      { reason: "merge_derived_account_grant", grantId: Number(grant) },
+    ]);
+  });
+
+  it("refuses an account row of the source in a derived system when it holds no open grant", async () => {
+    const target = await seedPerson("merge.kept.derived-row");
+    const source = await seedPerson("merge.source.derived-row");
+    const closed = await seedEntitlement(systems.vpn, "derived-row-closed");
+    await seedGrant(source, closed, "revoked");
+    const account = await seedAccount(systems.vpn, "vpn:derived-row", source);
+    await expectRefused({ target, source }, [
+      { reason: "merge_derived_account_row", accountId: Number(account) },
+    ]);
+  });
+
+  it("refuses when the source owns a resource with a pending item the kept person asked for or receives", async () => {
+    const target = await seedPerson("merge.kept.owner-request");
+    const source = await seedPerson("merge.source.owner-request");
+    const third = await seedPerson("merge.third.owner-request");
+    const itemOwned = await seedEntitlement(systems.extA, "owner-item");
+    const systemScoped = await seedEntitlement(systems.extB, "owner-system");
+    const closedItem = await seedEntitlement(systems.extA, "owner-closed");
+    const approvedItem = await seedEntitlement(systems.extA, "owner-approved");
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: itemOwned, person_id: source },
+        { entitlement_id: closedItem, person_id: source },
+        { entitlement_id: approvedItem, person_id: source },
+      ])
+      .execute();
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: systems.extB, person_id: source })
+      .execute();
+    const authored = await seedRequest(target, target, itemOwned, "pending-item");
+    const received = await seedRequest(third, target, systemScoped, "pending-item");
+    await seedRequest(third, third, itemOwned, "pending-item");
+    await seedRequest(target, target, approvedItem, "approved-item");
+    await seedRequest(target, target, closedItem);
+    await expectRefused({ target, source }, [
+      { reason: "merge_owner_request_conflict", requestId: Number(authored.requestId) },
+      { reason: "merge_owner_request_conflict", requestId: Number(received.requestId) },
+    ]);
+  });
+
+  it("refuses when either person is disabled", async () => {
+    const active = await seedPerson("merge.kept.disabled");
+    const disabledTarget = await seedPerson("merge.kept.off", { status: "disabled" });
+    const disabledSource = await seedPerson("merge.source.off", { status: "disabled" });
+    await expectRefused({ target: disabledTarget, source: active }, [
+      { reason: "merge_person_disabled", personId: Number(disabledTarget) },
+    ]);
+    await expectRefused({ target: active, source: disabledSource }, [
+      { reason: "merge_person_disabled", personId: Number(disabledSource) },
+    ]);
+  });
+
+  it("refuses the administrator's own person on either side", async () => {
+    const other = await seedPerson("merge.source.self");
+    await expectRefused({ target: String(adminPersonId), source: other }, [
+      { reason: "own_account", personId: adminPersonId },
+    ]);
+    await expectRefused({ target: other, source: String(adminPersonId) }, [
+      { reason: "own_account", personId: adminPersonId },
+    ]);
+  });
+
+  it("lists every broken rule of one pair in rule order and changes nothing", async () => {
+    const target = String(adminPersonId);
+    const source = await seedPerson("merge.source.everything", {
+      kind: "legacy",
+      status: "disabled",
+      email: "everything.source@example.com",
+    });
+    const third = await seedPerson("merge.third.everything");
+    await seedAccount(systems.extA, "everything:kept", target);
+    await seedAccount(systems.extA, "everything:source", source);
+    const derivedAccount = await seedAccount(systems.ssh, "ssh:everything", source);
+    const conflict = await seedEntitlement(systems.extA, "everything-conflict");
+    const inFlight = await seedEntitlement(systems.extA, "everything-in-flight");
+    const derived = await seedEntitlement(systems.vpn, "everything-derived");
+    const owned = await seedEntitlement(systems.extB, "everything-owned");
+    const decidedEntitlement = await seedEntitlement(systems.extA, "everything-decided");
+    const identityImported = await seedEntitlement(systems.identity, "everything-identity");
+    await seedGrant(target, conflict, "active");
+    await seedGrant(source, conflict, "active");
+    const inFlightGrant = await seedGrant(source, inFlight, "pending");
+    const derivedGrant = await seedGrant(source, derived, "active");
+    await seedGrant(source, identityImported, "active");
+    const untrustedAccount = await seedAccount(systems.identity, "idp:everything", source);
+    const personTask = await seedTask(
+      "ensure_account",
+      { personId: source, systemId: systems.extA },
+      "queued",
+    );
+    await seedSignInUser("merge-everything-user", source);
+    const openRequest = await seedRequest(source, third, inFlight, "pending-item");
+    const ownedRequest = await seedRequest(third, target, owned, "pending-item");
+    const decided = await seedRequest(third, third, decidedEntitlement);
+    await seedApproval(decided.itemId, target, 1);
+    await seedApproval(decided.itemId, source, 2);
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: systems.extB, person_id: source })
+      .execute();
+
+    await expectRefused({ target, source }, [
+      { reason: "merge_same_system_account", systemCode: "merge-ext-a" },
+      { reason: "merge_open_grant_conflict", entitlementId: Number(conflict) },
+      { reason: "merge_source_has_sign_in" },
+      { reason: "merge_in_progress", grantId: Number(inFlightGrant) },
+      { reason: "merge_in_progress", taskId: Number(personTask) },
+      { reason: "merge_open_request", requestId: Number(openRequest.requestId) },
+      { reason: "merge_same_item_decision", requestItemId: Number(decided.itemId) },
+      { reason: "merge_derived_account_grant", grantId: Number(derivedGrant) },
+      { reason: "merge_derived_account_row", accountId: Number(derivedAccount) },
+      { reason: "merge_owner_request_conflict", requestId: Number(ownedRequest.requestId) },
+      { reason: "merge_identity_link_untrusted", accountId: Number(untrustedAccount) },
+      { reason: "merge_person_disabled", personId: Number(source) },
+      { reason: "own_account", personId: adminPersonId },
+    ]);
+  });
+
+  it("shows the same moves and the same blockers in the preview as the merge gives", async () => {
+    const target = await seedPerson("merge.kept.preview");
+    const source = await seedPerson("merge.source.preview");
+    const third = await seedPerson("merge.third.preview");
+    await seedAccount(systems.extA, "preview:source", source);
+    await seedAccount(systems.extB, "preview:source-too", source);
+    const read = await seedEntitlement(systems.extA, "preview-read");
+    const owned = await seedEntitlement(systems.extA, "preview-owned");
+    await seedGrant(source, read, "active");
+    await seedRequest(source, source, read);
+    const foreign = await seedRequest(third, third, read);
+    const keptForeign = await seedRequest(third, third, owned);
+    const keptForeignExtra = await seedRequest(third, third, read);
+    await seedApproval(foreign.itemId, source, 1);
+    await seedApproval(keptForeign.itemId, target, 1);
+    await seedApproval(keptForeignExtra.itemId, target, 1);
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: owned, person_id: source },
+        { entitlement_id: owned, person_id: target },
+      ])
+      .execute();
+
+    const preview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(target),
+      Number(source),
+      options(),
+    );
+
+    expect(preview).toEqual({
+      canMerge: true,
+      blockers: [],
+      moves: { accounts: 2, grants: 1, requests: 1, approvals: 1, owners: 0 },
+    });
+    expect(await mergePersons(tdb.appDb, admin, Number(target), Number(source), options())).toEqual(
+      preview,
+    );
+
+    const blocked = await seedPerson("merge.source.preview-blocked");
+    const entitlement = await seedEntitlement(systems.extB, "preview-blocked");
+    await seedGrant(target, entitlement, "active");
+    await seedGrant(blocked, entitlement, "active");
+    const blockedPreview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(target),
+      Number(blocked),
+      options(),
+    );
+    const error = await refusalOf(() =>
+      mergePersons(tdb.appDb, admin, Number(target), Number(blocked), options()),
+    );
+
+    expect(blockedPreview).toMatchObject({
+      canMerge: false,
+      blockers: [{ reason: "merge_open_grant_conflict", entitlementId: Number(entitlement) }],
+    });
+    expect(error).toMatchObject({
+      code: "conflict",
+      details: { reason: "merge_blocked", blockers: blockedPreview.blockers },
+    });
+  });
+
+  it("keeps a sign-in link trusted when the merge would have made it untrusted", async () => {
+    // (1) The kept person's identity link is trusted through its absent address.
+    const kept = await seedPerson("merge.kept.link-kept");
+    const keptSource = await seedPerson("merge.source.link-kept", {
+      email: "link.kept@example.com",
+    });
+    const keptImport = await seedEntitlement(systems.identity, "link-kept-import");
+    await seedGrant(kept, keptImport, "active");
+    await seedAccount(systems.identity, "idp:link-kept", kept);
+    expect(await signIn("idp:link-kept")).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: kept,
+    });
+    await mergePersons(tdb.appDb, admin, Number(kept), Number(keptSource), options());
+    expect(await personRow(kept)).toMatchObject({ email: "link.kept@example.com" });
+    expect((await syncedEmailOf("idp:link-kept")).synced_email).toBe("link.kept@example.com");
+    expect(await signIn("idp:link-kept")).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: kept,
+    });
+
+    // (2) The identity link of the source was trusted through its absent address or its mark.
+    for (const [name, sourceEmail, mark] of [
+      ["moved", null, null],
+      ["marked", "link.marked@example.com", "link.marked@example.com"],
+    ] as const) {
+      const target = await seedPerson(`merge.kept.link-${name}`, {
+        email: `link.${name}.kept@example.com`,
+      });
+      const source = await seedPerson(`merge.source.link-${name}`, { email: sourceEmail });
+      const imported = await seedEntitlement(systems.identity, `link-${name}-import`);
+      await seedGrant(source, imported, "active");
+      await seedAccount(systems.identity, `idp:link-${name}`, source, mark);
+      expect(await signIn(`idp:link-${name}`)).toMatchObject({ allowed: true, personId: source });
+
+      await mergePersons(tdb.appDb, admin, Number(target), Number(source), options());
+
+      expect((await syncedEmailOf(`idp:link-${name}`)).synced_email).toBe(
+        `link.${name}.kept@example.com`,
+      );
+      expect(await signIn(`idp:link-${name}`)).toEqual({
+        allowed: true,
+        matchedStep: "external_account",
+        personId: target,
+      });
+    }
+
+    // (3) Even when the snapshot also confirmed the address, the mark is updated so later
+    // unconfirmed address changes keep working.
+    const verifiedTarget = await seedPerson("merge.kept.link-verified-and-marked", {
+      email: "link.verified.kept@example.com",
+    });
+    const verifiedSource = await seedPerson("merge.source.link-verified-and-marked", {
+      email: "link.verified.source@example.com",
+    });
+    const verifiedImport = await seedEntitlement(systems.identity, "link-verified-import");
+    await seedGrant(verifiedSource, verifiedImport, "active");
+    await seedAccount(
+      systems.identity,
+      "idp:link-verified-and-marked",
+      verifiedSource,
+      "link.verified.source@example.com",
+    );
+    await seedSnapshotObject(systems.identity, "account", "idp:link-verified-and-marked", "", {
+      emailVerified: true,
+    });
+
+    await mergePersons(tdb.appDb, admin, Number(verifiedTarget), Number(verifiedSource), options());
+
+    expect((await syncedEmailOf("idp:link-verified-and-marked")).synced_email).toBe(
+      "link.verified.kept@example.com",
+    );
+    await db
+      .updateTable("external_object")
+      .set({ attrs: "{}" })
+      .where("system_id", "=", systems.identity)
+      .where("kind", "=", "account")
+      .where("external_id", "=", "idp:link-verified-and-marked")
+      .execute();
+    expect(await signIn("idp:link-verified-and-marked")).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: verifiedTarget,
+    });
+  });
+
+  it("never makes a sign-in link trusted that was untrusted before the merge", async () => {
+    const target = await seedPerson("merge.kept.link-untrusted", {
+      email: "link.untrusted.kept@example.com",
+    });
+    // An address set another way than from the account's confirmed snapshot never matches the mark.
+    const source = await seedPerson("merge.source.link-untrusted", {
+      email: "link.untrusted.source@example.com",
+    });
+    const imported = await seedEntitlement(systems.identity, "link-untrusted-import");
+    await seedGrant(source, imported, "active");
+    await seedAccount(systems.identity, "idp:link-untrusted", source);
+    expect(await signIn("idp:link-untrusted")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+
+    await mergePersons(tdb.appDb, admin, Number(target), Number(source), options());
+
+    expect((await syncedEmailOf("idp:link-untrusted")).synced_email).toBeNull();
+    expect(await signIn("idp:link-untrusted")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+  });
+
+  it("refuses when merging would make an untrusted sign-in link trusted", async () => {
+    // A third employee holds the address, so the kept person remains without an address.
+    await seedPerson("merge.third.untrusted-kept", { email: "untrusted.shared@example.com" });
+    const target = await seedPerson("merge.kept.untrusted-no-address");
+    const source = await seedPerson("merge.source.untrusted-legacy", {
+      email: "untrusted.shared@example.com",
+      kind: "legacy",
+    });
+    const imported = await seedEntitlement(systems.identity, "link-untrusted-held-import");
+    await seedGrant(source, imported, "active");
+    const account = await seedAccount(systems.identity, "idp:link-untrusted-held", source);
+    expect(await signIn("idp:link-untrusted-held")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+
+    await expectRefused({ target, source }, [
+      { reason: "merge_identity_link_untrusted", accountId: Number(account) },
+    ]);
+    expect(await signIn("idp:link-untrusted-held")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+  });
+
+  it("answers validation, not_found and forbidden before changing anything", async () => {
+    const person = await seedPerson("merge.kept.guards");
+    const eventsBefore = await countRows("audit_event");
+    const user: Actor = {
+      kind: "user",
+      userId: "merge-plain-user",
+      personId: Number(person),
+      login: "merge.kept.guards",
+      role: "user",
+      locale: "en",
+    };
+
+    expect(
+      await refusalOf(() =>
+        mergePersons(tdb.appDb, admin, Number(person), Number(person), options()),
+      ),
+    ).toMatchObject({ code: "validation" });
+    expect(
+      await refusalOf(() => mergePersons(tdb.appDb, admin, Number(person), 999_999_999, options())),
+    ).toMatchObject({ code: "not_found" });
+    expect(
+      await refusalOf(() =>
+        previewPersonMerge(tdb.appDb, user, Number(person), 999_999_999, options()),
+      ),
+    ).toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+    expect(await countRows("audit_event")).toBe(eventsBefore);
+    expect(await personRow(person)).toMatchObject({ status: "active", merged_into: null });
+  });
+});

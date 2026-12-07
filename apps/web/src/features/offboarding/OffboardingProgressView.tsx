@@ -12,12 +12,18 @@ import {
   SystemMark,
   useToast,
 } from "@dopusk/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
-import { grantKeys, peopleKeys, retryOffboardMutationOptions } from "../../services";
+import {
+  grantKeys,
+  meQueryOptions,
+  peopleKeys,
+  retryOffboardMutationOptions,
+} from "../../services";
+import { ResourceLink, SystemLink } from "../links";
 import { summarizeOffboarding } from "./offboardingHelpers";
 
 function SidebarRequestLink({ requestId }: { requestId: number }) {
@@ -187,6 +193,8 @@ export function OffboardingProgressView({
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQueryOptions());
+  const viewer = { me };
   const retryMutation = useMutation(retryOffboardMutationOptions());
   const [retryError, setRetryError] = useState<string | null>(null);
 
@@ -400,6 +408,70 @@ export function OffboardingProgressView({
                     const subtitle = account.login
                       ? `${t("offboarding.step.accountRole")} · ${account.login}`
                       : t("offboarding.step.accountRole");
+                    const removedCount = account.removedMemberships?.length ?? 0;
+                    const remainingMemberships = account.remainingMemberships ?? [];
+                    const removedLabel =
+                      removedCount > 0
+                        ? selectPlural(removedCount, locale, {
+                            one: t("offboarding.step.membershipsRemovedOne", {
+                              count: removedCount,
+                            }),
+                            few: t("offboarding.step.membershipsRemovedFew", {
+                              count: removedCount,
+                            }),
+                            other: t("offboarding.step.membershipsRemovedOther", {
+                              count: removedCount,
+                            }),
+                          })
+                        : undefined;
+                    const remainingLabel =
+                      remainingMemberships.length > 0
+                        ? selectPlural(remainingMemberships.length, locale, {
+                            one: t("offboarding.step.membershipsRemainingOne", {
+                              count: remainingMemberships.length,
+                            }),
+                            few: t("offboarding.step.membershipsRemainingFew", {
+                              count: remainingMemberships.length,
+                            }),
+                            other: t("offboarding.step.membershipsRemainingOther", {
+                              count: remainingMemberships.length,
+                            }),
+                          })
+                        : undefined;
+                    const removedRoleCount = account.removedDirectRoles?.length ?? 0;
+                    const remainingRoles = account.remainingDirectRoles ?? [];
+                    const removedRolesLabel =
+                      removedRoleCount > 0
+                        ? selectPlural(removedRoleCount, locale, {
+                            one: t("offboarding.step.rolesRemovedOne", { count: removedRoleCount }),
+                            few: t("offboarding.step.rolesRemovedFew", { count: removedRoleCount }),
+                            other: t("offboarding.step.rolesRemovedOther", {
+                              count: removedRoleCount,
+                            }),
+                          })
+                        : undefined;
+                    const remainingRolesLabel =
+                      remainingRoles.length > 0
+                        ? selectPlural(remainingRoles.length, locale, {
+                            one: t("offboarding.step.rolesRemainingOne", {
+                              count: remainingRoles.length,
+                            }),
+                            few: t("offboarding.step.rolesRemainingFew", {
+                              count: remainingRoles.length,
+                            }),
+                            other: t("offboarding.step.rolesRemainingOther", {
+                              count: remainingRoles.length,
+                            }),
+                          })
+                        : undefined;
+                    const accessSummary = [
+                      removedLabel,
+                      remainingLabel,
+                      removedRolesLabel,
+                      remainingRolesLabel,
+                    ]
+                      .filter((part): part is string => part !== undefined)
+                      .join(" · ");
 
                     return (
                       <div
@@ -415,13 +487,31 @@ export function OffboardingProgressView({
                             size={32}
                           />
                           <div className="col flex-1 min-w-0 gap-ui-4">
-                            <span className="b cut" title={account.system.name}>
-                              {account.system.name}
-                            </span>
+                            <SystemLink system={account.system} viewer={viewer} className="b" />
                             <span className="sm mu cut" title={subtitle}>
                               {subtitle}
                             </span>
-                            {isFailed ? (
+                            {accessSummary ? <span className="sm mu">{accessSummary}</span> : null}
+                            {remainingMemberships.length > 0 || remainingRoles.length > 0 ? (
+                              <div className="col gap-ui-4">
+                                {remainingMemberships.map((item) => (
+                                  <span key={item.object} className="hint err-tx">
+                                    {t("offboarding.step.remainingItem", {
+                                      object: item.name ?? item.object,
+                                      reason: getReasonText(locale, "connector", item.reason),
+                                    })}
+                                  </span>
+                                ))}
+                                {remainingRoles.map((item) => (
+                                  <span key={item.role} className="hint err-tx">
+                                    {t("offboarding.step.remainingRoleItem", {
+                                      role: item.role,
+                                      reason: getReasonText(locale, "connector", item.reason),
+                                    })}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : isFailed ? (
                               <span className="hint err-tx">
                                 {getReasonText(locale, "connector", account.error ?? "unknown")}
                               </span>
@@ -487,12 +577,12 @@ export function OffboardingProgressView({
                             size={32}
                           />
                           <div className="col flex-1 min-w-0 gap-ui-4">
-                            <span className="b cut" title={grant.entitlementName}>
-                              {grant.entitlementName}
-                            </span>
-                            <span className="sm mu cut" title={grant.system.name}>
-                              {grant.system.name}
-                            </span>
+                            <ResourceLink
+                              resource={{ id: grant.entitlementId, name: grant.entitlementName }}
+                              viewer={viewer}
+                              className="b"
+                            />
+                            <SystemLink system={grant.system} viewer={viewer} className="sm mu" />
                             {isFailed ? (
                               <span className="hint err-tx">
                                 {getReasonText(locale, "connector", grant.error ?? "unknown")}

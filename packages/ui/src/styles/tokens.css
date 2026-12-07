@@ -104,6 +104,7 @@
   --radius-md: var(--size-12);
   --radius-lg: var(--size-16);
   --panel-unit: var(--size-4);
+  --tbl-edge: var(--size-16);
   --panel-width: var(--size-560);
   --panel-border-width: var(--line-thin);
   --panel-subtitle-size: var(--size-13);

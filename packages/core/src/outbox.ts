@@ -1,6 +1,10 @@
 import { isSecretKeyName, redactSecrets } from "@dopusk/config";
 import { ConnectorError } from "@dopusk/connector-kit";
-import { connectorErrorReasonSchema } from "@dopusk/contract";
+import {
+  connectorErrorReasonSchema,
+  type IssueVpnProfilePayload,
+  issueVpnProfilePayloadSchema,
+} from "@dopusk/contract";
 import {
   type DB,
   type DopuskDatabase,
@@ -32,16 +36,25 @@ export type TaskFailureKind = "retryable" | "permanent";
 export class TaskError extends Error {
   readonly kind: TaskFailureKind;
   readonly code?: string;
+  readonly details?: Record<string, JsonValue>;
 
   constructor(
     kind: TaskFailureKind,
     message: string,
-    options?: { code?: string; cause?: unknown },
+    options?: { code?: string; cause?: unknown; details?: Record<string, JsonValue> },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "TaskError";
     this.kind = kind;
     this.code = options?.code;
+    this.details = options?.details;
+  }
+}
+
+export class RetryOutboxRecovery extends Error {
+  constructor(cause: TaskError) {
+    super(cause.message, { cause });
+    this.name = "RetryOutboxRecovery";
   }
 }
 
@@ -62,6 +75,16 @@ type OutboxTaskSubject =
       driftEventId?: never;
     }
   | {
+      operation: "issue_vpn_profile";
+      grantId: DbId;
+      payload?: IssueVpnProfilePayload;
+      personId?: never;
+      systemId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
       operation: "ensure_account";
       personId: DbId;
       systemId: DbId;
@@ -73,6 +96,15 @@ type OutboxTaskSubject =
     }
   | {
       operation: "disable_account";
+      personId: DbId;
+      systemId: DbId;
+      grantId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
+      operation: "enable_account";
       personId: DbId;
       systemId: DbId;
       grantId?: never;
@@ -125,6 +157,16 @@ type OutboxTaskSubject =
       systemId?: never;
       entitlementId?: never;
       notificationId?: never;
+    }
+  | {
+      operation: "issue_ssh_certificate";
+      personId: DbId;
+      systemId: DbId;
+      idempotencyKey: string;
+      grantId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
     };
 
 interface OutboxRetryConfig {
@@ -179,6 +221,11 @@ interface OutboxTaskBase {
 
 interface OutboxTaskByOperation {
   sync_grant: OutboxTaskBase & { operation: "sync_grant"; grantId: string };
+  issue_vpn_profile: OutboxTaskBase & {
+    operation: "issue_vpn_profile";
+    grantId: string;
+    payload: IssueVpnProfilePayload | null;
+  };
   ensure_account: OutboxTaskBase & {
     operation: "ensure_account";
     personId: string;
@@ -186,6 +233,11 @@ interface OutboxTaskByOperation {
   };
   disable_account: OutboxTaskBase & {
     operation: "disable_account";
+    personId: string;
+    systemId: string;
+  };
+  enable_account: OutboxTaskBase & {
+    operation: "enable_account";
     personId: string;
     systemId: string;
   };
@@ -197,6 +249,11 @@ interface OutboxTaskByOperation {
   check_connection: OutboxTaskBase & { operation: "check_connection"; systemId: string };
   notify: OutboxTaskBase & { operation: "notify"; notificationId: string };
   resolve_drift: OutboxTaskBase & { operation: "resolve_drift"; driftEventId: string };
+  issue_ssh_certificate: OutboxTaskBase & {
+    operation: "issue_ssh_certificate";
+    personId: string;
+    systemId: string;
+  };
 }
 
 export type OutboxTaskFor<Op extends OutboxOperation> = OutboxTaskByOperation[Op];
@@ -227,12 +284,19 @@ function formatExpiresAtKey(expiresAt?: Date | string | null): string {
 export const outboxIdempotencyKey = {
   syncGrant: (grantId: DbId, status: string, expiresAt?: Date | string | null): string =>
     `sync_grant:${String(grantId)}:${status}:${formatExpiresAtKey(expiresAt)}`,
+  issueVpnProfile: (grantId: DbId): string => `issue_vpn_profile:${String(grantId)}`,
   ensureAccount: (personId: DbId, systemId: DbId, inviteOnly = false): string =>
     inviteOnly
       ? `ensure_account:${String(personId)}:${String(systemId)}:invite`
       : `ensure_account:${String(personId)}:${String(systemId)}`,
-  disableAccount: (personId: DbId, systemId: DbId): string =>
-    `disable_account:${String(personId)}:${String(systemId)}`,
+  disableAccount: (personId: DbId, systemId: DbId, driftEventId?: DbId): string =>
+    driftEventId !== undefined
+      ? `disable_account:${String(personId)}:${String(systemId)}:drift:${String(driftEventId)}`
+      : `disable_account:${String(personId)}:${String(systemId)}`,
+  enableAccount: (personId: DbId, systemId: DbId, driftEventId?: DbId): string =>
+    driftEventId !== undefined
+      ? `enable_account:${String(personId)}:${String(systemId)}:drift:${String(driftEventId)}`
+      : `enable_account:${String(personId)}:${String(systemId)}`,
   applyEntitlement: (entitlementId: DbId, revision: number): string =>
     `apply_entitlement:${String(entitlementId)}:${revision}`,
   refreshSnapshot: (systemId: DbId): string => `refresh_snapshot:${String(systemId)}`,
@@ -260,10 +324,14 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
         );
       }
       return outboxIdempotencyKey.syncGrant(task.grantId, task.grantStatus, task.expiresAt);
+    case "issue_vpn_profile":
+      return outboxIdempotencyKey.issueVpnProfile(task.grantId);
     case "ensure_account":
       return outboxIdempotencyKey.ensureAccount(task.personId, task.systemId, task.inviteOnly);
     case "disable_account":
       return outboxIdempotencyKey.disableAccount(task.personId, task.systemId);
+    case "enable_account":
+      return outboxIdempotencyKey.enableAccount(task.personId, task.systemId);
     case "apply_entitlement":
       if (task.revision === undefined) {
         throw new AppError(
@@ -280,6 +348,8 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
       return outboxIdempotencyKey.notify(task.notificationId);
     case "resolve_drift":
       return outboxIdempotencyKey.resolveDrift(task.driftEventId);
+    case "issue_ssh_certificate":
+      throw new AppError("validation", "SSH certificate issuance requires an idempotency key");
   }
 }
 
@@ -327,6 +397,11 @@ function assertSubjectId(value: string | null, field: string, operation: OutboxO
   return value;
 }
 
+function storedVpnProfilePayload(payload: Json): IssueVpnProfilePayload | null {
+  const parsed = issueVpnProfilePayloadSchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}
+
 function mapBaseRow(row: Selectable<OutboxTask>): Omit<OutboxTaskBase, "operation"> {
   const status = row.status as OutboxTaskStatus;
   return {
@@ -357,6 +432,12 @@ const TASK_BUILDERS: {
     operation: "sync_grant",
     grantId: assertSubjectId(row.grant_id, "grant_id", "sync_grant"),
   }),
+  issue_vpn_profile: (row) => ({
+    ...mapBaseRow(row),
+    operation: "issue_vpn_profile",
+    grantId: assertSubjectId(row.grant_id, "grant_id", "issue_vpn_profile"),
+    payload: storedVpnProfilePayload(row.payload),
+  }),
   ensure_account: (row) => ({
     ...mapBaseRow(row),
     operation: "ensure_account",
@@ -368,6 +449,12 @@ const TASK_BUILDERS: {
     operation: "disable_account",
     personId: assertSubjectId(row.person_id, "person_id", "disable_account"),
     systemId: assertSubjectId(row.system_id, "system_id", "disable_account"),
+  }),
+  enable_account: (row) => ({
+    ...mapBaseRow(row),
+    operation: "enable_account",
+    personId: assertSubjectId(row.person_id, "person_id", "enable_account"),
+    systemId: assertSubjectId(row.system_id, "system_id", "enable_account"),
   }),
   apply_entitlement: (row) => ({
     ...mapBaseRow(row),
@@ -393,6 +480,12 @@ const TASK_BUILDERS: {
     ...mapBaseRow(row),
     operation: "resolve_drift",
     driftEventId: assertSubjectId(row.drift_event_id, "drift_event_id", "resolve_drift"),
+  }),
+  issue_ssh_certificate: (row) => ({
+    ...mapBaseRow(row),
+    operation: "issue_ssh_certificate",
+    personId: assertSubjectId(row.person_id, "person_id", "issue_ssh_certificate"),
+    systemId: assertSubjectId(row.system_id, "system_id", "issue_ssh_certificate"),
   }),
 };
 
@@ -429,9 +522,12 @@ function subjectColumnsForInput(task: OutboxTaskInput): {
   };
   switch (task.operation) {
     case "sync_grant":
+    case "issue_vpn_profile":
       return { ...base, grant_id: String(task.grantId) };
     case "ensure_account":
     case "disable_account":
+    case "enable_account":
+    case "issue_ssh_certificate":
       return {
         ...base,
         person_id: String(task.personId),
@@ -463,7 +559,14 @@ export async function enqueueOutboxTask(
   options: EnqueueOptions = {},
 ): Promise<OutboxTaskRecord> {
   const idempotencyKey = deriveIdempotencyKey(task);
-  const payload = validateOutboxPayload(task.payload);
+  let payload = validateOutboxPayload(task.payload);
+  if (task.operation === "issue_vpn_profile") {
+    const parsed = issueVpnProfilePayloadSchema.safeParse(task.payload ?? { delivery: "email" });
+    if (!parsed.success) {
+      throw new AppError("validation", "Invalid VPN profile delivery payload");
+    }
+    payload = parsed.data;
+  }
   const subjects = subjectColumnsForInput(task);
   const cfg = options.outboxConfig ?? DEFAULT_OUTBOX_RETRY_CONFIG;
 
@@ -560,6 +663,7 @@ export interface OutboxFailureInfo {
   kind: TaskFailureKind;
   message: string;
   code?: string;
+  details?: Record<string, JsonValue>;
 }
 
 type OutboxOperationHandler<Op extends OutboxOperation = OutboxOperation> = (
@@ -567,8 +671,16 @@ type OutboxOperationHandler<Op extends OutboxOperation = OutboxOperation> = (
   ctx: OutboxHandlerContext,
 ) => Promise<JsonValue | undefined> | Promise<void>;
 
+// Runs in the same transaction that marks the task done, after the status update is visible.
+type OutboxSuccessHandler<Op extends OutboxOperation = OutboxOperation> = (
+  trx: Transaction<DB>,
+  task: OutboxTaskFor<Op>,
+  ctx: { clock: Clock },
+) => Promise<void>;
+
 // Runs after the failed status commits, potentially more than once or after a newer task.
 // Implementations must be idempotent and check that the task is still the latest for its key.
+// RetryOutboxRecovery commits completed work and keeps recovery pending.
 type OutboxFailureHandler<Op extends OutboxOperation = OutboxOperation> = (
   trx: Transaction<DB>,
   task: OutboxTaskFor<Op>,
@@ -578,6 +690,7 @@ type OutboxFailureHandler<Op extends OutboxOperation = OutboxOperation> = (
 
 export interface OutboxOperationRegistration<Op extends OutboxOperation = OutboxOperation> {
   execute: OutboxOperationHandler<Op>;
+  onSuccess?: OutboxSuccessHandler<Op>;
   onFailure?: OutboxFailureHandler<Op>;
 }
 
@@ -586,6 +699,11 @@ interface InternalRegisteredOperation {
     row: Selectable<OutboxTask>,
     ctx: OutboxHandlerContext,
   ) => Promise<JsonValue | undefined> | Promise<void>;
+  onSuccess?: (
+    trx: Transaction<DB>,
+    row: Selectable<OutboxTask>,
+    ctx: { clock: Clock },
+  ) => Promise<void>;
   onFailure?: (
     trx: Transaction<DB>,
     row: Selectable<OutboxTask>,
@@ -617,6 +735,13 @@ export function createOutboxRegistry(): OutboxRegistry {
       }
       entries.set(operation, {
         execute: (row, ctx) => registration.execute(toTaskForOperation(operation, row), ctx),
+        ...(registration.onSuccess
+          ? {
+              onSuccess: (trx, row, ctx) =>
+                registration.onSuccess?.(trx, toTaskForOperation(operation, row), ctx) ??
+                Promise.resolve(),
+            }
+          : {}),
         ...(registration.onFailure
           ? {
               onFailure: (trx, row, error, ctx) =>
@@ -801,7 +926,43 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
     }
     return code ? redactSecrets(code, secretValues) : undefined;
   };
+  const redactJsonValue = (value: JsonValue): JsonValue => {
+    if (typeof value === "string") {
+      return redactSecrets(value, secretValues);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => redactJsonValue(item));
+    }
+    if (value !== null && typeof value === "object") {
+      const out: Record<string, JsonValue> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (entry !== undefined) {
+          out[key] = redactJsonValue(entry);
+        }
+      }
+      return out;
+    }
+    return value;
+  };
+  const sanitizeFailureDetails = (value: unknown): Record<string, JsonValue> | undefined => {
+    if (
+      value === null ||
+      value === undefined ||
+      typeof value !== "object" ||
+      Array.isArray(value)
+    ) {
+      return undefined;
+    }
+    const out: Record<string, JsonValue> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, JsonValue | undefined>)) {
+      if (entry !== undefined) {
+        out[key] = redactJsonValue(entry);
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
   const toFailureResult = (failure: OutboxFailureInfo): Json => ({
+    ...(failure.details ?? {}),
     kind: failure.kind,
     ...(failure.code !== undefined ? { code: failure.code } : {}),
   });
@@ -815,10 +976,11 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       kind: string | null;
       message: string | null;
       code: string | null;
+      details: Json | null;
     }>`
       SELECT t.id::text AS task_id, t.operation, t.status, t.last_error,
              failed.output->>'kind' AS kind, failed.output->>'message' AS message,
-             failed.output->>'code' AS code
+             failed.output->>'code' AS code, failed.output->'details' AS details
       FROM outbox_task t
       LEFT JOIN LATERAL (
         SELECT j.output FROM pgboss.job j
@@ -870,19 +1032,23 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
           job.operation,
           "code" in stored && typeof stored.code === "string" ? stored.code : undefined,
         );
+        const details = "details" in stored ? sanitizeFailureDetails(stored.details) : undefined;
         failure = {
           kind: stored.kind,
           message: safeFailureMessage(stored.message),
           ...(code !== undefined ? { code } : {}),
+          ...(details !== undefined ? { details } : {}),
         };
       } else {
         const code = failureCode(job.operation, job.code);
+        const details = sanitizeFailureDetails(job.details);
         failure = {
           kind: job.kind === "permanent" ? "permanent" : "retryable",
           message: safeFailureMessage(
             job.message ?? job.last_error ?? "Task failed after its final attempt",
           ),
           ...(code !== undefined ? { code } : {}),
+          ...(details !== undefined ? { details } : {}),
         };
       }
       const pendingValue = pendingFailurePrefix + JSON.stringify(failure);
@@ -932,12 +1098,23 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
             .where("id", "=", locked.id)
             .returningAll()
             .executeTakeFirstOrThrow();
-          await registration.onFailure?.(trx, row, failure, { clock: deps.clock });
+          try {
+            await registration.onFailure?.(trx, row, failure, { clock: deps.clock });
+          } catch (error) {
+            if (!(error instanceof RetryOutboxRecovery)) throw error;
+            await trx
+              .updateTable("outbox_task")
+              .set({ last_error: expectedPending })
+              .where("id", "=", row.id)
+              .execute();
+            return error;
+          }
         })
-        .then(() => {
+        .then((recoveryError) => {
           if (failureTrx) {
             flushTransactionAuditLogs(failureTrx, deps.logger);
           }
+          if (recoveryError) throw recoveryError;
           failureAttemptOrder.delete(job.task_id);
         })
         .catch((error: unknown) => {
@@ -1033,20 +1210,58 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
         return timeoutResult();
       }
 
-      await deps.db
-        .updateTable("outbox_task")
-        .set({
-          status: "done",
-          result: result === undefined ? null : (result as Json),
-          last_error: null,
-          finished_at: deps.clock.now(),
-        })
-        .where("id", "=", claimedRow.id)
-        .where("status", "=", "queued")
-        .where("attempts", "=", nextAttempt)
-        .execute();
+      if (registration.onSuccess) {
+        let successTrx: Transaction<DB> | undefined;
+        try {
+          const completed = await deps.db.transaction().execute(async (trx) => {
+            successTrx = trx;
+            const doneRow = await trx
+              .updateTable("outbox_task")
+              .set({
+                status: "done",
+                result: result === undefined ? null : (result as Json),
+                last_error: null,
+                finished_at: deps.clock.now(),
+              })
+              .where("id", "=", claimedRow.id)
+              .where("status", "=", "queued")
+              .where("attempts", "=", nextAttempt)
+              .returningAll()
+              .executeTakeFirst();
+            if (!doneRow) {
+              return false;
+            }
+            await registration.onSuccess?.(trx, doneRow, { clock: deps.clock });
+            return true;
+          });
+          if (successTrx) {
+            flushTransactionAuditLogs(successTrx, deps.logger);
+          }
+          if (completed) {
+            deps.metrics?.onOutcome?.(operation, "done");
+          }
+        } catch (error) {
+          if (successTrx) {
+            discardTransactionAuditLogs(successTrx);
+          }
+          throw error;
+        }
+      } else {
+        await deps.db
+          .updateTable("outbox_task")
+          .set({
+            status: "done",
+            result: result === undefined ? null : (result as Json),
+            last_error: null,
+            finished_at: deps.clock.now(),
+          })
+          .where("id", "=", claimedRow.id)
+          .where("status", "=", "queued")
+          .where("attempts", "=", nextAttempt)
+          .execute();
+        deps.metrics?.onOutcome?.(operation, "done");
+      }
 
-      deps.metrics?.onOutcome?.(operation, "done");
       return {
         id: job.id,
         status: "completed",
@@ -1058,16 +1273,30 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       }
       const kind: TaskFailureKind = error instanceof TaskError ? error.kind : "retryable";
       const code = failureCode(operation, error instanceof TaskError ? error.code : undefined);
+      const details =
+        error instanceof TaskError ? sanitizeFailureDetails(error.details) : undefined;
       const rawMessage = error instanceof Error ? error.message : String(error);
       const safeMessage = safeFailureMessage(rawMessage);
       const isTerminal = kind === "permanent" || job.retryCount >= job.retryLimit;
 
       if (!isTerminal) {
+        const keepVpnReservation =
+          operation === "issue_vpn_profile" &&
+          storedVpnProfilePayload(claimedRow.payload)?.delivery === "download";
         await deps.db
           .updateTable("outbox_task")
           .set({
             last_error: safeMessage,
-            result: toFailureResult({ kind, message: safeMessage, ...(code ? { code } : {}) }),
+            ...(keepVpnReservation
+              ? {}
+              : {
+                  result: toFailureResult({
+                    kind,
+                    message: safeMessage,
+                    ...(code ? { code } : {}),
+                    ...(details ? { details } : {}),
+                  }),
+                }),
           })
           .where("id", "=", claimedRow.id)
           .where("status", "=", "queued")
@@ -1075,7 +1304,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
           .execute();
 
         deps.metrics?.onOutcome?.(operation, "retry");
-        const output = { kind, message: safeMessage, ...(code ? { code } : {}) };
+        const output = {
+          kind,
+          message: safeMessage,
+          ...(code ? { code } : {}),
+          ...(details ? { details } : {}),
+        };
         const retryAfterMs = retryAfterMsOf(error);
         const retryAfterSeconds =
           retryAfterMs === undefined ? undefined : Math.ceil(retryAfterMs / 1000);
@@ -1114,7 +1348,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
         return { id: job.id, status: "failed", output };
       }
 
-      const failure: OutboxFailureInfo = { kind, message: safeMessage, ...(code ? { code } : {}) };
+      const failure: OutboxFailureInfo = {
+        kind,
+        message: safeMessage,
+        ...(code ? { code } : {}),
+        ...(details ? { details } : {}),
+      };
       const failed = await deps.db
         .updateTable("outbox_task")
         .set({
@@ -1134,7 +1373,12 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       return {
         id: job.id,
         status: kind === "permanent" ? "deadletter" : "failed",
-        output: { kind, message: safeMessage, ...(code ? { code } : {}) },
+        output: {
+          kind,
+          message: safeMessage,
+          ...(code ? { code } : {}),
+          ...(details ? { details } : {}),
+        },
       };
     }
   };

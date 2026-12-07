@@ -1,6 +1,6 @@
 # dopusk local stand
 
-For a deployment on one host see [`minimal/`](minimal/README.md); to try dopusk with everything included on one host, see [`full/`](full/README.md) (a demo, not for production). This stand is for development only.
+For a deployment on one host see [`minimal/`](minimal/README.md) and the [2026.12.4 upgrade procedure](#upgrade-from-2026123-to-2026124-with-compose). To try dopusk with everything included on one host, see [`full/`](full/README.md) (a demo, not for production). This stand is for development only.
 
 Docker Compose stand for local development, manual acceptance checks, and E2E runs:
 
@@ -76,7 +76,7 @@ Open `http://localhost:3000` (or your `DOPUSK_STAND_API_PORT`) in any browser an
 
 Signing out of dopusk keeps the Keycloak session, so the next sign-in in the same window returns the same person without asking for a password. Private windows of one browser profile usually share cookies, so use a different browser or profile per account, or end the Keycloak session between accounts at `http://localhost:8080/realms/dopusk-test/protocol/openid-connect/logout` (confirm the sign-out; your `DOPUSK_STAND_KC_PORT` replaces `8080`).
 
-Keycloak runs with `KC_HOSTNAME=http://localhost:${DOPUSK_STAND_KC_PORT}`, so the issuer and the sign-in redirect use the published Keycloak port, which the browser can reach. `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true` keeps token, JWKS and admin endpoints resolved from the request host: `api` and `worker` still reach Keycloak at `http://keycloak:8080` inside the compose network, and `api` discovers the realm there (`DOPUSK_AUTH_ISSUER`) while verifying ID tokens against the browser-facing issuer Keycloak reports.
+Keycloak runs with `KC_HOSTNAME=http://localhost:${DOPUSK_STAND_KC_PORT}`, so the issuer and the sign-in redirect use the published Keycloak port, which the browser can reach. `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true` keeps token, JWKS and admin endpoints resolved from the request host: `api` and `worker` still reach Keycloak at `http://keycloak:8080` inside the compose network, and `api` discovers the realm there (the API provider issuer in `config.stand-container.yaml`) while verifying ID tokens against the browser-facing issuer Keycloak reports.
 
 A stand created before this change picks it up on the next `bun run stand:up`, which recreates the `keycloak` container; the realm in the `keycloak_data` volume is untouched.
 
@@ -113,3 +113,31 @@ bun run stand:clock reset
 ```
 
 The offset takes effect within 1 second without restarting `api`.
+
+## Upgrade from 2026.12.3 to 2026.12.4 with Compose
+
+Use the installation's existing Compose project and PostgreSQL volume. The upgrade applies migrations 007–019. In installations with GitLab, both old processes must be stopped before migration 010 renames `accessLevel` to `level` in stored GitLab catalog entries and memberships.
+
+Run the PostgreSQL checks in this procedure as the schema owner, using the database credentials configured for `migrate`.
+
+1. **Prepare and rehearse.** Save the 2026.12.3 Compose files, configuration, `.env` and image reference for recovery. Set `reconcileCeiling: observe` in `config.yaml` for the window and lower any per-system `enforce` ceilings to `observe`. Pause clients and operator changes. Follow the [backup instructions](minimal/README.md#backup), verify a restore to an isolated database and run the [migration 014 query](../../docs/INSTALL.md#upgrade-from-2026123-to-2026124) on that copy before rehearsing the upgrade. The query must return zero rows.
+2. **Stop `api` and `worker`.** Run `docker compose stop api worker`, then `docker compose ps api worker` to confirm that neither is running. Leave PostgreSQL running. Record the queued tasks and observed GitLab membership levels, take the final pre-upgrade backup and verify that it restores. Repeat the migration 014 query against the stopped installation's database before migrating, and resolve any duplicate open items and their queued work before proceeding.
+3. **Migrate with the new image.** Use the 2026.12.4 Compose configuration with `DOPUSK_VERSION=2026.12.4`, preserving the installation's project and volume. Run these commands from the installation directory:
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull migrate api worker
+   docker compose up --force-recreate --no-deps --exit-code-from migrate migrate
+   ```
+
+   Check for exit status `0` before starting the new processes. If migration fails, inspect `docker compose logs migrate` with `api` and `worker` stopped.
+4. **Start and verify.** Wait for the API `/readyz` and worker `/healthz` probes, then verify the audit chain in a one-off container with the `migrate` service's schema-owner credentials. Require exit status `0` from both commands.
+
+   ```sh
+   docker compose up -d --no-deps --wait api worker
+   docker compose run --rm --no-deps migrate audit verify
+   ```
+
+   Test existing sign-in, and compare `queued` and `failed` tasks with the saved state. Confirm the [queue returns to its usual level](../../docs/runbooks/connector-failure-queue-backlog.md#5-verify-queue-and-metrics-clear). In **Systems**, test connections and refresh snapshots in `observe` before restoring the usual ceilings and resuming writes. Update GitLab clients to send `externalRef.level` and read each grant's `level`.
+
+**Rollback without restore: no.** Stop `api` and `worker`, restore the final pre-upgrade backup as described in the [database restore runbook](../../docs/runbooks/database-restore.md), then switch back to the saved Compose files, configuration and 2026.12.3 image. Keep the ceiling at `observe`. Start `api` alone with `docker compose up -d --no-deps --wait api`. Review queued tasks, expired grants and external access changes since the backup before starting `worker` in `observe` with `docker compose up -d --no-deps --wait worker`. Check health and drift before restoring the usual ceilings.

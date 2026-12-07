@@ -1,0 +1,29 @@
+---
+import InlineCode from "./InlineCode.astro";
+
+interface Props {
+  id: string;
+  eyebrow: string;
+  title: string;
+  lead: string;
+  split?: boolean;
+}
+
+const { id, eyebrow, title, lead, split } = Astro.props;
+---
+
+{split ? (
+  <div class="site-head-split">
+    <div class="site-head">
+      <span class="site-kicker">{eyebrow}</span>
+      <h2 id={`${id}-h`} class="site-h2">{title}</h2>
+    </div>
+    <p class="site-lead"><InlineCode text={lead} /></p>
+  </div>
+) : (
+  <div class="site-head">
+    <span class="site-kicker">{eyebrow}</span>
+    <h2 id={`${id}-h`} class="site-h2">{title}</h2>
+    {lead && <p class="site-lead"><InlineCode text={lead} /></p>}
+  </div>
+)}

@@ -1,0 +1,23 @@
+{
+  "name": "@dopusk/vpn-agent",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "dopusk-vpn-agent": "./src/main.ts"
+  },
+  "scripts": {
+    "build": "bun run scripts/build.ts ${DOPUSK_VERSION:+--version \"$DOPUSK_VERSION\"}",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dopusk/connector-vpn": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@dopusk/connector-kit": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

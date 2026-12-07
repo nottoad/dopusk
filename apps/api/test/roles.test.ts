@@ -17,6 +17,7 @@ import { initObservability, type ObservabilityRuntime } from "@dopusk/observabil
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { createApiAuth, createApp, DISABLED_ADMIN_PATHS } from "../src/index";
+import { startHttpTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
 import { blockOutboundNetwork } from "./offline";
 
@@ -134,16 +135,6 @@ async function signInViaKeycloak(opts: {
   };
 }
 
-function allocateEphemeralPort(): number {
-  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
-  const port = server.port;
-  server.stop(true);
-  if (port === undefined) {
-    throw new Error("Failed to allocate ephemeral port");
-  }
-  return port;
-}
-
 async function createKeycloakUser(
   kc: KeycloakFixture,
   user: {
@@ -195,8 +186,6 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
     const env: Record<string, string> = {
       DOPUSK_ENV: "test",
       DOPUSK_APP_BASE_URL: opts.baseUrl,
-      DOPUSK_AUTH_ISSUER: `${kc.baseUrl}/realms/${kc.realm}`,
-      DOPUSK_AUTH_CLIENT_ID: kc.signInClient.clientId,
       DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
       ...(opts.bootstrapAdmin ? { DOPUSK_BOOTSTRAP_ADMIN: opts.bootstrapAdmin } : {}),
       DOPUSK_DATABASE_URL: testDb.appUrl,
@@ -207,6 +196,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
     return loadConfig(env, {
       profile: "api",
       yaml: [
+        `auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: ${kc.baseUrl}/realms/${kc.realm}, clientId: ${kc.signInClient.clientId}, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET, system: keycloak }] }`,
         "systems:",
         "  - code: keycloak",
         "    name: Keycloak",
@@ -226,9 +216,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
     bootstrapAdmin?: string;
   }) {
     await setRegistration(opts.registration);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const port = allocateEphemeralPort();
-      const baseUrl = `http://127.0.0.1:${port}`;
+    const fixture = await startHttpTestApp(async (baseUrl) => {
       const config = buildConfig({ baseUrl, bootstrapAdmin: opts.bootstrapAdmin });
       const logLines: string[] = [];
 
@@ -255,40 +243,21 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
         db: appDb,
         clock,
         auth,
-        port,
-        hostname: "127.0.0.1",
         observability: runtime,
         staticDir: join(tmpdir(), "dopusk-nonexistent-static"),
       });
-      try {
-        await app.start();
-        return {
-          baseUrl,
-          runtime,
-          logLines,
-          stop: async () => {
-            await app.stop();
-            await runtime.shutdown();
-            if (activeRuntime === runtime) {
-              activeRuntime = undefined;
-            }
-          },
-        };
-      } catch (error) {
-        await runtime.shutdown().catch(() => {});
-        if (activeRuntime === runtime) {
+      return { app, runtime, logLines };
+    });
+    return {
+      ...fixture,
+      stop: async () => {
+        await fixture.stop();
+        await fixture.runtime.shutdown();
+        if (activeRuntime === fixture.runtime) {
           activeRuntime = undefined;
         }
-        const isAddrInUse =
-          error instanceof Error &&
-          (error.message.includes("EADDRINUSE") ||
-            ("code" in error && (error as { code?: unknown }).code === "EADDRINUSE"));
-        if (!isAddrInUse || attempt === 2) {
-          throw error;
-        }
-      }
-    }
-    throw new Error("Exhausted attempts to start server");
+      },
+    };
   }
 
   beforeAll(async () => {
@@ -451,7 +420,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
         channel: "admins",
         status: "pending",
         payload: {
-          personName: "First Admin",
+          personName: "Admin First",
         },
       });
     } finally {

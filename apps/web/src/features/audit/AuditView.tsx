@@ -1,7 +1,6 @@
 import type { AuditEvent } from "@dopusk/contract";
 import { formatDateTime, selectPlural } from "@dopusk/i18n";
 import {
-  Avatar,
   Button,
   ChevronDownIcon,
   EmptyState,
@@ -25,6 +24,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { auditListQueryOptions, meQueryOptions } from "../../services";
+import { PersonLink } from "../links";
 import { ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
@@ -57,6 +57,7 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
   const queryClient = useQueryClient();
   const meQuery = useQuery(meQueryOptions());
   const isAdmin = meQuery.data?.role === "admin";
+  const viewer = { me: meQuery.data };
 
   const [anchorHourMs] = useState(() => Math.floor(Date.now() / 3_600_000) * 3_600_000);
   const baseQuery = useMemo(
@@ -128,26 +129,22 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
         if (event.actorKind === "system") {
           return <span className="mu">{t("audit.actor.automatically")}</span>;
         }
-        if (event.actorKind === "agent") {
-          return (
-            <div className="cell-cut">
-              <div className="row gap-ui-8 min-w-0">
-                <Avatar seed={event.actorLogin} kind="service" size={24} />
-                <span className="mono cut" title={event.actorLogin}>
-                  {event.actorLogin}
-                </span>
-                <Tag>{t("audit.actor.agent")}</Tag>
-              </div>
-            </div>
-          );
-        }
+        const isAgent = event.actorKind === "agent";
         return (
           <div className="cell-cut">
             <div className="row gap-ui-8 min-w-0">
-              <Avatar seed={event.actorLogin} kind="person" size={24} />
-              <span className="mono cut" title={event.actorLogin}>
-                {event.actorLogin}
-              </span>
+              <PersonLink
+                person={{
+                  id: event.actorId,
+                  fullName: event.actorLogin,
+                  kind: isAgent ? "service" : undefined,
+                }}
+                viewer={viewer}
+                variant="cell"
+                avatarSize={24}
+                className="mono"
+              />
+              {isAgent ? <Tag>{t("audit.actor.agent")}</Tag> : null}
             </div>
           </div>
         );
@@ -436,6 +433,7 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
                             <td colSpan={columns.length} className="pt-0 pb-ui-16 border-t-0">
                               <AuditExpandedDetails
                                 event={row.original}
+                                viewer={viewer}
                                 onShowRelated={(correlationId) => {
                                   onSearchChange({
                                     correlationId,

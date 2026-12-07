@@ -6,11 +6,52 @@ import type {
   ExternalRef,
   ReconcileMode,
 } from "@dopusk/contract";
-import { formatDate, formatUnitDays, getReasonText, type Locale } from "@dopusk/i18n";
+import {
+  formatDate,
+  formatUnitDays,
+  getReasonText,
+  type Locale,
+  type TranslationKey,
+} from "@dopusk/i18n";
 import { StatusBadge, Tag } from "@dopusk/ui";
 import type { useI18n } from "../../lib/i18n";
 
 type TranslateFn = ReturnType<typeof useI18n>["t"];
+
+interface MembershipFields {
+  title: TranslationKey;
+  label: TranslationKey;
+  placeholder: TranslationKey;
+  hint: TranslationKey;
+  roles: readonly ["MEMBER", "MANAGER"];
+  externalRef: (object: string, role: string) => ExternalRef;
+}
+
+const MEMBERSHIP_FIELDS = new Map<string, MembershipFields>([
+  [
+    "google-workspace",
+    {
+      title: "catalogAdmin.form.sectionGoogleWorkspace",
+      label: "catalogAdmin.form.googleGroupEmail",
+      placeholder: "catalogAdmin.form.googleGroupPlaceholder",
+      hint: "catalogAdmin.form.googleGroupHint",
+      roles: ["MEMBER", "MANAGER"],
+      externalRef: (object, role) => ({
+        object:
+          "group:" +
+          object
+            .trim()
+            .replace(/^group:/, "")
+            .toLowerCase(),
+        memberRole: role,
+      }),
+    },
+  ],
+]);
+
+export function getMembershipFields(systemType: string): MembershipFields | undefined {
+  return MEMBERSHIP_FIELDS.get(systemType);
+}
 
 export function getModeLabel(mode: ReconcileMode, t: TranslateFn): string {
   switch (mode) {

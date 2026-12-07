@@ -5,21 +5,18 @@ import {
   getConfigSecretValues,
   redactSecrets,
 } from "@dopusk/config";
-import { GITLAB_CONNECTOR_TYPE, gitlabConnectionSchema } from "@dopusk/connector-gitlab/schema";
-import {
-  KEYCLOAK_CONNECTOR_TYPE,
-  keycloakConnectionSchema,
-} from "@dopusk/connector-keycloak/schema";
 import type { Connector, ConnectorRegistry } from "@dopusk/connector-kit";
 import {
   type Clock,
   createAutoCancelSchedule,
   createOutboxRegistry,
   createWorkerRunner,
+  getConnectorSchema,
   type OutboxMetricsRecorder,
   type OutboxRegistry,
   recordStartupReconcileCeilings,
   type ScheduledTaskHandler,
+  validateConfiguredConnections,
   type WorkerScheduleOptions,
   type WorkerScheduleRegistration,
 } from "@dopusk/core";
@@ -30,6 +27,7 @@ import {
   type FetchFn,
   isNotificationEventName,
   type NotifyMetricsRecorder,
+  type VpnProfileEmail,
 } from "@dopusk/notify";
 import type { AppLogger, ObservabilityRuntime } from "@dopusk/observability";
 import type { PgBoss } from "pg-boss";
@@ -55,6 +53,14 @@ import {
   type SecretAlertDeps,
 } from "./handlers/secrets";
 import { createSnapshotRefreshSchedule, registerSnapshotHandlers } from "./handlers/snapshot";
+import { registerSshHandler } from "./handlers/ssh";
+import {
+  createTelemetrySchedule,
+  initializeTelemetrySchedule,
+  type TelemetryFetch,
+} from "./handlers/telemetry";
+import { createVpnPickupCleanupSchedule } from "./handlers/vpn-pickup-cleanup";
+import { registerVpnProfileHandler } from "./handlers/vpn-profile";
 import { createWorkerHealthHandler } from "./health";
 import { createWorkerMetricsMonitor } from "./metrics";
 
@@ -96,8 +102,10 @@ export interface WorkerDeps {
   notifyMetrics?: NotifyMetricsRecorder;
   notifyFetch?: FetchFn;
   notifyTimeoutMs?: number;
+  sendVpnProfile?: (message: VpnProfileEmail, signal: AbortSignal) => Promise<void>;
   faviconFetch?: FaviconFetchFn;
   faviconTimeoutMs?: number;
+  telemetryFetch?: TelemetryFetch;
   pollingIntervalSeconds?: number;
   localConcurrency?: number;
   metricsRefreshIntervalMs?: number;
@@ -155,11 +163,6 @@ export function collectConfigSecretValues(config: AppConfig): string[] {
   return getConfigSecretValues(config);
 }
 
-const EXPECTED_CONNECTOR_SECRET_KEY: Readonly<Record<string, string>> = {
-  [KEYCLOAK_CONNECTOR_TYPE]: "clientSecretEnv",
-  [GITLAB_CONNECTOR_TYPE]: "tokenEnv",
-};
-
 function throwConfigIssues(issues: readonly ConfigIssue[], secretValues: readonly string[]): void {
   if (issues.length > 0) {
     const summary = issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
@@ -167,50 +170,28 @@ function throwConfigIssues(issues: readonly ConfigIssue[], secretValues: readonl
   }
 }
 
-function validateConfiguredConnections(config: AppConfig, secretValues: readonly string[]): void {
+function validateConfiguredSecrets(config: AppConfig, secretValues: readonly string[]): void {
   const issues: ConfigIssue[] = [];
-  for (let idx = 0; idx < config.systems.length; idx += 1) {
-    const system = config.systems[idx];
-    if (!system) continue;
-    const schema =
-      system.type === KEYCLOAK_CONNECTOR_TYPE
-        ? keycloakConnectionSchema
-        : system.type === GITLAB_CONNECTOR_TYPE
-          ? gitlabConnectionSchema
-          : undefined;
-    if (!schema) continue;
-    const parsed = schema.safeParse(system.connection);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
+  for (const [index, system] of config.systems.entries()) {
+    const schema = getConnectorSchema(system.type, system.connection);
+    const requiredKeys = schema?.secretKeys;
+    if (!requiredKeys) continue;
+
+    for (const key of requiredKeys) {
+      if (!Object.hasOwn(system.secrets, key)) {
         issues.push({
-          path: ["systems", idx, "connection", ...issue.path].map(String).join("."),
-          message: redactSecrets(issue.message, secretValues),
+          path: `systems.${index}.secrets`,
+          message: `Missing required secret key "${key}" for ${system.type} connector`,
         });
       }
     }
-  }
-  throwConfigIssues(issues, secretValues);
-}
-
-function validateConfiguredSecrets(config: AppConfig, secretValues: readonly string[]): void {
-  const issues: ConfigIssue[] = [];
-  for (let idx = 0; idx < config.systems.length; idx += 1) {
-    const system = config.systems[idx];
-    if (!system) continue;
-    const expectedKey = EXPECTED_CONNECTOR_SECRET_KEY[system.type];
-    if (!expectedKey) continue;
-
-    if (!Object.hasOwn(system.secrets, expectedKey)) {
-      issues.push({
-        path: `systems.${idx}.secrets`,
-        message: `Missing required secret key "${expectedKey}" for ${system.type} connector`,
-      });
-    }
+    const expectedKeys = [...requiredKeys, ...(schema?.optionalSecretKeys ?? [])];
     for (const key of Object.keys(system.secrets)) {
-      if (key !== expectedKey) {
+      if (!expectedKeys.includes(key)) {
+        const expected = expectedKeys.map((key) => JSON.stringify(key)).join(", ");
         issues.push({
-          path: `systems.${idx}.secrets.${key}`,
-          message: `Unexpected secret key "${key}" for ${system.type} connector; expected "${expectedKey}"`,
+          path: `systems.${index}.secrets.${key}`,
+          message: `Unexpected secret key "${key}" for ${system.type} connector; expected ${expected || "no secret keys"}`,
         });
       }
     }
@@ -235,11 +216,12 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
   const port = deps.port ?? DEFAULT_PORT;
   const hostname = deps.hostname ?? DEFAULT_HOSTNAME;
   const secretValues = collectConfigSecretValues(deps.config);
-  const connectorRegistry = deps.connectorRegistry ?? createDefaultConnectorRegistry(deps.clock);
+  const connectorRegistry =
+    deps.connectorRegistry ?? createDefaultConnectorRegistry(deps.clock, deps.config.version);
   validateConfiguredNotifyRoutes(deps.config, secretValues);
   if (!deps.registry && !deps.resolveConnector) {
     validateConfiguredConnectorTypes(deps.config, connectorRegistry);
-    validateConfiguredConnections(deps.config, secretValues);
+    validateConfiguredConnections(deps.config.systems, secretValues);
     validateConfiguredSecrets(deps.config, secretValues);
   }
   const resolveConnector =
@@ -343,6 +325,25 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
       faviconFetch: deps.faviconFetch,
       faviconTimeoutMs: deps.faviconTimeoutMs,
     });
+    registerSshHandler(registry, {
+      config: deps.config,
+      resolveConnector,
+      secretValues,
+      logger,
+      onSecretRejected: (systemCode, error) =>
+        reportSecretRejected(secretAlerts, systemCode, error),
+    });
+    registerVpnProfileHandler(registry, {
+      config: deps.config,
+      boss,
+      notifier,
+      resolveConnector,
+      secretValues,
+      logger,
+      sendProfile: deps.sendVpnProfile,
+      onSecretRejected: (systemCode, error) =>
+        reportSecretRejected(secretAlerts, systemCode, error),
+    });
     registry = withReconcileAfterSnapshot(registry, {
       config: deps.config,
       boss,
@@ -382,6 +383,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
               await expiredGrantsMonitor.refresh();
             },
           }),
+          createVpnPickupCleanupSchedule(deps.config, boss),
         ]
       : []),
     ...(registry.has("notify") ? [createRemindersSchedule({ config: deps.config, boss })] : []),
@@ -391,14 +393,21 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
     createSecretExpirySchedule({ ...secretAlerts, resolveConnector }),
   ];
 
+  const telemetrySchedule =
+    deps.schedules === undefined && deps.config.env === "production"
+      ? workerMetricsMonitor.wrapSchedule(createTelemetrySchedule(deps.config, deps.telemetryFetch))
+      : undefined;
+  const schedules = (deps.schedules ?? defaultSchedules).map((reg) =>
+    workerMetricsMonitor.wrapSchedule(reg),
+  );
+  if (telemetrySchedule) schedules.push(telemetrySchedule);
+
   const runner = createWorkerRunner({
     db: deps.db,
     boss,
     clock: deps.clock,
     registry,
-    schedules: (deps.schedules ?? defaultSchedules).map((reg) =>
-      workerMetricsMonitor.wrapSchedule(reg),
-    ),
+    schedules,
     secretValues,
     metrics: workerMetricsMonitor.wrapOutboxMetrics(
       expiredGrantsMonitor.wrapOutboxMetrics(deps.metrics),
@@ -447,6 +456,9 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
         secretValues,
         logger,
       });
+      if (telemetrySchedule) {
+        await initializeTelemetrySchedule(telemetrySchedule, deps.db, deps.config, deps.clock);
+      }
       await runner.start();
       queueRunning = true;
       try {

@@ -1,0 +1,180 @@
+import { systemClock } from "@dopusk/config";
+import type { ExternalAccountLookupQuery, ExternalAccountLookupResponse } from "@dopusk/contract";
+import type { DB, DopuskDatabase } from "@dopusk/db";
+import { type ExpressionBuilder, sql, type Transaction } from "kysely";
+import type { Actor } from "../actor";
+import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, auditedTransaction } from "../audit";
+import { requireAdmin } from "../auth";
+import type { Clock } from "../clock";
+import { AppError } from "../errors";
+import { hasManualAccountLink } from "./manual-link";
+import { setExternalAccountPerson } from "./set-person";
+
+interface ManualAccountLinkOptions {
+  identitySystem: string;
+  clock?: Clock;
+  correlationId?: string;
+  secretValues?: readonly string[];
+}
+
+function accountInSnapshot(eb: ExpressionBuilder<DB, "external_account" | "target_system">) {
+  return eb.exists(
+    eb
+      .selectFrom("external_object")
+      .select("id")
+      .whereRef("system_id", "=", "external_account.system_id")
+      .whereRef("external_id", "=", "external_account.external_id")
+      .where("kind", "=", "account")
+      .where("parent_external_id", "=", ""),
+  );
+}
+
+function requireLinkableSystem(system: string, identitySystem: string): void {
+  if (system === identitySystem) {
+    throw new AppError(
+      "forbidden",
+      "Manual account linking is unavailable for the sign-in system",
+      {
+        reason: "identity_system_manual_link",
+      },
+    );
+  }
+}
+
+export async function lookupExternalAccounts(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  query: ExternalAccountLookupQuery,
+  identitySystem: string,
+): Promise<ExternalAccountLookupResponse> {
+  requireAdmin(actor);
+  requireLinkableSystem(query.system, identitySystem);
+  const items = await db
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select(["external_account.id", "external_account.login", "external_account.external_id"])
+    .where("target_system.code", "=", query.system)
+    .where(sql<boolean>`lower(external_account.login) = lower(${query.login})`)
+    .where("external_account.disabled_at", "is", null)
+    .where(accountInSnapshot)
+    .select("external_account.person_id")
+    .orderBy("external_account.id")
+    .limit(2)
+    .execute();
+  if (items.length > 1) {
+    throw new AppError("conflict", "Multiple external accounts match the login", {
+      reason: "account_login_ambiguous",
+    });
+  }
+  const account = items[0];
+  if (account?.person_id != null) {
+    throw new AppError("conflict", "External account is already linked to a person", {
+      reason: "account_linked",
+    });
+  }
+  return {
+    account:
+      account?.login == null
+        ? null
+        : { id: Number(account.id), login: account.login, externalId: account.external_id },
+  };
+}
+
+async function currentAccount(trx: Transaction<DB>, id: number) {
+  const account = await trx
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select([
+      "external_account.id",
+      "external_account.person_id",
+      "external_account.external_id",
+      "external_account.login",
+      "external_account.disabled_at",
+      "target_system.code as system_code",
+      "target_system.name as system_name",
+    ])
+    .select((eb) => accountInSnapshot(eb).as("in_snapshot"))
+    .where("external_account.id", "=", String(id))
+    .forUpdate("external_account")
+    .executeTakeFirst();
+  if (!account) throw new AppError("not_found", "External account not found");
+  return account;
+}
+
+export async function changeManualAccountLink(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  accountId: number,
+  personId: number,
+  change: "link" | "unlink",
+  options: ManualAccountLinkOptions,
+): Promise<{ id: number }> {
+  const admin = requireAdmin(actor);
+  if (admin.personId === personId) {
+    throw new AppError("forbidden", "Cannot change your own account link", {
+      reason: "own_account",
+    });
+  }
+  return auditedTransaction(
+    db,
+    { ...options, actor: admin, clock: options.clock ?? systemClock },
+    async ({ trx, audit }) => {
+      // Lock person before external_account to match snapshot, member import, and offboarding.
+      const person = await trx
+        .selectFrom("person")
+        .select(["id", "login", "full_name", "status"])
+        .where("id", "=", String(personId))
+        .forShare()
+        .executeTakeFirst();
+      const account = await currentAccount(trx, accountId);
+      if (change === "link") {
+        requireLinkableSystem(account.system_code, options.identitySystem);
+        if (account.person_id !== null) {
+          throw new AppError("conflict", "External account is already linked to a person", {
+            reason: "account_linked",
+          });
+        }
+        if (!account.in_snapshot || account.login === null || account.disabled_at !== null) {
+          throw new AppError("not_found", "External account not found in the snapshot");
+        }
+      } else {
+        const { manual } = await trx
+          .selectFrom("external_account")
+          .select(hasManualAccountLink.as("manual"))
+          .where("id", "=", account.id)
+          .executeTakeFirstOrThrow();
+        if (account.person_id !== String(personId) || !manual) {
+          throw new AppError("conflict", "The person has no manual link to this account", {
+            reason: "account_link_not_manual",
+          });
+        }
+      }
+      if (!person) throw new AppError("not_found", "Person not found");
+      if (change === "link" && person.status === "disabled") {
+        throw new AppError("conflict", "Cannot link an external account to a disabled person", {
+          reason: "person_disabled",
+        });
+      }
+      await setExternalAccountPerson(trx, account.id, change === "link" ? person.id : null);
+      const receipt = await audit({
+        action:
+          change === "link"
+            ? AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED
+            : AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
+        objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+        objectId: accountId,
+        details: {
+          method: "manual",
+          systemCode: account.system_code,
+          systemName: account.system_name,
+          externalId: account.external_id,
+          accountLogin: account.login ?? undefined,
+          personId,
+          personLogin: person.login,
+          personName: person.full_name,
+        },
+      });
+      return { result: { id: accountId }, audit: receipt };
+    },
+  );
+}

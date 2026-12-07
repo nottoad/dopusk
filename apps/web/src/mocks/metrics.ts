@@ -1,13 +1,27 @@
 import type { MetricsReportResponse } from "@dopusk/contract";
-import { createMetricsReport, MOCK_NOW } from "@dopusk/contract/testing";
+import { createMetricsReport } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { getMockScenario } from "./controller";
 
 const MS_PER_DAY = 86_400_000;
+const MS_PER_WEEK = 7 * MS_PER_DAY;
 const DEFAULT_PERIOD_DAYS = 30;
 const BASELINE_PREFIX = "baseline.";
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MOCK_NOW_MS = Date.parse(MOCK_NOW);
+
+// Drift weeks are written as of this week and moved to the current one, so they do not age out of
+// the page's periods.
+const AUTHORED_WEEK_MS = Date.parse("2026-11-23T00:00:00Z");
+
+function moveToCurrentWeek(
+  weeks: MetricsReportResponse["driftByWeek"],
+): MetricsReportResponse["driftByWeek"] {
+  const shiftMs = Math.floor((Date.now() - AUTHORED_WEEK_MS) / MS_PER_WEEK) * MS_PER_WEEK;
+  return weeks.map((week) => ({
+    ...week,
+    weekStart: toUtcDateStr(Date.parse(week.weekStart) + shiftMs),
+  }));
+}
 
 export const MOCK_METRICS_REPORT: MetricsReportResponse = createMetricsReport({
   requestToGrantDuration: { medianMs: 3_600_000, p90Ms: 26_400_000, maxMs: 259_200_000 },
@@ -15,13 +29,13 @@ export const MOCK_METRICS_REPORT: MetricsReportResponse = createMetricsReport({
   activeGrants: { total: 42, withExpiry: 14, perpetual: 28 },
   approverCoverage: { requestTotal: 30, requestWithApprover: 30, importedTotal: 12 },
   revocationDuration: { expiryMedianMs: 12_000, offboardingMedianMs: 1_500_000 },
-  driftByWeek: [
-    { weekStart: "2026-10-26", extra: 3, missing: 1 },
-    { weekStart: "2026-11-02", extra: 5, missing: 2 },
-    { weekStart: "2026-11-09", extra: 2, missing: 1 },
-    { weekStart: "2026-11-16", extra: 0, missing: 4 },
-    { weekStart: "2026-11-23", extra: 2, missing: 1 },
-  ],
+  driftByWeek: moveToCurrentWeek([
+    { weekStart: "2026-10-26", extra: 3, missing: 1, object: 0 },
+    { weekStart: "2026-11-02", extra: 5, missing: 2, object: 0 },
+    { weekStart: "2026-11-09", extra: 2, missing: 1, object: 0 },
+    { weekStart: "2026-11-16", extra: 0, missing: 4, object: 0 },
+    { weekStart: "2026-11-23", extra: 2, missing: 1, object: 1 },
+  ]),
   catalogChangesCount: 4,
   importCounts: { orphans: 1, extra: 2 },
 });
@@ -60,7 +74,7 @@ export function createMetricsMockHandlers(report: MetricsReportResponse = MOCK_M
       if (scenario !== "default" && scenario !== "empty") return undefined;
 
       const sp = new URL(request.url).searchParams;
-      const nowDayStart = Math.floor(MOCK_NOW_MS / MS_PER_DAY) * MS_PER_DAY;
+      const nowDayStart = Math.floor(Date.now() / MS_PER_DAY) * MS_PER_DAY;
       const toExclusive = (parseDayStart(sp.get("to")) ?? nowDayStart) + MS_PER_DAY;
       const from = parseDayStart(sp.get("from")) ?? toExclusive - DEFAULT_PERIOD_DAYS * MS_PER_DAY;
       const period = {

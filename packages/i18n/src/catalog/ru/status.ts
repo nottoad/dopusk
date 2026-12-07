@@ -14,6 +14,7 @@ export const status = {
   "status.active": "действует",
   "status.notGranted": "не\u00a0выдано",
   "status.extensionPending": "продление на\u00a0рассмотрении",
+  "status.levelChangePending": "смена уровня в\u00a0работе",
   "status.awaitsYourDecision": "ждёт Вашего решения",
   "status.approvalStep": "Согласование {step}\u00a0из\u00a0{total}",
 } as const;

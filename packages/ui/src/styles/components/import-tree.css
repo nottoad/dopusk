@@ -1,0 +1,6 @@
+@layer components {
+  .import-tree-object {
+    padding-block: var(--size-8);
+    padding-inline-start: min(calc(var(--depth) * var(--size-12)), var(--size-48));
+  }
+}

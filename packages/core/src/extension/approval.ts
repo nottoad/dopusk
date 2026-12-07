@@ -11,7 +11,7 @@ import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../audit";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import { AppError } from "../errors";
 import type { OutboxService } from "../outbox";
-import { cancelPendingExtensions } from "./cancel";
+import { cancelPendingGrantChanges } from "./cancel";
 import type { ExtensionNotifier } from "./notifications";
 
 interface ExtensionHookOptions {
@@ -48,7 +48,7 @@ function extensionApproval(
       (grant.expires_at !== null && grant.expires_at.getTime() <= now.getTime())
     ) {
       revoked.push({ grantId: ctx.grantId, itemId: ctx.itemId });
-      const [cancelled] = await cancelPendingExtensions(trx, String(ctx.grantId), {
+      const [cancelled] = await cancelPendingGrantChanges(trx, String(ctx.grantId), {
         now,
         notify: options.extensionNotify,
         record,

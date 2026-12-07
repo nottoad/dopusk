@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
-import type { GitLabConnectionCheck } from "@dopusk/connector-gitlab";
 import { createGitLabStub, type GitLabStub } from "@dopusk/connector-gitlab/testing";
+import type { ConnectionCheck } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
 import { enqueueOutboxTask } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
@@ -168,6 +168,7 @@ describe("worker secret expiry schedule", () => {
         KC_IDP_SECRET: idpSecret,
         KC_SEC_SECRET: secondarySecret,
         GITLAB_MAIN_TOKEN: gitlabToken,
+        GITHUB_APP_PRIVATE_KEY: "github-test-key",
       },
       {
         profile: "worker",
@@ -175,8 +176,13 @@ describe("worker secret expiry schedule", () => {
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak-idp
 systems:
   - code: keycloak-idp
@@ -206,6 +212,14 @@ systems:
       baseUrl: ${gitlabStub.url}
     secrets:
       tokenEnv: GITLAB_MAIN_TOKEN
+  - code: github-app
+    name: GitHub
+    type: github
+    connection:
+      org: example
+      clientId: Iv1.example
+    secrets:
+      privateKeyEnv: GITHUB_APP_PRIVATE_KEY
 notify:
   channels:
     - name: ops
@@ -286,6 +300,15 @@ notify:
         'dopusk_secret_expiry_date_missing{system="keycloak-secondary",credential="client_secret"}',
       ),
     ).toMatch(/ 1$/);
+    expect(
+      metricLine(
+        metrics,
+        'dopusk_connector_secret_rejected_total{system="github-app",credential="app_private_key"}',
+      ),
+    ).toMatch(/ 0$/);
+    expect(
+      metricLine(metrics, 'dopusk_secret_expiry_date_missing{system="github-app"'),
+    ).toBeUndefined();
     expect(await notificationRows("secret.expiring")).toHaveLength(0);
   });
 
@@ -501,8 +524,13 @@ notify:
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: gitlab-dynamic
 systems:
   - code: gitlab-dynamic
@@ -518,7 +546,7 @@ systems:
 
     let failCheck = true;
     const dynamicConnector = new (class extends FakeConnector {
-      override async check(): Promise<GitLabConnectionCheck> {
+      override async check(): Promise<ConnectionCheck> {
         if (failCheck) {
           throw new Error("GitLab unreachable");
         }
@@ -526,7 +554,7 @@ systems:
           reachable: true,
           missingPermissions: [],
           warnings: [],
-          tokenExpiresAt: new Date("2027-02-05T00:00:00.000Z"),
+          credentialExpiresAt: new Date("2027-02-05T00:00:00.000Z"),
         };
       }
     })();

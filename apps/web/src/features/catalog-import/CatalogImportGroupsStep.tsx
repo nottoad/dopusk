@@ -1,7 +1,6 @@
 import {
   type AdminSystemSummary,
   type ConnectorErrorReason,
-  type GitLabImportAccessLevel,
   gitlabImportAccessLevelSchema,
   type ImportGroupPreviewItem,
   type ImportGroupsApplyResponse,
@@ -27,7 +26,7 @@ import { useForm } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -39,6 +38,7 @@ import {
   importGroupsPreviewQueryOptions,
 } from "../../services";
 import { TableMeta } from "../lists/TableMeta";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import {
@@ -50,9 +50,11 @@ import {
   normalizeSnapshotAt,
   renderGroupSkipReason,
   renderGroupState,
+  renderGroupSuggestionReason,
   SnapshotRefreshStatus,
   TableCheckbox,
 } from "./CatalogImportShared";
+import { buildImportTree, type ImportTreeRow } from "./importTree";
 
 export interface CatalogImportGroupsStepProps {
   systems: readonly AdminSystemSummary[];
@@ -77,6 +79,92 @@ const columnHelper = createColumnHelper<typeof groupsTableFeatures, ImportGroupP
 
 const STATE_ORDER: readonly ImportGroupState[] = ["new", "exists", "excluded"];
 
+function itemAccessLevels(
+  item: Pick<ImportGroupPreviewItem, "accessLevels" | "suggestedAccessLevel">,
+  isGitLab: boolean,
+): readonly string[] {
+  if (item.accessLevels !== undefined) return item.accessLevels;
+  if (isGitLab && item.suggestedAccessLevel !== undefined) {
+    return gitlabImportAccessLevelSchema.options;
+  }
+  return [];
+}
+
+function initialAccessLevel(
+  item: Pick<ImportGroupPreviewItem, "suggestedAccessLevel">,
+  levels: readonly string[],
+): string {
+  const suggested = item.suggestedAccessLevel;
+  return suggested && levels.includes(suggested) ? suggested : "";
+}
+
+function resolveAccessLevel(
+  item: Pick<ImportGroupPreviewItem, "path" | "suggestedAccessLevel">,
+  levels: readonly string[],
+  selectedLevels: Readonly<Record<string, string>>,
+): string {
+  const selected = selectedLevels[item.path];
+  if (selected !== undefined && levels.includes(selected)) return selected;
+  return initialAccessLevel(item, levels);
+}
+
+function resolveMaxAccessLevel(
+  path: string,
+  levels: readonly string[],
+  defaultLevel: string,
+  selectedMaxLevels: Readonly<Record<string, string>>,
+): string {
+  const raw = selectedMaxLevels[path];
+  if (!raw) return "";
+  const minIndex = defaultLevel ? levels.indexOf(defaultLevel) : 0;
+  const maxIndex = levels.indexOf(raw);
+  return maxIndex >= Math.max(0, minIndex) ? raw : "";
+}
+
+function importAccessLevelLabel(
+  level: string,
+  systemType: string | undefined,
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  const normalized = level.toLowerCase();
+  if (systemType === "github") {
+    if (normalized === "member") return t("catalogImport.accessLevel.member");
+    if (normalized === "maintainer") return t("github.level.maintainer");
+    return level;
+  }
+  if (systemType === "kubernetes") {
+    return level;
+  }
+  if (normalized === "member") return t("catalogImport.accessLevel.member");
+  return accessLevelLabel(level, t);
+}
+
+interface GroupSelection {
+  manualPaths: string[];
+  autoRoots: string[];
+  excludedPaths: string[];
+}
+
+function resolveSelection(
+  selection: GroupSelection,
+  selectablePaths: ReadonlySet<string>,
+  recommendedDescendantsByRoot: ReadonlyMap<string, readonly string[]>,
+) {
+  const manual = new Set(selection.manualPaths.filter((path) => selectablePaths.has(path)));
+  const excluded = new Set(selection.excludedPaths);
+  const paths = new Set(manual);
+  const autoSelectedByRoot: Record<string, string[]> = {};
+  for (const root of selection.autoRoots) {
+    if (!manual.has(root)) continue;
+    const descendants = (recommendedDescendantsByRoot.get(root) ?? []).filter(
+      (path) => selectablePaths.has(path) && !excluded.has(path) && !manual.has(path),
+    );
+    if (descendants.length > 0) autoSelectedByRoot[root] = descendants;
+    for (const path of descendants) paths.add(path);
+  }
+  return { paths: Array.from(paths), autoSelectedByRoot };
+}
+
 export function CatalogImportGroupsStep({
   systems,
   selectedSystemCode,
@@ -93,6 +181,7 @@ export function CatalogImportGroupsStep({
   const queryClient = useQueryClient();
 
   const selectedSystem = systems.find((s) => s.code === selectedSystemCode) ?? systems[0];
+  const isGitLab = selectedSystem?.type === "gitlab";
 
   const previewQuery = useQuery({
     ...importGroupsPreviewQueryOptions({ system: selectedSystemCode }),
@@ -114,33 +203,43 @@ export function CatalogImportGroupsStep({
 
   const form = useForm({
     defaultValues: {
-      paths: [] as string[],
-      accessLevels: {} as Record<string, GitLabImportAccessLevel>,
+      selection: { manualPaths: [], autoRoots: [], excludedPaths: [] } as GroupSelection,
+      accessLevels: {} as Record<string, string>,
+      maxAccessLevels: {} as Record<string, string>,
     },
     onSubmit: async ({ value }) => {
       setFormError(null);
-      const parsed = groupsFormSchema.safeParse(value);
+      const { paths } = resolveSelection(
+        value.selection,
+        new Set(selectablePaths),
+        recommendedDescendantsByRoot,
+      );
+      const parsed = groupsFormSchema.safeParse({ paths });
       if (!parsed.success) {
         setFormError(parsed.error.issues[0]?.message ?? t("catalogImport.err.selectGroups"));
         return;
       }
 
       const selectedPaths = new Set(parsed.data.paths);
-      const accessLevels: Record<string, GitLabImportAccessLevel> = {};
+      const accessLevels: Record<string, string> = {};
+      const maxAccessLevels: Record<string, string> = {};
       for (const group of previewQuery.data?.groups ?? []) {
-        if (
-          group.state !== "new" ||
-          group.suggestedAccessLevel === undefined ||
-          !selectedPaths.has(group.path)
-        ) {
+        const levels = itemAccessLevels(group, isGitLab);
+        if (group.state !== "new" || levels.length === 0 || !selectedPaths.has(group.path)) {
           continue;
         }
-        const level = value.accessLevels[group.path] ?? group.suggestedAccessLevel;
-        if (level === null) {
+        const level = resolveAccessLevel(group, levels, value.accessLevels);
+        if (!level) {
           setFormError(t("catalogImport.err.selectAccessLevels"));
           return;
         }
         accessLevels[group.path] = level;
+        if (levels.length > 1) {
+          const maxLevel = resolveMaxAccessLevel(group.path, levels, level, value.maxAccessLevels);
+          if (maxLevel) {
+            maxAccessLevels[group.path] = maxLevel;
+          }
+        }
       }
 
       try {
@@ -148,6 +247,7 @@ export function CatalogImportGroupsStep({
           system: selectedSystemCode,
           paths: parsed.data.paths,
           ...(Object.keys(accessLevels).length > 0 ? { accessLevels } : {}),
+          ...(Object.keys(maxAccessLevels).length > 0 ? { maxAccessLevels } : {}),
         });
 
         await Promise.all([
@@ -215,7 +315,36 @@ export function CatalogImportGroupsStep({
   });
 
   const preview = previewQuery.data;
-  const allGroups = preview?.groups ?? [];
+  const allGroups = useMemo(() => {
+    const groups = preview?.groups ?? [];
+    if (selectedSystem?.type !== "kubernetes") return groups;
+    return groups.map((group) =>
+      group.path === "cluster"
+        ? { ...group, name: t("catalogAdmin.form.kubernetesCluster") }
+        : group,
+    );
+  }, [preview, selectedSystem?.type, t]);
+
+  const tree = useMemo(() => (isGitLab ? buildImportTree(allGroups) : null), [allGroups, isGitLab]);
+
+  const recommendedDescendantsByRoot = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (!tree) return map;
+    for (const row of tree.values()) {
+      const { group, depth, rootPath } = row;
+      if (
+        depth > 0 &&
+        group.state === "new" &&
+        isGroupSelectable(group) &&
+        group.recommended === true
+      ) {
+        const list = map.get(rootPath) ?? [];
+        list.push(group.path);
+        map.set(rootPath, list);
+      }
+    }
+    return map;
+  }, [tree]);
 
   const selectablePaths = useMemo(
     () => allGroups.filter(isGroupSelectable).map((g) => g.path),
@@ -225,18 +354,44 @@ export function CatalogImportGroupsStep({
   useEffect(() => {
     if (!preview || !selectedSystemCode) return;
     const groupsSignature = preview.groups
-      .map((g) => `${g.path}:${g.state}:${g.skipReason ?? ""}`)
+      .map(
+        (g) =>
+          `${g.path}:${g.parentPath ?? ""}:${g.state}:${g.skipReason ?? ""}:${g.suggestionReason ?? ""}:${g.recommended ?? ""}:${g.suggestedAccessLevel ?? ""}:${g.suggestedMaxLevel ?? ""}`,
+      )
       .join("|");
     const initKey = `${selectedSystemCode}:${preview.snapshotAt ?? "missing"}:${groupsSignature}`;
     if (initializedKeyRef.current !== initKey) {
       initializedKeyRef.current = initKey;
       const defaultSelected = preview.groups
-        .filter((g) => g.state === "new" && isGroupSelectable(g) && g.suggestedAccessLevel !== null)
+        .filter((g) => {
+          if (g.state !== "new" || !isGroupSelectable(g)) return false;
+          const levels = itemAccessLevels(g, isGitLab);
+          const hasLevelChoice = levels.length === 0 || initialAccessLevel(g, levels) !== "";
+          return g.recommended ?? hasLevelChoice;
+        })
         .map((g) => g.path);
-      form.setFieldValue("paths", defaultSelected);
+      const defaultSet = new Set(defaultSelected);
+      const autoRoots: string[] = [];
+      const autoPaths = new Set<string>();
+      if (tree) {
+        for (const [rootPath, row] of tree.entries()) {
+          if (row.depth !== 0 || !defaultSet.has(rootPath)) continue;
+          autoRoots.push(rootPath);
+          for (const path of recommendedDescendantsByRoot.get(rootPath) ?? []) {
+            if (defaultSet.has(path)) autoPaths.add(path);
+          }
+        }
+      }
+      form.setFieldValue("selection", {
+        manualPaths: defaultSelected.filter((path) => !autoPaths.has(path)),
+        autoRoots,
+        excludedPaths: [],
+      });
+      form.setFieldValue("accessLevels", {});
+      form.setFieldValue("maxAccessLevels", {});
       setFormError(null);
     }
-  }, [form, preview, selectedSystemCode]);
+  }, [form, isGitLab, preview, recommendedDescendantsByRoot, selectedSystemCode, tree]);
 
   const queryText = (search.q ?? "").trim().toLowerCase();
   const stateFilter: ImportGroupStateFilter = search.state ?? "all";
@@ -265,7 +420,12 @@ export function CatalogImportGroupsStep({
 
   return (
     <form.Subscribe selector={(s) => s.values}>
-      {({ paths: selectedPaths, accessLevels }) => {
+      {({ selection, accessLevels, maxAccessLevels }) => {
+        const { paths: selectedPaths, autoSelectedByRoot } = resolveSelection(
+          selection,
+          new Set(selectablePaths),
+          recommendedDescendantsByRoot,
+        );
         const selectedSet = new Set(selectedPaths);
         const allVisibleSelected =
           visibleSelectablePaths.length > 0 &&
@@ -273,31 +433,54 @@ export function CatalogImportGroupsStep({
 
         const toggleAllVisible = () => {
           setFormError(null);
+          const visibleSet = new Set(visibleSelectablePaths);
           if (allVisibleSelected) {
-            const visibleSet = new Set(visibleSelectablePaths);
-            form.setFieldValue(
-              "paths",
-              selectedPaths.filter((p) => !visibleSet.has(p)),
-            );
+            form.setFieldValue("selection", {
+              manualPaths: selection.manualPaths.filter((path) => !visibleSet.has(path)),
+              autoRoots: selection.autoRoots.filter((path) => !visibleSet.has(path)),
+              excludedPaths: Array.from(
+                new Set([...selection.excludedPaths, ...visibleSelectablePaths]),
+              ),
+            });
             return;
           }
-          const next = new Set(selectedPaths);
-          for (const path of visibleSelectablePaths) {
-            next.add(path);
-          }
-          form.setFieldValue("paths", Array.from(next));
+          form.setFieldValue("selection", {
+            ...selection,
+            manualPaths: [
+              ...selection.manualPaths,
+              ...visibleSelectablePaths.filter((path) => !selectedSet.has(path)),
+            ],
+            excludedPaths: selection.excludedPaths.filter((path) => !visibleSet.has(path)),
+          });
         };
 
         const toggleOne = (path: string) => {
           setFormError(null);
+          const treeRow = tree?.get(path);
           if (selectedSet.has(path)) {
-            form.setFieldValue(
-              "paths",
-              selectedPaths.filter((p) => p !== path),
-            );
-          } else {
-            form.setFieldValue("paths", [...selectedPaths, path]);
+            form.setFieldValue("selection", {
+              manualPaths: selection.manualPaths.filter((item) => item !== path),
+              autoRoots: selection.autoRoots.filter((root) => root !== path),
+              excludedPaths: Array.from(new Set([...selection.excludedPaths, path])),
+            });
+            return;
           }
+          const descendants =
+            treeRow?.depth === 0 ? (recommendedDescendantsByRoot.get(path) ?? []) : [];
+          const resetExclusions = new Set([path, ...descendants]);
+          form.setFieldValue("selection", {
+            manualPaths: [...selection.manualPaths, path],
+            autoRoots: treeRow?.depth === 0 ? [...selection.autoRoots, path] : selection.autoRoots,
+            excludedPaths: selection.excludedPaths.filter((item) => !resetExclusions.has(item)),
+          });
+        };
+
+        const clearAutoItems = (rootPath: string) => {
+          setFormError(null);
+          form.setFieldValue("selection", {
+            ...selection,
+            autoRoots: selection.autoRoots.filter((root) => root !== rootPath),
+          });
         };
 
         return (
@@ -310,6 +493,9 @@ export function CatalogImportGroupsStep({
             previewQuery={previewQuery}
             allGroups={allGroups}
             filteredGroups={filteredGroups}
+            tree={tree}
+            recommendedDescendantsByRoot={recommendedDescendantsByRoot}
+            autoSelectedByRoot={autoSelectedByRoot}
             selectableCount={selectablePaths.length}
             selectedSet={selectedSet}
             allVisibleSelected={allVisibleSelected}
@@ -321,10 +507,27 @@ export function CatalogImportGroupsStep({
             onRefreshSnapshot={onRefreshSnapshot}
             onToggleAllVisible={toggleAllVisible}
             onToggleOne={toggleOne}
+            onTopLevelOnly={clearAutoItems}
             accessLevels={accessLevels}
+            maxAccessLevels={maxAccessLevels}
             onAccessLevelChange={(path, level) => {
               setFormError(null);
               form.setFieldValue("accessLevels", (levels) => ({ ...levels, [path]: level }));
+              const group = allGroups.find((item) => item.path === path);
+              if (!group) return;
+              const ladder = itemAccessLevels(group, isGitLab);
+              const nextMin = ladder.indexOf(level);
+              form.setFieldValue("maxAccessLevels", (current) => {
+                const prev = current[path];
+                if (prev && ladder.indexOf(prev) < nextMin) {
+                  return { ...current, [path]: "" };
+                }
+                return current;
+              });
+            }}
+            onMaxAccessLevelChange={(path, level) => {
+              setFormError(null);
+              form.setFieldValue("maxAccessLevels", (levels) => ({ ...levels, [path]: level }));
             }}
             formError={formError}
             isSubmitting={applyMutation.isPending}
@@ -347,6 +550,9 @@ function GroupsStepInner({
   previewQuery,
   allGroups,
   filteredGroups,
+  tree,
+  recommendedDescendantsByRoot,
+  autoSelectedByRoot,
   selectableCount,
   selectedSet,
   allVisibleSelected,
@@ -358,8 +564,11 @@ function GroupsStepInner({
   onRefreshSnapshot,
   onToggleAllVisible,
   onToggleOne,
+  onTopLevelOnly,
   accessLevels,
+  maxAccessLevels,
   onAccessLevelChange,
+  onMaxAccessLevelChange,
   formError,
   isSubmitting,
   onSubmit,
@@ -374,6 +583,9 @@ function GroupsStepInner({
   previewQuery: ReturnType<typeof useQuery<import("@dopusk/contract").ImportGroupsPreviewResponse>>;
   allGroups: readonly ImportGroupPreviewItem[];
   filteredGroups: readonly ImportGroupPreviewItem[];
+  tree: ReadonlyMap<string, ImportTreeRow> | null;
+  recommendedDescendantsByRoot: ReadonlyMap<string, readonly string[]>;
+  autoSelectedByRoot: Readonly<Record<string, readonly string[]>>;
   selectableCount: number;
   selectedSet: ReadonlySet<string>;
   allVisibleSelected: boolean;
@@ -385,96 +597,255 @@ function GroupsStepInner({
   onRefreshSnapshot: () => void;
   onToggleAllVisible: () => void;
   onToggleOne: (path: string) => void;
-  accessLevels: Readonly<Record<string, GitLabImportAccessLevel>>;
-  onAccessLevelChange: (path: string, level: GitLabImportAccessLevel) => void;
+  onTopLevelOnly: (rootPath: string) => void;
+  accessLevels: Readonly<Record<string, string>>;
+  maxAccessLevels: Readonly<Record<string, string>>;
+  onAccessLevelChange: (path: string, level: string) => void;
+  onMaxAccessLevelChange: (path: string, level: string) => void;
   formError: string | null;
   isSubmitting: boolean;
   onSubmit: () => void;
   locale: ReturnType<typeof useI18n>["locale"];
   t: ReturnType<typeof useI18n>["t"];
 }) {
+  const checkboxRefs = useRef(new Map<string, HTMLInputElement | null>());
+  const pendingFocusPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const targetPath = pendingFocusPathRef.current;
+    if (!targetPath) return;
+    pendingFocusPathRef.current = null;
+    checkboxRefs.current.get(targetPath)?.focus();
+  });
+
+  const handleTopLevelOnly = (rootPath: string) => {
+    pendingFocusPathRef.current = rootPath;
+    onTopLevelOnly(rootPath);
+  };
+
   const isGitLab = selectedSystem?.type === "gitlab";
-  const rolesHeader = t(
-    isGitLab ? "catalogImport.step1.colAccessLevel" : "catalogImport.step1.colRoles",
+  const isGitHub = selectedSystem?.type === "github";
+  const isKubernetes = selectedSystem?.type === "kubernetes";
+  const hasRowAccessLevels = allGroups.some(
+    (group) => itemAccessLevels(group, isGitLab).length > 0,
   );
-  const renderAccessLevel = (item: ImportGroupPreviewItem) => {
-    if (item.state !== "new" || item.suggestedAccessLevel === undefined) {
+  const showAccessLevels = isGitLab || isGitHub || isKubernetes || hasRowAccessLevels;
+  const showMaxAccessLevels = allGroups.some(
+    (group) => itemAccessLevels(group, isGitLab).length > 1,
+  );
+  const rolesHeader = t(
+    showAccessLevels ? "catalogImport.step1.colAccessLevel" : "catalogImport.step1.colRoles",
+  );
+  const maxLevelHeader = t("catalogImport.step1.colMaxAccessLevel");
+  const hasTree = tree !== null;
+  const tableGroups = useMemo(() => {
+    if (!tree) return filteredGroups;
+    const visiblePaths = new Set(filteredGroups.map((group) => group.path));
+    return [...tree.values()]
+      .map(({ group }) => group)
+      .filter(({ path }) => visiblePaths.has(path));
+  }, [filteredGroups, tree]);
+  const memberColumns = useMemo(
+    () =>
+      hasTree
+        ? ([
+            ["members", t("catalogImport.step1.colDirect")],
+            ["covered", t("catalogImport.step1.colCovered")],
+            ["elevated", t("catalogImport.step1.colElevated")],
+            ["onlyHere", t("catalogImport.step1.colOnlyHere")],
+          ] as const)
+        : ([["members", t("catalogImport.step1.colMembers")]] as const),
+    [hasTree, t],
+  );
+
+  const renderAccessLevel = (item: ImportGroupPreviewItem, levels: readonly string[]) => {
+    if (item.state !== "new" || levels.length === 0) {
       return <span className="mu">—</span>;
     }
+    const currentLevel = resolveAccessLevel(item, levels, accessLevels);
     return (
-      <div className="fld c">
+      <div className="col gap-ui-4 min-w-0 flex-1">
+        <div className="fld c min-w-0">
+          <select
+            className="w-full"
+            aria-label={t("catalogImport.step1.accessLevelAria", { name: item.name })}
+            value={currentLevel}
+            disabled={isSubmitting}
+            onChange={(event) => {
+              const level = event.currentTarget.value;
+              if (levels.includes(level)) onAccessLevelChange(item.path, level);
+            }}
+          >
+            <option value="" disabled>
+              {t("catalogImport.step1.chooseAccessLevel")}
+            </option>
+            {levels.map((level) => (
+              <option key={level} value={level}>
+                {importAccessLevelLabel(level, selectedSystem?.type, t)}
+              </option>
+            ))}
+          </select>
+        </div>
+        {item.suggestionReason ? renderGroupSuggestionReason(item.suggestionReason, t) : null}
+      </div>
+    );
+  };
+
+  const renderMaxAccessLevel = (item: ImportGroupPreviewItem, levels: readonly string[]) => {
+    if (item.state !== "new" || levels.length <= 1) {
+      return <span className="mu">—</span>;
+    }
+    const currentLevel = resolveAccessLevel(item, levels, accessLevels);
+    const defaultIndex = currentLevel ? levels.indexOf(currentLevel) : 0;
+    const maxOptions = levels.slice(Math.max(0, defaultIndex));
+    const currentMax = resolveMaxAccessLevel(item.path, levels, currentLevel, maxAccessLevels);
+    return (
+      <div className="fld c min-w-0 flex-1">
         <select
-          aria-label={t("catalogImport.step1.accessLevelAria", { name: item.name })}
-          value={accessLevels[item.path] ?? item.suggestedAccessLevel ?? ""}
+          className="w-full"
+          aria-label={t("catalogImport.step1.maxAccessLevelAria", { name: item.name })}
+          value={currentMax}
           disabled={isSubmitting}
           onChange={(event) => {
-            const level = gitlabImportAccessLevelSchema.safeParse(event.target.value);
-            if (level.success) onAccessLevelChange(item.path, level.data);
+            const level = event.currentTarget.value;
+            if (level === "" || maxOptions.includes(level)) {
+              onMaxAccessLevelChange(item.path, level);
+            }
           }}
         >
-          <option value="" disabled>
-            {t("catalogImport.step1.chooseAccessLevel")}
-          </option>
-          {gitlabImportAccessLevelSchema.options.map((level) => (
+          <option value="">{t("common.defaultAccessLevelOnly")}</option>
+          {maxOptions.map((level) => (
             <option key={level} value={level}>
-              {t(`catalogImport.accessLevel.${level}`)}
+              {importAccessLevelLabel(level, selectedSystem?.type, t)}
             </option>
           ))}
         </select>
       </div>
     );
   };
+  const renderSelectCell = (item: ImportGroupPreviewItem) => {
+    if (!isGroupSelectable(item)) {
+      return null;
+    }
+    return (
+      <TableCheckbox
+        inputRef={(el) => {
+          if (el) {
+            checkboxRefs.current.set(item.path, el);
+          } else {
+            checkboxRefs.current.delete(item.path);
+          }
+        }}
+        checked={selectedSet.has(item.path)}
+        ariaLabel={t(
+          isGitLab
+            ? "catalogImport.step1.selectGitLabRowAria"
+            : isGitHub
+              ? "catalogImport.step1.selectGitHubRowAria"
+              : isKubernetes
+                ? "catalogImport.step1.selectKubernetesRowAria"
+                : "catalogImport.step1.selectRowAria",
+          { name: item.name },
+        )}
+        mobileLabel={t("catalogImport.selectRowLabel")}
+        onToggle={() => onToggleOne(item.path)}
+      />
+    );
+  };
+
+  const renderGroupCell = (item: ImportGroupPreviewItem) => {
+    const treeRow = tree?.get(item.path);
+    const subgroups = treeRow?.subgroups ?? 0;
+    const subgroupParams = { count: formatNumber(subgroups, locale), name: item.name };
+    const autoItemsCount =
+      treeRow?.depth === 0 && selectedSet.has(item.path)
+        ? (autoSelectedByRoot[item.path] ?? []).filter((p) => selectedSet.has(p)).length
+        : 0;
+    const autoItemParams = { count: formatNumber(autoItemsCount, locale) };
+    const hasAutoStatusSlot =
+      treeRow?.depth === 0 && (autoItemsCount > 0 || recommendedDescendantsByRoot.has(item.path));
+    return (
+      <div
+        className={treeRow ? "cell-cut import-tree-object" : "cell-cut"}
+        style={treeRow ? ({ "--depth": treeRow.depth } as CSSProperties) : undefined}
+      >
+        <div className="col min-w-0">
+          <span className="b cut" title={item.name}>
+            {item.name}
+          </span>
+          <span className="sm mu mono cut" title={item.path}>
+            {item.path}
+          </span>
+          {treeRow && item.recommended ? (
+            <span className="tag self-start">{t("catalogImport.step1.recommended")}</span>
+          ) : null}
+          {subgroups > 0 ? (
+            <span className="sm mu">
+              {selectPlural(subgroups, locale, {
+                one: t("catalogImport.step1.subgroupsOne", subgroupParams),
+                few: t("catalogImport.step1.subgroupsFew", subgroupParams),
+                other: t("catalogImport.step1.subgroupsOther", subgroupParams),
+              })}
+            </span>
+          ) : null}
+          {hasAutoStatusSlot ? (
+            <div className={autoItemsCount > 0 ? "row flex-wrap gap-ui-8" : undefined}>
+              <span className={autoItemsCount > 0 ? "sm mu" : "sr-only"} role="status">
+                {autoItemsCount > 0
+                  ? selectPlural(autoItemsCount, locale, {
+                      one: t("catalogImport.step1.autoItemsOne", autoItemParams),
+                      few: t("catalogImport.step1.autoItemsFew", autoItemParams),
+                      other: t("catalogImport.step1.autoItemsOther", autoItemParams),
+                    })
+                  : null}
+              </span>
+              {autoItemsCount > 0 ? (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  inline
+                  disabled={isSubmitting}
+                  onClick={() => handleTopLevelOnly(item.path)}
+                >
+                  {t("catalogImport.step1.topLevelOnly")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {item.warnings?.map((warning) => (
+            <span key={warning} className="sm text-warn">
+              {t(
+                warning === "nested_groups"
+                  ? "catalogImport.warning.nested_groups"
+                  : "catalogImport.warning.external_members",
+              )}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const columns = useMemo(
     () => [
       columnHelper.display({
         id: "select",
-        header: () => (
-          <TableCheckbox
-            checked={allVisibleSelected}
-            disabled={visibleSelectableCount === 0}
-            ariaLabel={t("catalogImport.step1.selectAllAria")}
-            onToggle={onToggleAllVisible}
-          />
-        ),
-        cell: ({ row }) => {
-          const item = row.original;
-          if (!isGroupSelectable(item)) {
-            return null;
-          }
-          return (
-            <TableCheckbox
-              checked={selectedSet.has(item.path)}
-              ariaLabel={t(
-                isGitLab
-                  ? "catalogImport.step1.selectGitLabRowAria"
-                  : "catalogImport.step1.selectRowAria",
-                { name: item.name },
-              )}
-              mobileLabel={t("catalogImport.selectRowLabel")}
-              onToggle={() => onToggleOne(item.path)}
-            />
-          );
-        },
+        header: () => null,
+        cell: () => null,
       }),
       columnHelper.display({
         id: "group",
         header: () =>
-          t(isGitLab ? "catalogImport.step1.colGitLabObject" : "catalogImport.step1.colGroup"),
-        cell: ({ row }) => {
-          const item = row.original;
-          return (
-            <div className="cell-cut">
-              <div className="col min-w-0">
-                <span className="b cut" title={item.name}>
-                  {item.name}
-                </span>
-                <span className="sm mu mono cut" title={item.path}>
-                  {item.path}
-                </span>
-              </div>
-            </div>
-          );
-        },
+          t(
+            isGitLab
+              ? "catalogImport.step1.colGitLabObject"
+              : isGitHub
+                ? "github.catalog.object"
+                : isKubernetes
+                  ? "catalogAdmin.form.kubernetesObject"
+                  : "catalogImport.step1.colGroup",
+          ),
+        cell: () => null,
       }),
       columnHelper.display({
         id: "state",
@@ -510,38 +881,104 @@ function GroupsStepInner({
           );
         },
       }),
-      columnHelper.display({
-        id: "members",
-        header: () => t("catalogImport.step1.colMembers"),
-        cell: ({ row }) => (
-          <NumericCell
-            label={t("catalogImport.step1.colMembers")}
-            value={formatNumber(row.original.members, locale)}
-          />
-        ),
-      }),
+      ...(showMaxAccessLevels
+        ? [
+            columnHelper.display({
+              id: "maxAccessLevel",
+              header: () => maxLevelHeader,
+              cell: () => null,
+            }),
+          ]
+        : []),
+      ...memberColumns.map(([id, label]) =>
+        columnHelper.display({
+          id,
+          header: () => label,
+          cell: ({ row }) => {
+            const count = row.original[id];
+            return count === undefined ? (
+              <span className="mu">—</span>
+            ) : (
+              <NumericCell value={formatNumber(count, locale)} />
+            );
+          },
+        }),
+      ),
     ],
     [
-      allVisibleSelected,
+      isGitHub,
       isGitLab,
+      isKubernetes,
       locale,
-      onToggleAllVisible,
-      onToggleOne,
+      maxLevelHeader,
+      memberColumns,
       rolesHeader,
-      selectedSet,
+      showMaxAccessLevels,
       t,
-      visibleSelectableCount,
     ],
   );
 
   const table = useTable({
     features: groupsTableFeatures,
     columns,
-    data: filteredGroups as ImportGroupPreviewItem[],
+    data: tableGroups as ImportGroupPreviewItem[],
+    getRowId: ({ path }) => path,
   });
 
+  const memberLabels = new Map<string, string>(memberColumns);
+  const columnClass = (id: string) => {
+    if (memberLabels.has(id)) return hasTree ? "num col-fit" : "num col-p-low";
+    if (id === "roles" && !showAccessLevels) return "col-p-med";
+    if (id === "group") return "col-main";
+  };
+
+  const renderRow = (row: ReturnType<typeof table.getCoreRowModel>["rows"][number]) => (
+    <tr key={row.id}>
+      {row.getAllCells().map((cell) => {
+        const colId = cell.column.id;
+        const label =
+          colId === "state"
+            ? t("catalogImport.step1.colState")
+            : colId === "roles"
+              ? rolesHeader
+              : colId === "maxAccessLevel"
+                ? maxLevelHeader
+                : memberLabels.get(colId);
+        const { members, roles } = row.original;
+        const rowLevels = itemAccessLevels(row.original, isGitLab);
+        return (
+          <td key={cell.id} className={columnClass(colId)} data-label={label}>
+            {colId === "select" ? (
+              renderSelectCell(row.original)
+            ) : colId === "group" ? (
+              renderGroupCell(row.original)
+            ) : colId === "roles" && rowLevels.length > 0 ? (
+              renderAccessLevel(row.original, rowLevels)
+            ) : colId === "maxAccessLevel" ? (
+              renderMaxAccessLevel(row.original, rowLevels)
+            ) : (
+              <table.FlexRender cell={cell} />
+            )}
+            {colId === "group" && !hasTree ? (
+              <TableMeta
+                low={[
+                  selectPlural(members, locale, {
+                    one: t("common.membersOne", { count: members }),
+                    few: t("common.membersFew", { count: members }),
+                    other: t("common.membersOther", { count: members }),
+                  }),
+                ]}
+                med={!showAccessLevels && roles.length ? [roles.join(", ")] : []}
+              />
+            ) : null}
+          </td>
+        );
+      })}
+    </tr>
+  );
+
   const groupedByState = useMemo(() => {
-    if (filteredGroups.length < 7) return null;
+    if (hasTree || filteredGroups.length < 7) return null;
     const byState = new Map<ImportGroupState, ImportGroupPreviewItem[]>();
     for (const state of STATE_ORDER) {
       byState.set(state, []);
@@ -553,7 +990,7 @@ function GroupsStepInner({
       state,
       rows: byState.get(state) ?? [],
     })).filter((g) => g.rows.length > 0);
-  }, [filteredGroups]);
+  }, [filteredGroups, hasTree]);
 
   const groupMeta = (state: ImportGroupState): { title: string; note: string } => {
     switch (state) {
@@ -592,7 +1029,13 @@ function GroupsStepInner({
       <Panel>
         <PanelHeader
           title={t(
-            isGitLab ? "catalogImport.step1.gitLabPanelTitle" : "catalogImport.step1.panelTitle",
+            isGitLab
+              ? "catalogImport.step1.gitLabPanelTitle"
+              : isGitHub
+                ? "catalogImport.step1.gitHubPanelTitle"
+                : isKubernetes
+                  ? "catalogImport.step1.kubernetesPanelTitle"
+                  : "catalogImport.step1.panelTitle",
           )}
           actions={
             <SnapshotData
@@ -762,17 +1205,17 @@ function GroupsStepInner({
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
-                        <th
-                          key={header.id}
-                          className={
-                            header.id === "members"
-                              ? "num col-p-low"
-                              : header.id === "roles" && !isGitLab
-                                ? "col-p-med"
-                                : undefined
-                          }
-                        >
-                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                        <th key={header.id} className={columnClass(header.id)}>
+                          {header.isPlaceholder ? null : header.id === "select" ? (
+                            <TableCheckbox
+                              checked={allVisibleSelected}
+                              disabled={visibleSelectableCount === 0}
+                              ariaLabel={t("catalogImport.step1.selectAllAria")}
+                              onToggle={onToggleAllVisible}
+                            />
+                          ) : (
+                            <table.FlexRender header={header} />
+                          )}
                         </th>
                       ))}
                     </tr>
@@ -798,121 +1241,11 @@ function GroupsStepInner({
                                 />
                               </td>
                             </tr>
-                            {rowsForGroup.map((row) => (
-                              <tr key={row.id}>
-                                {row.getAllCells().map((cell) => {
-                                  const colId = cell.column.id;
-                                  const cls =
-                                    colId === "members"
-                                      ? "num col-p-low"
-                                      : colId === "roles" && !isGitLab
-                                        ? "col-p-med"
-                                        : undefined;
-                                  const label =
-                                    colId === "state"
-                                      ? t("catalogImport.step1.colState")
-                                      : colId === "roles"
-                                        ? rolesHeader
-                                        : colId === "members"
-                                          ? t("catalogImport.step1.colMembers")
-                                          : undefined;
-                                  return (
-                                    <td
-                                      key={cell.id}
-                                      className={colId === "group" ? "col-main" : cls}
-                                      data-label={label}
-                                    >
-                                      {colId === "roles" && isGitLab ? (
-                                        renderAccessLevel(row.original)
-                                      ) : (
-                                        <table.FlexRender cell={cell} />
-                                      )}
-                                      {colId === "group" ? (
-                                        <TableMeta
-                                          low={[
-                                            selectPlural(row.original.members, locale, {
-                                              one: t("common.membersOne", {
-                                                count: row.original.members,
-                                              }),
-                                              few: t("common.membersFew", {
-                                                count: row.original.members,
-                                              }),
-                                              other: t("common.membersOther", {
-                                                count: row.original.members,
-                                              }),
-                                            }),
-                                          ]}
-                                          med={
-                                            row.original.roles.length
-                                              ? [row.original.roles.join(", ")]
-                                              : []
-                                          }
-                                        />
-                                      ) : null}
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            ))}
+                            {rowsForGroup.map(renderRow)}
                           </Fragment>
                         );
                       })
-                    : table.getCoreRowModel().rows.map((row) => (
-                        <tr key={row.id}>
-                          {row.getAllCells().map((cell) => {
-                            const colId = cell.column.id;
-                            const cls =
-                              colId === "members"
-                                ? "num col-p-low"
-                                : colId === "roles" && !isGitLab
-                                  ? "col-p-med"
-                                  : undefined;
-                            const label =
-                              colId === "state"
-                                ? t("catalogImport.step1.colState")
-                                : colId === "roles"
-                                  ? rolesHeader
-                                  : colId === "members"
-                                    ? t("catalogImport.step1.colMembers")
-                                    : undefined;
-                            return (
-                              <td
-                                key={cell.id}
-                                className={colId === "group" ? "col-main" : cls}
-                                data-label={label}
-                              >
-                                {colId === "roles" && isGitLab ? (
-                                  renderAccessLevel(row.original)
-                                ) : (
-                                  <table.FlexRender cell={cell} />
-                                )}
-                                {colId === "group" ? (
-                                  <TableMeta
-                                    low={[
-                                      selectPlural(row.original.members, locale, {
-                                        one: t("common.membersOne", {
-                                          count: row.original.members,
-                                        }),
-                                        few: t("common.membersFew", {
-                                          count: row.original.members,
-                                        }),
-                                        other: t("common.membersOther", {
-                                          count: row.original.members,
-                                        }),
-                                      }),
-                                    ]}
-                                    med={
-                                      row.original.roles.length
-                                        ? [row.original.roles.join(", ")]
-                                        : []
-                                    }
-                                  />
-                                ) : null}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
+                    : table.getCoreRowModel().rows.map(renderRow)}
                 </tbody>
               </table>
             </div>
@@ -926,7 +1259,9 @@ function GroupsStepInner({
               total: selectableCount,
             })}
             note={t(
-              isGitLab ? "catalogImport.step1.gitLabFooterNote" : "catalogImport.step1.footerNote",
+              showAccessLevels
+                ? "catalogImport.step1.accessLevelFooterNote"
+                : "catalogImport.step1.footerNote",
             )}
           />
         ) : null}
@@ -949,7 +1284,7 @@ function GroupsStepInner({
             >
               {t("catalogImport.step1.submit")}
             </Button>
-            <Link to="/admin/catalog" className="btn t m">
+            <Link to="/catalog" search={{ tab: "manage" }} className="btn t m">
               {t("common.cancel")}
             </Link>
             {formError ? (

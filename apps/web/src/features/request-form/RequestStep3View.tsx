@@ -18,19 +18,22 @@ import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   canRequestForOthers,
-  catalogListQueryOptions,
   createRequestMutationOptions,
   effectiveSettingsQueryOptions,
   meQueryOptions,
   settingsKeys,
 } from "../../services";
 import { resolveCartItemStatus } from "../catalog/CartPanel";
+import { CoverageBadge } from "../catalog/CoverageBadge";
 import {
   dateStrToApiIso,
   isItemPerpetual,
   resolveItemExpiryDateStr,
   useRequestDraft,
 } from "../catalog/draftStore";
+import { useDraftReconcile } from "../catalog/useDraftReconcile";
+import { BlockErrorState } from "../shell/StateScreens";
+import { accessLevelLabel, resolveRequestLevel } from "./accessLevel";
 import { RequestStepHeader } from "./RequestStepHeader";
 
 export interface RequestStep3ViewProps {
@@ -51,54 +54,47 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
 
   const { draft, updateDraft, clearDraft } = useRequestDraft(me?.person.id);
 
-  const activeRecipientId =
-    requestForOthers && draft.recipientMode === "other" && draft.recipient
-      ? draft.recipient.id
-      : undefined;
-
-  const catalogQuery = useQuery({
-    ...catalogListQueryOptions({ for: activeRecipientId }),
-    enabled: Boolean(me),
-  });
+  const draftRecipient = draft.recipientMode === "other" ? draft.recipient : null;
+  const activeRecipientId = requestForOthers ? draftRecipient?.id : undefined;
+  const needsRecipientSettings = draftRecipient !== null && !effectiveSettings;
+  const recipientSettingsError = needsRecipientSettings && settingsQuery.isError;
+  const hasDraftItems = draft.items.length > 0;
+  const { catalogItemsById, catalogLoaded, catalogError, retryCatalog } = useDraftReconcile(
+    activeRecipientId,
+    Boolean(me) && hasDraftItems && !needsRecipientSettings,
+  );
 
   const createMutation = useMutation(createRequestMutationOptions());
 
   const [submitSummaryError, setSubmitSummaryError] = useState<string | null>(null);
   const [itemErrorsById, setItemErrorsById] = useState<Record<number, string>>({});
 
-  const catalogItemsById = useMemo(() => {
-    const map = new Map<number, NonNullable<typeof catalogQuery.data>["items"][number]>();
-    for (const item of catalogQuery.data?.items ?? []) {
-      map.set(item.id, item);
-    }
-    return map;
-  }, [catalogQuery.data?.items]);
-
   const sendableItems = useMemo(
     () =>
       draft.items.filter(
-        (item) =>
-          resolveCartItemStatus(item, catalogItemsById, catalogQuery.isSuccess).kind === "ok",
+        (item) => resolveCartItemStatus(item, catalogItemsById, catalogLoaded).kind === "ok",
       ),
-    [draft.items, catalogItemsById, catalogQuery.isSuccess],
+    [draft.items, catalogItemsById, catalogLoaded],
   );
 
-  const recipientPerson =
-    requestForOthers && draft.recipientMode === "other" && draft.recipient
-      ? draft.recipient
-      : me?.person;
+  const recipientPerson = (requestForOthers ? draftRecipient : null) ?? me?.person;
+
+  const levelFor = (item: (typeof sendableItems)[number]) =>
+    item.level ?? resolveRequestLevel(catalogItemsById.get(item.entitlementId));
 
   const handleSend = () => {
     setSubmitSummaryError(null);
     setItemErrorsById({});
 
     const payloadItems = sendableItems.map((item) => {
+      const level = levelFor(item);
       if (isItemPerpetual(item.term) || item.durationMode === "perpetual") {
-        return { entitlementId: item.entitlementId, perpetual: true };
+        return { entitlementId: item.entitlementId, level, perpetual: true };
       }
       const dateStr = resolveItemExpiryDateStr(item);
       return {
         entitlementId: item.entitlementId,
+        level,
         perpetual: false,
         requestedUntil: dateStr ? dateStrToApiIso(dateStr) : undefined,
       };
@@ -152,6 +148,10 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
               setSubmitSummaryError(display.description);
               return;
             }
+            if (display.fieldErrors.justification) {
+              setSubmitSummaryError(t("requestForm.errJustificationRequired"));
+              return;
+            }
             if (err.is("validation") || err.is("conflict")) {
               setSubmitSummaryError(display.description);
               return;
@@ -163,12 +163,24 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
     );
   };
 
-  if (!me || catalogQuery.isLoading) {
+  if (!me || (hasDraftItems && !catalogLoaded)) {
     return (
       <div className="stack">
         <RequestStepHeader step={3} />
         <Panel>
-          <SkeletonRows rows={4} />
+          {recipientSettingsError || catalogError ? (
+            <BlockErrorState
+              onRetry={() => {
+                if (recipientSettingsError) {
+                  void settingsQuery.refetch();
+                } else {
+                  void retryCatalog();
+                }
+              }}
+            />
+          ) : (
+            <SkeletonRows rows={4} />
+          )}
         </Panel>
       </div>
     );
@@ -249,6 +261,8 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
                   <div className="col gap-ui-12">
                     {sendableItems.map((item) => {
                       const perpetual = isItemPerpetual(item.term);
+                      const level = levelFor(item);
+                      const covered = catalogItemsById.get(item.entitlementId)?.covered;
                       const expiryStr = resolveItemExpiryDateStr(item);
                       const itemError = itemErrorsById[item.entitlementId];
                       const durationText = perpetual
@@ -292,6 +306,16 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
                                     ? item.owners.map((o) => o.fullName).join(", ")
                                     : t("catalog.ownersAdmins")}
                                 </span>
+                                {level ? (
+                                  <span className="sm mu">
+                                    {t("common.accessLevelValue", {
+                                      level: accessLevelLabel(level, t),
+                                    })}
+                                  </span>
+                                ) : null}
+                                {covered && covered.level === level ? (
+                                  <CoverageBadge covered={covered} />
+                                ) : null}
                                 {itemError ? (
                                   <span className="hint err-tx">{itemError}</span>
                                 ) : null}

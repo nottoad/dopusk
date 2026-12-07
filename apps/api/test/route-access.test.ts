@@ -10,8 +10,10 @@ import {
   ROUTES,
   type RouteAccess,
   type RouteKey,
+  sshCertificateListResponseSchema,
 } from "@dopusk/contract";
 import { parseApiMarkdownRoutes } from "@dopusk/contract/testing";
+import { getSettingsState } from "@dopusk/core";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -47,6 +49,8 @@ const CALLER_ACCESS: Record<string, RouteAccess> = {
   "author (before decision on item)": "requester",
   "current step approver (not author, not beneficiary, not prior step)": "approver",
   "admin, owner, holder": "holder_or_owner_or_admin",
+  "holder, admin": "holder_or_admin",
+  holder: "holder",
   "holder of term grant": "holder",
   "requester, admin": "requester_or_admin",
 };
@@ -83,6 +87,7 @@ function expectedOutcome(access: RouteAccess, role: Role, kind: TargetKind): "al
     case "request_visibility":
     case "approver":
     case "holder_or_owner_or_admin":
+    case "holder_or_admin":
     case "requester_or_admin":
       if (role === "admin") return "allow";
       return kind === "mine" ? "allow" : "deny";
@@ -92,23 +97,31 @@ function expectedOutcome(access: RouteAccess, role: Role, kind: TargetKind): "al
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-route-access-session-secret-32b",
   DOPUSK_OIDC_CLIENT_SECRET: "api-route-access-oidc-secret",
   KC_ROUTES_SECRET: "",
   GL_ROUTES_TOKEN: "",
+  KUBERNETES_ROUTES_TOKEN: "kubernetes-route-access-fixture",
 };
+
+const SSH_PUBLIC_KEY =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICPvTsncn4W5IrbtklgZR25SzHG5mOFy7Ldr9ahTNEp1";
+const SSH_CERTIFICATES = "/api/ssh/certificates";
 
 const TEST_YAML = `
 env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -128,6 +141,45 @@ systems:
     secrets:
       token: GL_ROUTES_TOKEN
     reconcileCeiling: observe
+  - code: kubernetes
+    name: Kubernetes
+    type: kubernetes
+    connection:
+      server: https://kubernetes.example.com
+      subject: { claim: sub, prefix: "oidc:" }
+      scope: { namespaces: [team-a] }
+    secrets:
+      tokenEnv: KUBERNETES_ROUTES_TOKEN
+    reconcileCeiling: observe
+  - code: ssh-lab
+    name: SSH lab
+    type: ssh-ca
+    connection:
+      caPublicKey: ${SSH_PUBLIC_KEY}
+    secrets:
+      caPrivateKeyEnv: SSH_ROUTES_CA_KEY
+    reconcileCeiling: "off"
+  - code: vpn
+    name: VPN
+    type: vpn
+    connection:
+      agentUrl: https://gateway.example.com
+      agentServerCertificates: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      agentClientCertificate: |
+        -----BEGIN CERTIFICATE-----
+        Zml4dHVyZQ==
+        -----END CERTIFICATE-----
+      endpoints:
+        wg:
+          protocol: wireguard
+          addressPool: 192.0.2.0/24
+          publicAddress: vpn.example.com:51820
+          routes: [198.51.100.0/24]
+    secrets:
+      agentClientKeyEnv: VPN_ROUTES_MTLS_KEY
 notify:
   channels:
     - name: test-log
@@ -460,6 +512,8 @@ describe("Route access matrix over the contract", () => {
           .executeTakeFirstOrThrow()
       ).id;
     const kcId = await systemId("keycloak");
+    const glId = await systemId("gitlab");
+    const sshId = await systemId("ssh-lab");
     await db
       .updateTable("target_system")
       .set({
@@ -524,21 +578,84 @@ describe("Route access matrix over the contract", () => {
     await addPerson("left", { role: "user", status: "disabled" });
     await addPerson("drifter", {});
     await addPerson("linkable", {});
+    await addPerson("manualLinkTarget", {});
     await addPerson("retryHolder", {});
     await addPerson("closeHolder", {});
     await addPerson("newcomer", { status: "pending" });
+    await addPerson("mergeTarget", {});
+    await addPerson("mergeSource", {});
+
+    const vpnId = await systemId("vpn");
+    const { id: vpnEntitlement } = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: vpnId,
+        code: "routes-vpn",
+        name: "Routes VPN",
+        external_ref: { object: "wg" },
+        is_requestable: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    ids.entVpn = vpnEntitlement;
+    for (const [index, holder] of ["employee", "owner", "other", "admin"].entries()) {
+      const { id: grantId } = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: ids[holder] ?? "",
+          entitlement_id: vpnEntitlement,
+          origin: "bootstrap",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`vpnGrant-${holder}`] = grantId;
+      const { id: deviceId } = await db
+        .insertInto("vpn_device")
+        .values({
+          grant_id: grantId,
+          person_id: ids[holder] ?? "",
+          system_id: vpnId,
+          endpoint: "wg",
+          protocol: "wireguard",
+          name: "Routes VPN device",
+          origin: "browser",
+          public_key: Buffer.alloc(32, index + 3).toString("base64"),
+          address: `192.0.2.${index + 10}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`vpnDevice-${holder}`] = deviceId;
+      await db
+        .insertInto("vpn_profile_pickup")
+        .values({
+          device_id: deviceId,
+          person_id: ids[holder] ?? "",
+          sealed: Buffer.alloc(1150, 2),
+          expires_at: new Date(now.getTime() + 300_000),
+        })
+        .execute();
+    }
 
     const addEntitlement = async (
       key: string,
-      values: { termPolicy?: "class" | "fixed" | "perpetual"; owner?: string },
+      values: { termPolicy?: "class" | "fixed" | "perpetual"; owner?: string; levels?: boolean },
     ) => {
       const ent = await db
         .insertInto("entitlement")
         .values({
-          system_id: kcId,
+          system_id: values.levels ? glId : kcId,
           code: `routes-${key.toLowerCase()}`,
           name: `Routes ${key}`,
-          external_ref: JSON.stringify({ object: `/routes-${key.toLowerCase()}` }),
+          external_ref: JSON.stringify(
+            values.levels
+              ? {
+                  object: `group:routes-${key.toLowerCase()}`,
+                  level: "developer",
+                  maxLevel: "maintainer",
+                }
+              : { object: `/routes-${key.toLowerCase()}` },
+          ),
           term_policy: values.termPolicy ?? "class",
           ...(values.termPolicy === "fixed" ? { default_term_days: 30, max_term_days: 90 } : {}),
         })
@@ -561,6 +678,19 @@ describe("Route access matrix over the contract", () => {
     await addEntitlement("entTerm", { termPolicy: "fixed" });
     await addEntitlement("entFail", {});
     await addEntitlement("entDrift", {});
+    await addEntitlement("entLevelOwned", { levels: true });
+    await addEntitlement("entLevelForeign", { levels: true });
+    const sshEntitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: sshId,
+        code: "lab-deploy",
+        name: "Lab deploy",
+        external_ref: { object: "lab.deploy" },
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    ids.entSsh = sshEntitlement.id;
 
     const addRequest = async (
       key: string,
@@ -618,7 +748,7 @@ describe("Route access matrix over the contract", () => {
       key: string,
       person: string,
       entitlement: string,
-      opts: { status?: "active" | "failed"; expiresAt?: Date } = {},
+      opts: { status?: "active" | "failed"; expiresAt?: Date; level?: string } = {},
     ) => {
       const grant = await db
         .insertInto("access_grant")
@@ -629,6 +759,7 @@ describe("Route access matrix over the contract", () => {
           status: opts.status ?? "active",
           valid_from: new Date(now.getTime() - 10 * DAY_MS),
           expires_at: opts.expiresAt ?? null,
+          level: opts.level ?? null,
         })
         .returning("id")
         .executeTakeFirstOrThrow();
@@ -643,6 +774,12 @@ describe("Route access matrix over the contract", () => {
     });
     await addGrant("grantRetry", "retryHolder", "entFail", { status: "failed" });
     await addGrant("grantClose", "closeHolder", "entFail", { status: "failed" });
+    await addGrant("grantLevelHolder", "employee", "entLevelForeign", { level: "developer" });
+    await addGrant("grantLevelForeign", "other", "entLevelForeign", { level: "developer" });
+    await addGrant("grantLevelOwned", "other", "entLevelOwned", { level: "developer" });
+    for (const role of ROLES) {
+      await addGrant(`ssh-${role}`, role, "entSsh");
+    }
 
     const task = await db
       .insertInto("outbox_task")
@@ -658,11 +795,16 @@ describe("Route access matrix over the contract", () => {
       .executeTakeFirstOrThrow();
     ids.taskEmp = task.id;
 
-    const addAccount = async (key: string, person: string | null, email: string) => {
+    const addAccount = async (
+      key: string,
+      person: string | null,
+      email: string,
+      systemId = kcId,
+    ) => {
       const account = await db
         .insertInto("external_account")
         .values({
-          system_id: kcId,
+          system_id: systemId,
           external_id: `kc-${key}`,
           login: `routes.${key}`,
           person_id: person === null ? null : (ids[person] ?? ""),
@@ -673,7 +815,7 @@ describe("Route access matrix over the contract", () => {
       await db
         .insertInto("external_object")
         .values({
-          system_id: kcId,
+          system_id: systemId,
           kind: "account",
           external_id: `kc-${key}`,
           name: `routes.${key}`,
@@ -686,6 +828,7 @@ describe("Route access matrix over the contract", () => {
     await addAccount("accOther", "other", "routes.other@example.com");
     await addAccount("accDrifter", "drifter", "routes.drifter@example.com");
     await addAccount("accUnlinked", null, "routes.linkable@example.com");
+    await addAccount("accManual", null, "", glId);
     await db
       .insertInto("external_object")
       .values({
@@ -790,10 +933,39 @@ describe("Route access matrix over the contract", () => {
     });
     const any = (path: string, body?: Probe["body"]): ProbeSet =>
       same({ kind: "any", path, ...(body === undefined ? {} : { body }) });
+    const requestSsh = (role: Role): Probe => ({
+      kind: "mine",
+      path: SSH_CERTIFICATES,
+      body: {
+        system: "ssh-lab",
+        publicKey: SSH_PUBLIC_KEY,
+        grantIds: [Number(id(`ssh-${role}`))],
+      },
+    });
+    const vpnHolderOrAdmin = (pathFor: (holder: string) => string): ProbeSet => ({
+      employee: [
+        { kind: "mine", path: pathFor("employee") },
+        { kind: "foreign", path: pathFor("owner") },
+      ],
+      owner: [
+        { kind: "mine", path: pathFor("owner") },
+        { kind: "foreign", path: pathFor("employee") },
+      ],
+      admin: [{ kind: "foreign", path: pathFor("other") }],
+    });
+
+    const vpnPickup = (holder: string) => `/api/vpn/devices/${id(`vpnDevice-${holder}`)}/pickup`;
 
     probes = {
       "probes.healthz": any("/healthz"),
       "probes.readyz": any("/readyz"),
+      "ssh.create": {
+        employee: [requestSsh("employee")],
+        owner: [requestSsh("owner")],
+        admin: [requestSsh("admin")],
+      },
+      "ssh.list": any(SSH_CERTIFICATES),
+      "auth.providers": any("/api/auth/providers"),
       "auth.handler": any("/api/auth/get-session"),
       "me.get": any("/api/me"),
       "me.update": any("/api/me", { locale: "en" }),
@@ -811,6 +983,7 @@ describe("Route access matrix over the contract", () => {
       },
 
       "catalog.list": any("/api/catalog"),
+      "catalog.tags": any("/api/catalog/tags"),
       "catalog.get": any(`/api/catalog/${id("entOwn")}`),
       "entitlements.holders": {
         employee: [{ kind: "foreign", path: `/api/entitlements/${id("entOwn")}/holders` }],
@@ -821,6 +994,7 @@ describe("Route access matrix over the contract", () => {
         admin: [{ kind: "foreign", path: `/api/entitlements/${id("entForeign")}/holders` }],
       },
       "adminCatalog.list": any("/api/admin/catalog"),
+      "adminCatalog.tags": any("/api/admin/catalog/tags"),
       "adminEntitlements.get": {
         employee: [{ kind: "foreign", path: `/api/admin/entitlements/${id("entOwn")}` }],
         owner: [
@@ -853,6 +1027,9 @@ describe("Route access matrix over the contract", () => {
       ),
       "adminEntitlements.delete": any(`/api/admin/entitlements/${id("entDel")}`),
       "adminEntitlements.apply": any(`/api/admin/entitlements/${id("entMut")}/apply`),
+      "adminEntitlements.setCovers": any(`/api/admin/entitlements/${id("entMut")}/covers`, {
+        entitlementIds: [],
+      }),
       "adminEntitlements.setOwners": any(`/api/admin/entitlements/${id("entMut")}/owners`, {
         personIds: [Number(id("other"))],
       }),
@@ -861,6 +1038,7 @@ describe("Route access matrix over the contract", () => {
       }),
       "systems.list": any("/api/systems"),
       "systems.icon": any("/api/systems/keycloak/icon"),
+      "systems.sshCa": any("/api/systems/ssh-lab/ssh-ca"),
 
       "requests.create": any("/api/requests", {
         justification: "Route access matrix",
@@ -961,6 +1139,39 @@ describe("Route access matrix over the contract", () => {
           },
         ],
       },
+      "grants.changeLevel": {
+        employee: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("grantLevelForeign")}/level`,
+            body: { level: "reporter", justification: "Adjust access" },
+          },
+          {
+            kind: "mine",
+            path: `/api/grants/${id("grantLevelHolder")}/level`,
+            body: { level: "reporter", justification: "Adjust access" },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("grantLevelForeign")}/level`,
+            body: { level: "reporter", justification: "Adjust access" },
+          },
+          {
+            kind: "mine",
+            path: `/api/grants/${id("grantLevelOwned")}/level`,
+            body: { level: "reporter", justification: "Adjust access" },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("grantLevelForeign")}/level`,
+            body: { level: "reporter", justification: "Adjust access" },
+          },
+        ],
+      },
       "grants.extend": {
         employee: [
           {
@@ -989,11 +1200,41 @@ describe("Route access matrix over the contract", () => {
       },
       "grants.retry": any(`/api/grants/${id("grantRetry")}/retry`),
       "grants.close": any(`/api/grants/${id("grantClose")}/close`),
+      "vpn.sendProfile": vpnHolderOrAdmin(
+        (holder) => `/api/grants/${id(`vpnGrant-${holder}`)}/vpn-profile`,
+      ),
+      "vpn.pickupProfile": {
+        employee: [
+          { kind: "foreign", path: vpnPickup("other") },
+          { kind: "mine", path: vpnPickup("employee") },
+        ],
+        owner: [
+          { kind: "foreign", path: vpnPickup("other") },
+          { kind: "mine", path: vpnPickup("owner") },
+        ],
+        admin: [
+          { kind: "foreign", path: vpnPickup("other") },
+          { kind: "mine", path: vpnPickup("admin") },
+        ],
+      },
+      "vpn.grantDevices": vpnHolderOrAdmin(
+        (holder) => `/api/grants/${id(`vpnGrant-${holder}`)}/devices`,
+      ),
+      "vpn.personDevices": any(`/api/people/${id("employee")}/vpn-devices`),
+      "vpn.revokeDevice": vpnHolderOrAdmin(
+        (holder) => `/api/vpn/devices/${id(`vpnDevice-${holder}`)}`,
+      ),
 
       "people.list": any("/api/people"),
       "adminPeople.update": any(`/api/admin/people/${id("other")}`, { team: "Platform" }),
       "people.get": any(`/api/people/${id("other")}`),
       "people.reactivate": any(`/api/people/${id("other")}/reactivate`),
+      "people.mergePreview": any(
+        `/api/people/${id("mergeTarget")}/merge-preview?sourceId=${id("mergeSource")}`,
+      ),
+      "people.merge": any(`/api/people/${id("mergeTarget")}/merge`, {
+        sourceId: Number(id("mergeSource")),
+      }),
       "onboarding.create": any("/api/onboarding", {
         login: "routes.hire",
         fullName: "Routes Hire",
@@ -1040,18 +1281,44 @@ describe("Route access matrix over the contract", () => {
       "reconcile.summary": any("/api/reconcile/summary"),
       "drift.accept": any(`/api/drift/${id("driftAccept")}/accept`),
       "drift.enforce": any(`/api/drift/${id("driftEnforce")}/enforce`),
+      "drift.enforceAccount": any(`/api/drift/accounts/${id("accDrifter")}/enforce`),
       "externalAccounts.link": any(`/api/external-accounts/${id("accUnlinked")}/link`, {
         personId: Number(id("linkable")),
       }),
 
+      "adminExternalAccounts.lookup": any(
+        "/api/admin/external-accounts?system=gitlab&login=routes.accManual",
+      ),
+      "adminExternalAccounts.link": any(`/api/admin/external-accounts/${id("accManual")}/link`, {
+        personId: Number(id("manualLinkTarget")),
+      }),
+      "adminExternalAccounts.unlink": any(
+        `/api/admin/external-accounts/${id("accManual")}/link?personId=${id("manualLinkTarget")}`,
+      ),
+
       "settings.effective": any("/api/settings/effective"),
       "adminSettings.get": any("/api/admin/settings"),
       "adminSettings.update": any("/api/admin/settings", async () => {
-        const rows = await db.selectFrom("setting").select("revision").execute();
         return {
           settings: { autoCancelDays: 21 },
-          revision: Math.max(1, ...rows.map((row) => row.revision)),
+          revision: (await getSettingsState(db)).revision,
         };
+      }),
+
+      "hierarchy.get": any("/api/admin/hierarchy"),
+      "hierarchy.update": any("/api/admin/hierarchy", async () => {
+        const row = await db
+          .selectFrom("setting")
+          .select("revision")
+          .where("key", "=", "hierarchy")
+          .executeTakeFirst();
+        return {
+          systems: { keycloak: { patterns: ["{app}-{role}"] } },
+          revision: row?.revision ?? 1,
+        };
+      }),
+      "hierarchy.preview": any("/api/admin/hierarchy/preview", {
+        systems: { keycloak: { patterns: ["{app}-{role}"] } },
       }),
 
       "setup.get": any("/api/admin/setup"),
@@ -1084,8 +1351,145 @@ describe("Route access matrix over the contract", () => {
     );
   }
 
-  it("runs the api with empty connector secrets", () => {
-    expect(config.secrets.connectors).toEqual({});
+  it("runs the api with empty connector secrets", async () => {
+    expect(Object.keys(config.secrets.connectors)).toEqual([]);
+
+    const body = {
+      system: "kubernetes",
+      code: "routes-kubernetes",
+      name: "Routes Kubernetes",
+      approvalClass: "standard",
+      termPolicy: "class",
+      isRequestable: false,
+      reconcileMode: "observe",
+    };
+    const create = (object: string) =>
+      call("adminEntitlements.create", "admin", {
+        kind: "any",
+        path: "/api/admin/entitlements",
+        body: { ...body, externalRef: { object, level: "view", maxLevel: "edit" } },
+      });
+
+    expect((await create("ns:team-a")).status).toBe(201);
+    const denied = await create("ns:team-b");
+    expect(denied.status).toBe(422);
+    expect(errorEnvelopeSchema.parse(await denied.json())).toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "externalRef.object" }] },
+    });
+  });
+
+  it("refuses SSH issuance for a foreign grant even when the caller is an admin", async () => {
+    for (const role of ["employee", "admin"] as const) {
+      const response = await app.handle(
+        new Request(`http://localhost${SSH_CERTIFICATES}`, {
+          method: "POST",
+          headers: { cookie: cookies[role], "content-type": "application/json" },
+          body: JSON.stringify({
+            system: "ssh-lab",
+            publicKey: SSH_PUBLIC_KEY,
+            grantIds: [Number(ids[`ssh-${role}`]), Number(ids["ssh-owner"])],
+          }),
+        }),
+      );
+      expect(response.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(await response.json())).toMatchObject({
+        code: "forbidden",
+        details: { reason: "holder_only" },
+      });
+    }
+    const queued = await db
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("operation", "=", "issue_ssh_certificate")
+      .where("status", "=", "queued")
+      .execute();
+    expect(queued).toEqual([]);
+  });
+
+  it("limits SSH history to the signed-in holder and reserves explicit filters for admin", async () => {
+    const { id: systemId } = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "ssh-lab")
+      .executeTakeFirstOrThrow();
+    const now = clock.now();
+    for (const [role, serial] of [
+      ["employee", "9007199254740993"],
+      ["owner", "9007199254740994"],
+    ] as const) {
+      const personId = ids[role] ?? "";
+      const { id: taskId } = await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "issue_ssh_certificate",
+          person_id: personId,
+          requested_by: personId,
+          system_id: systemId,
+          idempotency_key: `routes-ssh-history-${serial}`,
+          status: "done",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("ssh_certificate")
+        .values({
+          serial,
+          task_id: taskId,
+          system_id: systemId,
+          person_id: personId,
+          key_type: "ssh-ed25519",
+          key_fingerprint: "SHA256:user-key",
+          ca_fingerprint: "SHA256:ca-key",
+          public_key: SSH_PUBLIC_KEY,
+          principals: ["lab.deploy"],
+          key_id: `dopusk:routes.${role}:${serial}`,
+          valid_after: now,
+          valid_before: new Date(now.getTime() + 3_600_000),
+          certificate: "example certificate",
+          issued_at: now,
+        })
+        .execute();
+    }
+
+    const own = await callDirect("GET", SSH_CERTIFICATES, "employee");
+    expect(own.status).toBe(200);
+    expect(
+      sshCertificateListResponseSchema.parse(await own.json()).items.map((item) => item.serial),
+    ).toEqual(["9007199254740993"]);
+    const adminOwn = await callDirect("GET", SSH_CERTIFICATES, "admin");
+    expect(adminOwn.status).toBe(200);
+    expect(sshCertificateListResponseSchema.parse(await adminOwn.json()).items).toEqual([]);
+    for (const filter of [`person=${ids.owner}`, "system=ssh-lab", "serial=9007199254740994"]) {
+      const forbidden = await callDirect("GET", `${SSH_CERTIFICATES}?${filter}`, "employee");
+      expect(forbidden.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(await forbidden.json()).details?.reason).toBe(
+        "admin_required",
+      );
+    }
+
+    const lookup = await callDirect(
+      "GET",
+      `${SSH_CERTIFICATES}?person=${ids.owner}&system=ssh-lab&serial=9007199254740994`,
+      "admin",
+    );
+    expect(lookup.status).toBe(200);
+    expect(
+      sshCertificateListResponseSchema.parse(await lookup.json()).items.map((item) => item.serial),
+    ).toEqual(["9007199254740994"]);
+
+    const first = await callDirect("GET", `${SSH_CERTIFICATES}?system=ssh-lab&limit=1`, "admin");
+    const page = sshCertificateListResponseSchema.parse(await first.json());
+    expect(page.nextCursor).toBe("9007199254740994");
+    const second = await callDirect(
+      "GET",
+      `${SSH_CERTIFICATES}?system=ssh-lab&limit=1&cursor=${page.nextCursor}`,
+      "admin",
+    );
+    expect(sshCertificateListResponseSchema.parse(await second.json())).toMatchObject({
+      items: [{ serial: "9007199254740993" }],
+      nextCursor: null,
+    });
   });
 
   it("documents every contract route in docs/API.md with the caller the contract enforces", () => {
@@ -1111,6 +1515,26 @@ describe("Route access matrix over the contract", () => {
     expect(mismatches).toEqual([]);
   });
 
+  it("allows all signed-in callers to list public tags and only admins to list admin tags", async () => {
+    for (const [path, statuses] of [
+      ["/api/catalog/tags", [401, 200, 200, 200]],
+      ["/api/admin/catalog/tags", [401, 403, 403, 200]],
+    ] as const) {
+      const actual = await Promise.all(
+        [undefined, ...ROLES].map((role) =>
+          app
+            .handle(
+              new Request(`http://localhost${path}`, {
+                headers: role === undefined ? {} : { cookie: cookies[role] },
+              }),
+            )
+            .then((response) => response.status),
+        ),
+      );
+      expect(actual).toEqual([...statuses]);
+    }
+  });
+
   it("scopes the owner's catalog and approval queue to the owner's own resources", async () => {
     const own = Number(ids.entOwn);
 
@@ -1129,7 +1553,32 @@ describe("Route access matrix over the contract", () => {
     expect(queue.noApprover).toBeUndefined();
   });
 
+  it("denies a browser VPN profile order from an admin who does not hold the grant", async () => {
+    const response = await call("vpn.sendProfile", "admin", {
+      kind: "foreign",
+      path: `/api/grants/${ids["vpnGrant-other"]}/vpn-profile`,
+      body: {
+        delivery: "download",
+        deviceName: "Browser device",
+        devicePublicKey: Buffer.alloc(32, 5).toString("base64"),
+        recipientKey: Buffer.alloc(1216, 5).toString("base64url"),
+      },
+    });
+    expect(response.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(await response.json())).toMatchObject({
+      code: "forbidden",
+      details: { reason: "vpn_download_holder_only" },
+    });
+  });
+
   it("serves every route under employee, owner and admin exactly as docs/API.md allows", async () => {
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: ids.entLevelOwned ?? "", person_id: ids.owner ?? "" },
+        { entitlement_id: ids.entVpn ?? "", person_id: ids.owner ?? "" },
+      ])
+      .execute();
     const failures: string[] = [];
     for (const route of Object.keys(ROUTES) as RouteKey[]) {
       if (route === "people.reactivate") {
@@ -1150,8 +1599,10 @@ describe("Route access matrix over the contract", () => {
           const label = `${route} as ${role} (${probe.kind} ${probe.path})`;
           if (expected === "deny") {
             const envelope = errorEnvelopeSchema.safeParse(await res.json().catch(() => null));
-            if (res.status !== 403 || envelope.data?.code !== "forbidden") {
-              failures.push(`${label}: expected 403 forbidden, got ${res.status}`);
+            const [status, code] =
+              route === "vpn.pickupProfile" ? [404, "not_found"] : [403, "forbidden"];
+            if (res.status !== status || envelope.data?.code !== code) {
+              failures.push(`${label}: expected ${status} ${code}, got ${res.status}`);
             }
           } else if (res.status >= 300 && res.status !== 304) {
             failures.push(`${label}: expected success, got ${res.status} ${await res.text()}`);

@@ -11,7 +11,10 @@ export function countByPackage(log: string): Map<string, TestCounts> {
   let currentPkg = "other";
 
   for (const line of log.split(/\r?\n/)) {
-    const fileMatch = line.match(/^((?:apps|packages)\/[^/]+|scripts)\//);
+    // Bun repeats the failed tests in a footer after the file results.
+    if (/^\d+ tests? failed:$/.test(line)) break;
+
+    const fileMatch = line.match(/^(?:##\[group\])?((?:apps|packages)\/[^/]+|scripts)\//);
     if (fileMatch?.[1]) {
       currentPkg = fileMatch[1];
       if (!byPkg.has(currentPkg)) {
@@ -57,7 +60,7 @@ if (import.meta.main) {
     .map(([pkg, counts]) => `| \`${pkg}\` | ${counts.pass} | ${counts.fail} |`);
 
   const md = [
-    "## Backend tests (`bun test --coverage`)",
+    "## Backend test results",
     "",
     "| Package | Pass | Fail |",
     "|---|---:|---:|",

@@ -13,18 +13,20 @@ import {
   AUDIT_OBJECT_TYPE,
   audit,
   flushTransactionAuditLogs,
-  isProtectedAccount,
-  normalizeProtectedAccounts,
+  getConnectorSchema,
+  isDriftAccountProtected,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
   type OutboxFailureInfo,
   type OutboxRegistry,
   resolveEffectiveReconcileMode,
+  snapshotGroupEnforceBlock,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
 import type { DopuskDatabase, Json } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
 import { toTaskError } from "./common";
-import { loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
   Parameters<ReturnType<DopuskDatabase["transaction"]>["execute"]>[0]
@@ -158,17 +160,29 @@ export function registerResolveDriftHandler(
           .where("entitlement.id", "=", drift.entitlement_id)
           .executeTakeFirstOrThrow();
 
+        const systemConfig = deps.config.systems.find(
+          (entry) => entry.code === entitlement.system_code,
+        );
+        const connection =
+          systemConfig?.type === entitlement.connector_type ? systemConfig.connection : undefined;
+        const schema = getConnectorSchema(entitlement.connector_type, connection);
+
         if (requestedBy === null) {
-          const systemConfig = deps.config.systems.find(
-            (entry) => entry.code === entitlement.system_code,
-          );
           const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
           const effective = resolveEffectiveReconcileMode({
             entitlementMode: entitlement.reconcile_mode,
             systemCeiling,
             globalCeiling: deps.config.reconcileCeiling,
           });
-          if (effective.mode !== "enforce") {
+          const reason =
+            effective.reason ??
+            (await snapshotGroupEnforceBlock(
+              trx,
+              systemConfig && getConnectorSchema(systemConfig.type, systemConfig.connection),
+              entitlement.system_id,
+              entitlement.external_ref,
+            ));
+          if (reason) {
             await audit(
               trx,
               SYSTEM_ACTOR,
@@ -178,7 +192,7 @@ export function registerResolveDriftHandler(
                 objectId: Number(drift.id),
                 details: {
                   mode: "automatic",
-                  skipReason: effective.reason,
+                  skipReason: reason,
                   operation: "resolve_drift",
                   taskId: Number(task.id),
                   entitlementId: Number(entitlement.id),
@@ -188,7 +202,7 @@ export function registerResolveDriftHandler(
                   systemCode: entitlement.system_code,
                   systemName: entitlement.system_name,
                   systemCeiling,
-                  effectiveMode: effective.mode,
+                  effectiveMode: effective.mode === "enforce" ? "observe" : effective.mode,
                   ...(deps.config.reconcileCeiling !== undefined
                     ? { globalCeiling: deps.config.reconcileCeiling }
                     : {}),
@@ -196,7 +210,7 @@ export function registerResolveDriftHandler(
               },
               { clock: ctx.clock, secretValues },
             );
-            return { status: "skipped", result: "noop" as const, reason: effective.reason };
+            return { status: "skipped", result: "noop" as const, reason };
           }
         }
 
@@ -215,22 +229,23 @@ export function registerResolveDriftHandler(
           });
         }
 
-        const [snapshotAccount, defaults] = await Promise.all([
-          trx
-            .selectFrom("external_object")
-            .select("attrs")
-            .where("system_id", "=", entitlement.system_id)
-            .where("kind", "=", "account")
-            .where("parent_external_id", "=", "")
-            .where("external_id", "=", account.external_id)
-            .executeTakeFirst(),
-          loadDefaultProtectedAccounts(trx, deps.config, entitlement.system_id, ctx.clock),
-        ]);
+        const snapshotAccount = await trx
+          .selectFrom("external_object")
+          .select("attrs")
+          .where("system_id", "=", entitlement.system_id)
+          .where("kind", "=", "account")
+          .where("parent_external_id", "=", "")
+          .where("external_id", "=", account.external_id)
+          .executeTakeFirst();
         const snapshotEmail = extractSnapshotEmail(snapshotAccount?.attrs);
         if (
-          defaults.tokenAccountExternalIds.has(account.external_id) ||
-          (entitlement.connector_type === "gitlab" &&
-            isProtectedAccount(account, snapshotEmail, normalizeProtectedAccounts(["root"])))
+          isDriftAccountProtected({
+            account,
+            snapshotAttrs: snapshotAccount?.attrs,
+            snapshotEmail,
+            protectedAccounts: schema?.membershipProtectedAccounts,
+            connection,
+          })
         ) {
           throw new TaskError(
             "permanent",
@@ -312,7 +327,11 @@ export function registerResolveDriftHandler(
           const tokenIdentifiers = await readConnectorTokenIdentifiers(connector);
           if (
             tokenIdentifiers.length > 0 &&
-            isProtectedAccount(account, snapshotEmail, normalizeProtectedAccounts(tokenIdentifiers))
+            matchesAccountIdentifierSet(
+              account,
+              snapshotEmail,
+              normalizeAccountIdentifiers(tokenIdentifiers),
+            )
           ) {
             throw new TaskError(
               "permanent",

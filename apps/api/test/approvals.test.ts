@@ -1,10 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
+  adminSettingsResponseSchema,
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
   errorEnvelopeSchema,
   itemDecisionResponseSchema,
+  personCardSchema,
+  requestDetailSchema,
+  updateAdminSettingsResponseSchema,
 } from "@dopusk/contract";
 import { type Actor, AUDIT_ACTION, getSettingsState, updateAdminSettings } from "@dopusk/core";
 import {
@@ -27,8 +31,6 @@ blockOutboundNetwork();
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-approvals-session-secret-32-bytes",
@@ -40,8 +42,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -138,6 +145,8 @@ describe("Approvals HTTP API (/api/approvals, /api/request-items/:id/decision)",
     await seedActor("user1", "api.appr.user1", "Anna User", "user");
     await seedActor("user2", "api.appr.user2", "Roman User", "user");
     await seedActor("user3", "api.appr.user3", "Ivan User", "user");
+    await seedActor("requester", "api.appr.requester", "Nadia Requester", "user");
+    await seedActor("recipient", "api.appr.recipient", "Max Recipient", "user");
 
     const seedEnt = async (
       code: string,
@@ -262,6 +271,10 @@ describe("Approvals HTTP API (/api/approvals, /api/request-items/:id/decision)",
     expect(ownerList.status).toBe(200);
     const ownerParsed = approvalsListResponseSchema.parse(ownerList.body);
     expect(ownerParsed.items.map((i) => i.itemId)).toEqual([stdItemId]);
+    expect(ownerParsed.items[0]).toMatchObject({
+      author: { canOpenCard: false },
+      beneficiary: { canOpenCard: false },
+    });
 
     // Owner cannot decide privileged item
     const ownerPriv = await call("POST", `/api/request-items/${privItemId}/decision`, "owner1", {
@@ -515,5 +528,340 @@ describe("Approvals HTTP API (/api/approvals, /api/request-items/:id/decision)",
         )
       ).revision;
     }
+  });
+
+  it("persists the owner auto-approval flag through the admin settings API", async () => {
+    const before = await call("GET", "/api/admin/settings", "admin1");
+    const initial = adminSettingsResponseSchema.parse(before.body);
+    expect(initial.settings.approvals.autoApproveOwnerRequests).toBe(false);
+    const save = await call("PUT", "/api/admin/settings", "admin1", {
+      revision: initial.revision,
+      settings: { approvals: { autoApproveOwnerRequests: true } },
+    });
+    expect(save.status).toBe(200);
+    const updated = updateAdminSettingsResponseSchema.parse(save.body);
+    expect(updated.revision).toBe(initial.revision + 1);
+    expect(updated.settings.approvals).toEqual({
+      ...initial.settings.approvals,
+      autoApproveOwnerRequests: true,
+    });
+    const after = await call("GET", "/api/admin/settings", "admin1");
+    expect(adminSettingsResponseSchema.parse(after.body).settings.approvals).toEqual(
+      updated.settings.approvals,
+    );
+    const reset = await call("PUT", "/api/admin/settings", "admin1", {
+      revision: updated.revision,
+      settings: { approvals: { autoApproveOwnerRequests: false } },
+    });
+    expect(reset.status).toBe(200);
+    expect(updateAdminSettingsResponseSchema.parse(reset.body).settings.approvals).toEqual(
+      initial.settings.approvals,
+    );
+  });
+
+  it.each([
+    { name: "setting off", enabled: false, ownership: "system" },
+    { name: "system owner", enabled: true, ownership: "system", auto: true },
+    { name: "access owner", enabled: true, ownership: "access", auto: true },
+    { name: "privileged access", enabled: true, ownership: "system", privileged: true },
+    { name: "request for self", enabled: true, ownership: "system", self: true },
+    { name: "different system", enabled: true, ownership: "none" },
+    { name: "two steps", enabled: true, ownership: "system", auto: true, twoSteps: true },
+  ])("applies owner request auto-approval: $name", async (scenario) => {
+    const slug = scenario.name.replaceAll(" ", "-");
+    const ownerId = String(actors.owner1?.personId);
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: slug, name: scenario.name, connector_type: "keycloak", mark: 1 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: slug,
+        name: scenario.name,
+        external_ref: JSON.stringify({ object: `/${slug}` }),
+        approval_class: scenario.privileged ? "privileged" : "standard",
+        is_requestable: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    if (scenario.ownership === "system") {
+      await db
+        .insertInto("system_owner")
+        .values({ system_id: system.id, person_id: ownerId })
+        .execute();
+    }
+    if (scenario.ownership === "access") {
+      await db
+        .insertInto("entitlement_owner")
+        .values({ entitlement_id: entitlement.id, person_id: ownerId })
+        .execute();
+    }
+    const value = JSON.stringify({
+      standardMode: scenario.twoSteps ? "owner_then_admin" : "owner_or_admin",
+      privilegedRequired: 1,
+      autoApproveOwnerRequests: scenario.enabled,
+    });
+    await db
+      .insertInto("setting")
+      .values({
+        key: "approvals",
+        value,
+        updated_at: clock.now(),
+        updated_by: String(actors.admin1?.personId),
+      })
+      .onConflict((conflict) => conflict.column("key").doUpdateSet({ value }))
+      .execute();
+
+    const created = await call("POST", "/api/requests", "owner1", {
+      beneficiaryId: scenario.self ? actors.owner1?.personId : actors.user2?.personId,
+      justification: "Project work",
+      items: [{ entitlementId: Number(entitlement.id) }],
+    });
+    expect(created.status).toBe(201);
+    const detail = requestDetailSchema.parse(created.body);
+    const [item] = detail.items;
+    if (!item) throw new Error("Missing request item");
+    const final = scenario.auto && !scenario.twoSteps;
+    expect(detail.status).toBe(final ? "in_progress" : "pending");
+    expect(item.status).toBe(final ? "approved" : "pending");
+    expect(item.decisions).toEqual(
+      scenario.auto
+        ? [
+            expect.objectContaining({
+              step: 1,
+              decision: "approved",
+              approver: expect.objectContaining({ id: Number(ownerId) }),
+            }),
+          ]
+        : [],
+    );
+    const grant = await db
+      .selectFrom("access_grant")
+      .select(["id", "status"])
+      .where("request_item_id", "=", String(item.id))
+      .executeTakeFirst();
+    const decisionPath = `/api/request-items/${item.id}/decision`;
+    if (!final) {
+      expect(grant).toBeUndefined();
+      const ownerDecision = await call("POST", decisionPath, "owner1", { decision: "approved" });
+      expect(ownerDecision.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(ownerDecision.body).details).toMatchObject({
+        reason: "own_request",
+      });
+    }
+    if (scenario.auto) {
+      const audit = await db
+        .selectFrom("audit_event")
+        .select(["actor_kind", "details"])
+        .where("action", "=", AUDIT_ACTION.DECISION_RECORDED)
+        .where("object_type", "=", "request_item")
+        .where("object_id", "=", String(item.id))
+        .executeTakeFirstOrThrow();
+      expect(audit).toMatchObject({
+        actor_kind: "system",
+        details: { reason: "owner_request_auto_approved", decision: "approved", step: 1 },
+      });
+    }
+    if (grant) {
+      expect(grant.status).toBe("pending");
+      const task = await db
+        .selectFrom("outbox_task")
+        .select("status")
+        .where("grant_id", "=", grant.id)
+        .where("operation", "=", "sync_grant")
+        .executeTakeFirstOrThrow();
+      expect(task.status).toBe("queued");
+    }
+    if (scenario.twoSteps) {
+      const queue = await call("GET", "/api/approvals", "admin1");
+      expect(approvalsListResponseSchema.parse(queue.body).items).toContainEqual(
+        expect.objectContaining({ itemId: item.id, step: 2 }),
+      );
+      const approved = await call("POST", decisionPath, "admin1", { decision: "approved" });
+      expect(approved.status).toBe(200);
+      expect(itemDecisionResponseSchema.parse(approved.body)).toMatchObject({
+        step: 2,
+        item: { status: "approved" },
+      });
+    }
+  });
+
+  describe("request participant card links", () => {
+    let standardRequest: Awaited<ReturnType<typeof submitRequest>>;
+    let privilegedRequest: Awaited<ReturnType<typeof submitRequest>>;
+    let initial: Awaited<ReturnType<typeof getSettingsState>>;
+
+    async function submitRequest(entitlementId: number) {
+      const created = await call("POST", "/api/requests", "requester", {
+        beneficiaryId: actors.recipient?.personId,
+        justification: "Access for the next rotation",
+        items: [{ entitlementId }],
+      });
+      expect(created.status).toBe(201);
+      return requestDetailSchema.parse(created.body);
+    }
+
+    beforeAll(async () => {
+      standardRequest = await submitRequest(stdEntId);
+      privilegedRequest = await submitRequest(privEnt2Id);
+      initial = await getSettingsState(db);
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        {
+          settings: { accessVisibility: "admins", approvals: { autoApproveOwnerRequests: true } },
+          revision: initial.revision,
+        },
+        { clock },
+      );
+    });
+
+    afterAll(async () => {
+      if (!initial) return;
+      const { revision } = await getSettingsState(db);
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        {
+          settings: {
+            accessVisibility: initial.settings.accessVisibility,
+            approvals: {
+              autoApproveOwnerRequests: initial.settings.approvals.autoApproveOwnerRequests,
+            },
+          },
+          revision,
+        },
+        { clock },
+      );
+    });
+
+    const noLinkException = {
+      author: { canOpenCard: false },
+      beneficiary: { canOpenCard: false },
+    };
+
+    it("links both people for the current and past manual approver", async () => {
+      const requestPath = `/api/requests/${standardRequest.id}`;
+      const owner = "owner1";
+      const expectedLinks = {
+        author: { id: standardRequest.author.id, canOpenCard: true },
+        beneficiary: { id: standardRequest.beneficiary.id, canOpenCard: true },
+      };
+      const [item] = standardRequest.items;
+      if (!item) throw new Error("Missing request item");
+      const queue = await call("GET", "/api/approvals", owner);
+      expect(queue.status).toBe(200);
+      expect(
+        approvalsListResponseSchema
+          .parse(queue.body)
+          .items.find(({ itemId }) => itemId === item.id),
+      ).toMatchObject(expectedLinks);
+
+      const pending = await call("GET", requestPath, owner);
+      expect(pending.status).toBe(200);
+      expect(pending.body).toMatchObject(expectedLinks);
+      expect(pending.body).not.toHaveProperty("items.0.timeline.0.actor.canOpenCard");
+
+      const decision = await call("POST", `/api/request-items/${item.id}/decision`, owner, {
+        decision: "rejected",
+        comment: "The requester should use a narrower access.",
+      });
+      expect(decision.status).toBe(200);
+
+      const closed = await call("GET", requestPath, owner);
+      expect(closed.status).toBe(200);
+      expect(closed.body).toMatchObject(expectedLinks);
+
+      const decided = await call("GET", "/api/approvals/decided", owner);
+      expect(decided.status).toBe(200);
+      expect(
+        approvalsDecidedResponseSchema
+          .parse(decided.body)
+          .items.find((entry) => entry.item.itemId === item.id)?.item,
+      ).toMatchObject(expectedLinks);
+    });
+
+    it("keeps cards readable and omits the link exception for outsiders and unrelated owners", async () => {
+      for (const { id } of [standardRequest.author, standardRequest.beneficiary]) {
+        const response = await call("GET", `/api/people/${id}`, "user3");
+        expect(response.status).toBe(200);
+        expect(personCardSchema.parse(response.body)).toMatchObject({
+          person: { id },
+          accessVisible: false,
+          grants: [],
+        });
+      }
+
+      for (const [requestId, viewer] of [
+        [standardRequest.id, "user3"],
+        [privilegedRequest.id, "owner1"],
+      ] as const) {
+        const response = await call("GET", `/api/requests/${requestId}`, viewer);
+        expect(response.status).toBe(200);
+        expect(requestDetailSchema.parse(response.body)).toMatchObject(noLinkException);
+      }
+    });
+
+    it("does not grant the link exception for an automatic owner approval", async () => {
+      const created = await call("POST", "/api/requests", "owner1", {
+        beneficiaryId: actors.requester?.personId,
+        justification: "Cover the next rotation",
+        items: [{ entitlementId: stdEntId }],
+      });
+      expect(created.status).toBe(201);
+      const request = requestDetailSchema.parse(created.body);
+      const [item] = request.items;
+      if (!item) throw new Error("Missing request item");
+      expect(item.decisions).toMatchObject([
+        { decision: "approved", approver: { id: request.author.id } },
+      ]);
+
+      const detail = await call("GET", `/api/requests/${request.id}`, "owner1");
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject(noLinkException);
+
+      const decided = await call("GET", "/api/approvals/decided", "owner1");
+      expect(decided.status).toBe(200);
+      expect(
+        approvalsDecidedResponseSchema
+          .parse(decided.body)
+          .items.find((entry) => entry.item.itemId === item.id)?.item,
+      ).toMatchObject(noLinkException);
+    });
+
+    it("does not need the link exception for admins in any approval view", async () => {
+      const [item] = privilegedRequest.items;
+      if (!item) throw new Error("Missing request item");
+      const admin = "admin1";
+
+      const queue = await call("GET", "/api/approvals", admin);
+      expect(queue.status).toBe(200);
+      expect(
+        approvalsListResponseSchema
+          .parse(queue.body)
+          .items.find(({ itemId }) => itemId === item.id),
+      ).toMatchObject(noLinkException);
+
+      const detail = await call("GET", `/api/requests/${privilegedRequest.id}`, admin);
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject(noLinkException);
+
+      const decision = await call("POST", `/api/request-items/${item.id}/decision`, admin, {
+        decision: "rejected",
+        comment: "The privileged role requires security clearance.",
+      });
+      expect(decision.status).toBe(200);
+
+      const decided = await call("GET", "/api/approvals/decided", admin);
+      expect(decided.status).toBe(200);
+      expect(
+        approvalsDecidedResponseSchema
+          .parse(decided.body)
+          .items.find((entry) => entry.item.itemId === item.id)?.item,
+      ).toMatchObject(noLinkException);
+    });
   });
 });

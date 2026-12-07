@@ -170,6 +170,7 @@ export interface ResolveStepPoolInput {
   itemId: number;
   status: RequestItemStatus;
   approvalClass: ApprovalClass;
+  peerApproval?: boolean;
   approvalsRequired: 1 | 2 | null;
   settings: AdminSettings;
   authorId: string;
@@ -181,11 +182,9 @@ export interface ResolveStepPoolInput {
 }
 
 export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers {
-  const stepsTotal = resolveApprovalsRequired(
-    input.approvalsRequired,
-    input.approvalClass,
-    input.settings,
-  );
+  const stepsTotal = input.peerApproval
+    ? 1
+    : resolveApprovalsRequired(input.approvalsRequired, input.approvalClass, input.settings);
 
   if (input.status !== "pending") {
     return {
@@ -250,7 +249,7 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
   );
   const eligibleOwners = mergeUniquePeople(eligibleSystemOwners, eligibleOwnOwners);
 
-  if (input.approvalClass === "privileged") {
+  if (!input.peerApproval && input.approvalClass === "privileged") {
     return {
       itemId: input.itemId,
       status: input.status,
@@ -267,7 +266,7 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
 
   const mode = input.settings.approvals.standardMode;
 
-  if (mode === "owner_or_admin") {
+  if (input.peerApproval || mode === "owner_or_admin") {
     const eligibleAll = mergeUniquePeople(eligibleOwners, eligibleAdmins);
     const noApprover = eligibleAll.length === 0;
     const ownerIds = new Set(eligibleOwners.map((owner) => owner.id));
@@ -382,6 +381,7 @@ export async function resolveApproversForItems(
       .select([
         "request_item.id",
         "request_item.status",
+        "request_item.peer_approval",
         "request_item.entitlement_id",
         "request.author_id",
         "request.beneficiary_id",
@@ -421,6 +421,7 @@ export async function resolveApproversForItems(
         itemId,
         status: row.status as RequestItemStatus,
         approvalClass: asApprovalClass(row.approval_class),
+        peerApproval: row.peer_approval,
         approvalsRequired: asApprovals(row.approvals_required),
         settings,
         authorId: row.author_id,

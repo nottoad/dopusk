@@ -22,7 +22,7 @@ export const cart = {
   "cart.personOverlapGranted": "{granted} of {total} already granted",
   "cart.personOverlapPending": "{pending} pending",
   "cart.emptyTitle": "Nothing selected yet",
-  "cart.emptyBody": "Select “Request” next to the access you need.",
+  "cart.emptyBody": "Click Add next to the access you need in the table.",
   "cart.privilegedNote": "only an admin approves",
   "cart.excludedAlreadyGranted": "{person} already has this until {date} · will not be included",
   "cart.excludedAlreadyGrantedNoDate": "{person} already has this · will not be included",

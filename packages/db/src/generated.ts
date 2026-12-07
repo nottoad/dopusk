@@ -30,6 +30,7 @@ export interface AccessGrant {
   entitlement_id: Int8;
   expires_at: Timestamp | null;
   id: Generated<Int8>;
+  level: string | null;
   origin: string;
   person_id: Int8;
   request_item_id: Int8 | null;
@@ -37,6 +38,17 @@ export interface AccessGrant {
   revoked_at: Timestamp | null;
   status: Generated<string>;
   valid_from: Generated<Timestamp>;
+}
+
+export interface AgentToken {
+  auth_user_id: string;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  id: string;
+  person_id: Int8;
+  revoked_at: Timestamp | null;
+  scopes: string[];
+  token_hash: string;
 }
 
 export interface Approval {
@@ -54,12 +66,16 @@ export interface AuditEvent {
   actor_id: Int8 | null;
   actor_kind: string;
   actor_login: string;
+  chain_position: Generated<Int8>;
   correlation_id: string | null;
   details: Generated<Json>;
+  event_hash: Generated<Buffer>;
   id: Generated<Int8>;
   object_id: Int8 | null;
   object_type: string;
   occurred_at: Generated<Timestamp>;
+  previous_event_id: Int8 | null;
+  previous_hash: Buffer | null;
 }
 
 export interface AuthAccount {
@@ -116,10 +132,17 @@ export interface AuthVerification {
   value: string;
 }
 
+export interface DopuskAuditChainHead {
+  chain_position: Int8;
+  event_hash: Buffer | null;
+  event_id: Int8 | null;
+  singleton: Generated<boolean>;
+}
+
 export interface DriftEvent {
   details: Generated<Json>;
   detected_at: Generated<Timestamp>;
-  entitlement_id: Int8;
+  entitlement_id: Int8 | null;
   external_account_id: Int8 | null;
   grant_id: Int8 | null;
   id: Generated<Int8>;
@@ -140,13 +163,25 @@ export interface Entitlement {
   external_ref: Json;
   id: Generated<Int8>;
   is_requestable: Generated<boolean>;
+  link: string | null;
+  link_mode: Generated<string>;
+  managed_by: Generated<string>;
   max_term_days: number | null;
   name: string;
   reconcile_mode: Generated<string>;
   retired_at: Timestamp | null;
   revision: Generated<number>;
   system_id: Int8;
+  tags: Generated<string[]>;
   term_policy: Generated<string>;
+}
+
+export interface EntitlementCover {
+  covered_id: Int8;
+  created_at: Generated<Timestamp>;
+  created_by: Int8 | null;
+  entitlement_id: Int8;
+  mode: string;
 }
 
 export interface EntitlementOwner {
@@ -163,6 +198,7 @@ export interface ExternalAccount {
   id: Generated<Int8>;
   login: string | null;
   person_id: Int8 | null;
+  synced_email: string | null;
   system_id: Int8;
 }
 
@@ -217,12 +253,14 @@ export interface Person {
   id: Generated<Int8>;
   kind: Generated<string>;
   login: string;
+  merged_into: Int8 | null;
   status: Generated<string>;
   team: string | null;
   title: string | null;
 }
 
 export interface ReconcileRun {
+  account_found: Generated<number>;
   ceiling: string;
   enforced: Generated<number>;
   entitlements_checked: Generated<number>;
@@ -231,6 +269,7 @@ export interface ReconcileRun {
   finished_at: Timestamp | null;
   id: Generated<Int8>;
   missing_found: Generated<number>;
+  object_found: Generated<number>;
   started_at: Generated<Timestamp>;
   status: Generated<string>;
   system_id: Int8;
@@ -253,6 +292,8 @@ export interface RequestItem {
   grant_id: Int8 | null;
   id: Generated<Int8>;
   kind: Generated<string>;
+  level: string | null;
+  peer_approval: Generated<boolean>;
   request_id: Int8;
   requested_until: Timestamp | null;
   status: Generated<string>;
@@ -264,6 +305,28 @@ export interface Setting {
   updated_at: Generated<Timestamp>;
   updated_by: Int8 | null;
   value: Json;
+}
+
+export interface SshCertificate {
+  ca_fingerprint: string;
+  certificate: string;
+  issued_at: Timestamp;
+  key_fingerprint: string;
+  key_id: string;
+  key_type: string;
+  person_id: Int8;
+  principals: string[];
+  public_key: string;
+  serial: Int8;
+  system_id: Int8;
+  task_id: Int8;
+  valid_after: Timestamp;
+  valid_before: Timestamp;
+}
+
+export interface SshCertificateGrant {
+  grant_id: Int8;
+  serial: Int8;
 }
 
 export interface SystemOwner {
@@ -283,16 +346,46 @@ export interface TargetSystem {
   name: string;
 }
 
+export interface VpnDevice {
+  address: string | null;
+  cert_issuer: string | null;
+  cert_not_after: Timestamp | null;
+  cert_serial: string | null;
+  certificate: string | null;
+  created_at: Generated<Timestamp>;
+  delivered_at: Timestamp | null;
+  endpoint: string;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  name: string;
+  origin: string;
+  person_id: Int8;
+  protocol: string;
+  public_key: string | null;
+  revoked_at: Timestamp | null;
+  system_id: Int8;
+}
+
+export interface VpnProfilePickup {
+  device_id: Int8;
+  expires_at: Timestamp;
+  person_id: Int8;
+  sealed: Buffer;
+}
+
 export interface DB {
   access_grant: AccessGrant;
+  agent_token: AgentToken;
   approval: Approval;
   audit_event: AuditEvent;
   auth_account: AuthAccount;
   auth_session: AuthSession;
   auth_user: AuthUser;
   auth_verification: AuthVerification;
+  "dopusk_audit.chain_head": DopuskAuditChainHead;
   drift_event: DriftEvent;
   entitlement: Entitlement;
+  entitlement_cover: EntitlementCover;
   entitlement_owner: EntitlementOwner;
   external_account: ExternalAccount;
   external_object: ExternalObject;
@@ -303,6 +396,10 @@ export interface DB {
   request: Request;
   request_item: RequestItem;
   setting: Setting;
+  ssh_certificate: SshCertificate;
+  ssh_certificate_grant: SshCertificateGrant;
   system_owner: SystemOwner;
   target_system: TargetSystem;
+  vpn_device: VpnDevice;
+  vpn_profile_pickup: VpnProfilePickup;
 }

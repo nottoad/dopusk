@@ -1,0 +1,35 @@
+---
+import { connectorMark } from "@dopusk/ui/art";
+import type { Messages } from "../messages/types.ts";
+import Icon from "./Icon.astro";
+import InlineCode from "./InlineCode.astro";
+import SectionHeading from "./SectionHeading.astro";
+
+interface Props {
+  connectors: Messages["connectors"];
+}
+
+const { connectors } = Astro.props;
+---
+
+<section id="connectors" class="site-band surface" aria-labelledby="connectors-h">
+  <div class="site-wrap site-stack">
+    <SectionHeading id="connectors" eyebrow={connectors.eyebrow} title={connectors.title} lead={connectors.lead} split />
+    <div class="site-conns">
+      {connectors.items.map((connector) => (
+        <article class="site-conn">
+          <div class="site-conn-top">
+            {"kind" in connector ? (
+              <span class="site-art-mark" data-icon-slot={`connector-${connector.kind}`} aria-hidden="true" set:html={connectorMark(connector.kind, { size: 48, theme: "vars" })}></span>
+            ) : (
+              <span class="site-ic lg" data-icon-slot={`connector-${connector.id}`} aria-hidden="true"><Icon name={connector.icon} size={24} /></span>
+            )}
+            <span class:list={["tag", { now: "kind" in connector && connector.kind === "kit" }]}>{connector.badge}</span>
+          </div>
+          <h3 class="site-h3">{connector.title}</h3>
+          <p class="site-tx"><InlineCode text={connector.text} /></p>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

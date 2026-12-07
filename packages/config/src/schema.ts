@@ -9,6 +9,9 @@ export type ReconcileMode = (typeof RECONCILE_MODES)[number];
 const RECONCILE_OVERRIDES = ["off", "observe"] as const;
 export type ReconcileOverride = (typeof RECONCILE_OVERRIDES)[number];
 
+export const OFFBOARDING_UNMANAGED_ACCESS_MODES = ["remove", "keep"] as const;
+export type OffboardingUnmanagedAccess = (typeof OFFBOARDING_UNMANAGED_ACCESS_MODES)[number];
+
 const PROCESS_PROFILES = ["api", "worker", "migrate", "none"] as const;
 export type ProcessProfile = (typeof PROCESS_PROFILES)[number];
 
@@ -168,6 +171,14 @@ const SECRET_SINGLE_WORDS = new Set([
 ]);
 
 const SECRET_KEY_PREFIXES = new Set(["api", "private", "access", "signing", "encryption"]);
+const SECRET_KEY_NAMES = new Set([
+  "agentclientkey",
+  "headerprotectionkey",
+  "openvpncakey",
+  "openvpntlscryptkey",
+  "presharedkey",
+  "tlscryptkey",
+]);
 
 export function splitKeyWords(key: string): string[] {
   return key
@@ -187,6 +198,9 @@ export function isSecretKeyName(key: string): boolean {
   const prevWord = words[words.length - 2];
   if (lastWord === "env" || (prevWord === "expires" && lastWord === "at")) {
     return false;
+  }
+  if (SECRET_KEY_NAMES.has(words.join(""))) {
+    return true;
   }
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i] ?? "";
@@ -253,10 +267,16 @@ const systemConfigSchema = z
     secretExpiresAt: isoDateOrDatetimeSchema.optional(),
     mark: z.number().int().min(0).max(11).optional(),
     reconcileCeiling: z.enum(RECONCILE_MODES).default("observe"),
+    offboardingUnmanagedAccess: z.enum(OFFBOARDING_UNMANAGED_ACCESS_MODES).default("remove"),
   })
   .strict();
 
-export type SystemConfig = z.infer<typeof systemConfigSchema>;
+export type SystemConfig = Omit<
+  z.infer<typeof systemConfigSchema>,
+  "offboardingUnmanagedAccess"
+> & {
+  offboardingUnmanagedAccess?: OffboardingUnmanagedAccess;
+};
 
 const notifyChannelConfigSchema = z
   .object({
@@ -391,6 +411,28 @@ const notifyConfigSchema = z
 export type NotifyConfig = z.infer<typeof notifyConfigSchema>;
 
 export const DEFAULT_METRICS_PORT = 9464;
+export const EMAIL_TRUST_MODES = ["claim", "always", "never"] as const;
+export type EmailTrust = (typeof EMAIL_TRUST_MODES)[number];
+
+const oidcClaimRequirementSchema = z
+  .object({
+    claim: z
+      .string({ message: "OIDC require.claim must be a non-empty string" })
+      .trim()
+      .min(1, "OIDC require.claim must be a non-empty string"),
+    anyOf: z
+      .array(
+        z
+          .string({ message: "OIDC require.anyOf entries must be non-empty strings" })
+          .trim()
+          .min(1, "OIDC require.anyOf entries must be non-empty strings"),
+        { message: "OIDC require.anyOf must be a non-empty list of strings" },
+      )
+      .min(1, "OIDC require.anyOf must contain at least one value"),
+  })
+  .strict();
+
+export type OidcClaimRequirement = z.infer<typeof oidcClaimRequirementSchema>;
 const DEFAULT_SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_EXPIRY_EVERY_MS = 5 * 60 * 1000;
 const DEFAULT_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
@@ -417,9 +459,31 @@ export const rawConfigSchema = z
       }),
     auth: z
       .object({
-        issuer: httpBaseUrlSchema,
-        clientId: z.string().trim().min(1, "OIDC clientId is required"),
-        clientSecretEnv: envVarNameSchema.default(`${ENV_PREFIX}OIDC_CLIENT_SECRET`),
+        providers: z
+          .array(
+            z
+              .object({
+                id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+                name: z.string().trim().min(1),
+                type: z.literal("oidc"),
+                issuer: httpBaseUrlSchema,
+                clientId: z.string().trim().min(1, "OIDC clientId is required"),
+                clientSecretEnv: envVarNameSchema,
+                system: z.string().trim().min(1).optional(),
+                emailTrust: z.enum(EMAIL_TRUST_MODES).default("claim"),
+                hostedDomain: z
+                  .hostname()
+                  .transform((domain) => domain.toLowerCase())
+                  .optional(),
+                require: oidcClaimRequirementSchema.optional(),
+                scopes: z
+                  .array(z.string().regex(/^\S+$/))
+                  .min(1)
+                  .default(["openid", "profile", "email"]),
+              })
+              .strict(),
+          )
+          .min(1),
         sessionSecretEnv: envVarNameSchema.default(`${ENV_PREFIX}AUTH_SECRET`),
         identitySystem: z.string().trim().min(1, "auth.identitySystem is required"),
         sessionLifetime: durationMsSchema.default(DEFAULT_SESSION_LIFETIME_MS),
@@ -464,12 +528,29 @@ export const rawConfigSchema = z
         metricsPort: DEFAULT_METRICS_PORT,
       }),
     notify: notifyConfigSchema,
+    telemetry: z.strictObject({ enabled: z.boolean().default(true) }).prefault({}),
     bootstrapAdmin: z.email({ message: "Expected a valid email address" }).optional(),
     reconcileCeiling: z.enum(RECONCILE_OVERRIDES).optional(),
     clockFile: z.string().trim().min(1).optional(),
   })
   .strict()
   .superRefine((cfg, ctx) => {
+    const providerIds = new Set<string>();
+    for (const [idx, provider] of cfg.auth.providers.entries()) {
+      if (providerIds.has(provider.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["auth", "providers", idx, "id"],
+          message: "Duplicate provider id",
+        });
+      providerIds.add(provider.id);
+      if (provider.system && !cfg.systems.some((system) => system.code === provider.system))
+        ctx.addIssue({
+          code: "custom",
+          path: ["auth", "providers", idx, "system"],
+          message: "Provider system must match a configured system code",
+        });
+    }
     const seenCodes = new Set<string>();
     for (let idx = 0; idx < cfg.systems.length; idx += 1) {
       const sys = cfg.systems[idx];
@@ -504,4 +585,6 @@ export const rawConfigSchema = z
     }
   });
 
-export type ParsedRawConfig = z.infer<typeof rawConfigSchema>;
+export type ParsedRawConfig = Omit<z.infer<typeof rawConfigSchema>, "systems"> & {
+  systems: SystemConfig[];
+};

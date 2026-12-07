@@ -1,22 +1,42 @@
-import type { AppConfig } from "@dopusk/config";
-import type { Connector, ConnectorAccount } from "@dopusk/connector-kit";
+import { type AppConfig, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
+  type Connector,
+  type ConnectorAccount,
+  ConnectorError,
+  type ConnectorSchema,
+  ConnectorSecretRejectedError,
+} from "@dopusk/connector-kit";
+import {
+  type AccountDirectRoleRemoval,
   type Actor,
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
   type AuditDetails,
   audit,
+  extractOffboardingDirectRoleResult,
+  extractOffboardingMembershipResult,
+  filterInScopeSnapshotMemberships,
   flushTransactionAuditLogs,
-  isProtectedAccount,
-  normalizeProtectedAccounts,
+  getConnectorSchema,
+  isDriftAccountProtected,
+  loadAccountSnapshotMemberships,
+  matchesAccountIdentifierSet,
+  mergeRemovedMemberships,
+  normalizeAccountIdentifiers,
+  type OffboardingRemainingDirectRole,
+  type OffboardingRemainingMembership,
+  type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
+  removeAccountSnapshotMemberships,
+  supportsDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
-import type { DopuskDatabase, Json } from "@dopusk/db";
+import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
+import { classifyConnectorFailureKind, recordConnectorError } from "../metrics";
 import { resolveSystemAndConnector, toTaskError } from "./common";
-import { loadDefaultProtectedAccounts } from "./reconcile";
+import { collectMembershipProtectedAccounts, loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
   Parameters<ReturnType<DopuskDatabase["transaction"]>["execute"]>[0]
@@ -55,6 +75,430 @@ function hasResendMethod(connector: Connector): connector is ResendEmailConnecto
   );
 }
 
+function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boolean {
+  if (!isPlainRecord(task.payload)) {
+    return false;
+  }
+  const requestId = task.payload.requestId;
+  return (
+    (typeof requestId === "number" && Number.isFinite(requestId)) ||
+    (typeof requestId === "string" && requestId.trim().length > 0)
+  );
+}
+
+function isDriftAccountTask(
+  task: OutboxTaskFor<"disable_account"> | OutboxTaskFor<"enable_account">,
+): boolean {
+  if (!isPlainRecord(task.payload)) {
+    return false;
+  }
+  const driftEventId = task.payload.driftEventId;
+  return (
+    (typeof driftEventId === "number" && Number.isFinite(driftEventId)) ||
+    (typeof driftEventId === "string" && driftEventId.trim().length > 0)
+  );
+}
+
+interface TokenAccountConnector {
+  getTokenAccount(): Promise<(ConnectorAccount & { readonly email?: string }) | undefined>;
+}
+
+function hasGetTokenAccount(connector: Connector): connector is Connector & TokenAccountConnector {
+  return (
+    "getTokenAccount" in connector &&
+    typeof (connector as { getTokenAccount?: unknown }).getTokenAccount === "function"
+  );
+}
+
+async function readConnectorTokenIdentifiers(connector: Connector): Promise<readonly string[]> {
+  if (!hasGetTokenAccount(connector)) {
+    return [];
+  }
+  const tokenAccount = await connector.getTokenAccount();
+  if (!tokenAccount) {
+    throw new TaskError("retryable", "Unable to determine connector token account", {
+      code: "system_unavailable",
+    });
+  }
+  return [tokenAccount.externalId, tokenAccount.login, tokenAccount.email].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
+function readSnapshotEmail(attrs: Json | undefined): string | undefined {
+  if (!attrs || !isPlainRecord(attrs) || typeof attrs.email !== "string") {
+    return undefined;
+  }
+  const trimmed = attrs.email.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readConnectionProtectedAccounts(
+  connection: SystemConfig["connection"] | undefined,
+): readonly string[] {
+  const raw = connection?.protectedAccounts;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
+function matchesAnyProtectedEmail(
+  account: { external_id: string; login: string | null },
+  emails: readonly (string | undefined)[],
+  protectedSet: ReadonlySet<string>,
+): boolean {
+  if (protectedSet.size === 0) {
+    return false;
+  }
+  if (matchesAccountIdentifierSet(account, undefined, protectedSet)) {
+    return true;
+  }
+  return emails.some(
+    (email) => email !== undefined && matchesAccountIdentifierSet(account, email, protectedSet),
+  );
+}
+
+function serializeRemainingMemberships(
+  items: readonly OffboardingRemainingMembership[],
+): JsonValue[] {
+  return items.map((item) => ({
+    object: item.object,
+    ...(item.name !== undefined ? { name: item.name } : {}),
+    reason: item.reason,
+  }));
+}
+
+function serializeRemainingDirectRoles(
+  items: readonly OffboardingRemainingDirectRole[],
+): JsonValue[] {
+  return items.map((item) => ({ role: item.role, reason: item.reason }));
+}
+
+interface UnmanagedAccessCleanup {
+  readonly removedMemberships: readonly string[];
+  readonly removedDirectRoles: readonly string[];
+  readonly remainingMemberships: readonly OffboardingRemainingMembership[];
+  readonly remainingDirectRoles: readonly OffboardingRemainingDirectRole[];
+}
+
+interface DirectRoleFailure {
+  readonly code: string;
+  readonly message: string;
+  readonly retryable: boolean;
+}
+
+interface DirectRoleRemovalOutcome extends AccountDirectRoleRemoval {
+  readonly error?: DirectRoleFailure;
+}
+
+function buildUnmanagedAccessCleanupError(
+  accountLabel: string,
+  externalId: string,
+  cleanup: UnmanagedAccessCleanup,
+  hasRetryableFailure: boolean,
+  directRolesError?: DirectRoleFailure,
+): TaskError {
+  const parts = [
+    ...(cleanup.remainingMemberships.length > 0
+      ? [`${cleanup.remainingMemberships.length} membership(s)`]
+      : []),
+    ...(cleanup.remainingDirectRoles.length > 0
+      ? [`${cleanup.remainingDirectRoles.length} direct role(s)`]
+      : []),
+  ];
+  const message =
+    parts.length > 0
+      ? `Failed to remove ${parts.join(" and ")} for account "${accountLabel}"`
+      : (directRolesError?.message ?? `Failed to remove access for account "${accountLabel}"`);
+  return new TaskError(hasRetryableFailure ? "retryable" : "permanent", message, {
+    code:
+      cleanup.remainingMemberships[0]?.reason ??
+      cleanup.remainingDirectRoles[0]?.reason ??
+      directRolesError?.code ??
+      "unknown",
+    details: {
+      externalId,
+      ...(cleanup.removedMemberships.length > 0
+        ? { removedMemberships: [...cleanup.removedMemberships] }
+        : {}),
+      ...(cleanup.remainingMemberships.length > 0
+        ? { remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships) }
+        : {}),
+      ...(cleanup.removedDirectRoles.length > 0
+        ? { removedDirectRoles: [...cleanup.removedDirectRoles] }
+        : {}),
+      ...(cleanup.remainingDirectRoles.length > 0
+        ? { remainingDirectRoles: serializeRemainingDirectRoles(cleanup.remainingDirectRoles) }
+        : {}),
+      ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
+    },
+  });
+}
+
+const NO_DIRECT_ROLE_REMOVAL: DirectRoleRemovalOutcome = {
+  removedDirectRoles: [],
+  remainingDirectRoles: [],
+  hasRetryableFailure: false,
+};
+
+// Connectors that cannot map user roles keep their accounts' direct roles. Once an account is
+// disabled, failures other than a rejected secret become a failed step so disabled_at and the
+// disable audit event stay committed.
+async function removeAccountDirectRoles(input: {
+  readonly connector: Connector;
+  readonly account: ConnectorAccount;
+  readonly systemCode: string;
+  readonly secretValues: readonly string[];
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<DirectRoleRemovalOutcome> {
+  if (!supportsDirectRoleRemoval(input.connector)) {
+    return NO_DIRECT_ROLE_REMOVAL;
+  }
+  try {
+    return await input.connector.removeAccountDirectRoles(input.account);
+  } catch (error) {
+    await input.onSecretRejected(input.systemCode, error);
+    if (error instanceof ConnectorSecretRejectedError) {
+      toTaskError(error, input.secretValues, input.systemCode);
+    }
+    recordConnectorError(input.systemCode, classifyConnectorFailureKind(error));
+    if (error instanceof ConnectorError) {
+      return {
+        ...NO_DIRECT_ROLE_REMOVAL,
+        error: {
+          code: error.reason,
+          message: redactSecrets(error.message, input.secretValues),
+          retryable: error.kind === "retryable",
+        },
+      };
+    }
+    if (error instanceof TaskError) {
+      return {
+        ...NO_DIRECT_ROLE_REMOVAL,
+        error: {
+          code: error.code ?? "unknown",
+          message: redactSecrets(error.message, input.secretValues),
+          retryable: error.kind === "retryable",
+        },
+      };
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ...NO_DIRECT_ROLE_REMOVAL,
+      error: {
+        code: "unknown",
+        message: redactSecrets(message, input.secretValues),
+        retryable: true,
+      },
+    };
+  }
+}
+
+type TokenLookupOutcome =
+  | { readonly kind: "ok"; readonly isTokenAccount: boolean }
+  | {
+      readonly kind: "error";
+      readonly reason: OffboardingRemainingMembership["reason"];
+      readonly retryable: boolean;
+    };
+
+async function checkConnectorTokenAccount(input: {
+  readonly connector: Connector;
+  readonly systemCode: string;
+  readonly account: { external_id: string; login: string | null };
+  readonly emails: readonly (string | undefined)[];
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<TokenLookupOutcome> {
+  try {
+    const tokenIdentifiers = await readConnectorTokenIdentifiers(input.connector);
+    const isTokenAccount =
+      tokenIdentifiers.length > 0 &&
+      matchesAnyProtectedEmail(
+        input.account,
+        input.emails,
+        normalizeAccountIdentifiers(tokenIdentifiers),
+      );
+    return { kind: "ok", isTokenAccount };
+  } catch (error) {
+    await input.onSecretRejected(input.systemCode, error);
+    if (error instanceof ConnectorError) {
+      return {
+        kind: "error",
+        reason: error.reason,
+        retryable: error.kind === "retryable",
+      };
+    }
+    if (error instanceof TaskError) {
+      const reason =
+        error.code === "system_denied" || error.code === "system_unavailable"
+          ? error.code
+          : "system_unavailable";
+      return {
+        kind: "error",
+        reason,
+        retryable: error.kind === "retryable",
+      };
+    }
+    return { kind: "error", reason: "system_unavailable", retryable: true };
+  }
+}
+
+interface SnapshotMembershipCleanupResult {
+  readonly tokenAccount: boolean;
+  readonly removedMemberships: readonly string[];
+  readonly remainingMemberships: readonly OffboardingRemainingMembership[];
+  readonly hasRetryableFailure: boolean;
+}
+
+async function cleanupAccountSnapshotMemberships(input: {
+  readonly trx: DbTransaction;
+  readonly systemId: string;
+  readonly systemCode: string;
+  readonly account: { external_id: string; login: string | null };
+  readonly connectorAccount: ConnectorAccount;
+  readonly emails: readonly (string | undefined)[];
+  readonly connection: SystemConfig["connection"] | undefined;
+  readonly schema: ConnectorSchema | undefined;
+  readonly connector: Connector;
+  readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}): Promise<SnapshotMembershipCleanupResult> {
+  const memberships = await loadAccountSnapshotMemberships(
+    input.trx,
+    input.systemId,
+    input.account.external_id,
+  );
+  const inScopeTargets = filterInScopeSnapshotMemberships(
+    memberships,
+    input.connection,
+    input.schema,
+  );
+  if (inScopeTargets.length === 0) {
+    return {
+      tokenAccount: false,
+      removedMemberships: [],
+      remainingMemberships: [],
+      hasRetryableFailure: false,
+    };
+  }
+
+  const tokenCheck = await checkConnectorTokenAccount({
+    connector: input.connector,
+    systemCode: input.systemCode,
+    account: input.account,
+    emails: input.emails,
+    onSecretRejected: input.onSecretRejected,
+  });
+  if (tokenCheck.kind === "error") {
+    return {
+      tokenAccount: false,
+      removedMemberships: [],
+      remainingMemberships: inScopeTargets.map(({ membership }) => ({
+        object: membership.object,
+        ...(membership.name !== undefined ? { name: membership.name } : {}),
+        reason: tokenCheck.reason,
+      })),
+      hasRetryableFailure: tokenCheck.retryable,
+    };
+  }
+  if (tokenCheck.isTokenAccount) {
+    return {
+      tokenAccount: true,
+      removedMemberships: [],
+      remainingMemberships: [],
+      hasRetryableFailure: false,
+    };
+  }
+
+  const cleanup = await removeAccountSnapshotMemberships({
+    memberships,
+    account: input.connectorAccount,
+    connection: input.connection,
+    schema: input.schema,
+    connector: input.connector,
+    onError: (error) => input.onSecretRejected(input.systemCode, error),
+  });
+  return {
+    tokenAccount: false,
+    removedMemberships: cleanup.removedMemberships,
+    remainingMemberships: cleanup.remainingMemberships,
+    hasRetryableFailure: cleanup.hasRetryableFailure,
+  };
+}
+
+interface AccountProtectionState {
+  readonly accountProtected: boolean;
+  readonly membershipsSkipped: boolean;
+  readonly emails: readonly (string | undefined)[];
+}
+
+async function resolveAccountProtection(
+  trx: DbTransaction,
+  deps: AccountHandlerDeps,
+  ctx: OutboxHandlerContext,
+  systemId: string,
+  personId: string,
+  account: { external_id: string; login: string | null },
+  connection: SystemConfig["connection"] | undefined,
+  schema: ConnectorSchema | undefined,
+  knownPersonEmail?: string | null,
+): Promise<AccountProtectionState> {
+  const [personRow, snapshotAccount, defaults] = await Promise.all([
+    knownPersonEmail === undefined
+      ? trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst()
+      : Promise.resolve({ email: knownPersonEmail }),
+    trx
+      .selectFrom("external_object")
+      .select(["attrs"])
+      .where("system_id", "=", systemId)
+      .where("kind", "=", "account")
+      .where("parent_external_id", "=", "")
+      .where("external_id", "=", account.external_id)
+      .executeTakeFirst(),
+    loadDefaultProtectedAccounts(trx, deps.config, systemId, ctx.clock),
+  ]);
+  const personEmail = personRow?.email?.trim() || undefined;
+  const snapshotEmail = readSnapshotEmail(snapshotAccount?.attrs);
+  const emails = [personEmail, snapshotEmail];
+  const defaultProtectedSet = normalizeAccountIdentifiers(defaults.identifiers);
+  const configuredProtectedSet = normalizeAccountIdentifiers(
+    readConnectionProtectedAccounts(connection),
+  );
+  const hasAdminEmail = emails.some(
+    (email) => email !== undefined && defaults.adminEmails.has(email.toLowerCase()),
+  );
+  const accountProtected =
+    defaults.adminPersonIds.has(personId) ||
+    defaults.tokenAccountExternalIds.has(account.external_id) ||
+    hasAdminEmail ||
+    matchesAnyProtectedEmail(account, emails, defaultProtectedSet) ||
+    matchesAnyProtectedEmail(account, emails, configuredProtectedSet);
+
+  const membershipProtectedAccounts = collectMembershipProtectedAccounts({ defaults, schema });
+  const membershipsSkipped =
+    accountProtected ||
+    isDriftAccountProtected({
+      account,
+      snapshotAttrs: snapshotAccount?.attrs,
+      snapshotEmail: snapshotEmail ?? personEmail,
+      protectedAccounts: membershipProtectedAccounts,
+      connection,
+    }) ||
+    (personEmail !== undefined &&
+      personEmail !== snapshotEmail &&
+      isDriftAccountProtected({
+        account,
+        snapshotAttrs: snapshotAccount?.attrs,
+        snapshotEmail: personEmail,
+        protectedAccounts: membershipProtectedAccounts,
+        connection,
+      }));
+
+  return { accountProtected, membershipsSkipped, emails };
+}
+
 export function registerAccountHandlers(
   registry: OutboxRegistry,
   deps: AccountHandlerDeps,
@@ -91,6 +535,14 @@ export function registerAccountHandlers(
         }
 
         if (resendEmail) {
+          if (isPlainRecord(task.payload) && task.payload.onlyBeforeFirstLogin === true) {
+            const user = await trx
+              .selectFrom("auth_user")
+              .select("id")
+              .where("person_id", "=", person.id)
+              .executeTakeFirst();
+            if (user) return { result: "skipped" as const };
+          }
           const existingAccount = await trx
             .selectFrom("external_account")
             .select(["id", "external_id", "login", "disabled_at"])
@@ -330,10 +782,32 @@ export function registerAccountHandlers(
         );
       }
       const disableAccount = connector.disableAccount.bind(connector);
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      const connection = systemConfig?.connection;
+      const removeUnmanagedAccess = systemConfig?.offboardingUnmanagedAccess !== "keep";
+      const schema =
+        connector.describe() ??
+        (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
 
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
+        const person = await trx
+          .selectFrom("person")
+          .select(["id", "status", "email"])
+          .where("id", "=", task.personId)
+          .forShare()
+          .executeTakeFirst();
+        const isDriftTask = isDriftAccountTask(task);
+        if ((isOffboardingDisableTask(task) || isDriftTask) && person?.status !== "disabled") {
+          // Reactivated before this offboarding/drift task (or its retry) ran: leave account active.
+          return {
+            taskResult: {
+              result: "skipped" as const,
+            },
+          };
+        }
+
         const account = await trx
           .selectFrom("external_account")
           .select(["id", "external_id", "login", "disabled_at"])
@@ -350,31 +824,426 @@ export function registerAccountHandlers(
           );
         }
 
-        if (account.disabled_at !== null) {
-          return {
-            result: "already" as const,
+        const connectorAccount: ConnectorAccount = {
+          externalId: account.external_id,
+          ...(account.login !== null ? { login: account.login } : {}),
+        };
+        const accountLabel = account.login ?? account.external_id;
+        const personEmail = person?.email ?? null;
+
+        if (account.disabled_at !== null && !isDriftTask) {
+          if (!removeUnmanagedAccess) {
+            return {
+              taskResult: {
+                result: "already" as const,
+                externalId: account.external_id,
+              },
+            };
+          }
+
+          const protection = await resolveAccountProtection(
+            trx,
+            deps,
+            ctx,
+            systemId,
+            task.personId,
+            account,
+            connection,
+            schema,
+            personEmail,
+          );
+          if (protection.accountProtected) {
+            throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+              code: "protected_account",
+            });
+          }
+
+          const priorRemoved = extractOffboardingMembershipResult(task.result).removedMemberships;
+          const priorRemovedDirectRoles = extractOffboardingDirectRoleResult(
+            task.result,
+          ).removedDirectRoles;
+          if (protection.membershipsSkipped) {
+            return {
+              taskResult: {
+                result: "already" as const,
+                externalId: account.external_id,
+                ...(priorRemoved.length > 0 ? { removedMemberships: [...priorRemoved] } : {}),
+                ...(priorRemovedDirectRoles.length > 0
+                  ? { removedDirectRoles: [...priorRemovedDirectRoles] }
+                  : {}),
+              },
+            };
+          }
+
+          const directRoles = await removeAccountDirectRoles({
+            connector,
+            account: connectorAccount,
+            systemCode,
+            secretValues,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          const cleanup = await cleanupAccountSnapshotMemberships({
+            trx,
+            systemId,
+            systemCode,
+            account,
+            connectorAccount,
+            emails: protection.emails,
+            connection,
+            schema,
+            connector,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          if (cleanup.tokenAccount) {
+            throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+              code: "protected_account",
+            });
+          }
+
+          const mergedRemoved = mergeRemovedMemberships(priorRemoved, cleanup.removedMemberships);
+          const mergedRemovedDirectRoles = mergeRemovedMemberships(
+            priorRemovedDirectRoles,
+            directRoles.removedDirectRoles,
+          );
+          const hasRetryableFailure =
+            cleanup.hasRetryableFailure ||
+            directRoles.hasRetryableFailure ||
+            (directRoles.error?.retryable ?? false);
+
+          if (
+            cleanup.removedMemberships.length === 0 &&
+            cleanup.remainingMemberships.length === 0 &&
+            directRoles.removedDirectRoles.length === 0 &&
+            directRoles.remainingDirectRoles.length === 0 &&
+            directRoles.error === undefined
+          ) {
+            return {
+              taskResult: {
+                result: "already" as const,
+                externalId: account.external_id,
+                ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+                ...(mergedRemovedDirectRoles.length > 0
+                  ? { removedDirectRoles: mergedRemovedDirectRoles }
+                  : {}),
+              },
+            };
+          }
+
+          const details: AuditDetails = {
+            operation: "disable_account",
+            result:
+              cleanup.removedMemberships.length > 0 || directRoles.removedDirectRoles.length > 0
+                ? "changed"
+                : "already",
+            systemCode,
+            personId: task.personId,
             externalId: account.external_id,
+            ...(cleanup.removedMemberships.length > 0
+              ? { removedMemberships: [...cleanup.removedMemberships] }
+              : {}),
+            ...(cleanup.remainingMemberships.length > 0
+              ? {
+                  remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships),
+                }
+              : {}),
+            ...(directRoles.removedDirectRoles.length > 0
+              ? { removedDirectRoles: [...directRoles.removedDirectRoles] }
+              : {}),
+            ...(directRoles.remainingDirectRoles.length > 0
+              ? {
+                  remainingDirectRoles: serializeRemainingDirectRoles(
+                    directRoles.remainingDirectRoles,
+                  ),
+                }
+              : {}),
+            ...(directRoles.error !== undefined
+              ? { directRolesError: directRoles.error.code }
+              : {}),
+          };
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+              objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+              objectId: Number(account.id),
+              details,
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          if (
+            cleanup.remainingMemberships.length > 0 ||
+            directRoles.remainingDirectRoles.length > 0 ||
+            directRoles.error !== undefined
+          ) {
+            return {
+              failure: buildUnmanagedAccessCleanupError(
+                accountLabel,
+                account.external_id,
+                {
+                  removedMemberships: mergedRemoved,
+                  removedDirectRoles: mergedRemovedDirectRoles,
+                  remainingMemberships: cleanup.remainingMemberships,
+                  remainingDirectRoles: directRoles.remainingDirectRoles,
+                },
+                hasRetryableFailure,
+                directRoles.error,
+              ),
+            };
+          }
+
+          return {
+            taskResult: {
+              result: "changed" as const,
+              externalId: account.external_id,
+              ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+              ...(mergedRemovedDirectRoles.length > 0
+                ? { removedDirectRoles: mergedRemovedDirectRoles }
+                : {}),
+            },
           };
         }
 
-        const [personRow, defaults] = await Promise.all([
-          trx
-            .selectFrom("person")
-            .select(["email"])
-            .where("id", "=", task.personId)
-            .executeTakeFirst(),
-          loadDefaultProtectedAccounts(trx, deps.config, systemId, ctx.clock),
-        ]);
-        const personEmail = personRow?.email?.trim();
-        const normalizedEmail = personEmail?.toLowerCase();
+        const protection = await resolveAccountProtection(
+          trx,
+          deps,
+          ctx,
+          systemId,
+          task.personId,
+          account,
+          connection,
+          schema,
+          personEmail,
+        );
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
+          throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+            code: "protected_account",
+          });
+        }
+
+        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
+        let accountMissing = false;
+        try {
+          disabled = await disableAccount(connectorAccount);
+        } catch (error) {
+          if (
+            error instanceof ConnectorError &&
+            error.kind === "permanent" &&
+            error.reason === "account_missing"
+          ) {
+            // An account that is gone cannot sign in: the goal of the step is met.
+            disabled = { result: "already" };
+            accountMissing = true;
+          } else {
+            await deps.onSecretRejected(systemCode, error);
+            toTaskError(error, secretValues, systemCode);
+          }
+        }
+
+        await trx
+          .updateTable("external_account")
+          .set({ disabled_at: ctx.clock.now() })
+          .where("id", "=", account.id)
+          .execute();
+
+        let removedMemberships: readonly string[] = [];
+        let remainingMemberships: readonly OffboardingRemainingMembership[] = [];
+        let removedDirectRoles: readonly string[] = [];
+        let remainingDirectRoles: readonly OffboardingRemainingDirectRole[] = [];
+        let directRolesError: DirectRoleFailure | undefined;
+        let hasRetryableFailure = false;
+
         if (
-          defaults.adminPersonIds.has(task.personId) ||
-          defaults.tokenAccountExternalIds.has(account.external_id) ||
-          (normalizedEmail !== undefined &&
-            normalizedEmail.length > 0 &&
-            defaults.adminEmails.has(normalizedEmail)) ||
-          isProtectedAccount(account, personEmail, normalizeProtectedAccounts(defaults.identifiers))
+          !accountMissing &&
+          removeUnmanagedAccess &&
+          !protection.membershipsSkipped &&
+          !isDriftTask
         ) {
+          const directRoles = await removeAccountDirectRoles({
+            connector,
+            account: connectorAccount,
+            systemCode,
+            secretValues,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          removedDirectRoles = directRoles.removedDirectRoles;
+          remainingDirectRoles = directRoles.remainingDirectRoles;
+          directRolesError = directRoles.error;
+          hasRetryableFailure =
+            directRoles.hasRetryableFailure || (directRoles.error?.retryable ?? false);
+
+          const cleanup = await cleanupAccountSnapshotMemberships({
+            trx,
+            systemId,
+            systemCode,
+            account,
+            connectorAccount,
+            emails: protection.emails,
+            connection,
+            schema,
+            connector,
+            onSecretRejected: deps.onSecretRejected,
+          });
+          removedMemberships = cleanup.removedMemberships;
+          remainingMemberships = cleanup.remainingMemberships;
+          hasRetryableFailure = hasRetryableFailure || cleanup.hasRetryableFailure;
+        }
+
+        const finalResult: "changed" | "already" =
+          disabled.result === "changed" ||
+          removedMemberships.length > 0 ||
+          removedDirectRoles.length > 0
+            ? "changed"
+            : "already";
+
+        const details: AuditDetails = {
+          operation: "disable_account",
+          result: finalResult,
+          systemCode,
+          personId: task.personId,
+          externalId: account.external_id,
+          ...(accountMissing ? { accountMissing: true } : {}),
+          ...(removedMemberships.length > 0 ? { removedMemberships: [...removedMemberships] } : {}),
+          ...(remainingMemberships.length > 0
+            ? { remainingMemberships: serializeRemainingMemberships(remainingMemberships) }
+            : {}),
+          ...(removedDirectRoles.length > 0 ? { removedDirectRoles: [...removedDirectRoles] } : {}),
+          ...(remainingDirectRoles.length > 0
+            ? { remainingDirectRoles: serializeRemainingDirectRoles(remainingDirectRoles) }
+            : {}),
+          ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
+        };
+        await audit(
+          trx,
+          SYSTEM_ACTOR,
+          {
+            action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+            objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+            objectId: Number(account.id),
+            details,
+          },
+          { clock: ctx.clock, secretValues },
+        );
+
+        if (
+          remainingMemberships.length > 0 ||
+          remainingDirectRoles.length > 0 ||
+          directRolesError !== undefined
+        ) {
+          return {
+            failure: buildUnmanagedAccessCleanupError(
+              accountLabel,
+              account.external_id,
+              {
+                removedMemberships,
+                removedDirectRoles,
+                remainingMemberships,
+                remainingDirectRoles,
+              },
+              hasRetryableFailure,
+              directRolesError,
+            ),
+          };
+        }
+
+        return {
+          taskResult: {
+            result: finalResult,
+            externalId: account.external_id,
+            ...(accountMissing ? { accountMissing: true } : {}),
+            ...(removedMemberships.length > 0
+              ? { removedMemberships: [...removedMemberships] }
+              : {}),
+            ...(removedDirectRoles.length > 0
+              ? { removedDirectRoles: [...removedDirectRoles] }
+              : {}),
+          },
+        };
+      });
+
+      if (committedTrx) {
+        flushTransactionAuditLogs(committedTrx, deps.logger);
+      }
+
+      if ("failure" in outcome && outcome.failure) {
+        throw outcome.failure;
+      }
+
+      return outcome.taskResult;
+    },
+  });
+
+  registry.register("enable_account", {
+    execute: async (task, ctx) => {
+      const { systemId, systemCode, connector } = await resolveSystemAndConnector(
+        ctx,
+        task.systemId,
+        deps,
+      );
+
+      if (!connector.enableAccount) {
+        throw new TaskError(
+          "permanent",
+          `Connector for system "${systemCode}" does not support enabling accounts`,
+          { code: "unknown" },
+        );
+      }
+      const enableAccount = connector.enableAccount.bind(connector);
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      const connection = systemConfig?.connection;
+      const schema =
+        connector.describe() ??
+        (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
+
+      let committedTrx: DbTransaction | undefined;
+      const outcome = await ctx.db.transaction().execute(async (trx) => {
+        committedTrx = trx;
+        const person = await trx
+          .selectFrom("person")
+          .select(["id", "status", "email"])
+          .where("id", "=", task.personId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!person) {
+          throw new TaskError("permanent", `Person ${task.personId} not found`, {
+            code: "unknown",
+          });
+        }
+        // Offboarded again before the task ran: the account must stay disabled.
+        if (person.status === "disabled") {
+          return { result: "skipped" as const };
+        }
+
+        const account = await trx
+          .selectFrom("external_account")
+          .select(["id", "external_id", "login"])
+          .where("system_id", "=", systemId)
+          .where("person_id", "=", task.personId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!account) {
+          throw new TaskError(
+            "permanent",
+            `External account for person ${task.personId} in system "${systemCode}" not found`,
+            { code: "account_missing" },
+          );
+        }
+
+        const protection = await resolveAccountProtection(
+          trx,
+          deps,
+          ctx,
+          systemId,
+          task.personId,
+          account,
+          connection,
+          schema,
+          person.email,
+        );
+        // Offboarding disables excluded and bot accounts too, so only drift enforcement keeps them disabled.
+        const isDriftTask = isDriftAccountTask(task);
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError(
             "permanent",
             `Account "${account.login ?? account.external_id}" is protected`,
@@ -382,9 +1251,9 @@ export function registerAccountHandlers(
           );
         }
 
-        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
+        let enabled: Awaited<ReturnType<NonNullable<Connector["enableAccount"]>>>;
         try {
-          disabled = await disableAccount({
+          enabled = await enableAccount({
             externalId: account.external_id,
             ...(account.login !== null ? { login: account.login } : {}),
           });
@@ -395,13 +1264,13 @@ export function registerAccountHandlers(
 
         await trx
           .updateTable("external_account")
-          .set({ disabled_at: ctx.clock.now() })
+          .set({ disabled_at: null })
           .where("id", "=", account.id)
           .execute();
 
         const details: AuditDetails = {
-          operation: "disable_account",
-          result: disabled.result,
+          operation: "enable_account",
+          result: enabled.result,
           systemCode,
           personId: task.personId,
           externalId: account.external_id,
@@ -418,20 +1287,14 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
-        return {
-          result: disabled.result,
-          externalId: account.external_id,
-        };
+        return { result: enabled.result, externalId: account.external_id };
       });
 
       if (committedTrx) {
         flushTransactionAuditLogs(committedTrx, deps.logger);
       }
 
-      return {
-        result: outcome.result,
-        externalId: outcome.externalId,
-      };
+      return outcome;
     },
   });
 

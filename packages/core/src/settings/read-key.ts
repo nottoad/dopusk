@@ -1,6 +1,12 @@
-import { type AdminSettings, localeSchema, registrationSettingSchema } from "@dopusk/contract";
+import {
+  type AdminSettings,
+  adminSettingsSchema,
+  localeSchema,
+  registrationSettingSchema,
+  telemetrySettingSchema,
+} from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { DEFAULT_ADMIN_SETTINGS, type SettingKey } from "./schema";
 
 export interface SettingReadLogger {
@@ -8,6 +14,11 @@ export interface SettingReadLogger {
 }
 
 type SettingsReader = DopuskDatabase | Transaction<DB>;
+
+export async function lockSettings(trx: Transaction<DB>): Promise<void> {
+  // The key may not exist yet. Serialize leads assignments with settings updates.
+  await sql`SELECT pg_advisory_xact_lock(hashtext('dopusk.setting'))`.execute(trx);
+}
 
 interface SettingParser<T> {
   safeParse(
@@ -61,5 +72,18 @@ export function readDefaultLanguage(db: SettingsReader, logger?: SettingReadLogg
     localeSchema,
     DEFAULT_ADMIN_SETTINGS.defaultLanguage,
     logger,
+  );
+}
+
+export function readTelemetrySetting(db: SettingsReader) {
+  return readSettingKey(db, "telemetry", telemetrySettingSchema, { enabled: false });
+}
+
+export function readLeadsManagementEnabled(db: SettingsReader) {
+  return readSettingKey(
+    db,
+    "leadsManagementEnabled",
+    adminSettingsSchema.shape.leadsManagementEnabled,
+    false,
   );
 }

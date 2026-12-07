@@ -1,13 +1,13 @@
 export const nav = {
   // Оболочка и навигация
   "nav.primaryAria": "Основная навигация",
+  "nav.home": "Главная",
   "nav.myAccess": "Мои доступы",
   "nav.catalog": "Каталог",
   "nav.requests": "Заявки",
   "nav.people": "Люди",
   "nav.group.owners": "Владельцу",
   "nav.approvals": "На\u00a0согласование",
-  "nav.myResources": "Мои ресурсы",
   "nav.group.admin": "Администрирование",
   "nav.setup": "Первая настройка",
   "nav.onboarding": "Онбординг",

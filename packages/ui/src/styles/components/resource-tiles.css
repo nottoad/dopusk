@@ -1,0 +1,244 @@
+@layer components {
+  .ltiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--size-240), 1fr));
+    gap: var(--size-12);
+    padding: var(--size-16);
+  }
+
+  .lt {
+    position: relative;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+    background: var(--sunken);
+    border-radius: var(--radius-sm);
+    transition: box-shadow 0.12s;
+  }
+
+  .lt-a {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: var(--size-72);
+    padding: var(--size-12) var(--size-36) var(--size-12) var(--size-12);
+    display: flex;
+    align-items: center;
+    gap: var(--size-12);
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+  }
+
+  .lt-body {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-2);
+  }
+
+  .lt-name {
+    font-size: var(--size-13);
+    line-height: var(--size-20);
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lt-host {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lt-meta {
+    margin-top: var(--size-2);
+    display: flex;
+    align-items: center;
+    gap: var(--size-8);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+    min-width: 0;
+  }
+
+  .lt-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-4);
+    color: var(--warn);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .lt-warn > svg {
+    flex: none;
+  }
+
+  .lt-ext {
+    position: absolute;
+    right: var(--size-10);
+    bottom: var(--size-10);
+    display: inline-flex;
+    color: var(--muted);
+    pointer-events: none;
+    opacity: 0.7;
+  }
+
+  .lt-pin {
+    position: absolute;
+    top: var(--size-6);
+    right: var(--size-6);
+    width: var(--size-28);
+    height: var(--size-28);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--size-6);
+    background: transparent;
+    color: var(--muted);
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .lt-sk {
+    min-height: var(--size-72);
+    padding: var(--size-12);
+    gap: var(--size-12);
+    pointer-events: none;
+  }
+
+  .lt-sk-mark {
+    flex: none;
+    width: var(--size-36);
+    height: var(--size-36);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+  }
+
+  .lt-sk-name {
+    width: 62%;
+    height: var(--size-12);
+    background: var(--card);
+  }
+
+  .lt-sk-host {
+    width: 82%;
+    height: var(--size-8);
+    background: var(--card);
+  }
+
+  @media (hover: none) {
+    .lt-pin {
+      opacity: 1;
+    }
+  }
+
+  @variant app-mobile {
+    .ltiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--size-8);
+      padding: var(--size-12);
+    }
+
+    .lt-a {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--size-8);
+      min-height: var(--size-88);
+      padding: var(--size-12);
+    }
+
+    .lt-body {
+      width: 100%;
+    }
+
+    .lt-name {
+      font-size: var(--size-13);
+      line-height: var(--size-20);
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+
+    .lt-host.mono {
+      font-size: var(--size-11);
+      line-height: var(--size-16);
+    }
+
+    .lt-ext {
+      top: var(--size-10);
+      bottom: auto;
+      right: var(--size-10);
+    }
+
+    .lt-pin {
+      display: none;
+    }
+
+    .lt-sk {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--size-8);
+      min-height: var(--size-88);
+    }
+  }
+
+  .grp + .ltiles {
+    padding-top: var(--size-8);
+  }
+
+  @variant app-mobile {
+    .grp + .ltiles {
+      padding-top: var(--size-4);
+    }
+  }
+
+  .lt:hover {
+    box-shadow: inset 0 0 0 var(--line-thin) var(--field);
+  }
+
+  .lt-sk:hover {
+    box-shadow: none;
+  }
+
+  .lt .sys {
+    width: var(--size-36);
+    height: var(--size-36);
+    background: var(--card);
+  }
+
+  .lt .sys > svg {
+    width: var(--size-36);
+    height: var(--size-36);
+  }
+
+  .lt .sys > svg > rect:first-child {
+    fill: var(--card);
+  }
+
+  .lt-pin:hover {
+    background: var(--card);
+    color: var(--ink);
+  }
+
+  .lt-pin.pinned {
+    color: var(--ink);
+    opacity: 1;
+  }
+
+  .lt:hover .lt-ext,
+  .lt:focus-within .lt-ext {
+    opacity: 1;
+    color: var(--ink);
+  }
+
+  .lt:hover .lt-pin,
+  .lt:focus-within .lt-pin {
+    opacity: 1;
+  }
+}

@@ -65,17 +65,20 @@ export {
   CheckIcon,
   CheckSquareIcon,
   ChevronDownIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   FolderIcon,
   GitCompareIcon,
   GlobeIcon,
   GridIcon,
+  HomeIcon,
   InboxIcon,
   KeyIcon,
   LogOutIcon,
   MenuIcon,
   MoonIcon,
   MoreHorizontalIcon,
+  PinIcon,
   SearchIcon,
   ServerIcon,
   SettingsIcon,
@@ -96,6 +99,12 @@ export {
   ProgressSteps,
   type StepState,
 } from "./components/ProgressSteps";
+export {
+  ResourceTile,
+  type ResourceTileProps,
+  ResourceTiles,
+  type ResourceTilesProps,
+} from "./components/ResourceTiles";
 export {
   PillGroup,
   SelectField,

@@ -118,7 +118,8 @@ export function InlineSelect<T extends string = string>({
 
 export interface OwnerChipProps {
   avatar?: ReactNode;
-  label: string;
+  label: ReactNode;
+  labelTitle?: string;
   removeLabel?: string;
   onRemove?: () => void;
   disabled?: boolean;
@@ -127,21 +128,31 @@ export interface OwnerChipProps {
 export function OwnerChip({
   avatar,
   label,
+  labelTitle,
   removeLabel,
   onRemove,
   disabled = false,
 }: OwnerChipProps) {
+  const title = labelTitle ?? (typeof label === "string" ? label : undefined);
+
   return (
-    <span className="sunk inline-flex items-center gap-ui-8 py-ui-4 px-ui-8 max-w-full">
+    <span
+      className="sunk inline-flex items-center gap-ui-8 py-ui-4 px-ui-8 max-w-full"
+      title={typeof label === "string" ? undefined : title}
+    >
       {avatar ?? null}
-      <span className="b cut" title={label}>
-        {label}
-      </span>
+      {typeof label === "string" ? (
+        <span className="b cut" title={title}>
+          {label}
+        </span>
+      ) : (
+        label
+      )}
       {onRemove ? (
         <button
           type="button"
           className="btn t i"
-          aria-label={removeLabel ?? label}
+          aria-label={removeLabel ?? title}
           disabled={disabled}
           onClick={onRemove}
         >

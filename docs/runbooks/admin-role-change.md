@@ -8,7 +8,7 @@ A user was granted or lost the dopusk `admin` role. The Keycloak setup command c
 
 1. List active dopusk administrators in **Users and roles** or with `dopusk admin list` and identify their Keycloak usernames.
 2. Add or remove those usernames in `protectedUsernames` in the Keycloak setup configuration. Keep the break-glass account and any other account that requires account protection.
-3. Run `dopusk keycloak-setup --dry-run` and inspect the planned changes, then run `dopusk keycloak-setup --protect-only` as described in [Installing dopusk](../INSTALL.md#2-keycloak).
+3. Run `dopusk keycloak-setup --dry-run` and inspect the planned changes, then run `dopusk keycloak-setup --protect-only` as described in [Installing dopusk](../INSTALL.md#2-keycloak-realm).
 4. Re-run the setup after Keycloak role, group or group membership changes. The FGAP user and group resource lists are static snapshots.
 5. On a test realm, run the verification described in [Installing dopusk](../INSTALL.md#verifying-the-connectors), using only the dedicated disabled test accounts and groups. On production, inspect the permissions and resource lists without mutating probes.
 

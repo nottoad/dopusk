@@ -1,16 +1,55 @@
 import type { z } from "zod";
 
-type ConnectorCapability = "ensureAccount" | "disableAccount" | "ensureEntitlement";
+type ConnectorCapability =
+  | "ensureAccount"
+  | "disableAccount"
+  | "enableAccount"
+  | "ensureEntitlement"
+  | "devices";
 
 // Canonical identifier of an external object; `entitlement.external_ref` of every connector has it.
 export interface ExternalRef {
   readonly object: string;
 }
 
+export interface ObjectDiff {
+  readonly expectedRoles: readonly string[];
+  readonly missing: readonly string[];
+  readonly extra: readonly string[];
+}
+
 export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
   readonly type: string;
   readonly capabilities: readonly ConnectorCapability[];
   readonly externalRef: z.ZodType<TRef>;
+  // Ordered from least to most privileged. Objects without levels return null.
+  levels?(object: string): readonly string[] | null;
+  // Canonical ancestor IDs, nearest first.
+  ancestors?(object: string): readonly string[];
+  // With no object, reports whether an explicit object scope is configured.
+  inScope?(connection: Readonly<Record<string, unknown>> | undefined, object?: string): boolean;
+  importLoginAllowed?(
+    connection: Readonly<Record<string, unknown>> | undefined,
+    login: string | null,
+  ): boolean;
+  // Role keys are snapshot external IDs. Missing group attributes are passed as undefined.
+  diffObject?(ref: TRef, attrs: ExternalObject["attrs"] | undefined): ObjectDiff;
+  readonly accountDirectory?: "external" | "derived";
+  readonly credentialLabel?: string;
+  readonly credentialName?: string;
+  readonly credentialExpires?: boolean;
+  readonly supportsCredentialExpiryLookup?: boolean;
+  readonly supportsGroupImport?: boolean;
+  groupImportExcluded?(object: string): boolean;
+  readonly requiresDirectMembershipForEnforce?: boolean;
+  readonly groupImportRequiresAccessLevel?: boolean;
+  readonly materializeImportedGrants?: boolean;
+  readonly memberImportRequiresLoginRole?: boolean;
+  readonly membershipProtectedAccounts?: readonly string[];
+  readonly connectionSchema?: z.ZodType;
+  readonly secretKeys?: readonly string[];
+  readonly optionalSecretKeys?: readonly string[];
+  namingPath?(object: string): string | null;
 }
 
 export interface ConnectorAccount {
@@ -36,8 +75,20 @@ export const CONNECTION_CHECK_PERMISSIONS = [
   "groups_view_members",
   "groups_manage_memberships",
   "roles_view",
+  "roles_bind",
   "clients_view",
   "users_view",
+  "delegated_admin",
+  "postgres_create_role",
+  "postgres_signal_backend",
+  "postgres_sql_role_management",
+  "postgres_group_role",
+  "postgres_role_admin_option",
+  "postgres_role_isolation",
+  "policy_view",
+  "policy_manage",
+  "users_manage",
+  "users_map_roles",
 ] as const;
 export type ConnectionCheckPermission = (typeof CONNECTION_CHECK_PERMISSIONS)[number];
 
@@ -52,12 +103,27 @@ export const CONNECTION_CHECK_WARNINGS = [
   "fine_grained_permissions_disabled",
   "admin_permissions_disabled",
   "token_details_unavailable",
+  "delegated_admin_unsafe",
+  "nested_groups",
+  "permissions_excessive",
+  "level_roles_missing",
+  "postgres_provider_connector_required",
+  "postgres_role_writable",
+  "policy_read_only",
+  "policy_externally_managed",
+  "policy_group_missing",
+  "vpn_endpoint_missing",
+  "vpn_endpoint_read_only",
+  "vpn_revocation_dir_missing",
+  "vpn_management_unavailable",
+  "vpn_agent_version_mismatch",
 ] as const;
 export type ConnectionCheckWarning = (typeof CONNECTION_CHECK_WARNINGS)[number];
 
 export type ConnectionCheck = {
   readonly version?: string;
   readonly warnings: readonly ConnectionCheckWarning[];
+  readonly credentialExpiresAt?: Date;
 } & (
   | {
       readonly reachable: true;
@@ -84,11 +150,34 @@ export interface ExternalObject {
 
 export interface ExternalMember {
   readonly account: ConnectorAccount;
-  readonly attrs: Readonly<Record<string, unknown>>;
+  // Level describes direct membership. Invitations may carry a pending state.
+  readonly attrs: Readonly<Record<string, unknown> & { level?: string; state?: "pending" }>;
 }
 
 export interface GrantOptions {
   readonly expiresAt?: Date;
+  readonly level?: string;
+  readonly devices?: readonly (
+    | {
+        readonly id: string;
+        readonly protocol: "wireguard" | "amneziawg";
+        readonly publicKey: string;
+        readonly address: string;
+        readonly presharedKey?: string;
+        // Keep the installed peer while its browser profile is being issued.
+        readonly reserved?: true;
+      }
+    | {
+        readonly id: string;
+        readonly protocol: "openvpn";
+        readonly publicKey?: string;
+        readonly certificate?: {
+          readonly serial: string;
+          readonly notAfter: Date;
+          readonly commonName?: string;
+        };
+      }
+  )[];
 }
 
 export type MutationResult =
@@ -111,5 +200,6 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
   ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
+  enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
 }

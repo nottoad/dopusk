@@ -30,8 +30,6 @@ import { createRequest } from "../../src/requests";
 const TEST_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
   DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
-  DOPUSK_AUTH_ISSUER: "https://idp.example.com/realms/main",
-  DOPUSK_AUTH_CLIENT_ID: "dopusk-web",
   DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "core-onboarding-session-secret-32b",
@@ -43,8 +41,13 @@ env: test
 app:
   baseUrl: https://dopusk.example.com
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -79,6 +82,7 @@ describe("core onboarding service", () => {
   let stdEnt2Id: number;
   let privEntId: number;
   let retiredEntId: number;
+  let closedEntId: number;
 
   const sentNotifications: Array<{
     event: string;
@@ -155,7 +159,7 @@ describe("core onboarding service", () => {
       code: string,
       name: string,
       approvalClass: "standard" | "privileged",
-      opts: { retired?: boolean; approvalsRequired?: 1 | 2 } = {},
+      opts: { retired?: boolean; requestable?: boolean; approvalsRequired?: 1 | 2 } = {},
     ) =>
       Number(
         (
@@ -168,7 +172,7 @@ describe("core onboarding service", () => {
               external_ref: JSON.stringify({ object: `/${code}` }),
               approval_class: approvalClass,
               approvals_required: opts.approvalsRequired ?? null,
-              is_requestable: true,
+              is_requestable: opts.requestable ?? true,
               retired_at: opts.retired ? clock.now() : null,
             })
             .returning("id")
@@ -180,6 +184,7 @@ describe("core onboarding service", () => {
     stdEnt2Id = await seedEnt("qa-base", "QA Base", "standard");
     privEntId = await seedEnt("prod-ops", "Prod Ops", "privileged", { approvalsRequired: 2 });
     retiredEntId = await seedEnt("legacy-grp", "Legacy Group", "standard", { retired: true });
+    closedEntId = await seedEnt("closed-grp", "Closed Group", "standard", { requestable: false });
 
     await db
       .insertInto("entitlement_owner")
@@ -317,7 +322,29 @@ describe("core onboarding service", () => {
         },
         { config, clock, notify: collectNotify },
       ),
-    ).rejects.toMatchObject({ code: "validation" });
+    ).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "items.0.entitlementId", message: "not_requestable" }] },
+    });
+
+    await expect(
+      createOnboarding(
+        db,
+        admin1,
+        {
+          login: "closed.ent",
+          fullName: "Closed Ent",
+          email: "closed.ent@example.com",
+          kind: "employee",
+          justification: "Need access",
+          items: [{ entitlementId: closedEntId, perpetual: true }],
+        },
+        { config, clock, notify: collectNotify },
+      ),
+    ).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "items.0.entitlementId", message: "not_requestable" }] },
+    });
 
     await expect(
       createOnboarding(
@@ -360,7 +387,13 @@ describe("core onboarding service", () => {
     const created = await db
       .selectFrom("person")
       .select("id")
-      .where("login", "in", ["empty.items", "retired.ent", "snap.taken", "unique.for.email"])
+      .where("login", "in", [
+        "empty.items",
+        "retired.ent",
+        "closed.ent",
+        "snap.taken",
+        "unique.for.email",
+      ])
       .execute();
     expect(created).toHaveLength(0);
   }, 60_000);

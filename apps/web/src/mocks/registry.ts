@@ -1,4 +1,4 @@
-import { adminDevHandlers } from "./adminHandlers";
+import { adminDevHandlers, createAdminSettingsDevHandlers } from "./adminHandlers";
 import { approvalsDevHandlers } from "./approvals";
 import { createAuditMockHandlers } from "./auditHandlers";
 import { createCatalogAdminMock } from "./catalogAdmin";
@@ -6,34 +6,56 @@ import { createCatalogMockHandlers } from "./catalogHandlers";
 import { getMockController } from "./controller";
 import { createDemoMockHandlers } from "./demoHandlers";
 import { createDriftDevHandlers } from "./driftHandlers";
+import { githubMockHandlers } from "./githubHandlers";
+import { hierarchyMockHandlers } from "./hierarchyHandlers";
+import { kubernetesMockHandlers } from "./kubernetes";
 import { createMetricsMockHandlers } from "./metrics";
-import { createMyAccessMockHandlers } from "./myAccessHandlers";
+import { createMyAccessMock } from "./myAccessHandlers";
 import { devPeopleHandlers } from "./people";
-import { requestsDevHandlers } from "./requestsHandlers";
+import { requestsDevHandlers, saveCreatedRequest } from "./requestsHandlers";
 import { createResourceCardDevHandlers } from "./resourceCardHandlers";
 import { sessionDevHandlers } from "./sessionHandlers";
 import { setupDevHandlers } from "./setup";
+import { sshCaAccess, sshHistoryFilterAccess } from "./sshHandlers";
 import { usersStatefulHandlers } from "./users";
+import { vpnDevHandlers } from "./vpn";
+import { createVpnDownloadMockHandlers } from "./vpnDownload";
 
 const catalogAdminMock = createCatalogAdminMock();
+const myAccessMock = createMyAccessMock(catalogAdminMock.getEntitlement);
+const { "ssh.create": sshRequestMock, ...fallbackMocks } = getMockController().handlerMap;
 
 // Order matters: a handler returning undefined falls through to the next section sharing its route.
 export const browserMockHandlers = [
   ...approvalsDevHandlers,
   ...createDriftDevHandlers(),
+  ...githubMockHandlers,
+  ...hierarchyMockHandlers,
+  ...kubernetesMockHandlers,
   ...catalogAdminMock.handlers,
+  ...catalogAdminMock.coverageHandlers,
   ...adminDevHandlers,
+  ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
   ...devPeopleHandlers,
-  ...createCatalogMockHandlers(catalogAdminMock.getEntitlement),
+  ...createCatalogMockHandlers(
+    catalogAdminMock.getEntitlement,
+    saveCreatedRequest,
+    myAccessMock.getKubernetesGrant,
+  ),
   ...requestsDevHandlers,
   ...createResourceCardDevHandlers({ getAdminEntitlement: catalogAdminMock.getEntitlement }),
   ...createAuditMockHandlers(),
   ...createMetricsMockHandlers(),
-  ...createMyAccessMockHandlers(),
+  ...myAccessMock.handlers,
   ...sessionDevHandlers,
   ...setupDevHandlers,
+  sshRequestMock,
+  sshHistoryFilterAccess,
+  sshCaAccess,
   ...usersStatefulHandlers,
-  ...getMockController().handlers, // last: answers what the sections above left unanswered
+  ...vpnDevHandlers,
+  ...createVpnDownloadMockHandlers(),
+  ...Object.values(fallbackMocks), // last: answers what the sections above left unanswered
 ];
 
 export const demoMockHandlers = createDemoMockHandlers(

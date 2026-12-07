@@ -4,11 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { setupStateQueryOptions } from "../../services";
+import { meQueryOptions, setupStateQueryOptions } from "../../services";
+import { linkInText, PersonLink } from "../links";
 import { BlockErrorState } from "../shell/StateScreens";
 
 export function SetupStatusPanel() {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
   const setupQuery = useQuery(setupStateQueryOptions());
   const state = setupQuery.data;
 
@@ -27,10 +29,13 @@ export function SetupStatusPanel() {
           <div className="col gap-ui-8">
             <span>
               {state.completedAt && state.completedBy
-                ? t("setup.panel.finished", {
-                    date: formatDate(state.completedAt, locale, "short"),
-                    person: state.completedBy.fullName,
-                  })
+                ? linkInText(
+                    t("setup.panel.finished", {
+                      date: formatDate(state.completedAt, locale, "short"),
+                    }),
+                    "person",
+                    <PersonLink person={state.completedBy} viewer={{ me }} variant="inline" />,
+                  )
                 : t("setup.panel.notFinished", { count: state.openSteps })}
             </span>
             <Link to="/admin/setup" search={{ step: "summary" }}>

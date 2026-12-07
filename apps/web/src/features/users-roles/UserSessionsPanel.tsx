@@ -8,8 +8,10 @@ import { useI18n } from "../../lib/i18n";
 import {
   adminKeys,
   adminUserSessionsQueryOptions,
+  meQueryOptions,
   revokeUserSessionsMutationOptions,
 } from "../../services";
+import { PersonLink } from "../links";
 import { BlockErrorState } from "../shell/StateScreens";
 
 export interface UserSessionsPanelProps {
@@ -22,6 +24,7 @@ export function UserSessionsPanel({ userId, user, onClose }: UserSessionsPanelPr
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQueryOptions());
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmError, setConfirmError] = useState<string | undefined>(undefined);
@@ -101,10 +104,14 @@ export function UserSessionsPanel({ userId, user, onClose }: UserSessionsPanelPr
         subtitle={
           <div className="col gap-ui-4">
             {user ? (
-              <div className="col min-w-0">
-                <span className="b cut" title={user.name}>
-                  {user.name}
-                </span>
+              <div className="col items-start min-w-0">
+                {user.person ? (
+                  <PersonLink person={user.person} viewer={{ me }} className="b" />
+                ) : (
+                  <span className="b cut" title={user.name}>
+                    {user.name}
+                  </span>
+                )}
                 <span className="sm mu cut" title={user.email}>
                   {user.email}
                 </span>

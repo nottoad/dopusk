@@ -13,6 +13,8 @@ import {
   metricsReportResponseSchema,
 } from "./schemas/audit";
 import {
+  type AuthProvidersResponse,
+  authProvidersResponseSchema,
   type MeResponse,
   meResponseSchema,
   type TaskResponse,
@@ -24,19 +26,25 @@ import {
 import {
   type AdminCatalogListQuery,
   type AdminCatalogListResponse,
+  type AdminCatalogTagsQuery,
   type AdminEntitlementDetail,
   adminCatalogListQuerySchema,
   adminCatalogListResponseSchema,
+  adminCatalogTagsQuerySchema,
   adminEntitlementDetailSchema,
   adminEntitlementParamsSchema,
   type CatalogDetail,
   type CatalogListQuery,
   type CatalogListResponse,
+  type CatalogTagsQuery,
+  type CatalogTagsResponse,
   type CreateEntitlementBody,
   catalogDetailSchema,
   catalogGetParamsSchema,
   catalogListQuerySchema,
   catalogListResponseSchema,
+  catalogTagsQuerySchema,
+  catalogTagsResponseSchema,
   createEntitlementBodySchema,
   type DeleteEntitlementResponse,
   deleteEntitlementResponseSchema,
@@ -50,9 +58,13 @@ import {
   type RevisionBody,
   retireEntitlementResponseSchema,
   revisionBodySchema,
+  type SetEntitlementCoversBody,
+  type SetEntitlementCoversResponse,
   type SetOwnersBody,
   type SystemOwnersResponse,
   type SystemsListResponse,
+  setEntitlementCoversBodySchema,
+  setEntitlementCoversResponseSchema,
   setOwnersBodySchema,
   systemCodeParamsSchema,
   systemOwnersResponseSchema,
@@ -62,9 +74,11 @@ import {
 } from "./schemas/catalog";
 import {
   type DriftAcceptResponse,
+  type DriftEnforceAccountResponse,
   type DriftListQuery,
   type DriftListResponse,
   driftAcceptResponseSchema,
+  driftEnforceAccountResponseSchema,
   driftIdParamsSchema,
   driftListQuerySchema,
   driftListResponseSchema,
@@ -79,6 +93,8 @@ import {
   reconcileSummaryResponseSchema,
 } from "./schemas/drift";
 import {
+  type ChangeGrantLevelBody,
+  changeGrantLevelBodySchema,
   type ExtendGrantBody,
   extendGrantBodySchema,
   type GrantsMineQuery,
@@ -91,6 +107,16 @@ import {
   revokeGrantBodySchema,
   revokeGrantResponseSchema,
 } from "./schemas/grants";
+import {
+  type HierarchyPatch,
+  type HierarchyPreviewResponse,
+  type HierarchyResponse,
+  hierarchyPatchSchema,
+  hierarchyPreviewResponseSchema,
+  hierarchyResponseSchema,
+  type UpdateHierarchyBody,
+  updateHierarchyBodySchema,
+} from "./schemas/hierarchy";
 import {
   type ImportGroupsApplyBody,
   type ImportGroupsApplyResponse,
@@ -111,7 +137,13 @@ import {
   importMembersPreviewResponseSchema,
 } from "./schemas/import";
 import {
+  type AccountLinkResponse,
+  accountLinkResponseSchema,
   type ExternalAccount,
+  type ExternalAccountLookupQuery,
+  type ExternalAccountLookupResponse,
+  externalAccountLookupQuerySchema,
+  externalAccountLookupResponseSchema,
   externalAccountSchema,
   type OffboardBody,
   type OffboardRetryResponse,
@@ -128,14 +160,22 @@ import {
   type PeopleListResponse,
   type PersonCard,
   type PersonDirectoryItem,
+  type PersonMergeBody,
+  type PersonMergePreviewQuery,
+  type PersonMergePreviewResponse,
   peopleListQuerySchema,
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
   personIdParamsSchema,
+  personMergeBodySchema,
+  personMergePreviewQuerySchema,
+  personMergePreviewResponseSchema,
   type ReactivatePersonResponse,
   reactivatePersonResponseSchema,
+  type UnlinkExternalAccountQuery,
   type UpdatePersonBody,
+  unlinkExternalAccountQuerySchema,
   updatePersonBodySchema,
 } from "./schemas/people";
 import {
@@ -180,6 +220,16 @@ import {
   setupStateResponseSchema,
 } from "./schemas/setup";
 import {
+  type ListSshCertificatesQuery,
+  listSshCertificatesQuerySchema,
+  type RequestSshCertificateBody,
+  requestSshCertificateBodySchema,
+  type SshCaResponse,
+  type SshCertificateListResponse,
+  sshCaResponseSchema,
+  sshCertificateListResponseSchema,
+} from "./schemas/ssh";
+import {
   type AdminSystemsListResponse,
   adminSystemsListResponseSchema,
   type SystemObjectsQuery,
@@ -206,6 +256,16 @@ import {
   unbanUserBodySchema,
   userSessionsResponseSchema,
 } from "./schemas/users";
+import {
+  type SendVpnProfileBody,
+  sendVpnProfileBodySchema,
+  type VpnDevicesResponse,
+  type VpnGrantDevicesResponse,
+  type VpnProfilePickupResponse,
+  vpnDevicesResponseSchema,
+  vpnGrantDevicesResponseSchema,
+  vpnProfilePickupResponseSchema,
+} from "./schemas/vpn";
 
 interface HandlerBaseContext {
   request: Request;
@@ -220,6 +280,7 @@ type RouteHandlerWithRawResponse<TCtx extends HandlerBaseContext, TRes> = (
 ) => TRes | Promise<TRes> | Response | Promise<Response>;
 
 export interface ContractHandlers {
+  "auth.providers": RouteHandler<HandlerBaseContext, AuthProvidersResponse>;
   "auth.handler": RouteHandler<HandlerBaseContext, Response>;
   "me.get": RouteHandler<HandlerBaseContext, MeResponse>;
   "me.update": RouteHandler<HandlerBaseContext & { body: UpdateMeBody }, MeResponse>;
@@ -230,10 +291,22 @@ export interface ContractHandlers {
   >;
   "me.revokeOtherSessions": RouteHandler<HandlerBaseContext, RevokeSessionsResponse>;
   "tasks.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskResponse>;
+  "ssh.create": RouteHandler<
+    HandlerBaseContext & { body: RequestSshCertificateBody },
+    TaskAccepted
+  >;
+  "ssh.list": RouteHandler<
+    HandlerBaseContext & { query: ListSshCertificatesQuery },
+    SshCertificateListResponse
+  >;
 
   "catalog.list": RouteHandler<
     HandlerBaseContext & { query: CatalogListQuery },
     CatalogListResponse
+  >;
+  "catalog.tags": RouteHandler<
+    HandlerBaseContext & { query: CatalogTagsQuery },
+    CatalogTagsResponse
   >;
   "catalog.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, CatalogDetail>;
   "entitlements.holders": RouteHandler<
@@ -246,6 +319,10 @@ export interface ContractHandlers {
   "adminCatalog.list": RouteHandler<
     HandlerBaseContext & { query: AdminCatalogListQuery },
     AdminCatalogListResponse
+  >;
+  "adminCatalog.tags": RouteHandler<
+    HandlerBaseContext & { query: AdminCatalogTagsQuery },
+    CatalogTagsResponse
   >;
   "adminEntitlements.get": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
@@ -279,12 +356,17 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number }; body: SetOwnersBody },
     EntitlementOwnersResponse
   >;
+  "adminEntitlements.setCovers": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: SetEntitlementCoversBody },
+    SetEntitlementCoversResponse
+  >;
   "adminSystems.setOwners": RouteHandler<
     HandlerBaseContext & { params: { code: string }; body: SetOwnersBody },
     SystemOwnersResponse
   >;
   "systems.list": RouteHandler<HandlerBaseContext, SystemsListResponse>;
   "systems.icon": RouteHandler<HandlerBaseContext & { params: { code: string } }, Response>;
+  "systems.sshCa": RouteHandler<HandlerBaseContext & { params: { code: string } }, SshCaResponse>;
 
   "requests.create": RouteHandler<HandlerBaseContext & { body: CreateRequestBody }, RequestDetail>;
   "requests.list": RouteHandler<
@@ -318,12 +400,33 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number }; body: RevokeGrantBody },
     RevokeGrantResponse
   >;
+  "grants.changeLevel": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: ChangeGrantLevelBody },
+    RequestDetail
+  >;
   "grants.extend": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: ExtendGrantBody },
     RequestDetail
   >;
   "grants.retry": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
   "grants.close": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "vpn.sendProfile": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: SendVpnProfileBody },
+    TaskAccepted
+  >;
+  "vpn.pickupProfile": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    VpnProfilePickupResponse
+  >;
+  "vpn.grantDevices": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    VpnGrantDevicesResponse
+  >;
+  "vpn.personDevices": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    VpnDevicesResponse
+  >;
+  "vpn.revokeDevice": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
 
   "people.list": RouteHandler<HandlerBaseContext & { query: PeopleListQuery }, PeopleListResponse>;
   "adminPeople.update": RouteHandler<
@@ -334,6 +437,14 @@ export interface ContractHandlers {
   "people.reactivate": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
     ReactivatePersonResponse
+  >;
+  "people.mergePreview": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; query: PersonMergePreviewQuery },
+    PersonMergePreviewResponse
+  >;
+  "people.merge": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: PersonMergeBody },
+    PersonMergePreviewResponse
   >;
   "onboarding.create": RouteHandler<
     HandlerBaseContext & { body: OnboardingCreateBody },
@@ -431,9 +542,26 @@ export interface ContractHandlers {
     DriftAcceptResponse
   >;
   "drift.enforce": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "drift.enforceAccount": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    DriftEnforceAccountResponse
+  >;
   "externalAccounts.link": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: LinkExternalAccountBody },
     ExternalAccount
+  >;
+
+  "adminExternalAccounts.lookup": RouteHandler<
+    HandlerBaseContext & { query: ExternalAccountLookupQuery },
+    ExternalAccountLookupResponse
+  >;
+  "adminExternalAccounts.link": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: LinkExternalAccountBody },
+    AccountLinkResponse
+  >;
+  "adminExternalAccounts.unlink": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; query: UnlinkExternalAccountQuery },
+    AccountLinkResponse
   >;
 
   "settings.effective": RouteHandler<HandlerBaseContext, EffectiveSettingsResponse>;
@@ -441,6 +569,16 @@ export interface ContractHandlers {
   "adminSettings.update": RouteHandler<
     HandlerBaseContext & { body: UpdateAdminSettingsBody },
     UpdateAdminSettingsResponse
+  >;
+
+  "hierarchy.get": RouteHandler<HandlerBaseContext, HierarchyResponse>;
+  "hierarchy.update": RouteHandler<
+    HandlerBaseContext & { body: UpdateHierarchyBody },
+    HierarchyResponse
+  >;
+  "hierarchy.preview": RouteHandler<
+    HandlerBaseContext & { body: HierarchyPatch },
+    HierarchyPreviewResponse
   >;
 
   "setup.get": RouteHandler<HandlerBaseContext, SetupStateResponse>;
@@ -478,6 +616,13 @@ function registerRoutes(
 ) {
   return new Elysia({ prefix: "/api" })
     .model("ErrorEnvelope", errorEnvelopeSchema)
+    .get(
+      "/auth/providers",
+      ({ request, headers }) => getHandler("auth.providers")({ request, headers }),
+      {
+        response: withErrors(200, authProvidersResponseSchema),
+      },
+    )
     .all("/auth/*", ({ request, headers }) => getHandler("auth.handler")({ request, headers }), {
       detail: { responses: { default: { description: "Better Auth response" } } },
     })
@@ -516,6 +661,20 @@ function registerRoutes(
         response: withErrors(200, taskResponseSchema),
       },
     )
+    .post(
+      "/ssh/certificates",
+      async ({ request, headers, body, status }) =>
+        status(202, await getHandler("ssh.create")({ request, headers, body })),
+      { body: requestSshCertificateBodySchema, response: withErrors(202, taskAcceptedSchema) },
+    )
+    .get(
+      "/ssh/certificates",
+      ({ request, headers, query }) => getHandler("ssh.list")({ request, headers, query }),
+      {
+        query: listSshCertificatesQuerySchema,
+        response: withErrors(200, sshCertificateListResponseSchema),
+      },
+    )
     .get(
       "/catalog",
       ({ request, headers, query }) => getHandler("catalog.list")({ request, headers, query }),
@@ -523,6 +682,11 @@ function registerRoutes(
         query: catalogListQuerySchema,
         response: withErrors(200, catalogListResponseSchema),
       },
+    )
+    .get(
+      "/catalog/tags",
+      ({ request, headers, query }) => getHandler("catalog.tags")({ request, headers, query }),
+      { query: catalogTagsQuerySchema, response: withErrors(200, catalogTagsResponseSchema) },
     )
     .get(
       "/catalog/:id",
@@ -549,6 +713,11 @@ function registerRoutes(
         query: adminCatalogListQuerySchema,
         response: withErrors(200, adminCatalogListResponseSchema),
       },
+    )
+    .get(
+      "/admin/catalog/tags",
+      ({ request, headers, query }) => getHandler("adminCatalog.tags")({ request, headers, query }),
+      { query: adminCatalogTagsQuerySchema, response: withErrors(200, catalogTagsResponseSchema) },
     )
     .get(
       "/admin/entitlements/:id",
@@ -627,6 +796,16 @@ function registerRoutes(
       },
     )
     .put(
+      "/admin/entitlements/:id/covers",
+      ({ request, headers, params, body }) =>
+        getHandler("adminEntitlements.setCovers")({ request, headers, params, body }),
+      {
+        params: adminEntitlementParamsSchema,
+        body: setEntitlementCoversBodySchema,
+        response: withErrors(200, setEntitlementCoversResponseSchema),
+      },
+    )
+    .put(
       "/admin/systems/:code/owners",
       ({ request, headers, params, body }) =>
         getHandler("adminSystems.setOwners")({ request, headers, params, body }),
@@ -646,6 +825,11 @@ function registerRoutes(
         params: systemCodeParamsSchema,
         response: errorOnlyResponses,
       },
+    )
+    .get(
+      "/systems/:code/ssh-ca",
+      ({ request, headers, params }) => getHandler("systems.sshCa")({ request, headers, params }),
+      { params: systemCodeParamsSchema, response: withErrors(200, sshCaResponseSchema) },
     )
     .post(
       "/requests",
@@ -737,6 +921,16 @@ function registerRoutes(
       },
     )
     .post(
+      "/grants/:id/level",
+      async ({ request, headers, params, body, status }) =>
+        status(201, await getHandler("grants.changeLevel")({ request, headers, params, body })),
+      {
+        params: grantIdParamsSchema,
+        body: changeGrantLevelBodySchema,
+        response: withErrors(201, requestDetailSchema),
+      },
+    )
+    .post(
       "/grants/:id/extend",
       async ({ request, headers, params, body, status }) =>
         status(201, await getHandler("grants.extend")({ request, headers, params, body })),
@@ -763,6 +957,52 @@ function registerRoutes(
         params: grantIdParamsSchema,
         response: withErrors(202, taskAcceptedSchema),
       },
+    )
+    .post(
+      "/grants/:id/vpn-profile",
+      async ({ request, headers, params, body, status }) =>
+        status(202, await getHandler("vpn.sendProfile")({ request, headers, params, body })),
+      {
+        params: grantIdParamsSchema,
+        parse: [
+          async ({ request }) => {
+            const text = await request.text();
+            if (text === "") return {};
+            const body: unknown = JSON.parse(text);
+            return body;
+          },
+          "json",
+        ],
+        body: sendVpnProfileBodySchema,
+        response: withErrors(202, taskAcceptedSchema),
+      },
+    )
+    .post(
+      "/vpn/devices/:id/pickup",
+      async ({ request, headers, params, set }) => {
+        const result = await getHandler("vpn.pickupProfile")({ request, headers, params });
+        set.headers["cache-control"] = "no-store";
+        return result;
+      },
+      { params: grantIdParamsSchema, response: withErrors(200, vpnProfilePickupResponseSchema) },
+    )
+    .get(
+      "/grants/:id/devices",
+      ({ request, headers, params }) =>
+        getHandler("vpn.grantDevices")({ request, headers, params }),
+      { params: grantIdParamsSchema, response: withErrors(200, vpnGrantDevicesResponseSchema) },
+    )
+    .get(
+      "/people/:id/vpn-devices",
+      ({ request, headers, params }) =>
+        getHandler("vpn.personDevices")({ request, headers, params }),
+      { params: personIdParamsSchema, response: withErrors(200, vpnDevicesResponseSchema) },
+    )
+    .delete(
+      "/vpn/devices/:id",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("vpn.revokeDevice")({ request, headers, params })),
+      { params: grantIdParamsSchema, response: withErrors(202, taskAcceptedSchema) },
     )
     .get(
       "/people",
@@ -821,6 +1061,26 @@ function registerRoutes(
       ({ request, headers, params }) =>
         getHandler("people.reactivate")({ request, headers, params }),
       { params: personIdParamsSchema, response: withErrors(200, reactivatePersonResponseSchema) },
+    )
+    .get(
+      "/people/:id/merge-preview",
+      ({ request, headers, params, query }) =>
+        getHandler("people.mergePreview")({ request, headers, params, query }),
+      {
+        params: personIdParamsSchema,
+        query: personMergePreviewQuerySchema,
+        response: withErrors(200, personMergePreviewResponseSchema),
+      },
+    )
+    .post(
+      "/people/:id/merge",
+      ({ request, headers, params, body }) =>
+        getHandler("people.merge")({ request, headers, params, body }),
+      {
+        params: personIdParamsSchema,
+        body: personMergeBodySchema,
+        response: withErrors(200, personMergePreviewResponseSchema),
+      },
     )
     .post(
       "/people/:id/resend-invite",
@@ -1026,6 +1286,15 @@ function registerRoutes(
       },
     )
     .post(
+      "/drift/accounts/:id/enforce",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("drift.enforceAccount")({ request, headers, params })),
+      {
+        params: externalAccountIdParamsSchema,
+        response: withErrors(202, driftEnforceAccountResponseSchema),
+      },
+    )
+    .post(
       "/external-accounts/:id/link",
       ({ request, headers, params, body }) =>
         getHandler("externalAccounts.link")({ request, headers, params, body }),
@@ -1033,6 +1302,35 @@ function registerRoutes(
         params: externalAccountIdParamsSchema,
         body: linkExternalAccountBodySchema,
         response: withErrors(200, externalAccountSchema),
+      },
+    )
+    .get(
+      "/admin/external-accounts",
+      ({ request, headers, query }) =>
+        getHandler("adminExternalAccounts.lookup")({ request, headers, query }),
+      {
+        query: externalAccountLookupQuerySchema,
+        response: withErrors(200, externalAccountLookupResponseSchema),
+      },
+    )
+    .post(
+      "/admin/external-accounts/:id/link",
+      ({ request, headers, params, body }) =>
+        getHandler("adminExternalAccounts.link")({ request, headers, params, body }),
+      {
+        params: externalAccountIdParamsSchema,
+        body: linkExternalAccountBodySchema,
+        response: withErrors(200, accountLinkResponseSchema),
+      },
+    )
+    .delete(
+      "/admin/external-accounts/:id/link",
+      ({ request, headers, params, query }) =>
+        getHandler("adminExternalAccounts.unlink")({ request, headers, params, query }),
+      {
+        params: externalAccountIdParamsSchema,
+        query: unlinkExternalAccountQuerySchema,
+        response: withErrors(200, accountLinkResponseSchema),
       },
     )
     .get(
@@ -1057,6 +1355,21 @@ function registerRoutes(
         body: updateAdminSettingsBodySchema,
         response: withErrors(200, updateAdminSettingsResponseSchema),
       },
+    )
+    .get(
+      "/admin/hierarchy",
+      ({ request, headers }) => getHandler("hierarchy.get")({ request, headers }),
+      { response: withErrors(200, hierarchyResponseSchema) },
+    )
+    .put(
+      "/admin/hierarchy",
+      ({ request, headers, body }) => getHandler("hierarchy.update")({ request, headers, body }),
+      { body: updateHierarchyBodySchema, response: withErrors(200, hierarchyResponseSchema) },
+    )
+    .post(
+      "/admin/hierarchy/preview",
+      ({ request, headers, body }) => getHandler("hierarchy.preview")({ request, headers, body }),
+      { body: hierarchyPatchSchema, response: withErrors(200, hierarchyPreviewResponseSchema) },
     )
     .get("/admin/setup", ({ request, headers }) => getHandler("setup.get")({ request, headers }), {
       response: withErrors(200, setupStateResponseSchema),
@@ -1126,6 +1439,13 @@ export function generateOpenApiDocument(): OpenApiDocument {
   const generated = toOpenAPISchema(app, undefined, undefined, {
     zod: (schema: z.ZodType) => z.toJSONSchema(schema, { unrepresentable: "any" }),
   });
+  const vpnProfileBody = generated.paths["/api/grants/{id}/vpn-profile"]?.post?.requestBody;
+  // The generator marks optional body schemas as required.
+  if (vpnProfileBody && "content" in vpnProfileBody) vpnProfileBody.required = false;
+  const pickup = generated.paths["/api/vpn/devices/{id}/pickup"]?.post?.responses?.[200];
+  if (pickup && "description" in pickup) {
+    pickup.headers = { "Cache-Control": { schema: { type: "string", enum: ["no-store"] } } };
+  }
 
   return {
     openapi: "3.1.0",

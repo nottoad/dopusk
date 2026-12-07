@@ -39,6 +39,7 @@ import {
   type SettingsFormValues,
   validateSettingsForm,
 } from "../settings/settingsModel";
+import { UsageStatisticsPanel } from "../settings/UsageStatisticsPanel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { HelpPanel, StepActions, StepFrame } from "./SetupLayout";
 
@@ -46,6 +47,7 @@ interface SignInStepValues {
   registrationMode: SettingsFormValues["registrationMode"];
   allowedDomains: string[];
   defaultLanguage: Locale;
+  telemetryEnabled: boolean;
 }
 
 interface ConflictState {
@@ -59,6 +61,7 @@ function toStepValues(settings: AdminSettings): SignInStepValues {
     registrationMode: full.registrationMode,
     allowedDomains: full.allowedDomains,
     defaultLanguage: full.defaultLanguage,
+    telemetryEnabled: full.telemetryEnabled,
   };
 }
 
@@ -152,6 +155,16 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
           willBe: labels.languageLabel(values.defaultLanguage),
         }
       : null,
+    modified.has("telemetryEnabled")
+      ? {
+          field: "telemetryEnabled",
+          rule: t("settings.telemetry.title"),
+          was: t(
+            serverSettings.telemetry.enabled ? "settings.telemetry.on" : "settings.telemetry.off",
+          ),
+          willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
+        }
+      : null,
   ].filter((entry) => entry !== null);
   const dirtyCount = diff.length;
 
@@ -220,6 +233,9 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
             : prev,
         );
         void queryClient.invalidateQueries({ queryKey: settingsKeys.effective });
+        if (body.settings.telemetry) {
+          void queryClient.invalidateQueries({ queryKey: settingsKeys.admin });
+        }
         form.reset(toStepValues(updated.settings));
         toast.showSuccess(t("settings.toastSaved", { count: dirtyCount }));
         onConfirm();
@@ -398,6 +414,14 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
             </SettingRow>
           </PanelBody>
         </Panel>
+        {serverData?.telemetry ? (
+          <UsageStatisticsPanel
+            telemetry={serverData.telemetry}
+            enabled={values.telemetryEnabled}
+            modified={modified.has("telemetryEnabled")}
+            onChange={(enabled) => form.setFieldValue("telemetryEnabled", enabled)}
+          />
+        ) : null}
       </StepFrame>
 
       <ConfirmDialog

@@ -11,7 +11,7 @@ import type { ExtensionNotifier } from "./notifications";
 
 export interface CancelExtensionsContext {
   now: Date;
-  notify: ExtensionNotifier;
+  notify?: ExtensionNotifier;
   record: (input: RecordAuditInput) => Promise<AuditReceipt>;
 }
 
@@ -20,25 +20,24 @@ export interface CancelledExtension {
   receipt: AuditReceipt;
 }
 
-// Another transaction holds a pending extension of the grant; it may still roll back and leave
-// the extension pending, so the caller's transaction must not commit around it.
+// Another transaction holds an open change of the grant and may roll back.
 export class ExtensionBusyError extends Error {
   readonly requestIds: readonly string[];
   readonly itemIds: readonly string[];
 
   constructor(requestIds: readonly string[], itemIds: readonly string[]) {
-    super("A pending extension of the grant is held by another transaction");
+    super("An open change of the grant is held by another transaction");
     this.name = "ExtensionBusyError";
     this.requestIds = requestIds;
     this.itemIds = itemIds;
   }
 }
 
-// Cancels every pending extension item of one grant inside the caller's transaction, which
+// Cancels every open change of one grant inside the caller's transaction, which
 // holds the grant lock. A decision locks request, item, then grant, so waiting here for its rows
 // would close a lock cycle: they are taken with SKIP LOCKED instead, and a held one throws
 // ExtensionBusyError, rolling the caller back. `waitForExtensionHolders` waits for the holder.
-export async function cancelPendingExtensions(
+export async function cancelPendingGrantChanges(
   trx: Transaction<DB>,
   grantId: string,
   context: CancelExtensionsContext,
@@ -47,8 +46,7 @@ export async function cancelPendingExtensions(
     .selectFrom("request_item")
     .select(["id", "request_id"])
     .where("grant_id", "=", grantId)
-    .where("kind", "=", "extension")
-    .where("status", "=", "pending")
+    .where("status", "in", ["pending", "approved"])
     .execute();
   if (pending.length === 0) {
     return [];
@@ -76,6 +74,8 @@ export async function cancelPendingExtensions(
       "request_item.id",
       "request_item.request_id",
       "request_item.status",
+      "request_item.kind",
+      "request.beneficiary_id",
       "request.author_id",
       eb.ref("entitlement.name").as("resource"),
     ])
@@ -93,7 +93,9 @@ export async function cancelPendingExtensions(
     throw new ExtensionBusyError([], busyItemIds);
   }
   // An item closed by a transaction that committed after the first read stays as it is.
-  const items = lockedItems.filter((item) => item.status === "pending");
+  const items = lockedItems.filter(
+    (item) => item.status === "pending" || item.status === "approved",
+  );
   if (items.length === 0) {
     return [];
   }
@@ -116,11 +118,15 @@ export async function cancelPendingExtensions(
 
   const cancelled: CancelledExtension[] = [];
   for (const item of items) {
-    await context.notify(trx, {
-      event: "extension.cancelled_grant_revoked",
-      dedupeKey: `extension.cancelled_grant_revoked:${item.id}`,
+    const event =
+      item.kind === "extension"
+        ? "extension.cancelled_grant_revoked"
+        : "item.cancelled_grant_revoked";
+    await context.notify?.(trx, {
+      event,
+      dedupeKey: `${event}:${item.id}`,
       recipientId: Number(item.author_id),
-      recipients: [Number(item.author_id)],
+      recipients: [...new Set([Number(item.author_id), Number(item.beneficiary_id)])],
       payload: {
         requestId: Number(item.request_id),
         resource: item.resource,

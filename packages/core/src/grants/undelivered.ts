@@ -32,7 +32,18 @@ export async function cancelUndeliveredItems(
   }
   const candidates = await trx
     .selectFrom("request_item")
-    .innerJoin("access_grant", "access_grant.request_item_id", "request_item.id")
+    .innerJoin("access_grant", (join) =>
+      join.on((eb) =>
+        eb.or([
+          eb("access_grant.request_item_id", "=", eb.ref("request_item.id")),
+          eb.and([
+            eb("request_item.grant_id", "=", eb.ref("access_grant.id")),
+            eb("request_item.kind", "=", "level"),
+            eb("request_item.status", "=", "approved"),
+          ]),
+        ]),
+      ),
+    )
     .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
     .select((eb) => [
       "request_item.id",

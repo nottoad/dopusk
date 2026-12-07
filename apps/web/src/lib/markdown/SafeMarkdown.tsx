@@ -1,17 +1,9 @@
 import type { ReactNode } from "react";
+import { safeHref } from "../safeHref";
 
 const inlinePattern =
   /(!?)\[([^\]\n]+)\]\(((?:[^\s()]|\([^()\n]*\))+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
 const listItemPattern = /^\s*(?:(\d{1,9})\. |[-+*] )(\S.*)$/;
-
-function safeHref(value: string): string | undefined {
-  if (!/^https?:\/\//i.test(value)) return undefined;
-  try {
-    return new URL(value).href;
-  } catch {
-    return undefined;
-  }
-}
 
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];

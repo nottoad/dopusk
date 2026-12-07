@@ -22,8 +22,8 @@ function createGitLabContractFixture(
     failOnPage: options.failOnPage,
     groupMembers: {
       "platform/core": [
-        { userId: 102, accessLevel: 30, expiresAt: null },
-        { userId: 103, accessLevel: 40, expiresAt: null },
+        { userId: 102, level: 30, expiresAt: null },
+        { userId: 103, level: 40, expiresAt: null },
       ],
     },
   });
@@ -39,9 +39,9 @@ function createGitLabContractFixture(
 
   return {
     connector,
-    ref: { object: "group:platform/core", accessLevel: "developer" },
+    ref: { object: "group:platform/core", level: "developer" },
     account: { externalId: "101", login: "alice" },
-    missingRef: { object: "group:platform/missing", accessLevel: "developer" },
+    missingRef: { object: "group:platform/missing", level: "developer" },
     missingAccount: { externalId: "999999", login: "missing" },
   };
 }

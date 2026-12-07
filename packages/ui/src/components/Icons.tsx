@@ -336,3 +336,52 @@ export function LogOutIcon({ size = 16 }: { size?: number }) {
     </svg>
   );
 }
+
+export function HomeIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <path
+        d="M2.5 7.5L8 2.5L13.5 7.5V13.5H9.5V9.5H6.5V13.5H2.5V7.5Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <path
+        d="M7 3.5H3.5V12.5H12.5V9M9.5 3.5H12.5V6.5M12.5 3.5L7.5 8.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </svg>
+  );
+}
+
+export function PinIcon({ size = 16, filled = false }: { size?: number; filled?: boolean }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none">
+      {filled ? (
+        <>
+          <path d="M5.5 2.5H10.5L10 6.5L12 8.5V9.5H4V8.5L6 6.5L5.5 2.5Z" fill="currentColor" />
+          <path d="M8 9.5V14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" />
+        </>
+      ) : (
+        <path
+          d="M5.5 2.5H10.5L10 6.5L12 8.5V9.5H4V8.5L6 6.5L5.5 2.5ZM8 9.5V14"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="square"
+          strokeLinejoin="miter"
+        />
+      )}
+    </svg>
+  );
+}

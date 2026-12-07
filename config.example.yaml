@@ -6,9 +6,18 @@ db:
   maxConnections: 10
 
 auth:
-  issuer: https://idp.example.com/realms/main
-  clientId: dopusk-web
-  clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+      # Optional verified ID-token claim check evaluated on every sign-in:
+      # require:
+      #   claim: groups
+      #   anyOf: ["/dopusk-users"]
   sessionSecretEnv: DOPUSK_AUTH_SECRET
   identitySystem: keycloak
   sessionLifetime: 12h
@@ -48,6 +57,7 @@ systems:
     secretExpiresAt: "2027-06-01"
     mark: 0
     reconcileCeiling: observe
+    # offboardingUnmanagedAccess: remove  # Set to keep to leave unmanaged memberships/roles in place on offboarding.
 
   - code: gitlab
     name: GitLab
@@ -58,7 +68,10 @@ systems:
       scope:
         groups:
           - example/tooling
-      # root is protected by default; include bots, service accounts, and the admin-token account itself.
+        # To include the group and all its subgroups, use groupTrees instead.
+        # groupTrees: [example/tooling]
+        # treeProjects: true
+      # Add service accounts that need protection from account disabling.
       protectedAccounts:
         - dopusk-admin
         - ci-bot
@@ -67,6 +80,63 @@ systems:
     secretExpiresAt: "2027-06-01"
     mark: 1
     reconcileCeiling: observe
+
+  # Optional Kubernetes target. Install the RBAC and admission policy in deploy/kubernetes/ first.
+  # - code: kubernetes
+  #   name: Kubernetes
+  #   type: kubernetes
+  #   connection:
+  #     server: https://kubernetes.example.com
+  #     subject: { claim: sub, prefix: "oidc:" }
+  #     levels: [view, edit, admin]
+  #     scope: { namespaces: [team-a, team-b] }
+  #     denyNamespaces: [dopusk, ingress]
+  #   secrets:
+  #     tokenEnv: DOPUSK_KUBERNETES_TOKEN
+  #   reconcileCeiling: observe
+
+  # Optional PostgreSQL target. Configure the URL in the worker environment before enabling it.
+  # - code: pg-dev
+  #   name: Development database
+  #   type: postgres
+  #   connection:
+  #     accounts: personal # Use jit to allow sign-in only while a grant remains.
+  #     roles: [app_ro]
+  #     accountRoles: [] # For AWS RDS IAM, use [rds_iam].
+  #     adoptExisting: false
+  #     protectedAccounts: [app_service]
+  #   secrets:
+  #     urlEnv: DOPUSK_PG_DEV_URL
+  #   reconcileCeiling: observe
+
+  # Optional SSH CA. Supply an Ed25519 key pair before enabling it.
+  # - code: ssh-prod
+  #   name: Production servers
+  #   type: ssh-ca
+  #   connection:
+  #     caPublicKey: "<contents of dopusk_user_ca.pub>"
+  #     additionalTrustedKeys: []
+  #     certTtl: 8h
+  #     hostGroups:
+  #       web-prod: [deploy, audit]
+  #   secrets:
+  #     caPrivateKeyEnv: DOPUSK_SSH_PROD_CA_KEY
+  #   reconcileCeiling: "off"
+
+  # GitHub App connection for organization and team membership.
+  # - code: github
+  #   name: GitHub
+  #   type: github
+  #   connection:
+  #     org: example
+  #     clientId: Iv1.example
+  #     scope:
+  #       teams:
+  #         - engineering
+  #       # Set org: true to allow organization grants, revocation, and offboarding.
+  #   secrets:
+  #     privateKeyEnv: DOPUSK_GITHUB_APP_PRIVATE_KEY
+  #   reconcileCeiling: observe
 
 lifecycle:
   expiryEvery: 5m

@@ -1,0 +1,29 @@
+---
+import { publicDir } from "astro:config/server";
+import screenFallback from "site-brand/app-icon.svg?url";
+import type { Locale } from "../messages/types.ts";
+import { pngSize } from "../site.ts";
+
+interface Props {
+  locale: Locale;
+  file: string;
+  alt: string;
+  class: string;
+}
+
+const { locale, file, alt, class: className } = Astro.props;
+const themes = ["light", "dark"] as const;
+---
+
+{themes.map((theme) => {
+  const path = `screens/${locale}/${theme}/${file}`;
+  const { width, height } = pngSize(new URL(path, publicDir));
+  const opposite = theme === "dark" ? "light" : "dark";
+  // Browsers load lazy images eagerly with scripting disabled.
+  return (
+    <picture>
+      <source media={`(scripting: none) and (prefers-color-scheme: ${opposite})`} srcset={screenFallback}>
+      <img class={`${className} site-${theme}-img`} src={`/${path}`} width={width} height={height} alt={alt} decoding="async" loading="lazy">
+    </picture>
+  );
+})}

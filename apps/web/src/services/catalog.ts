@@ -1,9 +1,12 @@
 import type {
   AdminCatalogListQuery,
+  AdminCatalogTagsQuery,
   CatalogListQuery,
+  CatalogTagsQuery,
   CreateEntitlementBody,
   ListQuery,
   RevisionBody,
+  SetEntitlementCoversBody,
   SetOwnersBody,
   UpdateEntitlementBody,
 } from "@dopusk/contract";
@@ -16,6 +19,8 @@ export const catalogKeys = {
   list: (query?: CatalogListQuery) => ["catalog", "list", query ?? {}] as const,
   detail: (id: number) => ["catalog", "detail", id] as const,
   holders: (id: number, query?: ListQuery) => ["catalog", "holders", id, query ?? {}] as const,
+  tags: (query: CatalogTagsQuery) => ["catalog", "tags", query] as const,
+  adminTags: (query: AdminCatalogTagsQuery) => ["catalog", "adminTags", query] as const,
   adminList: (query?: AdminCatalogListQuery) => ["catalog", "adminList", query ?? {}] as const,
   adminDetail: (id: number) => ["catalog", "adminDetail", id] as const,
 };
@@ -31,6 +36,20 @@ export function catalogDetailQueryOptions(id: number) {
   return queryOptions({
     queryKey: catalogKeys.detail(id),
     queryFn: async () => unwrapEden(await api.api.catalog({ id }).get()),
+  });
+}
+
+export function catalogTagsQueryOptions(query: CatalogTagsQuery) {
+  return queryOptions({
+    queryKey: catalogKeys.tags(query),
+    queryFn: async () => unwrapEden(await api.api.catalog.tags.get({ query })),
+  });
+}
+
+export function adminCatalogTagsQueryOptions(query: AdminCatalogTagsQuery) {
+  return queryOptions({
+    queryKey: catalogKeys.adminTags(query),
+    queryFn: async () => unwrapEden(await api.api.admin.catalog.tags.get({ query })),
   });
 }
 
@@ -94,6 +113,13 @@ export function applyEntitlementMutationOptions() {
   return mutationOptions({
     mutationFn: async (id: number) =>
       unwrapEden(await api.api.admin.entitlements({ id }).apply.post()),
+  });
+}
+
+export function setEntitlementCoversMutationOptions(id: number) {
+  return mutationOptions({
+    mutationFn: async (body: SetEntitlementCoversBody) =>
+      unwrapEden(await api.api.admin.entitlements({ id }).covers.put(body)),
   });
 }
 

@@ -1,28 +1,42 @@
-import type { AppConfig } from "@dopusk/config";
+import { type AppConfig, type SystemConfig, systemClock } from "@dopusk/config";
 import type {
   AdminCatalogItem,
   AdminCatalogListQuery,
   AdminCatalogListResponse,
+  AdminCatalogTagsQuery,
   AdminEntitlementDetail,
   AdminSettings,
   CatalogDetail,
   CatalogItem,
   CatalogListQuery,
   CatalogListResponse,
+  CatalogTagsQuery,
+  CatalogTagsResponse,
   OwnerPerson,
   SystemSummaryRef,
 } from "@dopusk/contract";
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@dopusk/contract";
+import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, managedBySchema } from "@dopusk/contract";
 import type { DB, DopuskDatabase, Entitlement } from "@dopusk/db";
 import { type ExpressionBuilder, type RawBuilder, type Selectable, sql } from "kysely";
 import type { Actor } from "../actor";
-import { isOwnerOfEntitlement, requireAuth } from "../auth";
+import { isOwnerOfEntitlement, requireAdmin, requireAuth } from "../auth";
+import type { Clock } from "../clock";
+import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
 import type { RequestRow } from "../requests/common";
 import { canReadRequest } from "../requests/read";
 import { getSettings } from "../settings";
 import { applyStateOf } from "./apply-state";
+import {
+  bestCoverage,
+  type CoverTarget,
+  loadCoverageGraph,
+  loadCoveringGrants,
+  seesOthersAccess,
+} from "./coverage";
 import { externalObject } from "./external-ref";
+import { catalogAccessLevels } from "./levels";
+import { resolveLink } from "./links";
 import { isResourceOwner, ownersByEntitlement } from "./owners";
 import {
   asApprovalClass,
@@ -31,15 +45,18 @@ import {
   asTermPolicy,
   type CatalogDb,
   capMode,
+  isRequestable,
   loadDetail,
   loadSystem,
   resolveApprovalsRequired,
   systemCeiling,
   toTerm,
 } from "./service";
+import { normalizeTags } from "./tags";
 
 export interface CatalogReadOptions {
   config: AppConfig;
+  clock?: Clock;
 }
 
 type CatalogTable = "entitlement" | "target_system";
@@ -52,21 +69,25 @@ interface SummaryRow {
   name: string;
   description: string | null;
   details: string | null;
+  tags: string[];
   approval_class: string;
   approvals_required: number | null;
   term_policy: string;
   default_term_days: number | null;
   max_term_days: number | null;
   is_requestable: boolean;
+  managed_by: string;
   reconcile_mode: string;
   retired_at: Date | null;
+  external_ref: Selectable<Entitlement>["external_ref"];
+  connector_type: string;
   system_code: string;
   system_name: string;
   system_mark: number;
   system_icon_at: Date | null;
 }
 
-type AdminRow = SummaryRow & Pick<Selectable<Entitlement>, "external_ref" | "revision">;
+type AdminRow = SummaryRow & Pick<Selectable<Entitlement>, "revision">;
 
 const SUMMARY_COLUMNS = [
   "entitlement.id",
@@ -75,31 +96,31 @@ const SUMMARY_COLUMNS = [
   "entitlement.name",
   "entitlement.description",
   "entitlement.details",
+  "entitlement.tags",
   "entitlement.approval_class",
   "entitlement.approvals_required",
   "entitlement.term_policy",
   "entitlement.default_term_days",
   "entitlement.max_term_days",
   "entitlement.is_requestable",
+  "entitlement.managed_by",
   "entitlement.reconcile_mode",
   "entitlement.retired_at",
+  "entitlement.external_ref",
+  "target_system.connector_type",
   "target_system.code as system_code",
   "target_system.name as system_name",
   "target_system.mark as system_mark",
   "target_system.icon_at as system_icon_at",
 ] as const;
 
-const ADMIN_COLUMNS = [
-  ...SUMMARY_COLUMNS,
-  "entitlement.external_ref",
-  "entitlement.revision",
-] as const;
+const ADMIN_COLUMNS = [...SUMMARY_COLUMNS, "entitlement.revision"] as const;
 
 const LATEST_APPLY_STATUS = sql<string>`SELECT t.status FROM outbox_task t
   WHERE t.entitlement_id = ${sql.ref("entitlement.id")} AND t.operation = 'apply_entitlement'
   ORDER BY t.id DESC LIMIT 1`;
 
-const SEARCH_BY_NAME_AND_OBJECT = [
+const SEARCH_COLUMNS = [
   sql<string>`${sql.ref("entitlement.name")}`,
   sql<string>`${sql.ref("entitlement.code")}`,
   sql<string>`${sql.ref("entitlement.description")}`,
@@ -119,10 +140,65 @@ function callerOf(actor: Actor | null): Caller {
   };
 }
 
-function catalogQuery(db: CatalogDb) {
-  return db
+function catalogQuery(db: CatalogDb, system?: string) {
+  const builder = db
     .selectFrom("entitlement")
     .innerJoin("target_system", "target_system.id", "entitlement.system_id");
+  return system === undefined ? builder : builder.where("target_system.code", "=", system);
+}
+
+function requestableFilter(eb: CatalogEb) {
+  return eb.and([
+    eb("entitlement.is_requestable", "=", true),
+    eb("entitlement.retired_at", "is", null),
+  ]);
+}
+
+function requestableCatalogQuery(db: CatalogDb, system?: string) {
+  return catalogQuery(db, system).where((eb) => requestableFilter(eb));
+}
+
+function tagFilter(tag: string | string[]): RawBuilder<boolean> {
+  const tags = normalizeTags(typeof tag === "string" ? [tag] : tag, "tag");
+  return sql<boolean>`${sql.ref("entitlement.tags")} @> ${tags}::text[]`;
+}
+
+async function listTagCounts(
+  builder: ReturnType<typeof catalogQuery>,
+): Promise<CatalogTagsResponse> {
+  const rows = await builder
+    .crossJoin(
+      sql<{ tag: string }>`unnest(${sql.ref("entitlement.tags")})`.as<"tags">(sql`tags(tag)`),
+    )
+    .select("tags.tag")
+    .select((eb) => eb.fn.count<string>("entitlement.id").distinct().as("count"))
+    .groupBy("tags.tag")
+    .orderBy("count", "desc")
+    .orderBy("tags.tag", "asc")
+    .execute();
+  return { items: rows.map(({ tag, count }) => ({ tag, count: Number(count) })) };
+}
+
+export async function listCatalogTags(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  query: CatalogTagsQuery,
+): Promise<CatalogTagsResponse> {
+  requireAuth(actor);
+  return listTagCounts(requestableCatalogQuery(db, query.system));
+}
+
+export async function listAdminCatalogTags(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  query: AdminCatalogTagsQuery,
+): Promise<CatalogTagsResponse> {
+  requireAdmin(actor);
+  let builder = catalogQuery(db, query.system);
+  if (query.retired !== undefined) {
+    builder = builder.where("entitlement.retired_at", query.retired ? "is not" : "is", null);
+  }
+  return listTagCounts(builder);
 }
 
 function pageLimit(limit: number | undefined): number {
@@ -165,14 +241,20 @@ function decodeCursor(raw: string): CatalogCursor {
   return { name: parsed.name, id: parsed.id };
 }
 
-function searchExpression(q: string, targets: readonly RawBuilder<string>[]): RawBuilder<boolean> {
+function searchExpression(q: string): RawBuilder<boolean> {
   if (q.includes("\0")) {
     throw new AppError("validation", "Invalid search query", {
       issues: [{ path: "q", message: "Must not contain NUL bytes" }],
     });
   }
   const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-  const conditions = targets.map((target) => sql`${target} collate "und-x-icu" ilike ${pattern}`);
+  const conditions = SEARCH_COLUMNS.map(
+    (target) => sql`${target} collate "und-x-icu" ilike ${pattern}`,
+  );
+  conditions.push(sql`exists (
+    select 1 from unnest(${sql.ref("entitlement.tags")}) as tags(tag)
+    where tags.tag collate "und-x-icu" ilike ${pattern}
+  )`);
   return sql<boolean>`(${sql.join(conditions, sql` or `)})`;
 }
 
@@ -337,21 +419,6 @@ function markersFor(
   };
 }
 
-// Other people's access is visible to everyone, to admins, or to owners of this resource.
-function seesOthersAccess(
-  settings: AdminSettings,
-  caller: Caller,
-  owners: readonly OwnerPerson[],
-): boolean {
-  if (settings.accessVisibility === "all" || caller.isAdmin) {
-    return true;
-  }
-  return (
-    settings.accessVisibility === "owners_admins" &&
-    owners.some((owner) => owner.id === caller.personId)
-  );
-}
-
 function toSystemRef(row: SummaryRow): SystemSummaryRef {
   return {
     code: row.system_code,
@@ -365,8 +432,10 @@ function toCatalogItem(
   row: SummaryRow,
   owners: readonly OwnerPerson[],
   settings: AdminSettings,
+  config: AppConfig | undefined,
 ): CatalogItem {
   const approvalClass = asApprovalClass(row.approval_class);
+  const connection = findSystemConnection(config?.systems, row.system_code, row.connector_type);
   return {
     id: Number(row.id),
     system: toSystemRef(row),
@@ -374,8 +443,11 @@ function toCatalogItem(
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
     ...(row.details !== null ? { details: row.details } : {}),
+    tags: row.tags,
     owners: [...owners],
     term: toTerm(row, settings),
+    managedBy: managedBySchema.parse(row.managed_by),
+    ...catalogAccessLevels(row.connector_type, row.external_ref, connection),
     approvalClass,
     approvalsRequired: resolveApprovalsRequired(
       asApprovals(row.approvals_required),
@@ -395,10 +467,10 @@ function toAdminItem(
   const reconcileMode = asReconcileMode(row.reconcile_mode);
   const ceiling = systemCeiling(row.system_code, config);
   return {
-    ...toCatalogItem(row, owners, settings),
+    ...toCatalogItem(row, owners, settings, config),
     externalObject: externalObject(row.external_ref) ?? "",
     termPolicy: asTermPolicy(row.term_policy),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     draft: isDraft(row),
     reconcileMode,
     effectiveMode: capMode(reconcileMode, ceiling),
@@ -414,23 +486,20 @@ export async function listCatalog(
   db: DopuskDatabase,
   actor: Actor | null,
   query: CatalogListQuery,
+  options?: CatalogReadOptions,
 ): Promise<CatalogListResponse> {
   const caller = callerOf(actor);
   const recipientId = query.for ?? caller.personId;
   const limit = pageLimit(query.limit);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = catalogQuery(db)
-    .select(SUMMARY_COLUMNS)
-    .where("entitlement.is_requestable", "=", true)
-    .where("entitlement.retired_at", "is", null);
+  let builder = requestableCatalogQuery(db, query.system).select(SUMMARY_COLUMNS);
   const q = query.q;
   if (q !== undefined) {
-    builder = builder.where(searchExpression(q, SEARCH_BY_NAME_AND_OBJECT));
+    builder = builder.where(searchExpression(q));
   }
-  const system = query.system;
-  if (system !== undefined) {
-    builder = builder.where("target_system.code", "=", system);
+  if (query.tag !== undefined) {
+    builder = builder.where(tagFilter(query.tag));
   }
   if (cursor) {
     builder = builder.where(afterCursor(cursor));
@@ -458,9 +527,18 @@ export async function listCatalog(
             : (request) => callerReadsRequest(db, caller, request),
         ),
   ]);
+  const coverage = await catalogCoverage(
+    db,
+    page,
+    recipientId,
+    settings,
+    caller,
+    (options?.clock ?? systemClock).now(),
+    options?.config?.systems,
+  );
   const items = page.map((row) => {
     const owners = ownerMap.get(row.id) ?? [];
-    const item = toCatalogItem(row, owners, settings);
+    const item = { ...toCatalogItem(row, owners, settings, options?.config), ...coverage(row.id) };
     if (markers === undefined) {
       return item;
     }
@@ -475,6 +553,32 @@ export async function listCatalog(
   };
 }
 
+async function catalogCoverage(
+  db: CatalogDb,
+  rows: readonly CoverTarget[],
+  recipientId: number | null,
+  settings: AdminSettings,
+  caller: Caller,
+  now: Date,
+  systems?: readonly SystemConfig[],
+): Promise<(id: string) => Pick<CatalogItem, "covered" | "nameParts">> {
+  if (rows.length === 0) return () => ({});
+  const graph = await loadCoverageGraph(
+    db,
+    [...new Set(rows.map(({ system_id }) => system_id))],
+    systems,
+  );
+  const grants =
+    recipientId === null
+      ? undefined
+      : await loadCoveringGrants(db, graph, rows, String(recipientId), now, settings, caller);
+  return (id) => {
+    const nameParts = graph.nameParts.get(id);
+    const covered = bestCoverage(grants?.visible.get(id));
+    return { ...(nameParts ? { nameParts } : {}), ...(covered ? { covered } : {}) };
+  };
+}
+
 export async function getCatalogItem(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -483,7 +587,19 @@ export async function getCatalogItem(
 ): Promise<CatalogDetail> {
   const caller = callerOf(actor);
   const row = await catalogQuery(db)
+    .leftJoin("external_object", (join) =>
+      join
+        .onRef("external_object.system_id", "=", "entitlement.system_id")
+        .on("external_object.kind", "=", "group")
+        .on("external_object.parent_external_id", "=", "")
+        .on(
+          "external_object.external_id",
+          "=",
+          sql<string>`${sql.ref("entitlement.external_ref")}->>'object'`,
+        ),
+    )
     .select(SUMMARY_COLUMNS)
+    .select(["entitlement.link_mode", "entitlement.link", "external_object.attrs"])
     .where("entitlement.id", "=", String(id))
     .executeTakeFirst();
   if (!row) {
@@ -503,16 +619,29 @@ export async function getCatalogItem(
       .then((count) => Number(count?.cnt ?? 0)),
     caller.personId === null ? undefined : loadMarkers(db, caller.personId, [row.id], undefined),
   ]);
+  const coverage = await catalogCoverage(
+    db,
+    [row],
+    caller.personId,
+    settings,
+    caller,
+    (options.clock ?? systemClock).now(),
+    options.config.systems,
+  );
   const owners = ownerMap.get(row.id) ?? [];
   const holdersVisible = seesOthersAccess(settings, caller, owners);
   const reconcileMode = asReconcileMode(row.reconcile_mode);
   const ceiling = systemCeiling(row.system_code, options.config);
   const isPrivileged = caller.isAdmin || owners.some((owner) => owner.id === caller.personId);
+  const link = resolveLink(row, row.attrs);
 
   return {
-    ...toCatalogItem(row, owners, settings),
+    ...toCatalogItem(row, owners, settings, options.config),
+    ...(link ? { link } : {}),
+    ...coverage(row.id),
+    ...(isDraft(row) && !isPrivileged ? { tags: [] } : {}),
     ...(markers ? markersFor(markers, row.id, true) : {}),
-    isRequestable: row.is_requestable,
+    isRequestable: isRequestable(row),
     holdersCount: holdersVisible ? holders : 0,
     holdersVisible,
     retired: row.retired_at !== null,
@@ -545,7 +674,7 @@ export async function listAdminCatalog(
   const limit = pageLimit(query.limit);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = catalogQuery(db).select(ADMIN_COLUMNS);
+  let builder = catalogQuery(db, query.system).select(ADMIN_COLUMNS);
   if (!caller.isAdmin) {
     if (!(await isResourceOwner(db, caller.personId))) {
       throw new AppError("forbidden", "Owner or admin access required", {
@@ -557,11 +686,10 @@ export async function listAdminCatalog(
 
   const q = query.q;
   if (q !== undefined) {
-    builder = builder.where(searchExpression(q, SEARCH_BY_NAME_AND_OBJECT));
+    builder = builder.where(searchExpression(q));
   }
-  const system = query.system;
-  if (system !== undefined) {
-    builder = builder.where("target_system.code", "=", system);
+  if (query.tag !== undefined) {
+    builder = builder.where(tagFilter(query.tag));
   }
   const draft = query.draft;
   if (draft !== undefined) {
@@ -569,7 +697,9 @@ export async function listAdminCatalog(
   }
   const requestable = query.requestable;
   if (requestable !== undefined) {
-    builder = builder.where("entitlement.is_requestable", "=", requestable);
+    builder = builder.where((eb) =>
+      requestable ? requestableFilter(eb) : eb.not(requestableFilter(eb)),
+    );
   }
   const noOwners = query.noOwners;
   if (noOwners !== undefined) {
@@ -580,6 +710,11 @@ export async function listAdminCatalog(
       query.noDescription
         ? sql<boolean>`nullif(btrim(${sql.ref("entitlement.description")}), '') is null`
         : sql<boolean>`nullif(btrim(${sql.ref("entitlement.description")}), '') is not null`,
+    );
+  }
+  if (query.noTags !== undefined) {
+    builder = builder.where(
+      sql<boolean>`(cardinality(${sql.ref("entitlement.tags")}) = 0) = ${query.noTags}`,
     );
   }
   const notApplied = query.notApplied;
@@ -616,17 +751,27 @@ export async function listAdminCatalog(
       page.map((row) => row.id),
     ),
   ]);
+  const coverage = await catalogCoverage(
+    db,
+    page,
+    caller.personId,
+    settings,
+    caller,
+    (options.clock ?? systemClock).now(),
+    options.config.systems,
+  );
   const last = page[page.length - 1];
   return {
-    items: page.map((row) =>
-      toAdminItem(
+    items: page.map((row) => ({
+      ...toAdminItem(
         row,
         ownerMap.get(row.id) ?? [],
         settings,
         states.get(row.id) ?? applyStateOf(undefined),
         options.config,
       ),
-    ),
+      ...coverage(row.id),
+    })),
     nextCursor: hasMore && last ? encodeCursor({ name: last.name, id: last.id }) : null,
   };
 }

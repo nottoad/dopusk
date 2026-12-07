@@ -1,13 +1,13 @@
 export const nav = {
   // Shell & navigation
   "nav.primaryAria": "Primary navigation",
+  "nav.home": "Home",
   "nav.myAccess": "My access",
   "nav.catalog": "Catalog",
   "nav.requests": "Requests",
   "nav.people": "People",
   "nav.group.owners": "For owners",
   "nav.approvals": "Approvals",
-  "nav.myResources": "My resources",
   "nav.group.admin": "Administration",
   "nav.setup": "Initial setup",
   "nav.onboarding": "Onboarding",

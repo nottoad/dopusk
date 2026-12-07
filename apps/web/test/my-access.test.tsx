@@ -40,7 +40,7 @@ afterAll(() => {
   mockServer.close();
 });
 
-function renderMyAccess(initialPath = "/") {
+function renderMyAccess(initialPath = "/access") {
   const history = createMemoryHistory({ initialEntries: [initialPath] });
   const router = createRouter({
     routeTree,
@@ -295,7 +295,7 @@ describe("@dopusk/web My access", () => {
       ),
     );
 
-    const { container } = renderMyAccess("/");
+    const { container } = renderMyAccess("/access");
 
     await waitFor(() => {
       expect(container.querySelector(".sk-rows")).not.toBeNull();

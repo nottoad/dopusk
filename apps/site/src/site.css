@@ -15,6 +15,28 @@
 }
 
 @layer components {
+  .site-top {
+    gap: var(--size-24);
+  }
+
+  .site-nav {
+    gap: var(--size-4) var(--size-18);
+  }
+
+  .site-acts {
+    gap: var(--size-12);
+  }
+
+  .site-ic.md {
+    width: var(--size-40);
+    height: var(--size-40);
+  }
+
+  .site-ic.lg {
+    width: var(--size-48);
+    height: var(--size-48);
+  }
+
   .site-theme {
     min-height: var(--size-32);
     padding: var(--size-4) var(--size-6);
@@ -24,6 +46,62 @@
     color: var(--ink);
     font-size: var(--size-14);
     cursor: pointer;
+  }
+
+  .site-404-art svg {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .site-404-block {
+    width: 100%;
+    max-width: var(--size-480);
+  }
+
+  .site-404-fallback {
+    margin-left: auto;
+  }
+
+  .dk[data-site-404] .site-404-fallback {
+    display: none;
+  }
+
+  .dk[data-site-404="ru"] .site-404-main {
+    visibility: hidden;
+  }
+
+  @variant site-compact {
+    .site-top {
+      padding-top: var(--size-12);
+      padding-bottom: var(--size-12);
+      flex-wrap: wrap;
+      gap: var(--size-12) var(--size-16);
+    }
+
+    .site-nav {
+      order: 3;
+      flex-basis: 100%;
+      gap: var(--size-6) var(--size-16);
+    }
+
+    .site-acts {
+      margin-left: auto;
+      flex: 0 1 auto;
+      min-width: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+  }
+
+  @variant site-mobile {
+    .site-brand {
+      min-height: var(--size-32);
+      align-self: flex-start;
+    }
+
+    .site-acts {
+      flex: 1 1 0%;
+    }
   }
 
   .dk .site-dark-img,

@@ -1,8 +1,10 @@
+export { setEntitlementCovers } from "./covers";
 export {
   forbiddenSnapshotRoleIssues,
   loadForbiddenSnapshotRoles,
   validateExternalRef,
 } from "./external-ref";
+export { previewHierarchy } from "./hierarchy-preview";
 export {
   setEntitlementOwners,
   setSystemOwners,
@@ -11,7 +13,9 @@ export {
   getCatalogItem,
   getEntitlementDetail,
   listAdminCatalog,
+  listAdminCatalogTags,
   listCatalog,
+  listCatalogTags,
 } from "./read";
 export { recalculateRequestStatuses } from "./request-status";
 export {

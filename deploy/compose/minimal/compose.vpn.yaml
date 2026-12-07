@@ -1,0 +1,24 @@
+# Compose overlay that injects VPN gateway mTLS, optional OpenVPN, and SMTP secrets into worker only.
+# api and migrate never receive connector or SMTP secrets.
+#
+# Usage (from this directory):
+#   install -m 644 config.vpn.example.yaml config.yaml
+#   # Add DOPUSK_VPN_CLIENT_KEY, DOPUSK_SMTP_USER and DOPUSK_SMTP_PASSWORD to .env.
+#   # When using an OpenVPN endpoint, also add DOPUSK_VPN_OPENVPN_CA_KEY,
+#   # DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY (and optional DOPUSK_VPN_OPENVPN_CA_PASSPHRASE) to .env.
+#   # Format multiline PEM keys as a single double-quoted line with \n escapes:
+#   #   printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env
+#   # For an unauthenticated SMTP relay, remove userEnv/passwordEnv in config.yaml
+#   # and omit DOPUSK_SMTP_USER and DOPUSK_SMTP_PASSWORD below.
+#   docker compose -f compose.yaml -f compose.vpn.yaml config -q
+#   docker compose -f compose.yaml -f compose.vpn.yaml up -d
+
+services:
+  worker:
+    environment:
+      DOPUSK_VPN_CLIENT_KEY: ${DOPUSK_VPN_CLIENT_KEY:?}
+      DOPUSK_VPN_OPENVPN_CA_KEY: ${DOPUSK_VPN_OPENVPN_CA_KEY:-}
+      DOPUSK_VPN_OPENVPN_CA_PASSPHRASE: ${DOPUSK_VPN_OPENVPN_CA_PASSPHRASE:-}
+      DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY: ${DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY:-}
+      DOPUSK_SMTP_USER: ${DOPUSK_SMTP_USER:?}
+      DOPUSK_SMTP_PASSWORD: ${DOPUSK_SMTP_PASSWORD:?}

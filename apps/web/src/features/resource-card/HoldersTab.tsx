@@ -6,7 +6,6 @@ import type {
 } from "@dopusk/contract";
 import { formatRelativeTime, formatUnitDays, formatUtcDate, getReasonText } from "@dopusk/i18n";
 import {
-  Avatar,
   Button,
   EmptyState,
   Panel,
@@ -17,16 +16,23 @@ import {
   StatusBadge,
   TermBar,
 } from "@dopusk/ui";
-import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useCallback, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { entitlementHoldersQueryOptions } from "../../services";
+import {
+  entitlementHoldersQueryOptions,
+  meQueryOptions,
+  useEffectiveSettings,
+} from "../../services";
+import { PersonLink } from "../links";
 import { ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { useInfiniteList } from "../lists/useInfiniteList";
+import { ChangeGrantLevelDialog, hasAlternateLevel } from "../my-access/ChangeGrantLevelDialog";
 import { computeDaysLeft, computeTotalDays } from "../my-access/grantDates";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { RetryRevokeButton } from "./RetryRevokeButton";
 import { RevokeHolderDialog } from "./RevokeHolderDialog";
@@ -40,14 +46,6 @@ export interface HoldersTabProps {
 
 const holdersTableFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof holdersTableFeatures, EntitlementHolder>();
-
-function getAvatarKind(
-  kind: EntitlementHolder["person"]["kind"],
-): "person" | "service" | "external" {
-  if (kind === "service") return "service";
-  if (kind === "guest") return "external";
-  return "person";
-}
 
 function getOriginLabelKey(origin: GrantOrigin) {
   switch (origin) {
@@ -67,7 +65,10 @@ export function HoldersTab({
   accessVisibility,
 }: HoldersTabProps) {
   const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
+  const { data: settings } = useEffectiveSettings();
   const [revokeTarget, setRevokeTarget] = useState<EntitlementHolder | null>(null);
+  const [levelTarget, setLevelTarget] = useState<EntitlementHolder | null>(null);
   const getHolderKey = useCallback((holder: EntitlementHolder) => holder.grantId, []);
 
   const {
@@ -89,24 +90,24 @@ export function HoldersTab({
         id: "person",
         header: () => t("audit.detail.holder"),
         cell: ({ row }) => {
-          const { person } = row.original;
+          const { person, level } = row.original;
+          const subtitle =
+            level === undefined
+              ? person.login
+              : [
+                  person.login,
+                  t("common.accessLevelValue", { level: accessLevelLabel(level, t) }),
+                ].join(" · ");
           return (
             <div className="cell-cut">
-              <div className="row gap-ui-12 min-w-0">
-                <Avatar seed={person.login} kind={getAvatarKind(person.kind)} size={32} />
-                <div className="col flex-1 min-w-0">
-                  <Link
-                    to={`/people/${person.id}` as "/"}
-                    className="b cut row-link"
-                    title={person.fullName}
-                  >
-                    {person.fullName}
-                  </Link>
-                  <span className="sm mu mono cut" title={person.login}>
-                    {person.login}
-                  </span>
-                </div>
-              </div>
+              <PersonLink
+                person={person}
+                viewer={{ me, settings }}
+                avatarSize={32}
+                subtitle={subtitle}
+                className="b"
+                rowLink
+              />
             </div>
           );
         },
@@ -211,7 +212,12 @@ export function HoldersTab({
               return null;
             }
             return (
-              <span>
+              <span className="acts">
+                {hasAlternateLevel(detail, holder.level) ? (
+                  <Button variant="secondary" size="sm" onClick={() => setLevelTarget(holder)}>
+                    {t("myAccess.level.action")}
+                  </Button>
+                ) : null}
                 <Button variant="danger" size="sm" onClick={() => setRevokeTarget(holder)}>
                   {t("resourceCard.action.revoke")}
                 </Button>
@@ -223,7 +229,7 @@ export function HoldersTab({
     }
 
     return baseCols;
-  }, [canRevoke, canRetryRevoke, locale, referenceTimeMs, t]);
+  }, [canRevoke, canRetryRevoke, detail, locale, me, referenceTimeMs, settings, t]);
 
   const table = useTable({
     features: holdersTableFeatures,
@@ -359,6 +365,15 @@ export function HoldersTab({
           />
         ) : null}
       </Panel>
+
+      {levelTarget ? (
+        <ChangeGrantLevelDialog
+          key={levelTarget.grantId}
+          grant={{ id: levelTarget.grantId, entitlement: detail, level: levelTarget.level }}
+          person={levelTarget.person}
+          onClose={() => setLevelTarget(null)}
+        />
+      ) : null}
 
       <RevokeHolderDialog
         entitlementId={detail.id}

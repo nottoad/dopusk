@@ -1,9 +1,11 @@
 import { z } from "zod";
 import {
+  accessLevelSchema,
   approvalClassSchema,
   approvalDecisionSchema,
   cancelReasonSchema,
   connectorErrorReasonSchema,
+  coverageSchema,
   createListQuerySchema,
   createListResponseSchema,
   isoDatetimeSchema,
@@ -22,6 +24,7 @@ import {
 
 export const createRequestItemInputSchema = z.object({
   entitlementId: positiveIdSchema,
+  level: accessLevelSchema.optional(),
   requestedUntil: isoDatetimeSchema.optional(),
   perpetual: z.boolean().optional(),
 });
@@ -132,6 +135,8 @@ const timelineStepSchema = z.discriminatedUnion("stage", [
     stage: z.literal("provisioned"),
     at: isoDatetimeSchema,
     outcome: z.enum(["changed", "already"]).optional(),
+    previousLevel: accessLevelSchema.optional(),
+    level: accessLevelSchema.optional(),
   }),
   z.object({
     stage: z.literal("failed"),
@@ -160,6 +165,9 @@ export const requestItemDetailSchema = z.object({
   }),
   kind: requestItemKindSchema,
   grantId: positiveIdSchema.optional(),
+  level: accessLevelSchema.optional(),
+  currentLevel: accessLevelSchema.optional(),
+  covered: coverageSchema.optional(),
   requestedUntil: isoDatetimeSchema.optional(),
   status: requestItemStatusSchema,
   cancelReason: cancelReasonSchema.optional(),
@@ -181,11 +189,15 @@ const onboardingAccountStepSchema = z.object({
 });
 export type OnboardingAccountStep = z.infer<typeof onboardingAccountStepSchema>;
 
+const requestPartySchema = personSummarySchema.extend({
+  canOpenCard: z.boolean().optional(),
+});
+
 export const requestDetailSchema = z.object({
   id: positiveIdSchema,
   kind: requestKindSchema,
-  author: personSummarySchema,
-  beneficiary: personSummarySchema,
+  author: requestPartySchema,
+  beneficiary: requestPartySchema,
   justification: z.string(),
   status: requestStatusSchema,
   createdAt: isoDatetimeSchema,
@@ -207,8 +219,8 @@ const approvalQueueItemSchema = z.object({
   requestKind: requestKindSchema,
   requestCreatedAt: isoDatetimeSchema,
   justification: z.string(),
-  author: personSummarySchema,
-  beneficiary: personSummarySchema,
+  author: requestPartySchema,
+  beneficiary: requestPartySchema,
   entitlement: z.object({
     id: positiveIdSchema,
     code: z.string().min(1),
@@ -218,6 +230,8 @@ const approvalQueueItemSchema = z.object({
   }),
   kind: requestItemKindSchema,
   grantId: positiveIdSchema.optional(),
+  level: accessLevelSchema.optional(),
+  currentLevel: accessLevelSchema.optional(),
   requestedUntil: isoDatetimeSchema.optional(),
   step: z.union([z.literal(1), z.literal(2)]),
   stepsTotal: z.union([z.literal(1), z.literal(2)]),

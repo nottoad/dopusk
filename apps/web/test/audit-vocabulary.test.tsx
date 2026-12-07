@@ -2,7 +2,12 @@ import { AUDIT_ACTIONS, AUDIT_OBJECT_TYPES, auditEventSchema } from "@dopusk/con
 import { createAuditEvent, createMeResponse } from "@dopusk/contract/testing";
 import { getCatalog, type Locale, type TranslationKey, translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -33,6 +38,7 @@ const BACKEND_AUDIT_ACTIONS = [
   "grant.granted",
   "grant.closed",
   "grant.extended",
+  "grant.level_changed",
   "grant.failed",
   "grant.retried",
   "grant.revoked",
@@ -51,14 +57,19 @@ const BACKEND_AUDIT_ACTIONS = [
   "admin.bootstrapped",
   "cli.command",
   "admin.sign_in",
+  "auth_account.linked",
   "import.applied",
   "external_account.linked",
+  "external_account.unlinked",
   "person.reactivated",
   "person.updated",
+  "person.merged",
   "drift.enforce_enqueued",
   "drift.enforce_skipped",
   "drift.resolved",
   "connector.service_account",
+  "ssh_certificate.issued",
+  "vpn_profile.issued",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -73,6 +84,8 @@ const BACKEND_OBJECT_TYPES = [
   "drift_event",
   "setting",
   "cli",
+  "ssh_certificate",
+  "vpn_device",
 ] as const;
 
 const LOCALES: readonly Locale[] = ["ru", "en"];
@@ -269,10 +282,14 @@ describe("audit vocabulary alignment", () => {
     );
 
     const qc = createQueryClient({ retry: false });
+    const router = createRouter({
+      routeTree: createRootRoute({ component: () => <HistoryTab entitlementId={10} /> }),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
     render(
       <QueryClientProvider client={qc}>
         <I18nProvider initialLocale="en">
-          <HistoryTab entitlementId={10} />
+          <RouterProvider router={router} />
         </I18nProvider>
       </QueryClientProvider>,
     );

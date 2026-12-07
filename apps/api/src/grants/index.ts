@@ -9,6 +9,7 @@ import {
   type GrantMutationOptions,
   listMyGrants,
   type OutboxService,
+  requestGrantLevelChange,
   retryGrant,
   revokeGrant,
 } from "@dopusk/core";
@@ -27,13 +28,22 @@ export interface GrantHandlersDeps {
   bossReady: () => Promise<boolean>;
 }
 
-export type GrantHandlerKeys = "grants.close" | "grants.mine" | "grants.retry" | "grants.revoke";
+export type GrantHandlerKeys =
+  | "grants.changeLevel"
+  | "grants.close"
+  | "grants.mine"
+  | "grants.retry"
+  | "grants.revoke";
 
 export function createGrantHandlers(
   deps: GrantHandlersDeps,
 ): Pick<ContractHandlers, GrantHandlerKeys> {
   const rawOutbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
   const ensureBossReady = async (): Promise<void> => {
     if (!(await deps.bossReady())) {
       throw new AppError("internal", "Queue is unavailable");
@@ -53,13 +63,25 @@ export function createGrantHandlers(
   });
 
   return {
+    "grants.changeLevel": async ({ request, params, body }) => {
+      const actor = await deps.resolveRequestActor(request);
+      await ensureBossReady();
+      return requestGrantLevelChange(deps.db, actor, params.id, body, {
+        ...options(),
+        systems: deps.config.systems,
+        notify: (trx, event) => notifier.notify(trx, event),
+      });
+    },
     "grants.close": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);
       return closeGrant(deps.db, actor, params.id, options());
     },
     "grants.mine": async ({ request, query }) => {
       const actor = await deps.resolveRequestActor(request);
-      return listMyGrants(deps.db, actor, query, { clock: deps.clock });
+      return listMyGrants(deps.db, actor, query, {
+        clock: deps.clock,
+        systems: deps.config.systems,
+      });
     },
     "grants.retry": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);
