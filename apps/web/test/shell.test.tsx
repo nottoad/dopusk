@@ -116,7 +116,7 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       q: "team",
     });
     expect(within(ownerNav).getByText("For owners")).toBeDefined();
-    expect(within(ownerNav).getByText("My resources")).toBeDefined();
+    expect(within(ownerNav).queryByText("My resources")).toBeNull();
     expect(within(ownerNav).queryByText("Administration")).toBeNull();
     expect(within(ownerNav).queryByText("Catalog management")).toBeNull();
     expect(within(ownerNav).queryByText("Systems")).toBeNull();
@@ -143,13 +143,13 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       "Onboarding",
       "Reconciliation",
       "Audit log",
-      "Catalog management",
       "Users and roles",
       "Systems",
       "Settings",
     ]) {
       expect(within(adminNav).getByText(label)).toBeDefined();
     }
+    expect(within(adminNav).queryByText("Catalog management")).toBeNull();
     expect(
       screen.getByText(
         "There is only one admin. Add a second one so that someone can approve your requests.",
@@ -405,7 +405,7 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     );
   });
 
-  it("allows resource owners read-only access to /admin/catalog and blocks regular users and /admin/catalog/new", async () => {
+  it("allows resource owners read-only access to /admin/catalog, shows regular users the catalog and blocks /admin/catalog/new", async () => {
     let adminCatalogRequests = 0;
     mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
     mockServer.use(
@@ -415,10 +415,12 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       }),
     );
 
-    renderShellApp("/admin/catalog");
+    const employee = renderShellApp("/admin/catalog");
     await waitFor(() => {
-      expect(screen.getByText("No access")).toBeDefined();
+      expect(employee.router.state.location.pathname).toBe("/catalog");
     });
+    expect(await screen.findByRole("heading", { name: "Access catalog" })).toBeDefined();
+    expect(screen.queryByText("No access")).toBeNull();
     expect(adminCatalogRequests).toBe(0);
 
     cleanup();
