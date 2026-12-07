@@ -73,7 +73,11 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
             window.location.assign(result.redirectUrl);
             return;
           }
-          void queryClient.invalidateQueries({ queryKey: meKeys.all });
+          if (import.meta.env.MODE === "demo") {
+            queryClient.clear();
+          } else {
+            void queryClient.invalidateQueries({ queryKey: meKeys.all });
+          }
           void router.navigate({ href: safeReturnTo });
         },
         onError: (err) => {

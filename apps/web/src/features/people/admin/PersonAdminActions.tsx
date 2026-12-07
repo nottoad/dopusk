@@ -28,7 +28,7 @@ export function PersonAdminActions({
 }: PersonAdminActionsProps) {
   const { t } = useI18n();
   const isAdmin = me?.role === "admin";
-  if (!isAdmin) return null;
+  if (!isAdmin || card.person.mergedInto) return null;
 
   const editButton = (
     <Button variant="secondary" size="sm" onClick={onEditClick}>

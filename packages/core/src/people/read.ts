@@ -72,7 +72,11 @@ const PERSON_SUMMARY_COLUMNS = [
   "person.team",
 ] as const;
 
-const PERSON_DIRECTORY_COLUMNS = [...PERSON_SUMMARY_COLUMNS, "person.email"] as const;
+const PERSON_DIRECTORY_COLUMNS = [
+  ...PERSON_SUMMARY_COLUMNS,
+  "person.email",
+  "person.merged_into",
+] as const;
 
 function callerOf(actor: Actor | null): Caller {
   const authed = requireAuth(actor);
@@ -163,11 +167,29 @@ export function toPersonDirectoryItem(
     email: string | null;
   },
   includeEmail: boolean,
+  mergedInto?: PersonSummary,
 ): PersonDirectoryItem {
   return {
     ...toPersonSummary(row),
     ...(includeEmail && row.email !== null ? { email: row.email } : {}),
+    ...(mergedInto ? { mergedInto } : {}),
   };
+}
+
+async function loadMergedTargets(
+  db: PeopleDb,
+  targetIds: readonly string[],
+): Promise<Map<string, PersonSummary>> {
+  const uniqueIds = [...new Set(targetIds)];
+  if (uniqueIds.length === 0) {
+    return new Map();
+  }
+  const rows = await db
+    .selectFrom("person")
+    .select(PERSON_SUMMARY_COLUMNS)
+    .where("person.id", "in", uniqueIds)
+    .execute();
+  return new Map(rows.map((row) => [row.id, toPersonSummary(row)]));
 }
 
 function toSystemRef(row: {
@@ -240,6 +262,9 @@ export async function listPeople(
     builder = builder.where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
   }
 
+  if (query.includeMerged !== true) {
+    builder = builder.where("person.merged_into", "is", null);
+  }
   if (query.status !== undefined) {
     builder = builder.where("person.status", "=", query.status);
   }
@@ -265,9 +290,22 @@ export async function listPeople(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
+  const mergedTargets =
+    query.includeMerged === true
+      ? await loadMergedTargets(
+          db,
+          page.flatMap((row) => (row.merged_into !== null ? [row.merged_into] : [])),
+        )
+      : new Map<string, PersonSummary>();
 
   return {
-    items: page.map((row) => toPersonDirectoryItem(row, caller.isAdmin)),
+    items: page.map((row) =>
+      toPersonDirectoryItem(
+        row,
+        caller.isAdmin,
+        row.merged_into !== null ? mergedTargets.get(row.merged_into) : undefined,
+      ),
+    ),
     nextCursor: hasMore && last ? encodeCursor({ fullName: last.full_name, id: last.id }) : null,
   };
 }
@@ -774,27 +812,34 @@ export async function getPersonCard(
   const historyInFull = isSelf || isAdmin || settings.requestVisibility === "all";
   const ownerScopePersonId = !isSelf && !isAdmin && callerIsOwner ? caller.personId : null;
 
-  const [owns, grants, history, authUser, accounts, offboarding] = await Promise.all([
-    loadOwnedResources(db, person.id),
-    accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
-    historyInFull
-      ? loadPersonHistory(db, person)
-      : caller.personId !== null
-        ? loadPersonHistory(db, person, caller.personId)
-        : Promise.resolve([]),
-    isAdmin
-      ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
-      : Promise.resolve(undefined),
-    isAdmin ? loadAdminAccounts(db, person.id) : Promise.resolve(undefined),
-    isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
-  ]);
+  const [owns, grants, history, authUser, accounts, offboarding, mergedTargets] = await Promise.all(
+    [
+      loadOwnedResources(db, person.id),
+      accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
+      historyInFull
+        ? loadPersonHistory(db, person)
+        : caller.personId !== null
+          ? loadPersonHistory(db, person, caller.personId)
+          : Promise.resolve([]),
+      isAdmin
+        ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
+        : Promise.resolve(undefined),
+      isAdmin ? loadAdminAccounts(db, person.id) : Promise.resolve(undefined),
+      isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
+      person.merged_into !== null
+        ? loadMergedTargets(db, [person.merged_into])
+        : Promise.resolve(new Map<string, PersonSummary>()),
+    ],
+  );
 
   // Under "participants" a person who takes part in none of these requests sees the history as hidden.
   const historyVisible = historyInFull || history.length > 0;
+  const mergedInto =
+    person.merged_into !== null ? mergedTargets.get(person.merged_into) : undefined;
 
   return {
     person: {
-      ...toPersonDirectoryItem(person, isAdmin),
+      ...toPersonDirectoryItem(person, isAdmin, mergedInto),
       createdAt: person.created_at.toISOString(),
       ...(person.disabled_at !== null ? { disabledAt: person.disabled_at.toISOString() } : {}),
     },

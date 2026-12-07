@@ -156,6 +156,15 @@ const PEOPLE: readonly DemoPerson[] = [
     title: { en: "Quality Analyst", ru: "Аналитик качества" },
     team: { en: "Quality Engineering", ru: "Контроль качества" },
   },
+  {
+    id: 16,
+    login: "oleg.kuznetsov.old",
+    name: "Oleg Kuznetsov (legacy)",
+    english: { login: "theo.georgiou.old", name: "Theo Georgiou (legacy)" },
+    russian: { name: "Олег Кузнецов (архив)" },
+    title: { en: "Engineering Manager", ru: "Руководитель разработки" },
+    team: PLATFORM,
+  },
 ];
 
 const FIRST_NAMES = [
@@ -261,9 +270,12 @@ export function withDemoDirectory(
   directory: readonly PersonDirectoryItem[],
 ): readonly PersonDirectoryItem[] {
   if (import.meta.env.MODE !== "demo") return directory;
+  const existingIds = new Set(directory.map((person) => person.id));
   return [
     ...directory,
-    ...PEOPLE.filter((person) => person.id > 9).flatMap(({ id }) => getDemoPersonById(id) ?? []),
+    ...PEOPLE.filter((person) => person.id > 9 && !existingIds.has(person.id)).flatMap(
+      ({ id }) => getDemoPersonById(id) ?? [],
+    ),
   ];
 }
 

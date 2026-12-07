@@ -16,6 +16,7 @@ import {
 } from "@dopusk/i18n";
 import {
   Avatar,
+  Banner,
   Button,
   EmptyState,
   MoreHorizontalIcon,
@@ -262,12 +263,14 @@ function GrantsTable({
   onRevokeGrant,
   onChangeLevel,
   viewer,
+  readOnly = false,
 }: {
   grants: readonly PersonGrant[];
   me: MeResponse | undefined;
   onRevokeGrant: (grant: PersonGrant) => void;
   onChangeLevel: (grant: PersonGrant) => void;
   viewer: EntityLinkViewer;
+  readOnly?: boolean;
 }) {
   const { t, locale } = useI18n();
   const isAdmin = me?.role === "admin";
@@ -406,7 +409,7 @@ function GrantsTable({
           return <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />;
         },
       }),
-      ...(isAdmin || changeable.length > 0
+      ...(!readOnly && (isAdmin || changeable.length > 0)
         ? [
             grantColumnHelper.display({
               id: "actions",
@@ -450,7 +453,7 @@ function GrantsTable({
           ]
         : []),
     ],
-    [t, locale, isAdmin, changeable, onChangeLevel, onRevokeGrant, viewer],
+    [t, locale, isAdmin, readOnly, changeable, onChangeLevel, onRevokeGrant, viewer],
   );
 
   const table = useTable({
@@ -636,7 +639,7 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
   const [linkOpen, setLinkOpen] = useState(false);
   const [unlinkAccount, setUnlinkAccount] = useState<ExternalAccount>();
   const { person, accounts } = card;
-  const canLink = person.id !== me?.person.id && person.status !== "disabled";
+  const canLink = person.id !== me?.person.id && person.status !== "disabled" && !person.mergedInto;
 
   return (
     <Panel>
@@ -652,7 +655,12 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
       />
       <PanelBody>
         {accounts?.length ? (
-          <AccountsTable accounts={accounts} me={me} onUnlink={setUnlinkAccount} />
+          <AccountsTable
+            accounts={accounts}
+            me={me}
+            canUnlink={!person.mergedInto}
+            onUnlink={setUnlinkAccount}
+          />
         ) : (
           <EmptyState
             art="empty"
@@ -676,10 +684,12 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
 function AccountsTable({
   accounts,
   me,
+  canUnlink,
   onUnlink,
 }: {
   accounts: readonly ExternalAccount[];
   me: EntityLinkViewer["me"];
+  canUnlink: boolean;
   onUnlink: (account: ExternalAccount) => void;
 }) {
   const { t } = useI18n();
@@ -782,14 +792,14 @@ function AccountsTable({
         id: "actions",
         header: () => null,
         cell: ({ row }) =>
-          row.original.manualLink && row.original.personId !== me?.person.id ? (
+          canUnlink && row.original.manualLink && row.original.personId !== me?.person.id ? (
             <Button size="sm" variant="tertiary" onClick={() => onUnlink(row.original)}>
               {t("people.accounts.unlink")}
             </Button>
           ) : null,
       }),
     ],
-    [me, onUnlink, t],
+    [canUnlink, me, onUnlink, t],
   );
 
   const table = useTable({
@@ -979,7 +989,9 @@ export function PersonCardView({
   const viewer = { me: meQuery.data, settings: settingsQuery.data };
   const isAdmin = meQuery.data?.role === "admin";
   const isOwnPage = meQuery.data?.person.id === person.id;
-  const canMergePerson = isAdmin && !isOwnPage && person.status !== "disabled" && !card.offboarding;
+  const isMerged = Boolean(person.mergedInto);
+  const canMergePerson =
+    isAdmin && !isOwnPage && person.status !== "disabled" && !isMerged && !card.offboarding;
   const firstName = getFirstName(person.fullName);
   const statusBadge = getPersonStatusBadge(person.status);
 
@@ -993,6 +1005,7 @@ export function PersonCardView({
 
   const canRequestForPerson =
     person.status !== "disabled" &&
+    !isMerged &&
     (isOwnPage || canRequestForOthers(settingsQuery.data, meQuery.data));
 
   const offboardingSummary = card.offboarding ? summarizeOffboarding(card.offboarding) : null;
@@ -1010,13 +1023,15 @@ export function PersonCardView({
             total: offboardingSummary.totalSteps,
           })
         : t("people.cardLeadDisabled")
-    : person.status === "disabled"
-      ? t("people.cardLeadDisabled")
-      : !card.accessVisible
-        ? t("people.cardLeadHidden")
-        : activeGrants.length === 0
-          ? t("people.cardLeadNoAccess")
-          : undefined;
+    : isMerged
+      ? t("people.cardLeadMerged")
+      : person.status === "disabled"
+        ? t("people.cardLeadDisabled")
+        : !card.accessVisible
+          ? t("people.cardLeadHidden")
+          : activeGrants.length === 0
+            ? t("people.cardLeadNoAccess")
+            : undefined;
 
   const tabItems: TabItem<PersonTab>[] = [
     {
@@ -1045,7 +1060,7 @@ export function PersonCardView({
             value: "sign-in" as const,
             label: t("people.tab.signIn"),
           },
-          ...(card.offboarding || person.status === "disabled"
+          ...(card.offboarding || (person.status === "disabled" && !isMerged)
             ? [
                 {
                   value: "offboarding" as const,
@@ -1058,7 +1073,7 @@ export function PersonCardView({
   ];
 
   const activeTab: PersonTab = tab;
-  const showAdminActionSlot = isAdmin;
+  const showAdminActionSlot = isAdmin && !isMerged;
   const headerActions =
     showAdminActionSlot || canRequestForPerson ? (
       <>
@@ -1136,6 +1151,7 @@ export function PersonCardView({
               tone={statusBadge.tone}
               shape={statusBadge.shape}
             />
+            {isMerged ? <Tag>{t("people.mergedTag")}</Tag> : null}
             <span>{t(getPersonKindLabelKey(person.kind))}</span>
             <span className="mono">{person.login}</span>
             {departmentRole ? <span>{departmentRole}</span> : null}
@@ -1173,6 +1189,16 @@ export function PersonCardView({
           lastDataAt={personQuery.dataUpdatedAt}
           onRetry={() => void personQuery.refetch()}
         />
+      ) : null}
+
+      {person.mergedInto ? (
+        <Banner tone="warn">
+          {linkInText(
+            t("people.mergedBanner"),
+            "person",
+            <PersonLink person={person.mergedInto} viewer={viewer} variant="inline" />,
+          )}
+        </Banner>
       ) : null}
 
       <div className="cols">
@@ -1216,6 +1242,7 @@ export function PersonCardView({
                       onRevokeGrant={setRevokeTarget}
                       onChangeLevel={setLevelTarget}
                       viewer={viewer}
+                      readOnly={isMerged}
                     />
                   )}
                 </PanelBody>
@@ -1336,9 +1363,11 @@ export function PersonCardView({
                 <PanelHeader
                   title={t("people.tab.signIn")}
                   actions={
-                    <SpaHrefLink href="/admin/users" className="btn s">
-                      {t("nav.usersRoles")}
-                    </SpaHrefLink>
+                    isMerged ? undefined : (
+                      <SpaHrefLink href="/admin/users" className="btn s">
+                        {t("nav.usersRoles")}
+                      </SpaHrefLink>
+                    )
                   }
                 />
                 {!card.authUser ? (
@@ -1396,9 +1425,9 @@ export function PersonCardView({
             ) : (
               <OffboardingProgressView
                 card={card}
-                canStartOffboard={!isOwnPage && !isLastAdminTarget(card, meQuery.data)}
+                canStartOffboard={!isOwnPage && !isMerged && !isLastAdminTarget(card, meQuery.data)}
                 onOpenOffboardDialog={() => setOffboardOpen(true)}
-                canReactivate={!isOwnPage}
+                canReactivate={!isOwnPage && !isMerged}
                 onOpenReactivateDialog={() => setReactivateOpen(true)}
               />
             )
@@ -1453,9 +1482,19 @@ export function PersonCardView({
                   <dt className="sm mu">{t("people.sidebar.createdAt")}</dt>
                   <dd className="m-0 mono">{formatDate(person.createdAt, locale, "short")}</dd>
                 </div>
+                {person.mergedInto ? (
+                  <div className="flex flex-col gap-1">
+                    <dt className="sm mu">{t("people.sidebar.mergedInto")}</dt>
+                    <dd className="m-0">
+                      <PersonLink person={person.mergedInto} viewer={viewer} variant="inline" />
+                    </dd>
+                  </div>
+                ) : null}
                 {person.disabledAt ? (
                   <div className="flex flex-col gap-1">
-                    <dt className="sm mu">{t("people.sidebar.disabledAt")}</dt>
+                    <dt className="sm mu">
+                      {isMerged ? t("people.sidebar.mergedAt") : t("people.sidebar.disabledAt")}
+                    </dt>
                     <dd className="m-0 mono">{formatDate(person.disabledAt, locale, "short")}</dd>
                   </div>
                 ) : null}
@@ -1474,7 +1513,7 @@ export function PersonCardView({
         />
       ) : null}
 
-      {isAdmin ? (
+      {isAdmin && !isMerged ? (
         <>
           <EditPersonDialog
             open={editOpen}

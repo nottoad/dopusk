@@ -9,6 +9,8 @@ import {
   type Actor,
   type AppError,
   evaluateOidcSignIn,
+  getPersonCard,
+  listPeople,
   type MergePersonOptions,
   mergePersons,
   previewPersonMerge,
@@ -1226,5 +1228,58 @@ describe("admin merges one person into another", () => {
     ).toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
     expect(await countRows("audit_event")).toBe(eventsBefore);
     expect(await personRow(person)).toMatchObject({ status: "active", merged_into: null });
+  });
+
+  it("hides merged people from listPeople by default and exposes mergedInto when requested and on getPersonCard", async () => {
+    const kept = await seedPerson("merge.read.kept", {
+      title: "Staff Engineer",
+      team: "Platform",
+    });
+    const source = await seedPerson("merge.read.source", {
+      kind: "legacy",
+    });
+    const offboarded = await seedPerson("merge.read.offboarded", {
+      status: "disabled",
+    });
+
+    await mergePersons(tdb.appDb, admin, Number(kept), Number(source), options());
+
+    const defaultList = await listPeople(tdb.appDb, admin, { q: "merge.read." });
+    expect(defaultList.items.map((item) => item.id).sort()).toEqual(
+      [Number(kept), Number(offboarded)].sort(),
+    );
+
+    const disabledOnly = await listPeople(tdb.appDb, admin, {
+      q: "merge.read.",
+      status: "disabled",
+    });
+    expect(disabledOnly.items.map((item) => item.id)).toEqual([Number(offboarded)]);
+
+    const withMerged = await listPeople(tdb.appDb, admin, {
+      q: "merge.read.",
+      includeMerged: true,
+    });
+    const mergedItem = withMerged.items.find((item) => item.id === Number(source));
+    expect(mergedItem).toMatchObject({
+      id: Number(source),
+      status: "disabled",
+      mergedInto: {
+        id: Number(kept),
+        login: "merge.read.kept",
+        fullName: "merge.read.kept",
+        kind: "employee",
+        status: "active",
+        title: "Staff Engineer",
+        team: "Platform",
+      },
+    });
+    const keptItem = withMerged.items.find((item) => item.id === Number(kept));
+    expect(keptItem?.mergedInto).toBeUndefined();
+
+    const mergedCard = await getPersonCard(tdb.appDb, admin, Number(source), { clock });
+    expect(mergedCard.person.mergedInto).toEqual(mergedItem?.mergedInto);
+
+    const keptCard = await getPersonCard(tdb.appDb, admin, Number(kept), { clock });
+    expect(keptCard.person.mergedInto).toBeUndefined();
   });
 });

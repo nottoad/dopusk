@@ -1,11 +1,13 @@
 import type { MeResponse, PersonMergeBody, UpdatePersonBody } from "@dopusk/contract";
 import {
+  createExternalAccount,
   createMeResponse,
   createOffboardingProgress,
   createPersonCard,
   createPersonDirectoryItem,
   createPersonMergePreviewResponse,
   createPersonSummary,
+  createSecondPersonSummary,
 } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
@@ -1107,5 +1109,78 @@ describe("@dopusk/web Person merge (#269)", () => {
     });
 
     expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+  });
+
+  it("shows a merged banner linking to the kept person and hides admin actions on a merged person card", async () => {
+    mockMe(
+      createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
+    );
+    mockServer.use(
+      http.get("*/api/people/9", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 9,
+                login: "svetlana.lebedeva",
+                fullName: "Svetlana Lebedeva",
+                kind: "legacy",
+                status: "disabled",
+                email: undefined,
+                mergedInto: createSecondPersonSummary(),
+              }),
+              createdAt: "2026-08-10T09:00:00Z",
+              disabledAt: "2026-10-05T09:00:00Z",
+            },
+            owns: [],
+            grants: [],
+            history: [],
+            authUser: undefined,
+            accounts: [
+              createExternalAccount({
+                id: 391,
+                personId: 9,
+                login: "svetlana.lebedeva",
+                manualLink: true,
+              }),
+            ],
+          }),
+        ),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/9?panel=merge");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Svetlana Lebedeva/ })).toBeDefined();
+    });
+
+    const banner = screen.getByRole("status");
+    expect(banner.textContent).toContain("This profile was merged into");
+    const targetLink = within(banner).getByRole("link", { name: "Oleg Kuznetsov" });
+    expect(targetLink.getAttribute("href")).toBe("/people/2");
+
+    expect(screen.getByText("Profile merged into another record.")).toBeDefined();
+    expect(screen.queryByText("Person is offboarded.")).toBeNull();
+
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reactivate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Offboard" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Merge people" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Offboarding" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Accounts/ }));
+    await waitFor(() => {
+      expect(screen.getByText("kc-user-elena")).toBeDefined();
+    });
+    expect(screen.queryByRole("button", { name: "Link account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink account" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sign-in" }));
+    expect(await screen.findByText("No sign-in account")).toBeDefined();
+    expect(
+      within(screen.getByRole("main")).queryByRole("link", { name: "Users and roles" }),
+    ).toBeNull();
   });
 });

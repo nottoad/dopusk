@@ -14,6 +14,7 @@ import {
   SkeletonRows,
   StatusBadge,
   type SummaryProps,
+  Tag,
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
@@ -39,10 +40,12 @@ export interface PeopleDirectoryViewProps {
   statusFilter: PeopleStatusFilter;
   kindFilter: PeopleKindFilter;
   showOffboarded: boolean;
+  showMerged: boolean;
   onQueryChange: (nextQuery: string | undefined) => void;
   onStatusChange: (nextStatus: PeopleStatusFilter) => void;
   onKindChange: (nextKind: PeopleKindFilter) => void;
   onShowOffboardedChange: (nextShow: boolean) => void;
+  onShowMergedChange: (nextShow: boolean) => void;
   onResetFilters: () => void;
 }
 
@@ -60,10 +63,12 @@ export function PeopleDirectoryView({
   statusFilter,
   kindFilter,
   showOffboarded,
+  showMerged,
   onQueryChange,
   onStatusChange,
   onKindChange,
   onShowOffboardedChange,
+  onShowMergedChange,
   onResetFilters,
 }: PeopleDirectoryViewProps) {
   const { t, locale } = useI18n();
@@ -89,6 +94,7 @@ export function PeopleDirectoryView({
         q: normalizedQuery || undefined,
         status: apiStatus,
         kind: apiKind,
+        includeMerged: showMerged ? true : undefined,
         cursor,
       }),
     getItemKey: getPersonKey,
@@ -102,14 +108,20 @@ export function PeopleDirectoryView({
 
   const includeDisabled = showOffboarded || statusFilter === "disabled";
   const hasActiveFilters =
-    normalizedQuery.length > 0 || statusFilter !== "all" || kindFilter !== "all" || showOffboarded;
+    normalizedQuery.length > 0 ||
+    statusFilter !== "all" ||
+    kindFilter !== "all" ||
+    showOffboarded ||
+    showMerged;
 
   const visiblePeople = useMemo(() => {
-    const filtered = includeDisabled
-      ? loadedPeople
-      : loadedPeople.filter((person) => person.status !== "disabled");
+    const filtered = loadedPeople.filter((person) => {
+      if (person.mergedInto) return showMerged;
+      if (person.status === "disabled") return includeDisabled;
+      return true;
+    });
     return [...filtered].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
-  }, [loadedPeople, includeDisabled]);
+  }, [loadedPeople, includeDisabled, showMerged]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<PersonStatus, number> = {
@@ -248,8 +260,17 @@ export function PeopleDirectoryView({
         id: "status",
         header: () => t("people.colStatus"),
         cell: ({ row }) => {
-          const badge = getPersonStatusBadge(row.original.status);
-          return <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />;
+          const person = row.original;
+          const badge = getPersonStatusBadge(person.status);
+          if (!person.mergedInto) {
+            return <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />;
+          }
+          return (
+            <div className="row gap-ui-8 flex-wrap">
+              <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />
+              <Tag>{t("people.mergedTag")}</Tag>
+            </div>
+          );
         },
       }),
     );
@@ -359,6 +380,13 @@ export function PeopleDirectoryView({
                 onStatusChange("all");
               }
             }}
+          />
+
+          <Checkbox
+            id="people-show-merged"
+            label={t("people.showMerged")}
+            checked={showMerged}
+            onCheckedChange={onShowMergedChange}
           />
 
           <span className="sp" />
