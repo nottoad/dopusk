@@ -178,6 +178,40 @@ export async function insertImportedGrantDevices(
   return devices.length;
 }
 
+// Adds the devices the grant does not store yet, whatever the state of the stored rows.
+export async function insertMissingImportedGrantDevices(
+  trx: Transaction<DB>,
+  target: {
+    grantId: string;
+    personId: string;
+    systemId: string;
+    endpoint: string;
+  },
+  devices: readonly ImportedVpnDevice[],
+  now: Date,
+): Promise<ImportedVpnDevice[]> {
+  const stored = await trx
+    .selectFrom("vpn_device")
+    .select(["public_key", "cert_issuer", "cert_serial"])
+    .where("grant_id", "=", target.grantId)
+    .execute();
+  const storedSerials = new Set(
+    stored.flatMap(({ cert_issuer, cert_serial }) =>
+      cert_serial === null ? [] : [`${cert_issuer}:${cert_serial}`],
+    ),
+  );
+  const storedKeys = new Set(
+    stored.flatMap(({ public_key }) => (public_key === null ? [] : [public_key])),
+  );
+  const missing = devices.filter((device) =>
+    device.protocol === "openvpn"
+      ? !storedSerials.has(`${device.certIssuer}:${device.certSerial}`)
+      : !storedKeys.has(device.publicKey),
+  );
+  await insertImportedGrantDevices(trx, target, missing, now);
+  return missing;
+}
+
 export async function insertGrantDevice(
   trx: Transaction<DB>,
   device: Insertable<DB["vpn_device"]>,

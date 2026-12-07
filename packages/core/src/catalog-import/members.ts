@@ -27,8 +27,10 @@ import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import {
+  type ImportedVpnDevice,
   type ImportedVpnProtocol,
   insertImportedGrantDevices,
+  insertMissingImportedGrantDevices,
   parseImportedVpnDevices,
 } from "../grants/devices";
 import type { OutboxService } from "../outbox";
@@ -92,6 +94,13 @@ interface PlannedMember {
   level: string | null;
   memberAttrs: Json | undefined;
   orphanReason?: ImportMemberOrphan["reason"];
+  // Set when the person already holds an open grant on the access item.
+  openGrant?: OpenGrant;
+}
+
+interface OpenGrant {
+  readonly id: string;
+  readonly origin: string;
 }
 
 interface AccountRow {
@@ -115,7 +124,7 @@ interface AccessPlan {
 interface ImportPlan {
   plans: AccessPlan[];
   accounts: ReadonlyMap<string, AccountRow>;
-  openPairs: Set<string>;
+  openPairs: Map<string, OpenGrant>;
 }
 
 interface ImportHierarchy {
@@ -321,6 +330,27 @@ function vpnEndpointProtocol(
   return configured ?? fromSnapshot;
 }
 
+// Devices a member of a system that stores devices carries in the snapshot.
+function snapshotDevices(
+  access: AccessPlan,
+  rules: ImportRules,
+  member: PlannedMember,
+): { endpoint: string; devices: ImportedVpnDevice[] } | undefined {
+  if (!rules.schema?.capabilities.includes("devices")) return undefined;
+  const rawDevices = isPlainRecord(member.memberAttrs) ? member.memberAttrs.devices : undefined;
+  if (rawDevices === undefined) return undefined;
+  if (access.externalObject === null || access.vpnProtocol === undefined) {
+    throw new AppError(
+      "conflict",
+      `VPN endpoint "${access.externalObject ?? access.row.code}" protocol is unavailable`,
+    );
+  }
+  return {
+    endpoint: access.externalObject,
+    devices: parseImportedVpnDevices(access.vpnProtocol, member.memberAttrs),
+  };
+}
+
 async function loadImportHierarchy(
   db: ImportDb,
   accesses: LoadedAccesses,
@@ -485,7 +515,7 @@ async function loadPlans(
           .execute();
   const openGrantRows = await db
     .selectFrom("access_grant")
-    .select(["person_id", "entitlement_id"])
+    .select(["person_id", "entitlement_id", "id", "origin"])
     .where(
       "entitlement_id",
       "in",
@@ -501,7 +531,12 @@ async function loadPlans(
     membersByObject.set(row.parent_external_id, members);
   }
   const accountByExternalId = new Map(accountRows.map((row) => [row.external_id, row]));
-  const openPairs = new Set(openGrantRows.map((row) => `${row.person_id}:${row.entitlement_id}`));
+  const openPairs = new Map(
+    openGrantRows.map(
+      (row) =>
+        [`${row.person_id}:${row.entitlement_id}`, { id: row.id, origin: row.origin }] as const,
+    ),
+  );
 
   const plans = importOrder(rows, hierarchy).map((row) => {
     const object = externalObject(row);
@@ -573,7 +608,8 @@ async function loadPlans(
         orphan(rules.materializeImportedGrants ? "unlinked_account" : "no_email");
         continue;
       }
-      if (personId !== null && openPairs.has(`${personId}:${row.id}`)) {
+      const openGrant = personId === null ? undefined : openPairs.get(`${personId}:${row.id}`);
+      if (openGrant !== undefined && !supportsDevices) {
         skipped += 1;
         continue;
       }
@@ -609,6 +645,7 @@ async function loadPlans(
         level: policy !== undefined ? actualLevel : null,
         memberAttrs: member.member_attrs,
         orphanReason: levelAllowed ? undefined : "level_not_allowed",
+        openGrant,
       });
     }
 
@@ -852,7 +889,7 @@ function registerPerson(
 // that also creates people for possible duplicates.
 function previewAccess(
   access: AccessPlan,
-  openPairs: ReadonlySet<string>,
+  openPairs: ReadonlyMap<string, OpenGrant>,
   rules: ImportRules,
   people: PeopleContext,
   hierarchy: ImportHierarchy | undefined,
@@ -1157,8 +1194,45 @@ async function applyMemberImportAttempt(
           }
           const { person, created } = resolved;
           const pair = `${person.id}:${access.row.id}`;
-          if (plan.openPairs.has(pair)) {
+          const openGrant = plan.openPairs.get(pair);
+          if (openGrant) {
             skippedCount += 1;
+            // Serials assigned in the agent after the import grant was created would otherwise be
+            // revoked by the next device sync, which sends only the devices stored here.
+            if (openGrant.origin === "import") {
+              const devices = snapshotDevices(access, rules, member);
+              if (devices) {
+                const added = await insertMissingImportedGrantDevices(
+                  trx,
+                  {
+                    grantId: openGrant.id,
+                    personId: person.id,
+                    systemId: accesses.systemId,
+                    endpoint: devices.endpoint,
+                  },
+                  devices.devices,
+                  now,
+                );
+                if (added.length > 0) {
+                  receipts.push(
+                    await record({
+                      action: AUDIT_ACTION.IMPORT_APPLIED,
+                      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+                      objectId: Number(openGrant.id),
+                      details: {
+                        system: accesses.systemCode,
+                        entitlementId,
+                        code: access.row.code,
+                        personId: Number(person.id),
+                        personLogin: person.login,
+                        externalId: member.externalId,
+                        devicesImported: added.length,
+                      },
+                    }),
+                  );
+                }
+              }
+            }
             continue;
           }
           const grant = await trx
@@ -1176,33 +1250,19 @@ async function applyMemberImportAttempt(
             .returning("id")
             .executeTakeFirstOrThrow();
           let devicesImported = 0;
-          if (rules.schema?.capabilities.includes("devices")) {
-            const rawDevices = isPlainRecord(member.memberAttrs)
-              ? member.memberAttrs.devices
-              : undefined;
-            if (rawDevices !== undefined) {
-              if (access.externalObject === null || access.vpnProtocol === undefined) {
-                throw new AppError(
-                  "conflict",
-                  `VPN endpoint "${access.externalObject ?? access.row.code}" protocol is unavailable`,
-                );
-              }
-              const importedDevices = parseImportedVpnDevices(
-                access.vpnProtocol,
-                member.memberAttrs,
-              );
-              devicesImported = await insertImportedGrantDevices(
-                trx,
-                {
-                  grantId: grant.id,
-                  personId: person.id,
-                  systemId: accesses.systemId,
-                  endpoint: access.externalObject,
-                },
-                importedDevices,
-                now,
-              );
-            }
+          const devices = snapshotDevices(access, rules, member);
+          if (devices) {
+            devicesImported = await insertImportedGrantDevices(
+              trx,
+              {
+                grantId: grant.id,
+                personId: person.id,
+                systemId: accesses.systemId,
+                endpoint: devices.endpoint,
+              },
+              devices.devices,
+              now,
+            );
           }
           await outbox?.enqueue(trx, {
             operation: "sync_grant",
@@ -1211,7 +1271,7 @@ async function applyMemberImportAttempt(
             expiresAt,
             requestedBy: admin.personId,
           });
-          plan.openPairs.add(pair);
+          plan.openPairs.set(pair, { id: grant.id, origin: "import" });
           recordImportedLevel(hierarchy, access, member);
           createdCount += 1;
           report.created += 1;
