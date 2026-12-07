@@ -864,7 +864,14 @@ async function enqueueAccountEnforceTasks(
     .orderBy("drift_event.id", "asc")
     .execute();
 
-  let enforced = 0;
+  const enqueuedAudits: {
+    readonly driftId: string;
+    readonly operation: "enable_account" | "disable_account";
+    readonly taskId: string;
+    readonly accountId: string;
+    readonly personId: string;
+  }[] = [];
+
   for (const drift of openAccountDrifts) {
     // Pause automatic enforcement after a permanent/exhausted failure until observation changes.
     if (drift.last_error !== null) {
@@ -904,30 +911,38 @@ async function enqueueAccountEnforceTasks(
       requestedBy: null,
     });
 
+    enqueuedAudits.push({
+      driftId: drift.id,
+      operation,
+      taskId: task.id,
+      accountId,
+      personId,
+    });
+  }
+
+  for (const entry of enqueuedAudits) {
     await audit(
       trx,
       SYSTEM_ACTOR,
       {
         action: AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
         objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
-        objectId: Number(drift.id),
+        objectId: Number(entry.driftId),
         details: {
           mode: "automatic",
-          operation: task.operation,
-          taskId: Number(task.id),
+          operation: entry.operation,
+          taskId: Number(entry.taskId),
           systemCode: input.system.code,
           systemName: input.system.name,
-          accountId: Number(accountId),
-          personId: Number(personId),
+          accountId: Number(entry.accountId),
+          personId: Number(entry.personId),
         },
       },
       { clock: input.clock, secretValues: input.secretValues },
     );
-
-    enforced += 1;
   }
 
-  return enforced;
+  return enqueuedAudits.length;
 }
 
 export async function runSystemReconcile(

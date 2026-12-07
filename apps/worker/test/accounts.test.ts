@@ -3582,6 +3582,31 @@ describe("worker ensure_account and disable_account handlers", () => {
     });
 
     // 4. Worker ceiling guard skips automatic (requested_by: null) drift task when global ceiling is observe
+    const skipPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift14-skip-user",
+        full_name: "Drift14 Skip User",
+        email: "drift14-skip-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const skipAcc = idpConnector.seedAccount("drift14-skip-user", "drift14-skip-user@example.com");
+    skipAcc.enabled = false;
+    const skipExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: skipAcc.externalId,
+        login: skipAcc.login,
+        person_id: skipPerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const skipDriftId = await makeDriftRow(skipExt.id, false, true);
+
     const observeRegistry = registerAccountHandlers(createOutboxRegistry(), {
       config: observeOverrideConfig,
       resolveConnector: (code) => {
@@ -3601,13 +3626,13 @@ describe("worker ensure_account and disable_account handlers", () => {
         id: "999104",
         operation: "enable_account",
         grant_id: null,
-        person_id: failPerson.id,
+        person_id: skipPerson.id,
         system_id: idpSystemId,
         entitlement_id: null,
         notification_id: null,
         drift_event_id: null,
-        payload: { driftEventId: Number(failDriftId) },
-        idempotency_key: `enable_account:${failPerson.id}:${idpSystemId}:drift:${failDriftId}`,
+        payload: { driftEventId: Number(skipDriftId) },
+        idempotency_key: `enable_account:${skipPerson.id}:${idpSystemId}:drift:${skipDriftId}`,
         status: "queued",
         attempts: 1,
         last_error: null,
@@ -3625,7 +3650,7 @@ describe("worker ensure_account and disable_account handlers", () => {
       .select("details")
       .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED)
       .where("object_type", "=", AUDIT_OBJECT_TYPE.DRIFT_EVENT)
-      .where("object_id", "=", failDriftId)
+      .where("object_id", "=", skipDriftId)
       .executeTakeFirst();
     expect(skipAudit?.details).toMatchObject({
       mode: "automatic",

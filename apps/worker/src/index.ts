@@ -348,7 +348,6 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
     registry = withReconcileAfterSnapshot(registry, {
       config: deps.config,
       boss,
-      resolveConnector,
       secretValues,
       logger,
     });
