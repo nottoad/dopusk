@@ -268,14 +268,16 @@ const systemConfigSchema = z
     mark: z.number().int().min(0).max(11).optional(),
     reconcileCeiling: z.enum(RECONCILE_MODES).default("observe"),
     offboardingUnmanagedAccess: z.enum(OFFBOARDING_UNMANAGED_ACCESS_MODES).default("remove"),
+    reconcileRestoreDeletedAccounts: z.boolean().default(true),
   })
   .strict();
 
 export type SystemConfig = Omit<
   z.infer<typeof systemConfigSchema>,
-  "offboardingUnmanagedAccess"
+  "offboardingUnmanagedAccess" | "reconcileRestoreDeletedAccounts"
 > & {
   offboardingUnmanagedAccess?: OffboardingUnmanagedAccess;
+  reconcileRestoreDeletedAccounts?: boolean;
 };
 
 const notifyChannelConfigSchema = z

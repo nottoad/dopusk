@@ -117,7 +117,10 @@ export const people = {
   "people.accounts.linking": "Linking account…",
   "people.accounts.linked": "Linked {login} to {person}",
   "people.accounts.unlink": "Unlink account",
+  "people.accounts.unlinkShort": "Unlink",
   "people.accounts.unlinkDescription": "Remove the link between {login} in {system} and {person}?",
+  "people.accounts.unlinkMissingDescription":
+    "{login} was not found in the latest {system} snapshot. Remove the link to {person} so dopusk can create a new account or link a recreated one?",
   "people.accounts.unlinking": "Unlinking account…",
   "people.accounts.unlinked": "Account unlinked",
   "people.accountsEmptyTitle": "No accounts",
@@ -129,6 +132,7 @@ export const people = {
   "people.accountOriginCreatedShort": "created",
   "people.accountOriginLinkedShort": "linked",
   "people.accountDisabled": "Disabled",
+  "people.accountMissingInSnapshot": "Not in system",
   "people.signInNoneTitle": "No sign-in account",
   "people.signInNoneBody": "This person has not signed in to dopusk yet.",
   "people.signInUserId": "User ID",

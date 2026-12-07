@@ -68,6 +68,9 @@ export const drift = {
   "drift.note.accountEnabledOutside": "Учётная запись включена вне\u00a0dopusk",
   "drift.note.accountActionUnsupported":
     "Измените состояние учётной записи в\u00a0{system} вручную",
+  "drift.nextRun.enableAccount": "будет включена при следующем прогоне",
+  "drift.nextRun.disableAccount": "будет отключена при следующем прогоне",
+  "drift.nextRun.account": "будет приведено при следующем прогоне",
   "drift.unlinkedAccount": "Учётка без человека",
   "drift.unlinkedHint": "сначала привяжите к\u00a0сотруднику",
   "drift.accountState.disabledInSource": "Отключена в\u00a0{system}",

@@ -120,8 +120,11 @@ export const people = {
   "people.accounts.linking": "Привязка учётной записи…",
   "people.accounts.linked": "Учётная запись {login} привязана к\u00a0человеку «{person}»",
   "people.accounts.unlink": "Отвязать учётную запись",
+  "people.accounts.unlinkShort": "Отвязать",
   "people.accounts.unlinkDescription":
     "Отвязать учётную запись {login} в\u00a0системе {system} от\u00a0человека «{person}»?",
+  "people.accounts.unlinkMissingDescription":
+    "Учётной записи {login} нет в\u00a0последнем снимке {system}. Отвязать её от\u00a0человека «{person}», чтобы dopusk смог создать новую учётную запись или привязать пересозданную?",
   "people.accounts.unlinking": "Снятие привязки…",
   "people.accounts.unlinked": "Учётная запись отвязана",
   "people.accountsEmptyTitle": "Учётных записей нет",
@@ -134,6 +137,7 @@ export const people = {
   "people.accountOriginCreatedShort": "создана",
   "people.accountOriginLinkedShort": "привязана",
   "people.accountDisabled": "Отключена",
+  "people.accountMissingInSnapshot": "Нет в\u00a0системе",
   "people.signInNoneTitle": "Пользователя входа нет",
   "people.signInNoneBody": "Этот человек ещё не\u00a0входил в\u00a0dopusk.",
   "people.signInUserId": "Идентификатор",

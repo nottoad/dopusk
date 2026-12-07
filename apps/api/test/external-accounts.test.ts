@@ -327,3 +327,79 @@ test("an administrator cannot manually link an account to their own person", asy
   expect(result.status).toBe(403);
   expect(await result.json()).toMatchObject({ details: { reason: "own_account" } });
 });
+
+test("exposes missingInSnapshot and identitySystem on person card and allows unlinking missing non-identity accounts only", async () => {
+  const deletedPersonId = await insertPerson("deleted.holder");
+  const inserted = await db
+    .insertInto("external_account")
+    .values([
+      {
+        system_id: githubId,
+        external_id: "gh-deleted-99",
+        login: "gh-deleted-holder",
+        person_id: String(deletedPersonId),
+        created_by_dopusk: true,
+      },
+      {
+        system_id: keycloakId,
+        external_id: "kc-deleted-99",
+        login: "kc-deleted-holder",
+        person_id: String(deletedPersonId),
+        created_by_dopusk: true,
+      },
+    ])
+    .returning(["id", "external_id"])
+    .execute();
+
+  const ghDeletedId = inserted.find((row) => row.external_id === "gh-deleted-99")?.id ?? "";
+  const kcDeletedId = inserted.find((row) => row.external_id === "kc-deleted-99")?.id ?? "";
+
+  const card = personCardSchema.parse(
+    await (await request(`/api/people/${deletedPersonId}`)).json(),
+  );
+  const byExtId = new Map(card.accounts?.map((acc) => [acc.externalId, acc]));
+  expect(byExtId.get("gh-deleted-99")).toMatchObject({ missingInSnapshot: true });
+  expect(byExtId.get("gh-deleted-99")?.identitySystem).toBeUndefined();
+  expect(byExtId.get("kc-deleted-99")).toMatchObject({
+    missingInSnapshot: true,
+    identitySystem: true,
+  });
+
+  // Identity system missing account stays fail-closed (403 identity_system_manual_link)
+  const idpUnlink = await request(
+    `${base}/${kcDeletedId}/link?personId=${deletedPersonId}`,
+    "DELETE",
+  );
+  expect(idpUnlink.status).toBe(403);
+  expect(await idpUnlink.json()).toMatchObject({
+    details: { reason: "identity_system_manual_link" },
+  });
+
+  // Non-identity missing account can be unlinked and writes actor-attributed audit
+  const ghUnlink = await request(
+    `${base}/${ghDeletedId}/link?personId=${deletedPersonId}`,
+    "DELETE",
+  );
+  expect(ghUnlink.status).toBe(200);
+  expect(await ghUnlink.json()).toEqual({ id: Number(ghDeletedId) });
+
+  const afterCard = personCardSchema.parse(
+    await (await request(`/api/people/${deletedPersonId}`)).json(),
+  );
+  expect(afterCard.accounts?.map((acc) => acc.externalId)).toEqual(["kc-deleted-99"]);
+
+  const auditRows = await db
+    .selectFrom("audit_event")
+    .select(["action", "actor_id", "details"])
+    .where("object_type", "=", "external_account")
+    .where("object_id", "=", ghDeletedId)
+    .where("action", "=", "external_account.unlinked")
+    .execute();
+  expect(auditRows).toMatchObject([
+    {
+      action: "external_account.unlinked",
+      actor_id: String(adminId),
+      details: { method: "manual_missing", personId: deletedPersonId },
+    },
+  ]);
+});

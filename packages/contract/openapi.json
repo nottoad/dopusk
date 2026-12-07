@@ -22903,6 +22903,14 @@
                             "type": "boolean",
                             "const": true
                           },
+                          "missingInSnapshot": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "identitySystem": {
+                            "type": "boolean",
+                            "const": true
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time",
@@ -32643,6 +32651,14 @@
                       "type": "boolean"
                     },
                     "manualLink": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "missingInSnapshot": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "identitySystem": {
                       "type": "boolean",
                       "const": true
                     },

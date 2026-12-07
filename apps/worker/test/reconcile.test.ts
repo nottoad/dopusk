@@ -1651,4 +1651,256 @@ describe("worker reconcile run after snapshot refresh", () => {
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
     }
   }, 60_000);
+
+  it("auto-unlinks and restores deleted non-identity accounts under enforce, and skips under observe/opt-out/identitySystem", async () => {
+    const restoreSysCode = "gl-deleted-restore";
+    const buildRestoreConfig = (extra: {
+      globalCeiling?: "observe";
+      identitySystem?: string;
+      reconcileRestoreDeletedAccounts?: boolean;
+    }): AppConfig =>
+      loadConfig(
+        {
+          DOPUSK_ENV: "test",
+          DOPUSK_DATABASE_URL: tdb.appUrl,
+          DOPUSK_AUTH_SECRET: "worker-reconcile-deleted-restore-secret-32",
+          DOPUSK_OIDC_CLIENT_SECRET: "worker-reconcile-deleted-restore-oidc-secret",
+          ...(extra.globalCeiling ? { DOPUSK_RECONCILE_CEILING: extra.globalCeiling } : {}),
+        },
+        {
+          profile: "worker",
+          yaml: [
+            "app:",
+            "  baseUrl: https://dopusk.example.com",
+            "outbox:",
+            "  retryDelay: 1s",
+            "  retryDelayMax: 2s",
+            "auth:",
+            "  providers:",
+            "    - id: keycloak",
+            "      name: Keycloak",
+            "      type: oidc",
+            "      issuer: https://idp.example.com/realms/main",
+            "      clientId: dopusk-web",
+            "      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET",
+            `  identitySystem: ${extra.identitySystem ?? "fake-sys"}`,
+            "systems:",
+            "  - code: fake-sys",
+            "    name: Fake Identity",
+            "    type: keycloak",
+            "    reconcileCeiling: enforce",
+            `  - code: ${restoreSysCode}`,
+            "    name: GitLab Restore",
+            "    type: gitlab",
+            "    connection:",
+            "      baseUrl: https://git.example.com",
+            "      oidcProvider: keycloak",
+            "    reconcileCeiling: enforce",
+            ...(extra.reconcileRestoreDeletedAccounts === false
+              ? ["    reconcileRestoreDeletedAccounts: false"]
+              : []),
+          ].join("\n"),
+        },
+      );
+
+    const enforceConfig = buildRestoreConfig({});
+    const globalObserveConfig = buildRestoreConfig({ globalCeiling: "observe" });
+    const optOutConfig = buildRestoreConfig({ reconcileRestoreDeletedAccounts: false });
+    const identityConfig = buildRestoreConfig({ identitySystem: restoreSysCode });
+
+    const restoreSysConfig = enforceConfig.systems.find((s) => s.code === restoreSysCode);
+    if (!restoreSysConfig) throw new Error("Expected restore system config");
+    await syncTargetSystems(tdb.ownerDb, [restoreSysConfig]);
+    const sysRow = await tdb.ownerDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", restoreSysCode)
+      .executeTakeFirstOrThrow();
+
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "deleted.restore.worker",
+        full_name: "Deleted Restore Worker",
+        email: "deleted.restore.worker@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const staleAccount = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "gl-old-deleted-id",
+        login: "deleted.restore.worker",
+        person_id: person.id,
+        created_by_dopusk: true,
+        created_at: new Date("2026-10-01T00:00:00.000Z"),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const entRow = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: sysRow.id,
+        code: "eng-restore",
+        name: "Engineering Restore",
+        reconcile_mode: "enforce",
+        external_ref: JSON.stringify({ object: "group:eng" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const grantRow = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: person.id,
+        entitlement_id: entRow.id,
+        status: "active",
+        origin: "import",
+        valid_from: new Date("2026-10-01T00:00:00.000Z"),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    let createdCount = 0;
+    const restoreConnector = new (class extends SnapshotConnector {
+      override describe() {
+        const base = super.describe();
+        return { ...base, capabilities: [...base.capabilities, "ensureAccount" as const] };
+      }
+      async ensureAccount(p: { login: string; email?: string }) {
+        createdCount += 1;
+        const externalId = `gl-recreated-${createdCount}`;
+        const acc = { externalId, login: p.login };
+        this.accounts.set(externalId, p.login);
+        return { result: "changed" as const, account: acc };
+      }
+    })({
+      accounts: [{ externalId: "gl-someone-else", login: "someone.else" }],
+      groups: { "group:eng": "Engineering" },
+      members: {},
+    });
+
+    const runOneSnapshot = async (cfg: AppConfig) => {
+      const worker = await startWorker(cfg, () => restoreConnector);
+      try {
+        clock.advanceBy(60_000);
+        expect((await refresh(restoreSysCode)).status).toBe("done");
+      } finally {
+        await worker.stop();
+      }
+    };
+
+    try {
+      // 1. Global observe ceiling -> no auto-unlink, no restore
+      await runOneSnapshot(globalObserveConfig);
+      // 2. reconcileRestoreDeletedAccounts: false -> no auto-unlink, no restore
+      await runOneSnapshot(optOutConfig);
+      // 3. identitySystem -> no auto-unlink, no restore
+      await runOneSnapshot(identityConfig);
+
+      const stillLinked = await tdb.appDb
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", staleAccount.id)
+        .executeTakeFirstOrThrow();
+      expect(stillLinked.person_id).toBe(person.id);
+      expect(createdCount).toBe(0);
+
+      // Steps 2-3 ran with startWorker (no sync_grant handler) under enforce ceiling, leaving an
+      // unconsumed sync_grant queued for the still-linked stale account. Clear it before starting
+      // fullWorker so step 4 runs cleanly from refresh(restoreSysCode).
+      await apiBoss.deleteQueuedJobs("sync_grant");
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where("grant_id", "=", grantRow.id)
+        .where("operation", "=", "sync_grant")
+        .execute();
+
+      // 4. Effective enforce on non-identity system -> unlinks stale account, runs sync_grant -> ensure_account -> re-grants membership
+      const fullWorker = createWorker({
+        config: enforceConfig,
+        db: tdb.appDb,
+        clock,
+        boss,
+        resolveConnector: () => restoreConnector,
+        port: 0,
+        hostname: "127.0.0.1",
+        pollingIntervalSeconds: 0.5,
+        schedules: [],
+      });
+      await fullWorker.start();
+      try {
+        clock.advanceBy(60_000);
+        expect((await refresh(restoreSysCode)).status).toBe("done");
+
+        // Wait until a new external_account is linked to person and membership is granted
+        const deadline = Date.now() + 25_000;
+        while (Date.now() < deadline) {
+          const linked = await tdb.appDb
+            .selectFrom("external_account")
+            .select(["id", "external_id"])
+            .where("system_id", "=", sysRow.id)
+            .where("person_id", "=", person.id)
+            .executeTakeFirst();
+          const granted =
+            linked?.external_id === "gl-recreated-1" &&
+            (await restoreConnector.listMembers("group:eng")).some(
+              (m) => m.account.externalId === "gl-recreated-1",
+            );
+          if (granted) break;
+          await Bun.sleep(100);
+        }
+
+        const oldRow = await tdb.appDb
+          .selectFrom("external_account")
+          .select("person_id")
+          .where("id", "=", staleAccount.id)
+          .executeTakeFirstOrThrow();
+        expect(oldRow.person_id).toBeNull();
+
+        const newRow = await tdb.appDb
+          .selectFrom("external_account")
+          .select(["external_id", "person_id"])
+          .where("system_id", "=", sysRow.id)
+          .where("person_id", "=", person.id)
+          .executeTakeFirst();
+        expect(newRow).toEqual({ external_id: "gl-recreated-1", person_id: person.id });
+        expect(createdCount).toBe(1);
+
+        const members = await restoreConnector.listMembers("group:eng");
+        expect(members.some((m) => m.account.externalId === "gl-recreated-1")).toBe(true);
+
+        const unlinkAudit = await tdb.appDb
+          .selectFrom("audit_event")
+          .select(["actor_kind", "action", "details"])
+          .where("object_type", "=", "external_account")
+          .where("object_id", "=", staleAccount.id)
+          .where("action", "=", "external_account.unlinked")
+          .execute();
+        expect(unlinkAudit).toHaveLength(1);
+        expect(unlinkAudit[0]).toMatchObject({
+          actor_kind: "system",
+          action: "external_account.unlinked",
+          details: { method: "reconcile_deleted_restore", personId: Number(person.id) },
+        });
+      } finally {
+        await fullWorker.stop();
+      }
+    } finally {
+      await tdb.ownerDb.deleteFrom("outbox_task").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("outbox_task").where("grant_id", "=", grantRow.id).execute();
+      await tdb.ownerDb.deleteFrom("drift_event").where("entitlement_id", "=", entRow.id).execute();
+      await tdb.ownerDb.deleteFrom("reconcile_run").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("access_grant").where("id", "=", grantRow.id).execute();
+      await tdb.ownerDb.deleteFrom("entitlement").where("id", "=", entRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_object").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_account").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("person").where("id", "=", person.id).execute();
+      await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
+    }
+  }, 60_000);
 });

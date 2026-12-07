@@ -1102,6 +1102,45 @@ describe("strict config keys and schedule intervals", () => {
     ).toThrow(/systems\.0\.offboardingUnmanagedAccess/);
   });
 
+  it("defaults systems[].reconcileRestoreDeletedAccounts to true and rejects invalid values", () => {
+    const defaultsCfg = loadConfig({}, { yaml: BASE_YAML });
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[0], "reconcileRestoreDeletedAccounts")
+        ?.value,
+    ).toBe(true);
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[1], "reconcileRestoreDeletedAccounts")
+        ?.value,
+    ).toBe(true);
+
+    for (const value of [true, false] as const) {
+      const cfg = loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            `    reconcileCeiling: enforce\n    reconcileRestoreDeletedAccounts: ${value}`,
+          ),
+        },
+      );
+      expect(
+        Object.getOwnPropertyDescriptor(cfg.systems[0], "reconcileRestoreDeletedAccounts")?.value,
+      ).toBe(value);
+    }
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            "    reconcileCeiling: enforce\n    reconcileRestoreDeletedAccounts: yes",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.0\.reconcileRestoreDeletedAccounts/);
+  });
+
   it("validates optional provider require.claim and require.anyOf", () => {
     const withoutRequire = loadConfig({}, { yaml: BASE_YAML });
     expect(withoutRequire.auth.providers[0]?.require).toBeUndefined();

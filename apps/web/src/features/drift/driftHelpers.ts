@@ -57,7 +57,8 @@ export function shouldShowNextRunLabel(
   summary: ReconcileSummaryResponse | undefined,
   isInProgress: boolean,
 ): boolean {
-  if (item.resolution || isInProgress || item.kind === "account") return false;
+  if (item.resolution || isInProgress) return false;
+  if (item.kind === "account" && item.accountState?.supported === false) return false;
   if (summary?.globalCeiling) return false;
   const sysSummary = summary?.systems.find((s) => s.system.code === item.system.code);
   if (sysSummary && sysSummary.ceiling !== "enforce") return false;
@@ -175,6 +176,12 @@ const NEXT_RUN_REASONS = {
   object: "will_restore",
   account: "account",
 } as const satisfies Record<DriftKind, string>;
+
+export function getAccountNextRunKey(item: DriftItem): TranslationKey {
+  if (item.accountState?.expectedEnabled === true) return "drift.nextRun.enableAccount";
+  if (item.accountState?.expectedEnabled === false) return "drift.nextRun.disableAccount";
+  return "drift.nextRun.account";
+}
 
 export function getNextRunText(kind: DriftKind, locale: Locale): string {
   return getReasonText(locale, "drift", NEXT_RUN_REASONS[kind]);

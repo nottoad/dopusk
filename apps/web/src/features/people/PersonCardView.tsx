@@ -694,6 +694,18 @@ function AccountsTable({
 }) {
   const { t } = useI18n();
 
+  const hasUnlinkable = useMemo(
+    () =>
+      canUnlink &&
+      accounts.some(
+        (account) =>
+          !account.identitySystem &&
+          (account.manualLink || account.missingInSnapshot) &&
+          account.personId !== me?.person.id,
+      ),
+    [accounts, canUnlink, me?.person.id],
+  );
+
   const columns = useMemo(
     () => [
       accountsColumnHelper.display({
@@ -782,24 +794,40 @@ function AccountsTable({
         id: "status",
         header: () => t("people.colStatus"),
         cell: ({ row }) =>
-          row.original.disabledAt ? (
+          row.original.missingInSnapshot ? (
+            <div className="row gap-ui-8 flex-wrap">
+              {row.original.disabledAt ? (
+                <StatusBadge label={t("people.accountDisabled")} tone="muted" shape="cross" />
+              ) : null}
+              <Tag tone="warn">{t("people.accountMissingInSnapshot")}</Tag>
+            </div>
+          ) : row.original.disabledAt ? (
             <StatusBadge label={t("people.accountDisabled")} tone="muted" shape="cross" />
           ) : (
             <StatusBadge label={t("status.active")} tone="default" shape="check" />
           ),
       }),
-      accountsColumnHelper.display({
-        id: "actions",
-        header: () => null,
-        cell: ({ row }) =>
-          canUnlink && row.original.manualLink && row.original.personId !== me?.person.id ? (
-            <Button size="sm" variant="tertiary" onClick={() => onUnlink(row.original)}>
-              {t("people.accounts.unlink")}
-            </Button>
-          ) : null,
-      }),
+      ...(hasUnlinkable
+        ? [
+            accountsColumnHelper.display({
+              id: "actions",
+              header: () => null,
+              cell: ({ row }) =>
+                canUnlink &&
+                !row.original.identitySystem &&
+                (row.original.manualLink || row.original.missingInSnapshot) &&
+                row.original.personId !== me?.person.id ? (
+                  <span>
+                    <Button size="sm" variant="tertiary" onClick={() => onUnlink(row.original)}>
+                      {t("people.accounts.unlinkShort")}
+                    </Button>
+                  </span>
+                ) : null,
+            }),
+          ]
+        : []),
     ],
-    [canUnlink, me, onUnlink, t],
+    [canUnlink, hasUnlinkable, me, onUnlink, t],
   );
 
   const table = useTable({
@@ -815,8 +843,9 @@ function AccountsTable({
       case "origin":
         return "col-p-low col-fit";
       case "status":
-      case "actions":
         return "col-fit";
+      case "actions":
+        return "act col-fit";
       default:
         return undefined;
     }
@@ -831,8 +860,9 @@ function AccountsTable({
       case "origin":
         return "col-p-low col-fit";
       case "status":
-      case "actions":
         return "col-fit";
+      case "actions":
+        return "act col-fit";
       default:
         return undefined;
     }

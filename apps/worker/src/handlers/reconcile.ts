@@ -190,6 +190,10 @@ export function withReconcileAfterSnapshot(
         systemConfig.reconcileCeiling,
         deps.config.reconcileCeiling,
       ),
+      identitySystem: deps.config.auth.identitySystem,
+      reconcileRestoreDeletedAccounts:
+        systemConfig.reconcileRestoreDeletedAccounts !== false &&
+        systemConfig.connection?.createAccounts !== false,
       accountDirectory: schema?.accountDirectory,
       schema,
       snapshotAt,

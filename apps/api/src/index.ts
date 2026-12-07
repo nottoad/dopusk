@@ -480,6 +480,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     ...createPeopleReadHandlers({
       db: deps.db,
       clock,
+      config: deps.config,
       resolveRequestActor,
       secretValues,
     }),

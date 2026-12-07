@@ -73,6 +73,8 @@ export const externalAccountSchema = z.object({
   personId: positiveIdSchema.optional(),
   createdByDopusk: z.boolean(),
   manualLink: z.literal(true).optional(),
+  missingInSnapshot: z.literal(true).optional(),
+  identitySystem: z.literal(true).optional(),
   createdAt: isoDatetimeSchema,
   disabledAt: isoDatetimeSchema.optional(),
 });
