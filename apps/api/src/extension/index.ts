@@ -21,7 +21,11 @@ export type ExtensionHandlerKeys = "grants.extend";
 export function createExtensionHandlers(
   deps: ExtensionHandlersDeps,
 ): Pick<ContractHandlers, ExtensionHandlerKeys> {
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
 
   return {
     "grants.extend": async ({ request, params, body }) => {

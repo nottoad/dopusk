@@ -39,7 +39,11 @@ export function createGrantHandlers(
   deps: GrantHandlersDeps,
 ): Pick<ContractHandlers, GrantHandlerKeys> {
   const rawOutbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
   const ensureBossReady = async (): Promise<void> => {
     if (!(await deps.bossReady())) {
       throw new AppError("internal", "Queue is unavailable");

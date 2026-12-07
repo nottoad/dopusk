@@ -683,7 +683,6 @@ notify:
 | `grant.expiry_reminder` | Срок доступа подходит к концу |
 | `grant.revoked` | Доступ отозван |
 | `request.auto_cancelled` | Ожидающая заявка автоматически отменена по тайм-ауту |
-| `request.auto_cancel_warning` | Ожидающая заявка скоро будет автоматически отменена |
 | `offboarding.completed` | Оффбординг сотрудника завершён |
 | `drift.detected` | Обнаружен drift между ожидаемым и фактическим доступом |
 | `drift.extra_removed` | Лишний внешний доступ снят приведением (`enforce`) |

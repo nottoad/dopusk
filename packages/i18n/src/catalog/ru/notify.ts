@@ -49,10 +49,6 @@ export const notify = {
   "notify.request.auto_cancelled.title": "Заявка отменена: №\u00a0{request}",
   "notify.request.auto_cancelled.body": "Автор: {person}, {date}: {reason}. {action}.",
 
-  "notify.request.auto_cancel_warning.title": "Позиция отменится через {days}: {resource}",
-  "notify.request.auto_cancel_warning.body":
-    "Заявка №\u00a0{request} ждёт решения с\u00a0{date}. Напомните согласующим.",
-
   "notify.offboarding.completed.title": "Сотрудник отключён: {person}",
   "notify.offboarding.completed.body":
     "Завершено {date}: отозвано доступов: {revokedCount}, с\u00a0ошибкой: {failedCount}.",

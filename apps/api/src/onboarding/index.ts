@@ -46,7 +46,11 @@ export function createOnboardingHandlers(
       return rawOutbox.enqueue(trx, task);
     },
   };
-  const notifier = createNotifier({ boss: deps.boss, config: deps.config });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
   const notify: OnboardingNotifier = async (trx, event) => {
     await ensureBossReady();
     return notifier.notify(trx, event);
