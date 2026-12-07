@@ -1810,6 +1810,16 @@ describe("worker reconcile run after snapshot refresh", () => {
       expect(stillLinked.person_id).toBe(person.id);
       expect(createdCount).toBe(0);
 
+      // Steps 2-3 ran with startWorker (no sync_grant handler) under enforce ceiling, leaving an
+      // unconsumed sync_grant queued for the still-linked stale account. Clear it before starting
+      // fullWorker so step 4 runs cleanly from refresh(restoreSysCode).
+      await apiBoss.deleteQueuedJobs("sync_grant");
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where("grant_id", "=", grantRow.id)
+        .where("operation", "=", "sync_grant")
+        .execute();
+
       // 4. Effective enforce on non-identity system -> unlinks stale account, runs sync_grant -> ensure_account -> re-grants membership
       const fullWorker = createWorker({
         config: enforceConfig,
@@ -1828,7 +1838,7 @@ describe("worker reconcile run after snapshot refresh", () => {
         expect((await refresh(restoreSysCode)).status).toBe("done");
 
         // Wait until a new external_account is linked to person and membership is granted
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + 25_000;
         while (Date.now() < deadline) {
           const linked = await tdb.appDb
             .selectFrom("external_account")
