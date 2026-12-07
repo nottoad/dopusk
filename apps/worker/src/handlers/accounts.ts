@@ -746,7 +746,7 @@ export function registerAccountHandlers(
       const disableAccount = connector.disableAccount.bind(connector);
       const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
       const connection = systemConfig?.connection;
-      const removeUnmanagedAccess = systemConfig?.offboardingUnmanagedAccess !== "keep";
+      const removeUnmanagedAccess = systemConfig?.offboardingUnmanagedAccess !== "never";
       const schema =
         connector.describe() ??
         (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
@@ -877,7 +877,7 @@ export function registerAccountHandlers(
           ) {
             return {
               taskResult: {
-                result: "already" as const,
+                result: "changed" as const,
                 externalId: account.external_id,
                 ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
                 ...(mergedRemovedDirectRoles.length > 0
