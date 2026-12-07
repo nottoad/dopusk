@@ -9,9 +9,15 @@ import {
   type ConnectorPerson,
   type ConnectorSchema,
 } from "@dopusk/connector-kit";
-import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, enqueueOutboxTask } from "@dopusk/core";
+import {
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
+  createOutboxRegistry,
+  enqueueOutboxTask,
+} from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { registerAccountHandlers } from "../src/handlers/accounts";
 import {
   collectConfigSecretValues,
   createDefaultConnectorRegistry,
@@ -36,6 +42,9 @@ class StubAccountConnector implements ResendEmailConnector {
   readonly accountsByLogin = new Map<string, StubAccountState>();
   readonly accountsById = new Map<string, StubAccountState>();
   readonly protectedLogins = new Set<string>(["break-glass"]);
+  readonly memberships = new Map<string, Set<string>>();
+  readonly revokeCalls: Array<{ externalId: string; object: string }> = [];
+  readonly failRevokeByObject = new Map<string, ConnectorError>();
   smtpConfigured = true;
   ensureCalls = 0;
   resendCalls = 0;
@@ -83,8 +92,18 @@ class StubAccountConnector implements ResendEmailConnector {
     return { result: "already" as const };
   }
 
-  async revoke() {
-    return { result: "already" as const };
+  async revoke(account: { externalId: string; login?: string }, ref: KeycloakExternalRef) {
+    this.revokeCalls.push({ externalId: account.externalId, object: ref.object });
+    const fault = this.failRevokeByObject.get(ref.object);
+    if (fault) {
+      throw fault;
+    }
+    const members = this.memberships.get(ref.object);
+    if (!members?.has(account.externalId)) {
+      return { result: "already" as const };
+    }
+    members.delete(account.externalId);
+    return { result: "changed" as const };
   }
 
   async ensureAccount(person: ConnectorPerson) {
@@ -310,6 +329,9 @@ describe("worker ensure_account and disable_account handlers", () => {
           "      baseUrl: https://idp.example.com",
           "      realm: main",
           "      clientId: dopusk-connector",
+          "      import:",
+          "        excludeAccounts:",
+          "          - excluded-offb-user",
           "    secrets:",
           "      clientSecretEnv: KC_IDP_SECRET",
           "  - code: keycloak-secondary",
@@ -1419,4 +1441,531 @@ describe("worker ensure_account and disable_account handlers", () => {
     expect(plainGap).toBeGreaterThanOrEqual(800);
     expect(plainGap).toBeLessThan(rateLimitedGap);
   }, 45_000);
+
+  it("disable_account removes in-scope snapshot memberships (including unmanaged) and skips out-of-scope groups in GitLab", async () => {
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "dopusk-test-offbmem",
+        full_name: "Offb Mem User",
+        email: "dopusk-test-offbmem@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    gitlabStub.state.users.set(801, {
+      id: 801,
+      username: "dopusk-test-offbmem",
+      name: "Offb Mem User",
+      state: "active",
+      email: "dopusk-test-offbmem@example.com",
+      identities: [],
+    });
+    const inScopeMembers = gitlabStub.state.groupMembers.get("platform/core") ?? new Map();
+    inScopeMembers.set(801, { userId: 801, level: 30, expiresAt: null });
+    gitlabStub.state.groupMembers.set("platform/core", inScopeMembers);
+
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabSystemId,
+        external_id: "801",
+        login: "dopusk-test-offbmem",
+        person_id: person.id,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Seed snapshot rows: one in-scope group (unmanaged — no dopusk grant) and one out-of-scope group.
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: gitlabSystemId,
+          kind: "group",
+          external_id: "group:platform/core",
+          parent_external_id: "",
+          name: "Platform Core",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: gitlabSystemId,
+          kind: "group",
+          external_id: "group:outside/secret",
+          parent_external_id: "",
+          name: "Outside Secret",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: gitlabSystemId,
+          kind: "membership",
+          external_id: "801",
+          parent_external_id: "group:platform/core",
+          name: "dopusk-test-offbmem",
+          attrs: { level: "developer" },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: gitlabSystemId,
+          kind: "membership",
+          external_id: "801",
+          parent_external_id: "group:outside/secret",
+          name: "dopusk-test-offbmem",
+          attrs: { level: "maintainer" },
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    gitlabStub.clearRequests();
+    const disableTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: gitlabSystemId,
+      }),
+    );
+    const disableResult = await waitForTaskDoneOrFailed(tdb, disableTask.id);
+    expect(disableResult.status).toBe("done");
+    expect(disableResult.result).toEqual({
+      result: "changed",
+      externalId: "801",
+      removedMemberships: ["group:platform/core"],
+    });
+    expect(gitlabStub.state.users.get(801)?.state).toBe("blocked");
+    expect(gitlabStub.state.groupMembers.get("platform/core")?.has(801)).toBe(false);
+    expect(
+      gitlabStub.requests.some(
+        (req) => req.path.includes("outside%2Fsecret") || req.path.includes("outside/secret"),
+      ),
+    ).toBe(false);
+
+    const disableAudit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", ext.id)
+      .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    expect(disableAudit.details).toMatchObject({
+      operation: "disable_account",
+      result: "changed",
+      removedMemberships: ["group:platform/core"],
+    });
+  }, 20_000);
+
+  it("disable_account does not touch memberships of protected, connector token, or import-excluded accounts", async () => {
+    // 1. Protected account (active dopusk admin)
+    const adminPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "offb-admin-prot",
+        full_name: "Offb Admin Protected",
+        email: "offb-admin-prot@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("auth_user")
+      .values({
+        id: "auth-offb-admin-prot",
+        name: "Offb Admin Protected",
+        email: "offb-admin-prot@example.com",
+        email_verified: true,
+        role: "admin",
+        banned: false,
+        person_id: adminPerson.id,
+        locale: "en",
+      })
+      .execute();
+    const adminAcc = idpConnector.seedAccount("offb-admin-prot", "offb-admin-prot@example.com");
+    idpConnector.memberships.set("/kc-prot-group", new Set([adminAcc.externalId]));
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: adminAcc.externalId,
+        login: adminAcc.login,
+        person_id: adminPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    // 2. Connector's own token account (marked in snapshot)
+    const tokenPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "connector-token-acct",
+        full_name: "Connector Token Account",
+        email: "connector-token-acct@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const tokenAcc = idpConnector.seedAccount(
+      "connector-token-acct",
+      "connector-token-acct@example.com",
+    );
+    idpConnector.memberships.set("/kc-token-group", new Set([tokenAcc.externalId]));
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: tokenAcc.externalId,
+        login: tokenAcc.login,
+        person_id: tokenPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    // 3. Import-excluded account (connection.import.excludeAccounts includes excluded-offb-user)
+    const excludedPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "excluded-offb-user",
+        full_name: "Excluded Offb User",
+        email: "excluded-offb-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const excludedAcc = idpConnector.seedAccount(
+      "excluded-offb-user",
+      "excluded-offb-user@example.com",
+    );
+    idpConnector.memberships.set("/kc-excl-group", new Set([excludedAcc.externalId]));
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: excludedAcc.externalId,
+        login: excludedAcc.login,
+        person_id: excludedPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    // 4. Control ordinary account in the same system: its membership MUST be removed.
+    const ordinaryPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "ordinary-offb-user",
+        full_name: "Ordinary Offb User",
+        email: "ordinary-offb-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const ordinaryAcc = idpConnector.seedAccount(
+      "ordinary-offb-user",
+      "ordinary-offb-user@example.com",
+    );
+    idpConnector.memberships.set("/kc-ordinary-group", new Set([ordinaryAcc.externalId]));
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: ordinaryAcc.externalId,
+        login: ordinaryAcc.login,
+        person_id: ordinaryPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: idpSystemId,
+          kind: "account",
+          external_id: tokenAcc.externalId,
+          parent_external_id: "",
+          name: tokenAcc.login,
+          attrs: { login: tokenAcc.login, tokenAccount: true },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "group",
+          external_id: "/kc-prot-group",
+          parent_external_id: "",
+          name: "KC Prot",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "group",
+          external_id: "/kc-token-group",
+          parent_external_id: "",
+          name: "KC Token",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "group",
+          external_id: "/kc-excl-group",
+          parent_external_id: "",
+          name: "KC Excl",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "group",
+          external_id: "/kc-ordinary-group",
+          parent_external_id: "",
+          name: "KC Ordinary",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: adminAcc.externalId,
+          parent_external_id: "/kc-prot-group",
+          name: adminAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: tokenAcc.externalId,
+          parent_external_id: "/kc-token-group",
+          name: tokenAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: excludedAcc.externalId,
+          parent_external_id: "/kc-excl-group",
+          name: excludedAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: ordinaryAcc.externalId,
+          parent_external_id: "/kc-ordinary-group",
+          name: ordinaryAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const revokeCountBefore = idpConnector.revokeCalls.length;
+
+    const adminTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: adminPerson.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const tokenTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: tokenPerson.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const excludedTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: excludedPerson.id,
+        systemId: idpSystemId,
+      }),
+    );
+    const ordinaryTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: ordinaryPerson.id,
+        systemId: idpSystemId,
+      }),
+    );
+
+    const [adminRes, tokenRes, excludedRes, ordinaryRes] = await Promise.all([
+      waitForTaskDoneOrFailed(tdb, adminTask.id),
+      waitForTaskDoneOrFailed(tdb, tokenTask.id),
+      waitForTaskDoneOrFailed(tdb, excludedTask.id),
+      waitForTaskDoneOrFailed(tdb, ordinaryTask.id),
+    ]);
+
+    expect(adminRes.status).toBe("failed");
+    expect(tokenRes.status).toBe("failed");
+    expect(excludedRes.status).toBe("done");
+    expect(excludedRes.result).toEqual({ result: "changed", externalId: excludedAcc.externalId });
+    expect(ordinaryRes.status).toBe("done");
+    expect(ordinaryRes.result).toEqual({
+      result: "changed",
+      externalId: ordinaryAcc.externalId,
+      removedMemberships: ["/kc-ordinary-group"],
+    });
+
+    expect(idpConnector.memberships.get("/kc-prot-group")?.has(adminAcc.externalId)).toBe(true);
+    expect(idpConnector.memberships.get("/kc-token-group")?.has(tokenAcc.externalId)).toBe(true);
+    expect(idpConnector.memberships.get("/kc-excl-group")?.has(excludedAcc.externalId)).toBe(true);
+    expect(idpConnector.memberships.get("/kc-ordinary-group")?.has(ordinaryAcc.externalId)).toBe(
+      false,
+    );
+
+    const newRevokes = idpConnector.revokeCalls.slice(revokeCountBefore);
+    expect(newRevokes).toEqual([
+      { externalId: ordinaryAcc.externalId, object: "/kc-ordinary-group" },
+    ]);
+  }, 20_000);
+
+  it("disable_account keeps snapshot memberships untouched when system offboardingUnmanagedAccess is keep", async () => {
+    const keepConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+        KC_SEC_SECRET: "sec-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "  - code: keycloak-secondary",
+          "    name: Keycloak Secondary",
+          "    type: keycloak",
+          "    offboardingUnmanagedAccess: keep",
+          "    connection:",
+          "      baseUrl: https://idp2.example.com",
+          "      realm: secondary",
+          "      clientId: dopusk-connector",
+          "    secrets:",
+          "      clientSecretEnv: KC_SEC_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+
+    const keepPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "keep-offb-user",
+        full_name: "Keep Offb User",
+        email: "keep-offb-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const keepAcc = secondaryConnector.seedAccount("keep-offb-user", "keep-offb-user@example.com");
+    secondaryConnector.memberships.set("/kc-keep-group", new Set([keepAcc.externalId]));
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: secondarySystemId,
+        external_id: keepAcc.externalId,
+        login: keepAcc.login,
+        person_id: keepPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: secondarySystemId,
+          kind: "group",
+          external_id: "/kc-keep-group",
+          parent_external_id: "",
+          name: "KC Keep Group",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: secondarySystemId,
+          kind: "membership",
+          external_id: keepAcc.externalId,
+          parent_external_id: "/kc-keep-group",
+          name: keepAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: keepConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-secondary") return secondaryConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async () => {},
+    });
+    const handler = registry.getInternal("disable_account");
+    if (!handler) throw new Error("Missing disable_account handler");
+
+    const revokesBefore = secondaryConnector.revokeCalls.length;
+    const outcome = await handler.execute(
+      {
+        id: "999001",
+        operation: "disable_account",
+        grant_id: null,
+        person_id: keepPerson.id,
+        system_id: secondarySystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: {},
+        idempotency_key: `disable_account:${keepPerson.id}:${secondarySystemId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      {
+        db: tdb.appDb,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 1,
+      },
+    );
+
+    expect(outcome).toEqual({ result: "changed", externalId: keepAcc.externalId });
+    expect(secondaryConnector.accountsById.get(keepAcc.externalId)?.enabled).toBe(false);
+    expect(secondaryConnector.revokeCalls.slice(revokesBefore)).toEqual([]);
+    expect(secondaryConnector.memberships.get("/kc-keep-group")?.has(keepAcc.externalId)).toBe(
+      true,
+    );
+  }, 15_000);
 });

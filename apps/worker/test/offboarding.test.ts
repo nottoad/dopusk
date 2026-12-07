@@ -15,6 +15,8 @@ import {
 } from "@dopusk/connector-kit";
 import {
   type Actor,
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
   createOutbox,
   decideRequestItemWithExtension,
   enqueueOutboxTask,
@@ -96,12 +98,14 @@ class StubSystemConnector implements Connector {
   readonly accounts = new Map<string, { externalId: string; login: string; disabled: boolean }>();
   readonly memberships = new Map<string, Set<string>>();
   failRevoke: ConnectorError | undefined;
+  readonly failRevokeByObject = new Map<string, ConnectorError>();
   failDisable: ConnectorError | undefined;
   // Accounts deleted in the system itself: the system answers "not found" for them.
   readonly goneAccountIds = new Set<string>();
   grantHook: (() => Promise<void>) | undefined;
   revokeHook: (() => Promise<void>) | undefined;
   ensureCalls = 0;
+  disableCalls = 0;
 
   constructor(type: "keycloak" | "gitlab") {
     this.schema = {
@@ -140,6 +144,10 @@ class StubSystemConnector implements Connector {
 
   async revoke(account: ConnectorAccount, ref: KeycloakExternalRef): Promise<MutationResult> {
     await this.revokeHook?.();
+    const objectFault = this.failRevokeByObject.get(ref.object);
+    if (objectFault) {
+      throw objectFault;
+    }
     if (this.failRevoke) {
       throw this.failRevoke;
     }
@@ -173,6 +181,7 @@ class StubSystemConnector implements Connector {
   }
 
   async disableAccount(account: ConnectorAccount): Promise<MutationResult> {
+    this.disableCalls += 1;
     if (this.failDisable) {
       throw this.failDisable;
     }
@@ -905,5 +914,231 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
     expect(completedCard.offboarding?.status).toBe("completed");
     expect(completedCard.offboarding?.accounts.every((a) => a.status === "done")).toBe(true);
     expect(completedCard.offboarding?.grants.every((g) => g.status === "revoked")).toBe(true);
+  }, 40_000);
+
+  it("removes unmanaged snapshot memberships after disabling, surfaces partial failure with reason, retries remaining, and repeats as already", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "dana.offbmem",
+        full_name: "Dana Offbmem",
+        email: "dana.offbmem@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("dana.offbmem", {
+      externalId: "kc-dana",
+      login: "dana.offbmem",
+      disabled: false,
+    });
+    kcConnector.memberships.set("/kc-extra-1", new Set(["kc-dana"]));
+    kcConnector.memberships.set("/kc-extra-fail", new Set(["kc-dana"]));
+    kcConnector.memberships.set("/kc-extra-2", new Set(["kc-dana"]));
+
+    const ext = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-dana",
+        login: "dana.offbmem",
+        person_id: person.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-1",
+          parent_external_id: "",
+          name: "Extra One",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-fail",
+          parent_external_id: "",
+          name: "Extra Fail",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "group",
+          external_id: "/kc-extra-2",
+          parent_external_id: "",
+          name: "Extra Two",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-1",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-fail",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
+          kind: "membership",
+          external_id: "kc-dana",
+          parent_external_id: "/kc-extra-2",
+          name: "dana.offbmem",
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    kcConnector.failRevokeByObject.set(
+      "/kc-extra-fail",
+      new ConnectorError("permanent", "system_denied", "Group removal denied"),
+    );
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Unmanaged membership cleanup" },
+        offboardOptions(),
+      );
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "failed" || row?.status === "completed";
+      }, 20_000);
+
+      // Account disabled and the two healthy groups were removed despite the failing one.
+      expect(kcConnector.accounts.get("dana.offbmem")?.disabled).toBe(true);
+      expect(kcConnector.memberships.get("/kc-extra-1")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.memberships.get("/kc-extra-2")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.memberships.get("/kc-extra-fail")?.has("kc-dana")).toBe(true);
+
+      const failedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(failedCard.offboarding?.status).toBe("failed");
+      expect(failedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "failed",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2"],
+        remainingMemberships: [
+          { object: "/kc-extra-fail", name: "Extra Fail", reason: "system_denied" },
+        ],
+      });
+
+      const firstAudit = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", ext.id)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(firstAudit.details).toMatchObject({
+        operation: "disable_account",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2"],
+        remainingMemberships: [
+          { object: "/kc-extra-fail", name: "Extra Fail", reason: "system_denied" },
+        ],
+      });
+
+      // Clear the fault and retry on the already-disabled account -> removes the remaining group.
+      kcConnector.failRevokeByObject.clear();
+      const disableCallsBeforeRetry = kcConnector.disableCalls;
+      const retryRes = await retryOffboarding(db, adminActor, Number(person.id), offboardOptions());
+      expect(retryRes.tasks).toHaveLength(1);
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "completed";
+      }, 20_000);
+
+      expect(kcConnector.memberships.get("/kc-extra-fail")?.has("kc-dana")).toBe(false);
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+
+      const retryTaskRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", String(retryRes.tasks[0]))
+        .executeTakeFirstOrThrow();
+      expect(retryTaskRow.status).toBe("done");
+      expect(retryTaskRow.result).toEqual({
+        result: "changed",
+        externalId: "kc-dana",
+        removedMemberships: ["/kc-extra-fail"],
+      });
+
+      const completedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(completedCard.offboarding?.status).toBe("completed");
+      expect(completedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "done",
+        removedMemberships: ["/kc-extra-1", "/kc-extra-2", "/kc-extra-fail"],
+      });
+      expect(
+        Object.getOwnPropertyDescriptor(
+          completedCard.offboarding?.accounts[0],
+          "remainingMemberships",
+        )?.value,
+      ).toBeUndefined();
+
+      // Repeating disable_account when nothing remains returns already without calling disableAccount again.
+      const repeatTask = await db.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "disable_account",
+          personId: person.id,
+          systemId: kcSystemId,
+          payload: { requestId: reqDetail.id },
+        }),
+      );
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("outbox_task")
+          .select("status")
+          .where("id", "=", repeatTask.id)
+          .executeTakeFirst();
+        return row?.status === "done" || row?.status === "failed";
+      }, 15_000);
+      const repeatRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", repeatTask.id)
+        .executeTakeFirstOrThrow();
+      expect(repeatRow.status).toBe("done");
+      expect(repeatRow.result).toEqual({ result: "already", externalId: "kc-dana" });
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+    } finally {
+      kcConnector.failRevokeByObject.clear();
+    }
   }, 40_000);
 });

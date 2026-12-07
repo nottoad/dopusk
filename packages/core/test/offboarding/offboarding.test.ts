@@ -1723,4 +1723,116 @@ systems:
     });
     expect(await requestStatus(older.requestId)).toBe("cancelled");
   });
+
+  it("keeps offboarding failed and allows retry when an already-disabled account has remaining memberships", async () => {
+    const target = await createPersonWithUser({
+      login: "partial.memberships.offboard",
+      fullName: "Partial Memberships Offboard",
+      email: "partial.memberships.offboard@example.com",
+    });
+    const ext = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-partial-memberships",
+        login: "partial.memberships.offboard",
+        person_id: target.personId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const req = await offboardPerson(
+      db,
+      adminActor,
+      Number(target.personId),
+      { justification: "Partial membership cleanup test" },
+      { clock, outbox, connectorSchemas },
+    );
+
+    const disableTask = await db
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("operation", "=", "disable_account")
+      .where("person_id", "=", target.personId)
+      .where("system_id", "=", kcSystemId)
+      .executeTakeFirstOrThrow();
+
+    // Account is already disabled, but one snapshot membership failed to revoke.
+    await db
+      .updateTable("external_account")
+      .set({ disabled_at: clock.now() })
+      .where("id", "=", ext.id)
+      .execute();
+    await db
+      .updateTable("outbox_task")
+      .set({
+        status: "failed",
+        last_error: "Failed to remove 1 membership",
+        result: {
+          kind: "permanent",
+          code: "system_denied",
+          externalId: "kc-partial-memberships",
+          removedMemberships: ["/extra-a", "/extra-c"],
+          remainingMemberships: [{ object: "/extra-b", name: "Extra B", reason: "system_denied" }],
+        },
+        finished_at: clock.now(),
+      })
+      .where("id", "=", disableTask.id)
+      .execute();
+
+    const failedStatus = await db
+      .transaction()
+      .execute((trx) => recalculateOffboardingStatus(trx, target.personId, clock.now()));
+    expect(failedStatus).toBe("failed");
+
+    const failedProgress = await loadOffboardingProgress(db, target.personId);
+    expect(failedProgress?.status).toBe("failed");
+    expect(failedProgress?.accounts).toHaveLength(1);
+    expect(failedProgress?.accounts[0]).toMatchObject({
+      status: "failed",
+      error: "system_denied",
+      removedMemberships: ["/extra-a", "/extra-c"],
+      remainingMemberships: [{ object: "/extra-b", name: "Extra B", reason: "system_denied" }],
+    });
+
+    // Retry must enqueue a new disable_account task even though disabled_at is already set.
+    const retryRes = await retryOffboarding(db, adminActor, Number(target.personId), {
+      clock,
+      outbox,
+      connectorSchemas,
+    });
+    expect(retryRes.tasks).toHaveLength(1);
+
+    const retryTaskId = String(retryRes.tasks[0]);
+    await db
+      .updateTable("outbox_task")
+      .set({
+        status: "done",
+        result: {
+          result: "changed",
+          externalId: "kc-partial-memberships",
+          removedMemberships: ["/extra-b"],
+        },
+        finished_at: clock.now(),
+      })
+      .where("id", "=", retryTaskId)
+      .execute();
+
+    const completedStatus = await db
+      .transaction()
+      .execute((trx) => recalculateOffboardingStatus(trx, target.personId, clock.now()));
+    expect(completedStatus).toBe("completed");
+
+    const completedProgress = await loadOffboardingProgress(db, target.personId);
+    expect(completedProgress?.requestId).toBe(req.id);
+    expect(completedProgress?.status).toBe("completed");
+    expect(completedProgress?.accounts[0]).toMatchObject({
+      status: "done",
+      removedMemberships: ["/extra-a", "/extra-b", "/extra-c"],
+    });
+    expect(
+      Object.getOwnPropertyDescriptor(completedProgress?.accounts[0], "remainingMemberships")
+        ?.value,
+    ).toBeUndefined();
+  });
 });

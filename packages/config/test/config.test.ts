@@ -1064,4 +1064,41 @@ describe("strict config keys and schedule intervals", () => {
       ),
     ).toThrow(/auth\.providers\.0\.emailTrust/);
   });
+
+  it("defaults systems[].offboardingUnmanagedAccess to remove and rejects invalid values", () => {
+    const defaultsCfg = loadConfig({}, { yaml: BASE_YAML });
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[0], "offboardingUnmanagedAccess")?.value,
+    ).toBe("remove");
+    expect(
+      Object.getOwnPropertyDescriptor(defaultsCfg.systems[1], "offboardingUnmanagedAccess")?.value,
+    ).toBe("remove");
+
+    for (const mode of ["remove", "keep"] as const) {
+      const cfg = loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            `    reconcileCeiling: enforce\n    offboardingUnmanagedAccess: ${mode}`,
+          ),
+        },
+      );
+      expect(
+        Object.getOwnPropertyDescriptor(cfg.systems[0], "offboardingUnmanagedAccess")?.value,
+      ).toBe(mode);
+    }
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "    reconcileCeiling: enforce",
+            "    reconcileCeiling: enforce\n    offboardingUnmanagedAccess: delete",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.0\.offboardingUnmanagedAccess/);
+  });
 });
