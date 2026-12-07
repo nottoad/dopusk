@@ -9,6 +9,7 @@ import {
   type Connector,
   type ConnectorAccount,
   ConnectorError,
+  type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
   type MutationResult,
@@ -97,6 +98,9 @@ class StubSystemConnector implements Connector {
   readonly schema: ConnectorSchema<KeycloakExternalRef>;
   readonly accounts = new Map<string, { externalId: string; login: string; disabled: boolean }>();
   readonly memberships = new Map<string, Set<string>>();
+  // Direct roles held by external ID; the refused ones stay and are reported with a reason.
+  readonly directRoles = new Map<string, string[]>();
+  readonly refusedDirectRoles = new Set<string>();
   failRevoke: ConnectorError | undefined;
   readonly failRevokeByObject = new Map<string, ConnectorError>();
   readonly failRevokeOnceByObject = new Map<string, ConnectorError>();
@@ -108,6 +112,7 @@ class StubSystemConnector implements Connector {
   disableHook: (() => Promise<void>) | undefined;
   ensureCalls = 0;
   disableCalls = 0;
+  removeDirectRolesCalls = 0;
 
   constructor(type: "keycloak" | "gitlab") {
     this.schema = {
@@ -206,6 +211,22 @@ class StubSystemConnector implements Connector {
       }
     }
     return { result: "already" };
+  }
+
+  async removeAccountDirectRoles(account: ConnectorAccount) {
+    this.removeDirectRolesCalls += 1;
+    const roles = this.directRoles.get(account.externalId) ?? [];
+    const removed = roles.filter((role) => !this.refusedDirectRoles.has(role)).sort();
+    const remainingRoles = roles.filter((role) => this.refusedDirectRoles.has(role));
+    this.directRoles.set(account.externalId, remainingRoles);
+    const reason: ConnectorErrorReason = "system_denied";
+    return {
+      removedDirectRoles: removed,
+      remainingDirectRoles: remainingRoles
+        .map((role) => ({ role, reason }))
+        .sort((a, b) => a.role.localeCompare(b.role)),
+      hasRetryableFailure: false,
+    };
   }
 }
 
@@ -1476,6 +1497,144 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
       });
     } finally {
       kcConnector.failRevokeOnceByObject.clear();
+    }
+  }, 40_000);
+
+  it("removes direct roles after disabling, shows a refused role on the step, and finishes it on retry", async () => {
+    kcConnector.failRevoke = undefined;
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevokeByObject.clear();
+    kcConnector.failRevokeOnceByObject.clear();
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "gina.offbroles",
+        full_name: "Gina Offbroles",
+        email: "gina.offbroles@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    kcConnector.accounts.set("gina.offbroles", {
+      externalId: "kc-gina",
+      login: "gina.offbroles",
+      disabled: false,
+    });
+    kcConnector.directRoles.set("kc-gina", [
+      "realm:app-viewer",
+      "client:sample-app:sample-reader",
+      "realm:app-editor",
+    ]);
+    kcConnector.refusedDirectRoles.add("realm:app-editor");
+
+    const ext = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-gina",
+        login: "gina.offbroles",
+        person_id: person.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    try {
+      const reqDetail = await offboardPerson(
+        db,
+        adminActor,
+        Number(person.id),
+        { justification: "Direct role cleanup" },
+        offboardOptions(),
+      );
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "failed" || row?.status === "completed";
+      }, 20_000);
+
+      // The account is disabled and the two allowed roles are removed despite the refused one.
+      expect(kcConnector.accounts.get("gina.offbroles")?.disabled).toBe(true);
+      expect(kcConnector.directRoles.get("kc-gina")).toEqual(["realm:app-editor"]);
+
+      const failedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(failedCard.offboarding?.status).toBe("failed");
+      expect(failedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "failed",
+        error: "system_denied",
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+      });
+
+      const firstAudit = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", ext.id)
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(firstAudit.details).toMatchObject({
+        operation: "disable_account",
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [{ role: "realm:app-editor", reason: "system_denied" }],
+      });
+
+      // Retry on the already-disabled account removes the role that was refused.
+      kcConnector.refusedDirectRoles.clear();
+      const disableCallsBeforeRetry = kcConnector.disableCalls;
+      const retryRes = await retryOffboarding(db, adminActor, Number(person.id), offboardOptions());
+      expect(retryRes.tasks).toHaveLength(1);
+
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(reqDetail.id))
+          .executeTakeFirst();
+        return row?.status === "completed";
+      }, 20_000);
+
+      expect(kcConnector.directRoles.get("kc-gina")).toEqual([]);
+      expect(kcConnector.disableCalls).toBe(disableCallsBeforeRetry);
+
+      const retryTaskRow = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("id", "=", String(retryRes.tasks[0]))
+        .executeTakeFirstOrThrow();
+      expect(retryTaskRow.status).toBe("done");
+      expect(retryTaskRow.result).toEqual({
+        result: "changed",
+        externalId: "kc-gina",
+        removedDirectRoles: ["realm:app-editor"],
+      });
+
+      // The step lists every role removed across the attempts and nothing as remaining.
+      const completedCard = await getPersonCard(db, adminActor, Number(person.id), { clock });
+      expect(completedCard.offboarding?.status).toBe("completed");
+      expect(completedCard.offboarding?.accounts[0]).toMatchObject({
+        status: "done",
+        removedDirectRoles: [
+          "client:sample-app:sample-reader",
+          "realm:app-editor",
+          "realm:app-viewer",
+        ],
+      });
+      expect(
+        Object.getOwnPropertyDescriptor(
+          completedCard.offboarding?.accounts[0],
+          "remainingDirectRoles",
+        )?.value,
+      ).toBeUndefined();
+    } finally {
+      kcConnector.refusedDirectRoles.clear();
     }
   }, 40_000);
 });

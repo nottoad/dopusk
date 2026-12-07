@@ -1197,41 +1197,41 @@ describe("Keycloak 26.8.2 connector integration", () => {
     }
   });
 
+  async function getUserDirectRoleKeys(userId: string): Promise<string[]> {
+    const mappings = await fixture.adminApi.expectOk<RoleMappingsRep>(
+      `/users/${encodeURIComponent(userId)}/role-mappings`,
+    );
+    const keys: string[] = [];
+    for (const role of mappings.realmMappings ?? []) {
+      keys.push(`realm:${role.name}`);
+    }
+    for (const [clientKey, entry] of Object.entries(mappings.clientMappings ?? {})) {
+      const clientId = entry.client || clientKey;
+      for (const role of entry.mappings ?? []) {
+        keys.push(`client:${clientId}:${role.name}`);
+      }
+    }
+    return keys.sort();
+  }
+
+  async function getSampleAppClient(): Promise<ClientRep> {
+    const clients = await fixture.adminApi.expectOk<ClientRep[]>("/clients?clientId=sample-app");
+    const client = clients.find((c) => c.clientId === "sample-app");
+    if (!client) throw new Error("sample-app client not found");
+    return client;
+  }
+
+  async function getRealmRole(name: string): Promise<RoleRep> {
+    return fixture.adminApi.expectOk<RoleRep>(`/roles/${encodeURIComponent(name)}`);
+  }
+
+  async function getClientRole(clientUuid: string, name: string): Promise<RoleRep> {
+    return fixture.adminApi.expectOk<RoleRep>(
+      `/clients/${encodeURIComponent(clientUuid)}/roles/${encodeURIComponent(name)}`,
+    );
+  }
+
   describe("direct role removal on revoke", () => {
-    async function getUserDirectRoleKeys(userId: string): Promise<string[]> {
-      const mappings = await fixture.adminApi.expectOk<RoleMappingsRep>(
-        `/users/${encodeURIComponent(userId)}/role-mappings`,
-      );
-      const keys: string[] = [];
-      for (const role of mappings.realmMappings ?? []) {
-        keys.push(`realm:${role.name}`);
-      }
-      for (const [clientKey, entry] of Object.entries(mappings.clientMappings ?? {})) {
-        const clientId = entry.client || clientKey;
-        for (const role of entry.mappings ?? []) {
-          keys.push(`client:${clientId}:${role.name}`);
-        }
-      }
-      return keys.sort();
-    }
-
-    async function getSampleAppClient(): Promise<ClientRep> {
-      const clients = await fixture.adminApi.expectOk<ClientRep[]>("/clients?clientId=sample-app");
-      const client = clients.find((c) => c.clientId === "sample-app");
-      if (!client) throw new Error("sample-app client not found");
-      return client;
-    }
-
-    async function getRealmRole(name: string): Promise<RoleRep> {
-      return fixture.adminApi.expectOk<RoleRep>(`/roles/${encodeURIComponent(name)}`);
-    }
-
-    async function getClientRole(clientUuid: string, name: string): Promise<RoleRep> {
-      return fixture.adminApi.expectOk<RoleRep>(
-        `/clients/${encodeURIComponent(clientUuid)}/roles/${encodeURIComponent(name)}`,
-      );
-    }
-
     it("removes group membership and direct item roles, returning and logging the removed roles", async () => {
       const group = await createTestGroup(fixture, nextId("direct-revoke-both"));
       const user = await createTestUser(fixture, nextId("direct-revoke-both-user"));
@@ -1567,6 +1567,223 @@ describe("Keycloak 26.8.2 connector integration", () => {
 
       const groupsAfter = await fixture.adminApi.expectOk<GroupRep[]>(`/users/${user.id}/groups`);
       expect(groupsAfter.some((g) => g.id === group.id)).toBe(false);
+
+      const directRolesAfter = await getUserDirectRoleKeys(user.id);
+      expect(directRolesAfter).toContain("realm:app-viewer");
+      expect(directRolesAfter).toContain("client:sample-app:sample-reader");
+    });
+  });
+
+  describe("direct role removal on offboarding", () => {
+    it("removes every direct role except the realm default role with its composition and directRoles.keep, returning and logging the removed list", async () => {
+      const user = await createTestUser(fixture, nextId("direct-offboard-user"));
+      const sampleApp = await getSampleAppClient();
+      const realm = await fixture.adminApi.expectOk<RealmRep>("");
+      const defaultRole = realm.defaultRole;
+      if (!defaultRole?.id || !defaultRole.name) {
+        throw new Error("Realm defaultRole not found");
+      }
+      const compositesPath = `/roles-by-id/${encodeURIComponent(defaultRole.id)}/composites`;
+      const defaultCompositesBefore = await fixture.adminApi.expectOk<RoleRep[]>(compositesPath);
+      const offlineAccess = defaultCompositesBefore.find(
+        (role) => !role.clientRole && role.name === "offline_access",
+      );
+      if (!offlineAccess) {
+        throw new Error("offline_access not found inside realm defaultRole composites");
+      }
+
+      const [appViewer, appEditor, sampleReader, sampleWriter] = await Promise.all([
+        getRealmRole("app-viewer"),
+        getRealmRole("app-editor"),
+        getClientRole(sampleApp.id, "sample-reader"),
+        getClientRole(sampleApp.id, "sample-writer"),
+      ]);
+
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/realm`, {
+        method: "POST",
+        body: JSON.stringify([appViewer, appEditor, offlineAccess]),
+      });
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/clients/${sampleApp.id}`, {
+        method: "POST",
+        body: JSON.stringify([sampleReader, sampleWriter]),
+      });
+
+      const connector = createKeycloakConnector({
+        connection: {
+          baseUrl: fixture.baseUrl,
+          realm: fixture.realm,
+          clientId: fixture.serviceClient.clientId,
+          directRoles: { keep: ["realm:app-editor", "client:sample-app:sample-reader"] },
+        },
+        secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+      });
+      const account = { externalId: user.id, login: user.username };
+
+      await expect(connector.disableAccount(account)).resolves.toEqual({ result: "changed" });
+
+      const logLines: string[] = [];
+      const disposeLogging = await configureLogging({
+        component: "test",
+        writeLine: (line) => logLines.push(line),
+      });
+      try {
+        await expect(connector.removeAccountDirectRoles(account)).resolves.toEqual({
+          removedDirectRoles: ["client:sample-app:sample-writer", "realm:app-viewer"],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        });
+      } finally {
+        await disposeLogging();
+      }
+
+      const directRolesAfter = await getUserDirectRoleKeys(user.id);
+      expect(directRolesAfter).toContain(`realm:${defaultRole.name}`);
+      expect(directRolesAfter).toContain("realm:offline_access");
+      expect(directRolesAfter).toContain("realm:app-editor");
+      expect(directRolesAfter).toContain("client:sample-app:sample-reader");
+      expect(directRolesAfter).not.toContain("realm:app-viewer");
+      expect(directRolesAfter).not.toContain("client:sample-app:sample-writer");
+
+      const defaultCompositesAfter = await fixture.adminApi.expectOk<RoleRep[]>(compositesPath);
+      expect(defaultCompositesAfter.map((r) => r.id).sort()).toEqual(
+        defaultCompositesBefore.map((r) => r.id).sort(),
+      );
+
+      const records = logLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(
+        records.some(
+          (record) =>
+            record.userId === user.id &&
+            Array.isArray(record.removedDirectRoles) &&
+            JSON.stringify(record.removedDirectRoles) ===
+              JSON.stringify(["client:sample-app:sample-writer", "realm:app-viewer"]),
+        ),
+      ).toBe(true);
+
+      // Nothing is left to remove.
+      await expect(connector.removeAccountDirectRoles(account)).resolves.toEqual({
+        removedDirectRoles: [],
+        remainingDirectRoles: [],
+        hasRetryableFailure: false,
+      });
+    });
+
+    it("keeps removing past a role Keycloak refuses and past a failed request, reports both as remaining, and removes the failed one on a repeat", async () => {
+      const user = await createTestUser(fixture, nextId("direct-offboard-refused-user"));
+      const sampleApp = await getSampleAppClient();
+      const [appViewer, appEditor, forbidden, sampleReader] = await Promise.all([
+        getRealmRole("app-viewer"),
+        getRealmRole("app-editor"),
+        getRealmRole("realm-admin-custom"),
+        getClientRole(sampleApp.id, "sample-reader"),
+      ]);
+
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/realm`, {
+        method: "POST",
+        body: JSON.stringify([appViewer, appEditor, forbidden]),
+      });
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/clients/${sampleApp.id}`, {
+        method: "POST",
+        body: JSON.stringify([sampleReader]),
+      });
+
+      // realm-admin-custom is denied to the service client by the fixture permissions; the injected
+      // 503 stands for a transient failure of one request.
+      let failAppEditorOnce = true;
+      const connector = createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: fixture.baseUrl,
+            realm: fixture.realm,
+            clientId: fixture.serviceClient.clientId,
+          },
+          secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+        },
+        {
+          fetch: async (input, init) => {
+            if (
+              failAppEditorOnce &&
+              init?.method === "DELETE" &&
+              String(init.body).includes(appEditor.id)
+            ) {
+              failAppEditorOnce = false;
+              return new Response("Unavailable", { status: 503 });
+            }
+            return fetch(input, init);
+          },
+        },
+      );
+      const account = { externalId: user.id, login: user.username };
+
+      await expect(connector.removeAccountDirectRoles(account)).resolves.toEqual({
+        removedDirectRoles: ["client:sample-app:sample-reader", "realm:app-viewer"],
+        remainingDirectRoles: [
+          { role: "realm:app-editor", reason: "system_unavailable" },
+          { role: "realm:realm-admin-custom", reason: "system_denied" },
+        ],
+        hasRetryableFailure: true,
+      });
+      const directRolesAfter = await getUserDirectRoleKeys(user.id);
+      expect(directRolesAfter).not.toContain("realm:app-viewer");
+      expect(directRolesAfter).not.toContain("client:sample-app:sample-reader");
+      expect(directRolesAfter).toContain("realm:app-editor");
+      expect(directRolesAfter).toContain("realm:realm-admin-custom");
+
+      await expect(connector.removeAccountDirectRoles(account)).resolves.toEqual({
+        removedDirectRoles: ["realm:app-editor"],
+        remainingDirectRoles: [{ role: "realm:realm-admin-custom", reason: "system_denied" }],
+        hasRetryableFailure: false,
+      });
+      const directRolesAtEnd = await getUserDirectRoleKeys(user.id);
+      expect(directRolesAtEnd).not.toContain("realm:app-editor");
+      expect(directRolesAtEnd).toContain("realm:realm-admin-custom");
+    });
+
+    it("makes no request and leaves every direct role untouched when directRoles.mode is ignore", async () => {
+      const user = await createTestUser(fixture, nextId("direct-offboard-ignore-user"));
+      const sampleApp = await getSampleAppClient();
+      const [appViewer, sampleReader] = await Promise.all([
+        getRealmRole("app-viewer"),
+        getClientRole(sampleApp.id, "sample-reader"),
+      ]);
+
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/realm`, {
+        method: "POST",
+        body: JSON.stringify([appViewer]),
+      });
+      await fixture.adminApi.expectOk(`/users/${user.id}/role-mappings/clients/${sampleApp.id}`, {
+        method: "POST",
+        body: JSON.stringify([sampleReader]),
+      });
+
+      const requestedUrls: string[] = [];
+      const connector = createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: fixture.baseUrl,
+            realm: fixture.realm,
+            clientId: fixture.serviceClient.clientId,
+            directRoles: { mode: "ignore" },
+          },
+          secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+        },
+        {
+          fetch: async (input, init) => {
+            requestedUrls.push(String(input));
+            return fetch(input, init);
+          },
+        },
+      );
+
+      await expect(
+        connector.removeAccountDirectRoles({ externalId: user.id, login: user.username }),
+      ).resolves.toEqual({
+        removedDirectRoles: [],
+        remainingDirectRoles: [],
+        hasRetryableFailure: false,
+      });
+
+      expect(requestedUrls).toEqual([]);
 
       const directRolesAfter = await getUserDirectRoleKeys(user.id);
       expect(directRolesAfter).toContain("realm:app-viewer");
