@@ -291,4 +291,26 @@ export const reason = {
   "reason.auth.request_unavailable": "Заявку для этого сотрудника отправить нельзя",
   "reason.auth.cross_origin_request":
     "Запрос пришёл не\u00a0из\u00a0панели. Откройте панель по\u00a0её адресу и\u00a0повторите.",
+  "reason.auth.merge_blocked":
+    "Объединить этих сотрудников нельзя. Устраните перечисленные причины и\u00a0повторите.",
+  "reason.auth.merge_same_system_account":
+    "У\u00a0обоих сотрудников есть учётная запись в\u00a0одной системе",
+  "reason.auth.merge_open_grant_conflict":
+    "У\u00a0обоих сотрудников есть один и\u00a0тот же доступ",
+  "reason.auth.merge_source_has_sign_in": "У\u00a0объединяемого сотрудника есть вход. Оставьте его",
+  "reason.auth.merge_in_progress":
+    "Изменения доступа объединяемого сотрудника ещё выполняются. Повторите позже.",
+  "reason.auth.merge_open_request": "У\u00a0объединяемого сотрудника есть открытая заявка",
+  "reason.auth.merge_same_item_decision": "Оба сотрудника решили одну и\u00a0ту же позицию заявки",
+  "reason.auth.merge_derived_account_grant":
+    "У\u00a0объединяемого сотрудника есть доступ, привязанный к\u00a0человеку, а\u00a0не\u00a0к\u00a0учётной записи",
+  "reason.auth.merge_derived_account_row":
+    "У\u00a0объединяемого сотрудника есть учётная запись в\u00a0системе с\u00a0именем от\u00a0человека",
+  "reason.auth.merge_owner_request_conflict":
+    "Объединяемый сотрудник владеет ресурсом из\u00a0заявки оставляемого сотрудника",
+  "reason.auth.merge_identity_link_untrusted":
+    "Объединение сделало бы доверенной неподтверждённую привязку учётной записи входа",
+  "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
+  "reason.auth.person_merged":
+    "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

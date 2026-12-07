@@ -582,6 +582,8 @@ describe("Route access matrix over the contract", () => {
     await addPerson("retryHolder", {});
     await addPerson("closeHolder", {});
     await addPerson("newcomer", { status: "pending" });
+    await addPerson("mergeTarget", {});
+    await addPerson("mergeSource", {});
 
     const vpnId = await systemId("vpn");
     const { id: vpnEntitlement } = await db
@@ -1227,6 +1229,12 @@ describe("Route access matrix over the contract", () => {
       "adminPeople.update": any(`/api/admin/people/${id("other")}`, { team: "Platform" }),
       "people.get": any(`/api/people/${id("other")}`),
       "people.reactivate": any(`/api/people/${id("other")}/reactivate`),
+      "people.mergePreview": any(
+        `/api/people/${id("mergeTarget")}/merge-preview?sourceId=${id("mergeSource")}`,
+      ),
+      "people.merge": any(`/api/people/${id("mergeTarget")}/merge`, {
+        sourceId: Number(id("mergeSource")),
+      }),
       "onboarding.create": any("/api/onboarding", {
         login: "routes.hire",
         fullName: "Routes Hire",

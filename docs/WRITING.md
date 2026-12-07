@@ -415,6 +415,19 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `cover_has_levels` | Access items with levels cannot be linked manually. | Coverage editor |
 | `cover_reverse_link` | The selected access item already includes this one. | Coverage editor |
 | `cross_origin_request` | The request did not come from the panel. Open the panel at its address and retry. | Action toast, no-access page |
+| `merge_blocked` | The two people cannot be merged. Fix the listed reasons and retry. | Person merge (confirm) |
+| `merge_same_system_account` | Both people have an account in the same system | Person merge (preview, confirm) |
+| `merge_open_grant_conflict` | Both people have the same access | Same |
+| `merge_source_has_sign_in` | The person being merged has a sign-in. Keep that person instead | Same |
+| `merge_in_progress` | Access changes of the person being merged are still running. Retry later. | Same |
+| `merge_open_request` | The person being merged has an open request | Same |
+| `merge_same_item_decision` | Both people decided the same request item | Same |
+| `merge_derived_account_grant` | The person being merged has access named after the person rather than an account | Same |
+| `merge_derived_account_row` | The person being merged has an account in a system named after the person | Same |
+| `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
+| `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
+| `merge_person_disabled` | One of the two people is disabled | Same |
+| `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate) |
 
 Approver rejections carry user comments verbatim rather than system reason codes (§3.2).
 
@@ -536,6 +549,8 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | заблокировать вход | Block sign-in | Users and roles, API `ban` | Reverse: `"Unblock sign-in"`; status: `"Blocked"` |
 | сессия | session | Users and roles | `"End sessions"` |
 | вход | sign-in | Login, Settings | `"Sign in with SSO"`; never `"login"` as a verb/noun for auth |
+| объединяемый сотрудник | person being merged | Person merge | The person that disappears into the kept one; audit action: `"Person merged"` |
+| оставляемый сотрудник | kept person | Person merge | The person that remains; it receives the accounts, access, and history |
 
 ### Reconciliation
 

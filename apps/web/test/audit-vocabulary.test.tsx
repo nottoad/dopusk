@@ -63,6 +63,7 @@ const BACKEND_AUDIT_ACTIONS = [
   "external_account.unlinked",
   "person.reactivated",
   "person.updated",
+  "person.merged",
   "drift.enforce_enqueued",
   "drift.enforce_skipped",
   "drift.resolved",

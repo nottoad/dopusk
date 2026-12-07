@@ -253,6 +253,7 @@ export interface Person {
   id: Generated<Int8>;
   kind: Generated<string>;
   login: string;
+  merged_into: Int8 | null;
   status: Generated<string>;
   team: string | null;
   title: string | null;

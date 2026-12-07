@@ -261,7 +261,7 @@ async function reactivate(
     async ({ trx, audit: record }) => {
       let personQuery = trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "status", "disabled_at"])
+        .select(["id", "login", "full_name", "status", "disabled_at", "merged_into"])
         .forUpdate();
       personQuery =
         "login" in target
@@ -274,6 +274,11 @@ async function reactivate(
           "not_found",
           "login" in target ? `Person "${target.login}" not found` : "Person not found",
         );
+      }
+      if (person.merged_into !== null) {
+        throw new AppError("conflict", "Person is merged into another person", {
+          reason: "person_merged",
+        });
       }
 
       if (!cli && person.status !== "disabled") {
