@@ -96,8 +96,12 @@ export const drift = {
   "drift.enforceExtra.toast": "Приведено: {resource}",
 
   "drift.enforceAccount.title": "Снять все лишние доступы у\u00a0{account}?",
-  "drift.enforceAccount.description":
-    "У\u00a0{account} в\u00a0{system} будут сняты все открытые лишние доступы ({count}). Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.descriptionOne":
+    "У\u00a0{account} в\u00a0{system} будет снят {count} открытый лишний доступ. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.descriptionFew":
+    "У\u00a0{account} в\u00a0{system} будут сняты все {count} открытых лишних доступа. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.enforceAccount.descriptionOther":
+    "У\u00a0{account} в\u00a0{system} будут сняты все {count} открытых лишних доступов. Привязка к\u00a0сотруднику не\u00a0требуется.",
   "drift.enforceAccount.toast": "Снятие поставлено в\u00a0очередь для {account} ({count})",
 
   "drift.enforceMissing.title": "Выдать {access} снова для {target}?",

@@ -96,7 +96,11 @@ export const drift = {
   "drift.enforceExtra.toast": "Enforced: {resource}",
 
   "drift.enforceAccount.title": "Remove all extra access for {account}?",
-  "drift.enforceAccount.description":
+  "drift.enforceAccount.descriptionOne":
+    "{count} open extra access item in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionFew":
+    "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
+  "drift.enforceAccount.descriptionOther":
     "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
   "drift.enforceAccount.toast": "Removal queued for {account} ({count})",
 

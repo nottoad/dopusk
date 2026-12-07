@@ -189,6 +189,34 @@ function extractSnapshotEnabled(attrs: Json | null | undefined): boolean | undef
   return typeof raw === "boolean" ? raw : undefined;
 }
 
+// Reads whether a connector's snapshot reports an account as enabled again; used only to clear
+// disabled_by_dopusk after an external re-enable (not for disabled_in_source, since PostgreSQL
+// NOLOGIN without disabled_at is normal in JIT mode).
+function extractSnapshotAccountEnabled(
+  connectorType: string,
+  attrs: Json | null | undefined,
+): boolean | undefined {
+  if (attrs === null || attrs === undefined || typeof attrs !== "object" || Array.isArray(attrs)) {
+    return undefined;
+  }
+  const record = attrs as Record<string, unknown>;
+  switch (connectorType) {
+    case "postgres":
+      return typeof record.canLogin === "boolean" ? record.canLogin : undefined;
+    case "tailscale": {
+      if (typeof record.status !== "string") {
+        return undefined;
+      }
+      const normalized = record.status.trim().toLowerCase();
+      return normalized.length > 0 ? normalized !== "suspended" : undefined;
+    }
+    case "headscale":
+      return undefined;
+    default:
+      return typeof record.enabled === "boolean" ? record.enabled : undefined;
+  }
+}
+
 function resolveAccountSourceState(
   row: DriftRow,
   accountId: string | null,
@@ -204,12 +232,15 @@ function resolveAccountSourceState(
     }
     return accountDisabledAt !== null ? "disabled_by_dopusk" : undefined;
   }
-  const snapshotEnabled = extractSnapshotEnabled(row.snapshot_attrs);
   if (accountDisabledAt !== null) {
+    const snapshotAccountEnabled = extractSnapshotAccountEnabled(
+      row.connector_type,
+      row.snapshot_attrs,
+    );
     const snapshotSeenAt = row.snapshot_seen_at !== null ? toDate(row.snapshot_seen_at) : null;
     const disabledAt = toDate(accountDisabledAt);
     if (
-      snapshotEnabled === true &&
+      snapshotAccountEnabled === true &&
       snapshotSeenAt !== null &&
       snapshotSeenAt.getTime() > disabledAt.getTime()
     ) {
@@ -217,7 +248,7 @@ function resolveAccountSourceState(
     }
     return "disabled_by_dopusk";
   }
-  if (snapshotEnabled === false) {
+  if (extractSnapshotEnabled(row.snapshot_attrs) === false) {
     return "disabled_in_source";
   }
   return undefined;

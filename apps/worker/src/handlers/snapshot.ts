@@ -97,6 +97,9 @@ export function registerSnapshotHandlers(
         deps,
       );
 
+      // Capture before reading so a disable that runs concurrently with listing is never treated
+      // as older than this snapshot.
+      const observedAt = ctx.clock.now();
       let objects: readonly ExternalObject[];
       const membersByGroup = new Map<string, readonly ExternalMember[]>();
       try {
@@ -120,6 +123,7 @@ export function registerSnapshotHandlers(
         objects,
         membersByGroup,
         nameFormat: connectionNameFormat(systemConfig?.connection),
+        observedAt,
         clock: ctx.clock,
         logger: deps.logger,
         secretValues,

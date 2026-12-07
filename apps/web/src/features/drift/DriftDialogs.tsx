@@ -1,4 +1,5 @@
 import type { DriftItem, PersonDirectoryItem } from "@dopusk/contract";
+import { selectPlural } from "@dopusk/i18n";
 import { Avatar, Button, ConfirmDialog, FormDialog, SkeletonRows, useToast } from "@dopusk/ui";
 import { useForm } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -212,6 +213,16 @@ export function EnforceAccountDriftDialog({
   const accountLabel = item ? getAccountLabel(item) : "";
   const systemName = item?.entitlement.system.name ?? "";
   const count = item ? getOpenExtraCountForAccount(item, items) : 0;
+  const descriptionParams = {
+    count,
+    system: systemName,
+    account: accountLabel,
+  };
+  const description = selectPlural(count, locale, {
+    one: t("drift.enforceAccount.descriptionOne", descriptionParams),
+    few: t("drift.enforceAccount.descriptionFew", descriptionParams),
+    other: t("drift.enforceAccount.descriptionOther", descriptionParams),
+  });
 
   const handleConfirm = () => {
     if (!item || accountId === undefined) return;
@@ -236,11 +247,7 @@ export function EnforceAccountDriftDialog({
         }
       }}
       title={t("drift.enforceAccount.title", { account: accountLabel })}
-      description={t("drift.enforceAccount.description", {
-        count,
-        system: systemName,
-        account: accountLabel,
-      })}
+      description={description}
       confirmLabel={t("drift.action.removeAllAccess", { count })}
       cancelLabel={t("common.keep")}
       intent="destructive"
