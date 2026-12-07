@@ -2628,7 +2628,7 @@ describe("core drift read, accept, and account linking", () => {
     };
 
     // Active admin with null person.email and distinct auth_user.email:
-    // only adminPersonIds protects this account (exercises M10 directly).
+    // only adminPersonIds protects this account.
     const otherAdmin = await seedOpenAccountDrift({
       login: "acct.other.admin",
       email: null,
@@ -2656,7 +2656,7 @@ describe("core drift read, accept, and account linking", () => {
       details: { reason: "protected_account" },
     });
 
-    // Non-admin listed in connection.protectedAccounts (exercises M12).
+    // Non-admin listed in connection.protectedAccounts.
     const cfgProtected = await seedOpenAccountDrift({
       login: "acct.cfg.protected",
       email: "acct.cfg.protected@example.com",
@@ -2680,7 +2680,7 @@ describe("core drift read, accept, and account linking", () => {
       details: { reason: "protected_account" },
     });
 
-    // Connector without enableAccount capability (exercises M11).
+    // Connector without enableAccount capability.
     const unsupported = await seedOpenAccountDrift({
       login: "acct.unsupported",
       email: "acct.unsupported@example.com",

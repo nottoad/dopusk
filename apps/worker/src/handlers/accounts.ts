@@ -86,7 +86,9 @@ function isOffboardingDisableTask(task: OutboxTaskFor<"disable_account">): boole
   );
 }
 
-function isDriftDisableTask(task: OutboxTaskFor<"disable_account">): boolean {
+function isDriftAccountTask(
+  task: OutboxTaskFor<"disable_account"> | OutboxTaskFor<"enable_account">,
+): boolean {
   if (!isPlainRecord(task.payload)) {
     return false;
   }
@@ -796,7 +798,7 @@ export function registerAccountHandlers(
           .where("id", "=", task.personId)
           .forShare()
           .executeTakeFirst();
-        const isDriftTask = isDriftDisableTask(task);
+        const isDriftTask = isDriftAccountTask(task);
         if ((isOffboardingDisableTask(task) || isDriftTask) && person?.status !== "disabled") {
           // Reactivated before this offboarding/drift task (or its retry) ran: leave account active.
           return {
@@ -1239,7 +1241,9 @@ export function registerAccountHandlers(
           schema,
           person.email,
         );
-        if (protection.accountProtected || protection.membershipsSkipped) {
+        // Offboarding disables excluded and bot accounts too, so only drift enforcement keeps them disabled.
+        const isDriftTask = isDriftAccountTask(task);
+        if (protection.accountProtected || (isDriftTask && protection.membershipsSkipped)) {
           throw new TaskError(
             "permanent",
             `Account "${account.login ?? account.external_id}" is protected`,

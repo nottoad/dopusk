@@ -2794,7 +2794,7 @@ describe("worker ensure_account and disable_account handlers", () => {
       retryLimit: 1,
     };
 
-    // Active person -> skipped without touching connector (exercises M9).
+    // Active person -> skipped without touching connector.
     const activePerson = await tdb.appDb
       .insertInto("person")
       .values({
@@ -2848,7 +2848,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     expect(idpConnector.disableCalls).toBe(callsBeforeSkip);
     expect(activeAcc.enabled).toBe(true);
 
-    // Excluded account (membershipsSkipped = true, accountProtected = false) -> permanent protected_account (exercises M14).
+    // Excluded account (membershipsSkipped = true, accountProtected = false) -> permanent protected_account.
     const excludedPerson = await tdb.appDb
       .insertInto("person")
       .values({
@@ -2905,7 +2905,7 @@ describe("worker ensure_account and disable_account handlers", () => {
     expect(excludedAcc.enabled).toBe(true);
   }, 15_000);
 
-  it("enable_account refuses excluded and bot accounts via membershipsSkipped", async () => {
+  it("enable_account refuses excluded and bot accounts via membershipsSkipped for drift enforcement", async () => {
     const driftConfig = loadConfig(
       {
         DOPUSK_ENV: "test",
@@ -3073,5 +3073,119 @@ describe("worker ensure_account and disable_account handlers", () => {
     ).rejects.toMatchObject({ kind: "permanent", code: "protected_account" });
     expect(idpConnector.enableCalls).toBe(enableCallsBeforeBot);
     expect(botAcc.enabled).toBe(false);
+  }, 15_000);
+
+  it("enable_account without driftEventId re-enables an excluded account instead of refusing it", async () => {
+    const reactivationConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak-idp",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_IDP_SECRET: "idp-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: keycloak-idp",
+          "systems:",
+          "  - code: keycloak-idp",
+          "    name: Keycloak IdP",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-connector",
+          "      import:",
+          "        excludeAccounts: [reactivate-excluded-user]",
+          "    secrets:",
+          "      clientSecretEnv: KC_IDP_SECRET",
+          "",
+        ].join("\n"),
+      },
+    );
+    const registry = registerAccountHandlers(createOutboxRegistry(), {
+      config: reactivationConfig,
+      resolveConnector: (code) => {
+        if (code === "keycloak-idp") return idpConnector;
+        throw new Error(`Unexpected system ${code}`);
+      },
+      onSecretRejected: async () => {},
+    });
+    const enableHandler = registry.getInternal("enable_account");
+    if (!enableHandler) throw new Error("Missing enable_account handler");
+
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "reactivate-excluded-user",
+        full_name: "Reactivate Excluded User",
+        email: "reactivate-excluded-user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const acc = idpConnector.seedAccount(
+      "reactivate-excluded-user",
+      "reactivate-excluded-user@example.com",
+    );
+    acc.enabled = false;
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: acc.externalId,
+        login: acc.login,
+        person_id: person.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Offboarding disables excluded accounts too, so reactivation has to enable them back.
+    const enableCallsBefore = idpConnector.enableCalls;
+    const res = await enableHandler.execute(
+      {
+        id: "999009",
+        operation: "enable_account",
+        grant_id: null,
+        person_id: person.id,
+        system_id: idpSystemId,
+        entitlement_id: null,
+        notification_id: null,
+        drift_event_id: null,
+        payload: {},
+        idempotency_key: `enable_account:${person.id}:${idpSystemId}`,
+        status: "queued",
+        attempts: 1,
+        last_error: null,
+        result: null,
+        requested_by: null,
+        created_at: clock.now(),
+        finished_at: null,
+      },
+      {
+        db: tdb.appDb,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 1,
+      },
+    );
+
+    expect(res).toEqual({ result: "changed", externalId: acc.externalId });
+    expect(idpConnector.enableCalls).toBe(enableCallsBefore + 1);
+    expect(acc.enabled).toBe(true);
+    const extAfter = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("id", "=", ext.id)
+      .executeTakeFirstOrThrow();
+    expect(extAfter.disabled_at).toBeNull();
   }, 15_000);
 });
