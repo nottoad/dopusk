@@ -149,6 +149,54 @@ auth:
 
 Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`, `profile` and `email`, and make its secret available to API. Any SSO system exposing OIDC can be configured the same way. Add each issuer and its discovery, token, user-info and JWKS endpoints to API egress; in Helm use `networkPolicy.api.additionalIdps` for further destinations.
 
+**Requiring a token claim to sign in.** Any `type: oidc` provider accepts an optional `require` block with `claim` (the exact claim name in the verified ID token) and `anyOf` (a non-empty list of accepted string values). The claim in the verified ID token may be a single string or an array of strings; sign-in proceeds when at least one value matches exactly, and otherwise refuses with `membership_required` before creating or updating any database rows. dopusk reads the claim only from the verified ID token — never from `userinfo`, the access token, or callback request data. The check runs on every sign-in (first and repeat), while an already open session remains valid up to `auth.sessionLifetime` (12 hours by default); use **Block sign-in** or offboarding to end sessions immediately.
+
+- **GitLab** — put direct group paths in `groups_direct` (GitLab includes `groups_direct` in the ID token, whereas inherited `groups` is returned only by `userinfo` and is not read by `require`; use `claim: groups` only if your issuer emits `groups` in the ID token):
+
+  ```yaml
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
+      system: gitlab
+      emailTrust: claim
+      require:
+        claim: groups_direct # or `groups` when emitted in the ID token
+        anyOf: [platform/dopusk]
+  ```
+
+- **Keycloak** — add a **Group Membership** (`oidc-group-membership-mapper`) or role protocol mapper to the sign-in client (`dopusk-web`) with **Add to ID token** enabled, emitting a flat claim such as `groups` (with full paths when enabled) or `roles`:
+
+  ```yaml
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+      require:
+        claim: groups
+        anyOf: [/dopusk-users]
+  ```
+
+- **Microsoft Entra ID** — configure a `groups` token claim or App Roles (`roles`) on the app registration and set `emailTrust: always` if the tenant omits `email_verified`. Entra ID enforces a group-count limit in ID tokens (over 200 groups triggers a group overage indicator `_claim_names` / `hasgroups` and omits `groups` from the token), which causes `require` on `groups` to refuse sign-in; prefer App Roles (`roles`) or assign-filtered security groups on the enterprise application to stay below the limit:
+
+  ```yaml
+    - id: entra
+      name: Microsoft Entra ID
+      type: oidc
+      issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+      clientId: <app-client-id>
+      clientSecretEnv: DOPUSK_ENTRA_OIDC_SECRET
+      emailTrust: always
+      require:
+        claim: roles # or `groups` (with group IDs) when below Entra's token group limit
+        anyOf: [dopusk.member]
+  ```
+
 **Service client of the connector.** The recipe with every policy and permission is in [`adr/0002-keycloak-service-client.md`](adr/0002-keycloak-service-client.md); in short:
 
 - A confidential client (for example `dopusk-service`) with service accounts enabled, without the standard flow and without direct access grants, with full scope off, the `kc-admin-api` default client scope and only `realm-management:view-realm` on its service account.

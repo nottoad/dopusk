@@ -65,7 +65,7 @@ describe("LoginView membership_required refusal", () => {
         renderLogin(path, locale);
         await waitFor(() => {
           expect(screen.getByText(expectedTitle)).toBeDefined();
-          expect(screen.getByText(expectedText)).toBeDefined();
+          expect(screen.getByText(expectedText, { normalizer: (text) => text })).toBeDefined();
         });
         expect(screen.queryByRole("navigation")).toBeNull();
         cleanup();

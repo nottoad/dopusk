@@ -1067,9 +1067,7 @@ describe("strict config keys and schedule intervals", () => {
 
   it("validates optional provider require.claim and require.anyOf", () => {
     const withoutRequire = loadConfig({}, { yaml: BASE_YAML });
-    expect(
-      Object.getOwnPropertyDescriptor(withoutRequire.auth.providers[0], "require")?.value,
-    ).toBeUndefined();
+    expect(withoutRequire.auth.providers[0]?.require).toBeUndefined();
 
     const withRequire = loadConfig(
       {},
@@ -1087,9 +1085,7 @@ describe("strict config keys and schedule intervals", () => {
         ),
       },
     );
-    expect(
-      Object.getOwnPropertyDescriptor(withRequire.auth.providers[0], "require")?.value,
-    ).toEqual({
+    expect(withRequire.auth.providers[0]?.require).toEqual({
       claim: "groups_direct",
       anyOf: ["platform/dopusk", "platform/ops"],
     });

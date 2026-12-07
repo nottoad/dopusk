@@ -52,6 +52,7 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
 | `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
 | `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
+| `auth.providers[].require` | unset | Optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in |
 | `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
 | `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |

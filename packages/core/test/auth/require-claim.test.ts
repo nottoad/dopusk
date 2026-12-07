@@ -52,25 +52,18 @@ describe("OIDC required ID-token claim evaluation", () => {
     try {
       for (const action of ["create-user", "sign-in", "link-account"] as const) {
         queries.length = 0;
-        const decision = await evaluateOidcSignIn(
-          db,
-          Object.assign(
-            {
-              action,
-              providerId: "gitlab",
-              userId: action === "create-user" ? undefined : "existing-user",
-              sub: "sub-1",
-              email: "alice@example.com",
-              emailVerified: true,
-              clock,
-            },
-            {
-              requiredClaim,
-              idTokenClaims: { sub: "sub-1", groups_direct: ["other/team"] },
-            },
-          ),
-        );
-        expect<unknown>(decision).toEqual({ allowed: false, reason: "membership_required" });
+        const decision = await evaluateOidcSignIn(db, {
+          action,
+          providerId: "gitlab",
+          userId: action === "create-user" ? undefined : "existing-user",
+          sub: "sub-1",
+          email: "alice@example.com",
+          emailVerified: true,
+          clock,
+          requiredClaim,
+          idTokenClaims: { sub: "sub-1", groups_direct: ["other/team"] },
+        });
+        expect(decision).toEqual({ allowed: false, reason: "membership_required" });
         expect(queries).toHaveLength(0);
       }
 
@@ -89,45 +82,34 @@ describe("OIDC required ID-token claim evaluation", () => {
 
       for (const idTokenClaims of failingPayloads) {
         queries.length = 0;
-        const decision = await evaluateOidcSignIn(
-          db,
-          Object.assign(
-            {
-              action: "create-user" as const,
-              providerId: "gitlab",
-              sub: "sub-1",
-              email: "alice@example.com",
-              emailVerified: true,
-              clock,
-            },
-            { requiredClaim, idTokenClaims },
-          ),
-        );
-        expect<unknown>(decision).toEqual({ allowed: false, reason: "membership_required" });
+        const decision = await evaluateOidcSignIn(db, {
+          action: "create-user",
+          providerId: "gitlab",
+          sub: "sub-1",
+          email: "alice@example.com",
+          emailVerified: true,
+          clock,
+          requiredClaim,
+          idTokenClaims,
+        });
+        expect(decision).toEqual({ allowed: false, reason: "membership_required" });
         expect(queries).toHaveLength(0);
       }
 
       // Prototype keys must never satisfy a claim check.
       for (const protoClaim of ["toString", "constructor", "__proto__"]) {
         queries.length = 0;
-        const decision = await evaluateOidcSignIn(
-          db,
-          Object.assign(
-            {
-              action: "create-user" as const,
-              providerId: "gitlab",
-              sub: "sub-1",
-              email: "alice@example.com",
-              emailVerified: true,
-              clock,
-            },
-            {
-              requiredClaim: { claim: protoClaim, anyOf: ["[object Object]", "function"] },
-              idTokenClaims: { sub: "sub-1" },
-            },
-          ),
-        );
-        expect<unknown>(decision).toEqual({ allowed: false, reason: "membership_required" });
+        const decision = await evaluateOidcSignIn(db, {
+          action: "create-user",
+          providerId: "gitlab",
+          sub: "sub-1",
+          email: "alice@example.com",
+          emailVerified: true,
+          clock,
+          requiredClaim: { claim: protoClaim, anyOf: ["[object Object]", "function"] },
+          idTokenClaims: { sub: "sub-1" },
+        });
+        expect(decision).toEqual({ allowed: false, reason: "membership_required" });
         expect(queries).toHaveLength(0);
       }
     } finally {
@@ -146,21 +128,17 @@ describe("OIDC required ID-token claim evaluation", () => {
         { sub: "sub-1", groups_direct: ["other/team", "platform/ops"] },
       ]) {
         queries.length = 0;
-        const decision = await evaluateOidcSignIn(
-          db,
-          Object.assign(
-            {
-              action: "sign-in" as const,
-              providerId: "gitlab",
-              userId: "u-1",
-              sub: "sub-1",
-              email: "alice@example.com",
-              emailVerified: true,
-              clock,
-            },
-            { requiredClaim, idTokenClaims },
-          ),
-        );
+        const decision = await evaluateOidcSignIn(db, {
+          action: "sign-in",
+          providerId: "gitlab",
+          userId: "u-1",
+          sub: "sub-1",
+          email: "alice@example.com",
+          emailVerified: true,
+          clock,
+          requiredClaim,
+          idTokenClaims,
+        });
         expect(decision).toEqual({ allowed: false, reason: "sign_in_blocked" });
         expect(queries.length).toBeGreaterThan(0);
       }

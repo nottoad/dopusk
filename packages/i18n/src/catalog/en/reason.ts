@@ -178,6 +178,8 @@ export const reason = {
   "reason.auth.domain_not_allowed": "Email is not from an allowed domain or is not verified.",
   "reason.auth.account_not_linked":
     "Your sign-in account is not linked to your profile. Contact an admin.",
+  "reason.auth.membership_required":
+    "Your sign-in account does not have the required membership. Contact an admin.",
   "reason.auth.own_request": "You cannot approve your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",
