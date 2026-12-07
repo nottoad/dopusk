@@ -137,15 +137,15 @@ Adopting an existing OpenVPN gateway preserves active client profiles and moves 
 6. **Reach zero drift in `observe` mode.** Review **Reconciliation** (`/drift`) while the endpoint remains `readOnly`. Resolve every `extra` item until drift is zero. To keep the access, assign its serial in `accounts.csv`, run the agent `import` again, refresh the snapshot, and run catalog member import again: the import adds the serial to the person's existing `origin: import` grant and leaves the devices already stored untouched. To remove the access, add the serial to `--revoked` and run the agent `import` again. Resolve every `missing` item as well. Serials of an account whose open grant was issued through a request rather than import are not added to that grant.
 7. **Enable `enforce` only after verifying reconciliation and completing the switch.** Once step 6 confirms zero drift in `observe` and step 4 has restarted OpenVPN with `crl-verify <revocationDir> dir` and `management … unix`, switch the endpoint in `/etc/dopusk-vpn-agent/config.json` from `readOnly` to `enforce`, restart the agent (`systemctl restart dopusk-vpn-agent`), verify **Test connection** reports **Connected** with no warnings, and raise the entitlement and system `reconcileCeiling` to `enforce`. Stop issuing certificates with easy-rsa or the legacy CA immediately after the switch.
 
-### Revoking an unmanaged serial after the switch
+### Revoking an unmanaged serial after enabling `enforce`
 
-Once OpenVPN uses `crl-verify <revocationDir> dir`, easy-rsa `crl.pem` is no longer consulted. To revoke an unmanaged or stray legacy serial without restarting OpenVPN, run:
+Once OpenVPN uses `crl-verify <revocationDir> dir` (step 4), easy-rsa `crl.pem` is no longer consulted. After the endpoint is switched to `enforce` (step 7), revoke an unmanaged or stray legacy serial without restarting OpenVPN by running:
 
 ```sh
 dopusk-vpn-agent revoke --endpoint ovpn --serial <hex-serial>
 ```
 
-The command refuses to revoke serials managed by `dopusk` (revoke those through the person or grant page instead). It also refuses while the endpoint is in `readOnly`: until OpenVPN reads `crl-verify <revocationDir> dir`, a marker does not close access, so run `revoke` only after the switch. For unmanaged serials it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
+The command refuses to revoke serials managed by `dopusk`. You cannot revoke a single device or serial from the web UI: revoke the whole grant via **People** or the resource's **Holders** tab, or revoke a single device via `DELETE /api/vpn/devices/:id`. The command also refuses while the endpoint is in `readOnly` (before step 7), even though OpenVPN already reads `revocationDir` from step 4; before step 7, revoke an unmanaged serial by adding it to `--revoked` and re-running `dopusk-vpn-agent import` (step 6). For unmanaged serials in `enforce` mode, it persists the revocation tombstone, writes the `0644` decimal marker in `revocationDir`, and disconnects any active session via `kill` on the management socket when the certificate's common name is known.
 
 ### WireGuard and AmneziaWG
 
