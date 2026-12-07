@@ -15,6 +15,11 @@ import { routeTree } from "../../src/routeTree.gen";
 const CUSTOM_PERIOD = "period=custom&from=2026-11-01&to=2026-11-30";
 const WEEK_EXTRA_INPUT = "Before: Drift by week: Week of 23/11/2026: extra access";
 
+// The mock moves its drift weeks to the current one; the dates asserted here need the authored week.
+vi.hoisted(() => {
+  vi.setSystemTime(new Date("2026-11-27T12:40:00Z"));
+});
+
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
 });
@@ -28,6 +33,7 @@ afterEach(() => {
 
 afterAll(() => {
   mockServer.close();
+  vi.useRealTimers();
 });
 
 function useAdminMocks() {
