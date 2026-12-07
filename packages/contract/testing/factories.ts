@@ -42,6 +42,9 @@ import type {
   PersonDirectoryItem,
   PersonGrant,
   PersonHistoryEntry,
+  PersonMergeBlocker,
+  PersonMergeMoves,
+  PersonMergePreviewResponse,
   PersonSummary,
   ReadonlyConfigSummary,
   ReconcileRun,
@@ -603,6 +606,28 @@ export function createPersonCard(overrides: Partial<PersonCard> = {}): PersonCar
     },
     accounts: [createExternalAccount()],
     ...overrides,
+  };
+}
+
+export function createPersonMergePreviewResponse(
+  overrides: {
+    canMerge?: boolean;
+    blockers?: PersonMergeBlocker[];
+    moves?: Partial<PersonMergeMoves>;
+  } = {},
+): PersonMergePreviewResponse {
+  const blockers = overrides.blockers ?? [];
+  return {
+    canMerge: overrides.canMerge ?? blockers.length === 0,
+    blockers,
+    moves: {
+      accounts: 1,
+      grants: 2,
+      requests: 0,
+      approvals: 1,
+      owners: 0,
+      ...overrides.moves,
+    },
   };
 }
 
