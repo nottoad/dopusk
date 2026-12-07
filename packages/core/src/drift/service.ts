@@ -82,16 +82,6 @@ export interface DriftLinkOptions {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
-const MAX_DRIFT_LOCK_ATTEMPTS = 10;
-
-class RetryAcceptDriftWithPersonError extends Error {
-  readonly personId: string;
-
-  constructor(personId: string) {
-    super("Retry drift accept after pre-locking linked person");
-    this.personId = personId;
-  }
-}
 
 function normalizePositiveId(id: number, path: string): string {
   if (!Number.isSafeInteger(id) || id <= 0 || BigInt(id) > MAX_PG_BIGINT) {
@@ -199,13 +189,14 @@ async function assertNotProtectedAccountForEnforce(
   }
 }
 
-async function acceptDriftAttempt(
+export async function acceptDrift(
   db: DopuskDatabase,
-  admin: ReturnType<typeof requireDriftAdmin>,
-  id: string,
+  actor: Actor | null,
+  driftId: number,
   options: DriftAcceptOptions,
-  forceLockPersonId: string | null,
 ): Promise<DriftAcceptResponse> {
+  const admin = requireDriftAdmin(actor);
+  const id = normalizePositiveId(driftId, "id");
   const clock = options.clock ?? systemClock;
 
   return auditedTransaction(
@@ -219,34 +210,6 @@ async function acceptDriftAttempt(
     },
     async ({ trx, audit: record, clock: trxClock }) => {
       const now = trxClock.now();
-      let candidatePersonId = forceLockPersonId;
-      if (candidatePersonId === null) {
-        const previewDrift = await trx
-          .selectFrom("drift_event")
-          .select("external_account_id")
-          .where("id", "=", id)
-          .executeTakeFirst();
-        if (previewDrift?.external_account_id != null) {
-          const previewAccount = await trx
-            .selectFrom("external_account")
-            .select("person_id")
-            .where("id", "=", previewDrift.external_account_id)
-            .executeTakeFirst();
-          candidatePersonId = previewAccount?.person_id ?? null;
-        }
-      }
-
-      // Lock person before drift_event and external_account to match snapshot and member import.
-      const lockedPerson =
-        candidatePersonId !== null
-          ? await trx
-              .selectFrom("person")
-              .select(["id", "login", "full_name", "status"])
-              .where("id", "=", candidatePersonId)
-              .forNoKeyUpdate()
-              .executeTakeFirst()
-          : undefined;
-
       const drift = await trx
         .selectFrom("drift_event")
         .selectAll()
@@ -258,7 +221,15 @@ async function acceptDriftAttempt(
         throw new AppError("not_found", "Drift item not found");
       }
 
-      const [grant, entitlement] = await Promise.all([
+      const [account, grant, entitlement] = await Promise.all([
+        drift.external_account_id !== null
+          ? trx
+              .selectFrom("external_account")
+              .selectAll()
+              .where("id", "=", drift.external_account_id)
+              .forUpdate()
+              .executeTakeFirst()
+          : Promise.resolve(undefined),
         drift.grant_id !== null
           ? trx
               .selectFrom("access_grant")
@@ -273,16 +244,6 @@ async function acceptDriftAttempt(
           .forShare()
           .executeTakeFirstOrThrow(),
       ]);
-
-      const account =
-        drift.external_account_id !== null
-          ? await trx
-              .selectFrom("external_account")
-              .selectAll()
-              .where("id", "=", drift.external_account_id)
-              .forUpdate()
-              .executeTakeFirst()
-          : undefined;
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
       if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
@@ -314,11 +275,13 @@ async function acceptDriftAttempt(
         );
       }
 
-      if (account.person_id !== candidatePersonId) {
-        throw new RetryAcceptDriftWithPersonError(account.person_id);
-      }
+      const person = await trx
+        .selectFrom("person")
+        .select(["id", "login", "full_name", "status"])
+        .where("id", "=", account.person_id)
+        .forUpdate()
+        .executeTakeFirst();
 
-      const person = lockedPerson;
       if (!person) {
         throw new AppError("not_found", "Person not found");
       }
@@ -455,33 +418,6 @@ async function acceptDriftAttempt(
       };
     },
   );
-}
-
-export async function acceptDrift(
-  db: DopuskDatabase,
-  actor: Actor | null,
-  driftId: number,
-  options: DriftAcceptOptions,
-): Promise<DriftAcceptResponse> {
-  const admin = requireDriftAdmin(actor);
-  const id = normalizePositiveId(driftId, "id");
-  let forceLockPersonId: string | null = null;
-
-  for (let attempt = 1; attempt <= MAX_DRIFT_LOCK_ATTEMPTS; attempt += 1) {
-    try {
-      return await acceptDriftAttempt(db, admin, id, options, forceLockPersonId);
-    } catch (error) {
-      if (!(error instanceof RetryAcceptDriftWithPersonError)) {
-        throw error;
-      }
-      if (attempt === MAX_DRIFT_LOCK_ATTEMPTS) {
-        throw new AppError("conflict", "Drift accept exceeded lock retry limit");
-      }
-      forceLockPersonId = error.personId;
-    }
-  }
-
-  throw new AppError("conflict", "Drift accept exceeded lock retry limit");
 }
 
 async function enqueueAndPromoteTask(

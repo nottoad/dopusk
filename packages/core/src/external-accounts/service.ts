@@ -119,13 +119,6 @@ export async function changeManualAccountLink(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit }) => {
-      // Lock person before external_account to match snapshot, member import, and offboarding.
-      const person = await trx
-        .selectFrom("person")
-        .select(["id", "login", "full_name", "status"])
-        .where("id", "=", String(personId))
-        .forShare()
-        .executeTakeFirst();
       const account = await currentAccount(trx, accountId);
       if (change === "link") {
         requireLinkableSystem(account.system_code, options.identitySystem);
@@ -149,6 +142,12 @@ export async function changeManualAccountLink(
           });
         }
       }
+      const person = await trx
+        .selectFrom("person")
+        .select(["id", "login", "full_name", "status"])
+        .where("id", "=", String(personId))
+        .forShare()
+        .executeTakeFirst();
       if (!person) throw new AppError("not_found", "Person not found");
       if (change === "link" && person.status === "disabled") {
         throw new AppError("conflict", "Cannot link an external account to a disabled person", {
