@@ -217,7 +217,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `level_not_allowed` | level outside the allowed range | Review the catalog item's level range, then retry |
 | `system_denied` | the system denied the operation | Check the service account permissions, then retry |
 | `protected_account` | account is protected | — |
-| `unmanaged_access` | access is also granted outside dopusk | Remove the binding in the system, then retry |
+| `unmanaged_access` | access is also granted outside dopusk | Remove the access in the system, then retry |
 | `email_missing` | person has no email | Add the person's email, then retry |
 | `email_mismatch` | account with this login has a different email | Check the login and the email |
 | `mail_not_configured` | email is not set up in the sign-in system | Set up email delivery, then retry |
