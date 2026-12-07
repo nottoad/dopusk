@@ -1,5 +1,6 @@
 import { type AppConfig, type SystemConfig, systemClock } from "@dopusk/config";
 import type { ConnectorSchema } from "@dopusk/connector-kit";
+import { vpnConnectionSchema } from "@dopusk/connector-vpn/schema";
 import type {
   AdminSettings,
   CatalogTerm,
@@ -25,6 +26,11 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import {
+  type ImportedVpnProtocol,
+  insertImportedGrantDevices,
+  parseImportedVpnDevices,
+} from "../grants/devices";
 import type { OutboxService } from "../outbox";
 import { normalizeProtectedAccounts } from "../reconcile";
 import { getSettings } from "../settings";
@@ -84,6 +90,7 @@ interface PlannedMember {
   team: string | null;
   accountId: string | null;
   level: string | null;
+  memberAttrs: Json | undefined;
   orphanReason?: ImportMemberOrphan["reason"];
 }
 
@@ -96,6 +103,8 @@ interface AccountRow {
 
 interface AccessPlan {
   row: AccessRow;
+  externalObject: string | null;
+  vpnProtocol?: ImportedVpnProtocol;
   term: CatalogTerm;
   memberCount: number;
   toImport: PlannedMember[];
@@ -285,6 +294,33 @@ function memberLevel(attrs: Json | undefined): string | null {
   return isPlainRecord(attrs) ? nonEmpty(attrs.level) : null;
 }
 
+function vpnEndpointProtocol(
+  rules: ImportRules,
+  object: string | null,
+  groupAttr: Json | undefined,
+): ImportedVpnProtocol | undefined {
+  if (!rules.schema?.capabilities.includes("devices") || object === null) {
+    return undefined;
+  }
+  const parsedConn = vpnConnectionSchema.safeParse(rules.connection);
+  const configured =
+    parsedConn.success && Object.hasOwn(parsedConn.data.endpoints, object)
+      ? parsedConn.data.endpoints[object]?.protocol
+      : undefined;
+  const rawSnapshot = isPlainRecord(groupAttr) ? groupAttr.protocol : undefined;
+  const fromSnapshot: ImportedVpnProtocol | undefined =
+    rawSnapshot === "openvpn" || rawSnapshot === "wireguard" || rawSnapshot === "amneziawg"
+      ? rawSnapshot
+      : undefined;
+  if (configured !== undefined && fromSnapshot !== undefined && configured !== fromSnapshot) {
+    throw new AppError(
+      "conflict",
+      `VPN endpoint "${object}" protocol differs between config and snapshot`,
+    );
+  }
+  return configured ?? fromSnapshot;
+}
+
 async function loadImportHierarchy(
   db: ImportDb,
   accesses: LoadedAccesses,
@@ -400,8 +436,9 @@ async function loadPlans(
   const objects = [
     ...new Set(rows.map(externalObject).filter((object): object is string => object !== null)),
   ];
+  const supportsDevices = rules.schema?.capabilities.includes("devices") === true;
   const groupRows =
-    rules.forbiddenGroups.size > 0 && objects.length > 0
+    (rules.forbiddenGroups.size > 0 || supportsDevices) && objects.length > 0
       ? await db
           .selectFrom("external_object")
           .select(["external_id", "attrs"])
@@ -520,6 +557,18 @@ async function loadPlans(
         orphan("disabled");
         continue;
       }
+      if (
+        supportsDevices &&
+        isPlainRecord(member.member_attrs) &&
+        member.member_attrs.unmanaged === true
+      ) {
+        if (personId === null) {
+          orphan("no_email");
+        } else {
+          skipped += 1;
+        }
+        continue;
+      }
       if (personId === null && (rules.linkedAccountsOnly || email === null)) {
         orphan(rules.materializeImportedGrants ? "unlinked_account" : "no_email");
         continue;
@@ -558,12 +607,19 @@ async function loadPlans(
         team: nonEmpty(attrs.team),
         accountId: account?.id ?? null,
         level: policy !== undefined ? actualLevel : null,
+        memberAttrs: member.member_attrs,
         orphanReason: levelAllowed ? undefined : "level_not_allowed",
       });
     }
 
     return {
       row,
+      externalObject: object,
+      vpnProtocol: vpnEndpointProtocol(
+        rules,
+        object,
+        object === null ? undefined : groupAttrs.get(object),
+      ),
       term: row.managed_by === "leads" ? { perpetual: true } : toTerm(row, settings),
       memberCount: members.length,
       toImport,
@@ -1119,6 +1175,35 @@ async function applyMemberImportAttempt(
             })
             .returning("id")
             .executeTakeFirstOrThrow();
+          let devicesImported = 0;
+          if (rules.schema?.capabilities.includes("devices")) {
+            const rawDevices = isPlainRecord(member.memberAttrs)
+              ? member.memberAttrs.devices
+              : undefined;
+            if (rawDevices !== undefined) {
+              if (access.externalObject === null || access.vpnProtocol === undefined) {
+                throw new AppError(
+                  "conflict",
+                  `VPN endpoint "${access.externalObject ?? access.row.code}" protocol is unavailable`,
+                );
+              }
+              const importedDevices = parseImportedVpnDevices(
+                access.vpnProtocol,
+                member.memberAttrs,
+              );
+              devicesImported = await insertImportedGrantDevices(
+                trx,
+                {
+                  grantId: grant.id,
+                  personId: person.id,
+                  systemId: accesses.systemId,
+                  endpoint: access.externalObject,
+                },
+                importedDevices,
+                now,
+              );
+            }
+          }
           await outbox?.enqueue(trx, {
             operation: "sync_grant",
             grantId: grant.id,
@@ -1144,6 +1229,7 @@ async function applyMemberImportAttempt(
                 externalId: member.externalId,
                 expiresAt: expiresAt === null ? null : expiresAt.toISOString(),
                 ...(member.level !== null ? { level: member.level } : {}),
+                ...(devicesImported > 0 ? { devicesImported } : {}),
                 personCreated: created,
               },
             }),

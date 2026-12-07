@@ -6,6 +6,7 @@ import {
   agentOpenVpnPutSchema,
   agentTunnelPutSchema,
   type OpenVpnCredential,
+  openVpnSerialSchema,
   type TunnelCredential,
   type TunnelServer,
 } from "@dopusk/connector-vpn/schema";
@@ -17,6 +18,7 @@ import {
   type RunTunnelCommand,
   type TunnelDriver,
 } from "./drivers/tunnel";
+import { parseAccountsCsv, parseCaIssuer, parseIndexTxt, parseRevokedSerials } from "./import";
 import {
   type OpenVpnState,
   type PrivateCredential,
@@ -149,16 +151,23 @@ export function createAgent(
       if (entry.protocol === "openvpn") {
         const saved = openVpnState(state.endpoints, entry.endpoint);
         const clients = await entry.driver.status();
-        return saved.members.map(({ account, credentials }) => ({
-          account,
-          credentials: credentials.map((credential) => {
-            const time = clients.get(credential.commonName);
-            return {
-              ...credential,
-              lastSeenAt: time === undefined ? undefined : new Date(time * 1000).toISOString(),
-            };
-          }),
-        }));
+        const withLastSeen = (credential: OpenVpnCredential) => {
+          const time = clients.get(credential.commonName);
+          return {
+            ...credential,
+            lastSeenAt: time === undefined ? undefined : new Date(time * 1000).toISOString(),
+          };
+        };
+        return [
+          ...saved.members.map(({ account, credentials }) => ({
+            account,
+            credentials: credentials.map(withLastSeen),
+          })),
+          ...(saved.unmanaged ?? []).map((credential) => ({
+            account: null,
+            credentials: [withLastSeen(credential)],
+          })),
+        ];
       }
       const { endpoint, driver } = entry;
       const saved = tunnelState(state.endpoints, endpoint);
@@ -300,7 +309,8 @@ export function createAgent(
 
       const others = saved.members.filter((member) => member.account !== account);
       if (
-        others.some(({ credentials }) => credentials.some(({ serial }) => requested.has(serial)))
+        others.some(({ credentials }) => credentials.some(({ serial }) => requested.has(serial))) ||
+        (saved.unmanaged ?? []).some(({ serial }) => requested.has(serial))
       ) {
         throw new AgentError("credential_in_use");
       }
@@ -382,9 +392,244 @@ export function createAgent(
     });
   }
 
+  async function importOpenVpn(
+    id: string,
+    input: {
+      indexContent: string;
+      caPem: string;
+      accountsContent?: string;
+      revokedContent?: string;
+    },
+  ): Promise<{ managed: number; unmanaged: number; revoked: number; expired: number }> {
+    const entry = findEndpoint(id);
+    if (entry.protocol !== "openvpn") {
+      throw new Error(`Endpoint "${id}" is not an OpenVPN endpoint`);
+    }
+    const issuer = parseCaIssuer(input.caPem);
+    const parsed = parseIndexTxt(input.indexContent);
+    const accounts =
+      input.accountsContent === undefined
+        ? new Map<string, string>()
+        : parseAccountsCsv(input.accountsContent);
+    const extraRevoked =
+      input.revokedContent === undefined ? [] : parseRevokedSerials(input.revokedContent);
+    const validBySerial = new Map(parsed.valid.map((item) => [item.serial, item]));
+    const incomingRevoked = new Set([...parsed.revoked, ...extraRevoked]);
+
+    for (const [serial] of accounts) {
+      if (incomingRevoked.has(serial)) {
+        throw new Error(`Cannot assign revoked OpenVPN serial "${serial}" to an account`);
+      }
+      if (!validBySerial.has(serial)) {
+        throw new Error(`Account mapping references unknown or expired OpenVPN serial "${serial}"`);
+      }
+    }
+
+    return store.use(async (state, persist) => {
+      await entry.driver.checkDirectory();
+      const saved = openVpnState(state.endpoints, entry.endpoint);
+      const revokedBySerial = new Map(saved.revoked.map((item) => [item.serial, item]));
+
+      for (const cert of parsed.valid) {
+        const alreadyRevoked =
+          incomingRevoked.has(cert.serial) ||
+          revokedBySerial.has(cert.serial) ||
+          (await entry.driver.hasRevocation(cert.serial));
+        if (alreadyRevoked) {
+          if (accounts.has(cert.serial)) {
+            throw new Error(`Cannot import revoked OpenVPN serial "${cert.serial}"`);
+          }
+          incomingRevoked.add(cert.serial);
+        }
+      }
+
+      const existingOwner = new Map<string, string>();
+      for (const member of saved.members) {
+        for (const credential of member.credentials) {
+          existingOwner.set(credential.serial, member.account);
+        }
+      }
+      for (const serial of incomingRevoked) {
+        if (existingOwner.has(serial)) {
+          throw new Error(`Cannot revoke managed OpenVPN serial "${serial}" during import`);
+        }
+      }
+      for (const [serial, account] of accounts) {
+        const owner = existingOwner.get(serial);
+        if (owner !== undefined && owner !== account) {
+          throw new Error(`OpenVPN serial "${serial}" is already assigned to another account`);
+        }
+      }
+
+      const membersByAccount = new Map<string, Map<string, OpenVpnCredential>>();
+      for (const member of saved.members) {
+        membersByAccount.set(
+          member.account,
+          new Map(member.credentials.map((credential) => [credential.serial, credential])),
+        );
+      }
+      const managedSerials = new Set(existingOwner.keys());
+      let managedCount = 0;
+      for (const cert of parsed.valid) {
+        if (incomingRevoked.has(cert.serial)) continue;
+        const account = accounts.get(cert.serial);
+        if (account === undefined) continue;
+        let credentials = membersByAccount.get(account);
+        if (!credentials) {
+          credentials = new Map();
+          membersByAccount.set(account, credentials);
+        }
+        credentials.set(cert.serial, {
+          serial: cert.serial,
+          commonName: cert.commonName,
+          notAfter: cert.notAfter,
+          issuer,
+        });
+        managedSerials.add(cert.serial);
+        managedCount += 1;
+      }
+
+      const unmanagedBySerial = new Map<string, OpenVpnCredential>();
+      for (const credential of saved.unmanaged ?? []) {
+        if (
+          !managedSerials.has(credential.serial) &&
+          !incomingRevoked.has(credential.serial) &&
+          !revokedBySerial.has(credential.serial)
+        ) {
+          unmanagedBySerial.set(credential.serial, credential);
+        }
+      }
+      let unmanagedCount = 0;
+      for (const cert of parsed.valid) {
+        if (incomingRevoked.has(cert.serial) || managedSerials.has(cert.serial)) continue;
+        unmanagedBySerial.set(cert.serial, {
+          serial: cert.serial,
+          commonName: cert.commonName,
+          notAfter: cert.notAfter,
+          issuer,
+        });
+        unmanagedCount += 1;
+      }
+
+      const nextRevoked = [...saved.revoked];
+      for (const serial of incomingRevoked) {
+        if (!revokedBySerial.has(serial)) {
+          const record = { serial };
+          revokedBySerial.set(serial, record);
+          nextRevoked.push(record);
+        }
+      }
+
+      const next: OpenVpnState = {
+        id: saved.id,
+        protocol: saved.protocol,
+        members: [...membersByAccount.entries()]
+          .filter(([, credentials]) => credentials.size > 0)
+          .map(([account, credentials]) => ({ account, credentials: [...credentials.values()] })),
+        ...(unmanagedBySerial.size > 0 ? { unmanaged: [...unmanagedBySerial.values()] } : {}),
+        revoked: nextRevoked,
+        ...(saved.lastAppliedAt !== undefined ? { lastAppliedAt: saved.lastAppliedAt } : {}),
+      };
+
+      // Persist state before touching revocation markers.
+      await persist(withEndpointState(state, next));
+      const markers = [...incomingRevoked];
+      if (markers.length > 0) {
+        await entry.driver.ensureRevocations(markers);
+      }
+      return {
+        managed: managedCount,
+        unmanaged: unmanagedCount,
+        revoked: markers.length,
+        expired: parsed.expired,
+      };
+    });
+  }
+
+  async function revokeSerial(
+    id: string,
+    rawSerial: string,
+  ): Promise<{ result: "changed" | "already"; serial: string }> {
+    const entry = findEndpoint(id);
+    if (entry.protocol !== "openvpn") {
+      throw new Error(`Endpoint "${id}" is not an OpenVPN endpoint`);
+    }
+    const parsed = openVpnSerialSchema.safeParse(rawSerial);
+    if (!parsed.success || BigInt(`0x${parsed.data}`) <= 0n) {
+      throw new Error(`Invalid OpenVPN serial "${rawSerial}"`);
+    }
+    const serial = parsed.data;
+
+    return store.use(async (state, persist) => {
+      await entry.driver.checkDirectory();
+      const saved = openVpnState(state.endpoints, entry.endpoint);
+      if (
+        saved.members.some(({ credentials }) =>
+          credentials.some((credential) => credential.serial === serial),
+        )
+      ) {
+        throw new Error(
+          `Cannot locally revoke managed OpenVPN serial "${serial}"; revoke the device or grant in dopusk instead`,
+        );
+      }
+
+      const unmanagedEntry = (saved.unmanaged ?? []).find(
+        (credential) => credential.serial === serial,
+      );
+      const nextUnmanaged = (saved.unmanaged ?? []).filter(
+        (credential) => credential.serial !== serial,
+      );
+      const existingRevoked = saved.revoked.find((item) => item.serial === serial);
+      const revokedEntry: OpenVpnState["revoked"][number] = existingRevoked
+        ? { ...existingRevoked }
+        : {
+            serial,
+            ...(unmanagedEntry !== undefined ? { commonName: unmanagedEntry.commonName } : {}),
+          };
+      const nextRevoked = existingRevoked
+        ? saved.revoked.map((item) => (item.serial === serial ? revokedEntry : item))
+        : [...saved.revoked, revokedEntry];
+
+      const next: OpenVpnState = {
+        id: saved.id,
+        protocol: saved.protocol,
+        members: saved.members,
+        ...(nextUnmanaged.length > 0 ? { unmanaged: nextUnmanaged } : {}),
+        revoked: nextRevoked,
+        ...(saved.lastAppliedAt !== undefined ? { lastAppliedAt: saved.lastAppliedAt } : {}),
+      };
+
+      let changed = !existingRevoked || unmanagedEntry !== undefined;
+      if (changed) {
+        await persist(withEndpointState(state, next));
+      }
+      if (revokedEntry.disconnectConfirmed && !(await entry.driver.hasReadableRevocation(serial))) {
+        revokedEntry.disconnectConfirmed = false;
+        await persist(withEndpointState(state, next));
+      }
+      if (await entry.driver.ensureRevocations([serial])) {
+        changed = true;
+      }
+      if (revokedEntry.commonName && !revokedEntry.disconnectConfirmed) {
+        await entry.driver.kill(revokedEntry.commonName);
+        revokedEntry.disconnectConfirmed = true;
+        await persist(withEndpointState(state, next));
+        changed = true;
+      }
+      if (changed) {
+        await persist(
+          withEndpointState(state, { ...next, lastAppliedAt: new Date().toISOString() }),
+        );
+      }
+      return { result: changed ? "changed" : "already", serial };
+    });
+  }
+
   return {
     members,
     replace,
+    importOpenVpn,
+    revokeSerial,
     async info(): Promise<AgentInfo> {
       const state = await store.use(async (saved) => saved);
       const result: AgentInfo["endpoints"] = await Promise.all(
