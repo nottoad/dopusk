@@ -53,4 +53,4 @@ Version selection rules:
 | SMTP email | nodemailer | emailjs, `@upyo/smtp`, custom SMTP clients, HTTP mail APIs |
 | QR codes | qr | qrcode, lean-qr, uqr, qrcode-generator, custom QR encoders |
 
-`dopusk` does not use NATS, Valkey, S3, AI agents, or MCP in MVP (an MCP server is planned for later).
+`dopusk` does not use NATS, Valkey, S3, or AI agents in MVP.

@@ -57,7 +57,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 
 ## Connectors
 
-Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. OIDC sign-in supports Keycloak and Google Workspace ([Installation](docs/INSTALL.md)).
+Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. OIDC sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [Installation](docs/INSTALL.md)).
 
 - **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
 - **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
