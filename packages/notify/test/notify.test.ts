@@ -409,6 +409,18 @@ describe("@dopusk/notify templates and adapters", () => {
       const zero = renderNotification({ ...input, payload: { ...payload, objectCount: 0 } });
       expect(rendered.body).toContain(String(count));
       expect(legacy.body).toBe(zero.body);
+
+      const accountCount = 47;
+      const withAccount = renderNotification({
+        ...input,
+        payload: { ...payload, objectCount: 0, accountCount },
+      });
+      expect(withAccount.body).toContain(String(accountCount));
+      const explicitZeroAccount = renderNotification({
+        ...input,
+        payload: { ...payload, objectCount: 0, accountCount: 0 },
+      });
+      expect(legacy.body).toBe(explicitZeroAccount.body);
     }
   });
 

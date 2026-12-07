@@ -2628,4 +2628,56 @@ describe("worker ensure_account and disable_account handlers", () => {
       secondaryConnector.directRoleRemovalAccountDisabledStates.length = 0;
     }
   }, 15_000);
+
+  it("disable_account reaches the connector when disabled_at is already filled for drift enforcement", async () => {
+    const person = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "drift-redisable",
+        full_name: "Drift Redisable",
+        email: "drift-redisable@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const acc = idpConnector.seedAccount("drift-redisable", "drift-redisable@example.com");
+    acc.enabled = true;
+    const earlierDisabledAt = new Date("2026-09-01T00:00:00.000Z");
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: acc.externalId,
+        login: acc.login,
+        person_id: person.id,
+        disabled_at: earlierDisabledAt,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    clock.advanceBy(60_000);
+    const disableCallsBefore = idpConnector.disableCalls;
+    const task = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: idpSystemId,
+        payload: { driftEventId: 1 },
+      }),
+    );
+    const res = await waitForTaskDoneOrFailed(tdb, task.id);
+
+    expect(res.status).toBe("done");
+    expect(res.result).toEqual({ result: "changed", externalId: acc.externalId });
+    expect(idpConnector.disableCalls).toBe(disableCallsBefore + 1);
+    expect(acc.enabled).toBe(false);
+
+    const extAfter = await tdb.appDb
+      .selectFrom("external_account")
+      .select(["disabled_at"])
+      .where("id", "=", ext.id)
+      .executeTakeFirstOrThrow();
+    expect(extAfter.disabled_at?.toISOString()).toBe(clock.now().toISOString());
+  }, 15_000);
 });

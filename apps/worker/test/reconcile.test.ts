@@ -1274,4 +1274,154 @@ describe("worker reconcile run after snapshot refresh", () => {
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", mailSys.id).execute();
     }
   }, 60_000);
+
+  it("skips connection.protectedAccounts and active admins when observing account state after snapshot", async () => {
+    const source = config.systems.find((system) => system.code === "fake-sys");
+    if (!source) {
+      throw new Error("Missing system fixture");
+    }
+    const acctSystem = {
+      ...source,
+      code: "acct-prot-sys",
+      name: "Account Protection System",
+      type: "keycloak",
+      reconcileCeiling: "observe" as const,
+      connection: {
+        baseUrl: "https://idp.example.com",
+        realm: "acct-prot",
+        protectedAccounts: ["prot.acct"],
+      },
+    };
+    const acctConfig: AppConfig = { ...config, systems: [...config.systems, acctSystem] };
+    await syncTargetSystems(tdb.appDb, acctConfig.systems);
+    const sysRow = await tdb.appDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", acctSystem.code)
+      .executeTakeFirstOrThrow();
+
+    const ordinaryPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "ord.acct",
+        full_name: "Ordinary Account",
+        email: "ord.acct@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const protPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "prot.acct",
+        full_name: "Protected Account",
+        email: "prot.acct@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const ordinaryAcc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "kc-ord",
+        login: "ord.acct",
+        person_id: ordinaryPerson.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "kc-prot",
+        login: "prot.acct",
+        person_id: protPerson.id,
+      })
+      .execute();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: sysRow.id,
+        external_id: "kc-recon-admin",
+        login: "recon.admin",
+        person_id: String(adminActor.kind === "user" ? adminActor.personId : 0),
+      })
+      .execute();
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values({
+        id: "recon-admin-user",
+        person_id: String(adminActor.kind === "user" ? adminActor.personId : 0),
+        name: "Reconcile Admin",
+        email: "recon.admin@example.com",
+        locale: "en",
+        role: "admin",
+      })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const acctConnector = new (class extends SnapshotConnector {
+      override async listObjects(): Promise<readonly ExternalObject[]> {
+        return [
+          {
+            kind: "account",
+            externalId: "kc-ord",
+            name: "ord.acct",
+            attrs: { email: "ord.acct@example.com", enabled: false },
+          },
+          {
+            kind: "account",
+            externalId: "kc-prot",
+            name: "prot.acct",
+            attrs: { email: "prot.acct@example.com", enabled: false },
+          },
+          {
+            kind: "account",
+            externalId: "kc-recon-admin",
+            name: "recon.admin",
+            attrs: { email: "recon.admin@example.com", enabled: false },
+          },
+        ];
+      }
+    })({ accounts: [], groups: {}, members: {} });
+
+    const worker = await startWorker(acctConfig, () => acctConnector);
+    try {
+      expect((await refresh(acctSystem.code)).status).toBe("done");
+
+      const accountDrifts = await tdb.appDb
+        .selectFrom("drift_event")
+        .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+        .select(["drift_event.kind", "drift_event.external_account_id"])
+        .where("external_account.system_id", "=", sysRow.id)
+        .where("drift_event.kind", "=", "account")
+        .where("drift_event.resolved_at", "is", null)
+        .execute();
+      expect(accountDrifts).toEqual([{ kind: "account", external_account_id: ordinaryAcc.id }]);
+    } finally {
+      await worker.stop();
+      await tdb.ownerDb.deleteFrom("outbox_task").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("drift_event")
+        .where(
+          "external_account_id",
+          "in",
+          tdb.ownerDb
+            .selectFrom("external_account")
+            .select("id")
+            .where("system_id", "=", sysRow.id),
+        )
+        .execute();
+      await tdb.ownerDb.deleteFrom("reconcile_run").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_object").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb.deleteFrom("external_account").where("system_id", "=", sysRow.id).execute();
+      await tdb.ownerDb
+        .deleteFrom("person")
+        .where("id", "in", [ordinaryPerson.id, protPerson.id])
+        .execute();
+      await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
+    }
+  }, 60_000);
 });
