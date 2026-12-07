@@ -1273,6 +1273,7 @@ describe("Route access matrix over the contract", () => {
       "reconcile.summary": any("/api/reconcile/summary"),
       "drift.accept": any(`/api/drift/${id("driftAccept")}/accept`),
       "drift.enforce": any(`/api/drift/${id("driftEnforce")}/enforce`),
+      "drift.enforceAccount": any(`/api/drift/accounts/${id("accDrifter")}/enforce`),
       "externalAccounts.link": any(`/api/external-accounts/${id("accUnlinked")}/link`, {
         personId: Number(id("linkable")),
       }),

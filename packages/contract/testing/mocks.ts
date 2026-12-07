@@ -148,6 +148,7 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
       return "own_role";
     case "drift.accept":
     case "drift.enforce":
+    case "drift.enforceAccount":
     case "externalAccounts.link":
       return "own_account";
     default:
@@ -1212,6 +1213,15 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const err = maybeScenarioError("drift.enforce");
       if (err) return err;
       return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
+    }),
+
+    "drift.enforceAccount": http.post(url("drift.enforceAccount"), () => {
+      const err = maybeScenarioError("drift.enforceAccount");
+      if (err) return err;
+      return HttpResponse.json(
+        { tasks: [{ driftId: 401, taskId: allocateTaskId() }] },
+        { status: 202 },
+      );
     }),
 
     "externalAccounts.link": http.post(

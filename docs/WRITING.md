@@ -332,6 +332,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `registration_closed` | Sign-in is open only to registered employees. Contact an admin. | Same |
 | `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
 | `account_not_linked` | Your sign-in account is not linked to your profile. Contact an admin. | Same |
+| `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
 | `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
@@ -430,6 +431,7 @@ Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/
 | `external_member` | External member | Import · Unlinked account reason |
 | `unlinked_account` | No linked person | Import · Unlinked Kubernetes account |
 | `level_not_allowed` | Access level not allowed | Import · Unlinked account reason |
+| `possible_duplicate` | Possible duplicate | Import · Unlinked account reason |
 
 ---
 
@@ -525,6 +527,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | ждёт учётку | Awaiting account | Onboarding, People | Status before account creation; step label: `"After the account"` |
 | не создана (учётная запись) | Not created | Onboarding | Full text: `"Account not created"` |
 | участники (группы) | members | Import | Button: `"Import members"` |
+| возможный дубль | possible duplicate | Import | Member held back because another person has the login |
 | подразделение | department | People | Column and filter |
 | привязать к сотруднику | Link to person | Drift | |
 | онбординг | onboarding | Onboarding | Button: `"Onboard"` |
@@ -551,6 +554,10 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | «Принять» (лишнее право) | Accept | Drift | `"Access stays. An imported access record is created"` |
 | «Выдать снова» | Grant again | Drift | After failure: `"Retry"`; outcome: `"granted again"` |
 | снять право | Remove access | Drift | Removes external membership (`"removed"`); `"revoke"` is for dopusk grants |
+| «Снять все доступы (N)» | Remove all access (N) | Drift | Bulk removal of all open extra drift items for one external account in a system without linking |
+| отключена в ‹системе› | Disabled in ‹system› | Drift | Account has `enabled: false` in the latest snapshot without dopusk offboarding (`sourceState: disabled_in_source`) |
+| отключена dopusk | Disabled by dopusk | Drift | Account was disabled by dopusk offboarding (`sourceState: disabled_by_dopusk`; cleared once a snapshot read after `disabled_at` reports the account enabled again in Keycloak, GitLab, GitHub, PostgreSQL, or Tailscale; stays on Headscale) |
+| нет в системе | Not in system | Drift | Account is absent from the latest account-directory snapshot and memberships (`sourceState: not_in_system`; omitted on derived-directory systems such as VPN or Kubernetes) |
 | «не выдано: …» | Not granted: … | Drift | Text from §4.4 by code; never expose raw code |
 | прогон | run | Drift, API `reconcile/runs` | `"Last run 12:40"` |
 | снимок | snapshot | Shell, Systems | `"Data as of 12:40"`, `"Refresh"` |

@@ -125,6 +125,54 @@ Keycloak 26.8.2 или новее: служебный клиент настра�
 
 GitLab или другую систему с OIDC можно добавить рядом с Keycloak: укажите отдельные `id: gitlab`, `name: GitLab`, `type: oidc`, `issuer: https://git.example.com`, `clientId`, `clientSecretEnv` и при необходимости `system: gitlab`. Зарегистрируйте `{app.baseUrl}/api/auth/callback/gitlab`, области `openid`, `profile`, `email` и передайте секрет только API. Для дополнительных направлений используйте `networkPolicy.api.additionalIdps`.
 
+**Условие по значению в ID-токене.** Любой провайдер с `type: oidc` принимает необязательный блок `require` с полями `claim` (имя claim в проверенном ID-токене) и `anyOf` (непустой список допустимых строк). Значение claim в проверенном ID-токене может быть строкой или массивом строк; вход разрешается при точном совпадении хотя бы одного значения, а проверенный ID-токен без подходящего значения получает отказ `membership_required` без создания или изменения строк в базе. dopusk читает claim только из проверенного ID-токена — никогда из `userinfo`, access token или параметров запроса. При включённом `require` провайдер должен передавать `email` в самом ID-токене (как и с `hostedDomain`), иначе вход завершится с `unable_to_get_user_info`. Условие проверяется при каждом входе (первом и повторном), но уже открытая сессия живёт до `auth.sessionLifetime` (по умолчанию 12 часов); чтобы закрыть её сразу, используйте **«Заблокировать вход»** или оффбординг.
+
+- **GitLab** — укажите пути групп в `groups_direct` (GitLab помещает в ID-токен прямое членство `groups_direct`, а унаследованное `groups` отдаёт только `userinfo`, который `require` не читает; `claim: groups` подходит, только если ваш провайдер включает `groups` прямо в ID-токен):
+
+  ```yaml
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_GITLAB_OIDC_SECRET
+      system: gitlab
+      emailTrust: claim
+      require:
+        claim: groups_direct # или `groups`, если провайдер передаёт их в ID-токене
+        anyOf: [platform/dopusk]
+  ```
+
+- **Keycloak** — добавьте на клиент входа (`dopusk-web`) protocol mapper **Group Membership** (`oidc-group-membership-mapper`) или mapper ролей с включённой опцией **Add to ID token**, который записывает плоский claim `groups` (с полными путями, если включено) или `roles`:
+
+  ```yaml
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+      require:
+        claim: groups
+        anyOf: [/dopusk-users]
+  ```
+
+- **Microsoft Entra ID** — настройте claim `groups` или App Roles (`roles`) в регистрации приложения и укажите `emailTrust: always`, если tenant не присылает `email_verified`. У Entra ID есть лимит на число групп в ID-токене (свыше 200 групп провайдер убирает `groups` из токена и подставляет индикатор переполнения `_claim_names` / `hasgroups`), из-за чего проверка `require` по `groups` начнёт отказывать во входе; чтобы не упереться в лимит, используйте App Roles (`roles`) или фильтрацию групп, назначенных приложению:
+
+  ```yaml
+    - id: entra
+      name: Microsoft Entra ID
+      type: oidc
+      issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+      clientId: <app-client-id>
+      clientSecretEnv: DOPUSK_ENTRA_OIDC_SECRET
+      emailTrust: always
+      require:
+        claim: roles # или `groups` (ID групп), пока число групп ниже лимита токена Entra ID
+        anyOf: [dopusk.member]
+  ```
+
 **Служебный клиент коннектора.** Рецепт со всеми политиками и разрешениями — в [`adr/0002-keycloak-service-client.md`](../adr/0002-keycloak-service-client.md); коротко:
 
 - Конфиденциальный клиент (например, `dopusk-service`) с включёнными service accounts, без standard flow и без direct access grants, с выключенным full scope, клиентским scope по умолчанию `kc-admin-api` и только `realm-management:view-realm` на его служебной учётной записи.

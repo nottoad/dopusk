@@ -14,6 +14,7 @@ import {
   audit,
   flushTransactionAuditLogs,
   getConnectorSchema,
+  isDriftAccountProtected,
   isProtectedAccount,
   normalizeProtectedAccounts,
   type OutboxFailureInfo,
@@ -26,7 +27,6 @@ import {
 import type { DopuskDatabase, Json } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
 import { toTaskError } from "./common";
-import { isDriftAccountProtected, loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
   Parameters<ReturnType<DopuskDatabase["transaction"]>["execute"]>[0]
@@ -229,24 +229,21 @@ export function registerResolveDriftHandler(
           });
         }
 
-        const [snapshotAccount, defaults] = await Promise.all([
-          trx
-            .selectFrom("external_object")
-            .select("attrs")
-            .where("system_id", "=", entitlement.system_id)
-            .where("kind", "=", "account")
-            .where("parent_external_id", "=", "")
-            .where("external_id", "=", account.external_id)
-            .executeTakeFirst(),
-          loadDefaultProtectedAccounts(trx, deps.config, entitlement.system_id, ctx.clock),
-        ]);
+        const snapshotAccount = await trx
+          .selectFrom("external_object")
+          .select("attrs")
+          .where("system_id", "=", entitlement.system_id)
+          .where("kind", "=", "account")
+          .where("parent_external_id", "=", "")
+          .where("external_id", "=", account.external_id)
+          .executeTakeFirst();
         const snapshotEmail = extractSnapshotEmail(snapshotAccount?.attrs);
         if (
           isDriftAccountProtected({
             account,
+            snapshotAttrs: snapshotAccount?.attrs,
             snapshotEmail,
-            defaults,
-            schema,
+            protectedAccounts: schema?.membershipProtectedAccounts,
             connection,
           })
         ) {

@@ -3088,4 +3088,151 @@ describe("worker reconcile enforcement", () => {
       await worker.stop();
     }
   }, 60_000);
+
+  it("resolve_drift refuses accounts marked bot or tokenAccount in the snapshot without calling revoke", async () => {
+    await resetDynamicState();
+
+    const entId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: enforceSysId,
+          code: "snap-prot-ent",
+          name: "Snapshot Protected Ent",
+          external_ref: JSON.stringify({ object: "/snap-prot" }),
+          reconcile_mode: "observe",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const run = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({ system_id: enforceSysId, ceiling: "observe", status: "done" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const botAcc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: enforceSysId,
+        external_id: "snap-bot-1",
+        login: "project.bot",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tokenAcc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: enforceSysId,
+        external_id: "snap-tok-1",
+        login: "connector.token",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: enforceSysId,
+          kind: "account",
+          parent_external_id: "",
+          external_id: "snap-bot-1",
+          name: "project.bot",
+          attrs: JSON.stringify({ bot: true, enabled: true }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: enforceSysId,
+          kind: "account",
+          parent_external_id: "",
+          external_id: "snap-tok-1",
+          name: "connector.token",
+          attrs: JSON.stringify({ tokenAccount: true, enabled: true }),
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const botDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: entId,
+        kind: "extra",
+        external_account_id: botAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const tokenDrift = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: entId,
+        kind: "extra",
+        external_account_id: tokenAcc.id,
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const conn = new EnforceConnector({
+      accounts: [
+        { externalId: "snap-bot-1", login: "project.bot" },
+        { externalId: "snap-tok-1", login: "connector.token" },
+      ],
+      groups: { "/snap-prot": "Snapshot Protected" },
+      members: { "/snap-prot": ["snap-bot-1", "snap-tok-1"] },
+    });
+
+    const worker = await startTestWorker(buildConfig(tdb.appUrl), {
+      "fake-enforce": conn,
+      "fake-observe": new EnforceConnector({}),
+    });
+
+    try {
+      const [botTask, tokenTask] = await tdb.appDb.transaction().execute(async (trx) => [
+        await enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: botDrift.id,
+          requestedBy: adminActor.personId,
+        }),
+        await enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: tokenDrift.id,
+          requestedBy: adminActor.personId,
+        }),
+      ]);
+
+      const botRes = await waitForTask(tdb, Number(botTask.id));
+      const tokenRes = await waitForTask(tdb, Number(tokenTask.id));
+      expect(botRes.status).toBe("failed");
+      expect(tokenRes.status).toBe("failed");
+      expect(botRes.last_error).toContain("protected");
+      expect(tokenRes.last_error).toContain("protected");
+      expect(conn.revokedCalls).toHaveLength(0);
+      expect(conn.memberships.get("/snap-prot")?.has("snap-bot-1")).toBe(true);
+      expect(conn.memberships.get("/snap-prot")?.has("snap-tok-1")).toBe(true);
+
+      await waitUntil(async () => {
+        const rows = await tdb.appDb
+          .selectFrom("drift_event")
+          .select(["id", "resolved_at", "last_error"])
+          .where("id", "in", [botDrift.id, tokenDrift.id])
+          .execute();
+        return (
+          rows.length === 2 &&
+          rows.every((row) => row.resolved_at === null && row.last_error === "protected_account")
+        );
+      });
+    } finally {
+      await worker.stop();
+    }
+  }, 60_000);
 });

@@ -74,9 +74,11 @@ import {
 } from "./schemas/catalog";
 import {
   type DriftAcceptResponse,
+  type DriftEnforceAccountResponse,
   type DriftListQuery,
   type DriftListResponse,
   driftAcceptResponseSchema,
+  driftEnforceAccountResponseSchema,
   driftIdParamsSchema,
   driftListQuerySchema,
   driftListResponseSchema,
@@ -526,6 +528,10 @@ export interface ContractHandlers {
     DriftAcceptResponse
   >;
   "drift.enforce": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "drift.enforceAccount": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    DriftEnforceAccountResponse
+  >;
   "externalAccounts.link": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: LinkExternalAccountBody },
     ExternalAccount
@@ -1243,6 +1249,15 @@ function registerRoutes(
       {
         params: driftIdParamsSchema,
         response: withErrors(202, taskAcceptedSchema),
+      },
+    )
+    .post(
+      "/drift/accounts/:id/enforce",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("drift.enforceAccount")({ request, headers, params })),
+      {
+        params: externalAccountIdParamsSchema,
+        response: withErrors(202, driftEnforceAccountResponseSchema),
       },
     )
     .post(

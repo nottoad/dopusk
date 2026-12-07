@@ -1,4 +1,4 @@
-import { type EmailTrust, normalizeEmail } from "@dopusk/config";
+import { type EmailTrust, normalizeEmail, type OidcClaimRequirement } from "@dopusk/config";
 
 export { normalizeEmail } from "@dopusk/config";
 
@@ -15,7 +15,8 @@ type SignInRejectionCode =
   | "sign_in_blocked"
   | "registration_closed"
   | "domain_not_allowed"
-  | "account_not_linked";
+  | "account_not_linked"
+  | "membership_required";
 
 export type SignInMatchStep =
   | "auth_account"
@@ -34,6 +35,8 @@ export interface EvaluateOidcSignInParams {
   emailVerified: boolean;
   emailTrust?: EmailTrust;
   identitySystem?: string;
+  requiredClaim?: OidcClaimRequirement;
+  idTokenClaims?: Readonly<Record<string, unknown>> | null;
   clock: Clock;
   logger?: SettingReadLogger;
 }
@@ -209,10 +212,30 @@ export async function findEmailIdentity(db: DopuskDatabase, email: string) {
   return { user, person };
 }
 
+export function matchesRequiredClaim(
+  claims: Readonly<Record<string, unknown>> | null | undefined,
+  requirement: OidcClaimRequirement,
+): boolean {
+  if (!claims || !Object.hasOwn(claims, requirement.claim)) {
+    return false;
+  }
+  const value = claims[requirement.claim];
+  if (typeof value === "string") {
+    return requirement.anyOf.includes(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => typeof entry === "string" && requirement.anyOf.includes(entry));
+  }
+  return false;
+}
+
 export async function evaluateOidcSignIn(
   db: DopuskDatabase,
   params: EvaluateOidcSignInParams,
 ): Promise<OidcSignInDecision> {
+  if (params.requiredClaim && !matchesRequiredClaim(params.idTokenClaims, params.requiredClaim)) {
+    return { allowed: false, reason: "membership_required" };
+  }
   const emailVerified = resolveTrustedEmailVerified(params.emailTrust, params.emailVerified);
   const normalizedEmail = params.email ? normalizeEmail(params.email) || null : null;
   const identity = normalizedEmail ? await findEmailIdentity(db, normalizedEmail) : undefined;

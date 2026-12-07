@@ -1,18 +1,10 @@
-import {
-  type AppConfig,
-  getEffectiveSystemCeiling,
-  type SystemConfig,
-  systemClock,
-} from "@dopusk/config";
+import { type AppConfig, getEffectiveSystemCeiling, systemClock } from "@dopusk/config";
 import {
   type Clock,
   createOutbox,
   excludedImportAccounts,
   getConnectorSchema,
-  isExcludedImportAccount,
-  isProtectedAccount,
   isUserBanned,
-  normalizeProtectedAccounts,
   type OutboxHandlerContext,
   type OutboxRegistry,
   runSystemReconcile,
@@ -77,26 +69,6 @@ export function collectMembershipProtectedAccounts(input: {
     ...input.defaults.botAccountExternalIds,
     ...(input.schema?.membershipProtectedAccounts ?? []),
   ];
-}
-
-export function isDriftAccountProtected(input: {
-  account: { external_id: string; login: string | null };
-  snapshotEmail?: string;
-  defaults: Pick<DefaultProtectedAccounts, "tokenAccountExternalIds" | "botAccountExternalIds">;
-  schema?: { readonly membershipProtectedAccounts?: readonly string[] };
-  connection?: SystemConfig["connection"];
-}): boolean {
-  if (
-    input.defaults.tokenAccountExternalIds.has(input.account.external_id) ||
-    input.defaults.botAccountExternalIds.has(input.account.external_id)
-  ) {
-    return true;
-  }
-  const protectedSet = normalizeProtectedAccounts(input.schema?.membershipProtectedAccounts ?? []);
-  return (
-    isProtectedAccount(input.account, input.snapshotEmail, protectedSet) ||
-    isExcludedImportAccount(input.connection, input.account)
-  );
 }
 
 export async function loadDefaultProtectedAccounts(

@@ -29238,6 +29238,11 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "possibleDuplicates": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "perpetual": {
                             "type": "boolean"
                           },
@@ -29280,8 +29285,32 @@
                               "no_email",
                               "unlinked_account",
                               "level_not_allowed",
-                              "external_member"
+                              "external_member",
+                              "possible_duplicate"
                             ]
+                          },
+                          "candidate": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "login",
+                              "fullName"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -29291,6 +29320,11 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "newPeople": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "termRange": {
                       "type": "object",
@@ -29435,6 +29469,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29456,6 +29493,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29477,6 +29517,9 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     }
+                  },
+                  "createPossibleDuplicates": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -29564,8 +29607,32 @@
                               "no_email",
                               "unlinked_account",
                               "level_not_allowed",
-                              "external_member"
+                              "external_member",
+                              "possible_duplicate"
                             ]
+                          },
+                          "candidate": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "login",
+                              "fullName"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -29861,6 +29928,19 @@
                                 "type": "string"
                               },
                               "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "sourceState": {
+                                "type": "string",
+                                "enum": [
+                                  "disabled_in_source",
+                                  "disabled_by_dopusk",
+                                  "not_in_system"
+                                ]
+                              },
+                              "openExtraCount": {
                                 "type": "integer",
                                 "exclusiveMinimum": 0,
                                 "maximum": 9007199254740991
@@ -30771,6 +30851,19 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "sourceState": {
+                              "type": "string",
+                              "enum": [
+                                "disabled_in_source",
+                                "disabled_by_dopusk",
+                                "not_in_system"
+                              ]
+                            },
+                            "openExtraCount": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
                             }
                           },
                           "required": [
@@ -31139,6 +31232,136 @@
           }
         },
         "operationId": "postApiDriftByIdEnforce"
+      }
+    },
+    "/api/drift/accounts/{id}/enforce": {
+      "post": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "driftId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "taskId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "driftId",
+                          "taskId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "tasks"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "postApiDriftAccountsByIdEnforce"
       }
     },
     "/api/external-accounts/{id}/link": {
@@ -35720,6 +35943,7 @@
                   "registration_closed",
                   "domain_not_allowed",
                   "account_not_linked",
+                  "membership_required",
                   "own_request",
                   "own_role",
                   "last_admin",

@@ -23,6 +23,7 @@ export type SignInDeniedReason = Extract<
   | "registration_closed"
   | "domain_not_allowed"
   | "account_not_linked"
+  | "membership_required"
 >;
 
 const SIGN_IN_DENIED_REASONS = new Set<string>([
@@ -31,6 +32,7 @@ const SIGN_IN_DENIED_REASONS = new Set<string>([
   "registration_closed",
   "domain_not_allowed",
   "account_not_linked",
+  "membership_required",
 ]);
 
 function isSignInDeniedReason(value: string | undefined): value is SignInDeniedReason {

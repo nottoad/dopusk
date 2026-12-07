@@ -16,4 +16,4 @@ The API publishes provider IDs and names to the sign-in screen. Implicit linking
 
 ## Consequences
 
-Operators register a callback and supply an API secret and egress for every issuer. Existing single-provider configuration must be migrated to the list form. The API warns about stored provider IDs missing from configuration. Policy for trust in email is decided in [ADR-0014](0014-oidc-email-trust-and-linking.md); token-claim membership policy remains deferred.
+Operators register a callback and supply an API secret and egress for every issuer. Existing single-provider configuration must be migrated to the list form. The API warns about stored provider IDs missing from configuration. Policy for trust in email is decided in [ADR-0014](0014-oidc-email-trust-and-linking.md); per-provider token-claim membership policy is enforced via optional `require` (`claim` and `anyOf`) against the verified ID token (see [INSTALL.md](../INSTALL.md) and [ADMIN.md](../ADMIN.md)).

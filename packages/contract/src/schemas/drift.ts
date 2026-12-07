@@ -31,6 +31,13 @@ export const driftListQuerySchema = createListQuerySchema({
 });
 export type DriftListQuery = z.infer<typeof driftListQuerySchema>;
 
+export const driftAccountStateSchema = z.enum([
+  "disabled_in_source",
+  "disabled_by_dopusk",
+  "not_in_system",
+]);
+export type DriftAccountState = z.infer<typeof driftAccountStateSchema>;
+
 const driftItemSchema = z.object({
   id: positiveIdSchema,
   kind: driftKindSchema,
@@ -49,6 +56,8 @@ const driftItemSchema = z.object({
       login: z.string().optional(),
       email: z.string().optional(),
       personId: positiveIdSchema.optional(),
+      sourceState: driftAccountStateSchema.optional(),
+      openExtraCount: positiveIdSchema.optional(),
     })
     .optional(),
   person: personSummarySchema.optional(),
@@ -129,6 +138,18 @@ export const driftAcceptResponseSchema = z.object({
   grantId: positiveIdSchema,
 });
 export type DriftAcceptResponse = z.infer<typeof driftAcceptResponseSchema>;
+
+export const driftEnforceAccountResponseSchema = z.object({
+  tasks: z
+    .array(
+      z.object({
+        driftId: positiveIdSchema,
+        taskId: positiveIdSchema,
+      }),
+    )
+    .min(1),
+});
+export type DriftEnforceAccountResponse = z.infer<typeof driftEnforceAccountResponseSchema>;
 
 export const externalAccountIdParamsSchema = z.object({
   id: paramIdSchema,

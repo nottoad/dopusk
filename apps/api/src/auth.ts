@@ -107,15 +107,24 @@ function normalizeOptionalEmail(email: unknown): string | undefined {
   return typeof email === "string" ? normalizeEmail(email) : undefined;
 }
 
+const verifiedIdTokenClaims = new WeakMap<object, Readonly<Record<string, unknown>>>();
+
 // Generic OAuth verifies the ID token before calling this profile mapper.
 async function getIdTokenProfile({ idToken }: { idToken?: string }) {
   const payload = idToken?.split(".")[1];
   if (!payload) {
     return null;
   }
-  const result = oidcClaimsSchema.safeParse(
-    JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
-  );
+  let parsedPayload: unknown;
+  try {
+    parsedPayload = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
+    return null;
+  }
+  const result = oidcClaimsSchema.safeParse(parsedPayload);
   if (!result.success) {
     return null;
   }
@@ -123,13 +132,19 @@ async function getIdTokenProfile({ idToken }: { idToken?: string }) {
   if (!email) {
     return null;
   }
+  const rawClaims: Record<string, unknown> = Object.assign(
+    Object.create(null) as Record<string, unknown>,
+    parsedPayload,
+  );
   const { email_verified, picture, email: _rawEmail, ...claims } = result.data;
-  return {
+  const profile = {
     ...claims,
     email,
     emailVerified: email_verified === true || email_verified === "true",
     image: picture,
   };
+  verifiedIdTokenClaims.set(profile, rawClaims);
+  return profile;
 }
 
 function extractRequestHeader(context: unknown, name: string): string | null {
@@ -403,6 +418,8 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           emailVerified: data.user.emailVerified === true,
           emailTrust: provider.emailTrust,
           identitySystem: provider.system,
+          requiredClaim: provider.require,
+          idTokenClaims: profile ? (verifiedIdTokenClaims.get(profile) ?? null) : null,
           bootstrapAdmin: config.bootstrapAdmin,
           clock,
           logger: options.logger,
@@ -463,7 +480,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           clientSecret: oidcClientSecrets[provider.id] ?? "",
           scopes: provider.scopes,
           authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
-          getUserInfo: provider.hostedDomain ? getIdTokenProfile : undefined,
+          getUserInfo: provider.hostedDomain || provider.require ? getIdTokenProfile : undefined,
           mapProfileToUser: (profile) => {
             const email = normalizeOptionalEmail(profile.email);
             return {

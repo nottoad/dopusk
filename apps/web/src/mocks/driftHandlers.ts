@@ -131,6 +131,8 @@ function createInitialDriftItems(): DriftItem[] {
         externalId: "kc-user-contractor",
         login: "ext.contractor",
         email: "contractor@example.org",
+        sourceState: "disabled_in_source",
+        openExtraCount: 1,
       },
       person: undefined,
       runId: 801,
@@ -634,6 +636,38 @@ export function createDriftDevHandlers(): HttpHandler[] {
             : "resolve_drift";
       tasks.set(taskId, { driftId: id, polls: 0, operation });
       return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    http.post("*/api/drift/accounts/:id/enforce", ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const accountId = Number(params.id);
+      const openExtra = driftItems.filter(
+        (item) => item.kind === "extra" && !item.resolution && item.account?.id === accountId,
+      );
+      if (openExtra.some((item) => item.isOwnAccount)) {
+        return HttpResponse.json(
+          { code: "forbidden", message: "Own account", details: { reason: "own_account" } },
+          { status: 403 },
+        );
+      }
+      if (openExtra.length === 0) {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "No open extra drift items for this account",
+            details: { reason: "already_resolved" },
+          },
+          { status: 409 },
+        );
+      }
+      const started: Array<{ driftId: number; taskId: number }> = [];
+      for (const item of openExtra) {
+        const taskId = nextTaskId;
+        nextTaskId += 1;
+        tasks.set(taskId, { driftId: item.id, polls: 0, operation: "resolve_drift" });
+        started.push({ driftId: item.id, taskId });
+      }
+      return HttpResponse.json({ tasks: started }, { status: 202 });
     }),
 
     http.get("*/api/tasks/:id", ({ params }) => {
