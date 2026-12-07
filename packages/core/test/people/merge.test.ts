@@ -552,6 +552,7 @@ describe("admin merges one person into another", () => {
     await db
       .insertInto("entitlement_owner")
       .values([
+        { entitlement_id: write, person_id: source },
         { entitlement_id: shared, person_id: source },
         { entitlement_id: shared, person_id: kept },
       ])

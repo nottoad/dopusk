@@ -3,8 +3,8 @@ import { type EmailTrust, normalizeEmail, type OidcClaimRequirement } from "@dop
 export { normalizeEmail } from "@dopusk/config";
 
 import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
-import type { DopuskDatabase } from "@dopusk/db";
-import { sql } from "kysely";
+import type { DB, DopuskDatabase } from "@dopusk/db";
+import { type ExpressionBuilder, type RawBuilder, sql } from "kysely";
 import type { Actor, UserRole } from "./actor";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
@@ -131,6 +131,27 @@ export function isUserBanned(
   return expiresAt.getTime() > now.getTime();
 }
 
+// An imported link keeps the trust of sign-in while its person has no address, or only the
+// address this account's confirmed snapshot wrote into `synced_email`, and holds an imported
+// grant in the system. Expects `person` joined as the holder of `external_account.person_id`.
+export function addressKeepsIdentityLinkTrusted(
+  eb: ExpressionBuilder<DB, "external_account">,
+): RawBuilder<boolean> {
+  const address = sql`lower(${sql.ref("person.email")})`;
+  return sql<boolean>`(
+    (${sql.ref("person.email")} is null or ${address} = ${sql.ref("external_account.synced_email")})
+    and ${eb.exists(
+      eb
+        .selectFrom("access_grant")
+        .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+        .select("access_grant.id")
+        .whereRef("access_grant.person_id", "=", "external_account.person_id")
+        .whereRef("entitlement.system_id", "=", "external_account.system_id")
+        .where("access_grant.origin", "=", "import"),
+    )}
+  )`;
+}
+
 async function findPersonByIdentityExternalAccount(
   db: DopuskDatabase,
   identitySystem: string,
@@ -152,27 +173,7 @@ async function findPersonByIdentityExternalAccount(
     .where((eb) =>
       eb.or([
         eb("external_account.created_by_dopusk", "=", true),
-        eb.and([
-          // An address written from this account's confirmed snapshot keeps the link trusted
-          // while the identity provider changes it again and awaits confirmation.
-          eb.or([
-            eb("person.email", "is", null),
-            eb(
-              sql`lower(${sql.ref("person.email")})`,
-              "=",
-              sql.ref("external_account.synced_email"),
-            ),
-          ]),
-          eb.exists(
-            eb
-              .selectFrom("access_grant")
-              .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-              .select("access_grant.id")
-              .whereRef("access_grant.person_id", "=", "external_account.person_id")
-              .whereRef("entitlement.system_id", "=", "external_account.system_id")
-              .where("access_grant.origin", "=", "import"),
-          ),
-        ]),
+        addressKeepsIdentityLinkTrusted(eb),
         eb.exists(
           eb
             .selectFrom("external_object")
