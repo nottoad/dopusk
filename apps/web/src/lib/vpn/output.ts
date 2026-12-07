@@ -5,12 +5,17 @@ export function vpnProfileQrSource(profile: string): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-export function downloadVpnProfile(profile: string): void {
+import type { VpnProfileProtocol } from "./keys";
+
+export function downloadVpnProfile(
+  profile: string,
+  protocol: VpnProfileProtocol = "wireguard",
+): void {
   const url = URL.createObjectURL(new Blob([profile], { type: "application/octet-stream" }));
   const link = document.createElement("a");
   try {
     link.href = url;
-    link.download = "vpn-profile.conf";
+    link.download = protocol === "openvpn" ? "vpn-profile.ovpn" : "vpn-profile.conf";
     link.click();
   } finally {
     URL.revokeObjectURL(url);

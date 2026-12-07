@@ -12,6 +12,9 @@ export const KEYCLOAK_CONNECTOR_TYPE = "keycloak";
 const KEYCLOAK_NAME_FORMATS = ["lastFirst", "firstLast"] as const;
 export type KeycloakNameFormat = (typeof KEYCLOAK_NAME_FORMATS)[number];
 
+const KEYCLOAK_DIRECT_ROLES_MODES = ["remove", "ignore"] as const;
+export type KeycloakDirectRolesMode = (typeof KEYCLOAK_DIRECT_ROLES_MODES)[number];
+
 export const DEFAULT_ACTION_LIFESPAN_SECONDS = 86_400;
 
 export interface ParsedFullName {
@@ -93,6 +96,38 @@ const keycloakImportSchema = z
   })
   .strict();
 
+function parseDirectRoleId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("realm:")) {
+    const role = canonicalRoleName(trimmed.slice("realm:".length));
+    return role.length > 0 ? `realm:${role}` : null;
+  }
+  if (trimmed.startsWith("client:")) {
+    const rest = trimmed.slice("client:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0) return null;
+    const client = canonicalRoleName(rest.slice(0, sep));
+    const role = canonicalRoleName(rest.slice(sep + 1));
+    return client.length > 0 && role.length > 0 ? `client:${client}:${role}` : null;
+  }
+  return null;
+}
+
+const directRoleIdSchema = z
+  .string()
+  .refine(
+    (value) => parseDirectRoleId(value) !== null,
+    "Role identifier must be realm:<name> or client:<client>:<name>",
+  )
+  .overwrite((value) => parseDirectRoleId(value) ?? value);
+
+const keycloakDirectRolesSchema = z
+  .object({
+    mode: z.enum(KEYCLOAK_DIRECT_ROLES_MODES).default("remove"),
+    keep: z.array(directRoleIdSchema).default([]),
+  })
+  .strict();
+
 export const keycloakConnectionSchema = z
   .object({
     baseUrl: httpBaseUrlSchema,
@@ -104,6 +139,7 @@ export const keycloakConnectionSchema = z
     protectedAccounts: z.array(z.string().trim().min(1)).optional(),
     actionLifespanSeconds: z.number().int().positive().optional(),
     nameFormat: z.enum(KEYCLOAK_NAME_FORMATS).optional(),
+    directRoles: keycloakDirectRolesSchema.optional(),
   })
   .strict();
 

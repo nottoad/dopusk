@@ -315,13 +315,14 @@ const STEPS: readonly Step[] = [
     check: "denial probes",
     plan(config) {
       const { group, checkPerms } = config.keycloak;
-      const total =
-        5 +
-        9 * checkPerms.protectedUsers.length +
-        checkPerms.forbiddenRealmRoles.length +
-        checkPerms.forbiddenCompositeRoles.length +
-        checkPerms.benignCompositeRoles.length;
-      return `kc:check-perms: client, realm and IdP denials; ${checkPerms.protectedUsers.length} protected accounts; role mappings on /${group} (${total} probes)`;
+      const forbidden =
+        checkPerms.forbiddenRealmRoles.length + checkPerms.forbiddenCompositeRoles.length;
+      const benign = checkPerms.benignCompositeRoles.length;
+      const onGroup = forbidden + benign;
+      // The disposable account is created and deleted, and also refused a realm-management role.
+      const onAccounts = 3 + forbidden + 2 * benign;
+      const total = 5 + 10 * checkPerms.protectedUsers.length + onGroup + onAccounts;
+      return `kc:check-perms: client, realm and IdP denials; ${checkPerms.protectedUsers.length} protected accounts; role mappings on /${group}, on ${checkPerms.unprotectedUser} and on a disposable account (${total} probes)`;
     },
     async run(state) {
       if (!state.kcCheckPassed || !state.kcGroupReady) {

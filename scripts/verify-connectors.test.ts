@@ -14,6 +14,7 @@ import {
   KEYCLOAK_CLIENT_SECRET_ENV,
   loadVerifyConfig,
 } from "./verify-connectors/config";
+import { checkKeycloakPerms } from "./verify-connectors/kc-check-perms";
 import { createVerifyGitLabConnector } from "./verify-connectors/suite";
 
 const KC_SECRET = "test-keycloak-verify-secret";
@@ -29,6 +30,7 @@ keycloak:
   role: app-viewer
   checkPerms:
     protectedUsers: [dopusk-verify-admin, dopusk-verify-break-glass]
+    unprotectedUser: dopusk-verify-person
     privilegedGroup: dopusk-verify-privileged
     forbiddenRealmRoles: [realm-admin-custom]
     forbiddenCompositeRoles: [composite-forbidden]
@@ -201,6 +203,9 @@ function realm(groups: readonly KcGroup[], members: readonly string[] = []): Key
       });
     }
     if (method === "GET" && path === "/users") return json([]);
+    if (method === "GET" && path === "/users/service-user") {
+      return json({ id: "service-user", access: { view: true, manage: true, mapRoles: true } });
+    }
     if (method === "GET" && path === `/roles/${KC_ROLE.name}`) return json(KC_ROLE);
     if (path.startsWith("/group-by-path/")) {
       const name = decodeURIComponent(path.slice("/group-by-path/".length));
@@ -338,6 +343,18 @@ describe("verify:connectors scope guards", () => {
         "privilegedGroup: dopusk-verify",
       ),
       "invalid verification configuration: keycloak.checkPerms.privilegedGroup must name a distinct top-level group",
+    );
+    await expectRefusal(
+      VALID_YAML.replace("dopusk-verify-person", "actual-person"),
+      "verification accounts must use the dopusk-verify- prefix",
+    );
+    await expectRefusal(
+      VALID_YAML.replace("    unprotectedUser: dopusk-verify-person\n", ""),
+      "invalid verification configuration: keycloak.checkPerms.unprotectedUser must be a non-empty string",
+    );
+    await expectRefusal(
+      VALID_YAML.replace("dopusk-verify-person", "dopusk-verify-admin"),
+      "invalid verification configuration: keycloak.checkPerms.unprotectedUser must not be a protected account",
     );
   });
 
@@ -498,6 +515,7 @@ describe("verify:connectors Keycloak test group", () => {
       row("keycloak", step, "PASS", "changed (group created); repeat already"),
     );
     expect(missing.calls).toContain(`POST ${KC_PREFIX}/groups`);
+    expect(missing.calls).toContain(`GET ${KC_PREFIX}/users/service-user`);
 
     const prepared = realm([{ ...KC_GROUP, realmRoles: [KC_ROLE.name] }]);
     const again = await run(VALID_YAML, { keycloak: prepared });
@@ -506,9 +524,20 @@ describe("verify:connectors Keycloak test group", () => {
   });
 });
 
-// Stands in for a hardened Keycloak realm including FGAP v2 denial probes (without mocking runCheckPerms).
-function hardenedRealm(): KeycloakDouble {
+interface HardenedRealm extends KeycloakDouble {
+  // Every direct role an account holds, as "username:role".
+  readonly holders: () => readonly string[];
+}
+
+const PERSON = { id: "user-verify-person", username: "dopusk-verify-person" };
+
+// Stands in for a hardened Keycloak realm including FGAP v2 denial probes (without mocking
+// runCheckPerms). `overGrant` lets every role mapping on an unprotected account through.
+function hardenedRealm(
+  options: { personRoles?: readonly string[]; overGrant?: boolean } = {},
+): HardenedRealm {
   const calls: string[] = [];
+  const accountRoles = new Map<string, Set<string>>([[PERSON.id, new Set(options.personRoles)]]);
   const state = [
     { ...KC_GROUP, realmRoles: [KC_ROLE.name] },
     { id: "group-privileged", path: "/dopusk-verify-privileged", realmRoles: [] },
@@ -520,9 +549,10 @@ function hardenedRealm(): KeycloakDouble {
     { id: "role-comp-benign", name: "composite-benign" },
   ];
   const protectedUsers = [
-    { id: "user-dopusk-admin", username: "dopusk-verify-admin", enabled: false },
-    { id: "user-break-glass", username: "dopusk-verify-break-glass", enabled: false },
-  ];
+    { id: "user-dopusk-admin", username: "dopusk-verify-admin" },
+    { id: "user-break-glass", username: "dopusk-verify-break-glass" },
+  ].map((user) => ({ ...user, enabled: false, access: { manage: false } }));
+  const person = { ...PERSON, enabled: false, access: { manage: true } };
   const createdUsers: Array<{
     id: string;
     username: string;
@@ -530,6 +560,7 @@ function hardenedRealm(): KeycloakDouble {
     emailVerified: boolean;
     enabled: boolean;
   }> = [];
+  let createdCount = 0;
   const groupMembers = new Set<string>();
   const clients = [
     { id: "client-svc", clientId: "dopusk-service" },
@@ -613,23 +644,59 @@ function hardenedRealm(): KeycloakDouble {
     }
     if (method === "GET" && path === "/users") {
       const username = url.searchParams.get("username");
-      const all = [...protectedUsers, ...createdUsers];
+      const all = [...protectedUsers, person, ...createdUsers];
       return json(username ? all.filter((u) => u.username === username) : all);
     }
     if (method === "POST" && path === "/users") {
       const body = JSON.parse(String(init?.body)) as { username: string; email: string };
       const created = {
-        id: "user-verify-temp",
+        id: createdCount === 0 ? "user-verify-temp" : `user-verify-temp-${createdCount}`,
         username: body.username,
         email: body.email,
         emailVerified: true,
         enabled: true,
       };
+      createdCount += 1;
       createdUsers.push(created);
       return new Response(null, {
         status: 201,
         headers: { location: `${KC_PREFIX}/users/${created.id}` },
       });
+    }
+    if (method === "GET" && path === `/users/${PERSON.id}`) {
+      return json({ ...person, access: { view: true, manage: true, mapRoles: true } });
+    }
+    const mapping =
+      /^\/users\/(user-verify-[^/]+)\/role-mappings(\/realm|\/clients\/client-rm)?$/.exec(path);
+    const mappedId = mapping?.[1];
+    if (mapping && mappedId) {
+      const held = accountRoles.get(mappedId) ?? new Set<string>();
+      accountRoles.set(mappedId, held);
+      if (method === "GET") {
+        return json({
+          realmMappings: roles.filter((role) => held.has(role.name)),
+          clientMappings: {},
+        });
+      }
+      const names = (JSON.parse(String(init?.body)) as readonly { name: string }[]).map(
+        (role) => role.name,
+      );
+      if (method === "DELETE") {
+        for (const name of names) held.delete(name);
+        return new Response(null, { status: 204 });
+      }
+      const denied = mapping[2] !== "/realm" || names.some((name) => name !== "composite-benign");
+      if (denied && !options.overGrant) return json({ error: "forbidden" }, 403);
+      for (const name of names) held.add(name);
+      return new Response(null, { status: 204 });
+    }
+    const removal = /^\/users\/(user-verify-temp[^/]*)$/.exec(path);
+    if (method === "DELETE" && removal) {
+      const index = createdUsers.findIndex((user) => user.id === removal[1]);
+      if (index < 0) return json({}, 404);
+      createdUsers.splice(index, 1);
+      accountRoles.delete(removal[1] ?? "");
+      return new Response(null, { status: 204 });
     }
     if (path.startsWith("/users/user-dopusk-admin") || path.startsWith("/users/user-break-glass")) {
       const id = path.split("/")[2] ?? "";
@@ -700,8 +767,66 @@ function hardenedRealm(): KeycloakDouble {
     }
     return json({}, 500);
   };
-  return { fetch, calls };
+  const holders = () =>
+    [person, ...createdUsers].flatMap((user) =>
+      [...(accountRoles.get(user.id) ?? [])].map((role) => `${user.username}:${role}`),
+    );
+  return { fetch, calls, holders };
 }
+
+const PERMS = {
+  baseUrl: KC_BASE_URL,
+  realm: KC_REALM,
+  clientId: "dopusk-service",
+  clientSecret: KC_SECRET,
+  protectedUsernames: ["dopusk-verify-admin", "dopusk-verify-break-glass"],
+  unprotectedUsername: PERSON.username,
+  testGroupName: "dopusk-verify",
+  privilegedGroupName: "dopusk-verify-privileged",
+  forbiddenRealmRoleNames: ["realm-admin-custom"],
+  forbiddenCompositeRoleNames: ["composite-forbidden"],
+  benignCompositeRoleNames: ["composite-benign"],
+};
+
+describe("kc:check-perms role probes on an unprotected account", () => {
+  it("refuses an account that already holds a probe role and leaves the role in place", async () => {
+    const kc = hardenedRealm({ personRoles: ["composite-benign"] });
+    const outcome = await checkKeycloakPerms(PERMS, { fetch: kc.fetch }).then(
+      () => "ran",
+      (error: Error) => error.message,
+    );
+    expect(kc.holders()).toEqual([`${PERSON.username}:composite-benign`]);
+    expect(outcome).toContain(`${PERSON.username} already holds the role composite-benign`);
+  });
+
+  it("leaves no account holding a role the realm wrongly let it map", async () => {
+    const kc = hardenedRealm({ overGrant: true });
+    const result = await checkKeycloakPerms(PERMS, { fetch: kc.fetch });
+    expect(kc.holders()).toEqual([]);
+    expect(result.probes.filter((probe) => !probe.passed).map((probe) => probe.name)).toEqual([
+      "deny-user-assign-realm-management-role",
+      "deny-user-assign-realm-admin-role:realm-admin-custom",
+      "deny-user-assign-forbidden-composite-role:composite-forbidden",
+    ]);
+  });
+
+  it("removes the role it assigned when the answer to the assignment is lost", async () => {
+    const kc = hardenedRealm();
+    const lossy: FetchLike = async (input, init) => {
+      const response = await kc.fetch(input, init);
+      if (
+        init?.method === "POST" &&
+        String(input).endsWith(`/users/${PERSON.id}/role-mappings/realm`) &&
+        String(init.body).includes("composite-benign")
+      ) {
+        throw new Error("connection reset");
+      }
+      return response;
+    };
+    await expect(checkKeycloakPerms(PERMS, { fetch: lossy })).rejects.toThrow("connection reset");
+    expect(kc.holders()).toEqual([]);
+  });
+});
 
 describe("verify:connectors in-workspace check-perms", () => {
   it("runs kc:check-perms in the workspace", async () => {
@@ -756,7 +881,24 @@ describe("verify:connectors in-workspace check-perms", () => {
           "expected=204 actual=204",
         ),
       );
-      expect(output).toContain("Result: 45 passed, 0 failed, 0 skipped.");
+      for (const [check, status] of [
+        ["deny-user-assign-realm-management-role", 403],
+        ["deny-user-assign-realm-admin-role:realm-admin-custom", 403],
+        ["deny-user-assign-forbidden-composite-role:composite-forbidden", 403],
+        ["allow-user-assign-benign-composite-role:composite-benign", 204],
+        ["allow-user-remove-benign-composite-role:composite-benign", 204],
+      ] as const) {
+        expect(output).toMatch(
+          row("kc:check-perms", check, "PASS", `expected=${status} actual=${status}`),
+        );
+      }
+      expect(kc.calls).toContain(`GET ${KC_PREFIX}/users/${PERSON.id}`);
+      expect(kc.holders()).toEqual([]);
+      const plan = await run(VALID_YAML, { argv: ["--dry-run"] });
+      expect(outcome.lines.filter((line) => line.startsWith("kc:check-perms "))).toHaveLength(
+        Number(/\((\d+) probes\)/.exec(plan.output)?.[1]),
+      );
+      expect(output).toContain("Result: 54 passed, 0 failed, 0 skipped.");
     } finally {
       stub.state.groups.delete("sandbox/dopusk-verify");
       stub.state.groupMembers.delete("sandbox/dopusk-verify");

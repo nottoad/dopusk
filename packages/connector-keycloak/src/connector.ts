@@ -32,6 +32,7 @@ import {
   isKeycloakRoleForbidden,
   type KeycloakClientRoleRef,
   type KeycloakConnectionConfig,
+  type KeycloakDirectRolesMode,
   type KeycloakExternalRef,
   type KeycloakNameFormat,
   type KeycloakRoleTarget,
@@ -42,6 +43,9 @@ import {
 } from "./schema";
 
 const DEFAULT_PAGE_SIZE = 100;
+// How far the connection check looks for an account the service client may manage.
+const USER_SAMPLE_SIZE = 20;
+const USER_SCAN_LIMIT = 1000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MIN_SUPPORTED_VERSION: readonly [number, number, number] = [26, 8, 2];
 
@@ -147,6 +151,11 @@ interface KeycloakUserRep {
   readonly lastName?: string;
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly requiredActions?: readonly string[];
+  readonly access?: {
+    readonly view?: boolean;
+    readonly manage?: boolean;
+    readonly mapRoles?: boolean;
+  };
 }
 
 function parseVersionTuple(raw: string): readonly [number, number, number] | null {
@@ -272,6 +281,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly actionLifespanSeconds: number;
   private readonly nameFormat: KeycloakNameFormat;
+  private readonly directRolesMode: KeycloakDirectRolesMode;
   private readonly schema: ConnectorSchema<KeycloakExternalRef>;
   private readonly pageSize: number;
   private readonly timeoutMs: number;
@@ -324,6 +334,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     this.protectedAccounts = protectedSet;
     this.actionLifespanSeconds = conn.actionLifespanSeconds ?? DEFAULT_ACTION_LIFESPAN_SECONDS;
     this.nameFormat = conn.nameFormat ?? "lastFirst";
+    this.directRolesMode = conn.directRoles?.mode ?? "remove";
     this.schema = createKeycloakConnectorSchema(conn);
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -455,7 +466,6 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       for (const probe of [
         { path: "/roles?first=0&max=1", permission: "roles_view" },
         { path: "/clients?first=0&max=1", permission: "clients_view" },
-        { path: "/users?first=0&max=1", permission: "users_view" },
       ] as const) {
         const res = await this.realmFetch(probe.path, { method: "GET" });
         if (!res.ok) {
@@ -466,6 +476,41 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         } else {
           await res.body?.cancel().catch(() => {});
         }
+      }
+
+      const usersRes = await this.realmFetch(
+        withPagination("/users", 0, this.directRolesMode === "remove" ? USER_SAMPLE_SIZE : 1),
+        { method: "GET" },
+      );
+      if (!usersRes.ok) {
+        const abort = await handleProbeFailure(usersRes, "users_view");
+        if (abort) {
+          return abort;
+        }
+      } else if (this.directRolesMode === "remove") {
+        const sample = (await usersRes.json()) as KeycloakUserRep[];
+        let abort: ConnectionCheck | null = null;
+        const read = async <T>(path: string): Promise<T | undefined> => {
+          if (abort) {
+            return undefined;
+          }
+          const res = await this.realmFetch(path, { method: "GET" });
+          if (res.ok) {
+            return (await res.json()) as T;
+          }
+          abort = await handleProbeFailure(res);
+          return undefined;
+        };
+        const mayReadClients = reachable && !missingPermissions.includes("clients_view");
+        const mapRoles = await this.probeUserRoleMapping(sample, read, mayReadClients);
+        if (abort) {
+          return abort;
+        }
+        if (mapRoles === false) {
+          missingPermissions.push("users_map_roles");
+        }
+      } else {
+        await usersRes.body?.cancel().catch(() => {});
       }
     } catch (error) {
       const credentialsRejected = error instanceof KeycloakSecretRejectedError;
@@ -492,6 +537,50 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       return { ...details, reachable, missingPermissions, error: { code: "system_denied" } };
     }
     return { ...details, reachable: true, missingPermissions: [] };
+  }
+
+  // Whether the client holds Users:map-roles; undefined when no account can tell.
+  // dopusk-users-deny-protected denies manage together with map-roles, so only an account the
+  // client may manage speaks for the realm-wide permission: a protected one, the client's own
+  // service account included, proves nothing.
+  private async probeUserRoleMapping(
+    sample: readonly KeycloakUserRep[],
+    read: <T>(path: string) => Promise<T | undefined>,
+    mayReadClients: boolean,
+  ): Promise<boolean | undefined> {
+    const manageable = (user: KeycloakUserRep | undefined) => user?.access?.manage === true;
+    const readUser = (id: string) => read<KeycloakUserRep>(`/users/${encodeURIComponent(id)}`);
+    let account = sample.find(manageable);
+    if (!account && mayReadClients) {
+      // The user listing leaves service accounts out.
+      const clients = await read<KeycloakClientRep[]>(
+        `/clients?clientId=${encodeURIComponent(this.clientId)}`,
+      );
+      const client = Array.isArray(clients)
+        ? clients.find((entry) => entry.clientId === this.clientId)
+        : undefined;
+      const own =
+        client &&
+        (await read<KeycloakUserRep>(
+          `/clients/${encodeURIComponent(client.id)}/service-account-user`,
+        ));
+      const detail = own?.id ? await readUser(own.id) : undefined;
+      account = manageable(detail) ? detail : undefined;
+    }
+    if (!account && sample.length === USER_SAMPLE_SIZE) {
+      for (let first = sample.length; first < USER_SCAN_LIMIT; first += this.pageSize) {
+        const page = await read<KeycloakUserRep[]>(withPagination("/users", first, this.pageSize));
+        account = page?.find(manageable);
+        if (account || !page || page.length < this.pageSize) {
+          break;
+        }
+      }
+    }
+    if (!account) {
+      return undefined;
+    }
+    // The listing carries only access.manage.
+    return account.access?.mapRoles ?? (await readUser(account.id))?.access?.mapRoles;
   }
 
   async listObjects(): Promise<readonly ExternalObject[]> {

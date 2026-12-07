@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { parseCertificateBundle } from "../src/certificate-bundle";
 import {
   createVpnConnectorSchema,
   isValidOpenVpnAccount,
+  openVpnPublicKeySchema,
   vpnConnectionSchema,
   vpnProfileEndpointSchema,
   vpnProfileSnapshotSchema,
@@ -230,4 +232,28 @@ test.each([
   ["control char", "alice\n", false],
 ] as const)("validates OpenVPN account compatibility: %s", (_label, account, expected) => {
   expect(isValidOpenVpnAccount(account)).toBe(expected);
+});
+
+test("validates OpenVPN P-384 SPKI DER prefix and length", () => {
+  const p384 = generateKeyPairSync("ec", { namedCurve: "secp384r1" }).publicKey.export({
+    format: "der",
+    type: "spki",
+  });
+  const p256 = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({
+    format: "der",
+    type: "spki",
+  });
+  const alteredPrefix = Buffer.from(p384);
+  alteredPrefix[0] = 0x31;
+
+  expect(openVpnPublicKeySchema.safeParse(p384.toString("base64")).success).toBe(true);
+  expect(openVpnPublicKeySchema.safeParse(p256.toString("base64")).success).toBe(false);
+  expect(openVpnPublicKeySchema.safeParse(alteredPrefix.toString("base64")).success).toBe(false);
+  expect(openVpnPublicKeySchema.safeParse(Buffer.alloc(32, 5).toString("base64")).success).toBe(
+    false,
+  );
+  expect(
+    openVpnPublicKeySchema.safeParse(Buffer.concat([p384, Buffer.of(0)]).toString("base64"))
+      .success,
+  ).toBe(false);
 });

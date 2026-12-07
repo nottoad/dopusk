@@ -175,6 +175,7 @@ export interface IssuedOpenVpnCertificate {
 
 export interface VpnConnector extends Connector<VpnExternalRef> {
   issueOpenVpnCertificate(input: OpenVpnCertificateInput): IssuedOpenVpnCertificate;
+  openVpnControlChannelKey(endpoint: string): string;
 }
 
 export function createVpnConnector(
@@ -413,6 +414,11 @@ export function createVpnConnector(
         }
         throw new ConnectorError("permanent", "system_denied", message);
       }
+    },
+
+    openVpnControlChannelKey(endpoint) {
+      if (!openVpnSigners.has(endpoint) || !tlsCryptKey) throw missingEndpoint();
+      return tlsCryptKey;
     },
   };
 }

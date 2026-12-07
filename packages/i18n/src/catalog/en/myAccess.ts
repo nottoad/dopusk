@@ -124,6 +124,7 @@ export const myAccess = {
   "myAccess.giveUp.toast": "Access revoking · {resource}",
   "myAccess.vpn.title": "VPN profile",
   "myAccess.vpn.download": "Download to this device or phone",
+  "myAccess.vpn.downloadFile": "Download to this device",
   "myAccess.vpn.email": "Send by email",
   "myAccess.vpn.deviceName": "Device name",
   "myAccess.vpn.deviceNameError": "Enter a device name of 1–64 characters.",
@@ -134,7 +135,9 @@ export const myAccess = {
   "myAccess.vpn.emailSent": "VPN profile sent by email",
   "myAccess.vpn.once":
     "This profile is shown once. Save the file or scan the QR code before closing.",
+  "myAccess.vpn.onceFile": "This profile is shown once. Save the file before closing.",
   "myAccess.vpn.file": "Download .conf",
+  "myAccess.vpn.fileOvpn": "Download .ovpn",
   "myAccess.vpn.showQr": "Show QR",
   "myAccess.vpn.qrAlt": "VPN profile QR code",
   "myAccess.vpn.orderError": "Couldn’t prepare the VPN profile. Try again.",

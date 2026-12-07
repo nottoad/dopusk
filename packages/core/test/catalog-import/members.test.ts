@@ -19,7 +19,7 @@ import {
   previewMemberImport,
   updateAdminSettings,
 } from "../../src/index";
-import { openNamedDb, waitForLockWait } from "../locks";
+import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const ADMIN: Actor = {
   kind: "user",
@@ -1027,6 +1027,91 @@ describe("core member import: people resolution", () => {
       expect(person.email).toBeNull();
     }
   });
+
+  it("completes an identity member import alongside a snapshot of the same person", async () => {
+    const personId = (await insertPerson("snapshot.race", "snapshot.race@example.com")).id;
+    const group = "/import/snapshot-race";
+    const externalId = "snapshot-race-account";
+    const accessId = await insertAccess(keycloakSystemId, "snapshot-race", group);
+    await db
+      .insertInto("external_account")
+      .values({ system_id: keycloakSystemId, external_id: externalId, person_id: personId })
+      .execute();
+    const input = {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group" as const, externalId: group, name: group, attrs: {} },
+        {
+          kind: "account" as const,
+          externalId,
+          name: "snapshot.race",
+          attrs: {
+            login: "snapshot.race",
+            email: "snapshot.race@example.com",
+            emailVerified: true,
+          },
+        },
+      ],
+      membersByGroup: new Map([[group, [{ account: { externalId }, attrs: {} }]]]),
+      clock,
+    };
+    await applySystemSnapshot(db, input);
+
+    const blockerDb = openNamedDb(tdb.appUrl, "member-snapshot-blocker");
+    const snapshotDb = openNamedDb(tdb.appUrl, "member-snapshot");
+    const importDb = openNamedDb(tdb.appUrl, "member-snapshot-import");
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      await trx.selectFrom("person").select("id").where("id", "=", personId).forUpdate().execute();
+    });
+    let snapshotSettled = false;
+    let importSettled = false;
+    let snapshot: ReturnType<typeof applySystemSnapshot> | undefined;
+    let imported: ReturnType<typeof applyMemberImport> | undefined;
+    try {
+      await blocker.held;
+      snapshot = applySystemSnapshot(snapshotDb, input).finally(() => {
+        snapshotSettled = true;
+      });
+      const snapshotResult = Promise.allSettled([snapshot]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "member-snapshot",
+          blocker: "member-snapshot-blocker",
+          settled: () => snapshotSettled,
+        }),
+      ).toBe("waited");
+      imported = applyMemberImport(importDb, ADMIN, [accessId], options).finally(() => {
+        importSettled = true;
+      });
+      const importResult = Promise.allSettled([imported]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "member-snapshot-import",
+          blocker: "member-snapshot",
+          settled: () => importSettled,
+        }),
+      ).toBe("waited");
+      blocker.release();
+      await blocker.done;
+      expect(await snapshotResult).toMatchObject([{ status: "fulfilled" }]);
+      expect(await importResult).toMatchObject([{ status: "fulfilled", value: { created: 1 } }]);
+      expect(
+        await db
+          .selectFrom("access_grant")
+          .select(["person_id", "status"])
+          .where("entitlement_id", "=", String(accessId))
+          .execute(),
+      ).toEqual([{ person_id: personId, status: "active" }]);
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, snapshot, imported]);
+      await Promise.all([blockerDb.destroy(), snapshotDb.destroy(), importDb.destroy()]);
+    }
+  }, 30_000);
 
   it.each([
     { systemCode: "headscale", linkedLogin: "local@", unlinkedLogin: "pending@example.com" },

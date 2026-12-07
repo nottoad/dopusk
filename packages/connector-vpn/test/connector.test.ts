@@ -118,6 +118,8 @@ test("builds OpenVPN CA signer on connector creation and validates required secr
     days: 90,
   });
   expect(issued.controlChannelKey).toBe("tls-crypt-fixture");
+  expect(connector.openVpnControlChannelKey("ovpn")).toBe("tls-crypt-fixture");
+  expect(() => connector.openVpnControlChannelKey("missing")).toThrow(ConnectorError);
   const cert = new X509Certificate(issued.certificate);
   expect(cert.verify(new X509Certificate(ca.certificate).publicKey)).toBe(true);
   expect(cert.subject).toBe("CN=alice.42");

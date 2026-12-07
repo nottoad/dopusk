@@ -236,6 +236,49 @@ describe("Keycloak connector schema", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("validates directRoles mode and keep role identifiers with remove as default", () => {
+    const empty = keycloakConnectionSchema.parse({
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+      directRoles: {},
+    }) as Record<string, unknown>;
+    expect(empty.directRoles).toEqual({ mode: "remove", keep: [] });
+
+    const configured = keycloakConnectionSchema.parse({
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+      directRoles: {
+        mode: "ignore",
+        keep: ["realm: app-viewer ", "client: sample-app : sample-reader "],
+      },
+    }) as Record<string, unknown>;
+    expect(configured.directRoles).toEqual({
+      mode: "ignore",
+      keep: ["realm:app-viewer", "client:sample-app:sample-reader"],
+    });
+
+    for (const badDirectRoles of [
+      { mode: "keep" },
+      { modes: "ignore" },
+      { keep: ["app-viewer"] },
+      { keep: ["realm:"] },
+      { keep: ["realm:   "] },
+      { keep: ["client:sample-app"] },
+      { keep: ["client:sample-app:"] },
+      { keep: ["client::sample-reader"] },
+    ]) {
+      const parsed = keycloakConnectionSchema.safeParse({
+        baseUrl: "https://idp.example.com",
+        realm: "main",
+        clientId: "dopusk-service",
+        directRoles: badDirectRoles,
+      });
+      expect(parsed.success).toBe(false);
+    }
+  });
 });
 
 describe("Keycloak connector client behavior", () => {
@@ -341,6 +384,293 @@ describe("Keycloak connector client behavior", () => {
     expect(check.version).toBeUndefined();
     expect(check.warnings).toEqual([]);
     expect(check.missingPermissions).toEqual(["roles_view"]);
+  });
+
+  it("reports missing users_map_roles when directRoles.mode is remove (default) and stays silent when ignore", async () => {
+    const mockFetch = (options: {
+      users: Array<{ id: string; username: string; access?: Record<string, boolean> }>;
+      userDetails?: Record<
+        string,
+        { id: string; username: string; access?: Record<string, boolean> }
+      >;
+      serviceAccount?: { id: string; username: string; access?: Record<string, boolean> };
+    }) => {
+      return async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/protocol/openid-connect/token")) {
+          return new Response(JSON.stringify({ access_token: "tok-1", expires_in: 300 }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/admin/serverinfo")) {
+          return new Response(JSON.stringify(REAL_KEYCLOAK_SERVERINFO), { status: 200 });
+        }
+        if (url.endsWith("/admin/realms/main")) {
+          return new Response(JSON.stringify({ adminPermissionsEnabled: true }), { status: 200 });
+        }
+        if (url.includes("/users?")) {
+          return new Response(JSON.stringify(options.users), { status: 200 });
+        }
+        if (options.userDetails) {
+          for (const [id, detail] of Object.entries(options.userDetails)) {
+            if (url.endsWith(`/users/${id}`)) {
+              return new Response(JSON.stringify(detail), { status: 200 });
+            }
+          }
+        }
+        if (options.serviceAccount) {
+          if (url.includes("/clients?clientId=dopusk-service")) {
+            return new Response(
+              JSON.stringify([{ id: "client-svc", clientId: "dopusk-service" }]),
+              { status: 200 },
+            );
+          }
+          if (url.endsWith("/clients/client-svc/service-account-user")) {
+            return new Response(
+              JSON.stringify({
+                id: options.serviceAccount.id,
+                username: options.serviceAccount.username,
+              }),
+              { status: 200 },
+            );
+          }
+          if (url.endsWith(`/users/${options.serviceAccount.id}`)) {
+            return new Response(JSON.stringify(options.serviceAccount), { status: 200 });
+          }
+        }
+        return new Response("[]", { status: 200 });
+      };
+    };
+
+    const baseConnection = {
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk-service",
+    };
+    const secrets = { clientSecretEnv: "super-secret-kc-client-value" };
+
+    // Unprotected user without mapRoles -> missing users_map_roles by default.
+    const oldRecipeFetch = mockFetch({
+      users: [
+        {
+          id: "u-admin",
+          username: "admin",
+          access: { view: true, manage: false, mapRoles: false },
+        },
+        {
+          id: "u-alice",
+          username: "alice",
+          access: { view: true, manage: true, mapRoles: false },
+        },
+      ],
+    });
+    const oldDefault = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      { fetch: oldRecipeFetch },
+    );
+    const oldDefaultCheck = await oldDefault.check();
+    expect(oldDefaultCheck).toMatchObject({ reachable: true, error: { code: "system_denied" } });
+    expect(oldDefaultCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+    // Mode ignore stays silent on the same realm.
+    const oldIgnore = createKeycloakConnector(
+      { connection: { ...baseConnection, directRoles: { mode: "ignore" } }, secrets },
+      { fetch: oldRecipeFetch },
+    );
+    const oldIgnoreCheck = await oldIgnore.check();
+    expect(oldIgnoreCheck.reachable).toBe(true);
+    expect(oldIgnoreCheck.missingPermissions).toEqual([]);
+    expect(oldIgnoreCheck.error).toBeUndefined();
+
+    // Unprotected user with mapRoles -> passes.
+    const updatedConnector = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-alice",
+              username: "alice",
+              access: { view: true, manage: true, mapRoles: true },
+            },
+          ],
+        }),
+      },
+    );
+    const updatedCheck = await updatedConnector.check();
+    expect(updatedCheck.reachable).toBe(true);
+    expect(updatedCheck.missingPermissions).toEqual([]);
+
+    // Realm with only protected users falls back to the service account user.
+    const protectedOnlyOld = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-admin",
+              username: "admin",
+              access: { view: true, manage: false, mapRoles: false },
+            },
+          ],
+          serviceAccount: {
+            id: "u-svc",
+            username: "service-account-dopusk-service",
+            access: { view: true, manage: true, mapRoles: false },
+          },
+        }),
+      },
+    );
+    const protectedOnlyOldCheck = await protectedOnlyOld.check();
+    expect(protectedOnlyOldCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+
+    const protectedOnlyNew = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [
+            {
+              id: "u-admin",
+              username: "admin",
+              access: { view: true, manage: false, mapRoles: false },
+            },
+          ],
+          serviceAccount: {
+            id: "u-svc",
+            username: "service-account-dopusk-service",
+            access: { view: true, manage: true, mapRoles: true },
+          },
+        }),
+      },
+    );
+    const protectedOnlyNewCheck = await protectedOnlyNew.check();
+    expect(protectedOnlyNewCheck.reachable).toBe(true);
+    expect(protectedOnlyNewCheck.missingPermissions).toEqual([]);
+
+    // When /users listing omits access.mapRoles, check() fetches GET /users/{id} for the first unprotected user.
+    const listingWithoutMapRolesOld = createKeycloakConnector(
+      { connection: baseConnection, secrets },
+      {
+        fetch: mockFetch({
+          users: [{ id: "u-alice", username: "alice", access: { view: true, manage: true } }],
+          userDetails: {
+            "u-alice": {
+              id: "u-alice",
+              username: "alice",
+              access: { view: true, manage: true, mapRoles: false },
+            },
+          },
+        }),
+      },
+    );
+    const listingOldCheck = await listingWithoutMapRolesOld.check();
+    expect(listingOldCheck.missingPermissions.map(String)).toEqual(["users_map_roles"]);
+  });
+
+  it("does not read a deny on its own service account as a missing users_map_roles", async () => {
+    const protectedAccounts = Array.from({ length: 20 }, (_, index) => `u-admin-${index}`);
+    const check = (mapRolesGranted: boolean) => {
+      const listed = [...protectedAccounts, "u-alice"];
+      // As in dopusk-users-deny-protected, which here covers the service account too.
+      const accessOf = (id: string) =>
+        id === "u-alice"
+          ? { view: true, manage: true, mapRoles: mapRolesGranted }
+          : { view: true, manage: false, mapRoles: false };
+      const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+      return createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: "https://idp.example.com",
+            realm: "main",
+            clientId: "dopusk-service",
+          },
+          secrets: { clientSecretEnv: "super-secret-kc-client-value" },
+        },
+        {
+          fetch: async (input) => {
+            const url = new URL(String(input));
+            if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+              return json({ access_token: "tok-1", expires_in: 300 });
+            }
+            if (url.pathname === "/admin/serverinfo") return json(REAL_KEYCLOAK_SERVERINFO);
+            if (url.pathname === "/admin/realms/main") {
+              return json({ adminPermissionsEnabled: true });
+            }
+            if (url.pathname.endsWith("/users")) {
+              const first = Number(url.searchParams.get("first"));
+              const max = Number(url.searchParams.get("max"));
+              // Keycloak lists only access.manage; mapRoles comes with the account itself.
+              return json(
+                listed
+                  .slice(first, first + max)
+                  .map((id) => ({ id, access: { manage: accessOf(id).manage } })),
+              );
+            }
+            if (url.pathname.endsWith("/service-account-user")) return json({ id: "u-svc" });
+            if (url.searchParams.get("clientId") === "dopusk-service") {
+              return json([{ id: "client-svc", clientId: "dopusk-service" }]);
+            }
+            const [, id] = /\/users\/([^/]+)$/.exec(url.pathname) ?? [];
+            return json(id ? { id, access: accessOf(id) } : []);
+          },
+        },
+      ).check();
+    };
+
+    expect((await check(true)).missingPermissions).toEqual([]);
+    expect((await check(false)).missingPermissions.map(String)).toEqual(["users_map_roles"]);
+  });
+
+  it("stops probing users_map_roles once the service account lookup finds Keycloak unavailable", async () => {
+    const calls: string[] = [];
+    const protectedPage = Array.from({ length: 20 }, (_, index) => ({
+      id: `u-admin-${index}`,
+      access: { manage: false },
+    }));
+    const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+    const check = await createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "super-secret-kc-client-value" },
+      },
+      {
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          calls.push(`${url.pathname}${url.search}`);
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return json({ access_token: "tok-1", expires_in: 300 });
+          }
+          if (url.pathname === "/admin/serverinfo") return json(REAL_KEYCLOAK_SERVERINFO);
+          if (url.pathname === "/admin/realms/main") {
+            return json({ adminPermissionsEnabled: true });
+          }
+          if (url.searchParams.get("clientId") === "dopusk-service") {
+            return new Response("{}", { status: 500 });
+          }
+          if (url.pathname.endsWith("/users")) {
+            return json(
+              url.searchParams.get("first") === "0"
+                ? protectedPage
+                : [{ id: "u-alice", access: { manage: true } }],
+            );
+          }
+          if (url.pathname.endsWith("/users/u-alice")) {
+            return json({ id: "u-alice", access: { manage: true, mapRoles: false } });
+          }
+          return json([]);
+        },
+      },
+    ).check();
+
+    expect(check).toMatchObject({ reachable: false, error: { code: "system_unavailable" } });
+    expect({ missing: check.missingPermissions.map(String), lastCall: calls.at(-1) }).toEqual({
+      missing: [],
+      lastCall: "/admin/realms/main/clients?clientId=dopusk-service",
+    });
   });
 
   it("reports failure when admin probes return 401 after token refresh or unexpected status", async () => {

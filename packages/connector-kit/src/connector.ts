@@ -88,6 +88,7 @@ export const CONNECTION_CHECK_PERMISSIONS = [
   "policy_view",
   "policy_manage",
   "users_manage",
+  "users_map_roles",
 ] as const;
 export type ConnectionCheckPermission = (typeof CONNECTION_CHECK_PERMISSIONS)[number];
 

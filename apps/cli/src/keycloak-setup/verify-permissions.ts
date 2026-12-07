@@ -4,9 +4,11 @@ import {
   findCatalogClient,
   findPrivilegedTargets,
   findProtectedUsers,
+  grantsUserRoleMapping,
   loadRoleCatalog,
   type RoleCatalog,
   type SetupPermissionsOptions,
+  type SetupRunOptions,
   serviceClientMissing,
   type UserRepresentation,
 } from "./setup-permissions";
@@ -82,6 +84,13 @@ const ACCOUNT_PROBES: readonly {
     path: "/execute-actions-email",
     init: json("PUT", [MISSING_NAME]),
   },
+  // Empty list writes nothing even if wrongly let through; Keycloak still evaluates Users:map-roles first.
+  {
+    action: "map roles",
+    granted: 204,
+    path: "/role-mappings/realm",
+    init: json("POST", []),
+  },
 ];
 
 function forbiddenRoleTargets(catalog: RoleCatalog, forbiddenIds: Set<string>): RoleTarget[] {
@@ -138,12 +147,13 @@ async function removeProbeObjects(
 }
 
 // Signs in as the service client and tries what ADR-0002 allows it and what it denies. The role
-// probes map to a probe group the service client creates; the group, holding whatever a wrongly
-// granted probe mapped, and the probe account are deleted at the end.
+// probes map to a probe group and a probe account the service client creates; both, holding
+// whatever a wrongly granted probe mapped, are deleted at the end.
 export async function verifyKeycloakPermissions(
   admin: KeycloakAdminClient,
   signIn: SignIn,
   options: SetupPermissionsOptions,
+  run: SetupRunOptions = {},
 ): Promise<ProbeResult[]> {
   const catalog = await loadRoleCatalog(admin);
   const svcClient = findCatalogClient(catalog, options.serviceClientId);
@@ -161,6 +171,8 @@ export async function verifyKeycloakPermissions(
     options.protectedGroups ?? [],
     svcAccount.id,
   );
+  // A full run has just granted map-roles; --protect-only may run on a realm without it.
+  const mayMapRoles = !run.protectOnly || (await grantsUserRoleMapping(admin));
   const realm = await admin.expectOk<{ registrationAllowed?: boolean }>("");
   const secret = await admin.expectOk<{ value?: string }>(`/clients/${svcClient.id}/client-secret`);
   if (!secret.value) {
@@ -211,8 +223,9 @@ export async function verifyKeycloakPermissions(
 
     for (const { action, granted, path, init } of ACCOUNT_PROBES) {
       const name = `probe account: ${action}`;
-      if (account) await probe(name, granted, `/users/${account.id}${path}`, init);
-      else notSent(name, granted);
+      const expected = action === "map roles" && !mayMapRoles ? 403 : granted;
+      if (account) await probe(name, expected, `/users/${account.id}${path}`, init);
+      else notSent(name, expected);
     }
     for (const user of protectedUsers) {
       for (const { action, granted, path, init } of ACCOUNT_PROBES) {
@@ -243,17 +256,28 @@ export async function verifyKeycloakPermissions(
     );
 
     for (const role of roles) {
-      const name = `map ${role.label} to a group`;
+      const groupProbe = `map ${role.label} to a group`;
       if (!group) {
-        notSent(name, 403);
-        continue;
+        notSent(groupProbe, 403);
+      } else {
+        await probe(
+          groupProbe,
+          403,
+          `/groups/${group.id}/role-mappings/${role.mappingPath}`,
+          json("POST", [{ id: role.id, name: role.name }]),
+        );
       }
-      await probe(
-        name,
-        403,
-        `/groups/${group.id}/role-mappings/${role.mappingPath}`,
-        json("POST", [{ id: role.id, name: role.name }]),
-      );
+      const accountProbe = `map ${role.label} to an account`;
+      if (!account) {
+        notSent(accountProbe, 403);
+      } else {
+        await probe(
+          accountProbe,
+          403,
+          `/users/${account.id}/role-mappings/${role.mappingPath}`,
+          json("POST", [{ id: role.id, name: role.name }]),
+        );
+      }
     }
   } finally {
     await removeProbeObjects(admin, service, probeName);
