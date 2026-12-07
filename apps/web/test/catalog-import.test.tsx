@@ -1117,3 +1117,147 @@ describe("@dopusk/web catalog-import members step", () => {
     expect(within(summaryDifferentLevelRow).getByText("Access level not allowed")).toBeDefined();
   });
 });
+
+const CONFIRM_DUPLICATES = "Create separate people for possible duplicates";
+
+function duplicateOrphan(entitlementId: number, login: string, id: number, fullName: string) {
+  return {
+    entitlementId,
+    externalId: `gl-${login}`,
+    login,
+    reason: "possible_duplicate" as const,
+    candidate: { id, login, fullName },
+  };
+}
+
+const MIRA = duplicateOrphan(11, "mira.q", 7, "Mira Quinn");
+const NOOR = duplicateOrphan(12, "noor.a", 8, "Noor Adel");
+
+// Entitlement 11 lists two new people and Mira; entitlement 12 lists one new person and Noor.
+function renderDuplicateImport(entitlements: readonly number[]) {
+  const submissions: unknown[] = [];
+  mockServer.use(
+    http.get("*/api/me", () =>
+      HttpResponse.json(createMeResponse({ role: "admin", owns: [], adminCount: 2 })),
+    ),
+    http.get("*/api/admin/catalog/import/members/preview", ({ request }) => {
+      const ids = new URL(request.url).searchParams
+        .getAll("entitlement")
+        .flatMap((value) => value.split(","))
+        .map((value) => Number(value.replace(/[[\]"]/g, "")));
+      const rows = [
+        { entitlementId: 11, entitlementName: "Core Repository", count: 3, added: 2, held: MIRA },
+        { entitlementId: 12, entitlementName: "Docs Portal", count: 1, added: 1, held: NOOR },
+      ].filter((row) => ids.includes(row.entitlementId));
+      return HttpResponse.json({
+        snapshotAt: "2026-12-01T10:00:00.000Z",
+        snapshotMissing: false,
+        grants: rows.map(({ entitlementId, entitlementName, count }) => ({
+          entitlementId,
+          entitlementName,
+          count,
+          possibleDuplicates: 1,
+          perpetual: true,
+        })),
+        orphans: rows.map((row) => row.held),
+        newPeople: rows.reduce((total, row) => total + row.added, 0),
+        termRange: { perpetualCount: rows.length },
+      });
+    }),
+    http.post("*/api/admin/catalog/import/members/apply", async ({ request }) => {
+      submissions.push(await request.json());
+      return HttpResponse.json({
+        created: 3,
+        skipped: 0,
+        byEntitlement: [{ entitlementId: 11, created: 3, skipped: 0 }],
+        orphans: [MIRA],
+        emptyEntitlements: [],
+      });
+    }),
+    ...createCatalogAdminDevHandlers(),
+  );
+
+  const query = entitlements.map((id) => `&entitlement=${id}`).join("");
+  const history = createMemoryHistory({
+    initialEntries: [`/admin/import?step=members&system=gitlab${query}`],
+  });
+  const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return submissions;
+}
+
+const countOf = (label: string) => screen.queryByText(label)?.nextElementSibling?.textContent;
+const peopleCounts = () => [
+  countOf("People to create"),
+  countOf("Held back as possible duplicates"),
+];
+
+function importThroughDialog(title: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Import members" }));
+  const dialog = screen.getByRole("alertdialog");
+  expect(within(dialog).queryByText(title)).not.toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Import members" }));
+}
+
+describe("@dopusk/web catalog-import possible duplicates", () => {
+  it("shows the candidate and leaves duplicates out unless the admin chooses otherwise", async () => {
+    const submissions = renderDuplicateImport([11]);
+
+    const row = await screen.findByRole("row", { name: /mira\.q/ });
+    expect(peopleCounts()).toEqual(["2", "1"]);
+    expect(within(row).queryByText("Possible duplicate")).not.toBeNull();
+    expect(within(row).queryByRole("link", { name: "Mira Quinn" })?.getAttribute("href")).toBe(
+      "/people/7",
+    );
+    expect(
+      screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }).getAttribute("aria-checked"),
+    ).toBe("false");
+
+    importThroughDialog("Import 3 access grants?");
+
+    await waitFor(() => expect(submissions).toEqual([{ entitlementIds: [11] }]));
+    const reported = await screen.findByRole("row", { name: /mira\.q/ });
+    expect(within(reported).queryByRole("link", { name: "Mira Quinn" })).not.toBeNull();
+  });
+
+  it("sends the confirmation and counts the extra people and grants once chosen", async () => {
+    const submissions = renderDuplicateImport([11]);
+
+    await screen.findByRole("row", { name: /mira\.q/ });
+    expect(peopleCounts()).toEqual(["2", "1"]);
+    fireEvent.click(screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }));
+    expect(peopleCounts()).toEqual(["3", "0"]);
+    expect(screen.queryByText("Grants to create: 4, resources: 1")).not.toBeNull();
+
+    importThroughDialog("Import 4 access grants?");
+
+    await waitFor(() =>
+      expect(submissions).toEqual([{ entitlementIds: [11], createPossibleDuplicates: true }]),
+    );
+  });
+
+  it("counts people for the selected resources and drops a confirmation of another list", async () => {
+    renderDuplicateImport([11, 12]);
+
+    await screen.findByRole("row", { name: /mira\.q/ });
+    expect(peopleCounts()).toEqual(["3", "2"]);
+    const docs = () => screen.getByRole("checkbox", { name: "Select resource: Docs Portal" });
+
+    fireEvent.click(docs());
+    await waitFor(() => expect(peopleCounts()).toEqual(["2", "1"]));
+    fireEvent.click(screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }));
+    expect(peopleCounts()).toEqual(["3", "0"]);
+
+    fireEvent.click(docs());
+    await waitFor(() => expect(peopleCounts()).toEqual(["3", "2"]));
+    expect(
+      screen.getByRole("checkbox", { name: CONFIRM_DUPLICATES }).getAttribute("aria-checked"),
+    ).toBe("false");
+  });
+});
