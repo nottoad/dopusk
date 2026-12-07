@@ -202,7 +202,7 @@ function resolveAccountSourceState(
     if (hasAccountDirectory && row.system_has_account_snapshot && !row.snapshot_has_membership) {
       return "not_in_system";
     }
-    return accountDisabledAt !== null ? "disabled_by_dopusk" : undefined;
+    return undefined;
   }
   const snapshotEnabled = extractSnapshotEnabled(row.snapshot_attrs);
   if (accountDisabledAt !== null) {
