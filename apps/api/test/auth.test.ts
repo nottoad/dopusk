@@ -282,6 +282,7 @@ interface ClaimOidcExchangeProfile {
   sub: string;
   email: string;
   emailVerified?: boolean;
+  name?: string | null;
   idTokenClaims?: Record<string, unknown>;
   accessTokenClaims?: Record<string, unknown>;
   userInfoClaims?: Record<string, unknown>;
@@ -360,7 +361,7 @@ function startClaimOidcProvider() {
               iat: issuedAt,
               exp: issuedAt + 120,
               nonce,
-              name: "Claim Test User",
+              ...(profile.name === null ? {} : { name: profile.name ?? "Claim Test User" }),
             },
             profile.wrongSigningKey ? wrongPrivateKey : privateKey,
           );
@@ -487,6 +488,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     secondEmailTrust?: "claim" | "always" | "never";
     secondRequire?: { claim: string; anyOf: string[] };
     bootstrapAdmin?: string;
+    nameFormat?: "lastFirst" | "firstLast";
   }) {
     const primaryIssuer = opts.workspaceIssuer ?? opts.customIssuer;
     const providers = [
@@ -544,6 +546,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           "  - code: keycloak",
           "    name: Keycloak",
           "    type: keycloak",
+          ...(opts.nameFormat ? ["    connection:", `      nameFormat: ${opts.nameFormat}`] : []),
           ...(opts.multiple ? ["  - code: second", "    name: Second", "    type: keycloak"] : []),
         ].join("\n"),
       },
@@ -563,6 +566,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     secondEmailTrust?: "claim" | "always" | "never";
     secondRequire?: { claim: string; anyOf: string[] };
     bootstrapAdmin?: string;
+    nameFormat?: "lastFirst" | "firstLast";
     database?: TestDatabase;
   }) {
     const database = opts.database ?? testDb;
@@ -580,6 +584,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         secondEmailTrust: opts.secondEmailTrust,
         secondRequire: opts.secondRequire,
         bootstrapAdmin: opts.bootstrapAdmin,
+        nameFormat: opts.nameFormat,
       });
       const capturedLogs: string[] = [];
       const logger = {
@@ -3106,6 +3111,377 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       }
     } finally {
       await provider.stop();
+    }
+  }, 60_000);
+
+  it("syncs verified email and full name on OIDC sign-in, keeps /api/me consistent, survives conflicts, and ignores secondary providers", async () => {
+    const primaryProvider = startClaimOidcProvider();
+    const secondaryProvider = startClaimOidcProvider();
+    try {
+      const srv = await startTestServer({
+        registration: "closed",
+        customIssuer: primaryProvider.issuer,
+        multiple: true,
+        secondIssuer: secondaryProvider.issuer,
+        secondSystem: true,
+        secondEmailTrust: "claim",
+      });
+      try {
+        const signInWith = async (
+          providerId: "custom" | "second",
+          providerHandle: ReturnType<typeof startClaimOidcProvider>,
+          profile: ClaimOidcExchangeProfile,
+        ) => {
+          const jar = new CookieJar();
+          const init = await fetch(`${srv.baseUrl}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: srv.baseUrl },
+            body: JSON.stringify({
+              provider: providerId,
+              callbackURL: "/",
+              errorCallbackURL: "/login",
+            }),
+            redirect: "manual",
+          });
+          expect(init.status).toBe(200);
+          jar.updateFromResponse(init);
+          const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+          const callbackUrl = providerHandle.callbackUrl(authorizeUrl, profile);
+          const callback = await fetch(callbackUrl, {
+            headers: { cookie: jar.header() },
+            redirect: "manual",
+          });
+          expect(callback.status).toBe(302);
+          jar.updateFromResponse(callback);
+          return {
+            location: requireValue(callback.headers.get("location"), "Sign-in redirect"),
+            hasSession: jar.has("better-auth.session_token"),
+            cookieHeader: jar.header(),
+          };
+        };
+
+        const profileEventsFor = (personId: string) =>
+          ownerDb
+            .selectFrom("audit_event")
+            .selectAll()
+            .where("action", "=", "person.updated")
+            .where("object_type", "=", "person")
+            .where("object_id", "=", personId)
+            .orderBy("id")
+            .execute();
+
+        const person = await ownerDb
+          .insertInto("person")
+          .values({
+            login: "signin.sync",
+            full_name: "Old Signin",
+            email: null,
+            kind: "employee",
+            status: "active",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await ownerDb
+          .insertInto("external_account")
+          .values({
+            system_id: keycloakSystemId,
+            external_id: "oidc-sync-sub-1",
+            login: "signin.sync",
+            person_id: person.id,
+            created_by_dopusk: true,
+          })
+          .execute();
+        const conflictingHolder = await ownerDb
+          .insertInto("person")
+          .values({
+            login: "signin.conflict",
+            full_name: "Taken Holder",
+            email: "taken.signin@example.com",
+            kind: "employee",
+            status: "active",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+
+        // 1. First sign-in fills missing email and syncs full_name using default lastFirst format.
+        const first = await signInWith("custom", primaryProvider, {
+          sub: "oidc-sync-sub-1",
+          email: "Late.Signin@Example.com",
+          emailVerified: true,
+          name: "Anna Ivanova",
+          idTokenClaims: { given_name: "Anna", family_name: "Ivanova" },
+        });
+        expect(first.location).toBe("/");
+        expect(first.hasSession).toBe(true);
+
+        const afterFirst = await ownerDb
+          .selectFrom("person")
+          .select(["email", "full_name"])
+          .where("id", "=", person.id)
+          .executeTakeFirstOrThrow();
+        expect(afterFirst).toEqual({
+          email: "late.signin@example.com",
+          full_name: "Ivanova Anna",
+        });
+        const extAfterFirst = await ownerDb
+          .selectFrom("external_account")
+          .select("synced_email")
+          .where("system_id", "=", keycloakSystemId)
+          .where("external_id", "=", "oidc-sync-sub-1")
+          .executeTakeFirstOrThrow();
+        expect(extAfterFirst.synced_email).toBe("late.signin@example.com");
+
+        const meAfterFirst = meResponseSchema.parse(
+          await (
+            await fetch(`${srv.baseUrl}/api/me`, { headers: { cookie: first.cookieHeader } })
+          ).json(),
+        );
+        expect(meAfterFirst.email).toBe("late.signin@example.com");
+        expect(meAfterFirst.person.fullName).toBe("Ivanova Anna");
+
+        const eventsAfterFirst = await profileEventsFor(person.id);
+        expect(eventsAfterFirst).toHaveLength(1);
+        expect(eventsAfterFirst[0]).toMatchObject({
+          actor_kind: "system",
+          actor_login: "system",
+          details: {
+            login: "signin.sync",
+            source: "oidc_sign_in",
+            systemCode: "keycloak",
+            accountExternalId: "oidc-sync-sub-1",
+            before: { email: null, fullName: "Old Signin" },
+            after: { email: "late.signin@example.com", fullName: "Ivanova Anna" },
+          },
+        });
+
+        // 2. Repeat sign-in with identical claims writes zero audit events.
+        const repeatSame = await signInWith("custom", primaryProvider, {
+          sub: "oidc-sync-sub-1",
+          email: "late.signin@example.com",
+          emailVerified: true,
+          name: "Anna Ivanova",
+          idTokenClaims: { given_name: "Anna", family_name: "Ivanova" },
+        });
+        expect(repeatSame.hasSession).toBe(true);
+        expect(await profileEventsFor(person.id)).toHaveLength(1);
+
+        // 3. Verified email and name change updates person, auth_user, and /api/me.
+        const moved = await signInWith("custom", primaryProvider, {
+          sub: "oidc-sync-sub-1",
+          email: "Moved.Signin@Example.com",
+          emailVerified: true,
+          name: "Anna Petrova",
+          idTokenClaims: { given_name: "Anna", family_name: "Petrova" },
+        });
+        expect(moved.hasSession).toBe(true);
+
+        const afterMoved = await ownerDb
+          .selectFrom("person")
+          .select(["email", "full_name"])
+          .where("id", "=", person.id)
+          .executeTakeFirstOrThrow();
+        expect(afterMoved).toEqual({
+          email: "moved.signin@example.com",
+          full_name: "Petrova Anna",
+        });
+        const authAfterMoved = await ownerDb
+          .selectFrom("auth_user")
+          .select(["email", "email_verified", "name"])
+          .where("person_id", "=", person.id)
+          .executeTakeFirstOrThrow();
+        expect(authAfterMoved).toEqual({
+          email: "moved.signin@example.com",
+          email_verified: true,
+          name: "Petrova Anna",
+        });
+        const meAfterMoved = meResponseSchema.parse(
+          await (
+            await fetch(`${srv.baseUrl}/api/me`, { headers: { cookie: moved.cookieHeader } })
+          ).json(),
+        );
+        expect(meAfterMoved.email).toBe("moved.signin@example.com");
+        expect(meAfterMoved.person.fullName).toBe("Petrova Anna");
+        expect(await profileEventsFor(person.id)).toHaveLength(2);
+
+        // 4. Unverified email never replaces or clears person/auth_user email, while name still syncs.
+        const unverified = await signInWith("custom", primaryProvider, {
+          sub: "oidc-sync-sub-1",
+          email: "unverified.signin@example.com",
+          emailVerified: false,
+          name: "Anna Sidorova",
+          idTokenClaims: { given_name: "Anna", family_name: "Sidorova" },
+        });
+        expect(unverified.hasSession).toBe(true);
+        expect(
+          await ownerDb
+            .selectFrom("person")
+            .select(["email", "full_name"])
+            .where("id", "=", person.id)
+            .executeTakeFirstOrThrow(),
+        ).toEqual({
+          email: "moved.signin@example.com",
+          full_name: "Sidorova Anna",
+        });
+        const meAfterUnverified = meResponseSchema.parse(
+          await (
+            await fetch(`${srv.baseUrl}/api/me`, { headers: { cookie: unverified.cookieHeader } })
+          ).json(),
+        );
+        expect(meAfterUnverified.email).toBe("moved.signin@example.com");
+        expect(meAfterUnverified.person.fullName).toBe("Sidorova Anna");
+        const eventsAfterUnverified = await profileEventsFor(person.id);
+        expect(eventsAfterUnverified).toHaveLength(3);
+        expect(eventsAfterUnverified[2]?.details).toMatchObject({
+          before: { fullName: "Petrova Anna" },
+          after: { fullName: "Sidorova Anna" },
+        });
+
+        // 5. Verified email already held by another employee does not fail sign-in and still syncs name.
+        const conflict = await signInWith("custom", primaryProvider, {
+          sub: "oidc-sync-sub-1",
+          email: "taken.signin@example.com",
+          emailVerified: true,
+          name: "Anna Kuznetsova",
+          idTokenClaims: { given_name: "Anna", family_name: "Kuznetsova" },
+        });
+        expect(conflict.location).toBe("/");
+        expect(conflict.hasSession).toBe(true);
+        expect(
+          await ownerDb
+            .selectFrom("person")
+            .select(["email", "full_name"])
+            .where("id", "=", person.id)
+            .executeTakeFirstOrThrow(),
+        ).toEqual({
+          email: "moved.signin@example.com",
+          full_name: "Kuznetsova Anna",
+        });
+        expect(
+          (
+            await ownerDb
+              .selectFrom("person")
+              .select("email")
+              .where("id", "=", conflictingHolder.id)
+              .executeTakeFirstOrThrow()
+          ).email,
+        ).toBe("taken.signin@example.com");
+        const meAfterConflict = meResponseSchema.parse(
+          await (
+            await fetch(`${srv.baseUrl}/api/me`, { headers: { cookie: conflict.cookieHeader } })
+          ).json(),
+        );
+        expect(meAfterConflict.email).toBe("moved.signin@example.com");
+        expect(meAfterConflict.person.fullName).toBe("Kuznetsova Anna");
+        expect(await profileEventsFor(person.id)).toHaveLength(4);
+
+        // 6. Secondary provider (system !== auth.identitySystem) never overwrites person profile.
+        const secondLink = await signInWith("second", secondaryProvider, {
+          sub: "second-sync-sub-1",
+          email: "moved.signin@example.com",
+          emailVerified: true,
+          name: "Wrong Secondary Name",
+          idTokenClaims: { given_name: "Wrong", family_name: "Secondary" },
+        });
+        expect(secondLink.hasSession).toBe(true);
+        const secondChanged = await signInWith("second", secondaryProvider, {
+          sub: "second-sync-sub-1",
+          email: "secondary.other@example.com",
+          emailVerified: true,
+          name: "Still Wrong Name",
+          idTokenClaims: { given_name: "Still", family_name: "Wrong" },
+        });
+        expect(secondChanged.hasSession).toBe(true);
+        expect(
+          await ownerDb
+            .selectFrom("person")
+            .select(["email", "full_name"])
+            .where("id", "=", person.id)
+            .executeTakeFirstOrThrow(),
+        ).toEqual({
+          email: "moved.signin@example.com",
+          full_name: "Kuznetsova Anna",
+        });
+        expect(await profileEventsFor(person.id)).toHaveLength(4);
+      } finally {
+        await srv.stop();
+      }
+
+      // 7. Respects firstLast nameFormat (including with require -> getIdTokenProfile) and name-only fallback.
+      const firstLastSrv = await startTestServer({
+        registration: "open",
+        customIssuer: primaryProvider.issuer,
+        nameFormat: "firstLast",
+        require: { claim: "groups_direct", anyOf: ["platform/dopusk"] },
+      });
+      try {
+        const signInCustom = async (profile: ClaimOidcExchangeProfile) => {
+          const jar = new CookieJar();
+          const init = await fetch(`${firstLastSrv.baseUrl}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: firstLastSrv.baseUrl },
+            body: JSON.stringify({
+              provider: "custom",
+              callbackURL: "/",
+              errorCallbackURL: "/login",
+            }),
+            redirect: "manual",
+          });
+          expect(init.status).toBe(200);
+          jar.updateFromResponse(init);
+          const authorizeUrl = new URL(((await init.json()) as { url: string }).url);
+          const callbackUrl = primaryProvider.callbackUrl(authorizeUrl, profile);
+          const callback = await fetch(callbackUrl, {
+            headers: { cookie: jar.header() },
+            redirect: "manual",
+          });
+          expect(callback.status).toBe(302);
+          jar.updateFromResponse(callback);
+          return { hasSession: jar.has("better-auth.session_token"), cookieHeader: jar.header() };
+        };
+
+        const firstSignIn = await signInCustom({
+          sub: "oidc-firstlast-sub",
+          email: "boris.volkov@example.com",
+          emailVerified: true,
+          name: "Fallback Ignored",
+          idTokenClaims: {
+            groups_direct: ["platform/dopusk"],
+            given_name: "Boris",
+            family_name: "Volkov",
+          },
+        });
+        expect(firstSignIn.hasSession).toBe(true);
+        const meFirst = meResponseSchema.parse(
+          await (
+            await fetch(`${firstLastSrv.baseUrl}/api/me`, {
+              headers: { cookie: firstSignIn.cookieHeader },
+            })
+          ).json(),
+        );
+        expect(meFirst.person.fullName).toBe("Boris Volkov");
+
+        // Fallback to normalized `name` claim when given_name/family_name are omitted.
+        const fallbackSignIn = await signInCustom({
+          sub: "oidc-firstlast-sub",
+          email: "boris.volkov@example.com",
+          emailVerified: true,
+          name: "  Boris   Volkov-Renamed  ",
+          idTokenClaims: { groups_direct: ["platform/dopusk"] },
+        });
+        expect(fallbackSignIn.hasSession).toBe(true);
+        const meFallback = meResponseSchema.parse(
+          await (
+            await fetch(`${firstLastSrv.baseUrl}/api/me`, {
+              headers: { cookie: fallbackSignIn.cookieHeader },
+            })
+          ).json(),
+        );
+        expect(meFallback.person.fullName).toBe("Boris Volkov-Renamed");
+      } finally {
+        await firstLastSrv.stop();
+      }
+    } finally {
+      await Promise.all([primaryProvider.stop(), secondaryProvider.stop()]);
     }
   }, 60_000);
 });
