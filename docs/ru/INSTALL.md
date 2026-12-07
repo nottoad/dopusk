@@ -327,6 +327,35 @@ HTTPS-соединения к `oauth2.googleapis.com` и `admin.googleapis.com`.
 прямые участники. Порядок ротации ключа описан в
 [ADR-0005](../adr/0005-google-workspace-service-account.md).
 
+### GitHub
+
+dopusk подключается к GitHub через GitHub App, установленный на целевую организацию, и никогда — через personal access token ([ADR-0006](../adr/0006-github-app.md), англ.). Выдайте App разрешение организации **Members: read** для снимков и импорта либо **Members: write**, если dopusk также выдаёт и отзывает членство. Процесс `worker` подписывает запросы закрытым ключом App и сам запрашивает токены установки (installation token).
+
+- `connection.org` — логин организации.
+- Задайте `connection.appId` (числовой ID App) или `connection.clientId` (client ID App): требуется ровно одно из двух, и `worker` использует его как issuer своего JWT для аутентификации.
+- `connection.installationId` необязателен. `worker` всегда находит установку (installation) организации; если ID задан, он дополнительно проверяет, что установка совпадает, иначе завершается ошибкой `system_denied`, — так подключение закрепляется за одной установкой App. [Как найти installation ID](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
+- `connection.scope.teams` ограничивает команды, которыми может управлять dopusk: опустите его для всех команд, задайте `[]`, чтобы не управлять ни одной. `scope.org: false` исключает объект членства в организации, сохраняя каталог учётных записей; `scope.org: true` нужен, чтобы выдавать и отзывать прямое членство в организации и чтобы оффбординг отключал учётные записи в организации. `connection.protectedAccounts` и `connection.import.excludeTeams` / `excludeAccounts` защищают и пропускают учётные записи и команды так же, как в других коннекторах. `connection.baseUrl` по умолчанию — `https://api.github.com`.
+- Храните закрытый ключ RSA App (PEM) в Secret `worker` под переменной из `secrets.privateKeyEnv`; при установке через Helm это Secret с именем из `secrets.worker.existingSecret`. Срок действия ключа не ограничен: для ротации замените секрет, перезапустите `worker`, проверьте связь и отзовите прежний ключ в GitHub.
+
+```yaml
+systems:
+  - code: github
+    name: GitHub
+    type: github
+    connection:
+      baseUrl: https://api.github.com
+      org: example
+      appId: 123456
+      installationId: 654321
+      scope:
+        teams: [platform]
+    secrets:
+      privateKeyEnv: DOPUSK_GITHUB_KEY
+    reconcileCeiling: observe
+```
+
+Начните с потолка `observe`. У членства в GitHub нет поля срока действия, поэтому остановленный `worker` откладывает отзыв выданных на срок доступов до своего запуска. Пути получения доступа мимо dopusk, которые нужно проверить до включения `enforce`, перечислены в [руководстве по внедрению](../ADOPTION.md#github) (англ.).
+
 ### 4. Секреты
 
 Три Secret из таблицы выше должны существовать в namespace релиза до первой установки или синхронизации: Job `migrate` — это pre-install-хук, он стартует раньше каждого обычного ресурса релиза и ждал бы Secret, которого ещё нет. Есть два способа; используйте один из них.
@@ -468,6 +497,44 @@ kubectl -n dopusk logs -l job-name=dopusk-migrate --prefix --tail=-1
 - В разделе **Системы** нажмите **Проверить связь** для Keycloak и GitLab. После успешной проверки нажмите **Обновить снимок** и дождитесь появления времени снимка.
 - Администраторов двое.
 - С включённой почтой: `worker` в состоянии Ready, и тестовая заявка даёт письмо «Заявка подана» ([Почта](#почта)).
+
+## Подключение целевой базы PostgreSQL
+
+Используйте PostgreSQL 16 или новее и выделенный логин для `worker`. Каждая запись типа `postgres` охватывает один кластер. Настройку выполняет администратор кластера с помощью групповых ролей, привилегии которых поддерживает инсталляция:
+
+```sql
+CREATE ROLE app_ro NOLOGIN;
+GRANT SELECT ON reporting.summary TO app_ro;
+CREATE ROLE dopusk_conn LOGIN CREATEROLE;
+GRANT app_ro TO dopusk_conn WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT pg_signal_backend TO dopusk_conn WITH INHERIT TRUE, SET FALSE;
+```
+
+Аутентификацию для `dopusk_conn` настройте отдельно. Сохраните строку подключения `dopusk_conn` к PostgreSQL в Secret `worker` и передайте ключ через `worker.extraEnv` или `worker.extraEnvFrom`. Подключайтесь напрямую к одной базе кластера или через pooler в режиме session, чтобы `worker` мог удерживать advisory lock при завершении сессий. Используйте `sslmode=verify-full` с доверенным CA цели. Разрешите исходящий трафик `worker` до цели в NetworkPolicy инсталляции. Держите URL вне файла конфигурации и вне окружения API и миграции.
+
+```yaml
+systems:
+  - code: pg-dev
+    name: Development database
+    type: postgres
+    connection:
+      accounts: personal
+      roles: [app_ro]
+      accountRoles: []
+      adoptExisting: false
+      protectedAccounts: [app_service]
+    secrets:
+      urlEnv: DOPUSK_PG_DEV_URL
+    reconcileCeiling: observe
+```
+
+Выполните обычный шаг миграции, чтобы зарегистрировать систему. В разделе **«Системы»** нажмите **«Проверить связь»**, изучите предупреждения и обновите снимок. Включайте в `roles` только роли с правом чтения. Проверка помечает права записи на таблицы и колонки в базе, названной в URL. Если роль используется и в других базах кластера, проверьте её права там отдельно. Записи каталога используют точное имя групповой роли, не более 63 символов ASCII. Имя начинается с буквы или подчёркивания и может содержать цифры, точки и дефисы.
+
+Настройте персональный вход в PostgreSQL методом аутентификации, которому не нужен пароль роли: сертификатами, LDAP или GSSAPI. Внешнюю идентичность привяжите к логину dopusk в нижнем регистре. Персональные логины подчиняются тем же правилам именования, что и групповые роли. Развёртывание с только парольной аутентификацией PostgreSQL не может использовать новые персональные роли. См. [ADR-0004](../adr/0004-database-access.md).
+
+Задайте `accounts: jit`, чтобы создавать учётные записи с `NOLOGIN` и включать вход на время выдачи. Включая JIT на существующей цели, сначала переведите существующие персональные роли без управляемого доступа в `NOLOGIN` и завершите их сессии. Чтобы принять существующую персональную роль, включите `adoptExisting`, дайте `dopusk_conn` `ADMIN OPTION` с `INHERIT FALSE, SET FALSE` на этой роли и подготовьте её аутентификацию отдельно. Коннектор должен быть единственным членом этой роли. Принятая роль без выдачи стартует с `NOLOGIN`.
+
+Используйте `accountRoles` для существующих ролей аутентификации без доступа к данным. Эти роли и список запрашиваемых групп `roles` не пересекаются. Дайте коннектору `ADMIN OPTION` на каждую роль аутентификации с `INHERIT FALSE, SET FALSE`, как для групп доступа. Для аутентификации AWS RDS IAM задайте `accountRoles: [rds_iam]` и включите RDS IAM authentication на кластере. В IAM разрешите `rds-db:connect` для каждого человека и его точного логина PostgreSQL. dopusk добавляет членство в SQL при создании учётной записи. [Аутентификация в AWS RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
 
 ## Подключение кластера Kubernetes
 
@@ -708,6 +775,7 @@ notify:
 | `item.approved` | Позиция заявки согласована |
 | `item.rejected` | Позиция заявки отклонена |
 | `grant.active` | Доступ выдан и действует в целевой системе |
+| `grant.level_change_failed` | Запрошенное изменение уровня доступа выдачи не удалось |
 | `grant.failed` | Выдача доступа не удалась |
 | `revoke.failed` | Отзыв доступа не удался |
 | `grant.expiry_reminder` | Срок доступа подходит к концу |
@@ -717,8 +785,13 @@ notify:
 | `drift.detected` | Обнаружен drift между ожидаемым и фактическим доступом |
 | `drift.extra_removed` | Лишний внешний доступ снят приведением (`enforce`) |
 | `drift.regrant_failed` | Не удалось восстановить отсутствующий ожидаемый доступ при приведении (`enforce`) |
+| `drift.account_enabled` | Привязанная учётная запись снова включена по записи расхождения состояния учётной записи |
+| `drift.account_disabled` | Привязанная учётная запись отключена по записи расхождения состояния учётной записи |
+| `drift.account_failed` | Включение или отключение привязанной учётной записи по записи расхождения состояния учётной записи завершилось окончательной ошибкой или исчерпало попытки |
 | `secret.expiring` | Секрет коннектора системы скоро истечёт |
 | `secret.rejected` | Секрет коннектора системы отклонён целевой системой |
+| `vpn.device_created` | Устройство VPN создано для заказа профиля в браузере (только письмо; никогда не маршрутизируется в канал уведомлений) |
+| `vpn.profile_failed` | Профиль VPN не доставлен по почте; недоставленное устройство отозвано |
 | `role.granted` | Роль администратора выдана в панели |
 | `role.removed` | Роль администратора снята в панели |
 | `role.first_admin` | Первый администратор создан при входе |
@@ -735,6 +808,7 @@ notify:
 | `item.cancelled_retired` | Ожидающая позиция заявки отменена, потому что доступ выведен из оборота |
 | `extension.cancelled_retired` | Ожидающее продление отменено, потому что доступ выведен из оборота |
 | `extension.cancelled_grant_revoked` | Ожидающее продление отменено, потому что доступ отозван |
+| `item.cancelled_grant_revoked` | Ожидающая позиция заявки отменена, потому что доступ отозван |
 | `request.submitted` | Подтверждение отправки заявки (только письмо; никогда не маршрутизируется в канал уведомлений) |
 
 ## Почта
@@ -917,9 +991,11 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.providers[].type` | `oidc` | Протокол входа; поддерживается только `oidc` |
 | `auth.providers[].system` | не задано | Необязательная система, чьи внешние аккаунты соответствуют идентификаторам пользователей провайдера |
 | `auth.providers[].hostedDomain` | не задано | Если указан домен для входа, проверенный ID-токен должен содержать совпадающий claim `hd` |
+| `auth.providers[].require` | не задано | Условие входа, проверяемое при каждом входе: `claim` (имя claim в проверенном ID-токене) и `anyOf` (допустимые строковые значения). Токен без подходящего значения отклоняется с `membership_required` (см. [шаг 2](#2-realm-keycloak)) |
 | `auth.providers[].scopes` | `[openid, profile, email]` | Области доступа OIDC, которые запрашиваются при входе |
 | `auth.providers[].clientId` | `dopusk-web` | Клиент входа OIDC |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Имя переменной, которая держит секрет клиента входа |
+| `auth.providers[].emailTrust` | `claim` | Считаются ли адреса почты провайдера подтверждёнными: `claim` (только при `email_verified: true`), `always` или `never` (см. [шаг 2](#2-realm-keycloak)) |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Имя переменной, которая держит секрет сессии |
 | `auth.identitySystem` | `keycloak` | Основная система для онбординга; должна совпадать с одним из `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |

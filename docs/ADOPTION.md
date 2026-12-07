@@ -204,6 +204,8 @@ service client, the account is protected, or an external user store rejects the
 write), dopusk still removes the group membership and reports `unmanaged_access`
 instead of marking the grant revoked.
 
+Offboarding removes every direct role of the account. Once the account is disabled, dopusk removes each realm and client role assigned to it directly, whatever catalog item it belongs to, except the realm default role with its composition and the roles listed in `connection.directRoles.keep`. The removed roles are listed on the offboarding step, in the audit event of the account step, and in the worker log (`connector-keycloak`, `Removed direct Keycloak roles on offboarding`). A role Keycloak refuses to remove stays on the account and is shown as remaining with its reason; the others are still removed, and **Retry** repeats the attempt. `systems[].offboardingUnmanagedAccess: keep` (per system) and `connection.directRoles.mode: ignore` (per Keycloak connection) leave every direct role in place. Removed roles are not restored by reactivating the person: request the access through a catalog item again. An account that holds a `realm-management` role is never disabled, so its direct roles stay too.
+
 What dopusk leaves untouched on revocation:
 
 - the realm default role (`default-roles-<realm>`, identified by its role ID in
