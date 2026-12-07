@@ -266,7 +266,10 @@ systems:
       reqPromise = createRequest(
         reqDb,
         aliceActor,
-        { items: [{ entitlementId: ent1Id, perpetual: true }] },
+        {
+          justification: "Need access for lock-order test",
+          items: [{ entitlementId: ent1Id, perpetual: true }],
+        },
         { config, clock, notify: async () => {} },
       ).finally(() => {
         reqSettled = true;
@@ -313,7 +316,10 @@ systems:
           }),
         ),
         bobActor,
-        { items: [{ entitlementId: ent2Id, perpetual: true }] },
+        {
+          justification: "Need access for lock-order test",
+          items: [{ entitlementId: ent2Id, perpetual: true }],
+        },
         { config, clock, notify: async () => {} },
       );
       const reqOutcome = Promise.allSettled([reqPromise]);

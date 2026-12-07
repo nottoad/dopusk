@@ -283,7 +283,7 @@ systems:
           kind: "account",
           externalId: "gl-race-bob",
           name: "gl.race.bob",
-          attrs: { login: "gl.race.bob", email: "drift.race.bob@example.com", enabled: true },
+          attrs: { login: "gl.race.bob", enabled: true },
         },
       ],
       membersByGroup: new Map([
@@ -563,7 +563,7 @@ systems:
     }
   }, 30_000);
 
-  it("re-checks the external account link under lock if unlinked concurrently", async () => {
+  it("rejects acceptDrift with account_missing after a concurrent unlink commits", async () => {
     const unlinkDb = openNamedDb(tdb.appUrl, "accept-recheck-unlink", { lockTimeoutMs: 5_000 });
     const acceptDb = openNamedDb(tdb.appUrl, "accept-recheck-accept", { lockTimeoutMs: 5_000 });
     const pause = createGate();
@@ -628,11 +628,30 @@ systems:
     const acceptDb = openNamedDb(tdb.appUrl, "accept-retry-writer", { lockTimeoutMs: 5_000 });
     const snapshotDb = openNamedDb(tdb.appUrl, "accept-retry-snapshot", { lockTimeoutMs: 5_000 });
     const pause = createGate();
+    let driftEventLocks = 0;
     let acceptPromise: ReturnType<typeof acceptDrift> | undefined;
+
+    const countAndPauseFirstDriftLock: KyselyPlugin = {
+      transformQuery({ node }) {
+        if (node.kind === "SelectQueryNode") {
+          const serialized = JSON.stringify(node);
+          if (
+            serialized.includes('"name":"drift_event"') &&
+            serialized.includes('"modifier":"ForUpdate"')
+          ) {
+            driftEventLocks += 1;
+          }
+        }
+        return node;
+      },
+      async transformResult({ result }) {
+        return result;
+      },
+    };
 
     try {
       acceptPromise = acceptDrift(
-        acceptDb.withPlugin(
+        acceptDb.withPlugin(countAndPauseFirstDriftLock).withPlugin(
           pauseOnceOnLock([{ table: "drift_event", modifiers: ["ForUpdate"] }], async () => {
             pause.markPaused();
             await pause.gate;
@@ -702,9 +721,12 @@ systems:
 
       pause.release();
       expect(await acceptOutcome).toMatchObject([
-        { status: "fulfilled", value: { drift: { resolution: "accepted" } } },
+        {
+          status: "fulfilled",
+          value: { drift: { person: { id: Number(carolId) }, resolution: "accepted" } },
+        },
       ]);
-      expect(carolId).toBeTruthy();
+      expect(driftEventLocks).toBe(2);
     } finally {
       pause.release();
       await Promise.allSettled([acceptPromise]);

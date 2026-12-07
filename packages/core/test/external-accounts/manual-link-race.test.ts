@@ -144,9 +144,7 @@ systems:
       ).id;
 
     const adminId = await insertPerson("link.admin");
-    aliceId = await insertPerson("link.alice");
     bobId = await insertPerson("link.bob");
-    carolId = await insertPerson("link.carol");
     adminActor = {
       kind: "user",
       userId: "u-link-admin",
@@ -199,7 +197,7 @@ systems:
           kind: "account",
           externalId: "gl-bob",
           name: "gl.bob",
-          attrs: { login: "gl.bob", email: "link.bob@example.com", enabled: true },
+          attrs: { login: "gl.bob", enabled: true },
         },
         {
           kind: "account",
@@ -233,6 +231,10 @@ systems:
     aliceAccountId = byExtId.get("gl-alice") ?? "";
     bobAccountId = byExtId.get("gl-bob") ?? "";
     carolAccountId = byExtId.get("gl-carol") ?? "";
+
+    // Insert alice and carol after the snapshot so email matching stays unlinked until import/link.
+    aliceId = await insertPerson("link.alice");
+    carolId = await insertPerson("link.carol");
 
     await changeManualAccountLink(
       tdb.appDb,
