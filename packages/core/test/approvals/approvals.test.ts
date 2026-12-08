@@ -1938,6 +1938,33 @@ describe("core approvals", () => {
         admin2.personId,
         admin3.personId,
       ]);
+
+      // Dual-level ownership: sysOwner2 is system_owner only; sysOwner is BOTH system_owner and entitlement_owner.
+      // Primary pool must include sysOwner (alongside itemOwner) and exclude sysOwner2.
+      const sysOwner2 = await seedUser("appr.b2fb.sysowner2", "B2FB Sys Owner 2", "user");
+      await setSystemOwners(
+        db,
+        admin1,
+        "b2-fallback",
+        { personIds: [sysOwner.personId, sysOwner2.personId] },
+        { clock },
+      );
+      await setEntitlementOwners(
+        db,
+        admin1,
+        entId,
+        { personIds: [itemOwner.personId, sysOwner.personId] },
+        { clock },
+      );
+      const dualReq = await seedRequest({
+        author: user2,
+        items: [{ entitlementId: entId }],
+      });
+      const dualPool = await approversOf(db, dualReq.itemIds[0] ?? 0, { clock });
+      expect(new Set(dualPool.eligiblePersonIds)).toEqual(
+        new Set([itemOwner.personId, sysOwner.personId]),
+      );
+      expect(dualPool.eligiblePersonIds).not.toContain(sysOwner2.personId);
     } finally {
       await db
         .updateTable("person")

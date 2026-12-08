@@ -1291,10 +1291,23 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       }
       const body = (await request.json().catch(() => ({}))) as { personIds?: number[] };
       const ids = Array.isArray(body.personIds) ? body.personIds : [];
+      const idSet = new Set(ids);
       const inherited = current.owners.filter((o) => o.inherited);
-      const inheritedIds = new Set(inherited.map((owner) => demoPersonId(owner.login, owner.id)));
+      const inheritedMatchIds = new Set(
+        inherited.flatMap((owner) => [owner.id, demoPersonId(owner.login, owner.id)]),
+      );
+      const inheritedOwners: OwnerPerson[] = inherited.map((owner) => {
+        const pid = demoPersonId(owner.login, owner.id);
+        return {
+          id: owner.id,
+          login: owner.login,
+          fullName: owner.fullName,
+          inherited: true,
+          ...(idSet.has(pid) || idSet.has(owner.id) ? { direct: true } : {}),
+        };
+      });
       const custom: OwnerPerson[] = ids
-        .filter((pid) => !inheritedIds.has(pid))
+        .filter((pid) => !inheritedMatchIds.has(pid))
         .map((pid) => {
           const person =
             import.meta.env.MODE === "demo"
@@ -1307,7 +1320,7 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
             inherited: false,
           };
         });
-      const owners = [...inherited, ...custom];
+      const owners = [...inheritedOwners, ...custom];
       entitlements = entitlements.map((e) => (e.id === id ? { ...e, owners } : e));
       return HttpResponse.json({ entitlementId: id, owners });
     }),

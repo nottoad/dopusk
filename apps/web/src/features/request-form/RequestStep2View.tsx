@@ -1,3 +1,4 @@
+import type { CatalogItem } from "@dopusk/contract";
 import { formatUnitDays, formatUtcDate, type Locale, selectPlural } from "@dopusk/i18n";
 import {
   Avatar,
@@ -36,6 +37,7 @@ import {
   toLocalIsoDate,
   useRequestDraft,
 } from "../catalog/draftStore";
+import { resolveApproverPreview } from "../catalog/owners";
 import { useDraftReconcile } from "../catalog/useDraftReconcile";
 import { BlockErrorState } from "../shell/StateScreens";
 import { accessLevelLabel, allowedRequestLevels, resolveRequestLevel } from "./accessLevel";
@@ -95,6 +97,7 @@ export interface RequestDurationsPanelProps {
   subtitle?: string;
   headerActions?: ReactNode;
   items: readonly DraftCatalogItem[];
+  liveCatalogItems?: ReadonlyMap<number, Pick<CatalogItem, "owners" | "approvalClass">>;
   itemErrors: Readonly<Record<number, string>>;
   // Selected items absent from the catalog: shown crossed out and left out of the request.
   excludedIds?: ReadonlySet<number>;
@@ -120,6 +123,7 @@ export function RequestDurationsPanel({
   subtitle,
   headerActions,
   items,
+  liveCatalogItems,
   itemErrors,
   excludedIds,
   currentUserId,
@@ -199,12 +203,17 @@ export function RequestDurationsPanel({
                 ? formatUtcDate(resolvedDateStr, locale, "long")
                 : undefined;
 
-              const isSelfOwner =
-                !hideSelfOwnerWarning &&
-                item.owners.some((o) => o.id === currentUserId || o.id === recipientId);
-              const hasOtherOwner = item.owners.some(
-                (o) => o.id !== currentUserId && o.id !== recipientId,
-              );
+              const liveItem = liveCatalogItems?.get(item.entitlementId);
+              const {
+                approvers,
+                isSelfOwner: primarySelfOwner,
+                hasOtherOwner,
+              } = resolveApproverPreview({
+                approvalClass: liveItem?.approvalClass ?? item.approvalClass,
+                owners: liveItem?.owners ?? item.owners,
+                excludedPersonIds: [currentUserId, recipientId],
+              });
+              const isSelfOwner = !hideSelfOwnerWarning && primarySelfOwner;
 
               return (
                 <div key={item.entitlementId} className="li items-start py-ui-16">
@@ -355,8 +364,8 @@ export function RequestDurationsPanel({
                       <div className="col gap-ui-4">
                         <span className="sm mu">
                           {t("requestForm.approverLabel")}:{" "}
-                          {item.owners.length > 0
-                            ? item.owners.map((o) => o.fullName).join(", ")
+                          {approvers.length > 0
+                            ? approvers.map((o) => o.fullName).join(", ")
                             : t("catalog.ownersAdmins")}
                         </span>
                         {item.approvalsRequired === 2 ? (
@@ -781,6 +790,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
 
           <RequestDurationsPanel
             items={sendableItems}
+            liveCatalogItems={catalogItemsById}
             itemErrors={itemErrors}
             currentUserId={me.person.id}
             recipientId={recipientPerson?.id}

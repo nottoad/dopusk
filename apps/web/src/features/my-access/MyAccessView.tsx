@@ -1114,6 +1114,7 @@ export function MyAccessView({
         open={extendDialogOpen}
         grants={extendTargetGrants}
         serverTimeMs={serverTimeMs}
+        currentUserId={me?.person.id}
         effectiveSettings={effectiveSettingsQuery.data}
         onOpenChange={handleExtendOpenChange}
       />
