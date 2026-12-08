@@ -1,9 +1,140 @@
 import { describe, expect, it } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { z } from "zod";
 
 // Renders the chart with the installed helm; run with `bun test test/chart`.
 const CHART = new URL("../../deploy/chart", import.meta.url).pathname;
+const PACKAGES = new URL("../../packages", import.meta.url).pathname;
 
 type Values = Record<string, unknown>;
+
+interface ConnectorSchema {
+  readonly type: string;
+  readonly connectionSchema: z.ZodType;
+}
+
+function isConnectorSchema(value: unknown): value is ConnectorSchema {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    "connectionSchema" in value &&
+    typeof value.type === "string"
+  );
+}
+
+// The root package does not depend on the connectors: each schema comes through the public
+// `./schema` entry of its package.
+async function loadConnectorSchemas(): Promise<ConnectorSchema[]> {
+  const schemas: ConnectorSchema[] = [];
+  for (const entry of readdirSync(PACKAGES).sort()) {
+    if (!entry.startsWith("connector-") || entry === "connector-kit") continue;
+    const directory = join(PACKAGES, entry);
+    const manifest: { name: string } = JSON.parse(
+      readFileSync(join(directory, "package.json"), "utf8"),
+    );
+    const module = (await import(Bun.resolveSync(`${manifest.name}/schema`, directory))) as Record<
+      string,
+      unknown
+    >;
+    for (const value of Object.values(module)) {
+      if (isConnectorSchema(value)) schemas.push(value);
+    }
+  }
+  return schemas;
+}
+
+const zod: typeof z = await import(Bun.resolveSync("zod", join(PACKAGES, "connector-kit")));
+const connectors = await loadConnectorSchemas();
+
+function connector(type: string): ConnectorSchema {
+  const found = connectors.find((schema) => schema.type === type);
+  if (!found) throw new Error(`No connector schema for ${type}`);
+  return found;
+}
+
+type JsonSchema = {
+  $ref?: string;
+  type?: string | string[];
+  const?: string;
+  enum?: string[];
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  additionalProperties?: boolean | JsonSchema;
+  propertyNames?: JsonSchema;
+  items?: JsonSchema | JsonSchema[];
+  allOf?: JsonSchema[];
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+  if?: JsonSchema;
+  then?: JsonSchema;
+};
+
+function isJsonSchema(value: unknown): value is JsonSchema {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function schemaOf(value: unknown, what: string): JsonSchema {
+  if (!isJsonSchema(value)) throw new Error(`${what} is not a JSON schema`);
+  return value;
+}
+
+const CHART_SCHEMA = schemaOf(
+  JSON.parse(
+    readFileSync(new URL("../../deploy/chart/values.schema.json", import.meta.url), "utf8"),
+  ),
+  "values.schema.json",
+);
+
+function systemItem(): JsonSchema {
+  return resolveRef(CHART_SCHEMA, "#/properties/systems/items");
+}
+
+function resolveRef(root: JsonSchema, ref: string): JsonSchema {
+  let node: JsonSchema = root;
+  for (const segment of ref.replace(/^#\//, "").split("/")) {
+    node = schemaOf((node as Record<string, unknown>)[segment], `$ref ${ref}`);
+  }
+  return node;
+}
+
+// The connection schema the chart applies to a system type, when it validates one.
+function chartConnection(type: string): JsonSchema | undefined {
+  for (const branch of systemItem().allOf ?? []) {
+    if (branch.if?.properties?.type?.const !== type) continue;
+    const connection = branch.then?.properties?.connection;
+    return connection?.$ref === undefined ? connection : resolveRef(CHART_SCHEMA, connection.$ref);
+  }
+  return undefined;
+}
+
+// One entry per strict object (`additionalProperties: false`): its path, keys and required keys.
+function strictObjects(root: JsonSchema, schema: JsonSchema, path: string): string[] {
+  const entries: string[] = [];
+  const walk = (node: JsonSchema, at: string): void => {
+    if (node.$ref !== undefined) {
+      walk(resolveRef(root, node.$ref), at);
+      return;
+    }
+    for (const branch of [...(node.anyOf ?? []), ...(node.oneOf ?? []), ...(node.allOf ?? [])]) {
+      walk(branch, at);
+    }
+    if (typeof node.additionalProperties === "object") walk(node.additionalProperties, `${at}.*`);
+    if (node.items !== undefined && !Array.isArray(node.items)) walk(node.items, `${at}[]`);
+    const properties = node.properties;
+    if (properties === undefined) return;
+    const keys = Object.keys(properties).sort();
+    if (node.additionalProperties === false) {
+      entries.push(
+        `${at} keys=${keys.join(",")} required=${[...(node.required ?? [])].sort().join(",")}`,
+      );
+    }
+    for (const key of keys) walk(properties[key] ?? {}, `${at}.${key}`);
+  };
+  walk(schema, path);
+  return entries.sort();
+}
 
 interface EnvVar {
   name: string;
@@ -23,12 +154,17 @@ interface PodSpec {
   }>;
 }
 
+interface NetworkRule {
+  ports?: Array<{ protocol?: string; port: number }>;
+  to?: Array<{ ipBlock?: { cidr: string } }>;
+}
+
 interface Manifest {
   kind: string;
   metadata: { name: string; annotations?: Record<string, string> };
   data?: Record<string, string>;
   automountServiceAccountToken?: boolean;
-  spec?: { template?: { spec: PodSpec } };
+  spec?: { template?: { spec: PodSpec }; egress?: NetworkRule[] };
 }
 
 const PEERS = {
@@ -122,6 +258,17 @@ function configYaml(values: Values): string {
     ?.data?.["config.yaml"];
   if (!config) throw new Error("ConfigMap/dopusk has no config.yaml");
   return config;
+}
+
+function renderedConfig(manifests: Manifest[]): { systems: Values[] } {
+  const config = manifests.find((m) => m.kind === "ConfigMap" && m.metadata.name === "dopusk")
+    ?.data?.["config.yaml"];
+  if (!config) throw new Error("ConfigMap/dopusk has no config.yaml");
+  return Bun.YAML.parse(config) as { systems: Values[] };
+}
+
+function envOf(manifests: Manifest[], name: string, kind = "Deployment"): EnvVar[] {
+  return podOf(manifests, name, kind).containers.flatMap(({ env }) => env ?? []);
 }
 
 describe("chart: values schema config wiring", () => {
@@ -675,5 +822,342 @@ describe("chart: migration failure diagnostics", () => {
     expect(job?.spec.backoffLimit).toBe(1);
     expect(job?.spec.ttlSecondsAfterFinished).toBe(600);
     expect(job?.metadata.annotations?.["helm.sh/hook-delete-policy"]).toBe("before-hook-creation");
+  });
+});
+
+describe("chart: parity with connector schemas", () => {
+  const validated = connectors.filter(
+    ({ type }) => chartConnection(type)?.additionalProperties === false,
+  );
+
+  it("lists every connector type in systems[].type", () => {
+    const listed = systemItem().properties?.type?.enum ?? [];
+    expect([...listed].sort()).toEqual(connectors.map(({ type }) => type).sort());
+  });
+
+  it("validates the connection of every connector except the four without a strict schema", () => {
+    const skipped = connectors
+      .filter(({ type }) => !validated.some((schema) => schema.type === type))
+      .map(({ type }) => type);
+    expect(skipped.sort()).toEqual(["github", "headscale", "ssh-ca", "tailscale"]);
+  });
+
+  it.each(validated)(
+    "validates the $type connection with the keys and required keys of its Zod schema",
+    ({ type, connectionSchema }) => {
+      const zodSchema = schemaOf(
+        zod.toJSONSchema(connectionSchema, { io: "input", unrepresentable: "any" }),
+        `${type} connection schema`,
+      );
+      const connection = chartConnection(type);
+      if (!connection) throw new Error(`The chart does not validate the ${type} connection`);
+      expect(strictObjects(CHART_SCHEMA, connection, "connection")).toEqual(
+        strictObjects(zodSchema, zodSchema, "connection"),
+      );
+    },
+  );
+});
+
+describe("chart: GitLab scope", () => {
+  const trees = { groupTrees: ["eng/platform", "group:ops"], treeProjects: true };
+  const gitlab = (scope: Values): Values => ({
+    code: "gitlab",
+    name: "GitLab",
+    type: "gitlab",
+    connection: { baseUrl: "https://git.example.com", scope },
+    secrets: { tokenEnv: "DOPUSK_GITLAB_TOKEN" },
+  });
+
+  it("renders scope.groupTrees and scope.treeProjects into a connection the GitLab schema accepts", () => {
+    const config = renderedConfig(render({ systems: [gitlab(trees)] }));
+    expect(config).toMatchObject({
+      systems: [{ connection: { baseUrl: "https://git.example.com", scope: trees } }],
+    });
+    expect(
+      connector("gitlab").connectionSchema.safeParse(config.systems[0]?.connection).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      "a non-boolean treeProjects",
+      { groupTrees: ["eng/platform"], treeProjects: "yes" },
+      "/connection/scope/treeProjects': got string, want boolean",
+    ],
+    [
+      "an empty group tree",
+      { groupTrees: [""], treeProjects: true },
+      "/connection/scope/groupTrees/0': minLength",
+    ],
+    [
+      "an unknown scope key",
+      { ...trees, unknownField: true },
+      "/connection/scope': additional properties 'unknownField' not allowed",
+    ],
+  ])("rejects %s", (_case, scope, error) => {
+    const res = helm({ systems: [gitlab(scope)] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
+  });
+});
+
+describe("chart: VPN and Kubernetes systems", () => {
+  // Framed like a PEM certificate: the schemas check the frame, not the key.
+  const certificate = `-----BEGIN CERTIFICATE-----\n${"A".repeat(64)}\n${"B".repeat(62)}==\n-----END CERTIFICATE-----`;
+  const agentPeer = { ports: [443], ipBlock: { cidr: "203.0.113.0/24" } };
+  const vpnSystem = {
+    code: "vpn",
+    name: "VPN",
+    type: "vpn",
+    connection: {
+      agentUrl: "https://vpn-agent.example.com",
+      agentServerCertificates: `${certificate}\n${certificate}`,
+      agentClientCertificate: certificate,
+      endpoints: {
+        edge: {
+          protocol: "openvpn",
+          publicAddress: "vpn.example.com:1194",
+          caCertificate: certificate,
+        },
+        tunnelWest: {
+          protocol: "wireguard",
+          addressPool: "192.0.2.0/24",
+          publicAddress: "vpn.example.com:51820",
+          routes: ["192.0.2.0/24"],
+          dns: ["192.0.2.53"],
+        },
+        tunnelEast: {
+          protocol: "amneziawg",
+          addressPool: "198.51.100.0/24",
+          publicAddress: "vpn.example.com:51821",
+          routes: ["198.51.100.0/24"],
+          keepalive: 25,
+          maxDevicesPerPerson: 2,
+        },
+      },
+    },
+    secrets: {
+      agentClientKeyEnv: "DOPUSK_VPN_CLIENT_KEY",
+      openvpnCaKeyEnv: "DOPUSK_VPN_OPENVPN_CA_KEY",
+      openvpnTlsCryptKeyEnv: "DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY",
+      openvpnCaKeyPassphraseEnv: "DOPUSK_VPN_OPENVPN_CA_PASSPHRASE",
+    },
+  };
+  const kubernetesSystem = {
+    code: "cluster",
+    name: "Cluster",
+    type: "kubernetes",
+    connection: {
+      server: "https://cluster.example.com:6443",
+      subject: { prefix: "u-" },
+      levels: ["view", "edit", "admin"],
+      clusterLevels: ["view"],
+      scope: { namespaces: ["team-apps"], cluster: true },
+      denyNamespaces: ["ops-tools"],
+      protectedSubjects: ["u-break-glass"],
+    },
+    secrets: { tokenEnv: "DOPUSK_KUBERNETES_TOKEN" },
+  };
+
+  it("renders a VPN system, passes its four secret variables to the worker only and lets the worker reach the agent", () => {
+    const manifests = render({
+      systems: [vpnSystem],
+      secrets: {
+        worker: {
+          connectorKeys: {
+            DOPUSK_VPN_OPENVPN_CA_KEY: { existingSecret: "vpn-openvpn-ca", key: "ca-key" },
+          },
+        },
+      },
+      networkPolicy: {
+        ...PEERS,
+        worker: { database: PEERS.worker.database, egress: [agentPeer] },
+      },
+    });
+    const config = renderedConfig(manifests);
+    expect(config).toMatchObject({ systems: [vpnSystem] });
+    expect(connector("vpn").connectionSchema.safeParse(config.systems[0]?.connection).success).toBe(
+      true,
+    );
+
+    const worker = envOf(manifests, "dopusk-worker");
+    const otherProcesses = [
+      ...envOf(manifests, "dopusk-api"),
+      ...envOf(manifests, "dopusk-migrate", "Job"),
+    ];
+    const references = [
+      ["DOPUSK_VPN_CLIENT_KEY", "dopusk-worker-secrets", "DOPUSK_VPN_CLIENT_KEY"],
+      ["DOPUSK_VPN_OPENVPN_CA_KEY", "vpn-openvpn-ca", "ca-key"],
+      [
+        "DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY",
+        "dopusk-worker-secrets",
+        "DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY",
+      ],
+      [
+        "DOPUSK_VPN_OPENVPN_CA_PASSPHRASE",
+        "dopusk-worker-secrets",
+        "DOPUSK_VPN_OPENVPN_CA_PASSPHRASE",
+      ],
+    ] as const;
+    for (const [name, secretName, key] of references) {
+      expect(worker.filter((variable) => variable.name === name)).toEqual([
+        { name, valueFrom: { secretKeyRef: { name: secretName, key } } },
+      ]);
+      expect(otherProcesses.some((variable) => variable.name === name)).toBe(false);
+    }
+
+    const egressOf = (name: string) =>
+      manifests.find((m) => m.kind === "NetworkPolicy" && m.metadata.name === name)?.spec?.egress ??
+      [];
+    const agentRule = {
+      to: [{ ipBlock: agentPeer.ipBlock }],
+      ports: [{ protocol: "TCP", port: 443 }],
+    };
+    expect(egressOf("dopusk-worker")).toContainEqual(agentRule);
+    expect(egressOf("dopusk-api")).not.toContainEqual(agentRule);
+  });
+
+  it("requires agentClientKeyEnv and refuses a secret key of another connector", () => {
+    const missing = helm({
+      systems: [{ ...vpnSystem, secrets: { openvpnCaKeyEnv: "DOPUSK_VPN_OPENVPN_CA_KEY" } }],
+    });
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("/secrets': missing property 'agentClientKeyEnv'");
+
+    const extra = helm({
+      systems: [
+        { ...vpnSystem, secrets: { ...vpnSystem.secrets, tokenEnv: "DOPUSK_KUBERNETES_TOKEN" } },
+      ],
+    });
+    expect(extra.code).not.toBe(0);
+    expect(extra.stderr).toContain("/secrets': additional properties 'tokenEnv' not allowed");
+  });
+
+  it.each([
+    [
+      "missing agentClientCertificate",
+      {
+        agentUrl: vpnSystem.connection.agentUrl,
+        agentServerCertificates: certificate,
+        endpoints: vpnSystem.connection.endpoints,
+      },
+      "/connection': missing property 'agentClientCertificate'",
+    ],
+    [
+      "a non-HTTPS agent URL",
+      { ...vpnSystem.connection, agentUrl: "http://vpn-agent.example.com" },
+      "/connection/agentUrl': 'http://vpn-agent.example.com' does not match pattern",
+    ],
+    [
+      "an unknown connection key",
+      { ...vpnSystem.connection, agentTimeout: "5s" },
+      "/connection': additional properties 'agentTimeout' not allowed",
+    ],
+    [
+      "an unknown endpoint key",
+      {
+        ...vpnSystem.connection,
+        endpoints: {
+          edge: {
+            protocol: "wireguard",
+            addressPool: "192.0.2.0/24",
+            publicAddress: "vpn.example.com:51820",
+            routes: ["192.0.2.0/24"],
+            mtu: 1420,
+          },
+        },
+      },
+      "/connection/endpoints/edge': additional properties 'mtu' not allowed",
+    ],
+    [
+      "a tunnel profile without routes",
+      {
+        ...vpnSystem.connection,
+        endpoints: {
+          edge: {
+            protocol: "wireguard",
+            addressPool: "192.0.2.0/24",
+            publicAddress: "vpn.example.com:51820",
+          },
+        },
+      },
+      "/connection/endpoints/edge': missing property 'routes'",
+    ],
+  ])("rejects a VPN system with %s", (_case, connection, error) => {
+    const res = helm({ systems: [{ ...vpnSystem, connection }] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
+  });
+
+  it("renders a Kubernetes system and passes tokenEnv to the worker only", () => {
+    const manifests = render({ systems: [kubernetesSystem] });
+    const config = renderedConfig(manifests);
+    expect(config).toMatchObject({ systems: [kubernetesSystem] });
+    expect(
+      connector("kubernetes").connectionSchema.safeParse(config.systems[0]?.connection).success,
+    ).toBe(true);
+
+    const name = "DOPUSK_KUBERNETES_TOKEN";
+    expect(envOf(manifests, "dopusk-worker").filter((variable) => variable.name === name)).toEqual([
+      {
+        name,
+        valueFrom: { secretKeyRef: { name: "dopusk-worker-secrets", key: name } },
+      },
+    ]);
+    for (const other of [
+      envOf(manifests, "dopusk-api"),
+      envOf(manifests, "dopusk-migrate", "Job"),
+    ]) {
+      expect(other.some((variable) => variable.name === name)).toBe(false);
+    }
+  });
+
+  it("requires tokenEnv and refuses a secret key of another connector", () => {
+    const missing = helm({ systems: [{ ...kubernetesSystem, secrets: {} }] });
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("/secrets': missing property 'tokenEnv'");
+
+    const extra = helm({
+      systems: [
+        {
+          ...kubernetesSystem,
+          secrets: {
+            tokenEnv: "DOPUSK_KUBERNETES_TOKEN",
+            agentClientKeyEnv: "DOPUSK_VPN_CLIENT_KEY",
+          },
+        },
+      ],
+    });
+    expect(extra.code).not.toBe(0);
+    expect(extra.stderr).toContain(
+      "/secrets': additional properties 'agentClientKeyEnv' not allowed",
+    );
+  });
+
+  it.each([
+    [
+      "a missing subject",
+      { server: kubernetesSystem.connection.server, scope: kubernetesSystem.connection.scope },
+      "/connection': missing property 'subject'",
+    ],
+    [
+      "a plain HTTP server",
+      { ...kubernetesSystem.connection, server: "http://cluster.example.com:6443" },
+      "/connection/server': 'http://cluster.example.com:6443' does not match pattern",
+    ],
+    [
+      "an empty namespace list",
+      { ...kubernetesSystem.connection, scope: { namespaces: [] } },
+      "/connection/scope/namespaces': minItems",
+    ],
+    [
+      "an unknown connection key",
+      { ...kubernetesSystem.connection, cluster: true },
+      "/connection': additional properties 'cluster' not allowed",
+    ],
+  ])("rejects a Kubernetes system with %s", (_case, connection, error) => {
+    const res = helm({ systems: [{ ...kubernetesSystem, connection }] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
   });
 });
