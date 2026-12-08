@@ -98,3 +98,5 @@ dopusk-vpn-agent revoke --endpoint ovpn --serial <hex-серийник>
 ### WireGuard и AmneziaWG
 
 Импорт участников каталога создаёт устройства WireGuard и AmneziaWG (`public_key` и IPv4-адрес) с `origin: 'imported'` в той же транзакции, что и выдачу, а выделение адресов пропускает принятые адреса. Держите точки WireGuard и AmneziaWG в `readOnly` до нулевого расхождения; команда локального импорта активных пиров (`dopusk-vpn-agent import --peers`) планируется отдельно.
+
+[//]: # (dopusk-en-source: 42eaf7917d69ed0e56f227fd3362d24207a6e54325246cb10f1218029ab9afa7)

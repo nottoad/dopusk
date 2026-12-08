@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import {
+  discoverTranslationEntries,
+  extractSourceMarker,
+  formatFreshnessReport,
+  gitBlobSha,
+  hasLaggingTranslations,
+} from "./translation-freshness";
+
+let root: string;
+
+function writeFixture(relPath: string, content: string): void {
+  const full = join(root, relPath);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content, "utf8");
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "dopusk-translation-freshness-"));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("translation-freshness", () => {
+  it("matches git hash-object blob SHA on UTF-8 and CJK text", () => {
+    const sample = "# dopusk\n\n简体中文与 Русский\n";
+    writeFixture("sample.md", sample);
+    const proc = Bun.spawnSync(["git", "hash-object", join(root, "sample.md")], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    expect(gitBlobSha(sample)).toBe(proc.stdout.toString("utf8").trim());
+  });
+
+  it("extracts trailing dopusk-en-source markers and ignores malformed lines", () => {
+    const sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    expect(extractSourceMarker(`# Title\r\n\r\n[//]: # (dopusk-en-source: ${sha})\r\n`)).toBe(sha);
+    expect(extractSourceMarker("[//]: # (dopusk-en-source: short)\n")).toBeNull();
+    expect(extractSourceMarker("# No marker\n")).toBeNull();
+  });
+
+  it("reports current, behind, missing-marker, and standalone translations and skips symlinks", () => {
+    const readmeEn = "# dopusk\n";
+    const userEnV1 = "# Using dopusk\n";
+    const userEnV2 = "# Using dopusk\n\nNew section.\n";
+    const installEn = "# Installing dopusk\n";
+
+    writeFixture("README.md", readmeEn);
+    writeFixture(
+      "README.zh.md",
+      `# dopusk\n\n[//]: # (dopusk-en-source: ${gitBlobSha(readmeEn)})\n`,
+    );
+
+    writeFixture("docs/README.md", "# Docs\n");
+    writeFixture("docs/USER.md", userEnV2);
+    writeFixture("docs/INSTALL.md", installEn);
+
+    writeFixture(
+      "docs/zh/README.md",
+      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# Docs\n")})\n`,
+    );
+    symlinkSync("README.md", join(root, "docs/zh/index.md"));
+    writeFixture(
+      "docs/zh/USER.md",
+      `# 使用\n\n[//]: # (dopusk-en-source: ${gitBlobSha(userEnV1)})\n`,
+    );
+    writeFixture("docs/zh/INSTALL.md", "# 安装\n");
+    writeFixture("docs/zh/GLOSSARY.md", "# 术语表\n");
+    // Non-language directories under docs/ must be ignored.
+    writeFixture("docs/adr/0001-example.md", "# ADR\n");
+
+    const entries = discoverTranslationEntries(root, { gitDiff: false });
+    const byFile = new Map(entries.map((entry) => [entry.file, entry]));
+
+    expect(byFile.has("docs/zh/index.md")).toBe(false);
+    expect(byFile.has("docs/adr/0001-example.md")).toBe(false);
+
+    expect(byFile.get("README.zh.md")?.status).toBe("current");
+    expect(byFile.get("docs/zh/README.md")?.status).toBe("current");
+    expect(byFile.get("docs/zh/USER.md")?.status).toBe("behind");
+    expect(byFile.get("docs/zh/USER.md")?.recordedSha).toBe(gitBlobSha(userEnV1));
+    expect(byFile.get("docs/zh/USER.md")?.currentSha).toBe(gitBlobSha(userEnV2));
+    expect(byFile.get("docs/zh/INSTALL.md")?.status).toBe("missing-marker");
+    expect(byFile.get("docs/zh/GLOSSARY.md")?.status).toBe("standalone");
+
+    expect(hasLaggingTranslations(entries)).toBe(true);
+
+    const report = formatFreshnessReport(entries);
+    expect(report).toContain("Behind English source (1):");
+    expect(report).toContain("docs/zh/USER.md <- docs/USER.md");
+    expect(report).toContain("Missing revision marker (1):");
+    expect(report).toContain("docs/zh/INSTALL.md <- docs/INSTALL.md");
+    expect(report).toContain("Current (2):");
+    expect(report).toContain("Standalone (1, no English source):");
+    expect(report).toContain("2 current, 1 behind, 1 missing marker, 1 standalone");
+  });
+
+  it("discovers tracked repository translations without failing when future docs lag", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const entries = discoverTranslationEntries(repoRoot, { gitDiff: false });
+    const files = new Set(entries.map((entry) => entry.file));
+    expect(files.has("README.ru.md")).toBe(true);
+    expect(files.has("README.zh.md")).toBe(true);
+    expect(files.has("docs/ru/USER.md")).toBe(true);
+    expect(files.has("docs/zh/USER.md")).toBe(true);
+    expect(files.has("docs/zh/GLOSSARY.md")).toBe(true);
+    expect(files.has("docs/zh/index.md")).toBe(false);
+  });
+});

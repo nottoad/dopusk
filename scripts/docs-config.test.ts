@@ -106,8 +106,12 @@ function findMdxSafetyIssues(filePath: string, markdown: string): string[] {
         }
       }
     }
-    if (/<(?![A-Za-z/!])/.test(line.replace(/`[^`]*`/g, ""))) {
+    const stripped = line.replace(/`[^`]*`/g, "");
+    if (/<(?![A-Za-z/!])/.test(stripped)) {
       issues.push(`${filePath}:${i + 1}: bare "<" outside code span or tag`);
+    }
+    if (/<!--/.test(stripped)) {
+      issues.push(`${filePath}:${i + 1}: HTML comment "<!--" is invalid in MDX`);
     }
   }
   return issues;
@@ -137,7 +141,7 @@ describe("docs/docs.json Mintlify configuration and documentation links", () => 
     expect(config.name).toBe("dopusk");
     expect(typeof config.theme).toBe("string");
     expect(config.colors?.primary).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(languages.map((l) => l.language)).toEqual(["en", "ru"]);
+    expect(languages.map((l) => l.language)).toEqual(["en", "ru", "zh"]);
     expect(languages.find((l) => l.language === "en")?.default).toBe(true);
 
     if (config.logo && typeof config.logo === "object") {

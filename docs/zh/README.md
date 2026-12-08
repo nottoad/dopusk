@@ -48,3 +48,5 @@
 | [RELEASING.md](../RELEASING.md)（英文） | CalVer 版本号、**Release** 工作流、发布说明、历史版本修复、官网发布、Mintlify（`docs.dopusk.dev`）配置与发布校验 |
 
 文档站点 `https://docs.dopusk.dev` 通过 [`docs/docs.json`](../docs.json) 配置（以 `docs/` 为 Mintlify 根目录，直接从 `main` 分支发布，不保留带版本号的 Markdown 副本；连接 Mintlify GitHub App 与配置 `docs` DNS 记录属于 `maintainer-only`，详见 [RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)）。仓库的贡献流程与智能体规范位于仓库根目录的 [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [AGENTS.md](../../AGENTS.md)（英文）。
+
+[//]: # (dopusk-en-source: fb0b3137712b50a865d924b134970c0cba07feaaa393476245fbe2b4b89f7d62)
