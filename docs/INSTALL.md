@@ -234,15 +234,18 @@ systems:
 - **Accepted residual risks**: on unprotected accounts Keycloak 26.8.2 cannot separate changing the email (and sending the "set password" email to the new address) and resetting the password from disabling an account, so the service client can do both; the full list is in the ADR.
   The mitigations are the deny on the protected accounts, the read-only email in the profile, the secret on `worker` only, the audit of every operation and the expiry warnings on the secret. Revisit when Keycloak is upgraded.
 
-**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file and three variables:
+**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator or as a client created for the setup, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file, the address of Keycloak and one pair of sign-in variables:
 
 | Variable | Value |
 |---|---|
 | `DOPUSK_KC_SETUP_CONFIG` | Path of the YAML file: `realm`, `serviceClientId`, `protectedUsernames` (the dopusk administrators and the break-glass account), `protectedGroups` (optional group paths), `forbiddenRealmRoles`, `forbiddenClientRoles` |
 | `DOPUSK_KC_SETUP_BASE_URL` | Address of Keycloak, without `/realms` |
 | `DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD` | An administrator of the `master` realm |
+| `DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET` | A client of the `master` realm with the rights of that administrator, for an installation that keeps no administrator account |
 
-The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The administrator credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
+Set exactly one pair: the command refuses before its first call (`2`) when both pairs are set, when only one variable of a pair is, or when neither is. The client is created in `master` for the setup: confidential, with service accounts enabled, its service account holding the `admin` role of `master` (or fine-grained admin permissions that cover the calls of the setup), and with the built-in `kc-admin-api` client scope assigned to it as a default scope. Without that scope Keycloak 26.8.2 answers `401 Unauthorized` to every call of its Admin REST API. The client secret goes to the Secret of the Job like the administrator credentials and never reaches the output of the command.
+
+The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
 
 ```sh
 kubectl -n dopusk create secret generic dopusk-keycloak-setup --from-env-file=keycloak-setup.env
@@ -294,7 +297,7 @@ spec:
               value: https://idp.example.com
           envFrom:
             - secretRef:
-                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD
+                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD, or DOPUSK_KC_SETUP_CLIENT_ID, DOPUSK_KC_SETUP_CLIENT_SECRET
           volumeMounts:
             - name: config
               mountPath: /etc/dopusk

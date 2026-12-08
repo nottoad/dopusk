@@ -782,6 +782,14 @@ Follow the service client setup in [ADR-0002](adr/0002-keycloak-service-client.m
 > [!NOTE]
 > Rotating the OIDC sign-in client secret (`DOPUSK_OIDC_CLIENT_SECRET`) or session secret (`DOPUSK_AUTH_SECRET`) affects `api`, not `worker`: update the Secret and restart `api`.
 
+### Setup credentials of `keycloak-setup`
+
+`dopusk keycloak-setup` signs in to the `master` realm as an administrator (`DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD`) or as a client created for it (`DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET`), never both; the client and its rights are described in [Installing dopusk, step 2](INSTALL.md#2-keycloak-realm). These credentials go to the Secret of the Job alone, never to the Secrets of `api`, `worker` or `migrate`. To rotate the secret of the setup client:
+
+1. In the `master` realm of Keycloak, open the setup client -> **Credentials** and regenerate (or add a new) client secret. The client keeps the `admin` role on its service account and the `kc-admin-api` client scope; a new client needs both.
+2. Store the new secret under the key mapped to `DOPUSK_KC_SETUP_CLIENT_SECRET` and update the Secret of the Job.
+3. Delete the Job and apply it again with `--dry-run`: the plan prints only when the sign-in succeeded, and nothing is written.
+
 ### SSH CA key rotation
 
 1. Generate a fresh Ed25519 CA key pair for the zone. Store the private key in the installation's secret store.
