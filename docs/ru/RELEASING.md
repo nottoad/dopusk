@@ -22,3 +22,14 @@
 4. Оставьте GitHub Pages включённым на время переноса. В Cloudflare в разделе **DNS → Records** запишите тип, имя, значение, TTL и режим проксирования записей GitHub Pages для `dopusk.dev`, затем удалите эти записи. Откройте **Workers & Pages → dopusk-site → Settings → Domains & Routes → Add → Custom Domain**, введите `dopusk.dev` и нажмите **Add Custom Domain**. Cloudflare создаст запись DNS и выпустит сертификат. См. [документацию по Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
 5. Проверьте, что по HTTPS пути `/`, `/ru/` и `/demo/` на `dopusk.dev` возвращают HTTP 200, а неизвестный путь возвращает HTTP 404 со страницей ошибки сайта. Если перенос не удался, отвяжите Custom Domain от Worker, восстановите сохранённые записи DNS и проверьте, что GitHub Pages снова обслуживает `dopusk.dev` по HTTPS.
 6. После проверки откройте **GitHub → Settings → Pages** и в меню рядом с **Your site is live at** выберите **Unpublish site**. См. [документацию GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/unpublishing-a-github-pages-site).
+
+## Сайт документации (docs.dopusk.dev)
+
+Документация на `https://docs.dopusk.dev` собирается через Mintlify напрямую из каталога `docs/` по конфигурации [`docs/docs.json`](../docs.json) (английская версия по корневым путям и русская под `/ru/`, с поиском и боковой навигацией, без копирования Markdown-файлов).
+
+### Разовая настройка Mintlify и DNS (maintainer-only)
+
+1. **Подключите Mintlify GitHub App.** Установите приложение Mintlify GitHub App на репозиторий `Nottoad/dopusk`.
+2. **Укажите подкаталог репозитория.** В Mintlify Dashboard → **Git Settings** включите режим подкаталога (`docs.json` в подкаталоге), задайте путь `/docs` (без завершающего слэша) и ветку публикации `main`.
+3. **Настройте домен `docs.dopusk.dev`.** В Mintlify Dashboard → **Settings → Domain Setup** добавьте `docs.dopusk.dev`. В Cloudflare → **DNS → Records** для зоны `dopusk.dev` добавьте проверочные TXT-записи из Mintlify и запись `CNAME` с именем `docs` на `cname.mintlify.builders`.
+4. **Версионирование по релизным тегам.** Не копируйте Markdown в отдельные каталоги версий внутри `docs/`. В Mintlify Dashboard → **Git Settings** оставьте `main` основной версией и привязывайте ветки выпусков (например, `release/YYYY.M` от тега `vYYYY.M.MICRO`) без дублирования файлов.

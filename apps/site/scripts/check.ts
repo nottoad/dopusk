@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { ru } from "../src/messages/ru.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
-import { REPO_URL, SITE_URL } from "../src/site.ts";
+import { DOCS_URL, REPO_URL, SITE_URL } from "../src/site.ts";
 import { themeScript } from "../src/theme.ts";
 
 interface Ref {
@@ -34,6 +34,7 @@ const distDir = join(siteDir, "dist");
 const DEMO_DIR = "demo";
 const repoRoot = resolve(siteDir, "../..");
 const REPO_FILE_RE = new RegExp(`^${REPO_URL}/(blob|tree)/main/([^#?]+)(?:#(.+))?$`);
+const DOCS_URL_RE = new RegExp(`^${DOCS_URL}(?:/([^#?]*))?(?:#(.+))?$`);
 const RESOURCE_ATTRS: Record<string, string[]> = {
   img: ["src", "srcset"],
   source: ["src", "srcset"],
@@ -57,6 +58,32 @@ function trackedFiles(): Set<string> {
   const proc = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: repoRoot });
   if (proc.exitCode !== 0) throw new Error(`git ls-files failed: ${proc.stderr.toString()}`);
   return new Set(proc.stdout.toString().split("\0").filter(Boolean));
+}
+
+function docsConfigPages(): Set<string> {
+  const raw = JSON.parse(readFileSync(join(repoRoot, "docs", "docs.json"), "utf8")) as {
+    navigation?: {
+      languages?: Array<{
+        groups?: Array<{ pages?: unknown[] }>;
+      }>;
+    };
+  };
+  const pages = new Set<string>();
+  const collect = (items: unknown[] | undefined) => {
+    for (const item of items ?? []) {
+      if (typeof item === "string") {
+        pages.add(item);
+      } else if (item && typeof item === "object" && "pages" in item) {
+        collect((item as { pages?: unknown[] }).pages);
+      }
+    }
+  };
+  for (const lang of raw.navigation?.languages ?? []) {
+    for (const group of lang.groups ?? []) {
+      collect(group.pages);
+    }
+  }
+  return pages;
 }
 
 /** GitHub heading anchors: lowercase, punctuation dropped, spaces to hyphens. */
@@ -389,6 +416,7 @@ async function siteCheck(
   if (!isFile(robotsPath)) errors.push("dist/robots.txt is missing");
 
   const tracked = trackedFiles();
+  const docsPages = docsConfigPages();
   const trackedDirs = new Set(
     [...tracked].flatMap((f) => f.split("/").map((_, i, parts) => parts.slice(0, i).join("/"))),
   );
@@ -412,6 +440,24 @@ async function siteCheck(
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(own)) {
       if (ref.resource) {
         errors.push(`${where}: ${ref.url} loads a resource from another site`);
+        continue;
+      }
+      const docsMatch = own.match(DOCS_URL_RE);
+      if (docsMatch) {
+        const [, rawPage = "", rawFragment] = docsMatch;
+        const page = rawPage ? decodeURIComponent(rawPage).replace(/\/$/, "") : "README";
+        const filePath = `docs/${page}.md`;
+        if (!docsPages.has(page)) {
+          errors.push(`${where}: ${ref.url} points to ${page}, which is not in docs/docs.json`);
+        } else if (!tracked.has(filePath)) {
+          errors.push(`${where}: ${ref.url} points to ${filePath}, which is not a tracked file`);
+        } else if (rawFragment) {
+          const fragment = decodeURIComponent(rawFragment);
+          const anchors = markdownAnchors(readFileSync(join(repoRoot, filePath), "utf8"));
+          if (!anchors.has(fragment)) {
+            errors.push(`${where}: ${ref.url} has no heading #${fragment}`);
+          }
+        }
         continue;
       }
       const repo = own.match(REPO_FILE_RE);

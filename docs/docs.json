@@ -1,0 +1,166 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "dopusk",
+  "colors": {
+    "primary": "#ae5434",
+    "light": "#eb9572",
+    "dark": "#9d4524"
+  },
+  "logo": {
+    "light": "/design/logo/wordmark.svg",
+    "dark": "/design/logo/wordmark-dark.svg",
+    "href": "https://dopusk.dev"
+  },
+  "favicon": "/design/logo/app-icon.svg",
+  "search": {
+    "prompt": "Search documentation..."
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "dopusk.dev",
+        "href": "https://dopusk.dev"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/nottoad/dopusk"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Try demo",
+      "href": "https://dopusk.dev/demo/"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/nottoad/dopusk"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/README"
+    },
+    {
+      "source": "/ru",
+      "destination": "/ru/README"
+    }
+  ],
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": ["README"]
+          },
+          {
+            "group": "Users & Resource Owners",
+            "pages": ["USER"]
+          },
+          {
+            "group": "Administrators & Operators",
+            "pages": [
+              "INSTALL",
+              "ADMIN",
+              "ADOPTION",
+              "SECURITY-HARDENING",
+              "MCP",
+              "TELEMETRY"
+            ]
+          },
+          {
+            "group": "Runbooks",
+            "pages": [
+              "runbooks/README",
+              "runbooks/admin-role-change",
+              "runbooks/connector-failure-queue-backlog",
+              "runbooks/credential-compromise",
+              "runbooks/database-restore",
+              "runbooks/dopusk-unavailable",
+              "runbooks/emails-do-not-arrive",
+              "runbooks/enforce-catalog-mistake",
+              "runbooks/mistaken-offboarding",
+              "runbooks/no-admins-left",
+              "runbooks/realm-change"
+            ]
+          },
+          {
+            "group": "Contributors",
+            "pages": [
+              "ARCHITECTURE",
+              "API",
+              "STACK",
+              "TESTING",
+              "UI",
+              "WRITING",
+              "RELEASING",
+              "design/logo/README"
+            ]
+          },
+          {
+            "group": "Architecture Decision Records",
+            "pages": [
+              "adr/0001-better-auth-and-pg-boss",
+              "adr/0002-keycloak-service-client",
+              "adr/0003-gitlab-admin-token",
+              "adr/0004-database-access",
+              "adr/0005-google-workspace-service-account",
+              "adr/0006-github-app",
+              "adr/0007-kubernetes-rbac",
+              "adr/0008-ssh-certificate-authority",
+              "adr/0009-vpn-module",
+              "adr/0010-tailscale-connector",
+              "adr/0011-vpn-agent-on-gateway",
+              "adr/0012-static-landing-page",
+              "adr/0013-oidc-provider-list",
+              "adr/0014-oidc-email-trust-and-linking",
+              "adr/0015-account-state"
+            ]
+          },
+          {
+            "group": "Release Notes",
+            "pages": ["releases/2026.12.4", "releases/2026.12.5"]
+          }
+        ]
+      },
+      {
+        "language": "ru",
+        "groups": [
+          {
+            "group": "Обзор",
+            "pages": ["ru/README"]
+          },
+          {
+            "group": "Пользователям и владельцам",
+            "pages": ["ru/USER"]
+          },
+          {
+            "group": "Администраторам и операторам",
+            "pages": [
+              "ru/INSTALL",
+              "ru/ADMIN",
+              "ru/ADOPTION",
+              "ru/SECURITY-HARDENING"
+            ]
+          },
+          {
+            "group": "Инциденты (Runbooks)",
+            "pages": [
+              "ru/runbooks/credential-compromise",
+              "ru/runbooks/mistaken-offboarding"
+            ]
+          },
+          {
+            "group": "Выпуск и публикация",
+            "pages": ["ru/RELEASING"]
+          }
+        ]
+      }
+    ]
+  }
+}

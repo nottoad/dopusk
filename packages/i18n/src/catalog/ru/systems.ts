@@ -26,6 +26,9 @@ export const systems = {
     "Адреса, ключи и\u00a0потолки сверки задаются в\u00a0конфигурации установки (только чтение).",
   "systems.toastConnected": "{system}: подключена",
   "systems.toastRefreshed": "{system}: снимок обновлён",
+  "systems.docsLink": "Документация",
+  "systems.guideLink": "Руководство",
+  "systems.guideLinkAria": "Руководство по\u00a0настройке: {system}",
   "systems.workerNotPicked":
     "Worker не\u00a0взял задание за\u00a0{seconds}\u00a0с. Проверьте, что он запущен и\u00a0получил секреты коннектора.",
 } as const;

@@ -1,7 +1,7 @@
 ---
 import { renderArchDiagram } from "../arch-diagram.ts";
 import type { Messages } from "../messages/types.ts";
-import { repoUrl } from "../site.ts";
+import { externalLinkUrl } from "../site.ts";
 import InlineCode from "./InlineCode.astro";
 import SectionHeading from "./SectionHeading.astro";
 
@@ -19,6 +19,6 @@ const { runs } = Astro.props;
     <ul class="site-facts">
       {runs.facts.map((fact) => <li class="site-fact"><InlineCode text={fact} /></li>)}
     </ul>
-    <p class="site-link-row"><a class="site-link" href={repoUrl(runs.link.path)}>{runs.link.label}</a></p>
+    <p class="site-link-row"><a class="site-link" href={externalLinkUrl(runs.link)}>{runs.link.label}</a></p>
   </div>
 </section>

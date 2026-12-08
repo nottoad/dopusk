@@ -133,6 +133,17 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 5. Verify that `https://dopusk.dev/`, `/ru/` and `/demo/` return HTTP 200 and that an unknown path returns HTTP 404 with the site's 404 page. If the cutover fails, remove the Custom Domain from the Worker, restore the saved DNS records and verify that GitHub Pages serves `dopusk.dev` over HTTPS again.
 6. After the checks pass, go to **GitHub → Settings → Pages**, open the menu next to **Your site is live at** and select **Unpublish site**. See [Unpublishing a GitHub Pages site](https://docs.github.com/en/pages/getting-started-with-github-pages/unpublishing-a-github-pages-site).
 
+## Documentation site (docs.dopusk.dev)
+
+The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](docs.json) (English at root paths and Russian under `/ru/`, with search and sidebar navigation, and no copies of the Markdown files).
+
+### One-time Mintlify and DNS setup (maintainer-only)
+
+1. **Connect the Mintlify GitHub App.** Install and authorize the Mintlify GitHub App on `Nottoad/dopusk` with read/write access as required by Mintlify for deployments and PR previews.
+2. **Set the monorepo subdirectory.** In the Mintlify Dashboard under **Git Settings**, enable the custom subdirectory option (`docs.json` is in a subdirectory) and set the root path to `/docs` (no trailing slash), with `main` as the production deployment branch.
+3. **Configure the custom domain `docs.dopusk.dev`.** In Mintlify Dashboard → **Settings → Domain Setup**, add `docs.dopusk.dev`. In Cloudflare **DNS → Records** for the `dopusk.dev` zone, add the verification TXT records Mintlify displays and create a `CNAME` record for `docs` pointing to `cname.mintlify.builders`.
+4. **Release tag versioning.** Do not copy Markdown into versioned folders under `docs/`. In Mintlify Dashboard → **Git Settings**, keep `main` as the default latest version and map release branches (such as `release/YYYY.M` cut from release tags `vYYYY.M.MICRO`, or a dedicated docs release branch at the tag commit) to published version entries in Mintlify.
+
 ## One-time setup
 
 The maintainer configures this in the organization and repository settings:
@@ -140,6 +151,7 @@ The maintainer configures this in the organization and repository settings:
 - **Release app.** An organization GitHub App with one repository permission, Contents: Read and write, and no webhook, installed on this repository only. In the `release` environment, set the variable `RELEASE_APP_CLIENT_ID` to the **Client ID** from the app's settings before running the updated workflow. The app's private key goes to the secret `RELEASE_APP_PRIVATE_KEY`.
 - **`release` environment.** Required reviewer: the maintainer. Deployment branches: `main` and `release/*`.
 - **`cloudflare` environment.** See [One-time Cloudflare setup](#one-time-cloudflare-setup).
+- **Documentation site (`docs.dopusk.dev`).** See [One-time Mintlify and DNS setup](#one-time-mintlify-and-dns-setup-maintainer-only).
 - **Tag rulesets.**
   - Creation of `v*`: bypass for the release app only, with no administrator bypass, so a release tag has one path.
   - Update, deletion and non-fast-forward of `v*`: no bypass.

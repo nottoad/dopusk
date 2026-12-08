@@ -44,6 +44,6 @@ English · [Русский](ru/README.md)
 | [WRITING.md](WRITING.md) | Interface copy principles, templates, system reason catalog, and RU → EN term table |
 | [design/logo/](design/logo/README.md) | Brand wordmark, sign SVGs, app icons, and PNG exports |
 | [screens/](screens/) | Reference web panel screenshots used in documentation |
-| [RELEASING.md](RELEASING.md) | CalVer versions, the **Release** workflow, release notes, fixing a past series, publishing the site, and release verification |
+| [RELEASING.md](RELEASING.md) | CalVer versions, the **Release** workflow, release notes, fixing a past series, publishing the site, Mintlify (`docs.dopusk.dev`) setup, and release verification |
 
-Repository contributor workflow and agent rules live at the root in [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md).
+The documentation site at `https://docs.dopusk.dev` is configured via [`docs.json`](docs.json) (`docs/` as the Mintlify root directory; connecting the Mintlify GitHub App and `docs` DNS record is `maintainer-only`, see [RELEASING.md](RELEASING.md#documentation-site-docsdopuskdev)). Repository contributor workflow and agent rules live at the root in [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md).
