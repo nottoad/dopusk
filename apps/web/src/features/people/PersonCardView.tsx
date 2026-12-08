@@ -127,6 +127,7 @@ export interface PersonCardViewProps {
   tab: PersonTab;
   onTabChange: (nextTab: PersonTab) => void;
   mergeOpen?: boolean;
+  initialMergeSourceId?: number;
   onMergeOpenChange?: (open: boolean) => void;
 }
 
@@ -922,6 +923,7 @@ export function PersonCardView({
   tab,
   onTabChange,
   mergeOpen: controlledMergeOpen,
+  initialMergeSourceId,
   onMergeOpenChange,
 }: PersonCardViewProps) {
   const { t, locale } = useI18n();
@@ -1558,6 +1560,7 @@ export function PersonCardView({
               card={card}
               me={meQuery.data}
               settings={settingsQuery.data}
+              initialSourceId={initialMergeSourceId}
               onOpenChange={setMergeOpen}
             />
           ) : null}

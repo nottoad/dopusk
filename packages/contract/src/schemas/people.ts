@@ -53,6 +53,22 @@ export type PersonDirectoryItem = z.infer<typeof personDirectoryItemSchema>;
 export const peopleListResponseSchema = createListResponseSchema(personDirectoryItemSchema);
 export type PeopleListResponse = z.infer<typeof peopleListResponseSchema>;
 
+export const personDuplicateReasonSchema = z.enum(["shared_email", "same_full_name"]);
+export type PersonDuplicateReason = z.infer<typeof personDuplicateReasonSchema>;
+
+export const personDuplicateSuggestionSchema = z.object({
+  leftPerson: personDirectoryItemSchema,
+  rightPerson: personDirectoryItemSchema,
+  reasons: z.array(personDuplicateReasonSchema).min(1),
+  matchedEmails: z.array(z.string().min(1)),
+});
+export type PersonDuplicateSuggestion = z.infer<typeof personDuplicateSuggestionSchema>;
+
+export const peopleDuplicatesResponseSchema = z.object({
+  items: z.array(personDuplicateSuggestionSchema),
+});
+export type PeopleDuplicatesResponse = z.infer<typeof peopleDuplicatesResponseSchema>;
+
 export const personIdParamsSchema = z.object({
   id: paramIdSchema,
 });

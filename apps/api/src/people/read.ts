@@ -4,6 +4,7 @@ import {
   type Actor,
   type Clock,
   getPersonCard,
+  listDuplicatePersonSuggestions,
   listEntitlementHolders,
   listPeople,
   updatePerson,
@@ -22,6 +23,7 @@ export interface PeopleReadHandlersDeps {
 export type PeopleReadHandlerKeys =
   | "adminPeople.update"
   | "entitlements.holders"
+  | "people.duplicates"
   | "people.get"
   | "people.list";
 
@@ -31,6 +33,8 @@ export function createPeopleReadHandlers(
   return {
     "people.list": async ({ request, query }) =>
       listPeople(deps.db, await deps.resolveRequestActor(request), query),
+    "people.duplicates": async ({ request }) =>
+      listDuplicatePersonSuggestions(deps.db, await deps.resolveRequestActor(request)),
     "people.get": async ({ request, params }) =>
       getPersonCard(deps.db, await deps.resolveRequestActor(request), params.id, {
         clock: deps.clock,

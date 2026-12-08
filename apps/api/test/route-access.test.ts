@@ -1226,6 +1226,7 @@ describe("Route access matrix over the contract", () => {
       ),
 
       "people.list": any("/api/people"),
+      "people.duplicates": any("/api/people/duplicates"),
       "adminPeople.update": any(`/api/admin/people/${id("other")}`, { team: "Platform" }),
       "people.get": any(`/api/people/${id("other")}`),
       "people.reactivate": any(`/api/people/${id("other")}/reactivate`),

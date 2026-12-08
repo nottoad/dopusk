@@ -5,6 +5,7 @@ import {
   entitlementHoldersResponseSchema,
   errorEnvelopeSchema,
   grantsMineResponseSchema,
+  peopleDuplicatesResponseSchema,
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
@@ -1332,6 +1333,54 @@ describe("People directory, person cards and access holders API", () => {
       expect(userCardRes.status).toBe(200);
       expect(personCardSchema.parse(userCardRes.body).person.mergedInto).toEqual(
         mergedItem?.mergedInto,
+      );
+    });
+  });
+
+  describe("GET /api/people/duplicates (#284)", () => {
+    it("returns duplicate suggestions for admin and refuses non-admin and unauthenticated callers", async () => {
+      const unauthed = await call("GET", "/api/people/duplicates");
+      expect(unauthed.status).toBe(401);
+
+      const nonAdmin = await call("GET", "/api/people/duplicates", "alice");
+      expect(nonAdmin.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(nonAdmin.body).details?.reason).toBe("admin_required");
+
+      const dupA = await db
+        .insertInto("person")
+        .values({
+          login: "dup.api.a",
+          full_name: "Duplicate Api Person",
+          email: "dup.api@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const dupB = await db
+        .insertInto("person")
+        .values({
+          login: "dup.api.b",
+          full_name: "  duplicate   api person ",
+          email: null,
+          kind: "guest",
+          status: "pending",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const adminRes = await call("GET", "/api/people/duplicates", "admin");
+      expect(adminRes.status).toBe(200);
+      const parsed = peopleDuplicatesResponseSchema.parse(adminRes.body);
+      expect(parsed.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            leftPerson: expect.objectContaining({ id: Number(dupA.id), login: "dup.api.a" }),
+            rightPerson: expect.objectContaining({ id: Number(dupB.id), login: "dup.api.b" }),
+            reasons: ["same_full_name"],
+            matchedEmails: [],
+          }),
+        ]),
       );
     });
   });

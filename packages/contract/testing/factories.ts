@@ -38,8 +38,10 @@ import type {
   OffboardRetryResponse,
   OnboardingCheckResponse,
   OwnerPerson,
+  PeopleDuplicatesResponse,
   PersonCard,
   PersonDirectoryItem,
+  PersonDuplicateSuggestion,
   PersonGrant,
   PersonHistoryEntry,
   PersonMergeBlocker,
@@ -137,6 +139,38 @@ export function createPersonDirectoryItem(
   return {
     ...createPersonSummary(),
     email: "elena.sokolova@example.com",
+    ...overrides,
+  };
+}
+
+export function createPersonDuplicateSuggestion(
+  overrides: Partial<PersonDuplicateSuggestion> = {},
+): PersonDuplicateSuggestion {
+  return {
+    leftPerson: createPersonDirectoryItem({
+      id: 2,
+      login: "oleg.kuznetsov",
+      fullName: "Oleg Kuznetsov",
+      email: "oleg.kuznetsov@example.com",
+    }),
+    rightPerson: createPersonDirectoryItem({
+      id: 9,
+      login: "oleg.kuznetsov.ext",
+      fullName: "Oleg Kuznetsov",
+      kind: "legacy",
+      email: "oleg.kuznetsov@example.com",
+    }),
+    reasons: ["shared_email", "same_full_name"],
+    matchedEmails: ["oleg.kuznetsov@example.com"],
+    ...overrides,
+  };
+}
+
+export function createPeopleDuplicatesResponse(
+  overrides: Partial<PeopleDuplicatesResponse> = {},
+): PeopleDuplicatesResponse {
+  return {
+    items: [createPersonDuplicateSuggestion()],
     ...overrides,
   };
 }

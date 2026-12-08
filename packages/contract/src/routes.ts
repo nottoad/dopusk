@@ -332,6 +332,12 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "people.duplicates": {
+    method: "GET",
+    path: "/api/people/duplicates",
+    access: "admin",
+    caller: "admin",
+  },
   "people.reactivate": {
     method: "POST",
     path: "/api/people/:id/reactivate",

@@ -156,6 +156,7 @@ import {
   onboardingCheckResponseSchema,
   onboardingCreateBodySchema,
   onboardingRetryParamsSchema,
+  type PeopleDuplicatesResponse,
   type PeopleListQuery,
   type PeopleListResponse,
   type PersonCard,
@@ -163,6 +164,7 @@ import {
   type PersonMergeBody,
   type PersonMergePreviewQuery,
   type PersonMergePreviewResponse,
+  peopleDuplicatesResponseSchema,
   peopleListQuerySchema,
   peopleListResponseSchema,
   personCardSchema,
@@ -429,6 +431,7 @@ export interface ContractHandlers {
   "vpn.revokeDevice": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
 
   "people.list": RouteHandler<HandlerBaseContext & { query: PeopleListQuery }, PeopleListResponse>;
+  "people.duplicates": RouteHandler<HandlerBaseContext, PeopleDuplicatesResponse>;
   "adminPeople.update": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: UpdatePersonBody },
     PersonDirectoryItem
@@ -1010,6 +1013,13 @@ function registerRoutes(
       {
         query: peopleListQuerySchema,
         response: withErrors(200, peopleListResponseSchema),
+      },
+    )
+    .get(
+      "/people/duplicates",
+      ({ request, headers }) => getHandler("people.duplicates")({ request, headers }),
+      {
+        response: withErrors(200, peopleDuplicatesResponseSchema),
       },
     )
     .patch(

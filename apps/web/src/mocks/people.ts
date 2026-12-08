@@ -801,6 +801,49 @@ export const devPeopleHandlers = [
     });
   }),
 
+  http.get("*/api/people/duplicates", () => {
+    if (getMockScenario() !== "default") return undefined;
+    if (!isMockAdmin()) {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "admin_required" } }),
+        { status: 403 },
+      );
+    }
+
+    const leftCard = statefulCards.get(PERSON_2.id);
+    const rightCard = statefulCards.get(PERSON_9.id);
+    if (leftCard?.person.mergedInto || rightCard?.person.mergedInto) {
+      return HttpResponse.json({ items: [] });
+    }
+
+    return HttpResponse.json({
+      items: [
+        {
+          leftPerson: leftCard
+            ? {
+                ...PERSON_2,
+                fullName: leftCard.person.fullName,
+                title: leftCard.person.title,
+                team: leftCard.person.team,
+                status: leftCard.person.status,
+              }
+            : PERSON_2,
+          rightPerson: rightCard
+            ? {
+                ...PERSON_9,
+                fullName: rightCard.person.fullName,
+                title: rightCard.person.title,
+                team: rightCard.person.team,
+                status: rightCard.person.status,
+              }
+            : PERSON_9,
+          reasons: ["shared_email"],
+          matchedEmails: PERSON_2.email ? [PERSON_2.email] : [],
+        },
+      ],
+    });
+  }),
+
   http.get("*/api/people/:id", ({ params }) => {
     if (getMockScenario() !== "default") return undefined;
 

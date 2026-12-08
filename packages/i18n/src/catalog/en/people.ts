@@ -49,6 +49,14 @@ export const people = {
   "people.searchEmptyBody": "No people match the current search or filters.",
   "people.footerCount": "People shown: {count}",
   "people.footerNote": "Offboarded and merged people are hidden by default.",
+  "people.duplicates.title": "Possible duplicates",
+  "people.duplicates.subtitle":
+    "Records with a shared email or the same full name. Review before merging.",
+  "people.duplicates.colPeople": "Records",
+  "people.duplicates.colReason": "Why suggested",
+  "people.duplicates.reasonSharedEmail": "Shared email",
+  "people.duplicates.reasonSameFullName": "Same full name",
+  "people.duplicates.mergeAction": "Merge",
 
   "people.requestAccessFor": "Request access for {name}",
   "people.requestAccess": "Request access",
