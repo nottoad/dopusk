@@ -502,4 +502,70 @@ describe("browser mocks shipped in the demo", () => {
       expect(approvalEvents.some(({ actorLogin }) => actorLogin === approver.login)).toBe(true);
     },
   );
+
+  it("lists grant and person VPN devices including imported ones and updates state on revoke", async () => {
+    await signInAs("employee", "en");
+    const grantDevicesBefore = vpnGrantDevicesResponseSchema.parse(
+      (await call("/api/grants/117/devices")).body,
+    );
+    expect(grantDevicesBefore.items.some((device) => device.origin === "imported")).toBe(true);
+
+    // Non-admin cannot read person VPN devices or revoke another person's device
+    const forbiddenList = await call("/api/people/1/vpn-devices");
+    expect(forbiddenList.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(forbiddenList.body).details?.reason).toBe("admin_required");
+
+    const forbiddenRevoke = await call("/api/vpn/devices/19004", { method: "DELETE" });
+    expect(forbiddenRevoke.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(forbiddenRevoke.body).details?.reason).toBe("holder_only");
+
+    // Issue a new emailed device on grant 117, then revoke it and verify state updates
+    const created = await call("/api/grants/117/vpn-profile", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ delivery: "email" }),
+    });
+    expect(created.status).toBe(202);
+    const { taskId: createTaskId } = taskAcceptedSchema.parse(created.body);
+
+    const grantDevicesAfterAdd = vpnGrantDevicesResponseSchema.parse(
+      (await call("/api/grants/117/devices")).body,
+    );
+    expect(grantDevicesAfterAdd.items.some((device) => device.id === createTaskId)).toBe(true);
+
+    // Admin sees person 1's devices (including imported and newly created) and person 2's imported device
+    window.sessionStorage.clear();
+    await signInAs("admin", "en");
+    const person1Before = vpnDevicesResponseSchema.parse(
+      (await call("/api/people/1/vpn-devices")).body,
+    );
+    expect(person1Before.items.some((device) => device.origin === "imported")).toBe(true);
+    expect(person1Before.items.some((device) => device.id === createTaskId)).toBe(true);
+
+    const person2Devices = vpnDevicesResponseSchema.parse(
+      (await call("/api/people/2/vpn-devices")).body,
+    );
+    expect(person2Devices.items.some((device) => device.origin === "imported")).toBe(true);
+
+    const revoked = await call(`/api/vpn/devices/${createTaskId}`, { method: "DELETE" });
+    expect(revoked.status).toBe(202);
+    const { taskId: revokeTaskId } = taskAcceptedSchema.parse(revoked.body);
+    await call(`/api/tasks/${revokeTaskId}`);
+    const revokeTask = taskResponseSchema.parse((await call(`/api/tasks/${revokeTaskId}`)).body);
+    expect(revokeTask).toMatchObject({ operation: "sync_grant", status: "done" });
+
+    const grantDevicesAfterRevoke = vpnGrantDevicesResponseSchema.parse(
+      (await call("/api/grants/117/devices")).body,
+    );
+    expect(grantDevicesAfterRevoke.items.some((device) => device.id === createTaskId)).toBe(false);
+
+    const person1AfterRevoke = vpnDevicesResponseSchema.parse(
+      (await call("/api/people/1/vpn-devices")).body,
+    );
+    expect(person1AfterRevoke.items.some((device) => device.id === createTaskId)).toBe(false);
+
+    const missing = await call(`/api/vpn/devices/${createTaskId}`, { method: "DELETE" });
+    expect(missing.status).toBe(404);
+    expect(errorEnvelopeSchema.parse(missing.body).code).toBe("not_found");
+  });
 });

@@ -37,6 +37,7 @@ import { status } from "./ru/status";
 import { systemDetail } from "./ru/systemDetail";
 import { systems } from "./ru/systems";
 import { users } from "./ru/users";
+import { vpn } from "./ru/vpn";
 
 export const ru = {
   ...app,
@@ -76,4 +77,5 @@ export const ru = {
   ...systemDetail,
   ...systems,
   ...users,
+  ...vpn,
 } as const satisfies Record<TranslationKey, string>;

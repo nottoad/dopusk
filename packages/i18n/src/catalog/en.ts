@@ -35,6 +35,7 @@ import { status } from "./en/status";
 import { systemDetail } from "./en/systemDetail";
 import { systems } from "./en/systems";
 import { users } from "./en/users";
+import { vpn } from "./en/vpn";
 
 export const en = {
   ...app,
@@ -74,6 +75,7 @@ export const en = {
   ...systemDetail,
   ...systems,
   ...users,
+  ...vpn,
 } as const;
 
 export type TranslationKey = keyof typeof en;
