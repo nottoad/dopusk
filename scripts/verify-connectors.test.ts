@@ -162,6 +162,12 @@ const KC_PREFIX = `/admin/realms/${KC_REALM}`;
 const KC_ROLE = { id: "role-app-viewer", name: "app-viewer" };
 const KC_GROUP = { id: "group-verify", path: "/dopusk-verify" };
 
+function isRoleUsersPath(path: string): boolean {
+  return (
+    /^\/roles\/[^/]+\/users$/.test(path) || /^\/clients\/[^/]+\/roles\/[^/]+\/users$/.test(path)
+  );
+}
+
 // Stands in for the admin API of the test realm, which holds the given groups, the given
 // members in the test group and nothing else: every request is recorded and every change
 // succeeds.
@@ -207,6 +213,7 @@ function realm(groups: readonly KcGroup[], members: readonly string[] = []): Key
       return json({ id: "service-user", access: { view: true, manage: true, mapRoles: true } });
     }
     if (method === "GET" && path === `/roles/${KC_ROLE.name}`) return json(KC_ROLE);
+    if (method === "GET" && isRoleUsersPath(path)) return json([]);
     if (path.startsWith("/group-by-path/")) {
       const name = decodeURIComponent(path.slice("/group-by-path/".length));
       const group = state.find((item) => item.path === `/${name}`);
@@ -612,6 +619,7 @@ function hardenedRealm(
     }
     if (method === "GET" && path === "/roles") return json(roles);
     if (method === "GET" && path === `/roles/${KC_ROLE.name}`) return json(KC_ROLE);
+    if (method === "GET" && isRoleUsersPath(path)) return json([]);
     if (method === "GET" && path === "/clients") {
       const clientId = url.searchParams.get("clientId");
       return json(clientId ? clients.filter((c) => c.clientId === clientId) : clients);
