@@ -3690,4 +3690,394 @@ describe("core drift read, accept, and account linking", () => {
       await apiBoss.stop();
     }
   });
+
+  it("enforces account drift alongside member import and non-identity snapshot without 40P01", async () => {
+    const db = tdb.ownerDb;
+    const config = makeConfig();
+    const apiBoss = createApiBoss(tdb.appUrl);
+    await apiBoss.start();
+
+    const raceEntId = (
+      await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: "gl-enforce-race-group",
+          name: "GitLab Enforce Race Group",
+          description: "Race test group for enforceDrift",
+          approval_class: "standard",
+          reconcile_mode: "observe",
+          external_ref: JSON.stringify({
+            object: "group:platform/enforce-race",
+            accessLevel: "developer",
+          }),
+          is_requestable: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const racePersonId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.enforce.race",
+          full_name: "Enforce Race",
+          email: "enforce.race@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const raceAccountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-enforce-race",
+          login: "enforce.race",
+          person_id: racePersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: glSystemId,
+          kind: "account",
+          external_id: "gl-enforce-race",
+          name: "enforce.race",
+          attrs: JSON.stringify({ email: "enforce.race@example.com" }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: glSystemId,
+          kind: "group",
+          external_id: "group:platform/enforce-race",
+          attrs: "{}",
+          seen_at: clock.now(),
+        },
+        {
+          system_id: glSystemId,
+          kind: "membership",
+          external_id: "gl-enforce-race",
+          parent_external_id: "group:platform/enforce-race",
+          attrs: JSON.stringify({ level: "developer" }),
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+    const glRunId = (
+      await db
+        .insertInto("reconcile_run")
+        .values({
+          system_id: glSystemId,
+          started_at: clock.now(),
+          finished_at: clock.now(),
+          status: "done",
+          ceiling: "observe",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const accountDriftId = (
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: null,
+          kind: "account",
+          external_account_id: raceAccountId,
+          details: JSON.stringify({ actualEnabled: false, expectedEnabled: true }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const enforceDb = openNamedDb(tdb.appUrl, "drift-enforce-acct-writer", {
+      lockTimeoutMs: 5_000,
+    });
+    const importDb = openNamedDb(tdb.appUrl, "drift-enforce-acct-import", {
+      lockTimeoutMs: 5_000,
+    });
+    const outbox = createOutbox({ boss: apiBoss });
+    const pause = createGate();
+    let importSettled = false;
+    let enforcePromise: ReturnType<typeof enforceDrift> | undefined;
+    let importPromise: ReturnType<typeof applyMemberImport> | undefined;
+
+    try {
+      enforcePromise = enforceDrift(
+        enforceDb.withPlugin(
+          pauseOnceOnLock(
+            [
+              { table: "person", modifiers: ["ForShare", "ForNoKeyUpdate", "ForUpdate"] },
+              { table: "external_account", modifiers: ["ForUpdate"] },
+            ],
+            async () => {
+              pause.markPaused();
+              await pause.gate;
+            },
+          ),
+        ),
+        adminActor(),
+        Number(accountDriftId),
+        { config, outbox, clock },
+      );
+      const enforceOutcome = Promise.allSettled([enforcePromise]);
+      await Promise.race([pause.paused, enforceOutcome]);
+
+      importPromise = applyMemberImport(importDb, adminActor(), [Number(raceEntId)], {
+        config,
+        clock,
+      }).finally(() => {
+        importSettled = true;
+      });
+      const importOutcome = Promise.allSettled([importPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "drift-enforce-acct-import",
+          blocker: "drift-enforce-acct-writer",
+          settled: () => importSettled,
+        }),
+      ).toBe("waited");
+
+      pause.release();
+      const [enforcedRes] = await enforceOutcome;
+      expect(enforcedRes).toMatchObject({ status: "fulfilled" });
+      expect(await importOutcome).toMatchObject([{ status: "fulfilled", value: { created: 1 } }]);
+
+      // Verify person FOR NO KEY UPDATE does not block FK FOR KEY SHARE from non-identity snapshot.
+      const snapSystemId = (
+        await db
+          .insertInto("target_system")
+          .values({
+            code: "gitlab-enforce-snap",
+            name: "GitLab Enforce Snap",
+            connector_type: "gitlab",
+            mark: 0,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const snapAccId = (
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: snapSystemId,
+            external_id: "gl-enforce-snap-acc",
+            login: "enforce.snap.acc",
+            person_id: null,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const snapPause = createGate();
+      let snapSettled = false;
+      const snapshotDb = openNamedDb(tdb.appUrl, "drift-enforce-snap-apply", {
+        lockTimeoutMs: 5_000,
+      });
+      let snapEnforcePromise: ReturnType<typeof enforceDrift> | undefined;
+      let snapApplyPromise: ReturnType<typeof applySystemSnapshot> | undefined;
+      try {
+        snapEnforcePromise = enforceDrift(
+          enforceDb.withPlugin(
+            pauseOnceOnLock(
+              [{ table: "person", modifiers: ["ForShare", "ForNoKeyUpdate", "ForUpdate"] }],
+              async () => {
+                snapPause.markPaused();
+                await snapPause.gate;
+              },
+            ),
+          ),
+          adminActor(),
+          Number(accountDriftId),
+          { config, outbox, clock },
+        );
+        const snapEnforceOutcome = Promise.allSettled([snapEnforcePromise]);
+        await Promise.race([snapPause.paused, snapEnforceOutcome]);
+
+        snapApplyPromise = applySystemSnapshot(snapshotDb, {
+          systemId: snapSystemId,
+          systemCode: "gitlab-enforce-snap",
+          identitySystemCode: "keycloak",
+          clock,
+          objects: [
+            {
+              kind: "account",
+              externalId: "gl-enforce-snap-acc",
+              name: "enforce.snap.acc",
+              attrs: { email: "enforce.race@example.com", login: "enforce.snap.acc" },
+            },
+          ],
+          membersByGroup: new Map(),
+        }).finally(() => {
+          snapSettled = true;
+        });
+        const snapApplyOutcome = Promise.allSettled([snapApplyPromise]);
+
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "drift-enforce-snap-apply",
+          blocker: "drift-enforce-acct-writer",
+          settled: () => snapSettled,
+        });
+
+        snapPause.release();
+        expect(await snapApplyOutcome).toMatchObject([
+          { status: "fulfilled", value: { counts: { accountsLinked: 1 } } },
+        ]);
+        expect(await snapEnforceOutcome).toMatchObject([{ status: "fulfilled" }]);
+        const linkedSnapAcc = await db
+          .selectFrom("external_account")
+          .select("person_id")
+          .where("id", "=", snapAccId)
+          .executeTakeFirstOrThrow();
+        expect(linkedSnapAcc.person_id).toBe(racePersonId);
+      } finally {
+        snapPause.release();
+        await Promise.allSettled([snapEnforcePromise, snapApplyPromise]);
+        await snapshotDb.destroy();
+      }
+    } finally {
+      pause.release();
+      await Promise.allSettled([enforcePromise, importPromise]);
+      await Promise.all([enforceDb.destroy(), importDb.destroy(), apiBoss.stop()]);
+    }
+  }, 30_000);
+
+  it("enforces missing drift alongside grant-first locking without 40P01", async () => {
+    const db = tdb.ownerDb;
+    const config = makeConfig();
+    const apiBoss = createApiBoss(tdb.appUrl);
+    await apiBoss.start();
+
+    const enforceDb = openNamedDb(tdb.appUrl, "drift-enforce-miss-writer", {
+      lockTimeoutMs: 5_000,
+    });
+    const grantWorkerDb = openNamedDb(tdb.appUrl, "drift-enforce-miss-grant", {
+      lockTimeoutMs: 5_000,
+    });
+    const outbox = createOutbox({ boss: apiBoss });
+    const pause = createGate();
+    let workerSettled = false;
+    let enforcePromise: ReturnType<typeof enforceDrift> | undefined;
+    let workerPromise: Promise<void> | undefined;
+
+    try {
+      const missPersonId = (
+        await db
+          .insertInto("person")
+          .values({
+            login: "drift.enforce.missing",
+            full_name: "Enforce Missing",
+            email: "enforce.missing@example.com",
+            kind: "employee",
+            status: "active",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const grantId = (
+        await db
+          .insertInto("access_grant")
+          .values({
+            person_id: missPersonId,
+            entitlement_id: glEntId,
+            origin: "import",
+            status: "active",
+            valid_from: clock.now(),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const glRunId = (
+        await db
+          .insertInto("reconcile_run")
+          .values({
+            system_id: glSystemId,
+            started_at: clock.now(),
+            finished_at: clock.now(),
+            status: "done",
+            ceiling: "observe",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const missingDriftId = (
+        await db
+          .insertInto("drift_event")
+          .values({
+            run_id: glRunId,
+            entitlement_id: glEntId,
+            kind: "missing",
+            grant_id: grantId,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+      enforcePromise = enforceDrift(
+        enforceDb.withPlugin(
+          pauseOnceOnLock(
+            [
+              { table: "access_grant", modifiers: ["ForUpdate"] },
+              { table: "drift_event", modifiers: ["ForUpdate"] },
+            ],
+            async () => {
+              pause.markPaused();
+              await pause.gate;
+            },
+          ),
+        ),
+        adminActor(),
+        Number(missingDriftId),
+        { config, outbox, clock },
+      );
+      const enforceOutcome = Promise.allSettled([enforcePromise]);
+      await Promise.race([pause.paused, enforceOutcome]);
+
+      workerPromise = grantWorkerDb
+        .transaction()
+        .execute(async (trx) => {
+          await trx
+            .selectFrom("access_grant")
+            .select("id")
+            .where("id", "=", grantId)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+          await trx
+            .selectFrom("drift_event")
+            .select("id")
+            .where("id", "=", missingDriftId)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+        })
+        .finally(() => {
+          workerSettled = true;
+        });
+      const workerOutcome = Promise.allSettled([workerPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "drift-enforce-miss-grant",
+          blocker: "drift-enforce-miss-writer",
+          settled: () => workerSettled,
+        }),
+      ).toBe("waited");
+
+      pause.release();
+      expect(await enforceOutcome).toMatchObject([{ status: "fulfilled" }]);
+      expect(await workerOutcome).toMatchObject([{ status: "fulfilled" }]);
+    } finally {
+      pause.release();
+      await Promise.allSettled([enforcePromise, workerPromise]);
+      await Promise.all([enforceDb.destroy(), grantWorkerDb.destroy(), apiBoss.stop()]);
+    }
+  }, 30_000);
 });
