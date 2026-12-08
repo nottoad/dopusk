@@ -412,7 +412,7 @@ export const ru = {
           { label: "Установка", docs: "ru/INSTALL" },
           { label: "Статистика использования", docs: "TELEMETRY" },
           { label: "Внедрение", docs: "ru/ADOPTION" },
-          { label: "Runbooks", docs: "runbooks/README" },
+          { label: "Runbooks", docs: "runbooks" },
         ],
       },
       {

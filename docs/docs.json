@@ -38,16 +38,6 @@
       "github": "https://github.com/nottoad/dopusk"
     }
   },
-  "redirects": [
-    {
-      "source": "/",
-      "destination": "/README"
-    },
-    {
-      "source": "/ru",
-      "destination": "/ru/README"
-    }
-  ],
   "navigation": {
     "languages": [
       {
@@ -56,7 +46,7 @@
         "groups": [
           {
             "group": "Overview",
-            "pages": ["README"]
+            "pages": ["index"]
           },
           {
             "group": "Users & Resource Owners",
@@ -76,7 +66,7 @@
           {
             "group": "Runbooks",
             "pages": [
-              "runbooks/README",
+              "runbooks/index",
               "runbooks/admin-role-change",
               "runbooks/connector-failure-queue-backlog",
               "runbooks/credential-compromise",
@@ -99,7 +89,7 @@
               "UI",
               "WRITING",
               "RELEASING",
-              "design/logo/README"
+              "design/logo/index"
             ]
           },
           {
@@ -133,7 +123,7 @@
         "groups": [
           {
             "group": "Обзор",
-            "pages": ["ru/README"]
+            "pages": ["ru/index"]
           },
           {
             "group": "Пользователям и владельцам",

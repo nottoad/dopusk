@@ -402,7 +402,7 @@ export const en = {
           { label: "Installation", docs: "INSTALL" },
           { label: "Usage reports", docs: "TELEMETRY" },
           { label: "Adoption", docs: "ADOPTION" },
-          { label: "Runbooks", docs: "runbooks/README" },
+          { label: "Runbooks", docs: "runbooks" },
         ],
       },
       {

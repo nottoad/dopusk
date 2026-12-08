@@ -139,10 +139,10 @@ The documentation at `https://docs.dopusk.dev` is built with Mintlify directly f
 
 ### One-time Mintlify and DNS setup (maintainer-only)
 
-1. **Connect the Mintlify GitHub App.** Install and authorize the Mintlify GitHub App on `Nottoad/dopusk` with read/write access as required by Mintlify for deployments and PR previews.
-2. **Set the monorepo subdirectory.** In the Mintlify Dashboard under **Git Settings**, enable the custom subdirectory option (`docs.json` is in a subdirectory) and set the root path to `/docs` (no trailing slash), with `main` as the production deployment branch.
-3. **Configure the custom domain `docs.dopusk.dev`.** In Mintlify Dashboard → **Settings → Domain Setup**, add `docs.dopusk.dev`. In Cloudflare **DNS → Records** for the `dopusk.dev` zone, add the verification TXT records Mintlify displays and create a `CNAME` record for `docs` pointing to `cname.mintlify.builders`.
-4. **Release tag versioning.** Do not copy Markdown into versioned folders under `docs/`. In Mintlify Dashboard → **Git Settings**, keep `main` as the default latest version and map release branches (such as `release/YYYY.M` cut from release tags `vYYYY.M.MICRO`, or a dedicated docs release branch at the tag commit) to published version entries in Mintlify.
+1. **Connect the Mintlify GitHub App.** Install and authorize the Mintlify GitHub App once on `Nottoad/dopusk` with read/write access as required by Mintlify for deployments and PR previews.
+2. **Set the monorepo subdirectory.** In the Mintlify Dashboard under **Git Settings**, enable the custom subdirectory option (`docs.json` is in a subdirectory) and set the root path to `/docs` (no trailing slash), with `main` as the single production deployment branch (Mintlify binds one repository once per project and tracks a single branch).
+3. **Configure the custom domain `docs.dopusk.dev`.** In Mintlify Dashboard → **Settings → Custom Domain**, add `docs.dopusk.dev`. In Cloudflare **DNS → Records** for the `dopusk.dev` zone, add the verification `TXT` records Mintlify displays (`_acme-challenge` / `_cf-custom-hostname`), and only after TXT verification create a **DNS only** (unproxied, grey-cloud) `CNAME` record for `docs` pointing to `cname.mintlify.builders` so Cloudflare Proxy and `Always Use HTTPS` do not block Let's Encrypt TLS certificate issuance.
+4. **Release tag versioning.** Do not copy Markdown into versioned folders under `docs/`, and do not configure `release/YYYY.M` branches in Mintlify Git Settings (`Nottoad/dopusk` can only be connected once on `main`, and `release/YYYY.M` branches exist only for backporting fixes to past series, never for regular `vYYYY.M.MICRO` releases). If multi-version switching is needed later for `vYYYY.M.MICRO` release tags, configure `navigation.versions` in `docs.json` (or an automated publishing workflow from release tags) without duplicating Markdown in the source `docs/` directory.
 
 ## One-time setup
 

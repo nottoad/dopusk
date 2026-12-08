@@ -228,4 +228,71 @@ describe("site:check required pages and CSP scripts", () => {
       "dist/stray.js: JavaScript file is not loaded by any site page",
     ]);
   });
+
+  it("accepts valid docs.dopusk.dev root, directory index, and Mintlify dot-hyphen anchors", async () => {
+    buildSite();
+    write(
+      "index.html",
+      pageHtml(
+        "dopusk",
+        [themeScript],
+        "",
+        '<a href="https://docs.dopusk.dev/">Home</a><a href="https://docs.dopusk.dev/runbooks">Runbooks</a><a href="https://docs.dopusk.dev/RELEASING#documentation-site-docs-dopusk-dev">Release</a>',
+      ),
+    );
+    expect(await siteErrors(dist)).toEqual([]);
+  });
+
+  it("rejects a missing docs.dopusk.dev page or ignored README route", async () => {
+    buildSite();
+    write(
+      "index.html",
+      pageHtml(
+        "dopusk",
+        [themeScript],
+        "",
+        '<a href="https://docs.dopusk.dev/NONEXISTENT">Missing</a><a href="https://docs.dopusk.dev/runbooks/README">Ignored</a>',
+      ),
+    );
+    const errors = await siteErrors(dist);
+    expect(errors).toContain(
+      "dist/index.html: https://docs.dopusk.dev/NONEXISTENT points to /NONEXISTENT, which is not in docs/docs.json",
+    );
+    expect(errors).toContain(
+      "dist/index.html: https://docs.dopusk.dev/runbooks/README points to /runbooks/README, which is not in docs/docs.json",
+    );
+  });
+
+  it("rejects a broken Mintlify anchor on docs.dopusk.dev (including stripped dots)", async () => {
+    buildSite();
+    write(
+      "index.html",
+      pageHtml(
+        "dopusk",
+        [themeScript],
+        "",
+        '<a href="https://docs.dopusk.dev/RELEASING#documentation-site-docsdopuskdev">Old GitHub slug</a>',
+      ),
+    );
+    expect(await siteErrors(dist)).toEqual([
+      "dist/index.html: https://docs.dopusk.dev/RELEASING#documentation-site-docsdopuskdev has no heading #documentation-site-docsdopuskdev",
+    ]);
+  });
+
+  it("rejects docs.dopusk.dev URLs with unexpected query strings or empty trailing #", async () => {
+    buildSite();
+    write(
+      "index.html",
+      pageHtml(
+        "dopusk",
+        [themeScript],
+        "",
+        '<a href="https://docs.dopusk.dev/NONEXISTENT?x=1">Query</a><a href="https://docs.dopusk.dev/INSTALL#">Empty hash</a>',
+      ),
+    );
+    expect(await siteErrors(dist)).toEqual([
+      "dist/index.html: https://docs.dopusk.dev/NONEXISTENT?x=1 must not contain a query string",
+      "dist/index.html: https://docs.dopusk.dev/INSTALL# has an empty fragment #",
+    ]);
+  });
 });
