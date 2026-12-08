@@ -361,6 +361,50 @@ describe("POST /api/auth/login-link", () => {
     }
   });
 
+  it("refuses a cross-origin form POST to the trailing-slash path and leaves the token unused", async () => {
+    const app = buildApp();
+    const issued = await issueAdminLoginLink(db, {
+      target: "api.admin@example.com",
+      ttlMinutes: 10,
+      clock,
+    });
+    // The router matches the route with and without a trailing slash; a form POST needs no preflight
+    const url = `${APP_ORIGIN}/api/auth/login-link/`;
+
+    const crossOriginRes = await app.handle(
+      new Request(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: "https://evil.example.org",
+          "sec-fetch-site": "cross-site",
+        },
+        body: new URLSearchParams({ token: issued.token }).toString(),
+      }),
+    );
+    expect(crossOriginRes.status).toBe(403);
+    expect(crossOriginRes.headers.get("set-cookie")).toBeNull();
+    expect(errorEnvelopeSchema.parse(await crossOriginRes.json())).toMatchObject({
+      code: "forbidden",
+      details: { reason: "cross_origin_request" },
+    });
+
+    // The refused attempt spent nothing: the same URL still redeems the token for the app origin
+    const redeemRes = await app.handle(
+      new Request(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: APP_ORIGIN,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ token: issued.token }),
+      }),
+    );
+    expect(redeemRes.status).toBe(200);
+    expect(redeemRes.headers.get("set-cookie")).toContain("SameSite=Lax");
+  });
+
   it("prevents active throttled buckets from being evicted when maxKeys fills", () => {
     const limiterClock = new ManualClock("2026-12-08T12:00:00.000Z");
     const limiter = createSlidingWindowRateLimiter(limiterClock, {

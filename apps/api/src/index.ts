@@ -134,7 +134,8 @@ const DEFAULT_LOGIN_LINK_WINDOW_MS = 60_000;
 
 function isLoginLinkPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
-  return pathname === "/api/auth/login-link";
+  // The router serves the route with and without a trailing slash
+  return /^\/api\/auth\/login-link\/?$/.test(pathname);
 }
 
 function isApiPath(requestUrl: string): boolean {
@@ -460,6 +461,11 @@ export function createApp(deps: ApiDeps): ApiApp {
       providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
     }),
     "auth.redeemLoginLink": async ({ request, body }) => {
+      // onRequest refuses cross-origin requests before the body is parsed; this repeat keeps the
+      // handler safe on any path spelling the router accepts but isLoginLinkPath does not.
+      if (isCrossOriginUnsafeRequest(request, appOrigin)) {
+        return createCorsDeniedResponse();
+      }
       const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
       const rateDecision = loginLinkRateLimiter.check(toRateLimitIpKey(clientIp));
       if (!rateDecision.allowed) {
