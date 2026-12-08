@@ -5,7 +5,12 @@ import {
   VPN_CONNECTOR_TYPE,
   VPN_PRIVATE_KEY_PLACEHOLDER,
 } from "@dopusk/connector-vpn/schema";
-import { ROUTES, sendVpnProfileBodySchema, type VpnGrantDevicesResponse } from "@dopusk/contract";
+import {
+  ROUTES,
+  sendVpnProfileBodySchema,
+  type VpnDevice,
+  type VpnGrantDevicesResponse,
+} from "@dopusk/contract";
 import { createErrorEnvelope, createMyGrant, MOCK_NOW } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { decodeBase64Url, deviceKeyFingerprint, encodeBase64Url } from "../lib/vpn/keys";
@@ -61,26 +66,22 @@ export const demoOpenVpnGrant = {
   system: { code: "lab-vpn", name: "Lab VPN", mark: 11, connectorType: VPN_CONNECTOR_TYPE },
 } satisfies typeof demoOpenVpnBase;
 
-const tunnelDevices: VpnGrantDevicesResponse = {
-  items: [],
-  endpoint: {
-    protocol: "wireguard",
-    publicKey: FIXTURE_PUBLIC_KEY,
-    listenPort: 51820,
-    publicAddress: "vpn.example.test:51820",
-    routes: ["192.0.2.0/24"],
-  },
+type VpnEndpoint = NonNullable<VpnGrantDevicesResponse["endpoint"]>;
+
+const tunnelEndpoint: VpnEndpoint = {
+  protocol: "wireguard",
+  publicKey: FIXTURE_PUBLIC_KEY,
+  listenPort: 51820,
+  publicAddress: "vpn.example.test:51820",
+  routes: ["192.0.2.0/24"],
 };
 
-const openVpnDevices: VpnGrantDevicesResponse = {
-  items: [],
-  endpoint: {
-    protocol: "openvpn",
-    publicAddress: "vpn.example.test:1194",
-    proto: "udp",
-    controlChannel: "tls-crypt",
-    serverCa: FIXTURE_CA_CERT,
-  },
+const openVpnEndpoint: VpnEndpoint = {
+  protocol: "openvpn",
+  publicAddress: "vpn.example.test:1194",
+  proto: "udp",
+  controlChannel: "tls-crypt",
+  serverCa: FIXTURE_CA_CERT,
 };
 
 const tunnelProfileTemplate = [
@@ -120,7 +121,9 @@ const openVpnProfileTemplate = [
 const mockGrants = new Map<
   number,
   {
-    devices: VpnGrantDevicesResponse;
+    endpointName: string;
+    systemCode: string;
+    endpoint: VpnEndpoint;
     template: string;
     keySchema: typeof tunnelPublicKeySchema | typeof openVpnPublicKeySchema;
   }
@@ -128,7 +131,9 @@ const mockGrants = new Map<
   [
     demoVpnGrant.id,
     {
-      devices: tunnelDevices,
+      endpointName: "lab-tunnel",
+      systemCode: demoVpnGrant.system.code,
+      endpoint: tunnelEndpoint,
       template: tunnelProfileTemplate,
       keySchema: tunnelPublicKeySchema,
     },
@@ -136,33 +141,132 @@ const mockGrants = new Map<
   [
     demoOpenVpnGrant.id,
     {
-      devices: openVpnDevices,
+      endpointName: "lab-openvpn",
+      systemCode: demoOpenVpnGrant.system.code,
+      endpoint: openVpnEndpoint,
       template: openVpnProfileTemplate,
       keySchema: openVpnPublicKeySchema,
     },
   ],
 ]);
 
-function vpnMockError(code: "not_found" | "validation", status: 404 | 422) {
-  return HttpResponse.json(
-    createErrorEnvelope(code, {
-      message: code === "not_found" ? "Pickup not found" : "Invalid VPN profile order",
-    }),
-    { status },
-  );
+interface StoredMockVpnDevice extends VpnDevice {
+  personId: number;
+}
+
+const INITIAL_MOCK_DEVICES: readonly StoredMockVpnDevice[] = [
+  {
+    id: 19_001,
+    personId: 1,
+    grantId: demoVpnGrant.id,
+    systemCode: demoVpnGrant.system.code,
+    endpoint: "lab-tunnel",
+    protocol: "wireguard",
+    name: "Work laptop",
+    origin: "browser",
+    publicKey: "BQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    address: "192.0.2.11",
+    hasPsk: true,
+    lastSeenAt: "2026-11-27T11:30:00Z",
+    createdAt: "2026-11-10T09:15:00Z",
+    deliveredAt: "2026-11-10T09:16:00Z",
+  },
+  {
+    id: 19_002,
+    personId: 1,
+    grantId: demoVpnGrant.id,
+    systemCode: demoVpnGrant.system.code,
+    endpoint: "lab-tunnel",
+    protocol: "wireguard",
+    name: "Office workstation",
+    origin: "imported",
+    publicKey: "CQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    address: "192.0.2.12",
+    hasPsk: false,
+    lastSeenAt: "2026-11-26T18:05:00Z",
+    createdAt: "2026-10-01T08:00:00Z",
+  },
+  {
+    id: 19_003,
+    personId: 1,
+    grantId: demoOpenVpnGrant.id,
+    systemCode: demoOpenVpnGrant.system.code,
+    endpoint: "lab-openvpn",
+    protocol: "openvpn",
+    name: "Travel laptop",
+    origin: "emailed",
+    certNotAfter: "2027-11-15T00:00:00Z",
+    lastSeenAt: "2026-11-25T14:20:00Z",
+    createdAt: "2026-11-15T10:00:00Z",
+    deliveredAt: "2026-11-15T10:01:00Z",
+  },
+  {
+    id: 19_004,
+    personId: 2,
+    grantId: 217,
+    systemCode: demoVpnGrant.system.code,
+    endpoint: "lab-awg",
+    protocol: "amneziawg",
+    name: "Phone",
+    origin: "imported",
+    publicKey: "DQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    address: "192.0.2.21",
+    hasPsk: true,
+    createdAt: "2026-11-05T12:00:00Z",
+  },
+];
+
+function toPublicDevice({ personId: _personId, ...device }: StoredMockVpnDevice): VpnDevice {
+  return { ...device };
+}
+
+function vpnMockError(
+  code: "not_found" | "validation" | "forbidden",
+  status: 403 | 404 | 422,
+  reason?: "admin_required" | "holder_only",
+) {
+  const message =
+    code === "forbidden"
+      ? "Forbidden"
+      : code === "not_found"
+        ? "VPN device not found"
+        : "Invalid VPN profile order";
+  return HttpResponse.json(createErrorEnvelope(code, { message }, reason), { status });
+}
+
+interface MockVpnTask {
+  personId: number;
+  operation: "issue_vpn_profile" | "sync_grant";
+  download: boolean;
+  polled: boolean;
 }
 
 export function createVpnDownloadMockHandlers() {
   let nextId = 20_000;
-  const tasks = new Map<number, { personId: number; download: boolean; polled: boolean }>();
+  let nextAddressOctet = 30;
+  const devices: StoredMockVpnDevice[] = INITIAL_MOCK_DEVICES.map((device) => ({ ...device }));
+  const tasks = new Map<number, MockVpnTask>();
   const pickups = new Map<number, string>();
   const url = (key: keyof typeof ROUTES) => `*${ROUTES[key].path}`;
 
   return [
     http.get(url("vpn.grantDevices"), ({ params }) => {
-      const grant = mockGrants.get(Number(params.id));
+      const grantId = Number(params.id);
+      const grant = mockGrants.get(grantId);
       if (!grant) return;
-      return HttpResponse.json(grant.devices);
+      return HttpResponse.json({
+        items: devices.filter((device) => device.grantId === grantId).map(toPublicDevice),
+        endpoint: grant.endpoint,
+      } satisfies VpnGrantDevicesResponse);
+    }),
+    http.get(url("vpn.personDevices"), ({ params }) => {
+      if (getMockActor().role !== "admin") {
+        return vpnMockError("forbidden", 403, "admin_required");
+      }
+      const personId = Number(params.id);
+      return HttpResponse.json({
+        items: devices.filter((device) => device.personId === personId).map(toPublicDevice),
+      });
     }),
     http.post(url("vpn.sendProfile"), async ({ params, request }) => {
       const grantId = Number(params.id);
@@ -195,25 +299,95 @@ export function createVpnDownloadMockHandlers() {
         } catch {
           return vpnMockError("validation", 422);
         }
+        const octet = nextAddressOctet < 250 ? nextAddressOctet++ : 250;
+        devices.push({
+          id: taskId,
+          personId,
+          grantId,
+          systemCode: grant.systemCode,
+          endpoint: grant.endpointName,
+          protocol: grant.endpoint.protocol,
+          name: body.data.deviceName,
+          origin: "browser",
+          ...(grant.endpoint.protocol === "openvpn"
+            ? { certNotAfter: "2027-11-27T00:00:00Z" }
+            : {
+                publicKey: body.data.devicePublicKey,
+                address: `192.0.2.${octet}`,
+                hasPsk: true,
+              }),
+          createdAt: MOCK_NOW,
+        });
+      } else {
+        const octet = nextAddressOctet < 250 ? nextAddressOctet++ : 250;
+        devices.push({
+          id: taskId,
+          personId,
+          grantId,
+          systemCode: grant.systemCode,
+          endpoint: grant.endpointName,
+          protocol: grant.endpoint.protocol,
+          name: `Device ${taskId}`,
+          origin: "emailed",
+          ...(grant.endpoint.protocol === "openvpn"
+            ? { certNotAfter: "2027-11-27T00:00:00Z" }
+            : {
+                publicKey: FIXTURE_PUBLIC_KEY,
+                address: `192.0.2.${octet}`,
+                hasPsk: true,
+              }),
+          createdAt: MOCK_NOW,
+          deliveredAt: MOCK_NOW,
+        });
       }
-      tasks.set(taskId, { personId, download, polled: false });
+      tasks.set(taskId, { personId, operation: "issue_vpn_profile", download, polled: false });
+      return HttpResponse.json({ taskId }, { status: 202 });
+    }),
+    http.delete(url("vpn.revokeDevice"), ({ params }) => {
+      const id = Number(params.id);
+      const index = devices.findIndex((device) => device.id === id);
+      if (index === -1) return vpnMockError("not_found", 404);
+      const actor = getMockActor();
+      const target = devices[index];
+      if (!target) return vpnMockError("not_found", 404);
+      if (actor.role !== "admin" && actor.person.id !== target.personId) {
+        return vpnMockError("forbidden", 403, "holder_only");
+      }
+      devices.splice(index, 1);
+      pickups.delete(id);
+      const taskId = nextId++;
+      tasks.set(taskId, {
+        personId: actor.person.id,
+        operation: "sync_grant",
+        download: false,
+        polled: false,
+      });
       return HttpResponse.json({ taskId }, { status: 202 });
     }),
     http.get(url("tasks.get"), ({ params }) => {
       const id = Number(params.id);
       const task = tasks.get(id);
       if (!task) return;
-      if (task.personId !== getMockActor().person.id) return vpnMockError("not_found", 404);
+      const actor = getMockActor();
+      if (task.personId !== actor.person.id && actor.role !== "admin") {
+        return vpnMockError("not_found", 404);
+      }
       const done = task.polled;
       task.polled = true;
       return HttpResponse.json({
         id,
-        operation: "issue_vpn_profile",
+        operation: task.operation,
         status: done ? "done" : "queued",
         attempts: done ? 1 : 0,
         createdAt: MOCK_NOW,
         ...(done
-          ? { finishedAt: MOCK_NOW, result: task.download ? { deviceId: String(id) } : undefined }
+          ? {
+              finishedAt: MOCK_NOW,
+              result:
+                task.operation === "issue_vpn_profile" && task.download
+                  ? { deviceId: String(id) }
+                  : undefined,
+            }
           : {}),
       });
     }),
@@ -226,6 +400,8 @@ export function createVpnDownloadMockHandlers() {
         return vpnMockError("not_found", 404);
       }
       pickups.delete(id);
+      const device = devices.find((item) => item.id === id);
+      if (device) device.deliveredAt = MOCK_NOW;
       return HttpResponse.json({ sealed }, { headers: { "Cache-Control": "no-store" } });
     }),
   ];

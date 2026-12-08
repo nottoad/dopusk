@@ -1,9 +1,14 @@
-import { type IssueVpnProfilePayload, positiveIdSchema, type TaskResponse } from "@dopusk/contract";
-import { getReasonText } from "@dopusk/i18n";
-import { Button, FormDialog, TextField, useToast } from "@dopusk/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  type IssueVpnProfilePayload,
+  positiveIdSchema,
+  type TaskResponse,
+  type VpnDevice,
+} from "@dopusk/contract";
+import { formatDate, formatDateTime, getReasonText } from "@dopusk/i18n";
+import { Button, FormDialog, StatusBadge, Tag, TextField, useToast } from "@dopusk/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getErrorDisplay } from "../../lib/errors";
+import { ApiError, getErrorDisplay, parseApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   createVpnDownloadKeys,
@@ -16,9 +21,12 @@ import { downloadVpnProfile, vpnProfileQrSource } from "../../lib/vpn/output";
 import {
   orderVpnProfileMutationOptions,
   pickupVpnProfile,
+  revokeVpnDeviceMutationOptions,
   vpnGrantDevicesQueryOptions,
+  vpnKeys,
 } from "../../services/vpn";
 import { useJobPoll } from "../tasks/useJobPoll";
+import { getVpnOriginLabelKey, getVpnProtocolLabelKey, shortVpnKey } from "../vpn/vpnDeviceLabels";
 
 type Delivery = IssueVpnProfilePayload["delivery"];
 
@@ -36,8 +44,10 @@ interface VpnProfileDialogProps {
 export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialogProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const devices = useQuery(vpnGrantDevicesQueryOptions(grantId));
   const orderProfile = useMutation(orderVpnProfileMutationOptions());
+  const revokeDevice = useMutation(revokeVpnDeviceMutationOptions());
   const order = useRef<ProfileOrder | null>(null);
   const [capable, setCapable] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -49,9 +59,12 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
   );
   const [qrSource, setQrSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<VpnDevice | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const protocol = devices.data?.endpoint?.protocol;
   const canDownload =
     capable && (protocol === "wireguard" || protocol === "amneziawg" || protocol === "openvpn");
+  const deviceItems = devices.data?.items ?? [];
 
   const clearOrder = useCallback(() => {
     const current = order.current;
@@ -98,6 +111,13 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
     );
   }
 
+  async function invalidateVpnDevices(refetchType: "active" | "none" = "active") {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: vpnKeys.grantDevices(grantId), refetchType }),
+      queryClient.invalidateQueries({ queryKey: vpnKeys.personDevices(personId), refetchType }),
+    ]);
+  }
+
   async function completeOrder(task: TaskResponse) {
     const current = order.current;
     if (!current) return;
@@ -106,6 +126,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
       return;
     }
     if (!current.keys) {
+      void invalidateVpnDevices("none");
       close();
       toast.showSuccess(t("myAccess.vpn.emailSent"));
       return;
@@ -133,6 +154,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
       signal.throwIfAborted();
       setProfile({ content: opened, protocol: current.keys.protocol });
       setNaming(false);
+      void invalidateVpnDevices("none");
       finish();
     } catch {
       if (signal.aborted) return;
@@ -197,112 +219,248 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
     }
   }
 
+  async function confirmRevoke() {
+    if (!revokeTarget) return;
+    const target = revokeTarget;
+    setRevokeError(null);
+    try {
+      await revokeDevice.mutateAsync(target.id);
+      await invalidateVpnDevices("active");
+      setRevokeTarget(null);
+      toast.showSuccess(t("vpn.revoke.toast", { device: target.name }));
+    } catch (cause) {
+      setRevokeError(getErrorDisplay(cause, locale).description);
+      if (parseApiError(cause).code === "not_found") {
+        await invalidateVpnDevices("active");
+      }
+    }
+  }
+
   return (
     <FormDialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !revokeDevice.isPending) close();
       }}
-      title={t("myAccess.vpn.title")}
+      title={
+        revokeTarget
+          ? t("vpn.revoke.title", { device: revokeTarget.name })
+          : t("myAccess.vpn.title")
+      }
     >
-      {profile !== null ? (
-        <div className="vpn-delivery">
-          <p role="status">
-            {profile.protocol === "openvpn" ? t("myAccess.vpn.onceFile") : t("myAccess.vpn.once")}
-          </p>
-          {profile.protocol !== "openvpn" && qrSource ? (
-            <img className="dk vpn-delivery-qr" alt={t("myAccess.vpn.qrAlt")} src={qrSource} />
-          ) : null}
-          {error ? (
+      {revokeTarget ? (
+        <>
+          <p className="dialog-desc">{t("vpn.revoke.description")}</p>
+          {revokeError ? (
             <p className="hint err-tx" role="alert">
-              {error}
+              {revokeError}
             </p>
           ) : null}
-          <div className="vpn-delivery-actions">
+          <div className="dialog-actions">
             <Button
-              variant="primary"
-              onClick={() => downloadVpnProfile(profile.content, profile.protocol)}
-            >
-              {profile.protocol === "openvpn" ? t("myAccess.vpn.fileOvpn") : t("myAccess.vpn.file")}
-            </Button>
-            {profile.protocol !== "openvpn" && !qrSource ? (
-              <Button variant="secondary" onClick={() => showQr(profile.content)}>
-                {t("myAccess.vpn.showQr")}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      ) : naming ? (
-        <form className="vpn-delivery" onSubmit={submitDevice} noValidate>
-          <TextField
-            id="vpn-device-name"
-            label={t("myAccess.vpn.deviceName")}
-            value={name}
-            maxLength={64}
-            autoComplete="off"
-            disabled={pending !== null}
-            onChange={(event) => {
-              setName(event.target.value);
-              setNameError(false);
-            }}
-            error={nameError ? t("myAccess.vpn.deviceNameError") : undefined}
-          />
-          {error ? (
-            <p className="hint err-tx" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <Button
-            variant="primary"
-            type="submit"
-            busy={pending === "download"}
-            busyLabel={t("myAccess.vpn.preparing")}
-          >
-            {t("myAccess.vpn.prepare")}
-          </Button>
-        </form>
-      ) : (
-        <div className="vpn-delivery">
-          {devices.isPending ? (
-            <p role="status">{t("myAccess.vpn.loading")}</p>
-          ) : devices.isError ? (
-            <p className="hint err-tx" role="alert">
-              {getErrorDisplay(devices.error, locale).description}
-            </p>
-          ) : null}
-          {error ? (
-            <p className="hint err-tx" role="alert">
-              {error}
-            </p>
-          ) : null}
-          {canDownload ? (
-            <Button
-              variant="primary"
-              className="vpn-delivery-choice"
-              disabled={pending !== null}
+              variant="secondary"
+              disabled={revokeDevice.isPending}
               onClick={() => {
-                setError(null);
-                setNaming(true);
+                setRevokeTarget(null);
+                setRevokeError(null);
               }}
             >
-              {protocol === "openvpn" ? t("myAccess.vpn.downloadFile") : t("myAccess.vpn.download")}
+              {t("common.keep")}
             </Button>
-          ) : null}
-          <Button
-            variant="secondary"
-            busy={pending === "email"}
-            busyLabel={t("myAccess.vpn.sending")}
-            onClick={() => void submit("email")}
-          >
-            {t("myAccess.vpn.email")}
-          </Button>
-        </div>
+            <Button
+              variant="dangerFilled"
+              busy={revokeDevice.isPending}
+              busyLabel={t("vpn.revoke.busy")}
+              onClick={() => void confirmRevoke()}
+            >
+              {t("vpn.revoke.confirm")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {profile !== null ? (
+            <div className="vpn-delivery">
+              <p role="status">
+                {profile.protocol === "openvpn"
+                  ? t("myAccess.vpn.onceFile")
+                  : t("myAccess.vpn.once")}
+              </p>
+              {profile.protocol !== "openvpn" && qrSource ? (
+                <img className="dk vpn-delivery-qr" alt={t("myAccess.vpn.qrAlt")} src={qrSource} />
+              ) : null}
+              {error ? (
+                <p className="hint err-tx" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <div className="vpn-delivery-actions">
+                <Button
+                  variant="primary"
+                  onClick={() => downloadVpnProfile(profile.content, profile.protocol)}
+                >
+                  {profile.protocol === "openvpn"
+                    ? t("myAccess.vpn.fileOvpn")
+                    : t("myAccess.vpn.file")}
+                </Button>
+                {profile.protocol !== "openvpn" && !qrSource ? (
+                  <Button variant="secondary" onClick={() => showQr(profile.content)}>
+                    {t("myAccess.vpn.showQr")}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : naming ? (
+            <form className="vpn-delivery" onSubmit={submitDevice} noValidate>
+              <TextField
+                id="vpn-device-name"
+                label={t("myAccess.vpn.deviceName")}
+                value={name}
+                maxLength={64}
+                autoComplete="off"
+                disabled={pending !== null}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameError(false);
+                }}
+                error={nameError ? t("myAccess.vpn.deviceNameError") : undefined}
+              />
+              {error ? (
+                <p className="hint err-tx" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <Button
+                variant="primary"
+                type="submit"
+                busy={pending === "download"}
+                busyLabel={t("myAccess.vpn.preparing")}
+              >
+                {t("myAccess.vpn.prepare")}
+              </Button>
+            </form>
+          ) : (
+            <div className="vpn-delivery">
+              {devices.isPending ? (
+                <p role="status">{t("myAccess.vpn.loading")}</p>
+              ) : devices.isError ? (
+                <p className="hint err-tx" role="alert">
+                  {getErrorDisplay(devices.error, locale).description}
+                </p>
+              ) : null}
+              {error ? (
+                <p className="hint err-tx" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              {canDownload ? (
+                <Button
+                  variant="primary"
+                  className="vpn-delivery-choice"
+                  disabled={pending !== null}
+                  onClick={() => {
+                    setError(null);
+                    setNaming(true);
+                  }}
+                >
+                  {protocol === "openvpn"
+                    ? t("myAccess.vpn.downloadFile")
+                    : t("myAccess.vpn.download")}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                busy={pending === "email"}
+                busyLabel={t("myAccess.vpn.sending")}
+                onClick={() => void submit("email")}
+              >
+                {t("myAccess.vpn.email")}
+              </Button>
+              {devices.isSuccess ? (
+                <section className="vpn-devices-section">
+                  <h3 className="vpn-devices-heading">{t("vpn.devices.section")}</h3>
+                  {deviceItems.length === 0 ? (
+                    <p className="sm mu">{t("vpn.devices.empty")}</p>
+                  ) : (
+                    <ul className="vpn-device-list">
+                      {deviceItems.map((device) => (
+                        <li key={device.id} className="vpn-device-item">
+                          <div className="vpn-device-info">
+                            <div className="vpn-device-head">
+                              <span className="b cut" title={device.name}>
+                                {device.name}
+                              </span>
+                              <StatusBadge
+                                label={t("status.active")}
+                                tone="default"
+                                shape="check"
+                              />
+                              {device.origin === "imported" ? (
+                                <Tag>{t(getVpnOriginLabelKey(device.origin))}</Tag>
+                              ) : null}
+                            </div>
+                            <div className="vpn-device-meta sm mu">
+                              <span>{t(getVpnProtocolLabelKey(device.protocol))}</span>
+                              {device.origin !== "imported" ? (
+                                <span>{t(getVpnOriginLabelKey(device.origin))}</span>
+                              ) : null}
+                              {device.address ? (
+                                <span className="mono">{device.address}</span>
+                              ) : null}
+                              {device.publicKey ? (
+                                <span className="mono" title={device.publicKey}>
+                                  {shortVpnKey(device.publicKey)}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="vpn-device-meta sm mu">
+                              <span>
+                                {t("vpn.devices.created", {
+                                  date: formatDateTime(device.createdAt, locale),
+                                })}
+                              </span>
+                              {device.lastSeenAt ? (
+                                <span>
+                                  {t("vpn.devices.lastSeen", {
+                                    date: formatDateTime(device.lastSeenAt, locale),
+                                  })}
+                                </span>
+                              ) : null}
+                              {device.certNotAfter ? (
+                                <span>
+                                  {t("vpn.devices.certUntil", {
+                                    date: formatDate(device.certNotAfter, locale, "short"),
+                                  })}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={pending !== null}
+                            onClick={() => {
+                              setRevokeError(null);
+                              setRevokeTarget(device);
+                            }}
+                          >
+                            {t("common.revoke")}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              ) : null}
+            </div>
+          )}
+          <div className="dialog-actions">
+            <Button variant="tertiary" onClick={close}>
+              {t("common.close")}
+            </Button>
+          </div>
+        </>
       )}
-      <div className="dialog-actions">
-        <Button variant="tertiary" onClick={close}>
-          {t("common.close")}
-        </Button>
-      </div>
     </FormDialog>
   );
 }

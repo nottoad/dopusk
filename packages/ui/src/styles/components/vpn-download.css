@@ -22,4 +22,62 @@
     /* The QR image uses the light palette in both themes. */
     background: var(--raise);
   }
+
+  .vpn-devices-section {
+    display: grid;
+    gap: var(--size-8);
+    inline-size: 100%;
+    padding-top: var(--size-12);
+    border-top: var(--line-thin) solid var(--line);
+  }
+
+  .vpn-devices-heading {
+    margin: 0;
+    font-size: var(--size-13);
+    line-height: var(--size-20);
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .vpn-device-list {
+    display: grid;
+    gap: var(--size-8);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    inline-size: 100%;
+  }
+
+  .vpn-device-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--size-12);
+    padding: var(--size-12);
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    min-inline-size: 0;
+  }
+
+  .vpn-device-info {
+    display: grid;
+    gap: var(--size-4);
+    min-inline-size: 0;
+    flex: 1;
+  }
+
+  .vpn-device-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-8);
+    min-inline-size: 0;
+  }
+
+  .vpn-device-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4) var(--size-8);
+    min-inline-size: 0;
+  }
 }

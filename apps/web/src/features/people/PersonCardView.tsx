@@ -89,6 +89,7 @@ import {
   mapPersonAvatarKind,
 } from "./peopleHelpers";
 import { SshCertificatesPanel } from "./SshCertificatesPanel";
+import { VpnDevicesPanel } from "./VpnDevicesPanel";
 
 const COMPACT_MEDIA_QUERY = "(max-width: 760px)";
 
@@ -1296,6 +1297,8 @@ export function PersonCardView({
                   isAdmin={isAdmin}
                 />
               ) : null}
+
+              {isAdmin ? <VpnDevicesPanel personId={person.id} readOnly={isMerged} /> : null}
 
               <Panel>
                 <PanelHeader

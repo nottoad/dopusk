@@ -63,6 +63,8 @@ To add a device to an active WireGuard, AmneziaWG, or OpenVPN grant, open its `â
 
 The downloaded profile is shown once. Save the file (or scan the code for WireGuard and AmneziaWG) before closing the dialog. Keep the file and QR code private and use each profile on one device.
 
+The **VPN profile** dialog also lists active devices for that grant. To revoke a lost or unused device, choose **Revoke** next to it and confirm **Revoke device**. The device loses access after the VPN gateway updates, and you can issue a new profile if needed. Administrators can also view and revoke a person's VPN devices on the person card (`/people/:id`).
+
 ## Requesting access
 
 Open **Catalog** (`/catalog`) to browse requestable access items across connected systems. Click an item's name to open its access card (properties, owners, and holders if visibility allows).
