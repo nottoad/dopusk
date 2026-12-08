@@ -267,7 +267,7 @@ export function buildItemStages(
     ];
   }
 
-  const submissionDetail = formatRequestParticipants(submitter, request.beneficiary, t);
+  const submissionDetail = formatRequestParticipants(submitter, request.beneficiary);
   const stages: ItemStage[] = [
     {
       id: "submitted",

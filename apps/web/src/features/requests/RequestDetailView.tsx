@@ -782,9 +782,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         who={
           <>
             <PersonLink person={detail.author} viewer={linkViewer} avatarSize={24} variant="who" />
-            {isSelfRequest ? (
-              <span>{t("requests.requestedForSelf")}</span>
-            ) : isRecipient ? (
+            {isSelfRequest ? null : isRecipient ? (
               <span>{t("requests.requestedForYou")}</span>
             ) : (
               <>
