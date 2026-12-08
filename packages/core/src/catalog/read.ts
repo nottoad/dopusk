@@ -10,13 +10,14 @@ import type {
   CatalogItem,
   CatalogListQuery,
   CatalogListResponse,
+  CatalogLocation,
   CatalogTagsQuery,
   CatalogTagsResponse,
   OwnerPerson,
   SystemSummaryRef,
 } from "@dopusk/contract";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, managedBySchema } from "@dopusk/contract";
-import type { DB, DopuskDatabase, Entitlement } from "@dopusk/db";
+import type { DB, DopuskDatabase, Entitlement, Json } from "@dopusk/db";
 import { type ExpressionBuilder, type RawBuilder, type Selectable, sql } from "kysely";
 import type { Actor } from "../actor";
 import { isOwnerOfEntitlement, requireAdmin, requireAuth } from "../auth";
@@ -80,6 +81,7 @@ interface SummaryRow {
   reconcile_mode: string;
   retired_at: Date | null;
   external_ref: Selectable<Entitlement>["external_ref"];
+  attrs: Json | null;
   connector_type: string;
   system_code: string;
   system_name: string;
@@ -107,6 +109,7 @@ const SUMMARY_COLUMNS = [
   "entitlement.reconcile_mode",
   "entitlement.retired_at",
   "entitlement.external_ref",
+  "external_object.attrs",
   "target_system.connector_type",
   "target_system.code as system_code",
   "target_system.name as system_name",
@@ -156,6 +159,167 @@ function requestableFilter(eb: CatalogEb) {
 
 function requestableCatalogQuery(db: CatalogDb, system?: string) {
   return catalogQuery(db, system).where((eb) => requestableFilter(eb));
+}
+
+function withSnapshotObject(builder: ReturnType<typeof catalogQuery>) {
+  return builder.leftJoin("external_object", (join) =>
+    join
+      .onRef("external_object.system_id", "=", "entitlement.system_id")
+      .on("external_object.kind", "=", "group")
+      .on("external_object.parent_external_id", "=", "")
+      .on(
+        "external_object.external_id",
+        "=",
+        sql<string>`${sql.ref("entitlement.external_ref")}->>'object'`,
+      ),
+  );
+}
+
+const LOCATION_PREFIX_KINDS = [
+  ["group:", "group"],
+  ["project:", "project"],
+  ["team:", "team"],
+  ["repo:", "repo"],
+  ["role:", "role"],
+  ["database:", "database"],
+  ["db:", "database"],
+] as const;
+
+function hasUnsafePathChars(value: string): boolean {
+  if (value.includes("://")) return true;
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function formatLocationPath(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || hasUnsafePathChars(trimmed)) return undefined;
+  const segments = trimmed
+    .split("/")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) return undefined;
+  return segments.join(" / ");
+}
+
+function snapshotAttrString(attrs: unknown, key: string): string | undefined {
+  if (typeof attrs !== "object" || attrs === null || Array.isArray(attrs)) return undefined;
+  const value = Object.getOwnPropertyDescriptor(attrs, key)?.value;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function parsePrefixedLocation(raw: string): CatalogLocation | undefined {
+  for (const [prefix, kind] of LOCATION_PREFIX_KINDS) {
+    if (raw.startsWith(prefix)) {
+      const path = formatLocationPath(raw.slice(prefix.length));
+      return path ? { kind, path } : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function resolveCatalogLocation(
+  connectorType: string,
+  externalRef: unknown,
+  attrs?: unknown,
+): CatalogLocation | undefined {
+  const obj = externalObject(externalRef)?.trim();
+  const fullPath = snapshotAttrString(attrs, "fullPath");
+  const attrPath = snapshotAttrString(attrs, "path");
+
+  switch (connectorType) {
+    case "gitlab": {
+      if (obj?.startsWith("group:")) {
+        const path = formatLocationPath(fullPath ?? obj.slice("group:".length));
+        return path ? { kind: "group", path } : undefined;
+      }
+      if (obj?.startsWith("project:")) {
+        const path = formatLocationPath(fullPath ?? obj.slice("project:".length));
+        return path ? { kind: "project", path } : undefined;
+      }
+      const path = formatLocationPath(fullPath ?? obj);
+      if (!path) return undefined;
+      const gitlabKind = snapshotAttrString(attrs, "gitlabKind");
+      if (gitlabKind === "group" || gitlabKind === "project") {
+        return { kind: gitlabKind, path };
+      }
+      return { path };
+    }
+    case "keycloak": {
+      if (obj?.startsWith("role:") || obj?.startsWith("realm:")) {
+        const path = formatLocationPath(obj.slice(obj.indexOf(":") + 1));
+        return path ? { kind: "role", path } : undefined;
+      }
+      if (obj?.startsWith("client:")) {
+        const rest = obj.slice("client:".length);
+        const colon = rest.indexOf(":");
+        const path = formatLocationPath(
+          colon > 0 ? `${rest.slice(0, colon)}/${rest.slice(colon + 1)}` : rest,
+        );
+        return path ? { kind: "role", path } : undefined;
+      }
+      const path = formatLocationPath(attrPath ?? obj);
+      return path ? { kind: "group", path } : undefined;
+    }
+    case "github": {
+      if (!obj) return undefined;
+      if (obj.startsWith("team:")) {
+        const path = formatLocationPath(obj.slice("team:".length));
+        return path ? { kind: "team", path } : undefined;
+      }
+      if (obj.startsWith("repo:")) {
+        const path = formatLocationPath(obj.slice("repo:".length));
+        return path ? { kind: "repo", path } : undefined;
+      }
+      if (obj.startsWith("org:")) {
+        const path = formatLocationPath(obj.slice("org:".length));
+        return path ? { path } : undefined;
+      }
+      const path = formatLocationPath(obj);
+      if (!path) return undefined;
+      return obj.includes("/") ? { kind: "repo", path } : { path };
+    }
+    case "postgres": {
+      // PostgreSQL external_ref.object names a pre-existing group role (ARCHITECTURE.md).
+      const path = formatLocationPath(obj);
+      return path ? { kind: "role", path } : undefined;
+    }
+    case "google-workspace":
+    case "tailscale":
+    case "headscale": {
+      if (!obj) return undefined;
+      const raw = obj.startsWith("group:") ? obj.slice("group:".length) : obj;
+      const path = formatLocationPath(raw);
+      return path ? { kind: "group", path } : undefined;
+    }
+    case "kubernetes": {
+      if (!obj) return undefined;
+      if (obj.startsWith("ns:")) {
+        const namespace = snapshotAttrString(attrs, "namespace");
+        const path = formatLocationPath(namespace ?? obj.slice("ns:".length));
+        return path ? { path } : undefined;
+      }
+      const path = formatLocationPath(obj);
+      return path ? { path } : undefined;
+    }
+    case "ssh-ca":
+    case "vpn": {
+      const path = formatLocationPath(obj);
+      return path ? { path } : undefined;
+    }
+    default: {
+      if (obj) {
+        const prefixed = parsePrefixedLocation(obj);
+        if (prefixed) return prefixed;
+      }
+      const path = formatLocationPath(fullPath ?? attrPath ?? obj);
+      return path ? { path } : undefined;
+    }
+  }
 }
 
 function tagFilter(tag: string | string[]): RawBuilder<boolean> {
@@ -436,6 +600,7 @@ function toCatalogItem(
 ): CatalogItem {
   const approvalClass = asApprovalClass(row.approval_class);
   const connection = findSystemConnection(config?.systems, row.system_code, row.connector_type);
+  const location = resolveCatalogLocation(row.connector_type, row.external_ref, row.attrs);
   return {
     id: Number(row.id),
     system: toSystemRef(row),
@@ -454,6 +619,7 @@ function toCatalogItem(
       approvalClass,
       settings,
     ),
+    ...(location ? { location } : {}),
   };
 }
 
@@ -493,7 +659,9 @@ export async function listCatalog(
   const limit = pageLimit(query.limit);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = requestableCatalogQuery(db, query.system).select(SUMMARY_COLUMNS);
+  let builder = withSnapshotObject(requestableCatalogQuery(db, query.system)).select(
+    SUMMARY_COLUMNS,
+  );
   const q = query.q;
   if (q !== undefined) {
     builder = builder.where(searchExpression(q));
@@ -586,20 +754,9 @@ export async function getCatalogItem(
   options: CatalogReadOptions,
 ): Promise<CatalogDetail> {
   const caller = callerOf(actor);
-  const row = await catalogQuery(db)
-    .leftJoin("external_object", (join) =>
-      join
-        .onRef("external_object.system_id", "=", "entitlement.system_id")
-        .on("external_object.kind", "=", "group")
-        .on("external_object.parent_external_id", "=", "")
-        .on(
-          "external_object.external_id",
-          "=",
-          sql<string>`${sql.ref("entitlement.external_ref")}->>'object'`,
-        ),
-    )
+  const row = await withSnapshotObject(catalogQuery(db))
     .select(SUMMARY_COLUMNS)
-    .select(["entitlement.link_mode", "entitlement.link", "external_object.attrs"])
+    .select(["entitlement.link_mode", "entitlement.link"])
     .where("entitlement.id", "=", String(id))
     .executeTakeFirst();
   if (!row) {
@@ -633,7 +790,7 @@ export async function getCatalogItem(
   const reconcileMode = asReconcileMode(row.reconcile_mode);
   const ceiling = systemCeiling(row.system_code, options.config);
   const isPrivileged = caller.isAdmin || owners.some((owner) => owner.id === caller.personId);
-  const link = resolveLink(row, row.attrs);
+  const link = resolveLink(row, row.attrs ?? undefined);
 
   return {
     ...toCatalogItem(row, owners, settings, options.config),
@@ -674,7 +831,7 @@ export async function listAdminCatalog(
   const limit = pageLimit(query.limit);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = catalogQuery(db, query.system).select(ADMIN_COLUMNS);
+  let builder = withSnapshotObject(catalogQuery(db, query.system)).select(ADMIN_COLUMNS);
   if (!caller.isAdmin) {
     if (!(await isResourceOwner(db, caller.personId))) {
       throw new AppError("forbidden", "Owner or admin access required", {

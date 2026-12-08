@@ -516,6 +516,7 @@ describe("Catalog reading, access cards and owners", () => {
       managedBy: "dopusk",
       approvalClass: "standard",
       approvalsRequired: 1,
+      location: { kind: "group", path: "alpha" },
       mine: { grantId: ids.user1AlphaGrant, expiresAt: "2027-03-01T00:00:00.000Z" },
     });
     expect(mine.items[1]).toMatchObject({
@@ -823,6 +824,7 @@ describe("Catalog reading, access cards and owners", () => {
       termPolicy: "class",
       approvalClass: "standard",
       approvalsRequired: 1,
+      location: { kind: "group", path: "alpha" },
       isRequestable: true,
       draft: false,
       managedBy: "dopusk",

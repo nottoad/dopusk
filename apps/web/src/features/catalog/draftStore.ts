@@ -2,7 +2,9 @@ import {
   type ApprovalClass,
   approvalClassSchema,
   type CatalogItem,
+  type CatalogLocation,
   type CatalogTerm,
+  catalogLocationSchema,
   type OwnerPerson,
   type PersonKind,
   type PersonStatus,
@@ -33,6 +35,7 @@ export interface DraftCatalogItem {
   entitlementId: number;
   name: string;
   code: string;
+  location?: CatalogLocation;
   system: SystemSummaryRef;
   approvalClass: ApprovalClass;
   approvalsRequired: 1 | 2;
@@ -66,6 +69,7 @@ const draftItemSchema = z.object({
   entitlementId: z.number().int().positive(),
   name: z.string().min(1),
   code: z.string().min(1),
+  location: catalogLocationSchema.optional(),
   system: z.object({
     code: z.string().min(1),
     name: z.string().min(1),
@@ -137,6 +141,7 @@ export function catalogItemToDraftItem(item: CatalogItem): DraftCatalogItem {
     entitlementId: item.id,
     name: item.name,
     code: item.code,
+    ...(item.location ? { location: item.location } : {}),
     system: item.system,
     approvalClass: item.approvalClass,
     approvalsRequired: item.approvalsRequired,

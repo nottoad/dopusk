@@ -2187,6 +2187,31 @@
                               "rank"
                             ],
                             "additionalProperties": false
+                          },
+                          "location": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "group",
+                                  "project",
+                                  "team",
+                                  "repo",
+                                  "role",
+                                  "database",
+                                  "other"
+                                ]
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -2699,6 +2724,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -3558,6 +3608,31 @@
                             ],
                             "additionalProperties": false
                           },
+                          "location": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "group",
+                                  "project",
+                                  "team",
+                                  "repo",
+                                  "role",
+                                  "database",
+                                  "other"
+                                ]
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
                           "covered": {
                             "type": "object",
                             "properties": {
@@ -4134,6 +4209,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -5336,6 +5436,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -6609,6 +6734,31 @@
                       ],
                       "additionalProperties": false
                     },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
                     "covered": {
                       "type": "object",
                       "properties": {
@@ -7357,6 +7507,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -8114,6 +8289,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
