@@ -1,4 +1,4 @@
-import type { UpdateMeBody } from "@dopusk/contract";
+import type { RedeemLoginLinkBody, RedeemLoginLinkResponse, UpdateMeBody } from "@dopusk/contract";
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { parseApiError, unwrapEden } from "../lib/errors";
@@ -107,5 +107,12 @@ export function signOutMutationOptions() {
         throw parseApiError(payload, response.status);
       }
     },
+  });
+}
+
+export function redeemLoginLinkMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (body: RedeemLoginLinkBody): Promise<RedeemLoginLinkResponse> =>
+      unwrapEden(await api.api.auth["login-link"].post(body)),
   });
 }

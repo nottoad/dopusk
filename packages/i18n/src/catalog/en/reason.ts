@@ -181,6 +181,9 @@ export const reason = {
     "Your sign-in account is not linked to your profile. Contact an admin.",
   "reason.auth.membership_required":
     "Your sign-in account does not have the required membership. Contact an admin.",
+  "reason.auth.login_link_invalid":
+    "This sign-in link expired or was already used. Issue a new link from the server CLI.",
+  "reason.auth.rate_limited": "Too many attempts. Wait a minute and try again.",
   "reason.auth.own_request": "You cannot approve your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",

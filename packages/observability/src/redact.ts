@@ -12,6 +12,7 @@ const SENSITIVE_HEADER_KEYS = new Set([
 
 const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
 const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi;
+const DOPUSK_TOKEN_RE = /dpsk_(?:ll|ag)_[A-Za-z0-9_-]{43}/g;
 
 export function isSensitiveLogKey(key: string): boolean {
   const lowered = key.toLowerCase();
@@ -34,6 +35,7 @@ export function scrubString(value: string, secretValues: readonly string[]): str
   let out = redactSecrets(value, secretValues);
   out = out.replace(BEARER_OR_BASIC_RE, "$1 ***");
   out = out.replace(URL_CREDENTIALS_RE, "$1***$3");
+  out = out.replace(DOPUSK_TOKEN_RE, "***");
   return out;
 }
 

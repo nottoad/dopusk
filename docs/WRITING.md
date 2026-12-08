@@ -336,6 +336,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
 | `account_not_linked` | Your sign-in account is not linked to your profile. Contact an admin. | Same |
 | `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
+| `login_link_invalid` | This sign-in link expired or was already used. Issue a new link from the server CLI. | One-time admin sign-in confirmation on `/login` |
+| `rate_limited` | Too many attempts. Wait a minute and try again. | One-time admin sign-in confirmation on `/login` |
 | `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |

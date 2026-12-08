@@ -17,6 +17,10 @@ import {
   authProvidersResponseSchema,
   type MeResponse,
   meResponseSchema,
+  type RedeemLoginLinkBody,
+  type RedeemLoginLinkResponse,
+  redeemLoginLinkBodySchema,
+  redeemLoginLinkResponseSchema,
   type TaskResponse,
   taskParamsSchema,
   taskResponseSchema,
@@ -283,6 +287,10 @@ type RouteHandlerWithRawResponse<TCtx extends HandlerBaseContext, TRes> = (
 
 export interface ContractHandlers {
   "auth.providers": RouteHandler<HandlerBaseContext, AuthProvidersResponse>;
+  "auth.redeemLoginLink": RouteHandlerWithRawResponse<
+    HandlerBaseContext & { body: RedeemLoginLinkBody },
+    RedeemLoginLinkResponse
+  >;
   "auth.handler": RouteHandler<HandlerBaseContext, Response>;
   "me.get": RouteHandler<HandlerBaseContext, MeResponse>;
   "me.update": RouteHandler<HandlerBaseContext & { body: UpdateMeBody }, MeResponse>;
@@ -628,6 +636,15 @@ function registerRoutes(
       ({ request, headers }) => getHandler("auth.providers")({ request, headers }),
       {
         response: withErrors(200, authProvidersResponseSchema),
+      },
+    )
+    .post(
+      "/auth/login-link",
+      ({ request, headers, body }) =>
+        getHandler("auth.redeemLoginLink")({ request, headers, body }),
+      {
+        body: redeemLoginLinkBodySchema,
+        response: withErrors(200, redeemLoginLinkResponseSchema),
       },
     )
     .all("/auth/*", ({ request, headers }) => getHandler("auth.handler")({ request, headers }), {
