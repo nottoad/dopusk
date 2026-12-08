@@ -1310,4 +1310,72 @@ describe("@dopusk/web Person merge (#269)", () => {
       await screen.findByText(unlinkedToast);
     },
   );
+
+  it.each([
+    {
+      locale: "en" as const,
+      accountsTab: /Accounts/,
+      directRolesLabel: "Direct roles",
+      outsideCatalogLabel: "outside catalog",
+    },
+    {
+      locale: "ru" as const,
+      accountsTab: /Учётные записи/,
+      directRolesLabel: "Прямые роли",
+      outsideCatalogLabel: "вне каталога",
+    },
+  ])(
+    "displays Keycloak directRoles and marks outside-catalog roles on Accounts tab in $locale, hidden for non-admin",
+    async ({ locale, accountsTab, directRolesLabel, outsideCatalogLabel }) => {
+      mockMe(createMeResponse({ role: "admin", adminCount: 2, locale }));
+      mockServer.use(...devPeopleHandlers);
+
+      renderPeopleApp("/people/2", locale);
+
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole("tab", { name: accountsTab }));
+      await screen.findByText("kc-oleg.kuznetsov");
+
+      const kcRow = screen.getByText("kc-oleg.kuznetsov").closest("tr");
+      const glRow = screen.getByText("gl-2").closest("tr");
+      if (!kcRow || !glRow) throw new Error("Expected Keycloak and GitLab account rows");
+
+      expect(within(kcRow).getByText(directRolesLabel)).toBeDefined();
+      expect(within(kcRow).getByText("client:dashboards:writer")).toBeDefined();
+      expect(within(kcRow).getByText("realm:dashboard-editor")).toBeDefined();
+      expect(within(kcRow).getByText("realm:legacy-support")).toBeDefined();
+
+      const legacyItem = within(kcRow).getByText("realm:legacy-support").closest("li");
+      const catalogItem = within(kcRow).getByText("realm:dashboard-editor").closest("li");
+      expect(legacyItem).not.toBeNull();
+      expect(catalogItem).not.toBeNull();
+      expect(
+        within(legacyItem as HTMLElement).getByText(outsideCatalogLabel, { selector: ".tag" }),
+      ).toBeDefined();
+      expect(within(catalogItem as HTMLElement).queryByText(outsideCatalogLabel)).toBeNull();
+      expect(within(glRow).queryByText(directRolesLabel)).toBeNull();
+
+      cleanup();
+
+      window.sessionStorage.setItem("dopusk.mockRole", "user");
+      mockMe(
+        createMeResponse({
+          role: "user",
+          adminCount: undefined,
+          locale,
+          person: createPersonSummary({ id: 1 }),
+        }),
+      );
+      mockServer.use(...devPeopleHandlers);
+
+      renderPeopleApp("/people/2", locale);
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { level: 1, name: /Oleg Kuznetsov/ })).toBeDefined();
+      });
+      expect(screen.queryByRole("tab", { name: accountsTab })).toBeNull();
+    },
+  );
 });

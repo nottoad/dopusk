@@ -1384,4 +1384,132 @@ describe("People directory, person cards and access holders API", () => {
       );
     });
   });
+
+  it("includes sorted Keycloak directRoles with catalog flags on admin person card and omits when empty or non-admin", async () => {
+    const kcId = (
+      await db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "keycloak")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const glId = (
+      await db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "gitlab")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const targetPerson = await db
+      .insertInto("person")
+      .values({
+        login: "direct.roles.person",
+        full_name: "Direct Roles Person",
+        email: "direct.roles.person@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement")
+      .values([
+        {
+          system_id: kcId,
+          code: "kc-direct-roles-active",
+          name: "KC Direct Roles Active",
+          external_ref: {
+            object: "/kc-direct-roles-active",
+            realmRoles: ["app-viewer"],
+            clientRoles: [{ client: "sample-app", role: "reader" }],
+          },
+        },
+        {
+          system_id: kcId,
+          code: "kc-direct-roles-retired",
+          name: "KC Direct Roles Retired",
+          external_ref: {
+            object: "/kc-direct-roles-retired",
+            realmRoles: ["retired-role"],
+          },
+          retired_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: kcId,
+          external_id: "kc-direct-roles-sub",
+          login: "direct.roles.person",
+          person_id: targetPerson.id,
+          created_by_dopusk: true,
+        },
+        {
+          system_id: glId,
+          external_id: "gl-direct-roles-42",
+          login: "direct.roles.person",
+          person_id: targetPerson.id,
+          created_by_dopusk: false,
+        },
+      ])
+      .execute();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcId,
+          kind: "account",
+          parent_external_id: "",
+          external_id: "kc-direct-roles-sub",
+          name: "Direct Roles Person",
+          attrs: JSON.stringify({
+            email: "direct.roles.person@example.com",
+            directRoles: [
+              "realm:outside-catalog",
+              "client:sample-app:reader",
+              "realm:retired-role",
+              "realm:app-viewer",
+            ],
+          }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: glId,
+          kind: "account",
+          parent_external_id: "",
+          external_id: "gl-direct-roles-42",
+          name: "Direct Roles Person",
+          attrs: JSON.stringify({ email: "direct.roles.person@example.com", directRoles: [] }),
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    await setVisibility({ accessVisibility: "all", requestVisibility: "all" });
+
+    const adminRes = await call("GET", `/api/people/${targetPerson.id}`, "admin");
+    expect(adminRes.status).toBe(200);
+    const adminCard = personCardSchema.parse(adminRes.body);
+    const kcAccount = adminCard.accounts?.find((acc) => acc.system.code === "keycloak");
+    const glAccount = adminCard.accounts?.find((acc) => acc.system.code === "gitlab");
+    expect(kcAccount?.directRoles).toEqual([
+      { role: "client:sample-app:reader", inCatalog: true },
+      { role: "realm:app-viewer", inCatalog: true },
+      { role: "realm:outside-catalog", inCatalog: false },
+      { role: "realm:retired-role", inCatalog: false },
+    ]);
+    expect(glAccount).toBeDefined();
+    expect(glAccount).not.toHaveProperty("directRoles");
+
+    const userRes = await call("GET", `/api/people/${targetPerson.id}`, "bob");
+    expect(userRes.status).toBe(200);
+    const userCard = personCardSchema.parse(userRes.body);
+    expect(userCard.accounts).toBeUndefined();
+  });
 });

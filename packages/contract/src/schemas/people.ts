@@ -80,6 +80,12 @@ export const updatePersonBodySchema = z.object({
 });
 export type UpdatePersonBody = z.infer<typeof updatePersonBodySchema>;
 
+export const externalAccountDirectRoleSchema = z.object({
+  role: z.string().min(1),
+  inCatalog: z.boolean(),
+});
+export type ExternalAccountDirectRole = z.infer<typeof externalAccountDirectRoleSchema>;
+
 export const externalAccountSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
@@ -91,6 +97,7 @@ export const externalAccountSchema = z.object({
   manualLink: z.literal(true).optional(),
   missingInSnapshot: z.literal(true).optional(),
   identitySystem: z.literal(true).optional(),
+  directRoles: z.array(externalAccountDirectRoleSchema).optional(),
   createdAt: isoDatetimeSchema,
   disabledAt: isoDatetimeSchema.optional(),
 });

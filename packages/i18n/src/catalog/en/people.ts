@@ -141,6 +141,8 @@ export const people = {
   "people.accountOriginLinkedShort": "linked",
   "people.accountDisabled": "Disabled",
   "people.accountMissingInSnapshot": "Not in system",
+  "people.accounts.directRolesLabel": "Direct roles",
+  "people.accounts.outsideCatalog": "outside catalog",
   "people.signInNoneTitle": "No sign-in account",
   "people.signInNoneBody": "This person has not signed in to dopusk yet.",
   "people.signInUserId": "User ID",

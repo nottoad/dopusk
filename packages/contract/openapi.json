@@ -23241,6 +23241,26 @@
                             "type": "boolean",
                             "const": true
                           },
+                          "directRoles": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "inCatalog": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "inCatalog"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time",
@@ -31830,6 +31850,7 @@
                           "missingFound",
                           "objectFound",
                           "accountFound",
+                          "directRoleFound",
                           "enforced"
                         ],
                         "additionalProperties": false
@@ -32091,6 +32112,7 @@
                               "missingFound",
                               "objectFound",
                               "accountFound",
+                              "directRoleFound",
                               "enforced"
                             ],
                             "additionalProperties": false
@@ -33203,6 +33225,26 @@
                     "identitySystem": {
                       "type": "boolean",
                       "const": true
+                    },
+                    "directRoles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "inCatalog": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "inCatalog"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "createdAt": {
                       "type": "string",

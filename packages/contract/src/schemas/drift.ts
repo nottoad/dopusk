@@ -131,7 +131,7 @@ const reconcileRunSchema = z.object({
   missingFound: z.number().int().nonnegative(),
   objectFound: z.number().int().nonnegative(),
   accountFound: z.number().int().nonnegative(),
-  directRoleFound: z.number().int().nonnegative().optional(),
+  directRoleFound: z.number().int().nonnegative(),
   enforced: z.number().int().nonnegative(),
   error: z.string().optional(),
 });

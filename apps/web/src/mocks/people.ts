@@ -284,6 +284,10 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
           email: item.email,
           personId: item.id,
           identitySystem: true,
+          directRoles: [
+            { role: "client:grafana:editor", inCatalog: true },
+            { role: "realm:portal-legacy", inCatalog: false },
+          ],
         }),
         createExternalAccount({
           id: 302,
@@ -436,6 +440,15 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
             email: item.email,
             personId: item.id,
             identitySystem: true,
+            ...(item.id === 2
+              ? {
+                  directRoles: [
+                    { role: "client:dashboards:writer", inCatalog: true },
+                    { role: "realm:dashboard-editor", inCatalog: true },
+                    { role: "realm:legacy-support", inCatalog: false },
+                  ],
+                }
+              : {}),
           }),
           ...(item.id === 2 || item.id === 3
             ? [

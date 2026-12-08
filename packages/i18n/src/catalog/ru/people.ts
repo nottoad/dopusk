@@ -146,6 +146,8 @@ export const people = {
   "people.accountOriginLinkedShort": "привязана",
   "people.accountDisabled": "Отключена",
   "people.accountMissingInSnapshot": "Нет в\u00a0системе",
+  "people.accounts.directRolesLabel": "Прямые роли",
+  "people.accounts.outsideCatalog": "вне каталога",
   "people.signInNoneTitle": "Пользователя входа нет",
   "people.signInNoneBody": "Этот человек ещё не\u00a0входил в\u00a0dopusk.",
   "people.signInUserId": "Идентификатор",

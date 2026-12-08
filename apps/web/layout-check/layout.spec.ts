@@ -702,5 +702,28 @@ for (const [locale, catalog] of [
         await dialog.getByRole("button", { name: catalog["common.cancel"], exact: true }).click();
       });
     }
+
+    for (const width of [360, 1440]) {
+      test(`${width}px /drift?kind=direct_role fits without horizontal overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/drift?kind=direct_role", width, catalog);
+        await expect(
+          page.getByText("realm:legacy-support", { exact: false }).first(),
+        ).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+      });
+
+      test(`${width}px /people/2?tab=accounts directRoles fits without horizontal overflow`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/people/2?tab=accounts", width, catalog);
+        await expect(
+          page.getByText(catalog["people.accounts.outsideCatalog"], { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText("client:dashboards:writer")).toBeVisible();
+        expect(await measureLayout(page)).toEqual([]);
+      });
+    }
   });
 }

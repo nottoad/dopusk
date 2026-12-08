@@ -172,6 +172,16 @@ export function matchesDriftQuery(item: DriftItem, normalizedQuery: string): boo
     item.account?.externalId,
     item.person?.fullName,
     item.person?.login,
+    ...(item.directRoles
+      ? [
+          ...item.directRoles.roles,
+          ...item.directRoles.catalogRoles,
+          ...(item.directRoles.viaComposite?.flatMap((entry) => [
+            entry.directRole,
+            ...entry.catalogRoles,
+          ]) ?? []),
+        ]
+      : []),
   ];
   return haystacks.some((val) => val?.toLowerCase().includes(normalizedQuery));
 }
@@ -198,6 +208,29 @@ export function getAccountNextRunKey(item: DriftItem): TranslationKey {
 
 export function getNextRunText(kind: DriftKind, locale: Locale): string {
   return getReasonText(locale, "drift", NEXT_RUN_REASONS[kind]);
+}
+
+export interface DirectRoleDriftBreakdown {
+  readonly catalogRoles: readonly string[];
+  readonly outsideCatalogRoles: readonly string[];
+  readonly viaComposite: readonly { directRole: string; catalogRoles: readonly string[] }[];
+}
+
+export function getDirectRoleDriftBreakdown(item: DriftItem): DirectRoleDriftBreakdown | null {
+  if (item.kind !== "direct_role" || !item.directRoles) {
+    return null;
+  }
+  const catalogSet = new Set(item.directRoles.catalogRoles);
+  const viaComposite = item.directRoles.viaComposite ?? [];
+  const compositeSet = new Set(viaComposite.map((entry) => entry.directRole));
+  const outsideCatalogRoles = item.directRoles.roles.filter(
+    (role) => !catalogSet.has(role) && !compositeSet.has(role),
+  );
+  return {
+    catalogRoles: item.directRoles.catalogRoles,
+    outsideCatalogRoles,
+    viaComposite,
+  };
 }
 
 export function getObjectDriftText(item: DriftItem, locale: Locale): string | undefined {
@@ -252,6 +285,9 @@ export function getClosedResolutionText(
       return t("drift.resolution.accountEnabled");
     }
     return t("drift.resolution.accountEnforced");
+  }
+  if (item.kind === "direct_role") {
+    return t("drift.resolution.directRoleRemoved");
   }
   if (item.level) {
     return getReasonText(locale, "drift", "level_restored", {
