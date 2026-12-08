@@ -218,6 +218,9 @@
           "offboardingUnmanagedAccess": {
             "type": "string",
             "enum": ["remove", "keep"]
+          },
+          "reconcileRestoreDeletedAccounts": {
+            "type": "boolean"
           }
         },
         "allOf": [
@@ -948,7 +951,21 @@
         "import": { "$ref": "#/definitions/connectionImport" },
         "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "actionLifespanSeconds": { "type": "integer", "minimum": 1 },
-        "nameFormat": { "type": "string", "enum": ["lastFirst", "firstLast"] }
+        "nameFormat": { "type": "string", "enum": ["lastFirst", "firstLast"] },
+        "directRoles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "type": "string", "enum": ["remove", "ignore"] },
+            "keep": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\s*(realm:\\s*\\S.*|client:\\s*[^:\\s][^:]*:\\s*\\S.*)$"
+              }
+            }
+          }
+        }
       }
     },
     "gitlabConnection": {
