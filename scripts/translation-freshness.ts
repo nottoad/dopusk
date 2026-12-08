@@ -7,7 +7,12 @@ export const MARKER_RE = /^\[\/\/\]: # \(dopusk-en-source: ([0-9a-f]{64})\)$/m;
 const ROOT_README_TRANSLATION_RE = /^README\.([a-z]{2}(?:-[a-z0-9]+)?)\.md$/i;
 const DOCS_LANG_DIR_RE = /^[a-z]{2}(?:-[a-z0-9]+)?$/i;
 
-export type TranslationStatus = "current" | "behind" | "missing-marker" | "standalone";
+export type TranslationStatus =
+  | "current"
+  | "behind"
+  | "missing-marker"
+  | "missing-source"
+  | "standalone";
 
 export interface TranslationEntry {
   file: string;
@@ -62,12 +67,23 @@ function gitBlobDiffStat(root: string, fromBlob: string, toBlob: string): string
 function evaluatePair(
   root: string,
   file: string,
-  englishFile: string | null,
+  englishFile: string,
   language: string,
   gitDiff: boolean,
 ): TranslationEntry {
   const recordedSha = extractSourceMarker(readFileSync(join(root, file), "utf8"));
-  if (!englishFile || !existsSync(join(root, englishFile))) {
+  if (!existsSync(join(root, englishFile))) {
+    if (recordedSha) {
+      return {
+        file,
+        englishFile,
+        language,
+        status: "missing-source",
+        recordedSha,
+        currentSha: null,
+        diffStat: null,
+      };
+    }
     return {
       file,
       englishFile: null,
@@ -137,8 +153,7 @@ export function discoverTranslationEntries(
     const full = join(root, name);
     const stat = lstatSync(full);
     if (stat.isSymbolicLink() || !stat.isFile()) continue;
-    const englishFile = existsSync(join(root, "README.md")) ? "README.md" : null;
-    entries.push(evaluatePair(root, name, englishFile, lang, gitDiff));
+    entries.push(evaluatePair(root, name, "README.md", lang, gitDiff));
   }
 
   const docsDir = join(root, "docs");
@@ -159,12 +174,18 @@ export function discoverTranslationEntries(
 }
 
 export function hasLaggingTranslations(entries: readonly TranslationEntry[]): boolean {
-  return entries.some((entry) => entry.status === "behind" || entry.status === "missing-marker");
+  return entries.some(
+    (entry) =>
+      entry.status === "behind" ||
+      entry.status === "missing-marker" ||
+      entry.status === "missing-source",
+  );
 }
 
 export function formatFreshnessReport(entries: readonly TranslationEntry[]): string {
   const behind = entries.filter((entry) => entry.status === "behind");
   const missing = entries.filter((entry) => entry.status === "missing-marker");
+  const missingSource = entries.filter((entry) => entry.status === "missing-source");
   const current = entries.filter((entry) => entry.status === "current");
   const standalone = entries.filter((entry) => entry.status === "standalone");
 
@@ -190,6 +211,15 @@ export function formatFreshnessReport(entries: readonly TranslationEntry[]): str
     }
   }
 
+  if (missingSource.length > 0) {
+    lines.push(`Missing English source (${missingSource.length}):`);
+    for (const entry of missingSource) {
+      lines.push(
+        `  - ${entry.file} <- ${entry.englishFile} [recorded ${entry.recordedSha?.slice(0, 10)}]`,
+      );
+    }
+  }
+
   if (current.length > 0) {
     lines.push(`Current (${current.length}):`);
     for (const entry of current) {
@@ -205,7 +235,7 @@ export function formatFreshnessReport(entries: readonly TranslationEntry[]): str
   }
 
   lines.push(
-    `Translation freshness: ${current.length} current, ${behind.length} behind, ${missing.length} missing marker, ${standalone.length} standalone`,
+    `Translation freshness: ${current.length} current, ${behind.length} behind, ${missing.length} missing marker, ${missingSource.length} missing source, ${standalone.length} standalone`,
   );
 
   return lines.join("\n");

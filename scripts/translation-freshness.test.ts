@@ -98,7 +98,52 @@ describe("translation-freshness", () => {
     expect(report).toContain("docs/zh/INSTALL.md <- docs/INSTALL.md");
     expect(report).toContain("Current (2):");
     expect(report).toContain("Standalone (1, no English source):");
-    expect(report).toContain("2 current, 1 behind, 1 missing marker, 1 standalone");
+    expect(report).toContain(
+      "2 current, 1 behind, 1 missing marker, 0 missing source, 1 standalone",
+    );
+  });
+
+  it("reports a translation whose English source is gone as missing-source, not standalone", () => {
+    const oldSecurity = "# Security\n";
+    writeFixture(
+      "README.zh.md",
+      `# dopusk\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# dopusk\n")})\n`,
+    );
+    writeFixture("docs/README.md", "# Docs\n");
+    writeFixture(
+      "docs/zh/README.md",
+      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# Docs\n")})\n`,
+    );
+    writeFixture(
+      "docs/zh/SECURITY-HARDENING.md",
+      `# 安全加固\n\n[//]: # (dopusk-en-source: ${gitBlobSha(oldSecurity)})\n`,
+    );
+    writeFixture("docs/zh/GLOSSARY.md", "# 术语表\n");
+
+    const entries = discoverTranslationEntries(root, { gitDiff: false });
+    const byFile = new Map(entries.map((entry) => [entry.file, entry]));
+
+    const readme = byFile.get("README.zh.md");
+    expect(readme?.status).toBe("missing-source");
+    expect(readme?.englishFile).toBe("README.md");
+    const security = byFile.get("docs/zh/SECURITY-HARDENING.md");
+    expect(security?.status).toBe("missing-source");
+    expect(security?.englishFile).toBe("docs/SECURITY-HARDENING.md");
+    expect(security?.recordedSha).toBe(gitBlobSha(oldSecurity));
+    expect(security?.currentSha).toBeNull();
+    expect(byFile.get("docs/zh/README.md")?.status).toBe("current");
+    expect(byFile.get("docs/zh/GLOSSARY.md")?.status).toBe("standalone");
+
+    expect(hasLaggingTranslations(entries)).toBe(true);
+
+    const report = formatFreshnessReport(entries);
+    expect(report).toContain("Missing English source (2):");
+    expect(report).toContain("README.zh.md <- README.md");
+    expect(report).toContain("docs/zh/SECURITY-HARDENING.md <- docs/SECURITY-HARDENING.md");
+    expect(report).toContain("Standalone (1, no English source):");
+    expect(report).toContain(
+      "1 current, 0 behind, 0 missing marker, 2 missing source, 1 standalone",
+    );
   });
 
   it("discovers tracked repository translations without failing when future docs lag", () => {
