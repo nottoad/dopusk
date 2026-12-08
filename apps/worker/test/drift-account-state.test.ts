@@ -85,6 +85,16 @@ function createKeycloakStateStub() {
     if (path.endsWith("/protocol/openid-connect/token") && method === "POST") {
       return Response.json({ access_token: "kc-token", expires_in: 300 });
     }
+    if (path === "/admin/realms/main" && method === "GET") {
+      return Response.json({});
+    }
+    if (
+      method === "GET" &&
+      (/^\/admin\/realms\/main\/roles\/[^/]+\/users$/.test(path) ||
+        /^\/admin\/realms\/main\/clients\/[^/]+\/roles\/[^/]+\/users$/.test(path))
+    ) {
+      return Response.json([]);
+    }
     if (path === "/admin/realms/main/groups" && method === "GET") {
       const first = Number(url.searchParams.get("first") ?? "0");
       return Response.json(first === 0 ? [group] : []);

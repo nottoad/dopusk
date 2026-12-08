@@ -1790,4 +1790,185 @@ describe("Keycloak 26.8.2 connector integration", () => {
       expect(directRolesAfter).toContain("client:sample-app:sample-reader");
     });
   });
+
+  describe("snapshot direct roles (PR-19a)", () => {
+    it("reads direct realm, client, and composite roles, excludes default-roles-<realm> and client service accounts, and skips role holder queries under ignore", async () => {
+      const realmRep = await fixture.adminApi.expectOk<RealmRep>("");
+      const defaultRole = realmRep.defaultRole;
+      if (!defaultRole) {
+        throw new Error("Realm defaultRole not found");
+      }
+
+      const [sampleApp] = await fixture.adminApi.expectOk<ClientRep[]>(
+        "/clients?clientId=sample-app",
+      );
+      if (!sampleApp) {
+        throw new Error("sample-app client not found");
+      }
+      const [appViewer, appEditor, sampleReader, sampleWriter] = await Promise.all([
+        fixture.adminApi.expectOk<RoleRep>("/roles/app-viewer"),
+        fixture.adminApi.expectOk<RoleRep>("/roles/app-editor"),
+        fixture.adminApi.expectOk<RoleRep>(`/clients/${sampleApp.id}/roles/sample-reader`),
+        fixture.adminApi.expectOk<RoleRep>(`/clients/${sampleApp.id}/roles/sample-writer`),
+      ]);
+
+      // Create a nested composite role containing a realm role and a client role.
+      const innerCompName = nextId("snap-inner-comp");
+      const outerCompName = nextId("snap-outer-comp");
+      await fixture.adminApi.expectOk("/roles", {
+        method: "POST",
+        body: JSON.stringify({ name: innerCompName }),
+      });
+      const innerComp = await fixture.adminApi.expectOk<RoleRep>(
+        `/roles/${encodeURIComponent(innerCompName)}`,
+      );
+      await fixture.adminApi.expectOk(`/roles-by-id/${innerComp.id}/composites`, {
+        method: "POST",
+        body: JSON.stringify([appEditor, sampleWriter]),
+      });
+
+      await fixture.adminApi.expectOk("/roles", {
+        method: "POST",
+        body: JSON.stringify({ name: outerCompName }),
+      });
+      const outerComp = await fixture.adminApi.expectOk<RoleRep>(
+        `/roles/${encodeURIComponent(outerCompName)}`,
+      );
+      await fixture.adminApi.expectOk(`/roles-by-id/${outerComp.id}/composites`, {
+        method: "POST",
+        body: JSON.stringify([innerComp]),
+      });
+
+      // Create a client with a service account holding a direct role; it must not enter accounts.
+      const extraSvcClientId = nextId("snap-svc-client");
+      await fixture.adminApi.expectOk("/clients", {
+        method: "POST",
+        body: JSON.stringify({
+          clientId: extraSvcClientId,
+          enabled: true,
+          serviceAccountsEnabled: true,
+          publicClient: false,
+        }),
+      });
+      const [extraSvcClient] = await fixture.adminApi.expectOk<ClientRep[]>(
+        `/clients?clientId=${encodeURIComponent(extraSvcClientId)}`,
+      );
+      if (!extraSvcClient) {
+        throw new Error("Failed to create extra service account client");
+      }
+      const extraSvcUser = await fixture.adminApi.expectOk<UserRep>(
+        `/clients/${encodeURIComponent(extraSvcClient.id)}/service-account-user`,
+      );
+      await fixture.adminApi.expectOk(`/users/${extraSvcUser.id}/role-mappings/realm`, {
+        method: "POST",
+        body: JSON.stringify([appViewer]),
+      });
+
+      const directUser = await createTestUser(fixture, nextId("snap-direct-user"));
+      const plainUser = await createTestUser(fixture, nextId("snap-plain-user"));
+      await fixture.adminApi.expectOk(`/users/${directUser.id}/role-mappings/realm`, {
+        method: "POST",
+        body: JSON.stringify([appViewer, outerComp]),
+      });
+      await fixture.adminApi.expectOk(
+        `/users/${directUser.id}/role-mappings/clients/${sampleApp.id}`,
+        {
+          method: "POST",
+          body: JSON.stringify([sampleReader]),
+        },
+      );
+
+      const requestedUrls: string[] = [];
+      const connector = createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: fixture.baseUrl,
+            realm: fixture.realm,
+            clientId: fixture.serviceClient.clientId,
+          },
+          secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+        },
+        {
+          fetch: async (input, init) => {
+            requestedUrls.push(String(input));
+            return fetch(input, init);
+          },
+        },
+      );
+
+      const objects = await connector.listObjects();
+
+      const defaultRoleObj = objects.find(
+        (obj) => obj.kind === "role" && obj.externalId === `realm:${defaultRole.name}`,
+      );
+      expect(defaultRoleObj?.attrs).toMatchObject({
+        isDefaultRole: true,
+        composite: true,
+      });
+      expect(defaultRoleObj?.attrs.compositeRoles).toEqual(
+        expect.arrayContaining(["realm:offline_access"]),
+      );
+      // The default role's own holders endpoint must not be queried.
+      expect(
+        requestedUrls.some((url) =>
+          url.includes(`/roles/${encodeURIComponent(defaultRole.name)}/users`),
+        ),
+      ).toBe(false);
+
+      const outerRoleObj = objects.find(
+        (obj) => obj.kind === "role" && obj.externalId === `realm:${outerCompName}`,
+      );
+      expect(outerRoleObj?.attrs).toMatchObject({
+        composite: true,
+        compositeRoles: [
+          "client:sample-app:sample-writer",
+          "realm:app-editor",
+          `realm:${innerCompName}`,
+        ],
+      });
+
+      const directAccountObj = objects.find(
+        (obj) => obj.kind === "account" && obj.externalId === directUser.id,
+      );
+      expect(directAccountObj?.attrs.directRoles).toEqual(
+        ["client:sample-app:sample-reader", "realm:app-viewer", `realm:${outerCompName}`].sort(),
+      );
+
+      const plainAccountObj = objects.find(
+        (obj) => obj.kind === "account" && obj.externalId === plainUser.id,
+      );
+      expect(plainAccountObj?.attrs.directRoles).toBeUndefined();
+
+      expect(
+        objects.some((obj) => obj.kind === "account" && obj.externalId === extraSvcUser.id),
+      ).toBe(false);
+
+      // directRoles.mode = "ignore" must make zero user role-holder requests.
+      const ignoredUrls: string[] = [];
+      const ignoredConnector = createKeycloakConnector(
+        {
+          connection: {
+            baseUrl: fixture.baseUrl,
+            realm: fixture.realm,
+            clientId: fixture.serviceClient.clientId,
+            directRoles: { mode: "ignore" },
+          },
+          secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+        },
+        {
+          fetch: async (input, init) => {
+            ignoredUrls.push(String(input));
+            return fetch(input, init);
+          },
+        },
+      );
+      const ignoredObjects = await ignoredConnector.listObjects();
+      expect(ignoredUrls.some((url) => url.includes("/users?"))).toBe(true);
+      expect(ignoredUrls.some((url) => /\/roles\/.*\/users/.test(url))).toBe(false);
+      const ignoredDirectAccount = ignoredObjects.find(
+        (obj) => obj.kind === "account" && obj.externalId === directUser.id,
+      );
+      expect(ignoredDirectAccount?.attrs.directRoles).toBeUndefined();
+    });
+  });
 });

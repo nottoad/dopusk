@@ -138,6 +138,7 @@ interface ListedRole {
   readonly rep: KeycloakRoleRep;
   readonly key: string;
   readonly target: KeycloakRoleTarget;
+  readonly clientUuid?: string;
 }
 
 interface KeycloakClientRep extends KeycloakLinkClient {
@@ -636,13 +637,40 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       });
     }
 
-    const forbiddenRoleKeys = await this.resolveForbiddenRoleKeys(listedRoles, clients);
+    const { forbidden: forbiddenRoleKeys, compositeRoles: compositeRolesByKey } =
+      await this.resolveRoleGraph(listedRoles, clients, {
+        expandAllComposites: this.directRolesMode !== "ignore",
+      });
+
+    let defaultRoleId: string | undefined;
+    let defaultRoleNameKey: string | undefined;
+    const defaultRoleKeys = new Set<string>();
+    if (this.directRolesMode !== "ignore") {
+      const realm = await this.realmRequestJson<KeycloakRealmRep>("", { method: "GET" });
+      defaultRoleId = realm?.defaultRole?.id;
+      defaultRoleNameKey = realm?.defaultRole?.name
+        ? roleKey({ kind: "realm", name: realm.defaultRole.name })
+        : undefined;
+    }
+    const isDefaultListedRole = (listed: ListedRole): boolean => {
+      if (this.directRolesMode === "ignore") {
+        return false;
+      }
+      if (defaultRoleId !== undefined) {
+        return listed.rep.id === defaultRoleId;
+      }
+      return defaultRoleNameKey !== undefined && listed.key === defaultRoleNameKey;
+    };
+
     // Roles whose names differ only by surrounding spaces share one canonical key and become one
     // snapshot role, forbidden if any of them is; its details come from the role spelled exactly
     // like the canonical name, which is the one a grant of that name reaches.
     const rolesByKey = new Map<string, ListedRole[]>();
     for (const listed of listedRoles) {
       rolesByKey.set(listed.key, [...(rolesByKey.get(listed.key) ?? []), listed]);
+      if (isDefaultListedRole(listed)) {
+        defaultRoleKeys.add(listed.key);
+      }
     }
     for (const [key, sameKey] of rolesByKey) {
       const listed =
@@ -653,6 +681,10 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       const { rep: role, target } = listed;
       const roleName = canonicalRoleName(role.name);
       const client = target.kind === "client" ? canonicalRoleName(target.client) : undefined;
+      const isDefaultRole =
+        this.directRolesMode !== "ignore" && sameKey.some((entry) => isDefaultListedRole(entry));
+      const compositeRoles =
+        this.directRolesMode !== "ignore" ? compositeRolesByKey.get(key) : undefined;
       objects.push({
         kind: "role",
         externalId: key,
@@ -663,9 +695,33 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           role: roleName,
           composite: Boolean(role.composite),
           forbidden: forbiddenRoleKeys.has(key),
+          ...(isDefaultRole ? { isDefaultRole: true } : {}),
+          ...(compositeRoles && compositeRoles.length > 0 ? { compositeRoles } : {}),
           ...(role.description ? { description: role.description } : {}),
         },
       });
+    }
+
+    const directRolesByUserId = new Map<string, Set<string>>();
+    if (this.directRolesMode !== "ignore") {
+      for (const listed of listedRoles) {
+        if (isDefaultListedRole(listed) || defaultRoleKeys.has(listed.key)) {
+          continue;
+        }
+        const path =
+          listed.target.kind === "realm"
+            ? `/roles/${encodeURIComponent(listed.rep.name)}/users`
+            : `/clients/${encodeURIComponent(listed.clientUuid ?? "")}/roles/${encodeURIComponent(listed.rep.name)}/users`;
+        const holders = await this.paginate<KeycloakUserRep>(path);
+        for (const holder of holders) {
+          if (!holder?.id) {
+            continue;
+          }
+          const roles = directRolesByUserId.get(holder.id) ?? new Set<string>();
+          roles.add(listed.key);
+          directRolesByUserId.set(holder.id, roles);
+        }
+      }
     }
 
     const tokenAccount = await this.getServiceAccountUser();
@@ -676,6 +732,12 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     for (const user of users) {
       const title = readUserAttribute(user.attributes, this.personAttributes.title);
       const team = readUserAttribute(user.attributes, this.personAttributes.team);
+      const directRoles =
+        this.directRolesMode !== "ignore"
+          ? [...(directRolesByUserId.get(user.id) ?? [])]
+              .filter((key) => !defaultRoleKeys.has(key))
+              .sort()
+          : undefined;
       objects.push({
         kind: "account",
         externalId: user.id,
@@ -690,6 +752,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           ...(user.lastName !== undefined ? { lastName: user.lastName } : {}),
           ...(title !== undefined ? { title } : {}),
           ...(team !== undefined ? { team } : {}),
+          ...(directRoles && directRoles.length > 0 ? { directRoles } : {}),
         },
       });
     }
@@ -715,7 +778,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           client: client.clientId,
           name: rep.name,
         };
-        listedRoles.push({ rep, key: roleKey(target), target });
+        listedRoles.push({ rep, key: roleKey(target), target, clientUuid: client.id });
       }
     }
     return { clients, listedRoles };
@@ -763,10 +826,14 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   // A composite role grants everything inside it, so a role containing a forbidden role,
   // however deep, is forbidden too. Children are read here because the API has no network.
-  private async resolveForbiddenRoleKeys(
+  private async resolveRoleGraph(
     listedRoles: readonly ListedRole[],
     clients: readonly KeycloakClientRep[],
-  ): Promise<ReadonlySet<string>> {
+    options: { readonly expandAllComposites: boolean },
+  ): Promise<{
+    readonly forbidden: ReadonlySet<string>;
+    readonly compositeRoles: ReadonlyMap<string, readonly string[]>;
+  }> {
     const forbidden = new Set<string>();
     for (const { key, target } of listedRoles) {
       if (isKeycloakRoleForbidden(target, this.forbiddenRoles)) {
@@ -776,7 +843,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     const clientIdByUuid = new Map(clients.map((client) => [client.id, client.clientId]));
     const childKeys = new Map<string, string[]>();
     for (const { rep, key } of listedRoles) {
-      if (!rep.composite || forbidden.has(key)) {
+      if (!rep.composite || (!options.expandAllComposites && forbidden.has(key))) {
         continue;
       }
       const children = await this.realmRequestJson<KeycloakRoleRep[]>(
@@ -812,6 +879,39 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         }
       }
     }
+    const compositeRoles = new Map<string, readonly string[]>();
+    if (options.expandAllComposites) {
+      for (const rootKey of childKeys.keys()) {
+        const visited = new Set<string>([rootKey]);
+        const queue = [...(childKeys.get(rootKey) ?? [])];
+        while (queue.length > 0) {
+          const child = queue.shift();
+          if (!child || visited.has(child)) {
+            continue;
+          }
+          visited.add(child);
+          for (const grandChild of childKeys.get(child) ?? []) {
+            if (!visited.has(grandChild)) {
+              queue.push(grandChild);
+            }
+          }
+        }
+        visited.delete(rootKey);
+        if (visited.size > 0) {
+          compositeRoles.set(rootKey, [...visited].sort());
+        }
+      }
+    }
+    return { forbidden, compositeRoles };
+  }
+
+  private async resolveForbiddenRoleKeys(
+    listedRoles: readonly ListedRole[],
+    clients: readonly KeycloakClientRep[],
+  ): Promise<ReadonlySet<string>> {
+    const { forbidden } = await this.resolveRoleGraph(listedRoles, clients, {
+      expandAllComposites: false,
+    });
     return forbidden;
   }
 

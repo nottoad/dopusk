@@ -444,6 +444,60 @@ describe("PostgreSQL schema migrations and constraints", () => {
     await tdb.appDb.insertInto("drift_event").values(row).execute();
   });
 
+  it("stores direct_role drift with an account only, allows one open item per account, and defaults direct_role_found", async () => {
+    const runDefaults = await tdb.appDb
+      .selectFrom("reconcile_run")
+      .select("direct_role_found")
+      .where("id", "=", runId)
+      .executeTakeFirstOrThrow();
+    expect(runDefaults.direct_role_found).toBe(0);
+
+    const row = {
+      run_id: runId,
+      entitlement_id: null,
+      kind: "direct_role",
+      external_account_id: accountId,
+      grant_id: null,
+      details: JSON.stringify({
+        directRoles: ["realm:app-viewer"],
+        catalogRoles: ["realm:app-viewer"],
+      }),
+    };
+    const open = await tdb.appDb
+      .insertInto("drift_event")
+      .values(row)
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await expect(tdb.appDb.insertInto("drift_event").values(row).execute()).rejects.toMatchObject({
+      code: "23505",
+      constraint: "drift_event_open_direct_role_uq",
+    });
+    for (const invalid of [
+      { ...row, entitlement_id: ent1Id },
+      { ...row, external_account_id: null },
+      { ...row, grant_id: grant1Id },
+    ]) {
+      await expect(
+        tdb.appDb.insertInto("drift_event").values(invalid).execute(),
+      ).rejects.toMatchObject({ code: "23514" });
+    }
+    await expect(
+      tdb.appDb
+        .updateTable("drift_event")
+        .set({ resolved_at: new Date("2026-11-15T09:00:00Z"), resolution: "accepted" })
+        .where("id", "=", open.id)
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    await tdb.appDb
+      .updateTable("drift_event")
+      .set({ resolved_at: new Date("2026-11-15T09:00:00Z"), resolution: "disappeared" })
+      .where("id", "=", open.id)
+      .execute();
+    await tdb.appDb.insertInto("drift_event").values(row).execute();
+  });
+
   it("creates all expected tables and is idempotent on re-run", async () => {
     const tables = await sql<{ tablename: string }>`
       SELECT tablename

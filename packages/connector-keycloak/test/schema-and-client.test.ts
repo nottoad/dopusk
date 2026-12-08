@@ -2541,5 +2541,96 @@ describe("Keycloak connector client behavior", () => {
         expect(state.realmMappings).toEqual([{ id: "r-viewer", name: "app-viewer" }]);
       });
     });
+
+    it("expands cyclic composite roles without infinite loops and skips holder queries when directRoles.mode is ignore", async () => {
+      const requestedPaths: string[] = [];
+      const makeSnapshotConnector = (directRoles?: { mode: "remove" | "ignore" }) =>
+        createKeycloakConnector(
+          {
+            connection: {
+              baseUrl: "https://idp.example.com",
+              realm: "main",
+              clientId: "dopusk-service",
+              ...(directRoles ? { directRoles } : {}),
+            },
+            secrets: { clientSecretEnv: "fixture-secret" },
+          },
+          {
+            fetch: async (input) => {
+              const url = new URL(String(input));
+              if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+                return Response.json({ access_token: "fixture-token", expires_in: 300 });
+              }
+              const path = url.pathname.replace(/^\/admin\/realms\/main/, "");
+              requestedPaths.push(path);
+              if (path === "") {
+                return Response.json({
+                  defaultRole: { id: "r-default", name: "default-roles-main", composite: true },
+                });
+              }
+              if (path === "/groups") return Response.json([]);
+              if (path === "/clients") {
+                return Response.json([{ id: "c-svc", clientId: "dopusk-service" }]);
+              }
+              if (path === "/clients/c-svc/service-account-user") {
+                return Response.json({ id: "u-svc", username: "service-account-dopusk-service" });
+              }
+              if (path === "/clients/c-svc/roles") return Response.json([]);
+              if (path === "/roles") {
+                return Response.json([
+                  { id: "r-default", name: "default-roles-main", composite: true },
+                  { id: "r-a", name: "comp-a", composite: true },
+                  { id: "r-b", name: "comp-b", composite: true },
+                  { id: "r-leaf", name: "leaf-role", composite: false },
+                ]);
+              }
+              if (path === "/roles-by-id/r-default/composites") {
+                return Response.json([{ id: "r-leaf", name: "leaf-role", composite: false }]);
+              }
+              if (path === "/roles-by-id/r-a/composites") {
+                return Response.json([{ id: "r-b", name: "comp-b", composite: true }]);
+              }
+              if (path === "/roles-by-id/r-b/composites") {
+                return Response.json([
+                  { id: "r-a", name: "comp-a", composite: true },
+                  { id: "r-leaf", name: "leaf-role", composite: false },
+                ]);
+              }
+              if (path === "/roles/comp-a/users") {
+                return Response.json([{ id: "u-1", username: "alice" }]);
+              }
+              if (path === "/users") {
+                return Response.json([{ id: "u-1", username: "alice", enabled: true }]);
+              }
+              if (path.endsWith("/users")) return Response.json([]);
+              return Response.json([]);
+            },
+          },
+        );
+
+      const objects = await makeSnapshotConnector().listObjects();
+      const compA = objects.find((o) => o.kind === "role" && o.externalId === "realm:comp-a");
+      const compB = objects.find((o) => o.kind === "role" && o.externalId === "realm:comp-b");
+      const defaultRole = objects.find(
+        (o) => o.kind === "role" && o.externalId === "realm:default-roles-main",
+      );
+      const alice = objects.find((o) => o.kind === "account" && o.externalId === "u-1");
+      expect(compA?.attrs.compositeRoles).toEqual(["realm:comp-b", "realm:leaf-role"]);
+      expect(compB?.attrs.compositeRoles).toEqual(["realm:comp-a", "realm:leaf-role"]);
+      expect(defaultRole?.attrs).toMatchObject({
+        isDefaultRole: true,
+        compositeRoles: ["realm:leaf-role"],
+      });
+      expect(alice?.attrs.directRoles).toEqual(["realm:comp-a"]);
+
+      requestedPaths.length = 0;
+      const ignoredObjects = await makeSnapshotConnector({ mode: "ignore" }).listObjects();
+      expect(requestedPaths.some((path) => /\/roles\/.*\/users$/.test(path))).toBe(false);
+      expect(requestedPaths.includes("")).toBe(false);
+      const ignoredAlice = ignoredObjects.find(
+        (o) => o.kind === "account" && o.externalId === "u-1",
+      );
+      expect(ignoredAlice?.attrs.directRoles).toBeUndefined();
+    });
   });
 });

@@ -262,6 +262,7 @@ export interface Person {
 export interface ReconcileRun {
   account_found: Generated<number>;
   ceiling: string;
+  direct_role_found: Generated<number>;
   enforced: Generated<number>;
   entitlements_checked: Generated<number>;
   error: string | null;

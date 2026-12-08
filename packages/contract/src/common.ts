@@ -372,7 +372,7 @@ export type OutboxStatus = z.infer<typeof outboxStatusSchema>;
 export const reconcileRunStatusSchema = z.enum(["running", "done", "failed"]);
 export type ReconcileRunStatus = z.infer<typeof reconcileRunStatusSchema>;
 
-export const driftKindSchema = z.enum(["extra", "missing", "object", "account"]);
+export const driftKindSchema = z.enum(["extra", "missing", "object", "account", "direct_role"]);
 export type DriftKind = z.infer<typeof driftKindSchema>;
 
 export const driftResolutionSchema = z.enum(["enforced", "accepted", "disappeared"]);

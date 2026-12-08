@@ -427,10 +427,10 @@ CREATE TABLE public.drift_event (
     resolution text,
     details jsonb DEFAULT '{}'::jsonb NOT NULL,
     last_error text,
-    CONSTRAINT drift_event_check CHECK ((((kind = 'extra'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)) OR ((kind = 'missing'::text) AND (entitlement_id IS NOT NULL) AND (grant_id IS NOT NULL)) OR ((kind = 'object'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NULL) AND (grant_id IS NULL)) OR ((kind = 'account'::text) AND (entitlement_id IS NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)))),
+    CONSTRAINT drift_event_check CHECK ((((kind = 'extra'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)) OR ((kind = 'missing'::text) AND (entitlement_id IS NOT NULL) AND (grant_id IS NOT NULL)) OR ((kind = 'object'::text) AND (entitlement_id IS NOT NULL) AND (external_account_id IS NULL) AND (grant_id IS NULL)) OR ((kind = 'account'::text) AND (entitlement_id IS NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)) OR ((kind = 'direct_role'::text) AND (entitlement_id IS NULL) AND (external_account_id IS NOT NULL) AND (grant_id IS NULL)))),
     CONSTRAINT drift_event_check1 CHECK (((resolved_at IS NULL) = (resolution IS NULL))),
     CONSTRAINT drift_event_check2 CHECK (((resolution IS DISTINCT FROM 'accepted'::text) OR (kind = 'extra'::text))),
-    CONSTRAINT drift_event_kind_check CHECK ((kind = ANY (ARRAY['extra'::text, 'missing'::text, 'object'::text, 'account'::text]))),
+    CONSTRAINT drift_event_kind_check CHECK ((kind = ANY (ARRAY['extra'::text, 'missing'::text, 'object'::text, 'account'::text, 'direct_role'::text]))),
     CONSTRAINT drift_event_resolution_check CHECK ((resolution = ANY (ARRAY['enforced'::text, 'accepted'::text, 'disappeared'::text])))
 );
 
@@ -742,6 +742,7 @@ CREATE TABLE public.reconcile_run (
     error text,
     object_found integer DEFAULT 0 NOT NULL,
     account_found integer DEFAULT 0 NOT NULL,
+    direct_role_found integer DEFAULT 0 NOT NULL,
     CONSTRAINT reconcile_run_ceiling_check CHECK ((ceiling = ANY (ARRAY['off'::text, 'observe'::text, 'enforce'::text]))),
     CONSTRAINT reconcile_run_status_check CHECK ((status = ANY (ARRAY['running'::text, 'done'::text, 'failed'::text])))
 );
@@ -1469,6 +1470,13 @@ CREATE INDEX auth_verification_identifier_idx ON public.auth_verification USING 
 --
 
 CREATE UNIQUE INDEX drift_event_open_account_uq ON public.drift_event USING btree (external_account_id) WHERE ((resolved_at IS NULL) AND (kind = 'account'::text));
+
+
+--
+-- Name: drift_event_open_direct_role_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX drift_event_open_direct_role_uq ON public.drift_event USING btree (external_account_id) WHERE ((resolved_at IS NULL) AND (kind = 'direct_role'::text));
 
 
 --

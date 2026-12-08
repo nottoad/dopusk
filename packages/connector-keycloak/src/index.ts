@@ -10,6 +10,8 @@ export {
 } from "./connector";
 export type {
   KeycloakClientRoleRef,
+  KeycloakDirectRolesConfig,
+  KeycloakDirectRolesMode,
   KeycloakExternalRef,
 } from "./schema";
 export {
@@ -17,5 +19,6 @@ export {
   KEYCLOAK_CONNECTOR_SCHEMA,
   KEYCLOAK_CONNECTOR_TYPE,
   keycloakConnectionSchema,
+  keycloakDirectRolesSchema,
   parseFullName,
 } from "./schema";

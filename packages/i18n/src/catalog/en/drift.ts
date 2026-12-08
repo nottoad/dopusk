@@ -49,6 +49,7 @@ export const drift = {
   "drift.filterMissing": "Missing",
   "drift.filterObject": "Group settings",
   "drift.filterAccount": "Account state",
+  "drift.filterDirectRole": "Direct roles",
 
   "drift.col.access": "Access",
   "drift.col.mode": "Effective mode",
@@ -62,6 +63,7 @@ export const drift = {
   "drift.kind.missing": "missing",
   "drift.kind.object": "group settings",
   "drift.kind.account": "account state",
+  "drift.kind.direct_role": "direct roles",
   "drift.kind.differentLevel": "different level",
   "drift.note.noSuchAccess": "no such access in dopusk",
   "drift.note.accountDisabledInSystem": "Account disabled in {system}",

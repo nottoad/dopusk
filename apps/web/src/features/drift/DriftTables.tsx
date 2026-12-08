@@ -113,8 +113,19 @@ export function DriftItemsTable({
                       {entitlement.name}
                     </Link>
                   ) : (
-                    <span className="b cut" title={t("drift.kind.account")}>
-                      {t("drift.kind.account")}
+                    <span
+                      className="b cut"
+                      title={t(
+                        item.kind === "direct_role"
+                          ? "drift.kind.direct_role"
+                          : "drift.kind.account",
+                      )}
+                    >
+                      {t(
+                        item.kind === "direct_role"
+                          ? "drift.kind.direct_role"
+                          : "drift.kind.account",
+                      )}
                     </span>
                   )}
                   <span className="sm mu mono whitespace-normal wrap-anywhere" title={subtitle}>
@@ -381,6 +392,10 @@ export function DriftItemsTable({
               );
             }
 
+            if (item.kind === "direct_role") {
+              return null;
+            }
+
             if (item.kind !== "extra") {
               const action =
                 item.kind === "object" ? "drift.action.enforce" : "drift.action.grantAgain";
@@ -564,11 +579,13 @@ export function DriftItemsTable({
     const missing = items.filter((i) => i.kind === "missing");
     const object = items.filter((i) => i.kind === "object");
     const account = items.filter((i) => i.kind === "account");
+    const directRole = items.filter((i) => i.kind === "direct_role");
     return [
       { id: "extra", title: t("drift.filterExtra"), rows: extra },
       { id: "missing", title: t("drift.filterMissing"), rows: missing },
       { id: "object", title: t("drift.filterObject"), rows: object },
       { id: "account", title: t("drift.filterAccount"), rows: account },
+      { id: "direct_role", title: t("drift.filterDirectRole"), rows: directRole },
     ].filter((g) => g.rows.length > 0);
   }, [items, t]);
 

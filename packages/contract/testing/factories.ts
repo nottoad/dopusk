@@ -944,6 +944,7 @@ export function createReconcileRun(overrides: Partial<ReconcileRun> = {}): Recon
     missingFound: 0,
     objectFound: 0,
     accountFound: 0,
+    directRoleFound: 0,
     enforced: 0,
     ...overrides,
   };
