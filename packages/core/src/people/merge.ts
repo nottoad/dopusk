@@ -387,7 +387,14 @@ async function evaluate(
     blockers.push({ reason: "merge_person_disabled", personId: Number(targetId) });
   }
   // A disabled source must be empty, and a person already merged into another never merges again.
-  if (source.status === "disabled" && (source.merged_into !== null || accounts > 0 || grants > 0)) {
+  if (
+    source.status === "disabled" &&
+    (source.merged_into !== null ||
+      accounts > 0 ||
+      grants > 0 ||
+      entitlementOwners > 0 ||
+      systemOwners > 0)
+  ) {
     blockers.push({ reason: "merge_person_disabled", personId: Number(sourceId) });
   }
   for (const person of [target, source]) {

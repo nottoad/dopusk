@@ -919,7 +919,7 @@ describe("admin merges one person into another", () => {
     ]);
   });
 
-  it("refuses a disabled kept person and a disabled source that still has an account or a grant", async () => {
+  it("refuses a disabled kept person and a disabled source that still has an account, a grant or an ownership", async () => {
     const active = await seedPerson("merge.kept.disabled");
     const disabledTarget = await seedPerson("merge.kept.off", { status: "disabled" });
     await expectRefused({ target: disabledTarget, source: active }, [
@@ -936,6 +936,30 @@ describe("admin merges one person into another", () => {
     await seedGrant(withGrant, await seedEntitlement(systems.extA, "off-grant"), "active");
     await expectRefused({ target: active, source: withGrant }, [
       { reason: "merge_person_disabled", personId: Number(withGrant) },
+    ]);
+
+    // Ownership left on a disabled person would wake up on the kept person.
+    const entitlementOwner = await seedPerson("merge.source.off-entitlement-owner", {
+      status: "disabled",
+    });
+    await db
+      .insertInto("entitlement_owner")
+      .values({
+        entitlement_id: await seedEntitlement(systems.extA, "off-owned"),
+        person_id: entitlementOwner,
+      })
+      .execute();
+    await expectRefused({ target: active, source: entitlementOwner }, [
+      { reason: "merge_person_disabled", personId: Number(entitlementOwner) },
+    ]);
+
+    const systemOwner = await seedPerson("merge.source.off-system-owner", { status: "disabled" });
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: systems.extB, person_id: systemOwner })
+      .execute();
+    await expectRefused({ target: active, source: systemOwner }, [
+      { reason: "merge_person_disabled", personId: Number(systemOwner) },
     ]);
   });
 
