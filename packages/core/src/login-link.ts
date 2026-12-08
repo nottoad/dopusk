@@ -25,8 +25,13 @@ const TOKEN_PREFIX = "dpsk_ll_";
 const TOKEN_PATTERN = "dpsk_ll_[A-Za-z0-9_-]{43}";
 const TOKEN_RE = new RegExp(`^${TOKEN_PATTERN}$`);
 const TOKEN_IN_TEXT_RE = new RegExp(TOKEN_PATTERN, "g");
-const SAFE_IP_ADDRESS_RE = /^[0-9a-fA-F:.]{2,45}$/;
+const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+const IPV6_GROUP_RE = /^[0-9a-fA-F]{1,4}$/;
+const IPV6_ZONE_RE = /^[A-Za-z0-9._-]+$/;
 const MAX_USER_AGENT_LENGTH = 512;
+const MAX_RELINK_RETRIES = 2;
+
+class PersonRelinkRetryError extends Error {}
 
 const CLI_SYSTEM_ACTOR: Actor = { kind: "system", login: "cli" };
 const AUTH_SYSTEM_ACTOR: Actor = { kind: "system", login: "auth" };
@@ -92,10 +97,116 @@ export async function digestAdminLoginToken(token: string): Promise<string | nul
   return Buffer.from(digest).toString("hex");
 }
 
+function parseIpv4Octets(input: string): [number, number, number, number] | null {
+  const parts = input.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!IPV4_OCTET_RE.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  const [a, b, c, d] = octets;
+  if (a === undefined || b === undefined || c === undefined || d === undefined) return null;
+  return [a, b, c, d];
+}
+
+function parseIpv6Groups(input: string): number[] | null {
+  if (!input.includes(":")) return null;
+  const zoneIdx = input.indexOf("%");
+  const raw = zoneIdx === -1 ? input : input.slice(0, zoneIdx);
+  if (zoneIdx !== -1 && !IPV6_ZONE_RE.test(input.slice(zoneIdx + 1))) {
+    return null;
+  }
+
+  const doubleColonParts = raw.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side: string, allowIpv4Tail: boolean): number[] | null => {
+    if (side === "") return [];
+    const tokens = side.split(":");
+    const groups: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i] ?? "";
+      if (allowIpv4Tail && i === tokens.length - 1 && token.includes(".")) {
+        const octets = parseIpv4Octets(token);
+        if (!octets) return null;
+        groups.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+        continue;
+      }
+      if (!IPV6_GROUP_RE.test(token)) return null;
+      groups.push(Number.parseInt(token, 16));
+    }
+    return groups;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSide(doubleColonParts[0] ?? "", true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+
+  const left = parseSide(doubleColonParts[0] ?? "", false);
+  const right = parseSide(doubleColonParts[1] ?? "", true);
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function formatCanonicalIpv6(groups: readonly number[]): string {
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i] === 0) {
+      if (curStart === -1) curStart = i;
+      curLen += 1;
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    } else {
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  if (bestLen < 2) {
+    return groups.map((g) => g.toString(16)).join(":");
+  }
+  const head = groups
+    .slice(0, bestStart)
+    .map((g) => g.toString(16))
+    .join(":");
+  const tail = groups
+    .slice(bestStart + bestLen)
+    .map((g) => g.toString(16))
+    .join(":");
+  return `${head}::${tail}`;
+}
+
 function sanitizeIpAddress(value: string | null | undefined): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
-  return SAFE_IP_ADDRESS_RE.test(trimmed) ? trimmed : undefined;
+  if (trimmed.length === 0 || trimmed.length > 64) return undefined;
+
+  const v4 = parseIpv4Octets(trimmed);
+  if (v4) {
+    return `${v4[0]}.${v4[1]}.${v4[2]}.${v4[3]}`;
+  }
+
+  const v6 = parseIpv6Groups(trimmed);
+  if (!v6) return undefined;
+
+  // Normalize IPv4-mapped IPv6 (::ffff:a.b.c.d) to canonical IPv4.
+  if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0xffff) {
+    const g6 = v6[6] ?? 0;
+    const g7 = v6[7] ?? 0;
+    return `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
+  }
+
+  return formatCanonicalIpv6(v6);
 }
 
 function sanitizeUserAgent(value: string | null | undefined): string | undefined {
@@ -160,14 +271,14 @@ async function lockTargetUserAndPerson(
     return { user: null, person: null };
   }
 
-  // Acquire locks in canonical order: person -> auth_user.
+  // Acquire locks in canonical order: person (FOR NO KEY UPDATE) -> auth_user (FOR UPDATE).
   let lockedPerson =
     candidatePersonId !== null
       ? await trx
           .selectFrom("person")
           .select(["id", "login", "status", "merged_into"])
           .where("id", "=", candidatePersonId)
-          .forUpdate()
+          .forNoKeyUpdate()
           .executeTakeFirst()
       : undefined;
 
@@ -189,7 +300,7 @@ async function lockTargetUserAndPerson(
             .selectFrom("person")
             .select(["id", "login", "status", "merged_into"])
             .where("id", "=", lockedUser.person_id)
-            .forUpdate()
+            .forNoKeyUpdate()
             .executeTakeFirst()
         : undefined;
   }
@@ -378,243 +489,283 @@ export async function redeemAdminLoginLink(
     });
 
   let capturedTrx: Transaction<DB> | undefined;
-  let outcome: RedeemOutcome;
+  let outcome: RedeemOutcome | undefined;
 
-  try {
-    outcome = await db.transaction().execute(async (trx): Promise<RedeemOutcome> => {
-      capturedTrx = trx;
+  for (let attempt = 0; attempt <= MAX_RELINK_RETRIES; attempt += 1) {
+    capturedTrx = undefined;
+    try {
+      outcome = await db.transaction().execute(async (trx): Promise<RedeemOutcome> => {
+        capturedTrx = trx;
 
-      const recordFailure = async (
-        error: AppError,
-        failure: string,
-        extra: Record<string, unknown> = {},
-      ): Promise<RedeemOutcome> => {
-        await audit(
-          trx,
-          AUTH_SYSTEM_ACTOR,
-          {
-            action: AUDIT_ACTION.ADMIN_LOGIN_LINK_FAILED,
-            objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
-            details: {
-              failure,
-              ...extra,
-              ...(safeIp ? { ipAddress: safeIp } : {}),
+        const recordFailure = async (
+          error: AppError,
+          failure: string,
+          extra: Record<string, unknown> = {},
+        ): Promise<RedeemOutcome> => {
+          await audit(
+            trx,
+            AUTH_SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.ADMIN_LOGIN_LINK_FAILED,
+              objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+              details: {
+                failure,
+                ...extra,
+                ...(safeIp ? { ipAddress: safeIp } : {}),
+              },
             },
-          },
-          { clock, correlationId, secretValues: baseSecretValues },
-        );
-        return { ok: false, error };
-      };
+            { clock, correlationId, secretValues: baseSecretValues },
+          );
+          return { ok: false, error };
+        };
 
-      if (!tokenHash) {
-        return recordFailure(invalidLinkError(), "malformed");
-      }
+        if (!tokenHash) {
+          return recordFailure(invalidLinkError(), "malformed");
+        }
 
-      const tokenRow = await trx
-        .selectFrom("admin_login_token")
-        .select(["id", "user_id", "expires_at", "used_at"])
-        .where("token_hash", "=", tokenHash)
-        .forUpdate()
-        .executeTakeFirst();
+        // Unlocked pre-read to resolve target user/person without inverting lock order.
+        const preToken = await trx
+          .selectFrom("admin_login_token")
+          .select(["id", "user_id", "expires_at", "used_at"])
+          .where("token_hash", "=", tokenHash)
+          .executeTakeFirst();
 
-      if (!tokenRow) {
-        return recordFailure(invalidLinkError(), "unknown");
-      }
+        if (!preToken) {
+          return recordFailure(invalidLinkError(), "unknown");
+        }
 
-      if (tokenRow.used_at !== null) {
-        return recordFailure(invalidLinkError(), "already_used", {
-          linkId: tokenRow.id,
-          userId: tokenRow.user_id,
-        });
-      }
+        if (preToken.used_at !== null) {
+          return recordFailure(invalidLinkError(), "already_used", {
+            linkId: preToken.id,
+            userId: preToken.user_id,
+          });
+        }
 
-      if (
-        !(tokenRow.expires_at instanceof Date) ||
-        tokenRow.expires_at.getTime() <= now.getTime()
-      ) {
-        return recordFailure(invalidLinkError(), "expired", {
-          linkId: tokenRow.id,
-          userId: tokenRow.user_id,
-        });
-      }
+        if (
+          !(preToken.expires_at instanceof Date) ||
+          preToken.expires_at.getTime() <= now.getTime()
+        ) {
+          return recordFailure(invalidLinkError(), "expired", {
+            linkId: preToken.id,
+            userId: preToken.user_id,
+          });
+        }
 
-      const userRef = await trx
-        .selectFrom("auth_user")
-        .select(["person_id"])
-        .where("id", "=", tokenRow.user_id)
-        .executeTakeFirst();
+        const userRef = await trx
+          .selectFrom("auth_user")
+          .select(["person_id"])
+          .where("id", "=", preToken.user_id)
+          .executeTakeFirst();
+        const prePersonId = userRef?.person_id ?? null;
 
-      // Acquire locks in canonical order: person -> auth_user.
-      let person =
-        userRef?.person_id !== null && userRef?.person_id !== undefined
-          ? await trx
-              .selectFrom("person")
-              .select(["id", "login", "status", "merged_into"])
-              .where("id", "=", userRef.person_id)
-              .forUpdate()
-              .executeTakeFirst()
-          : undefined;
-
-      const user = await trx
-        .selectFrom("auth_user")
-        .select(["id", "email", "role", "banned", "ban_expires", "person_id", "locale"])
-        .where("id", "=", tokenRow.user_id)
-        .forUpdate()
-        .executeTakeFirst();
-
-      if (user && user.person_id !== (userRef?.person_id ?? null)) {
-        person =
-          user.person_id !== null
+        // Acquire locks strictly in canonical order: person (FOR NO KEY UPDATE) -> auth_user (FOR UPDATE) -> admin_login_token (FOR UPDATE).
+        const person =
+          prePersonId !== null
             ? await trx
                 .selectFrom("person")
                 .select(["id", "login", "status", "merged_into"])
-                .where("id", "=", user.person_id)
-                .forUpdate()
+                .where("id", "=", prePersonId)
+                .forNoKeyUpdate()
                 .executeTakeFirst()
             : undefined;
-      }
 
-      if (user?.role !== "admin") {
-        return recordFailure(
-          new AppError("forbidden", "Administrator role is required", {
-            reason: "admin_required",
-          }),
-          "not_admin",
-          {
+        const user = await trx
+          .selectFrom("auth_user")
+          .select(["id", "email", "role", "banned", "ban_expires", "person_id", "locale"])
+          .where("id", "=", preToken.user_id)
+          .forUpdate()
+          .executeTakeFirst();
+
+        if (user && user.person_id !== prePersonId) {
+          if (attempt < MAX_RELINK_RETRIES) {
+            throw new PersonRelinkRetryError();
+          }
+          return recordFailure(
+            new AppError("conflict", "Account state changed concurrently"),
+            "concurrent_relink",
+            { linkId: preToken.id, userId: user.id },
+          );
+        }
+
+        const tokenRow = await trx
+          .selectFrom("admin_login_token")
+          .select(["id", "user_id", "expires_at", "used_at"])
+          .where("id", "=", preToken.id)
+          .forUpdate()
+          .executeTakeFirst();
+
+        if (!tokenRow) {
+          return recordFailure(invalidLinkError(), "unknown");
+        }
+
+        if (tokenRow.used_at !== null) {
+          return recordFailure(invalidLinkError(), "already_used", {
             linkId: tokenRow.id,
             userId: tokenRow.user_id,
-          },
-        );
-      }
+          });
+        }
 
-      if (isUserBanned(user.banned, user.ban_expires, now)) {
-        return recordFailure(
-          new AppError("forbidden", "Sign-in is blocked", {
-            reason: "sign_in_blocked",
-          }),
-          "sign_in_blocked",
-          {
+        if (
+          !(tokenRow.expires_at instanceof Date) ||
+          tokenRow.expires_at.getTime() <= now.getTime()
+        ) {
+          return recordFailure(invalidLinkError(), "expired", {
+            linkId: tokenRow.id,
+            userId: tokenRow.user_id,
+          });
+        }
+
+        if (user?.role !== "admin") {
+          return recordFailure(
+            new AppError("forbidden", "Administrator role is required", {
+              reason: "admin_required",
+            }),
+            "not_admin",
+            {
+              linkId: tokenRow.id,
+              userId: tokenRow.user_id,
+            },
+          );
+        }
+
+        if (isUserBanned(user.banned, user.ban_expires, now)) {
+          return recordFailure(
+            new AppError("forbidden", "Sign-in is blocked", {
+              reason: "sign_in_blocked",
+            }),
+            "sign_in_blocked",
+            {
+              linkId: tokenRow.id,
+              userId: user.id,
+            },
+          );
+        }
+
+        if (person?.status !== "active" || person.merged_into !== null) {
+          return recordFailure(
+            new AppError("forbidden", "Account is disabled", {
+              reason: "person_disabled",
+            }),
+            "person_disabled",
+            {
+              linkId: tokenRow.id,
+              userId: user.id,
+              ...(person ? { personId: Number(person.id) } : {}),
+            },
+          );
+        }
+
+        const consumed = await trx
+          .updateTable("admin_login_token")
+          .set({ used_at: sql`GREATEST(created_at, ${now})` })
+          .where("id", "=", tokenRow.id)
+          .where("used_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+
+        if (!consumed) {
+          return recordFailure(invalidLinkError(), "already_used", {
             linkId: tokenRow.id,
             userId: user.id,
-          },
-        );
-      }
+          });
+        }
 
-      if (person?.status !== "active" || person.merged_into !== null) {
-        return recordFailure(
-          new AppError("forbidden", "Account is disabled", {
-            reason: "person_disabled",
-          }),
-          "person_disabled",
-          {
-            linkId: tokenRow.id,
-            userId: user.id,
-            ...(person ? { personId: Number(person.id) } : {}),
-          },
-        );
-      }
+        const sessionId = crypto.randomUUID();
+        const sessionToken = generateRandomBase64Url();
+        const sessionExpiresAt = new Date(now.getTime() + params.sessionLifetimeMs);
 
-      const consumed = await trx
-        .updateTable("admin_login_token")
-        .set({ used_at: now })
-        .where("id", "=", tokenRow.id)
-        .where("used_at", "is", null)
-        .returning("id")
-        .executeTakeFirst();
+        await trx
+          .insertInto("auth_session")
+          .values({
+            id: sessionId,
+            user_id: user.id,
+            token: sessionToken,
+            expires_at: sessionExpiresAt,
+            ip_address: safeIp ?? null,
+            user_agent: safeUa ?? null,
+            impersonated_by: null,
+            created_at: now,
+            updated_at: now,
+          })
+          .execute();
 
-      if (!consumed) {
-        return recordFailure(invalidLinkError(), "already_used", {
-          linkId: tokenRow.id,
-          userId: user.id,
-        });
-      }
-
-      const sessionId = crypto.randomUUID();
-      const sessionToken = generateRandomBase64Url();
-      const sessionExpiresAt = new Date(now.getTime() + params.sessionLifetimeMs);
-
-      await trx
-        .insertInto("auth_session")
-        .values({
-          id: sessionId,
-          user_id: user.id,
-          token: sessionToken,
-          expires_at: sessionExpiresAt,
-          ip_address: safeIp ?? null,
-          user_agent: safeUa ?? null,
-          impersonated_by: null,
-          created_at: now,
-          updated_at: now,
-        })
-        .execute();
-
-      const personId = Number(person.id);
-      const userActor: Actor = {
-        kind: "user",
-        userId: user.id,
-        personId,
-        login: person.login,
-        role: "admin",
-        locale: user.locale === "en" ? "en" : "ru",
-      };
-      const successSecrets = [...baseSecretValues, sessionToken];
-
-      await audit(
-        trx,
-        userActor,
-        {
-          action: AUDIT_ACTION.ADMIN_LOGIN_LINK_USED,
-          objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
-          details: {
-            linkId: tokenRow.id,
-            userId: user.id,
-            personId,
-            targetLogin: person.login,
-            ...(safeIp ? { ipAddress: safeIp } : {}),
-          },
-        },
-        { clock, correlationId, secretValues: successSecrets },
-      );
-
-      await audit(
-        trx,
-        userActor,
-        {
-          action: AUDIT_ACTION.ADMIN_SIGNED_IN,
-          objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
-          details: {
-            userId: user.id,
-            method: "login_link",
-            linkId: tokenRow.id,
-            ...(safeIp ? { ipAddress: safeIp } : {}),
-          },
-        },
-        { clock, correlationId, secretValues: successSecrets },
-      );
-
-      return {
-        ok: true,
-        value: {
-          linkId: tokenRow.id,
-          sessionId,
-          sessionToken,
-          expiresAt: sessionExpiresAt,
+        const personId = Number(person.id);
+        const userActor: Actor = {
+          kind: "user",
           userId: user.id,
           personId,
-          email: user.email,
           login: person.login,
-        },
-      };
-    });
-  } catch (error) {
-    if (capturedTrx) {
-      discardTransactionAuditLogs(capturedTrx);
+          role: "admin",
+          locale: user.locale === "en" ? "en" : "ru",
+        };
+        const successSecrets = [...baseSecretValues, sessionToken];
+
+        await audit(
+          trx,
+          userActor,
+          {
+            action: AUDIT_ACTION.ADMIN_LOGIN_LINK_USED,
+            objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+            details: {
+              linkId: tokenRow.id,
+              userId: user.id,
+              personId,
+              targetLogin: person.login,
+              ...(safeIp ? { ipAddress: safeIp } : {}),
+            },
+          },
+          { clock, correlationId, secretValues: successSecrets },
+        );
+
+        await audit(
+          trx,
+          userActor,
+          {
+            action: AUDIT_ACTION.ADMIN_SIGNED_IN,
+            objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+            details: {
+              userId: user.id,
+              method: "login_link",
+              linkId: tokenRow.id,
+              ...(safeIp ? { ipAddress: safeIp } : {}),
+            },
+          },
+          { clock, correlationId, secretValues: successSecrets },
+        );
+
+        return {
+          ok: true,
+          value: {
+            linkId: tokenRow.id,
+            sessionId,
+            sessionToken,
+            expiresAt: sessionExpiresAt,
+            userId: user.id,
+            personId,
+            email: user.email,
+            login: person.login,
+          },
+        };
+      });
+      break;
+    } catch (error) {
+      if (capturedTrx) {
+        discardTransactionAuditLogs(capturedTrx);
+        capturedTrx = undefined;
+      }
+      if (error instanceof PersonRelinkRetryError) {
+        continue;
+      }
+      throw error;
     }
-    throw error;
   }
 
   if (capturedTrx) {
     flushTransactionAuditLogs(capturedTrx, params.logger);
+  }
+
+  if (!outcome) {
+    throw new AppError("internal", "Sign-in link redemption did not complete");
   }
 
   if (!outcome.ok) {

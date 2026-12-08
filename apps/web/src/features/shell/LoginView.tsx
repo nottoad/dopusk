@@ -86,15 +86,28 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
   const [runtimeDeniedReason, setRuntimeDeniedReason] = useState<SignInDeniedReason | undefined>();
   const [demoPersona, setDemoPersona] = useState<DemoPersona>();
   const [loginLinkToken, setLoginLinkToken] = useState<string | null>(readInitialLoginLinkToken);
+  const { reset: resetLoginLinkMutation } = loginLinkMutation;
 
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
-    if (extractLoginLinkToken(window.location.hash)) {
+    const syncFromHash = () => {
+      const token = extractLoginLinkToken(window.location.hash);
+      if (!token) {
+        return;
+      }
+      setLoginLinkToken(token);
+      setRuntimeDeniedReason(undefined);
+      resetLoginLinkMutation();
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-    }
-  }, []);
+    };
+    syncFromHash();
+    window.addEventListener("hashchange", syncFromHash);
+    return () => {
+      window.removeEventListener("hashchange", syncFromHash);
+    };
+  }, [resetLoginLinkMutation]);
 
   const safeReturnTo = sanitizeReturnTo(returnTo);
   const deniedReason = runtimeDeniedReason ?? (isSignInDeniedReason(reason) ? reason : undefined);

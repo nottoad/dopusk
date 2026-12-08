@@ -373,4 +373,91 @@ describe("one-time admin login links", () => {
       .execute();
     expect(sessions).toHaveLength(0);
   });
+
+  it("avoids deadlocks during concurrent issueAdminLoginLink and redeemAdminLoginLink and tolerates minor clock skew", async () => {
+    const admin = await seedAccount({ login: "ll.race", role: "admin" });
+
+    // Minor backward clock skew between CLI issuer and API redeemer must still satisfy used_at >= created_at.
+    const skewedIssued = await issueAdminLoginLink(db, {
+      target: admin.email,
+      ttlMinutes: 10,
+      clock,
+    });
+    const skewedClock = new ManualClock(new Date(clock.now().getTime() - 5_000).toISOString());
+    const skewedRedeemed = await redeemAdminLoginLink(db, {
+      token: skewedIssued.token,
+      sessionLifetimeMs: SESSION_LIFETIME_MS,
+      ipAddress: "....",
+      clock: skewedClock,
+    });
+    const skewedRow = await db
+      .selectFrom("admin_login_token")
+      .select(["created_at", "used_at"])
+      .where("id", "=", skewedIssued.id)
+      .executeTakeFirstOrThrow();
+    expect(skewedRow.used_at).not.toBeNull();
+    expect(skewedRow.used_at?.getTime()).toBeGreaterThanOrEqual(skewedRow.created_at.getTime());
+
+    // Invalid IP strings must never be stored in auth_session.ip_address.
+    const skewedSession = await db
+      .selectFrom("auth_session")
+      .select("ip_address")
+      .where("id", "=", skewedRedeemed.sessionId)
+      .executeTakeFirstOrThrow();
+    expect(skewedSession.ip_address).toBeNull();
+
+    // Concurrent issue + redeem on the same admin must never deadlock (0 PostgreSQL 40P01 errors)
+    // and must maintain exact single-use / revocation semantics.
+    let currentLink = await issueAdminLoginLink(db, { target: admin.email, clock });
+    for (let round = 0; round < 15; round += 1) {
+      const [redeemResult, issueResult] = await Promise.allSettled([
+        redeemAdminLoginLink(db, {
+          token: currentLink.token,
+          sessionLifetimeMs: SESSION_LIFETIME_MS,
+          ipAddress: "203.0.113.20",
+          clock,
+        }),
+        issueAdminLoginLink(db, {
+          target: admin.email,
+          clock,
+        }),
+      ]);
+
+      expect(issueResult.status).toBe("fulfilled");
+      if (issueResult.status !== "fulfilled") {
+        throw issueResult.reason;
+      }
+
+      if (redeemResult.status === "rejected") {
+        expect(redeemResult.reason).toMatchObject({
+          code: "unauthenticated",
+          details: { reason: "login_link_invalid" },
+        });
+      } else {
+        expect(redeemResult.value.linkId).toBe(currentLink.id);
+      }
+
+      // Either way, the old token is now permanently spent/revoked.
+      await expect(
+        redeemAdminLoginLink(db, {
+          token: currentLink.token,
+          sessionLifetimeMs: SESSION_LIFETIME_MS,
+          clock,
+        }),
+      ).rejects.toMatchObject({
+        code: "unauthenticated",
+        details: { reason: "login_link_invalid" },
+      });
+
+      currentLink = issueResult.value;
+    }
+
+    // The final reissued link remains usable.
+    const finalRedeemed = await redeemAdminLoginLink(db, {
+      token: currentLink.token,
+      sessionLifetimeMs: SESSION_LIFETIME_MS,
+      clock,
+    });
+    expect(finalRedeemed.linkId).toBe(currentLink.id);
+  });
 });

@@ -137,4 +137,74 @@ describe("LoginView one-time admin login link flow", () => {
       expect(screen.getByRole("button", { name: "Sign in with SSO (Keycloak)" })).toBeDefined();
     });
   });
+
+  it("captures and scrubs a login-link pasted into an already-open /login tab via hashchange", async () => {
+    const receivedBodies: unknown[] = [];
+    const badToken = `dpsk_ll_${"C".repeat(43)}`;
+    const goodToken = `dpsk_ll_${"D".repeat(43)}`;
+    mockServer.use(
+      http.get("*/api/auth/providers", () =>
+        HttpResponse.json({ providers: [{ id: "keycloak", name: "Keycloak" }] }),
+      ),
+      http.post("*/api/auth/login-link", async ({ request }) => {
+        const body = (await request.json()) as { token?: string };
+        receivedBodies.push(body);
+        if (body.token === badToken) {
+          return HttpResponse.json(
+            {
+              code: "unauthenticated",
+              message: "Sign-in link is invalid or expired",
+              details: { reason: "login_link_invalid" },
+            },
+            { status: 401 },
+          );
+        }
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+
+    renderLogin("en");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in with SSO (Keycloak)" })).toBeDefined();
+    });
+
+    // Paste an invalid link into the same tab: switches to confirmation card and scrubs hash immediately
+    window.location.hash = `#login-link=${badToken}`;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    await waitFor(() => {
+      expect(screen.getByText("One-time admin sign-in")).toBeDefined();
+    });
+    expect(window.location.hash).toBe("");
+    expect(receivedBodies).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "This sign-in link expired or was already used. Issue a new link from the server CLI.",
+        ),
+      ).toBeDefined();
+    });
+
+    // Paste a fresh valid link into the same tab: clears prior error, scrubs hash, and succeeds on click
+    window.location.hash = `#login-link=${goodToken}`;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText(
+          "This sign-in link expired or was already used. Issue a new link from the server CLI.",
+        ),
+      ).toBeNull();
+    });
+    expect(window.location.hash).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => {
+      expect(screen.getByText("signed-in-home")).toBeDefined();
+    });
+    expect(receivedBodies).toEqual([{ token: badToken }, { token: goodToken }]);
+  });
 });

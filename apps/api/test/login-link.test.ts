@@ -6,6 +6,13 @@ import { errorEnvelopeSchema, meResponseSchema } from "@dopusk/contract";
 import { AUDIT_ACTION, issueAdminLoginLink } from "@dopusk/core";
 import { type DopuskDatabase, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import {
+  extractClientIp,
+  isTrustedProxyIp,
+  normalizeIpAddress,
+  toRateLimitIpKey,
+} from "../src/http/client-ip";
+import { createSlidingWindowRateLimiter } from "../src/http/rate-limit";
 import { createApiAuth, createApp } from "../src/index";
 import { createIdleBoss } from "./boss";
 import { blockOutboundNetwork } from "./offline";
@@ -85,7 +92,7 @@ describe("POST /api/auth/login-link", () => {
     await testDb?.stop();
   }, 60_000);
 
-  function buildApp(rateLimit?: { maxAttempts?: number; windowMs?: number }) {
+  function buildApp(rateLimit?: { maxAttempts?: number; windowMs?: number; maxKeys?: number }) {
     const auth = createApiAuth({ config, db, clock });
     return createApp({
       config,
@@ -235,5 +242,157 @@ describe("POST /api/auth/login-link", () => {
     // Advancing clock beyond window clears the rate limit
     clock.advanceBy(61_000);
     expect((await req()).status).toBe(401);
+  });
+
+  it("canonicalizes client IPs, resists X-Forwarded-For spoofing, normalizes IPv6 to /64, and uses requestIP fallback", async () => {
+    // Unit checks on IP parsing, canonicalization, proxy trust, and /64 bucketing
+    expect(normalizeIpAddress("....")).toBeUndefined();
+    expect(normalizeIpAddress("dead:beef")).toBeUndefined();
+    expect(normalizeIpAddress("256.0.0.1")).toBeUndefined();
+    expect(normalizeIpAddress("::ffff:203.0.113.10")).toBe("203.0.113.10");
+    expect(normalizeIpAddress("::ffff:cb00:710a")).toBe("203.0.113.10");
+    expect(normalizeIpAddress("2001:DB8:0:0:0:0:0:1")).toBe("2001:db8::1");
+    expect(toRateLimitIpKey("2001:DB8::1")).toBe("2001:db8::/64");
+    expect(toRateLimitIpKey("2001:db8:0:0:0:0:0:99")).toBe("2001:db8::/64");
+    expect(toRateLimitIpKey("::ffff:203.0.113.10")).toBe("203.0.113.10");
+
+    // Behind a trusted proxy, take the rightmost X-Forwarded-For IP (ignore client-spoofed leftmost)
+    expect(isTrustedProxyIp("127.0.0.1")).toBe(true);
+    expect(isTrustedProxyIp("::1")).toBe(true);
+    expect(isTrustedProxyIp("fd00::1")).toBe(true);
+    expect(isTrustedProxyIp("fe80::1")).toBe(true);
+    expect(isTrustedProxyIp("198.51.100.99")).toBe(false);
+
+    const proxiedReq = new Request(`${APP_ORIGIN}/api/auth/login-link`, {
+      headers: { "x-forwarded-for": "198.51.100.1, 203.0.113.77" },
+    });
+    expect(extractClientIp(proxiedReq, "127.0.0.1")).toBe("203.0.113.77");
+    expect(extractClientIp(proxiedReq, "fd00::1")).toBe("203.0.113.77");
+
+    // Direct connection from a non-proxy public IP must ignore spoofed proxy headers completely
+    expect(extractClientIp(proxiedReq, "198.51.100.99")).toBe("198.51.100.99");
+
+    // Invalid rightmost X-Forwarded-For falls back to valid X-Real-IP or socket IP, never leftmost
+    const malformedXffReq = new Request(`${APP_ORIGIN}/api/auth/login-link`, {
+      headers: { "x-forwarded-for": "198.51.100.1, ...." },
+    });
+    expect(extractClientIp(malformedXffReq, "127.0.0.1")).toBe("127.0.0.1");
+    expect(extractClientIp(malformedXffReq)).toBeUndefined();
+
+    // HTTP verification: varying leftmost X-Forwarded-For cannot bypass rate limit
+    const app = buildApp({ maxAttempts: 2, windowMs: 60_000 });
+    const postWithHeaders = (headers: Record<string, string>, remoteAddress?: string) =>
+      app.handle(
+        new Request(`${APP_ORIGIN}/api/auth/login-link`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: APP_ORIGIN,
+            "sec-fetch-site": "same-origin",
+            ...headers,
+          },
+          body: JSON.stringify({ token: "not-a-valid-token" }),
+        }),
+        remoteAddress ? { requestIP: () => ({ address: remoteAddress }) } : undefined,
+      );
+
+    expect(
+      (await postWithHeaders({ "x-forwarded-for": "198.51.100.1, 203.0.113.88" }, "127.0.0.1"))
+        .status,
+    ).toBe(401);
+    expect(
+      (await postWithHeaders({ "x-forwarded-for": "198.51.100.2, 203.0.113.88" }, "127.0.0.1"))
+        .status,
+    ).toBe(401);
+    expect(
+      (await postWithHeaders({ "x-forwarded-for": "198.51.100.3, 203.0.113.88" }, "127.0.0.1"))
+        .status,
+    ).toBe(429);
+
+    // Equivalent IPv6 spellings and addresses in the same /64 share one rate-limit bucket
+    expect((await postWithHeaders({ "x-forwarded-for": "2001:db8::1" })).status).toBe(401);
+    expect((await postWithHeaders({ "x-forwarded-for": "2001:DB8:0:0:0:0:0:1" })).status).toBe(401);
+    expect((await postWithHeaders({ "x-forwarded-for": "2001:db8::abcd" })).status).toBe(429);
+
+    // Direct socket fallback isolates clients without proxy headers instead of sharing "unknown"
+    expect((await postWithHeaders({}, "198.51.100.10")).status).toBe(401);
+    expect((await postWithHeaders({}, "198.51.100.10")).status).toBe(401);
+    expect((await postWithHeaders({}, "198.51.100.10")).status).toBe(429);
+    expect((await postWithHeaders({}, "198.51.100.11")).status).toBe(401);
+
+    // Real Bun.serve requestIP(request) records socket IP when no proxy headers are sent
+    const liveAuth = createApiAuth({ config, db, clock });
+    const liveApp = createApp({
+      config,
+      db,
+      clock,
+      boss: createIdleBoss(),
+      auth: liveAuth,
+      hostname: "127.0.0.1",
+      port: 0,
+      staticDir: join(tmpdir(), "dopusk-nonexistent-dist"),
+    });
+    await liveApp.start();
+    try {
+      const issued = await issueAdminLoginLink(db, {
+        target: "api.admin@example.com",
+        ttlMinutes: 10,
+        clock,
+      });
+      const res = await fetch(`http://127.0.0.1:${liveApp.port}/api/auth/login-link`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: APP_ORIGIN,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ token: issued.token }),
+      });
+      expect(res.status).toBe(200);
+      const latestSession = await db
+        .selectFrom("auth_session")
+        .select("ip_address")
+        .where("user_id", "=", "au-api-admin")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      expect(latestSession.ip_address).toBe("127.0.0.1");
+    } finally {
+      await liveApp.stop();
+    }
+  });
+
+  it("prevents active throttled buckets from being evicted when maxKeys fills", () => {
+    const limiterClock = new ManualClock("2026-12-08T12:00:00.000Z");
+    const limiter = createSlidingWindowRateLimiter(limiterClock, {
+      maxAttempts: 2,
+      windowMs: 60_000,
+      maxKeys: 3,
+    });
+
+    // Block attacker A
+    expect(limiter.check("203.0.113.1")).toEqual({ allowed: true });
+    expect(limiter.check("203.0.113.1")).toEqual({ allowed: true });
+    expect(limiter.check("203.0.113.1").allowed).toBe(false);
+
+    // Flood single-attempt keys beyond maxKeys: unblocked keys are evicted, A stays blocked
+    for (let i = 2; i <= 10; i += 1) {
+      expect(limiter.check(`203.0.113.${i}`)).toEqual({ allowed: true });
+    }
+    expect(limiter.check("203.0.113.1").allowed).toBe(false);
+
+    // When every slot is actively blocked, new keys fail closed without evicting active blocks
+    const fullLimiter = createSlidingWindowRateLimiter(limiterClock, {
+      maxAttempts: 1,
+      windowMs: 60_000,
+      maxKeys: 2,
+    });
+    expect(fullLimiter.check("198.51.100.1")).toEqual({ allowed: true });
+    expect(fullLimiter.check("198.51.100.2")).toEqual({ allowed: true });
+    expect(fullLimiter.check("198.51.100.3").allowed).toBe(false);
+    expect(fullLimiter.check("198.51.100.1").allowed).toBe(false);
+
+    // Advancing past the window expires the blocked entries and restores capacity
+    limiterClock.advanceBy(61_000);
+    expect(fullLimiter.check("198.51.100.3")).toEqual({ allowed: true });
   });
 });

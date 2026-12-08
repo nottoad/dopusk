@@ -23,20 +23,27 @@ export function createSlidingWindowRateLimiter(
   const maxKeys = Math.max(1, Math.floor(options.maxKeys ?? DEFAULT_MAX_KEYS));
   const buckets = new Map<string, number[]>();
 
-  const evictIfNeeded = (nowMs: number): void => {
-    if (buckets.size < maxKeys) return;
+  const evictIfNeeded = (nowMs: number): boolean => {
+    if (buckets.size < maxKeys) return true;
     const cutoff = nowMs - windowMs;
     for (const [key, timestamps] of buckets) {
-      const latest = timestamps[timestamps.length - 1];
-      if (latest === undefined || latest <= cutoff) {
+      const active = timestamps.filter((ts) => ts > cutoff);
+      if (active.length === 0) {
         buckets.delete(key);
+      } else if (active.length !== timestamps.length) {
+        buckets.set(key, active);
       }
     }
-    while (buckets.size >= maxKeys) {
-      const oldestKey = buckets.keys().next().value;
-      if (oldestKey === undefined) break;
-      buckets.delete(oldestKey);
+    if (buckets.size < maxKeys) return true;
+
+    // Evict non-throttled buckets first so active blocks cannot be reset by flooding new keys.
+    for (const [key, timestamps] of buckets) {
+      if (timestamps.length < maxAttempts) {
+        buckets.delete(key);
+        if (buckets.size < maxKeys) return true;
+      }
     }
+    return buckets.size < maxKeys;
   };
 
   return {
@@ -56,8 +63,19 @@ export function createSlidingWindowRateLimiter(
         };
       }
 
-      if (!existing) {
-        evictIfNeeded(nowMs);
+      if (!existing && !evictIfNeeded(nowMs)) {
+        let earliestOldestTs = nowMs;
+        for (const timestamps of buckets.values()) {
+          const oldest = timestamps[0];
+          if (oldest !== undefined && oldest < earliestOldestTs) {
+            earliestOldestTs = oldest;
+          }
+        }
+        const retryAfterMs = Math.max(1_000, earliestOldestTs + windowMs - nowMs);
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.ceil(retryAfterMs / 1_000),
+        };
       }
       recent.push(nowMs);
       buckets.set(key, recent);

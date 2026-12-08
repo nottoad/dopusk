@@ -49,6 +49,7 @@ import { createDriftHandlers } from "./drift";
 import { createExtensionHandlers } from "./extension";
 import { createGrantHandlers } from "./grants";
 import { requireRouteRole } from "./http/access";
+import { extractClientIp, toRateLimitIpKey } from "./http/client-ip";
 import { type ErrorLogger, mapErrorToResponse } from "./http/errors";
 import { checkDatabaseReady } from "./http/probes";
 import { createSlidingWindowRateLimiter } from "./http/rate-limit";
@@ -102,7 +103,7 @@ interface ApiOptions {
   logger?: ErrorLogger;
   observability?: ObservabilityRuntime;
   adminCountCacheTtlMs?: number;
-  loginLinkRateLimit?: { maxAttempts?: number; windowMs?: number };
+  loginLinkRateLimit?: { maxAttempts?: number; windowMs?: number; maxKeys?: number };
 }
 
 type ActorResolver = (request: Request) => Promise<Actor | null>;
@@ -113,9 +114,13 @@ export type ApiDeps = ApiOptions &
     | { auth: Pick<ApiAuth, "handler">; resolveActor: ActorResolver }
   );
 
+export interface RequestIpSource {
+  requestIP: (request: Request) => { address: string } | null;
+}
+
 export interface ApiApp {
   readonly port: number | undefined;
-  handle: (request: Request) => Promise<Response>;
+  handle: (request: Request, server?: RequestIpSource) => Promise<Response>;
   start: () => Promise<void>;
   stop: () => Promise<void>;
 }
@@ -126,22 +131,6 @@ const DEFAULT_STATIC_DIR = resolve(import.meta.dir, "../../web/dist");
 const DEFAULT_ADMIN_COUNT_CACHE_TTL_MS = 5_000;
 const DEFAULT_LOGIN_LINK_MAX_ATTEMPTS = 10;
 const DEFAULT_LOGIN_LINK_WINDOW_MS = 60_000;
-const SAFE_IP_RE = /^[0-9a-fA-F:.]{2,45}$/;
-
-function extractClientIp(request: Request): string | undefined {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first && SAFE_IP_RE.test(first)) {
-      return first;
-    }
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp && SAFE_IP_RE.test(realIp)) {
-    return realIp;
-  }
-  return undefined;
-}
 
 function isLoginLinkPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
@@ -169,10 +158,18 @@ function toApiApp(
   hostname: string,
   observability?: ObservabilityRuntime,
   lifecycle?: { onStart?: () => Promise<void>; onStop?: () => Promise<void> },
+  requestRemoteAddresses?: WeakMap<Request, string>,
 ): ApiApp {
   let server: ReturnType<typeof Bun.serve> | undefined;
 
-  const executeRequest = async (request: Request): Promise<Response> => {
+  const executeRequest = async (
+    request: Request,
+    ipSource?: RequestIpSource,
+  ): Promise<Response> => {
+    const remoteAddress = ipSource?.requestIP(request)?.address;
+    if (remoteAddress) {
+      requestRemoteAddresses?.set(request, remoteAddress);
+    }
     await elysia.modules;
     return traceHttpRequest(
       {
@@ -238,7 +235,11 @@ export function createApp(deps: ApiDeps): ApiApp {
   const loginLinkRateLimiter = createSlidingWindowRateLimiter(clock, {
     maxAttempts: deps.loginLinkRateLimit?.maxAttempts ?? DEFAULT_LOGIN_LINK_MAX_ATTEMPTS,
     windowMs: deps.loginLinkRateLimit?.windowMs ?? DEFAULT_LOGIN_LINK_WINDOW_MS,
+    ...(deps.loginLinkRateLimit?.maxKeys !== undefined
+      ? { maxKeys: deps.loginLinkRateLimit.maxKeys }
+      : {}),
   });
+  const requestRemoteAddresses = new WeakMap<Request, string>();
   let cachedAdminCount: number | undefined;
   let cachedAdminCountAtMs = -Infinity;
   let inFlightAdminCount: Promise<number> | undefined;
@@ -459,8 +460,8 @@ export function createApp(deps: ApiDeps): ApiApp {
       providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
     }),
     "auth.redeemLoginLink": async ({ request, body }) => {
-      const clientIp = extractClientIp(request);
-      const rateDecision = loginLinkRateLimiter.check(clientIp ?? "unknown");
+      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      const rateDecision = loginLinkRateLimiter.check(toRateLimitIpKey(clientIp));
       if (!rateDecision.allowed) {
         return new Response(
           JSON.stringify({
@@ -733,8 +734,9 @@ export function createApp(deps: ApiDeps): ApiApp {
       hostname,
       deps.observability,
       lifecycle,
+      requestRemoteAddresses,
     );
   }
 
-  return toApiApp(baseApp, port, hostname, deps.observability, lifecycle);
+  return toApiApp(baseApp, port, hostname, deps.observability, lifecycle, requestRemoteAddresses);
 }
