@@ -185,3 +185,142 @@ it("canonicalizes person.email, replaces lower(email) index, and refuses duplica
     await postgres.stop();
   }
 }, 120_000);
+
+it("upgrades non-duplicate lower()-colliding pairs and canonicalizes external_account.synced_email", async () => {
+  const postgres = await startPostgres();
+  const db = createKysely(createServicePool({ connectionString: postgres.url }));
+  try {
+    const migrator = new Migrator({
+      db,
+      provider: new TSFileMigrationProvider({
+        migrationFolder: join(import.meta.dir, "../src/migrations"),
+      }),
+    });
+    expect((await migrator.migrateTo("024_drift_account_state")).error).toBeUndefined();
+
+    // F1: Distinct canonical emails whose pre-upgrade/canonical forms collide under PG lower().
+    const p1 = await db
+      .insertInto("person")
+      .values({
+        login: "sigma-medial",
+        full_name: "Sigma Medial",
+        email: "  \u03BF\u03C3@example.com  ",
+        kind: "employee",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const p2 = await db
+      .insertInto("person")
+      .values({
+        login: "sigma-final",
+        full_name: "Sigma Final",
+        email: "\u039F\u03A3@Example.COM",
+        kind: "employee",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // F2: Pre-025 NFD and whitespace-padded synced_email values must canonicalize with person.email.
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: "idp", name: "IdP", connector_type: "keycloak", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const jose = await db
+      .insertInto("person")
+      .values({
+        login: "jose",
+        full_name: "Jose",
+        email: "jose\u0301@example.com",
+        kind: "employee",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const alice = await db
+      .insertInto("person")
+      .values({
+        login: "alice",
+        full_name: "Alice",
+        email: " Alice@Example.COM ",
+        kind: "employee",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const blankPerson = await db
+      .insertInto("person")
+      .values({ login: "blank-synced", full_name: "Blank Synced", email: null, kind: "employee" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const nullSyncedPerson = await db
+      .insertInto("person")
+      .values({
+        login: "null-synced",
+        full_name: "Null Synced",
+        email: "keep@example.com",
+        kind: "employee",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("external_account")
+      .values([
+        {
+          system_id: system.id,
+          external_id: "sub-jose",
+          login: "jose",
+          person_id: jose.id,
+          synced_email: "jose\u0301@example.com",
+        },
+        {
+          system_id: system.id,
+          external_id: "sub-alice",
+          login: "alice",
+          person_id: alice.id,
+          synced_email: " alice@example.com ",
+        },
+        {
+          system_id: system.id,
+          external_id: "sub-blank",
+          login: "blank-synced",
+          person_id: blankPerson.id,
+          synced_email: " \t ",
+        },
+        {
+          system_id: system.id,
+          external_id: "sub-null",
+          login: "null-synced",
+          person_id: nullSyncedPerson.id,
+          synced_email: null,
+        },
+      ])
+      .execute();
+
+    expect((await migrator.migrateToLatest()).error).toBeUndefined();
+
+    const people = await db
+      .selectFrom("person")
+      .select(["id", "email"])
+      .where("id", "in", [p1.id, p2.id, jose.id, alice.id])
+      .execute();
+    const emailById = new Map(people.map((row) => [row.id, row.email]));
+    expect(emailById.get(p1.id)).toBe("\u03BF\u03C3@example.com");
+    expect(emailById.get(p2.id)).toBe("\u03BF\u03C2@example.com");
+    expect(emailById.get(jose.id)).toBe("jos\u00E9@example.com");
+    expect(emailById.get(alice.id)).toBe("alice@example.com");
+
+    const accounts = await db
+      .selectFrom("external_account")
+      .select(["external_id", "synced_email"])
+      .where("system_id", "=", system.id)
+      .execute();
+    const syncedBySub = new Map(accounts.map((row) => [row.external_id, row.synced_email]));
+    expect(syncedBySub.get("sub-jose")).toBe("jos\u00E9@example.com");
+    expect(syncedBySub.get("sub-alice")).toBe("alice@example.com");
+    expect(syncedBySub.get("sub-blank")).toBeNull();
+    expect(syncedBySub.get("sub-null")).toBeNull();
+  } finally {
+    await db.destroy();
+    await postgres.stop();
+  }
+}, 120_000);

@@ -1,4 +1,4 @@
-import { type AppConfig, redactSecrets, type SystemConfig } from "@dopusk/config";
+import { type AppConfig, normalizeEmail, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
   CONNECTOR_ERROR_REASONS,
   type Connector,
@@ -567,7 +567,7 @@ async function resolveAccountProtection(
     readConnectionProtectedAccounts(connection),
   );
   const hasAdminEmail = emails.some(
-    (email) => email !== undefined && defaults.adminEmails.has(email.toLowerCase()),
+    (email) => email !== undefined && defaults.adminEmails.has(normalizeEmail(email)),
   );
   const accountProtected =
     defaults.adminPersonIds.has(personId) ||

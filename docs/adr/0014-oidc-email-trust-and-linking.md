@@ -22,7 +22,7 @@ With multiple OIDC sign-in providers (`auth.providers[]`), a user signing in thr
 ## Consequences
 
 - Migration 022 canonicalizes stored `auth_user.email` values in application code and refuses the upgrade when multiple users have the same canonical email, reporting their IDs. The unique constraint `auth_user_email_key` from migration 002 covers the stored value; lookups compare it directly with canonicalized input.
-- Migration 025 canonicalizes stored `person.email` values with `normalizeEmail` in application code (turning empty/whitespace-only addresses into `null`), refuses the upgrade when multiple `employee` or `guest` rows share a canonical email (reporting their count and numeric IDs), and replaces the `lower(email)` index `person_email_uq` with a direct unique index on `email`; writes to `person.email` canonicalize input and lookups compare directly against `normalizeEmail(...)`.
+- Migration 025 canonicalizes stored `person.email` and `external_account.synced_email` values with `normalizeEmail` in application code (turning empty/whitespace-only addresses into `null`), refuses the upgrade when multiple `employee` or `guest` rows share a canonical email (reporting their count and numeric IDs), and replaces the `lower(email)` index `person_email_uq` with a direct unique index on `email`; writes to `person.email` and `external_account.synced_email` canonicalize input and lookups compare directly against `normalizeEmail(...)`.
 
 - Seamless provider/realm migration works without deleting `auth_*` rows when both providers are configured side by side with trusted email.
 - `bootstrapAdmin` is blocked when `emailTrust` is `never` and allowed when `emailTrust` is `always`.

@@ -78,9 +78,7 @@ function readBoolean(attrs: Json | undefined, key: string): boolean | undefined 
 }
 
 export function normalizeAccountIdentifiers(values: readonly string[]): ReadonlySet<string> {
-  return new Set(
-    values.map((value) => value.trim().toLowerCase()).filter((value) => value.length > 0),
-  );
+  return new Set(values.map((value) => normalizeEmail(value)).filter((value) => value.length > 0));
 }
 
 export function matchesAccountIdentifierSet(
@@ -94,7 +92,7 @@ export function matchesAccountIdentifierSet(
   const identifiers = [account.external_id, account.login ?? undefined, email].filter(
     (identifier): identifier is string => identifier !== undefined,
   );
-  return identifiers.some((identifier) => identifierSet.has(identifier.trim().toLowerCase()));
+  return identifiers.some((identifier) => identifierSet.has(normalizeEmail(identifier)));
 }
 
 export async function loadActiveAdminProtection(
