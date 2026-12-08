@@ -25,6 +25,7 @@
 @import "./components/select.css";
 @import "./components/setup.css";
 @import "./components/table.css";
+@import "./components/audit-table.css";
 @import "./components/catalog-admin-table.css";
 @import "./components/catalog-groups.css";
 @import "./components/hierarchy-links.css";

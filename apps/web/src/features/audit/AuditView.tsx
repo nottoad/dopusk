@@ -357,7 +357,7 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
             )
           ) : (
             <div className="tbl-scroll">
-              <table className="tbl">
+              <table className="tbl audit-table">
                 <thead>
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id}>
@@ -371,9 +371,11 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
                                 ? "col-fit"
                                 : header.column.id === "actor"
                                   ? "col-p-med"
-                                  : header.column.id === "details"
-                                    ? "col-p-low"
-                                    : undefined
+                                  : header.column.id === "object"
+                                    ? "audit-col-object"
+                                    : header.column.id === "details"
+                                      ? "col-p-low audit-col-details"
+                                      : undefined
                           }
                         >
                           {header.isPlaceholder ? null : <table.FlexRender header={header} />}
@@ -399,9 +401,11 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
                                     ? "col-fit"
                                     : colId === "actor"
                                       ? "col-p-med"
-                                      : colId === "details"
-                                        ? "col-p-low"
-                                        : undefined;
+                                      : colId === "object"
+                                        ? "audit-col-object"
+                                        : colId === "details"
+                                          ? "col-p-low audit-col-details"
+                                          : undefined;
                             const label =
                               colId === "time"
                                 ? t("audit.col.time")

@@ -1,0 +1,22 @@
+@layer components {
+  .audit-table th.audit-col-object,
+  .audit-table td.audit-col-object {
+    min-inline-size: var(--size-200);
+    max-inline-size: var(--size-240);
+  }
+
+  .audit-table th.audit-col-details,
+  .audit-table td.audit-col-details {
+    min-inline-size: var(--size-200);
+  }
+
+  @variant app-mobile {
+    .audit-table th.audit-col-object,
+    .audit-table td.audit-col-object,
+    .audit-table th.audit-col-details,
+    .audit-table td.audit-col-details {
+      min-inline-size: 0;
+      max-inline-size: none;
+    }
+  }
+}
