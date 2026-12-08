@@ -495,10 +495,28 @@ for (const [locale, catalog] of [
         page,
       }) => {
         await openDemoPage(page, "/access", width, catalog);
-        await page
-          .getByRole("button", { name: catalog["myAccess.level.action"], exact: true })
-          .first()
-          .click();
+        const menuTriggers = page.locator(
+          'main table.tbl tbody tr:not(.grp-row) td.act button[aria-haspopup="menu"]',
+        );
+        const triggerCount = await menuTriggers.count();
+        let opened = false;
+        for (let i = 0; i < triggerCount; i += 1) {
+          await menuTriggers.nth(i).click();
+          const menu = page.getByRole("menu");
+          await expect(menu).toBeVisible();
+          const item = menu.getByRole("menuitem", {
+            name: catalog["myAccess.level.action"],
+            exact: true,
+          });
+          if ((await item.count()) > 0) {
+            await item.click();
+            opened = true;
+            break;
+          }
+          await page.keyboard.press("Escape");
+          await expect(menu).toBeHidden();
+        }
+        expect(opened).toBe(true);
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByRole("combobox")).toBeVisible();
         await expect(
