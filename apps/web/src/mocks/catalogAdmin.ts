@@ -2,6 +2,7 @@ import {
   type AdminCatalogItem,
   type AdminEntitlementDetail,
   type AdminSystemSummary,
+  type ApplicationSummary,
   type ApprovalClass,
   catalogTagsInputSchema,
   type ImportGroupPreviewItem,
@@ -29,6 +30,7 @@ import {
 import { type HttpHandler, HttpResponse, http } from "msw";
 import { canonicalCatalogTags } from "../features/catalog/catalogTags";
 import { getDevAdminSettings } from "./adminHandlers";
+import { applicationSummary, GRAFANA_APPLICATION, PLATFORM_APPLICATION } from "./applicationData";
 import { gitLabImportSnapshotGroups, type SnapshotImportGroupDef } from "./catalogImportHandlers";
 import { readTagFilter, tagCounts, tagValidationError } from "./catalogTags";
 import { getMockScenario } from "./controller";
@@ -180,6 +182,7 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
       id: 10,
       nameParts: coverageEditorNameParts,
       system: createSystemSummaryRef(),
+      application: GRAFANA_APPLICATION,
       code: "grafana-editor",
       name: "Grafana Editor",
       description: "Editor role in Grafana via Keycloak group",
@@ -231,6 +234,7 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
     createAdminEntitlementDetail({
       ...coverageViewerPosition,
       system: createSystemSummaryRef(),
+      application: GRAFANA_APPLICATION,
       description: undefined,
       externalObject: "/grafana/observer",
       externalRef: { object: "/grafana/observer" },
@@ -238,6 +242,7 @@ function createInitialEntitlements(): AdminEntitlementDetail[] {
     createAdminEntitlementDetail({
       id: 11,
       system: createGitLabSystemRef(),
+      application: PLATFORM_APPLICATION,
       code: "gitlab-core",
       name: "Core Repository",
       description: "Maintainer access to core engineering group",
@@ -655,6 +660,9 @@ export interface CatalogAdminMockController {
   coverageHandlers: HttpHandler[];
   getEntitlement: (id: number) => AdminEntitlementDetail | undefined;
   getLeadsItemCount: () => number;
+  listEntitlements: () => readonly AdminEntitlementDetail[];
+  linkApplication: (entitlementIds: readonly number[], applicationId: string | null) => number;
+  replaceApplication: (application: ApplicationSummary) => void;
 }
 
 export function createCatalogAdminMock(): CatalogAdminMockController {
@@ -703,6 +711,25 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
     nextTaskId += 1;
     tasks.set(id, { operation, ...meta, polls: 0 });
     return id;
+  };
+
+  // A link change gives the access item a new revision, like the server does.
+  const linkApplication = (entitlementIds: readonly number[], applicationId: string | null) => {
+    const ids = new Set(entitlementIds);
+    let changed = 0;
+    entitlements = entitlements.map((item) => {
+      if (!ids.has(item.id) || (item.application?.id ?? null) === applicationId) return item;
+      changed += 1;
+      const { application: _previous, ...rest } = item;
+      const application = applicationId === null ? undefined : applicationSummary(applicationId);
+      return { ...rest, ...(application ? { application } : {}), revision: item.revision + 1 };
+    });
+    return changed;
+  };
+  const replaceApplication = (application: ApplicationSummary) => {
+    entitlements = entitlements.map((item) =>
+      item.application?.id === application.id ? { ...item, application } : item,
+    );
   };
 
   const handlers: HttpHandler[] = [
@@ -837,6 +864,7 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       const notApplied = url.searchParams.get("notApplied");
       const retired = url.searchParams.get("retired");
       const noTags = url.searchParams.get("noTags");
+      const applicationId = url.searchParams.get("applicationId");
       const tags = readTagFilter(url.searchParams);
       const validatedTags = catalogTagsInputSchema.safeParse(tags);
       if (!validatedTags.success) return tagValidationError(validatedTags.error, "tag");
@@ -846,6 +874,7 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
         .filter((item) => {
           if (me.role !== "admin" && !me.owns.includes(item.id)) return false;
           if (system && item.system.code !== system) return false;
+          if (applicationId && item.application?.id !== applicationId) return false;
           if (draft === "true" && !item.draft) return false;
           if (requestable !== null && item.isRequestable !== (requestable === "true")) return false;
           if (noOwners === "true" && item.owners.length > 0) return false;
@@ -1348,6 +1377,9 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
       const found = entitlements.find((e) => e.id === id);
       return found ? { ...found, covers: coverage.coversFor(id) } : undefined;
     },
+    listEntitlements: () => entitlements,
+    linkApplication,
+    replaceApplication,
   };
 }
 

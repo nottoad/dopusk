@@ -11,6 +11,7 @@ const EXPECTED_TABLES = [
   "access_grant",
   "admin_login_token",
   "agent_token",
+  "application",
   "approval",
   "audit_event",
   "auth_account",

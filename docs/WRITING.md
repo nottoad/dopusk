@@ -378,6 +378,14 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `too_many_catalog_tags` | Use up to 10 tags. | Catalog tag field (`validation` issue) |
 | `invalid_link` | Enter an HTTP or HTTPS link without credentials, up to 2048 characters. | Resource link field (`validation` issue) |
 | `link_required` | Enter a link. | Resource link field (`validation` issue) |
+| `invalid_application_slug` | Use 1–64 lowercase letters, digits, and hyphens. Start and end with a letter or digit. | Application form, slug field (`validation` issue) |
+| `invalid_application_name` | Enter a name of 1–120 characters on one line. | Application form, name field (`validation` issue) |
+| `invalid_application_mark` | Use 1–32 lowercase letters, digits, and hyphens. | Application form, mark field (`validation` issue) |
+| `invalid_application_description` | Use up to 1000 characters without control characters. | Application form, description field (`validation` issue) |
+| `application_update_empty` | Change at least one field. | Application form (`validation` issue) |
+| `entitlements_required` | Select at least one access item. | Assign application (`validation` issue) |
+| `application_slug_taken` | This slug is already taken. | Application form, slug field (`validation` issue) |
+| `invalid_application_id` | Choose an application from the list. | Catalog application filter, assign application (`validation` issue) |
 | `confirmation_required` | Confirm removing the group roles: the access has holders | Resource edit (opens confirmation dialog) |
 | `already_retired` | The access is already retired | Catalog management |
 | `not_retired` | The access is not retired | Same |
@@ -611,6 +619,8 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | «Шаблон именования» | Naming pattern | System detail | Ordered pattern, selected from presets or entered by the admin |
 | «Уровни ролей» | Role levels | Settings | Shared dictionary of role names by rank |
 | «Не распознано» | Not recognized | Hierarchy preview | List of skipped catalog items with reasons |
+| приложение | application | Catalog, Applications tab | Directory of applications that access items belong to; an application has no owners |
+| «Назначить приложение» | Assign application | Catalog management, access card | Links one or several access items to an application |
 | «Проверить влияние» | Check impact | Role levels | Preview of changes grouped by system |
 
 ### Statuses

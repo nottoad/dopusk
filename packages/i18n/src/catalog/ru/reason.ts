@@ -240,6 +240,17 @@ export const reason = {
   "reason.auth.invalid_link":
     "Введите ссылку HTTP или HTTPS без логина и пароля, до 2048 символов.",
   "reason.auth.link_required": "Введите ссылку.",
+  "reason.auth.invalid_application_slug":
+    "Используйте 1–64 строчные латинские буквы, цифры и дефисы. Начните и закончите буквой или цифрой.",
+  "reason.auth.invalid_application_name": "Введите название длиной 1–120 знаков в одну строку.",
+  "reason.auth.invalid_application_mark":
+    "Используйте 1–32 строчные латинские буквы, цифры и дефисы.",
+  "reason.auth.invalid_application_description":
+    "Используйте до 1000 знаков без управляющих символов.",
+  "reason.auth.application_update_empty": "Измените хотя бы одно поле.",
+  "reason.auth.entitlements_required": "Выберите хотя бы один доступ.",
+  "reason.auth.application_slug_taken": "Такой слаг уже занят.",
+  "reason.auth.invalid_application_id": "Выберите приложение из списка.",
   "reason.auth.confirmation_required":
     "Подтвердите снятие ролей группы: у\u00a0доступа есть держатели",
   "reason.auth.already_retired": "Доступ уже выведен из\u00a0оборота",

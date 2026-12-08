@@ -141,7 +141,7 @@ export const en = {
       {
         art: "catalog",
         title: "Access catalog & requests",
-        text: "Systems, owners, tags, approval classes, coverage links and expiry rules in one place. Add multiple items to a request, for yourself or someone else.",
+        text: "Systems, owners, applications, tags, approval classes, coverage links and expiry rules in one place. Add multiple items to a request, for yourself or someone else.",
       },
       {
         art: "approvals",

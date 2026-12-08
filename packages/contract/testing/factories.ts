@@ -5,6 +5,8 @@ import type {
   AdminSettingsResponse,
   AdminSystemSummary,
   AdminUser,
+  ApplicationDetail,
+  ApplicationSummary,
   ApprovalQueueItem,
   ApprovalsListResponse,
   AuditEvent,
@@ -74,6 +76,7 @@ import type {
 export const MOCK_NOW = "2026-11-27T12:40:00Z";
 export const MOCK_EXPIRES_AT = "2027-02-25T00:00:00Z";
 const MOCK_CORRELATION_ID = "00000000-0000-4000-8000-000000000001";
+export const MOCK_APPLICATION_ID = "00000000-0000-4000-8000-000000000081";
 
 export function createSystemSummaryRef(
   overrides: Partial<SystemSummaryRef> = {},
@@ -180,6 +183,31 @@ function createCatalogTerm(overrides: Partial<CatalogTerm> = {}): CatalogTerm {
     perpetual: false,
     defaultDays: 90,
     maxDays: 180,
+    ...overrides,
+  };
+}
+
+export function createApplicationSummary(
+  overrides: Partial<ApplicationSummary> = {},
+): ApplicationSummary {
+  return {
+    id: MOCK_APPLICATION_ID,
+    slug: "grafana",
+    name: "Grafana",
+    mark: null,
+    ...overrides,
+  };
+}
+
+export function createApplicationDetail(
+  overrides: Partial<ApplicationDetail> = {},
+): ApplicationDetail {
+  return {
+    ...createApplicationSummary(),
+    description: "Observability dashboards",
+    entitlementsCount: 2,
+    createdAt: MOCK_NOW,
+    updatedAt: MOCK_NOW,
     ...overrides,
   };
 }

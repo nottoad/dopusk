@@ -73,6 +73,10 @@ const BACKEND_AUDIT_ACTIONS = [
   "connector.service_account",
   "ssh_certificate.issued",
   "vpn_profile.issued",
+  "application.created",
+  "application.updated",
+  "application.deleted",
+  "application.assigned",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -89,6 +93,7 @@ const BACKEND_OBJECT_TYPES = [
   "cli",
   "ssh_certificate",
   "vpn_device",
+  "application",
 ] as const;
 
 const LOCALES: readonly Locale[] = ["ru", "en"];

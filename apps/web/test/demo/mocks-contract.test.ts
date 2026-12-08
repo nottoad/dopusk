@@ -6,10 +6,14 @@ import {
   adminSettingsResponseSchema,
   adminSystemsListResponseSchema,
   adminUsersListResponseSchema,
+  applicationDetailSchema,
+  applicationListResponseSchema,
+  applicationMatchResponseSchema,
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
   auditListResponseSchema,
   authProvidersResponseSchema,
+  catalogApplicationsResponseSchema,
   catalogDetailSchema,
   catalogListResponseSchema,
   catalogTagsResponseSchema,
@@ -73,11 +77,15 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "ssh.list": sshCertificateListResponseSchema,
   "catalog.list": catalogListResponseSchema,
   "catalog.tags": catalogTagsResponseSchema,
+  "catalog.applications": catalogApplicationsResponseSchema,
   "catalog.get": catalogDetailSchema,
   "entitlements.holders": entitlementHoldersResponseSchema,
   "adminCatalog.list": adminCatalogListResponseSchema,
   "adminCatalog.tags": catalogTagsResponseSchema,
   "adminEntitlements.get": adminEntitlementDetailSchema,
+  "applications.list": applicationListResponseSchema,
+  "applications.match": applicationMatchResponseSchema,
+  "applications.get": applicationDetailSchema,
   "systems.list": systemsListResponseSchema,
   "systems.icon": null,
   "systems.sshCa": sshCaResponseSchema,
@@ -148,8 +156,15 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
   const personId = (await first("/api/people", peopleListResponseSchema)).id;
   const userId = (await first("/api/admin/users", adminUsersListResponseSchema)).id;
   const systemCode = (await first("/api/admin/systems", adminSystemsListResponseSchema)).code;
+  // Only an administrator may list the directory; the detail route refuses the others first.
+  const directory = await call("/api/admin/applications");
+  const applicationId =
+    directory.status === 200
+      ? applicationListResponseSchema.parse(directory.body).items[0]?.id
+      : undefined;
 
   const params: Partial<Record<GetRouteKey, string | number>> = {
+    ...(applicationId ? { "applications.get": applicationId } : {}),
     "tasks.get": TASK_ID,
     "catalog.get": catalogId,
     "entitlements.holders": catalogId,
@@ -168,6 +183,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     "adminExternalAccounts.lookup": "?system=github&login=casey-dev",
     "import.groupsPreview": `?system=${systemCode}`,
     "import.membersPreview": `?entitlement=${entitlementId}`,
+    "applications.match": "?name=grafana-editor&path=/grafana/editor",
   };
 
   const paths = {} as Record<GetRouteKey, string>;
@@ -187,6 +203,9 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
     if (!schema) continue;
     const { status, body } = await call(paths[key]);
     const adminOnly =
+      key === "applications.list" ||
+      key === "applications.match" ||
+      key === "applications.get" ||
       key === "adminCatalog.tags" ||
       key === "systems.sshCa" ||
       key === "vpn.personDevices" ||

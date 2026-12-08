@@ -16,6 +16,17 @@ export {
   revokeAgentCredential,
 } from "./agent-tokens";
 export {
+  type ApplicationOptions,
+  assignEntitlementsApplication,
+  createApplication,
+  deleteApplication,
+  getApplication,
+  listApplications,
+  listCatalogApplications,
+  matchImportApplication,
+  updateApplication,
+} from "./applications";
+export {
   type ApprovalDecisionOptions,
   type ApprovalNotifierEvent,
   approversOf,
