@@ -49,6 +49,7 @@ export const drift = {
   "drift.filterMissing": "Отсутствующие",
   "drift.filterObject": "Настройки группы",
   "drift.filterAccount": "Учётные записи",
+  "drift.filterDirectRole": "Прямые роли",
 
   "drift.col.access": "Доступ",
   "drift.col.mode": "Режим",
@@ -62,6 +63,7 @@ export const drift = {
   "drift.kind.missing": "отсутствующее",
   "drift.kind.object": "настройки группы",
   "drift.kind.account": "состояние учётной записи",
+  "drift.kind.direct_role": "прямые роли",
   "drift.kind.differentLevel": "другой уровень",
   "drift.note.noSuchAccess": "в\u00a0dopusk такого доступа нет",
   "drift.note.accountDisabledInSystem": "Учётная запись отключена в\u00a0{system}",

@@ -32,6 +32,8 @@ async function snapshot(groups: readonly GroupFixture[], clients: readonly Clien
         }
         const path = pathname.replace(/^\/admin\/realms\/test/, "");
         switch (path) {
+          case "":
+            return Response.json({});
           case "/groups":
             return Response.json(groups);
           case "/clients": {

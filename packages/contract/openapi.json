@@ -31161,7 +31161,8 @@
                 "extra",
                 "missing",
                 "object",
-                "account"
+                "account",
+                "direct_role"
               ]
             }
           },
@@ -31211,7 +31212,8 @@
                               "extra",
                               "missing",
                               "object",
-                              "account"
+                              "account",
+                              "direct_role"
                             ]
                           },
                           "system": {
@@ -31468,6 +31470,50 @@
                               "actualEnabled",
                               "expectedEnabled",
                               "supported"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "directRoles": {
+                            "type": "object",
+                            "properties": {
+                              "roles": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "catalogRoles": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "viaComposite": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "directRole": {
+                                      "type": "string"
+                                    },
+                                    "catalogRoles": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "directRole",
+                                    "catalogRoles"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "roles",
+                              "catalogRoles"
                             ],
                             "additionalProperties": false
                           },
@@ -31759,6 +31805,11 @@
                             "minimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "directRoleFound": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "enforced": {
                             "type": "integer",
                             "minimum": 0,
@@ -32015,6 +32066,11 @@
                                 "minimum": 0,
                                 "maximum": 9007199254740991
                               },
+                              "directRoleFound": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
                               "enforced": {
                                 "type": "integer",
                                 "minimum": 0,
@@ -32193,7 +32249,8 @@
                             "extra",
                             "missing",
                             "object",
-                            "account"
+                            "account",
+                            "direct_role"
                           ]
                         },
                         "system": {
@@ -32450,6 +32507,50 @@
                             "actualEnabled",
                             "expectedEnabled",
                             "supported"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "directRoles": {
+                          "type": "object",
+                          "properties": {
+                            "roles": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "catalogRoles": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "viaComposite": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "directRole": {
+                                    "type": "string"
+                                  },
+                                  "catalogRoles": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "directRole",
+                                  "catalogRoles"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "roles",
+                            "catalogRoles"
                           ],
                           "additionalProperties": false
                         },

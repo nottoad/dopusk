@@ -58,6 +58,7 @@ export function shouldShowNextRunLabel(
   isInProgress: boolean,
 ): boolean {
   if (item.resolution || isInProgress) return false;
+  if (item.kind === "direct_role") return false;
   if (item.kind === "account" && item.accountState?.supported === false) return false;
   if (summary?.globalCeiling) return false;
   const sysSummary = summary?.systems.find((s) => s.system.code === item.system.code);
@@ -186,6 +187,7 @@ const NEXT_RUN_REASONS = {
   missing: "will_grant",
   object: "will_restore",
   account: "account",
+  direct_role: "will_remove",
 } as const satisfies Record<DriftKind, string>;
 
 export function getAccountNextRunKey(item: DriftItem): TranslationKey {

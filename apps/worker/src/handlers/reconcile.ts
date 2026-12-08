@@ -1,5 +1,9 @@
 import { type AppConfig, getEffectiveSystemCeiling, systemClock } from "@dopusk/config";
 import {
+  KEYCLOAK_CONNECTOR_TYPE,
+  keycloakDirectRolesSchema,
+} from "@dopusk/connector-keycloak/schema";
+import {
   type Clock,
   createOutbox,
   excludedImportAccounts,
@@ -184,6 +188,11 @@ export function withReconcileAfterSnapshot(
         )
       : [];
 
+    const parsedDirectRoles =
+      systemConfig.type === KEYCLOAK_CONNECTOR_TYPE
+        ? keycloakDirectRolesSchema.safeParse(systemConfig.connection?.directRoles)
+        : undefined;
+
     const result = await runSystemReconcile(ctx.db, systemId, {
       clock: ctx.clock,
       ceiling: getEffectiveSystemCeiling(
@@ -200,6 +209,7 @@ export function withReconcileAfterSnapshot(
       protectedAccounts: [...defaults.identifiers, ...configuredProtectedAccounts],
       membershipProtectedAccounts,
       excludedAccounts: [...excludedImportAccounts(systemConfig.connection)],
+      ...(parsedDirectRoles?.success ? { directRoles: parsedDirectRoles.data } : {}),
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
       secretValues,

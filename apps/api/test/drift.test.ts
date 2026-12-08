@@ -16,6 +16,7 @@ import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
   createOutbox,
+  getConnectorSchema,
   runSystemReconcile,
 } from "@dopusk/core";
 import {
@@ -1844,5 +1845,149 @@ describe("Drift & Reconcile HTTP API", () => {
       operation: "remove_account_access",
       status: "queued",
     });
+  });
+
+  it("GET /api/drift?kind=direct_role returns structured directRoles and refuses accept/enforce in PR-19a", async () => {
+    const kcSystem = await db
+      .insertInto("target_system")
+      .values({
+        code: "keycloak-direct-api",
+        name: "Keycloak Direct API",
+        connector_type: "keycloak",
+        mark: 0,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "kc.direct.user",
+        full_name: "KC Direct User",
+        email: "kc.direct.user@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const account = await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystem.id,
+        external_id: "kc-direct-user-id",
+        login: "kc.direct.user",
+        person_id: person.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement")
+      .values({
+        system_id: kcSystem.id,
+        code: "kc-viewer",
+        name: "KC Viewer",
+        external_ref: JSON.stringify({
+          object: "/kc-viewer",
+          realmRoles: ["app-viewer"],
+          clientRoles: [{ client: "sample-app", role: "reader" }],
+        }),
+        reconcile_mode: "observe",
+      })
+      .execute();
+
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcSystem.id,
+          kind: "role",
+          external_id: "realm:ops-bundle",
+          name: "ops-bundle",
+          attrs: JSON.stringify({
+            scope: "realm",
+            role: "ops-bundle",
+            composite: true,
+            compositeRoles: ["client:sample-app:reader"],
+          }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystem.id,
+          kind: "account",
+          external_id: "kc-direct-user-id",
+          name: "kc.direct.user",
+          attrs: JSON.stringify({
+            login: "kc.direct.user",
+            email: "kc.direct.user@example.com",
+            enabled: true,
+            directRoles: ["realm:app-viewer", "realm:ops-bundle", "realm:outside-catalog"],
+          }),
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const reconcileRes = await runSystemReconcile(db, kcSystem.id, {
+      clock,
+      ceiling: "observe",
+      accountDirectory: "external",
+      schema: getConnectorSchema("keycloak"),
+      snapshotAt: clock.now(),
+    });
+    expect(reconcileRes).toMatchObject({ status: "done", directRoleFound: 1 });
+
+    currentActor = actors.admin;
+
+    const listRes = await app.handle(
+      new Request("http://localhost/api/drift?kind=direct_role&open=true"),
+    );
+    expect(listRes.status).toBe(200);
+    const listed = driftListResponseSchema.parse(await listRes.json());
+    const item = listed.items.find((entry) => entry.account?.id === Number(account.id));
+    expect(item).toBeDefined();
+    expect(item?.entitlement).toBeUndefined();
+    expect({ ...item }).toMatchObject({
+      kind: "direct_role",
+      system: { code: "keycloak-direct-api" },
+      directRoles: {
+        roles: ["realm:app-viewer", "realm:ops-bundle"],
+        catalogRoles: ["client:sample-app:reader", "realm:app-viewer"],
+        viaComposite: [
+          {
+            directRole: "realm:ops-bundle",
+            catalogRoles: ["client:sample-app:reader"],
+          },
+        ],
+      },
+    });
+
+    if (!item) {
+      throw new Error("Expected direct_role drift item from GET /api/drift");
+    }
+
+    const runsRes = await app.handle(
+      new Request("http://localhost/api/reconcile/runs?system=keycloak-direct-api"),
+    );
+    expect(runsRes.status).toBe(200);
+    expect(await runsRes.json()).toMatchObject({
+      items: [{ directRoleFound: 1 }],
+    });
+
+    const acceptRes = await app.handle(
+      new Request(`http://localhost/api/drift/${item.id}/accept`, { method: "POST" }),
+    );
+    expect(acceptRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await acceptRes.json()).details?.reason).toBe(
+      "missing_not_acceptable",
+    );
+
+    const enforceRes = await app.handle(
+      new Request(`http://localhost/api/drift/${item.id}/enforce`, { method: "POST" }),
+    );
+    expect(enforceRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await enforceRes.json()).details?.reason).toBe(
+      "account_action_not_supported",
+    );
   });
 });

@@ -109,6 +109,7 @@ interface ReconcileRunRow {
   missing_found: number;
   object_found: number;
   account_found: number;
+  direct_role_found: number;
   enforced: number;
   error: string | null;
   system_code: string;
@@ -462,6 +463,21 @@ function mapDriftRow(
             ) ?? false,
         }
       : undefined;
+  const directRoles =
+    kind === "direct_role" && parsedDetails.directRoles !== undefined
+      ? {
+          roles: [...parsedDetails.directRoles],
+          catalogRoles: [...(parsedDetails.catalogRoles ?? [])],
+          ...(parsedDetails.viaComposite && parsedDetails.viaComposite.length > 0
+            ? {
+                viaComposite: parsedDetails.viaComposite.map((entry) => ({
+                  directRole: entry.directRole,
+                  catalogRoles: [...entry.catalogRoles],
+                })),
+              }
+            : {}),
+        }
+      : undefined;
   const lastError = toLastError(row.last_error);
 
   return {
@@ -478,6 +494,7 @@ function mapDriftRow(
     ...(parsedDetails.level !== undefined ? { level: parsedDetails.level } : {}),
     ...(object !== undefined ? { object } : {}),
     ...(accountState !== undefined ? { accountState } : {}),
+    ...(directRoles !== undefined ? { directRoles } : {}),
     ...(lastError !== undefined ? { lastError } : {}),
     runId: Number(row.run_id),
     detectedAt: toIsoString(row.detected_at),
@@ -624,6 +641,7 @@ function mapRunRow(row: ReconcileRunRow, secretValues: readonly string[]): Recon
     missingFound: row.missing_found,
     objectFound: row.object_found,
     accountFound: row.account_found,
+    directRoleFound: row.direct_role_found,
     enforced: row.enforced,
     ...(row.error !== null ? { error: redactSecrets(row.error, secretValues) } : {}),
   };
@@ -717,6 +735,7 @@ export async function listReconcileRuns(
       "reconcile_run.missing_found",
       "reconcile_run.object_found",
       "reconcile_run.account_found",
+      "reconcile_run.direct_role_found",
       "reconcile_run.enforced",
       "reconcile_run.error",
       "target_system.code as system_code",
@@ -786,6 +805,7 @@ export async function getReconcileSummary(
           "reconcile_run.missing_found",
           "reconcile_run.object_found",
           "reconcile_run.account_found",
+          "reconcile_run.direct_role_found",
           "reconcile_run.enforced",
           "reconcile_run.error",
           "target_system.code as system_code",

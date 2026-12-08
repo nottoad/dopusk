@@ -96,7 +96,7 @@ const keycloakImportSchema = z
   })
   .strict();
 
-function parseDirectRoleId(raw: string): string | null {
+export function parseDirectRoleId(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed.startsWith("realm:")) {
     const role = canonicalRoleName(trimmed.slice("realm:".length));
@@ -121,12 +121,14 @@ const directRoleIdSchema = z
   )
   .overwrite((value) => parseDirectRoleId(value) ?? value);
 
-const keycloakDirectRolesSchema = z
+export const keycloakDirectRolesSchema = z
   .object({
     mode: z.enum(KEYCLOAK_DIRECT_ROLES_MODES).default("remove"),
     keep: z.array(directRoleIdSchema).default([]),
   })
   .strict();
+
+export type KeycloakDirectRolesConfig = z.output<typeof keycloakDirectRolesSchema>;
 
 export const keycloakConnectionSchema = z
   .object({

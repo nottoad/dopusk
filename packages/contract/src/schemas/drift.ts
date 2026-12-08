@@ -86,6 +86,20 @@ const driftItemSchema = z.object({
       supported: z.boolean(),
     })
     .optional(),
+  directRoles: z
+    .object({
+      roles: z.array(z.string()),
+      catalogRoles: z.array(z.string()),
+      viaComposite: z
+        .array(
+          z.object({
+            directRole: z.string(),
+            catalogRoles: z.array(z.string()),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
   lastError: connectorErrorReasonSchema.optional(),
   runId: positiveIdSchema,
   detectedAt: isoDatetimeSchema,
@@ -117,6 +131,7 @@ const reconcileRunSchema = z.object({
   missingFound: z.number().int().nonnegative(),
   objectFound: z.number().int().nonnegative(),
   accountFound: z.number().int().nonnegative(),
+  directRoleFound: z.number().int().nonnegative().optional(),
   enforced: z.number().int().nonnegative(),
   error: z.string().optional(),
 });

@@ -713,6 +713,10 @@ export async function enforceDrift(
             reason: "account_action_not_supported",
           });
         }
+      } else if (drift.kind === "direct_role") {
+        throw new AppError("conflict", "Direct role drift enforcement is not supported yet", {
+          reason: "account_action_not_supported",
+        });
       } else {
         const connection = findSystemConnection(
           options.config.systems,
