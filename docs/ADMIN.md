@@ -346,7 +346,7 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
-For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN`, and ends its sessions. To allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role.
+For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage

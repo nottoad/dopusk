@@ -328,48 +328,110 @@
                     "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
                     "awsAccessKeyIdEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
                     "awsSecretAccessKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
-                    "awsSessionTokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                    "awsSessionTokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                    "yandexSaKeyJsonEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
                   },
                   "additionalProperties": false
                 }
               },
-              "if": {
-                "required": ["connection"],
-                "properties": {
-                  "connection": {
-                    "type": "object",
-                    "required": ["auth"],
+              "allOf": [
+                {
+                  "if": {
+                    "required": ["connection"],
                     "properties": {
-                      "auth": {
+                      "connection": {
                         "type": "object",
-                        "required": ["provider"],
+                        "required": ["auth"],
                         "properties": {
-                          "provider": { "const": "aws_rds_iam" }
+                          "auth": {
+                            "type": "object",
+                            "required": ["provider"],
+                            "properties": {
+                              "provider": { "const": "aws_rds_iam" }
+                            }
+                          }
                         }
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "secrets": {
+                        "type": "object",
+                        "required": ["urlEnv", "awsAccessKeyIdEnv", "awsSecretAccessKeyEnv"],
+                        "properties": {
+                          "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                          "awsAccessKeyIdEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                          "awsSecretAccessKeyEnv": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9_]*$"
+                          },
+                          "awsSessionTokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "required": ["connection"],
+                    "properties": {
+                      "connection": {
+                        "type": "object",
+                        "required": ["auth"],
+                        "properties": {
+                          "auth": {
+                            "type": "object",
+                            "required": ["provider"],
+                            "properties": {
+                              "provider": { "const": "yandex_mdb" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "secrets": {
+                        "type": "object",
+                        "required": ["urlEnv", "yandexSaKeyJsonEnv"],
+                        "properties": {
+                          "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                          "yandexSaKeyJsonEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "not": {
+                      "required": ["connection"],
+                      "properties": {
+                        "connection": {
+                          "type": "object",
+                          "required": ["auth"]
+                        }
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "secrets": {
+                        "type": "object",
+                        "required": ["urlEnv"],
+                        "properties": {
+                          "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                        },
+                        "additionalProperties": false
                       }
                     }
                   }
                 }
-              },
-              "then": {
-                "properties": {
-                  "secrets": {
-                    "required": ["urlEnv", "awsAccessKeyIdEnv", "awsSecretAccessKeyEnv"]
-                  }
-                }
-              },
-              "else": {
-                "properties": {
-                  "secrets": {
-                    "type": "object",
-                    "required": ["urlEnv"],
-                    "properties": {
-                      "urlEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
-                    },
-                    "additionalProperties": false
-                  }
-                }
-              }
+              ]
             }
           },
           {
@@ -1084,21 +1146,49 @@
           "items": { "$ref": "#/definitions/postgresRoleName" }
         },
         "auth": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["provider", "region"],
-          "properties": {
-            "provider": { "const": "aws_rds_iam" },
-            "region": {
-              "type": "string",
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)+$"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "region"],
+              "properties": {
+                "provider": { "const": "aws_rds_iam" },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)+$"
+                },
+                "endpoint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?$"
+                }
+              }
             },
-            "endpoint": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "^(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "clusterId"],
+              "properties": {
+                "provider": { "const": "yandex_mdb" },
+                "clusterId": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$"
+                },
+                "iamEndpoint": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s/@?#]+/?$"
+                },
+                "mdbEndpoint": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s/@?#]+/?$"
+                },
+                "operationEndpoint": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s/@?#]+/?$"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

@@ -411,6 +411,171 @@ describe("chart: values schema config wiring", () => {
     expect(inlineSecretInAuth.code).not.toBe(0);
     expect(inlineSecretInAuth.stderr).toContain("secretAccessKey");
   });
+
+  it("renders postgres yandex_mdb systems and exposes Yandex SA key env var only to the worker", () => {
+    const pgMdb = {
+      code: "pg-mdb",
+      name: "Yandex Managed PostgreSQL",
+      type: "postgres",
+      connection: {
+        accounts: "jit",
+        roles: ["app_ro"],
+        auth: {
+          provider: "yandex_mdb",
+          clusterId: "c9q1234567890abcdef0",
+          iamEndpoint: "https://iam.api.cloud.yandex.net",
+          mdbEndpoint: "https://mdb.api.cloud.yandex.net",
+          operationEndpoint: "https://operation.api.cloud.yandex.net",
+        },
+      },
+      secrets: {
+        urlEnv: "DOPUSK_PG_MDB_URL",
+        yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+      },
+      reconcileCeiling: "observe",
+    };
+
+    const manifests = render({ systems: [pgMdb] });
+    const config = manifests.find((m) => m.kind === "ConfigMap" && m.metadata.name === "dopusk")
+      ?.data?.["config.yaml"];
+    if (!config) throw new Error("ConfigMap/dopusk has no config.yaml");
+    expect(Bun.YAML.parse(config)).toMatchObject({ systems: [pgMdb] });
+
+    const worker = podOf(manifests, "dopusk-worker").containers.flatMap(({ env }) => env ?? []);
+    const otherProcesses = [
+      ...podOf(manifests, "dopusk-api").containers,
+      ...podOf(manifests, "dopusk-migrate", "Job").containers,
+    ].flatMap(({ env }) => env ?? []);
+    for (const envName of ["DOPUSK_PG_MDB_URL", "DOPUSK_PG_MDB_SA_KEY_JSON"]) {
+      expect(worker.filter((variable) => variable.name === envName)).toEqual([
+        {
+          name: envName,
+          valueFrom: { secretKeyRef: { name: "dopusk-worker-secrets", key: envName } },
+        },
+      ]);
+      expect(otherProcesses.some((variable) => variable.name === envName)).toBe(false);
+    }
+
+    const minimalMdb = render({
+      systems: [
+        {
+          code: "pg-mdb-minimal",
+          name: "Yandex MDB minimal",
+          type: "postgres",
+          connection: {
+            roles: ["app_ro"],
+            auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" },
+          },
+          secrets: {
+            urlEnv: "DOPUSK_PG_MDB_URL",
+            yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+          },
+        },
+      ],
+    });
+    expect(minimalMdb.length).toBeGreaterThan(0);
+  });
+
+  it("enforces fail-closed validation on postgres yandex_mdb auth and secrets", () => {
+    const missingSaKeySecret = helm({
+      systems: [
+        {
+          code: "pg-mdb",
+          name: "Yandex MDB",
+          type: "postgres",
+          connection: {
+            roles: ["app_ro"],
+            auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" },
+          },
+          secrets: { urlEnv: "DOPUSK_PG_MDB_URL" },
+        },
+      ],
+    });
+    expect(missingSaKeySecret.code).not.toBe(0);
+    expect(missingSaKeySecret.stderr).toContain("yandexSaKeyJsonEnv");
+
+    const plainWithYandexSecret = helm({
+      systems: [
+        {
+          code: "pg-dev",
+          name: "Dev database",
+          type: "postgres",
+          connection: { roles: ["app_ro"] },
+          secrets: {
+            urlEnv: "DOPUSK_PG_DEV_URL",
+            yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+          },
+        },
+      ],
+    });
+    expect(plainWithYandexSecret.code).not.toBe(0);
+
+    const yandexWithAwsSecret = helm({
+      systems: [
+        {
+          code: "pg-mdb",
+          name: "Yandex MDB",
+          type: "postgres",
+          connection: {
+            roles: ["app_ro"],
+            auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" },
+          },
+          secrets: {
+            urlEnv: "DOPUSK_PG_MDB_URL",
+            yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+            awsAccessKeyIdEnv: "DOPUSK_PG_AWS_KEY_ID",
+          },
+        },
+      ],
+    });
+    expect(yandexWithAwsSecret.code).not.toBe(0);
+
+    const httpEndpointRejected = helm({
+      systems: [
+        {
+          code: "pg-mdb",
+          name: "Yandex MDB",
+          type: "postgres",
+          connection: {
+            roles: ["app_ro"],
+            auth: {
+              provider: "yandex_mdb",
+              clusterId: "c9q1234567890abcdef0",
+              mdbEndpoint: "http://mdb.api.cloud.yandex.net",
+            },
+          },
+          secrets: {
+            urlEnv: "DOPUSK_PG_MDB_URL",
+            yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+          },
+        },
+      ],
+    });
+    expect(httpEndpointRejected.code).not.toBe(0);
+
+    const inlineSecretRejected = helm({
+      systems: [
+        {
+          code: "pg-mdb",
+          name: "Yandex MDB",
+          type: "postgres",
+          connection: {
+            roles: ["app_ro"],
+            auth: {
+              provider: "yandex_mdb",
+              clusterId: "c9q1234567890abcdef0",
+              privateKey: "inline-secret-forbidden",
+            },
+          },
+          secrets: {
+            urlEnv: "DOPUSK_PG_MDB_URL",
+            yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+          },
+        },
+      ],
+    });
+    expect(inlineSecretRejected.code).not.toBe(0);
+  });
 });
 
 describe("chart: worker workload identity", () => {
