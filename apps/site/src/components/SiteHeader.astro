@@ -1,6 +1,5 @@
 ---
-import { en } from "../messages/en.ts";
-import { ru } from "../messages/ru.ts";
+import { LOCALES } from "../messages/locales.ts";
 import type { Messages } from "../messages/types.ts";
 import { REPO_URL } from "../site.ts";
 import Icon from "./Icon.astro";
@@ -11,7 +10,7 @@ interface Props {
 }
 
 const { m } = Astro.props;
-const alternate = m.locale === "en" ? ru : en;
+const alternates = LOCALES.filter((locale) => locale.locale !== m.locale);
 const nav = [
   ["panel", m.nav.screens],
   ["features", m.nav.features],
@@ -31,7 +30,15 @@ const themes = ["system", "light", "dark"] as const;
       {nav.map(([id, label]) => <a href={`#${id}`}>{label}</a>)}
     </nav>
     <div class="site-acts">
-      <a class="site-lang" href={alternate.path} hreflang={alternate.locale} lang={alternate.locale}><Icon name="globe" /><span>{alternate.languageName}</span></a>
+      <div class="site-langs">
+        <Icon name="globe" />
+        {alternates.map((locale, index) => (
+          <>
+            {index > 0 && <span class="site-lang-sep" aria-hidden="true">·</span>}
+            <a class="site-lang" href={locale.path} hreflang={locale.locale} lang={locale.locale}>{locale.languageName}</a>
+          </>
+        ))}
+      </div>
       <select id="site-theme" class="site-theme" aria-label={m.theme.label} autocomplete="off" hidden>
         {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
       </select>

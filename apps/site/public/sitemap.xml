@@ -4,12 +4,21 @@
     <loc>https://dopusk.dev/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
   </url>
   <url>
     <loc>https://dopusk.dev/ru/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
+  </url>
+  <url>
+    <loc>https://dopusk.dev/zh/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
   </url>
 </urlset>

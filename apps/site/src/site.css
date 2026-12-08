@@ -27,6 +27,25 @@
     gap: var(--size-12);
   }
 
+  .site-langs {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-6);
+    font-size: var(--size-14);
+    line-height: var(--size-20);
+    font-weight: 500;
+    color: var(--ink2);
+  }
+
+  .site-langs svg {
+    flex: none;
+    display: block;
+  }
+
+  .site-lang-sep {
+    color: var(--muted);
+  }
+
   .site-ic.md {
     width: var(--size-40);
     height: var(--size-40);
@@ -66,7 +85,8 @@
     display: none;
   }
 
-  .dk[data-site-404="ru"] .site-404-main {
+  .dk[data-site-404="ru"] .site-404-main,
+  .dk[data-site-404="zh"] .site-404-main {
     visibility: hidden;
   }
 

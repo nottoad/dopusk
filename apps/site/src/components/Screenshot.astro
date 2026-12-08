@@ -12,11 +12,12 @@ interface Props {
 }
 
 const { locale, file, alt, class: className } = Astro.props;
+const screenLocale = locale === "ru" ? "ru" : "en";
 const themes = ["light", "dark"] as const;
 ---
 
 {themes.map((theme) => {
-  const path = `screens/${locale}/${theme}/${file}`;
+  const path = `screens/${screenLocale}/${theme}/${file}`;
   const { width, height } = pngSize(new URL(path, publicDir));
   const opposite = theme === "dark" ? "light" : "dark";
   // Browsers load lazy images eagerly with scripting disabled.

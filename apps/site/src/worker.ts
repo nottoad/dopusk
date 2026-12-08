@@ -22,7 +22,7 @@ export interface ExecutionContext {
   passThroughOnException(): void;
 }
 
-export const SITE_PAGE_CODES = ["home_en", "home_ru", "demo"] as const;
+export const SITE_PAGE_CODES = ["home_en", "home_ru", "home_zh", "demo"] as const;
 export type SitePageCode = (typeof SITE_PAGE_CODES)[number];
 
 export const DEMO_SCREEN_CODES = [
@@ -57,6 +57,7 @@ export type DemoScreenCode = (typeof DEMO_SCREEN_CODES)[number];
 const PAGE_BY_PATHNAME: Readonly<Record<string, SitePageCode>> = {
   "/": "home_en",
   "/ru/": "home_ru",
+  "/zh/": "home_zh",
   "/demo/": "demo",
 };
 
