@@ -35,6 +35,7 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest")
           if [ "$HTTP_CODE" = "200" ]; then
             TAG=$(jq -r '.tag_name // empty' release.json)
+            TAG="${TAG#v}"
           elif [ "$HTTP_CODE" != "404" ]; then
             echo "Unexpected HTTP status from releases/latest: $HTTP_CODE" >&2
             cat release.json >&2
