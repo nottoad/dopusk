@@ -1,6 +1,24 @@
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@dopusk/contract";
-import type { DopuskDatabase, Entitlement, Generated, Timestamp } from "@dopusk/db";
-import { type RawBuilder, type Selectable, sql } from "kysely";
+import {
+  type ApplicationDetail,
+  type ApplicationListQuery,
+  type ApplicationListResponse,
+  type ApplicationMatchQuery,
+  type ApplicationMatchResponse,
+  type ApplicationSummary,
+  type AuditAction,
+  type AuditObjectType,
+  type BulkAssignApplicationBody,
+  type BulkAssignApplicationResponse,
+  type CatalogApplicationsResponse,
+  type CreateApplicationBody,
+  createApplicationBodySchema,
+  DEFAULT_LIST_LIMIT,
+  type DeleteApplicationResponse,
+  MAX_LIST_LIMIT,
+  type UpdateApplicationBody,
+} from "@dopusk/contract";
+import type { DB, DopuskDatabase } from "@dopusk/db";
+import { type RawBuilder, type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
@@ -10,97 +28,13 @@ import {
   auditedTransaction,
   type RecordAuditInput,
 } from "../audit";
-import { requireAdmin } from "../auth";
+import { requireAdmin, requireAuth } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
-import type { ListPage } from "../list";
+import { resolveImportApplication } from "./match";
 
-// TEMP(Part 2: use the generated table types once kysely-codegen runs for migration 029, #81)
-interface ApplicationTable {
-  id: Generated<string>;
-  slug: string;
-  name: string;
-  mark: string | null;
-  description: string | null;
-  created_at: Generated<Timestamp>;
-  updated_at: Generated<Timestamp>;
-}
-
-type ApplicationTables = {
-  application: ApplicationTable;
-  entitlement: Entitlement & { application_id: string | null };
-};
-
-type ApplicationRow = Selectable<ApplicationTable>;
-
-const applicationTables = (db: DopuskDatabase) => db.$extendTables<ApplicationTables>();
-type ApplicationDb = ReturnType<typeof applicationTables>;
-
-interface ApplicationListRow {
-  id: string;
-  slug: string;
-  name: string;
-  mark: string | null;
-  description: string | null;
-  created_at: Date;
-  updated_at: Date;
-  entitlements_count: string | null;
-}
-
-// TEMP(Part 2: replace with the contract types once @dopusk/contract exports
-// schemas/applications, #81)
-export interface ApplicationSummary {
-  id: string;
-  slug: string;
-  name: string;
-  mark: string | null;
-}
-
-export interface ApplicationDetail extends ApplicationSummary {
-  description?: string;
-  entitlementsCount: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CreateApplicationBody {
-  slug: string;
-  name: string;
-  mark?: string | null;
-  description?: string | null;
-}
-
-export interface UpdateApplicationBody {
-  slug?: string;
-  name?: string;
-  mark?: string | null;
-  description?: string | null;
-}
-
-export interface BulkAssignApplicationBody {
-  entitlementIds: number[];
-  applicationId: string | null;
-}
-
-export interface BulkAssignApplicationResponse {
-  entitlementIds: number[];
-  applicationId: string | null;
-  changed: number;
-}
-
-export interface DeleteApplicationResponse {
-  deleted: true;
-  id: string;
-  detachedEntitlements: number;
-}
-
-export interface ApplicationListQuery {
-  limit?: number | undefined;
-  cursor?: string | undefined;
-  q?: string | undefined;
-}
-
-export type ApplicationListResponse = ListPage<ApplicationDetail>;
+type ApplicationRow = Selectable<DB["application"]>;
+type ApplicationDb = DopuskDatabase | Transaction<DB>;
 
 const APPLICATION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -119,84 +53,20 @@ function applicationKey(id: string): string {
   return normalized;
 }
 
-// TEMP(Part 2: replace with the contract schemas once @dopusk/contract exports
-// schemas/applications, #81)
-const CONTROL_CHARACTER = /\p{Cc}/u;
-const APPLICATION_TOKEN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-
-function validText(value: string, lineBreaks: boolean): boolean {
-  for (const character of value) {
-    if (
-      CONTROL_CHARACTER.test(character) &&
-      !(lineBreaks && (character === "\t" || character === "\n"))
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 type ApplicationFields = Pick<ApplicationRow, "slug" | "name" | "mark" | "description">;
-type ApplicationFieldsInput = Partial<CreateApplicationBody>;
 
-function applicationSlug(value: string): string {
-  if (value.length > 64 || !APPLICATION_TOKEN.test(value)) {
-    throw invalid("slug", "invalid_application_slug");
+function applicationFields(input: unknown): ApplicationFields {
+  const parsed = createApplicationBodySchema.safeParse(input);
+  if (!parsed.success) {
+    throw new AppError("validation", "Invalid application", {
+      issues: parsed.error.issues.map((issue) => ({
+        path: issue.path.map(String).join(".") || "root",
+        message: issue.message,
+      })),
+    });
   }
-  return value;
-}
-
-function applicationName(value: string): string {
-  const name = value.trim();
-  if (name.length < 1 || name.length > 120 || !validText(name, false)) {
-    throw invalid("name", "invalid_application_name");
-  }
-  return name;
-}
-
-function applicationMark(value: string | null | undefined): string | null {
-  if (value === undefined || value === null) return null;
-  if (value.length > 32 || !APPLICATION_TOKEN.test(value)) {
-    throw invalid("mark", "invalid_application_mark");
-  }
-  return value;
-}
-
-function applicationDescription(value: string | null | undefined): string | null {
-  if (value === undefined || value === null) return null;
-  if (value.length > 1000 || !validText(value, true)) {
-    throw invalid("description", "invalid_application_description");
-  }
-  return value;
-}
-
-function applicationFields(
-  input: ApplicationFieldsInput,
-  current?: ApplicationFields,
-): ApplicationFields {
-  if (current === undefined) {
-    return {
-      slug: applicationSlug(input.slug ?? ""),
-      name: applicationName(input.name ?? ""),
-      mark: applicationMark(input.mark),
-      description: applicationDescription(input.description),
-    };
-  }
-  const untouched =
-    input.slug === undefined &&
-    input.name === undefined &&
-    input.mark === undefined &&
-    input.description === undefined;
-  if (untouched) throw invalid("root", "application_update_empty");
-  return {
-    slug: input.slug === undefined ? current.slug : applicationSlug(input.slug),
-    name: input.name === undefined ? current.name : applicationName(input.name),
-    mark: input.mark === undefined ? current.mark : applicationMark(input.mark),
-    description:
-      input.description === undefined
-        ? current.description
-        : applicationDescription(input.description),
-  };
+  const { slug, name, mark, description } = parsed.data;
+  return { slug, name, mark: mark ?? null, description: description ?? null };
 }
 
 function entitlementIds(values: readonly number[]): string[] {
@@ -234,11 +104,15 @@ export interface ApplicationOptions {
   secretValues?: readonly string[];
 }
 
-const APPLICATION_COLUMNS = [
+const SUMMARY_COLUMNS = [
   "application.id",
   "application.slug",
   "application.name",
   "application.mark",
+] as const;
+
+const APPLICATION_COLUMNS = [
+  ...SUMMARY_COLUMNS,
   "application.description",
   "application.created_at",
   "application.updated_at",
@@ -255,16 +129,21 @@ function directory(db: ApplicationDb) {
   ]);
 }
 
-function applicationSnapshot(row: ApplicationRow) {
+function toApplicationSummary(
+  row: Pick<ApplicationRow, "id" | "slug" | "name" | "mark">,
+): ApplicationSummary {
+  return { id: row.id, slug: row.slug, name: row.name, mark: row.mark };
+}
+
+function applicationSnapshot(row: ApplicationFields): Record<string, unknown> {
   return { slug: row.slug, name: row.name, mark: row.mark, description: row.description };
 }
 
-function toApplicationDetail(row: ApplicationListRow): ApplicationDetail {
+function toApplicationDetail(
+  row: ApplicationRow & { entitlements_count: string | null },
+): ApplicationDetail {
   return {
-    id: row.id,
-    slug: row.slug,
-    name: row.name,
-    mark: row.mark,
+    ...toApplicationSummary(row),
     ...(row.description !== null ? { description: row.description } : {}),
     entitlementsCount: Number(row.entitlements_count ?? 0),
     createdAt: row.created_at.toISOString(),
@@ -272,17 +151,20 @@ function toApplicationDetail(row: ApplicationListRow): ApplicationDetail {
   };
 }
 
-type ApplicationAction = "assigned" | "created" | "deleted" | "unassigned" | "updated";
-
-// TEMP(Part 2: add application audit actions/object type and rejection reasons, #81)
 function applicationAudit(
-  applicationAction: ApplicationAction,
+  action: Extract<AuditAction, `application.${string}`>,
   details: AuditDetails,
+  objectId?: number,
 ): RecordAuditInput {
+  const objectType: AuditObjectType =
+    action === AUDIT_ACTION.APPLICATION_ASSIGNED
+      ? AUDIT_OBJECT_TYPE.ENTITLEMENT
+      : AUDIT_OBJECT_TYPE.APPLICATION;
   return {
-    action: AUDIT_ACTION.CATALOG_CHANGED,
-    objectType: AUDIT_OBJECT_TYPE.ENTITLEMENT,
-    details: { applicationAction, ...details },
+    action,
+    objectType,
+    ...(objectId !== undefined ? { objectId } : {}),
+    details,
   };
 }
 
@@ -335,6 +217,42 @@ function afterCursor(cursor: ApplicationCursor): RawBuilder<boolean> {
   return sql<boolean>`(${sql.ref("application.name")}, ${sql.ref("application.id")}) > (${cursor.name}::text, ${cursor.id}::uuid)`;
 }
 
+// Signed-in callers filter the catalog by application, so the summaries carry no counts.
+export async function listCatalogApplications(
+  db: DopuskDatabase,
+  actor: Actor | null,
+): Promise<CatalogApplicationsResponse> {
+  requireAuth(actor);
+  const rows = await db
+    .selectFrom("application")
+    .select(SUMMARY_COLUMNS)
+    .orderBy("application.name", "asc")
+    .orderBy("application.id", "asc")
+    .execute();
+  return { items: rows.map(toApplicationSummary) };
+}
+
+export async function matchImportApplication(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  input: ApplicationMatchQuery,
+): Promise<ApplicationMatchResponse> {
+  requireAdmin(actor);
+  const rows = await db
+    .selectFrom("application")
+    .select(SUMMARY_COLUMNS)
+    .orderBy("application.name", "asc")
+    .orderBy("application.id", "asc")
+    .execute();
+  const id = resolveImportApplication({
+    name: input.name,
+    path: input.path,
+    existingApplications: rows,
+  });
+  const application = rows.find((row) => row.id === id);
+  return { application: application ? toApplicationSummary(application) : null };
+}
+
 export async function listApplications(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -344,7 +262,7 @@ export async function listApplications(
   const limit = Math.min(Math.max(1, query.limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = directory(applicationTables(db));
+  let builder = directory(db);
   if (query.q !== undefined) builder = builder.where(searchExpression(query.q));
   if (cursor) builder = builder.where(afterCursor(cursor));
 
@@ -368,7 +286,7 @@ export async function getApplication(
   id: string,
 ): Promise<ApplicationDetail> {
   requireAdmin(actor);
-  const row = await directory(applicationTables(db))
+  const row = await directory(db)
     .where("application.id", "=", applicationKey(id))
     .executeTakeFirst();
   if (!row) throw applicationNotFound();
@@ -384,11 +302,10 @@ export async function createApplication(
   const admin = requireAdmin(actor);
   const fields = applicationFields(input);
   return auditedTransaction(db, { ...options, actor: admin }, async ({ trx, audit, clock }) => {
-    const adb = trx.$extendTables<ApplicationTables>();
     const now = clock.now();
     let inserted: ApplicationRow;
     try {
-      inserted = await adb
+      inserted = await trx
         .insertInto("application")
         .values({ ...fields, created_at: now, updated_at: now })
         .returningAll()
@@ -396,11 +313,11 @@ export async function createApplication(
     } catch (error) {
       rethrowApplicationViolation(error);
     }
-    const row = await directory(adb)
+    const row = await directory(trx)
       .where("application.id", "=", inserted.id)
       .executeTakeFirstOrThrow();
     const receipt = await audit(
-      applicationAudit("created", {
+      applicationAudit(AUDIT_ACTION.APPLICATION_CREATED, {
         applicationId: inserted.id,
         before: null,
         after: applicationSnapshot(inserted),
@@ -420,18 +337,28 @@ export async function updateApplication(
   const admin = requireAdmin(actor);
   const applicationId = applicationKey(id);
   return auditedTransaction(db, { ...options, actor: admin }, async ({ trx, audit, clock }) => {
-    const adb = trx.$extendTables<ApplicationTables>();
-    const current = await adb
+    const current = await trx
       .selectFrom("application")
       .selectAll()
       .where("id", "=", applicationId)
       .forUpdate()
       .executeTakeFirst();
     if (!current) throw applicationNotFound();
-    const fields = applicationFields(input, current);
+    const untouched =
+      input.slug === undefined &&
+      input.name === undefined &&
+      input.mark === undefined &&
+      input.description === undefined;
+    if (untouched) throw invalid("root", "application_update_empty");
+    const fields = applicationFields({
+      slug: input.slug ?? current.slug,
+      name: input.name ?? current.name,
+      mark: input.mark === undefined ? current.mark : input.mark,
+      description: input.description === undefined ? current.description : input.description,
+    });
     let updated: ApplicationRow;
     try {
-      updated = await adb
+      updated = await trx
         .updateTable("application")
         .set({ ...fields, updated_at: clock.now() })
         .where("id", "=", applicationId)
@@ -440,11 +367,11 @@ export async function updateApplication(
     } catch (error) {
       rethrowApplicationViolation(error);
     }
-    const row = await directory(adb)
+    const row = await directory(trx)
       .where("application.id", "=", applicationId)
       .executeTakeFirstOrThrow();
     const receipt = await audit(
-      applicationAudit("updated", {
+      applicationAudit(AUDIT_ACTION.APPLICATION_UPDATED, {
         applicationId,
         before: applicationSnapshot(current),
         after: applicationSnapshot(updated),
@@ -463,8 +390,7 @@ export async function deleteApplication(
   const admin = requireAdmin(actor);
   const applicationId = applicationKey(id);
   return auditedTransaction(db, { ...options, actor: admin }, async ({ trx, audit }) => {
-    const adb = trx.$extendTables<ApplicationTables>();
-    const current = await adb
+    const current = await trx
       .selectFrom("application")
       .selectAll()
       .where("id", "=", applicationId)
@@ -473,7 +399,7 @@ export async function deleteApplication(
     if (!current) throw applicationNotFound();
     // Same lock order as assignEntitlementsApplication, so a concurrent assignment waits
     // instead of deadlocking with the detach.
-    const linked = await adb
+    const linked = await trx
       .selectFrom("entitlement")
       .select("id")
       .where("application_id", "=", applicationId)
@@ -481,16 +407,16 @@ export async function deleteApplication(
       .forUpdate()
       .execute();
     if (linked.length > 0) {
-      await adb
+      await trx
         .updateTable("entitlement")
         .set({ revision: (eb) => eb("revision", "+", 1) })
         .where("application_id", "=", applicationId)
         .execute();
     }
     // The foreign key detaches the access items.
-    await adb.deleteFrom("application").where("id", "=", applicationId).execute();
+    await trx.deleteFrom("application").where("id", "=", applicationId).execute();
     const receipt = await audit(
-      applicationAudit("deleted", {
+      applicationAudit(AUDIT_ACTION.APPLICATION_DELETED, {
         applicationId,
         before: applicationSnapshot(current),
         after: null,
@@ -514,13 +440,12 @@ export async function assignEntitlementsApplication(
   const ids = entitlementIds(input.entitlementIds);
   const requested = input.applicationId === null ? null : applicationKey(input.applicationId);
   return auditedTransaction(db, { ...options, actor: admin }, async ({ trx, audit }) => {
-    const adb = trx.$extendTables<ApplicationTables>();
     // A key share makes a concurrent delete or rename wait for this assignment, and reports
     // a deleted application as missing instead of failing the reference check.
     const application =
       requested === null
         ? undefined
-        : await adb
+        : await trx
             .selectFrom("application")
             .select(["id", "slug"])
             .where("id", "=", requested)
@@ -528,7 +453,7 @@ export async function assignEntitlementsApplication(
             .executeTakeFirst();
     if (requested !== null && !application) throw applicationNotFound();
     const target = application?.id ?? null;
-    const locked = await adb
+    const locked = await trx
       .selectFrom("entitlement")
       .select(["id", "application_id"])
       .where("id", "in", ids)
@@ -542,7 +467,7 @@ export async function assignEntitlementsApplication(
         : [{ id: Number(row.id), previousApplicationId: row.application_id }],
     );
     if (changes.length > 0) {
-      await adb
+      await trx
         .updateTable("entitlement")
         .set({ application_id: target, revision: (eb) => eb("revision", "+", 1) })
         .where(
@@ -552,12 +477,19 @@ export async function assignEntitlementsApplication(
         )
         .execute();
     }
-    const event = applicationAudit(target === null ? "unassigned" : "assigned", {
+    const details: AuditDetails = {
+      applicationAction: target === null ? "unassigned" : "assigned",
       applicationId: target,
       ...(application ? { applicationSlug: application.slug } : {}),
       entitlements: changes,
-    });
-    const receipt = await audit(ids.length === 1 ? { ...event, objectId: Number(ids[0]) } : event);
+    };
+    const receipt = await audit(
+      applicationAudit(
+        AUDIT_ACTION.APPLICATION_ASSIGNED,
+        details,
+        ids.length === 1 ? Number(ids[0]) : undefined,
+      ),
+    );
     return {
       result: { entitlementIds: ids.map(Number), applicationId: target, changed: changes.length },
       audit: receipt,

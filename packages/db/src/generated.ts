@@ -61,6 +61,16 @@ export interface AgentToken {
   token_hash: string;
 }
 
+export interface Application {
+  created_at: Generated<Timestamp>;
+  description: string | null;
+  id: Generated<string>;
+  mark: string | null;
+  name: string;
+  slug: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface Approval {
   approver_id: Int8;
   comment: string | null;
@@ -164,6 +174,7 @@ export interface DriftEvent {
 }
 
 export interface Entitlement {
+  application_id: string | null;
   approval_class: Generated<string>;
   approvals_required: number | null;
   code: string;
@@ -388,6 +399,7 @@ export interface DB {
   access_grant: AccessGrant;
   admin_login_token: AdminLoginToken;
   agent_token: AgentToken;
+  application: Application;
   approval: Approval;
   audit_event: AuditEvent;
   auth_account: AuthAccount;

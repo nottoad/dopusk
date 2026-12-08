@@ -309,6 +309,23 @@ CREATE TABLE public.agent_token (
 
 
 --
+-- Name: application; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.application (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    mark text,
+    description text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT application_mark_check CHECK (((mark IS NULL) OR (((char_length(mark) >= 1) AND (char_length(mark) <= 32)) AND (mark ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text)))),
+    CONSTRAINT application_slug_check CHECK ((((char_length(slug) >= 1) AND (char_length(slug) <= 64)) AND (slug ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text)))
+);
+
+
+--
 -- Name: approval; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -493,6 +510,7 @@ CREATE TABLE public.entitlement (
     tags text[] DEFAULT '{}'::text[] NOT NULL,
     link text,
     link_mode text DEFAULT 'auto'::text NOT NULL,
+    application_id uuid,
     CONSTRAINT entitlement_approval_class_check CHECK ((approval_class = ANY (ARRAY['standard'::text, 'privileged'::text]))),
     CONSTRAINT entitlement_approvals_required_check CHECK ((approvals_required = ANY (ARRAY[1, 2]))),
     CONSTRAINT entitlement_check CHECK (((term_policy = 'fixed'::text) = ((default_term_days IS NOT NULL) AND (max_term_days IS NOT NULL)))),
@@ -1088,6 +1106,22 @@ ALTER TABLE ONLY public.agent_token
 
 
 --
+-- Name: application application_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.application
+    ADD CONSTRAINT application_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: application application_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.application
+    ADD CONSTRAINT application_slug_key UNIQUE (slug);
+
+
+--
 -- Name: approval approval_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1550,6 +1584,13 @@ CREATE UNIQUE INDEX drift_event_open_object_uq ON public.drift_event USING btree
 
 
 --
+-- Name: entitlement_application_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entitlement_application_id_idx ON public.entitlement USING btree (application_id) WHERE (application_id IS NOT NULL);
+
+
+--
 -- Name: entitlement_cover_covered_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1849,6 +1890,14 @@ ALTER TABLE ONLY public.drift_event
 
 ALTER TABLE ONLY public.drift_event
     ADD CONSTRAINT drift_event_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.reconcile_run(id);
+
+
+--
+-- Name: entitlement entitlement_application_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement
+    ADD CONSTRAINT entitlement_application_id_fkey FOREIGN KEY (application_id) REFERENCES public.application(id) ON DELETE SET NULL;
 
 
 --

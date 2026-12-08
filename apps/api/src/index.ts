@@ -26,6 +26,7 @@ import { staticPlugin } from "@elysiajs/static";
 import { Elysia } from "elysia";
 import type { PgBoss } from "pg-boss";
 import { createAdminSystemTaskHandlers } from "./admin-systems";
+import { createApplicationHandlers } from "./applications";
 import { createApprovalHandlers } from "./approvals";
 import {
   createAuditHandlers,
@@ -551,6 +552,12 @@ export function createApp(deps: ApiDeps): ApiApp {
       }),
     ...adminSystemTaskHandlers,
     ...approvalHandlers,
+    ...createApplicationHandlers({
+      db: deps.db,
+      clock,
+      resolveRequestActor,
+      secretValues,
+    }),
     ...createAuditHandlers({ db: deps.db, resolveRequestActor }),
     ...catalogHandlers,
     ...onboardingHandlers,

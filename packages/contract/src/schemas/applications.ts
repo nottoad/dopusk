@@ -19,7 +19,7 @@ function validText(value: string, lineBreaks = false): boolean {
   );
 }
 
-export const applicationIdSchema = z.uuid();
+export const applicationIdSchema = z.uuid({ error: "invalid_application_id" });
 export type ApplicationId = z.infer<typeof applicationIdSchema>;
 
 function token(maxLength: number, error: string) {
@@ -66,6 +66,29 @@ export type ApplicationListQuery = z.infer<typeof applicationListQuerySchema>;
 export const applicationListResponseSchema = createListResponseSchema(applicationDetailSchema);
 export type ApplicationListResponse = z.infer<typeof applicationListResponseSchema>;
 
+// Every signed-in caller reads the summaries to filter the catalog; counts and descriptions
+// stay in the administrator's directory.
+export const catalogApplicationsResponseSchema = z.object({
+  items: z.array(applicationSummarySchema),
+});
+export type CatalogApplicationsResponse = z.infer<typeof catalogApplicationsResponseSchema>;
+
+export const optionalQueryApplicationId = z.preprocess(
+  (value: unknown) => (value === "" ? undefined : value),
+  applicationIdSchema.optional(),
+);
+
+export const applicationMatchQuerySchema = z.object({
+  name: z.string(),
+  path: z.string(),
+});
+export type ApplicationMatchQuery = z.infer<typeof applicationMatchQuerySchema>;
+
+export const applicationMatchResponseSchema = z.object({
+  application: applicationSummarySchema.nullable(),
+});
+export type ApplicationMatchResponse = z.infer<typeof applicationMatchResponseSchema>;
+
 export const applicationParamsSchema = z.object({
   id: applicationIdSchema,
 });
@@ -95,6 +118,11 @@ export const bulkAssignApplicationBodySchema = z.object({
   applicationId: applicationIdSchema.nullable(),
 });
 export type BulkAssignApplicationBody = z.infer<typeof bulkAssignApplicationBodySchema>;
+
+export const setEntitlementApplicationBodySchema = z.object({
+  applicationId: applicationIdSchema.nullable(),
+});
+export type SetEntitlementApplicationBody = z.infer<typeof setEntitlementApplicationBodySchema>;
 
 export const bulkAssignApplicationResponseSchema = z.object({
   entitlementIds: z.array(positiveIdSchema),

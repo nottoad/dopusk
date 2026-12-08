@@ -1,20 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import type {
+  ApplicationDetail,
+  ApplicationSummary,
+  CreateApplicationBody,
+} from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import type { Actor } from "../../src/actor";
 import {
-  type ApplicationDetail,
   assignEntitlementsApplication,
-  type CreateApplicationBody,
   createApplication,
   deleteApplication,
   getApplication,
   listApplications,
+  listCatalogApplications,
+  matchImportApplication,
   resolveImportApplication,
   updateApplication,
 } from "../../src/applications";
-import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
+import { AUDIT_OBJECT_TYPE } from "../../src/audit";
 import { type HeldTransaction, holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -112,7 +117,7 @@ describe("application directory", () => {
     const { rows } = await sql<AuditRow>`
       SELECT action, object_type, object_id::int AS object_id, actor_login, details
       FROM audit_event
-      WHERE details ->> 'applicationAction' IS NOT NULL
+      WHERE action LIKE 'application.%'
       ORDER BY id
     `.execute(db);
     return rows;
@@ -131,18 +136,34 @@ describe("application directory", () => {
     return page.items.map((application) => application.slug);
   }
 
-  function event(details: Record<string, unknown>, objectId: number | null = null): AuditRow {
+  // The directory reports a change of an application on its own object; a link change
+  // belongs to the access item.
+  function event(
+    kind: "assigned" | "created" | "deleted" | "unassigned" | "updated",
+    details: Record<string, unknown>,
+    objectId: number | null = null,
+  ): AuditRow {
+    const own = kind === "created" || kind === "updated" || kind === "deleted";
     return {
-      action: AUDIT_ACTION.CATALOG_CHANGED,
-      object_type: AUDIT_OBJECT_TYPE.ENTITLEMENT,
-      object_id: objectId,
+      action: `application.${kind}`,
+      object_type: own ? AUDIT_OBJECT_TYPE.APPLICATION : AUDIT_OBJECT_TYPE.ENTITLEMENT,
+      object_id: own ? null : objectId,
       actor_login: admin.login,
       details,
     };
   }
 
   function createdEvent(id: string, stored: Record<string, unknown>): AuditRow {
-    return event({ applicationAction: "created", applicationId: id, before: null, after: stored });
+    return event("created", { applicationId: id, before: null, after: stored });
+  }
+
+  // One action covers both directions of a link change; the details name the direction.
+  function linkEvent(
+    direction: "assigned" | "unassigned",
+    details: Record<string, unknown>,
+    objectId: number | null = null,
+  ): AuditRow {
+    return event("assigned", { applicationAction: direction, ...details }, objectId);
   }
 
   it("creates an application through the app role and records one audit event", async () => {
@@ -346,7 +367,13 @@ describe("application directory", () => {
           options,
         ),
       ).rejects.toMatchObject(refusal);
+      await expect(
+        matchImportApplication(db, caller, { name: "apple-admin", path: "/apple-admin" }),
+      ).rejects.toMatchObject(refusal);
     }
+    await expect(listCatalogApplications(db, null)).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
     expect(slugs(await listApplications(db, admin, {}))).toEqual([
       "billing",
       "grafana",
@@ -421,8 +448,7 @@ describe("application directory", () => {
 
     const stored = { slug: "invoicing", name: "Billing service", mark: null, description: null };
     expect((await applicationEvents()).slice(events)).toEqual([
-      event({
-        applicationAction: "updated",
+      event("updated", {
         applicationId: billing,
         before: {
           slug: "billing",
@@ -437,8 +463,7 @@ describe("application directory", () => {
           description: "Invoices and payments",
         },
       }),
-      event({
-        applicationAction: "updated",
+      event("updated", {
         applicationId: billing,
         before: {
           ...stored,
@@ -504,8 +529,7 @@ describe("application directory", () => {
     });
 
     expect((await applicationEvents()).slice(events)).toEqual([
-      event({
-        applicationAction: "assigned",
+      linkEvent("assigned", {
         applicationId: billing,
         applicationSlug: "invoicing",
         entitlements: [
@@ -513,15 +537,13 @@ describe("application directory", () => {
           { id: billingEdit, previousApplicationId: null },
         ],
       }),
-      event({
-        applicationAction: "deleted",
+      event("deleted", {
         applicationId: billing,
         before: { slug: "invoicing", name: "Billing service", mark: null, description: null },
         after: null,
         detachedEntitlementIds: [billingView, billingEdit],
       }),
-      event({
-        applicationAction: "deleted",
+      event("deleted", {
         applicationId: grafana.id,
         before: { slug: "grafana", name: "Grafana", mark: null, description: null },
         after: null,
@@ -594,8 +616,7 @@ describe("application directory", () => {
         description: null,
       }),
       createdEvent(team.id, { slug: "team", name: "Team", mark: null, description: null }),
-      event({
-        applicationAction: "assigned",
+      linkEvent("assigned", {
         applicationId: analytics.id,
         applicationSlug: "analytics",
         entitlements: [
@@ -603,18 +624,14 @@ describe("application directory", () => {
           { id: portalUser, previousApplicationId: null },
         ],
       }),
-      event({
-        applicationAction: "unassigned",
+      linkEvent("unassigned", {
         applicationId: null,
         entitlements: [{ id: grafanaView, previousApplicationId: analytics.id }],
       }),
-      event(
-        { applicationAction: "unassigned", applicationId: null, entitlements: [] },
-        billingView,
-      ),
-      event(
+      linkEvent("unassigned", { applicationId: null, entitlements: [] }, billingView),
+      linkEvent(
+        "assigned",
         {
-          applicationAction: "assigned",
           applicationId: team.id,
           applicationSlug: "team",
           entitlements: [{ id: portalUser, previousApplicationId: analytics.id }],
@@ -863,6 +880,38 @@ describe("application directory", () => {
     await expect(
       listApplications(db, admin, { cursor: nulCursor("a\u0000b") }),
     ).rejects.toMatchObject(invalidCursor);
+  }, 30_000);
+
+  it("lists the application summaries for every signed-in caller in name order", async () => {
+    const expected: ApplicationSummary[] = (await listApplications(db, admin, {})).items.map(
+      ({ id, slug, name, mark }) => ({ id, slug, name, mark }),
+    );
+    const page = await listCatalogApplications(db, user);
+    expect(page).toEqual({ items: expected });
+    expect(JSON.stringify(page)).not.toMatch(/entitlementsCount|description|createdAt/);
+    expect(await listCatalogApplications(db, admin)).toEqual({ items: expected });
+  }, 30_000);
+
+  it("matches an imported group to one application of the directory or to none", async () => {
+    const items = (await listApplications(db, admin, {})).items;
+    const summary = (slug: string): ApplicationSummary | null => {
+      const found = items.find((application) => application.slug === slug);
+      return found ? { id: found.id, slug: found.slug, name: found.name, mark: found.mark } : null;
+    };
+    for (const [name, path, expected] of [
+      ["apple-admin", "/apple-admin", summary("apple")],
+      ["banana", "/fruit/banana-admins", summary("banana")],
+      ["Apricot", "/apricot", summary("apricot")],
+      ["Zebra", "", summary("zebra")],
+      ["", "/team/zebra-admins", summary("zebra")],
+      ["unknown-admin", "/unknown-admin", null],
+      ["", "", null],
+    ] as const) {
+      expect([
+        `${name} | ${path}`,
+        await matchImportApplication(db, admin, { name, path }),
+      ]).toEqual([`${name} | ${path}`, { application: expected }]);
+    }
   }, 30_000);
 
   const directory = [

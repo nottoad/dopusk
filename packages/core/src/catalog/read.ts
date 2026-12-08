@@ -6,6 +6,7 @@ import type {
   AdminCatalogTagsQuery,
   AdminEntitlementDetail,
   AdminSettings,
+  ApplicationSummary,
   CatalogDetail,
   CatalogItem,
   CatalogListQuery,
@@ -87,6 +88,10 @@ interface SummaryRow {
   system_name: string;
   system_mark: number;
   system_icon_at: Date | null;
+  application_id: string | null;
+  application_slug: string | null;
+  application_name: string | null;
+  application_mark: string | null;
 }
 
 type AdminRow = SummaryRow & Pick<Selectable<Entitlement>, "revision">;
@@ -115,6 +120,10 @@ const SUMMARY_COLUMNS = [
   "target_system.name as system_name",
   "target_system.mark as system_mark",
   "target_system.icon_at as system_icon_at",
+  "application.id as application_id",
+  "application.slug as application_slug",
+  "application.name as application_name",
+  "application.mark as application_mark",
 ] as const;
 
 const ADMIN_COLUMNS = [...SUMMARY_COLUMNS, "entitlement.revision"] as const;
@@ -146,7 +155,8 @@ function callerOf(actor: Actor | null): Caller {
 function catalogQuery(db: CatalogDb, system?: string) {
   const builder = db
     .selectFrom("entitlement")
-    .innerJoin("target_system", "target_system.id", "entitlement.system_id");
+    .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+    .leftJoin("application", "application.id", "entitlement.application_id");
   return system === undefined ? builder : builder.where("target_system.code", "=", system);
 }
 
@@ -592,6 +602,22 @@ function toSystemRef(row: SummaryRow): SystemSummaryRef {
   };
 }
 
+function toApplicationRef(row: SummaryRow): ApplicationSummary | undefined {
+  if (
+    row.application_id === null ||
+    row.application_slug === null ||
+    row.application_name === null
+  ) {
+    return undefined;
+  }
+  return {
+    id: row.application_id,
+    slug: row.application_slug,
+    name: row.application_name,
+    mark: row.application_mark,
+  };
+}
+
 function toCatalogItem(
   row: SummaryRow,
   owners: readonly OwnerPerson[],
@@ -601,9 +627,11 @@ function toCatalogItem(
   const approvalClass = asApprovalClass(row.approval_class);
   const connection = findSystemConnection(config?.systems, row.system_code, row.connector_type);
   const location = resolveCatalogLocation(row.connector_type, row.external_ref, row.attrs);
+  const application = toApplicationRef(row);
   return {
     id: Number(row.id),
     system: toSystemRef(row),
+    ...(application ? { application } : {}),
     code: row.code,
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
@@ -668,6 +696,9 @@ export async function listCatalog(
   }
   if (query.tag !== undefined) {
     builder = builder.where(tagFilter(query.tag));
+  }
+  if (query.applicationId !== undefined) {
+    builder = builder.where("entitlement.application_id", "=", query.applicationId);
   }
   if (cursor) {
     builder = builder.where(afterCursor(cursor));
@@ -847,6 +878,9 @@ export async function listAdminCatalog(
   }
   if (query.tag !== undefined) {
     builder = builder.where(tagFilter(query.tag));
+  }
+  if (query.applicationId !== undefined) {
+    builder = builder.where("entitlement.application_id", "=", query.applicationId);
   }
   const draft = query.draft;
   if (draft !== undefined) {
