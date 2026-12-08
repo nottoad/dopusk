@@ -504,7 +504,19 @@ export function CatalogAdminListView({
   ).length;
 
   const shouldGroup = items.length >= CATALOG_GROUP_THRESHOLD;
-  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+  const groupedItems = useMemo(() => {
+    if (!shouldGroup) return [];
+    return groupCatalogRows(items, (item) => item, { mode: groupMode });
+  }, [shouldGroup, items, groupMode]);
+  const rowHeaderById = useMemo(() => {
+    const map = new Map<number, CatalogRowHeader>();
+    for (const group of groupedItems) {
+      for (const item of group.rows) {
+        map.set(item.id, group.groupKind);
+      }
+    }
+    return map;
+  }, [groupedItems]);
 
   const columns = useMemo(() => {
     const baseCols = [
@@ -556,7 +568,7 @@ export function CatalogAdminListView({
                 />
                 <CatalogItemSummary
                   item={item}
-                  header={rowHeader}
+                  header={rowHeaderById.get(item.id) ?? "none"}
                   selectedTags={selectedCatalogTags(filters.tag)}
                   onToggleTag={handleToggleTag}
                   className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0 gap-ui-4"
@@ -796,7 +808,7 @@ export function CatalogAdminListView({
     locale,
     me,
     navigate,
-    rowHeader,
+    rowHeaderById,
     selectableItems,
     selectedIds,
     selectedItems.length,
@@ -814,15 +826,18 @@ export function CatalogAdminListView({
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
 
   const tableRows = table.getCoreRowModel().rows;
-  const otherGroupLabel = t("catalogAdmin.groupOther");
 
   const groupedRows = useMemo(() => {
     if (!shouldGroup) return [];
-    return groupCatalogRows(tableRows, (row) => row.original, {
-      mode: groupMode,
-      otherLabel: otherGroupLabel,
-    });
-  }, [shouldGroup, tableRows, groupMode, otherGroupLabel]);
+    const rowById = new Map(tableRows.map((row) => [row.original.id, row]));
+    return groupedItems.map((group) => ({
+      ...group,
+      rows: group.rows.flatMap((item) => {
+        const row = rowById.get(item.id);
+        return row ? [row] : [];
+      }),
+    }));
+  }, [shouldGroup, tableRows, groupedItems]);
 
   const columnLabels: Record<string, string | undefined> = {
     externalObject: t("catalogAdmin.colExternalObject"),
