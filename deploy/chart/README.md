@@ -63,7 +63,7 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
 | `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
-| `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `ssh-ca`, `vpn`, `kubernetes`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`), `offboardingUnmanagedAccess` (`remove` or `keep`), `reconcileRestoreDeletedAccounts` (`true` by default); see [installation guide](../../docs/INSTALL.md) and [VPN and Kubernetes systems](#vpn-and-kubernetes-systems) |
+| `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, `ssh-ca`, `vpn`, `kubernetes`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`), `offboardingUnmanagedAccess` (`remove` or `keep`), `reconcileRestoreDeletedAccounts` (`true` by default); see [installation guide](../../docs/INSTALL.md), [Sentry system](#sentry-system) and [VPN and Kubernetes systems](#vpn-and-kubernetes-systems) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |
 | `snapshot.interval` | `15m` | How often the snapshot of the external systems refreshes |
 | `outbox.retryLimit` | `10` | Maximum number of attempts |
@@ -84,6 +84,16 @@ For GitLab, `connection.scope` narrows what dopusk manages: `groups` and `projec
 | `kubernetes` | `server` (HTTPS API URL, or an HTTP loopback or stub URL), `subject` (`prefix`, required, and `claim`), `scope` (`namespaces`, required, and `cluster`), `levels`, `clusterLevels`, `denyNamespaces`, `protectedSubjects` and `caCert` | `tokenEnv` (required) |
 
 Allow `worker` to reach the agent (`connection.agentUrl`) and the API server (`connection.server`) in `networkPolicy.worker.egress`. The [Kubernetes setup](../../docs/INSTALL.md#connecting-a-kubernetes-cluster) and the [VPN gateway overview](../../docs/ADMIN.md#connecting-a-vpn-gateway) describe the rest.
+
+### Sentry system
+
+`type: sentry` connects one Sentry organization through its REST API. The chart validates `connection` against the schema of the connector and passes the token to `worker` only, from `secrets.worker.existingSecret` or the Secret named for it in `secrets.worker.connectorKeys`.
+
+| `connection` | `secrets` |
+|---|---|
+| `baseUrl` (HTTPS root of the instance, or an HTTP loopback address), `organizationSlug` (both required), `createAccounts`, `sendInvite`, `caCert` (PEM bundle of a private CA), `protectedAccounts` and `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) | `tokenEnv` (required) |
+
+Allow `worker` to reach the host of `connection.baseUrl` in `networkPolicy.worker.egress`. The [Sentry setup](../../docs/INSTALL.md#connecting-sentry) describes the token permissions and the rest.
 
 ### Notification channels
 

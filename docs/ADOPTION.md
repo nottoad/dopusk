@@ -65,6 +65,8 @@ For GitHub, the import API accepts organization and team objects from the config
 
 For GitHub Enterprise Cloud with organization-level SAML SSO, the GitHub App reads linked SAML identities with its **Members: read** permission. If the SAML `nameId` is an email address, the snapshot can link the GitHub account to a person with a unique matching email. [GitHub's documentation on external identities](https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-membership-in-your-organization/exporting-member-information-for-your-organization)
 
+For Sentry, the import API accepts the teams and the organization role from the snapshot. A team item imports flat memberships. An imported `orgRole` item starts as the base role `member`: set its `level` and `maxLevel` through the admin API before the membership import, because the import stores the role of a member only inside that range and lists the others as orphans. `connection.import.excludeGroups` takes team objects, and `excludeAccounts` skips members. Pending invitations are out of the membership import, and a member whose only access is a team is not reported on the `orgRole` item.
+
 ### Step 3: Observe Drift
 
 Let scheduled snapshot refreshes and reconciliation runs collect drift in `observe` mode, then resolve every open item on **Reconciliation** (`/drift`):
@@ -77,6 +79,8 @@ GitLab permits one catalog entitlement per `group:<path>` or `project:<path>`, w
 Revoking a GitLab group membership also removes direct memberships below it, including memberships managed by leads. After the revoke, dopusk queues a sync to restore separately granted, still-active descendant memberships for the same person. Access to those items can be interrupted while the jobs run. A local expiry in `observe` mode leaves GitLab memberships in place.
 
 Migration 010 carries saved GitLab membership levels forward with the catalog references. Reconciliation, drift acceptance, and member imports can use those levels before the next snapshot refresh.
+
+Sentry treats a team membership as carrying the base organization role: a `member` of a team without an open grant on the `orgRole` item is reported through the teams only. An `orgRole` grant with a role above `member` produces `missing` drift when the role in Sentry is lower, and **Grant again** restores it. Releasing an `orgRole` grant demotes the member to `member` while they keep a team; only a member without a team leaves the organization.
 
 ### Step 4: Enable `enforce` Selectively
 
@@ -310,3 +314,17 @@ Configure these controls under **Settings > Member privileges** for the organiza
 | **Allow members to create teams** | Free, Team, Enterprise Cloud | Clear under **Team creation rules** to reserve team creation for organization owners. [Team creation permissions](https://docs.github.com/en/organizations/managing-organization-settings/setting-team-creation-permissions-in-your-organization) |
 | **Repository creation** | Free, Team, Enterprise Cloud | Clear the repository types available to members. Organization owners can still create repositories. [Repository creation permissions](https://docs.github.com/en/organizations/managing-organization-settings/restricting-repository-creation-in-your-organization) |
 | **Allow repository administrators to invite outside collaborators to repositories for this organization** | Enterprise Cloud | Clear under **Repository outside collaborators** to restrict outside invitations to organization owners. An enterprise policy can set this restriction centrally. On Free and Team, limit who holds repository **Admin**, which includes this invitation permission. [Outside collaborator permissions](https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-organization-settings/setting-permissions-for-adding-outside-collaborators), [enterprise policy](https://docs.github.com/en/enterprise-cloud@latest/admin/enforcing-policies/enforcing-policies-for-your-enterprise/enforcing-repository-management-policies-in-your-enterprise#enforcing-a-policy-for-inviting-outside-collaborators-to-repositories) |
+
+### Sentry
+
+Organization owners and managers invite members in Sentry, and a SAML or OIDC sign-in adds a `member` at first login. Members add themselves to teams while the organization allows joining and leaving. dopusk manages the organization role and direct team memberships through one internal integration. Grant everyday access through the `member` role and team items in dopusk; reserve `admin`, `manager` and `owner` for designated administrators.
+[Membership, roles and permissions](https://docs.sentry.io/organization/membership/)
+
+| Control | Where | Action |
+| --- | --- | --- |
+| **Membership at sign-in (JIT)** | SAML or OIDC provider | Under `enforce` on the `orgRole` item, a member added at sign-in without a grant is removed on the next run and returns at the next sign-in. Import the existing members before switching the item to `enforce`, or keep it in `observe`. |
+| **Open Membership** (`allowJoinLeave`) | Organization settings | Turn it off so that team memberships change only through owners, managers and dopusk. While it is on, a team joined or left by a member shows as missing or extra access. |
+| **Team Admin role** | Team memberships | dopusk adds team members with the default team role and never changes the team role. Grant **Team Admin** in Sentry; its holders are ordinary team members for dopusk. |
+| **Invitations by owners and managers** | **Members** | An invited member without a grant appears as extra access on the `orgRole` item or the team once the invitation is pending. **Accept** it in dopusk or enforce the removal. |
+| **SCIM provisioning** | SaaS Business and Enterprise plans | A member provisioned through SCIM is refused by Sentry when dopusk changes it, and the change ends with `system_denied`. Do not provision one organization through both SCIM and dopusk. |
+| **Role and team mappings of the provider** | SAML or OIDC provider | Keep role and team assignments out of the attribute mappings of the provider, or they return removed access at the next sign-in. |

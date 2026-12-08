@@ -186,6 +186,7 @@
               "postgres",
               "tailscale",
               "headscale",
+              "sentry",
               "ssh-ca",
               "vpn",
               "kubernetes"
@@ -468,6 +469,26 @@
                   "required": ["apiKeyEnv"],
                   "properties": {
                     "apiKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "sentry" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["connection", "secrets"],
+              "properties": {
+                "connection": { "$ref": "#/definitions/sentryConnection" },
+                "secrets": {
+                  "type": "object",
+                  "required": ["tokenEnv"],
+                  "properties": {
+                    "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
                   },
                   "additionalProperties": false
                 }
@@ -1182,6 +1203,26 @@
         },
         "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "forbiddenGroups": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "sentryConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseUrl", "organizationSlug"],
+      "properties": {
+        "baseUrl": {
+          "type": "string",
+          "pattern": "^(?:https://[^/?#@]+|http://(?:localhost|127[.]0[.]0[.]1|\\[::1\\])(?::[0-9]+)?)(?:/[^?#]*)?$"
+        },
+        "organizationSlug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "createAccounts": { "type": "boolean" },
+        "sendInvite": { "type": "boolean" },
+        "caCert": {
+          "type": "string",
+          "pattern": "^\\s*(?:-----BEGIN CERTIFICATE-----\\r?\\n(?:[A-Za-z0-9+/]+={0,2}\\r?\\n)+-----END CERTIFICATE-----\\s*)+$"
+        },
+        "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "import": { "$ref": "#/definitions/connectionImport" }
       }
     },
     "postgresRoleName": {

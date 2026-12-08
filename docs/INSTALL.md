@@ -74,6 +74,7 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | | `DOPUSK_PG_DEV_URL` | `worker` | Connection URL for a configured PostgreSQL target (`secrets.urlEnv`) |
 | | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | OAuth client secret for the configured Tailscale tailnet |
 | | `DOPUSK_HEADSCALE_API_KEY` | `worker` | API key for the configured Headscale server |
+| | `DOPUSK_SENTRY_TOKEN` | `worker` | Auth token of the Sentry internal integration, if configured |
 | | `DOPUSK_SSH_PROD_CA_KEY` | `worker` | Ed25519 CA private key (PEM) for a configured SSH CA (`secrets.caPrivateKeyEnv`) |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Incoming webhook of a messenger or webhook channel; only when a channel in `notify.channels` names this variable. Without channels the Secret needs no webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Example variable name for the SMTP relay account when `notify.email.smtp.userEnv` is set and email is enabled |
@@ -831,6 +832,53 @@ the key named by its environment variable in `systems[].secrets`. Use
 name. When running without Helm, set the variables in the worker's
 environment. Run the normal migration step to register the systems, then
 check each connection and refresh its snapshot in the panel.
+
+## Connecting Sentry
+
+dopusk connects to one organization of a self-hosted Sentry (24.10 or newer) through the REST API. Under SAML or OIDC sign-in, Sentry adds a `member` at first login; dopusk manages the organization role and the team memberships of these members from there.
+
+Create a **Custom Internal Integration** of the organization (**Settings → Developer Settings → Custom Integrations**) and copy its token ([Sentry documentation](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Give it these permissions:
+
+| Permission | Scope | Used for |
+| --- | --- | --- |
+| **Organization: Read** | `org:read` | Connection check and the link to the organization |
+| **Team: Read** | `team:read` | Snapshot of the teams and their members |
+| **Team: Write** | `team:write` | Adding and removing team members |
+| **Member: Read** | `member:read` | Snapshot of the members and their pending invitations |
+| **Member: Write** | `member:write` | Inviting members and changing the organization role |
+| **Member: Admin** | `member:admin` | Removing members from the organization |
+
+- An **Organization Auth Token** carries `org:ci` for CI and cannot manage members. When Sentry refuses a role with `system_denied` ("You do not have permission to set that org-level role"), the token cannot grant it: use the user token of a dedicated service account that holds the `owner` role, and list that account in `connection.protectedAccounts`.
+- `connection.baseUrl` is the root of the instance over HTTPS; an HTTP loopback address is allowed for a local check. The connector does not follow redirects. For Sentry SaaS, set the regional host (`https://us.sentry.io` or `https://de.sentry.io`). `connection.caCert` holds the PEM bundle of a private certificate authority.
+- A catalog item names the organization role (`object: "orgRole"`) or one team (`object: "team:<slug>"`). `orgRole` takes a default `level` and an optional `maxLevel`, from `member` through `admin` and `manager` to `owner`; without a role it grants `member`. Keep one catalog item per object, as for a GitLab group.
+- A team membership needs the base organization role. A grant of a team to a person outside the organization first adds them as `member`: with `connection.createAccounts: true` by invitation (`connection.sendInvite: false` creates the invitation without an email), otherwise the grant fails with `account_missing`. dopusk links people and members by their lowercased email. An invitation that is still pending is linked by its email too and is never invited again.
+- **Release and offboarding**: revoking an `orgRole` grant demotes the member to `member` while they keep a team, and removes them from the organization otherwise. Revoking the last team leaves the base role in place; the `orgRole` item removes it under `enforce` or after **Enforce** on the reported extra access. Offboarding removes the member from the organization together with every team, including teams without a catalog item; `offboardingUnmanagedAccess: keep` does not keep them.
+- **Protected accounts**: active dopusk administrators and `connection.protectedAccounts` (lowercased emails or member IDs) are left out of reconciliation and keep their organization role; their team memberships stay grantable. The connector never demotes or removes the last owner who accepted the invitation, in every reconciliation mode; such a change ends with `protected_account`.
+- `connection.import.excludeGroups` takes objects such as `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` and `externalAccounts` work as for GitLab.
+- Internal integration tokens do not expire by themselves. Put the rotation date into `secretExpiresAt`.
+
+```yaml
+systems:
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+      createAccounts: true
+      protectedAccounts:
+        - dopusk-sentry@example.com
+      import:
+        excludeGroups: [team:backend-core]
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
+
+Secret key in `dopusk-worker-secrets` (`secrets.worker.existingSecret`, passed to `worker` only): `DOPUSK_SENTRY_TOKEN` (`secrets.tokenEnv`). Give `worker` HTTPS egress to the host of `connection.baseUrl` in `networkPolicy.worker.egress`.
+
+In the panel, run **Check connection**: it names a missing scope. Refresh the snapshot and open **Import**. The group import lists the teams and the organization role; an imported `orgRole` item starts with the role `member`. Set `level` and `maxLevel` through the admin API (`PATCH /api/admin/entitlements/:id`) before the membership import: the import stores the role of a member only when it lies within that range and lists the others as orphans. The catalog form does not offer the roles of Sentry yet. See [ADOPTION.md §5 (Sentry)](ADOPTION.md#sentry) for the access paths outside dopusk to review before enabling `enforce`.
 
 ## Connecting a VPN gateway (Compose)
 
