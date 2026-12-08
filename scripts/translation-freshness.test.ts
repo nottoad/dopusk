@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -8,6 +8,7 @@ import {
   formatFreshnessReport,
   gitBlobSha,
   hasLaggingTranslations,
+  main,
 } from "./translation-freshness";
 
 let root: string;
@@ -145,6 +146,89 @@ describe("translation-freshness", () => {
     expect(report).toContain(
       "1 current, 0 behind, 0 missing marker, 2 missing source, 1 standalone",
     );
+  });
+
+  it("exits 0 for a report and 1 with --strict when translations lag", () => {
+    const docs = "# Docs\n";
+    const security = "# Security\n";
+    writeFixture("docs/README.md", docs);
+    writeFixture(
+      "docs/zh/README.md",
+      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`,
+    );
+    writeFixture(
+      "docs/zh/SECURITY.md",
+      `# 安全\n\n[//]: # (dopusk-en-source: ${gitBlobSha(security)})\n`,
+    );
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(main([], root)).toBe(0);
+      expect(main(["--strict"], root)).toBe(1);
+
+      writeFixture("docs/SECURITY.md", security);
+      expect(main(["--strict"], root)).toBe(0);
+
+      writeFixture("docs/SECURITY.md", `${security}\nRenamed section.\n`);
+      expect(main([], root)).toBe(0);
+      expect(main(["--strict"], root)).toBe(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("prints the entries as JSON with --json", () => {
+    const docs = "# Docs\n";
+    writeFixture("docs/README.md", docs);
+    writeFixture(
+      "docs/zh/README.md",
+      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`,
+    );
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(main(["--json"], root)).toBe(0);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual([
+        {
+          file: "docs/zh/README.md",
+          englishFile: "docs/README.md",
+          language: "zh",
+          status: "current",
+          recordedSha: gitBlobSha(docs),
+          currentSha: gitBlobSha(docs),
+          diffStat: null,
+        },
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("rejects unknown arguments with exit code 2 and a usage message on stderr", () => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(main(["--strcit"], root)).toBe(2);
+      expect(String(error.mock.calls[0]?.[0])).toContain("--strcit");
+      expect(main(["--json", "--verbose"], root)).toBe(2);
+      const message = String(error.mock.calls[1]?.[0]);
+      expect(message).toContain("--verbose");
+      expect(message).toContain("Usage: bun run docs:translations [--strict] [--json]");
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it("exits with code 2 on an unknown argument when run as a script", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const proc = Bun.spawnSync(
+      [process.execPath, "run", join(repoRoot, "scripts/translation-freshness.ts"), "--strcit"],
+      { cwd: repoRoot, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(proc.exitCode).toBe(2);
+    expect(proc.stderr.toString("utf8")).toContain("--strcit");
+    expect(proc.stdout.toString("utf8")).toBe("");
   });
 
   it("discovers tracked repository translations without failing when future docs lag", () => {

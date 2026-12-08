@@ -241,23 +241,29 @@ export function formatFreshnessReport(entries: readonly TranslationEntry[]): str
   return lines.join("\n");
 }
 
-function main(argv: readonly string[]): void {
-  const strict = argv.includes("--strict");
-  const json = argv.includes("--json");
-  const repoRoot = resolve(import.meta.dir, "..");
-  const entries = discoverTranslationEntries(repoRoot);
+export function main(
+  argv: readonly string[],
+  root: string = resolve(import.meta.dir, ".."),
+): number {
+  const unknown = argv.filter((arg) => arg !== "--strict" && arg !== "--json");
+  if (unknown.length > 0) {
+    console.error(
+      `Unknown argument: ${unknown.join(", ")}. Usage: bun run docs:translations [--strict] [--json]`,
+    );
+    return 2;
+  }
+  const entries = discoverTranslationEntries(root);
 
-  if (json) {
+  if (argv.includes("--json")) {
     console.log(JSON.stringify(entries, null, 2));
   } else {
     console.log(formatFreshnessReport(entries));
   }
 
-  if (strict && hasLaggingTranslations(entries)) {
-    process.exit(1);
-  }
+  return argv.includes("--strict") && hasLaggingTranslations(entries) ? 1 : 0;
 }
 
 if (import.meta.main) {
-  main(process.argv.slice(2));
+  const exitCode = main(process.argv.slice(2));
+  if (exitCode !== 0) process.exit(exitCode);
 }
