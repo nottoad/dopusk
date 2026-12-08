@@ -1,0 +1,756 @@
+import { redactSecrets, systemClock } from "@dopusk/config";
+import {
+  type DB,
+  type DopuskDatabase,
+  type Json,
+  pickSystemGlyph,
+  type TargetSystem,
+  type Timestamp,
+} from "@dopusk/db";
+import type { Kysely, Selectable, Transaction } from "kysely";
+import type { Actor } from "../actor";
+import {
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
+  type AuditLogger,
+  type AuditReceipt,
+  auditedTransaction,
+  type RecordAuditInput,
+  validateAuditDetails,
+} from "../audit";
+import { requireAdmin } from "../auth";
+import type { Clock } from "../clock";
+import { getConnectorSchema } from "../connector-schemas";
+import { AppError, type ValidationIssue } from "../errors";
+import { isHostAllowedByPanelSystems } from "./hosts";
+
+// TEMP(#249 Part 2 wires packages/contract/src/index.ts, when it re-exports schemas/panel-systems):
+// mirrored here because core cannot import the contract schemas yet.
+export const PANEL_SYSTEM_TYPES = [
+  "gitlab",
+  "github",
+  "google-workspace",
+  "tailscale",
+  "headscale",
+] as const;
+export type PanelSystemType = (typeof PANEL_SYSTEM_TYPES)[number];
+export const PANEL_SECRET_FILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export type PanelSystemStatus = "draft" | "enabled" | "disabled";
+export type PanelSystemCeiling = "off" | "observe";
+
+const PANEL_SYSTEM_CODE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PANEL_SYSTEM_NAME_MAX = 200;
+const PANEL_SYSTEM_CEILINGS: readonly string[] = ["off", "observe"];
+const URL_LIKE_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+// TEMP(Part 2: add panel_system.{created,changed,enabled,disabled} to AUDIT_ACTION and wire
+// errors.ts, #249): the audit catalog is closed and outside this change, so panel events ride on
+// settings.changed with details.panelAction. They carry no details.source on purpose: the startup
+// ceiling audit selects its own events by details->>'source' = 'config'.
+const PANEL_SYSTEM_AUDIT = {
+  created: "panel_system.created",
+  changed: "panel_system.changed",
+  enabled: "panel_system.enabled",
+  disabled: "panel_system.disabled",
+} as const;
+
+// TEMP(#249 Part 2 regenerates packages/db/src/generated.ts, when migration 030 lands with the
+// integration files): local view of the columns until the generated table type carries them.
+interface PanelSystemColumns {
+  source: "config" | "panel";
+  panel_status: PanelSystemStatus | null;
+  reconcile_ceiling: PanelSystemCeiling | null;
+  panel_connection_json: Json | null;
+  panel_scope_json: Json | null;
+  panel_secret_refs_json: Json | null;
+  last_checked_at: Timestamp | null;
+  last_check_ok: boolean | null;
+}
+
+type PanelTables = { target_system: TargetSystem & PanelSystemColumns };
+type PanelDb = Kysely<DB & PanelTables>;
+type PanelTrx = Transaction<DB & PanelTables>;
+type PanelExecutor = PanelDb | PanelTrx;
+type PanelRow = Selectable<PanelTables["target_system"]>;
+
+export interface PanelSystemRecord {
+  readonly id: number;
+  readonly code: string;
+  readonly name: string;
+  readonly type: PanelSystemType;
+  readonly status: PanelSystemStatus;
+  readonly reconcileCeiling: PanelSystemCeiling;
+  readonly connection: Readonly<Record<string, unknown>>;
+  readonly scope: Readonly<Record<string, unknown>> | null;
+  readonly credentialRefs: Readonly<Record<string, string>>;
+  readonly lastCheckedAt: string | null;
+  readonly lastCheckOk: boolean | null;
+}
+
+export interface PanelSystemsSettings {
+  readonly enabled: boolean;
+  readonly allowedHosts: readonly string[];
+}
+
+export interface CreatePanelSystemInput {
+  readonly code: string;
+  readonly name: string;
+  readonly type: string;
+  readonly connection: unknown;
+  readonly scope?: unknown;
+  readonly secretRefs: unknown;
+  readonly reconcileCeiling: string;
+}
+
+export interface UpdatePanelSystemInput {
+  readonly name?: string;
+  readonly connection?: unknown;
+  readonly scope?: unknown;
+  readonly secretRefs?: unknown;
+  readonly reconcileCeiling?: string;
+}
+
+export interface PanelSystemOptions {
+  clock?: Clock;
+  correlationId?: string;
+  logger?: AuditLogger;
+  secretValues?: readonly string[];
+}
+
+interface PanelFieldsInput {
+  readonly connection: unknown;
+  readonly scope?: unknown;
+  readonly secretRefs: unknown;
+}
+
+interface PanelFields {
+  readonly connection: Record<string, unknown>;
+  readonly scope: Record<string, unknown> | null;
+  readonly secretRefs: Record<string, string>;
+}
+
+class UnchangedPanelSystem extends Error {}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isPanelSystemType(value: string): value is PanelSystemType {
+  return (PANEL_SYSTEM_TYPES as readonly string[]).includes(value);
+}
+
+function validationError(issues: readonly ValidationIssue[]): AppError {
+  return new AppError("validation", issues[0]?.message ?? "Invalid panel system", { issues });
+}
+
+function notFound(): never {
+  throw new AppError("not_found", "Panel system not found");
+}
+
+function toJson(value: unknown): Json {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(toJson);
+  }
+  if (isPlainRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, toJson(entry)]));
+  }
+  throw new AppError("internal", "Panel system field is not a JSON value");
+}
+
+function jsonObject(value: Json | null, field: string): Record<string, unknown> | null {
+  if (value === null) {
+    return null;
+  }
+  if (!isPlainRecord(value)) {
+    throw new AppError("internal", `Panel system ${field} is not a JSON object`);
+  }
+  return value;
+}
+
+// The key order of a jsonb round trip differs from the parsed input; compare by content.
+function sameJson(left: unknown, right: unknown): boolean {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (isPlainRecord(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function snapshotOf(record: PanelSystemRecord) {
+  return {
+    code: record.code,
+    name: record.name,
+    connectorType: record.type,
+    panelStatus: record.status,
+    reconcileCeiling: record.reconcileCeiling,
+    connection: record.connection,
+    scope: record.scope,
+    credentialRefs: record.credentialRefs,
+    lastCheckedAt: record.lastCheckedAt,
+    lastCheckOk: record.lastCheckOk,
+  };
+}
+
+function toRecord(row: PanelRow): PanelSystemRecord {
+  const connection = jsonObject(row.panel_connection_json, "connection");
+  const refs = jsonObject(row.panel_secret_refs_json, "credential references");
+  if (
+    row.source !== "panel" ||
+    row.panel_status === null ||
+    row.reconcile_ceiling === null ||
+    connection === null ||
+    refs === null ||
+    !isPanelSystemType(row.connector_type)
+  ) {
+    throw new AppError("internal", "Panel system row is incomplete");
+  }
+  const credentialRefs: Record<string, string> = {};
+  for (const [key, name] of Object.entries(refs)) {
+    if (typeof name !== "string") {
+      throw new AppError("internal", "Panel system credential reference is not a file name");
+    }
+    credentialRefs[key] = name;
+  }
+  return {
+    id: Number(row.id),
+    code: row.code,
+    name: row.name,
+    type: row.connector_type,
+    status: row.panel_status,
+    reconcileCeiling: row.reconcile_ceiling,
+    connection,
+    scope: jsonObject(row.panel_scope_json, "scope"),
+    credentialRefs,
+    lastCheckedAt:
+      row.last_checked_at === null ? null : new Date(row.last_checked_at).toISOString(),
+    lastCheckOk: row.last_check_ok,
+  };
+}
+
+async function selectRecord(db: PanelExecutor, id: number): Promise<PanelSystemRecord> {
+  const row = await db
+    .selectFrom("target_system")
+    .selectAll()
+    .where("id", "=", String(id))
+    .where("source", "=", "panel")
+    .executeTakeFirst();
+  return row ? toRecord(row) : notFound();
+}
+
+async function lockRecord(trx: PanelTrx, id: number): Promise<PanelSystemRecord> {
+  const row = await trx
+    .selectFrom("target_system")
+    .selectAll()
+    .where("id", "=", String(id))
+    .forUpdate()
+    .executeTakeFirst();
+  return row?.source === "panel" ? toRecord(row) : notFound();
+}
+
+function requirePanelSystems(settings: PanelSystemsSettings): void {
+  if (!settings.enabled) {
+    throw new AppError(
+      "forbidden",
+      "Panel systems are disabled in the installation configuration",
+      {
+        issues: [{ path: "panelSystems.enabled", message: "Panel systems are disabled" }],
+      },
+    );
+  }
+}
+
+function parseCeiling(value: string): PanelSystemCeiling {
+  if (!PANEL_SYSTEM_CEILINGS.includes(value)) {
+    throw validationError([
+      {
+        path: "reconcileCeiling",
+        message: 'Expected "off" or "observe"; enforce is configuration-only',
+      },
+    ]);
+  }
+  return value as PanelSystemCeiling;
+}
+
+function parseName(value: string): string {
+  const name = value.trim();
+  if (name.length === 0 || name.length > PANEL_SYSTEM_NAME_MAX) {
+    throw validationError([
+      { path: "name", message: `Expected a name of 1 to ${PANEL_SYSTEM_NAME_MAX} characters` },
+    ]);
+  }
+  return name;
+}
+
+// The audit log and the panel share one definition of a secret-looking key or value.
+function rejectSecrets(
+  input: PanelFieldsInput,
+  secretValues: readonly string[],
+): { connection: Record<string, unknown>; scope: Record<string, unknown> | undefined } {
+  let clean: Record<string, unknown>;
+  try {
+    clean = validateAuditDetails(
+      {
+        connection: input.connection,
+        scope: input.scope ?? undefined,
+        credentialRefs: input.secretRefs,
+      },
+      secretValues,
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.code === "validation") {
+      throw new AppError("validation", "Panel system fields must not contain secrets", {
+        issues: (error.details?.issues ?? []).map((issue) => ({
+          path: issue.path.replace(/^details\./, "").replace(/^credentialRefs\./, "secretRefs."),
+          message: issue.message,
+        })),
+      });
+    }
+    throw error;
+  }
+  const { connection, scope } = clean;
+  if (!isPlainRecord(connection) || (scope !== undefined && !isPlainRecord(scope))) {
+    throw new AppError("internal", "Panel system fields lost their shape");
+  }
+  return { connection, scope };
+}
+
+function collectAddresses(
+  value: unknown,
+  path: string,
+  visit: (address: string, path: string) => void,
+): void {
+  if (typeof value === "string") {
+    if (URL_LIKE_RE.test(value)) {
+      visit(value, path);
+    }
+  } else if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      collectAddresses(item, `${path}.${index}`, visit);
+    }
+  } else if (isPlainRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      collectAddresses(item, `${path}.${key}`, visit);
+    }
+  }
+}
+
+function validatePanelFields(
+  type: PanelSystemType,
+  input: PanelFieldsInput,
+  settings: PanelSystemsSettings,
+  secretValues: readonly string[],
+): PanelFields {
+  if (!isPlainRecord(input.connection)) {
+    throw validationError([{ path: "connection", message: "Expected a connection object" }]);
+  }
+  if (input.scope !== undefined && input.scope !== null && !isPlainRecord(input.scope)) {
+    throw validationError([{ path: "scope", message: "Expected a scope object or null" }]);
+  }
+  if (!isPlainRecord(input.secretRefs)) {
+    throw validationError([{ path: "secretRefs", message: "Expected credential file references" }]);
+  }
+  const clean = rejectSecrets(input, secretValues);
+  const schema = getConnectorSchema(type);
+  if (schema?.connectionSchema === undefined) {
+    throw validationError([{ path: "type", message: `Unsupported panel system type "${type}"` }]);
+  }
+  const parsed = schema.connectionSchema.safeParse(
+    clean.scope === undefined ? clean.connection : { ...clean.connection, scope: clean.scope },
+  );
+  if (!parsed.success) {
+    throw validationError(
+      parsed.error.issues.map((issue) => ({
+        path: ["connection", ...issue.path].map(String).join("."),
+        message: redactSecrets(issue.message, secretValues),
+      })),
+    );
+  }
+  if (!isPlainRecord(parsed.data)) {
+    throw new AppError("internal", "Connector schema returned no connection object");
+  }
+  const { scope, ...connection } = parsed.data;
+  const issues: ValidationIssue[] = [];
+  const panelScope = scope === undefined ? null : scope;
+  if (panelScope !== null && !isPlainRecord(panelScope)) {
+    issues.push({ path: "scope", message: "Expected a scope object" });
+  }
+  for (const [value, path] of [
+    [connection, "connection"],
+    [panelScope, "scope"],
+  ] as const) {
+    collectAddresses(value, path, (address, at) => {
+      if (!isHostAllowedByPanelSystems(address, settings.allowedHosts)) {
+        issues.push({ path: at, message: "Address is not an allowed panel system host" });
+      }
+    });
+  }
+  const slots = new Set([...(schema.secretKeys ?? []), ...(schema.optionalSecretKeys ?? [])]);
+  const secretRefs: Record<string, string> = {};
+  for (const [key, name] of Object.entries(input.secretRefs)) {
+    if (!slots.has(key)) {
+      issues.push({ path: `secretRefs.${key}`, message: "Unknown credential slot for this type" });
+    }
+    if (typeof name !== "string" || !PANEL_SECRET_FILE_NAME_RE.test(name)) {
+      issues.push({ path: `secretRefs.${key}`, message: "Expected a secret file name" });
+    } else {
+      secretRefs[key] = name;
+    }
+  }
+  for (const key of schema.secretKeys ?? []) {
+    if (!(key in input.secretRefs)) {
+      issues.push({
+        path: `secretRefs.${key}`,
+        message: "A credential file reference is required",
+      });
+    }
+  }
+  if (issues.length > 0) {
+    throw validationError(issues);
+  }
+  return {
+    connection,
+    scope: panelScope === null ? null : { ...panelScope },
+    secretRefs,
+  };
+}
+
+// Connection fields go together with the lifecycle they belong to: an unverified draft.
+function connectionColumns(fields: PanelFields, status: PanelSystemStatus) {
+  return {
+    panel_status: status,
+    panel_connection_json: toJson(fields.connection),
+    panel_scope_json: fields.scope === null ? null : toJson(fields.scope),
+    panel_secret_refs_json: toJson(fields.secretRefs),
+    last_checked_at: null,
+    last_check_ok: null,
+  };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "23505";
+}
+
+function codeTaken(code: string): AppError {
+  return new AppError("conflict", `System code "${code}" is already taken`, {
+    issues: [
+      {
+        path: "code",
+        message: "A system with this code exists; the configuration wins on a code conflict",
+      },
+    ],
+  });
+}
+
+function auditOptions(admin: Actor, options: PanelSystemOptions) {
+  return {
+    actor: admin,
+    clock: options.clock ?? systemClock,
+    correlationId: options.correlationId,
+    logger: options.logger,
+    secretValues: options.secretValues ?? [],
+  };
+}
+
+type PanelSystemAuditAction = (typeof PANEL_SYSTEM_AUDIT)[keyof typeof PANEL_SYSTEM_AUDIT];
+
+function recordAudit(
+  audit: (input: RecordAuditInput) => Promise<AuditReceipt>,
+  panelAction: PanelSystemAuditAction,
+  record: PanelSystemRecord,
+  details: { before: unknown; after: unknown },
+): Promise<AuditReceipt> {
+  return audit({
+    action: AUDIT_ACTION.SETTINGS_CHANGED,
+    objectType: AUDIT_OBJECT_TYPE.TARGET_SYSTEM,
+    objectId: record.id,
+    details: { panelAction, ...details },
+  });
+}
+
+export async function createPanelSystem(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  settings: PanelSystemsSettings,
+  input: CreatePanelSystemInput,
+  options: PanelSystemOptions = {},
+): Promise<PanelSystemRecord> {
+  const admin = requireAdmin(actor);
+  requirePanelSystems(settings);
+  const code = input.code.trim();
+  if (!PANEL_SYSTEM_CODE_RE.test(code)) {
+    throw validationError([
+      { path: "code", message: "Expected 1 to 64 lowercase letters, digits, - or _" },
+    ]);
+  }
+  const name = parseName(input.name);
+  if (!isPanelSystemType(input.type)) {
+    throw validationError([{ path: "type", message: "Unsupported panel system type" }]);
+  }
+  const reconcileCeiling = parseCeiling(input.reconcileCeiling);
+  const fields = validatePanelFields(input.type, input, settings, options.secretValues ?? []);
+
+  return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
+    const panel = trx as PanelTrx;
+    const existing = await panel.selectFrom("target_system").select(["code", "mark"]).execute();
+    if (existing.some((row) => row.code === code)) {
+      throw codeTaken(code);
+    }
+    const inserted = await panel
+      .insertInto("target_system")
+      .values({
+        code,
+        name,
+        connector_type: input.type,
+        mark: pickSystemGlyph(
+          name,
+          existing.map((row) => row.mark),
+        ),
+        source: "panel",
+        reconcile_ceiling: reconcileCeiling,
+        ...connectionColumns(fields, "draft"),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow()
+      .catch((error: unknown) => {
+        if (isUniqueViolation(error)) {
+          throw codeTaken(code);
+        }
+        throw error;
+      });
+    const stored = await selectRecord(panel, Number(inserted.id));
+    const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.created, stored, {
+      before: null,
+      after: snapshotOf(stored),
+    });
+    return { result: stored, audit: receipt };
+  });
+}
+
+export async function updatePanelSystem(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  settings: PanelSystemsSettings,
+  id: number,
+  input: UpdatePanelSystemInput,
+  options: PanelSystemOptions = {},
+): Promise<PanelSystemRecord> {
+  const admin = requireAdmin(actor);
+  requirePanelSystems(settings);
+  const name = input.name === undefined ? undefined : parseName(input.name);
+  const reconcileCeiling =
+    input.reconcileCeiling === undefined ? undefined : parseCeiling(input.reconcileCeiling);
+  const touchesConnection =
+    input.connection !== undefined || input.scope !== undefined || input.secretRefs !== undefined;
+  if (name === undefined && reconcileCeiling === undefined && !touchesConnection) {
+    throw validationError([{ path: "name", message: "At least one field must be provided" }]);
+  }
+  let before: PanelSystemRecord | undefined;
+  try {
+    return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
+      const panel = trx as PanelTrx;
+      const current = await lockRecord(panel, id);
+      before = current;
+      let fields: PanelFields | null = null;
+      if (touchesConnection) {
+        const next = validatePanelFields(
+          current.type,
+          {
+            connection: input.connection === undefined ? current.connection : input.connection,
+            scope: input.scope === undefined ? current.scope : input.scope,
+            secretRefs: input.secretRefs === undefined ? current.credentialRefs : input.secretRefs,
+          },
+          settings,
+          options.secretValues ?? [],
+        );
+        const changed =
+          !sameJson(current.connection, next.connection) ||
+          !sameJson(current.scope, next.scope) ||
+          !sameJson(current.credentialRefs, next.secretRefs);
+        fields = changed ? next : null;
+      }
+      const status: PanelSystemStatus = fields ? "draft" : current.status;
+      const next: PanelSystemRecord = {
+        ...current,
+        status,
+        ...(name !== undefined ? { name } : {}),
+        ...(reconcileCeiling !== undefined ? { reconcileCeiling } : {}),
+        ...(fields
+          ? {
+              connection: fields.connection,
+              scope: fields.scope,
+              credentialRefs: fields.secretRefs,
+              lastCheckedAt: null,
+              lastCheckOk: null,
+            }
+          : {}),
+      };
+      if (sameJson(snapshotOf(current), snapshotOf(next))) {
+        throw new UnchangedPanelSystem();
+      }
+      await panel
+        .updateTable("target_system")
+        .set({
+          ...(name !== undefined ? { name } : {}),
+          ...(reconcileCeiling !== undefined ? { reconcile_ceiling: reconcileCeiling } : {}),
+          ...(fields ? connectionColumns(fields, status) : {}),
+        })
+        .where("id", "=", String(id))
+        .execute();
+      const stored = await selectRecord(panel, id);
+      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.changed, stored, {
+        before: snapshotOf(current),
+        after: snapshotOf(stored),
+      });
+      return { result: stored, audit: receipt };
+    });
+  } catch (error) {
+    if (error instanceof UnchangedPanelSystem && before) {
+      return before;
+    }
+    throw error;
+  }
+}
+
+export async function enablePanelSystem(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  settings: PanelSystemsSettings,
+  id: number,
+  options: PanelSystemOptions = {},
+): Promise<PanelSystemRecord> {
+  const admin = requireAdmin(actor);
+  requirePanelSystems(settings);
+  let before: PanelSystemRecord | undefined;
+  try {
+    return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
+      const panel = trx as PanelTrx;
+      const current = await lockRecord(panel, id);
+      before = current;
+      if (current.status === "enabled") {
+        throw new UnchangedPanelSystem();
+      }
+      if (current.lastCheckOk !== true) {
+        throw new AppError("conflict", "Panel system must pass the connection check first", {
+          issues: [{ path: "status", message: "Run the connection check before enabling" }],
+        });
+      }
+      await panel
+        .updateTable("target_system")
+        .set({ panel_status: "enabled" })
+        .where("id", "=", String(id))
+        .execute();
+      const stored = await selectRecord(panel, id);
+      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.enabled, stored, {
+        before: snapshotOf(current),
+        after: snapshotOf(stored),
+      });
+      return { result: stored, audit: receipt };
+    });
+  } catch (error) {
+    if (error instanceof UnchangedPanelSystem && before) {
+      return before;
+    }
+    throw error;
+  }
+}
+
+export async function disablePanelSystem(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  id: number,
+  options: PanelSystemOptions = {},
+): Promise<PanelSystemRecord> {
+  const admin = requireAdmin(actor);
+  let before: PanelSystemRecord | undefined;
+  try {
+    return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
+      const panel = trx as PanelTrx;
+      const current = await lockRecord(panel, id);
+      before = current;
+      if (current.status === "disabled") {
+        throw new UnchangedPanelSystem();
+      }
+      await panel
+        .updateTable("target_system")
+        .set({ panel_status: "disabled" })
+        .where("id", "=", String(id))
+        .execute();
+      const stored = await selectRecord(panel, id);
+      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.disabled, stored, {
+        before: snapshotOf(current),
+        after: snapshotOf(stored),
+      });
+      return { result: stored, audit: receipt };
+    });
+  } catch (error) {
+    if (error instanceof UnchangedPanelSystem && before) {
+      return before;
+    }
+    throw error;
+  }
+}
+
+// Called by the worker with the outcome of the connection check.
+export async function recordPanelSystemCheck(
+  db: DopuskDatabase,
+  id: number,
+  ok: boolean,
+  options: PanelSystemOptions = {},
+): Promise<PanelSystemRecord> {
+  const checkedAt = (options.clock ?? systemClock).now();
+  return db.transaction().execute(async (trx) => {
+    const panel = trx as PanelTrx;
+    const current = await lockRecord(panel, id);
+    await panel
+      .updateTable("target_system")
+      .set({ last_checked_at: checkedAt, last_check_ok: ok })
+      .where("id", "=", String(id))
+      .execute();
+    return { ...current, lastCheckedAt: checkedAt.toISOString(), lastCheckOk: ok };
+  });
+}
+
+export async function getPanelSystem(
+  db: DopuskDatabase,
+  id: number,
+): Promise<PanelSystemRecord | undefined> {
+  const row = await (db as PanelDb)
+    .selectFrom("target_system")
+    .selectAll()
+    .where("id", "=", String(id))
+    .where("source", "=", "panel")
+    .executeTakeFirst();
+  return row ? toRecord(row) : undefined;
+}
+
+export async function listPanelSystems(db: DopuskDatabase): Promise<PanelSystemRecord[]> {
+  const rows = await (db as PanelDb)
+    .selectFrom("target_system")
+    .selectAll()
+    .where("source", "=", "panel")
+    .orderBy("code")
+    .execute();
+  return rows.map(toRecord);
+}
