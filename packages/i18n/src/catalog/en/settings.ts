@@ -157,7 +157,7 @@ export const settings = {
   "settings.section.language": "Language",
   "settings.language.label": "Default language",
   "settings.language.desc":
-    "Interface language of a new user when the browser sends no supported language, and the language of channel notifications. Default: Russian.",
+    "Interface language of a new user when the browser sends no supported language, and the language of channel notifications. Default: English.",
   "settings.language.ru": "Russian",
   "settings.language.en": "English",
 

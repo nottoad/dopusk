@@ -73,7 +73,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
     allowedDomains: [],
   },
   extensionWindowDays: 14,
-  defaultLanguage: "ru",
+  defaultLanguage: "en",
   telemetry: { enabled: true },
 };
 

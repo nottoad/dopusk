@@ -32,5 +32,5 @@ export function resolveLocale(input: ResolveLocaleInput): Locale {
     if (parsed) return parsed;
   }
 
-  return input.defaultLocale ?? "ru";
+  return input.defaultLocale ?? "en";
 }

@@ -55,7 +55,7 @@ export interface I18nProviderProps {
   children: ReactNode;
 }
 
-export function I18nProvider({ defaultLocale = "ru", initialLocale, children }: I18nProviderProps) {
+export function I18nProvider({ defaultLocale = "en", initialLocale, children }: I18nProviderProps) {
   const [locale, setLocaleState] = useState<Locale>(() => {
     if (initialLocale) return initialLocale;
     const stored = readStoredLocale();

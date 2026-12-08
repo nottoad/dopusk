@@ -12,6 +12,7 @@ import {
   getEffectiveSettings,
   getSettings,
   getSettingsState,
+  readDefaultLanguage,
   updateAdminSettings,
 } from "../../src/index";
 
@@ -167,6 +168,8 @@ describe("core settings", () => {
 
     const defaultsInTrx = await db.transaction().execute((trx) => getSettings(trx));
     expect(defaultsInTrx).toEqual(DEFAULT_ADMIN_SETTINGS);
+    expect(DEFAULT_ADMIN_SETTINGS.defaultLanguage).toBe("en");
+    expect(await readDefaultLanguage(db)).toBe("en");
     expect(await getSettingsState(db)).toEqual({ settings: DEFAULT_ADMIN_SETTINGS, revision: 1 });
 
     // Non-admins cannot read or modify admin settings
@@ -408,5 +411,29 @@ describe("core settings", () => {
     );
     expect((await getEffectiveSettings(db, ownerActor)).requestForOthers).toBe(false);
     expect((await getEffectiveSettings(db, adminActor)).requestForOthers).toBe(true);
+  }, 60_000);
+
+  it("defaults defaultLanguage to English on a fresh installation and preserves an existing stored setting", async () => {
+    const config = makeTestConfig();
+    await testDb.ownerDb.deleteFrom("setting").where("key", "=", "defaultLanguage").execute();
+
+    expect((await getSettings(db)).defaultLanguage).toBe("en");
+    expect((await getSettingsState(db)).settings.defaultLanguage).toBe("en");
+    expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe("en");
+    expect(await readDefaultLanguage(db)).toBe("en");
+
+    // Simulate an existing installation that has "ru" stored in `setting`.
+    const { revision } = await getSettingsState(db);
+    await updateAdminSettings(
+      db,
+      adminActor,
+      { settings: { defaultLanguage: "ru" }, revision },
+      { clock },
+    );
+
+    expect((await getSettings(db)).defaultLanguage).toBe("ru");
+    expect((await getSettingsState(db)).settings.defaultLanguage).toBe("ru");
+    expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe("ru");
+    expect(await readDefaultLanguage(db)).toBe("ru");
   }, 60_000);
 });
