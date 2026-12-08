@@ -88,13 +88,31 @@ describe("@dopusk/web metrics report", () => {
       within(medianRow).getByRole("spinbutton", { name: "Before: Request to grant: Median" }),
     ).toBeTruthy();
 
-    expect(screen.getByText("Request to grant")).toBeTruthy();
-    expect(screen.getByText("Active access")).toBeTruthy();
-    expect(screen.getByText("No expiry")).toBeTruthy();
-    expect(screen.getByText("Drift by week")).toBeTruthy();
-    expect(screen.getByText("Week of 23/11/2026: extra access")).toBeTruthy();
-    expect(screen.getByText("Week of 23/11/2026: missing access")).toBeTruthy();
+    // The key figures and charts above repeat the group names; the table keeps its own.
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Request to grant")).toBeTruthy();
+    expect(within(table).getByText("Active access")).toBeTruthy();
+    expect(within(table).getByText("No expiry")).toBeTruthy();
+    expect(within(table).getByText("Drift by week")).toBeTruthy();
+    expect(within(table).getByText("Week of 23/11/2026: extra access")).toBeTruthy();
+    expect(within(table).getByText("Week of 23/11/2026: missing access")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy();
+  });
+
+  it("shows the key figures and charts above the before/after table", async () => {
+    useAdminMocks();
+    renderMetricsRoute(`/admin/metrics?${CUSTOM_PERIOD}`);
+
+    const cards = await screen.findByRole("list", { name: "Key figures" });
+    expect(within(cards).getAllByRole("listitem")).toHaveLength(4);
+    expect(screen.getByRole("heading", { name: "Drift by week" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Durations" })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Drift by week · Weeks: 4 · Drift items: 18" }),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByRole("table")).getByText("Week of 23/11/2026: extra access"),
+    ).toBeTruthy();
   });
 
   it("names each before input with its group so the two duration groups stay distinct", async () => {
@@ -139,6 +157,7 @@ describe("@dopusk/web metrics report", () => {
 
     expect(await screen.findByText("No data for this period")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Key figures" })).toBeNull();
   });
 
   it("builds one metric,before,after line per metric from the report", () => {
