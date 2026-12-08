@@ -6,14 +6,23 @@ const SETUP_CONFIG_FILE_ENV = "DOPUSK_KC_SETUP_CONFIG";
 export const BASE_URL_ENV = "DOPUSK_KC_SETUP_BASE_URL";
 export const ADMIN_USER_ENV = "DOPUSK_KC_SETUP_ADMIN_USER";
 export const ADMIN_PASSWORD_ENV = "DOPUSK_KC_SETUP_ADMIN_PASSWORD";
+export const CLIENT_ID_ENV = "DOPUSK_KC_SETUP_CLIENT_ID";
+export const CLIENT_SECRET_ENV = "DOPUSK_KC_SETUP_CLIENT_SECRET";
 const DEFAULT_SETUP_CONFIG_FILE = "keycloak-setup.yaml";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
+export type SetupAuth =
+  | { readonly kind: "password"; readonly username: string; readonly password: string }
+  | {
+      readonly kind: "clientCredentials";
+      readonly clientId: string;
+      readonly clientSecret: string;
+    };
+
 export interface SetupConfig {
   readonly baseUrl: string;
-  readonly adminUser: string;
-  readonly adminPassword: string;
+  readonly auth: SetupAuth;
   readonly realm: string;
   readonly serviceClientId: string;
   readonly protectedUsernames: readonly string[];
@@ -39,11 +48,13 @@ const KEYS = new Set([
   "forbiddenClientRoles",
 ]);
 
-// The password and the address must never reach the output.
+// The password, the client secret and the address must never reach the output.
 export function sensitiveValues(env: Env): string[] {
   const values = new Set<string>();
   const password = env[ADMIN_PASSWORD_ENV]?.trim();
   if (password) values.add(password);
+  const clientSecret = env[CLIENT_SECRET_ENV]?.trim();
+  if (clientSecret) values.add(clientSecret);
   const baseUrl = env[BASE_URL_ENV]?.trim();
   if (baseUrl) {
     values.add(baseUrl);
@@ -110,6 +121,34 @@ function readRequired(env: Env, name: string): string {
   return value;
 }
 
+// Exactly one complete pair: leftovers of the other way to sign in must refuse, not pick a mode.
+function readAuth(env: Env): SetupAuth {
+  const administrator = Boolean(env[ADMIN_USER_ENV]?.trim() || env[ADMIN_PASSWORD_ENV]?.trim());
+  const client = Boolean(env[CLIENT_ID_ENV]?.trim() || env[CLIENT_SECRET_ENV]?.trim());
+  if (administrator && client) {
+    throw new SetupRefusedError(
+      `${ADMIN_USER_ENV} or ${ADMIN_PASSWORD_ENV} is set together with ` +
+        `${CLIENT_ID_ENV} or ${CLIENT_SECRET_ENV}: name one way to sign in`,
+    );
+  }
+  if (!administrator && !client) {
+    throw new SetupRefusedError(
+      `set ${ADMIN_USER_ENV} with ${ADMIN_PASSWORD_ENV}, or ${CLIENT_ID_ENV} with ${CLIENT_SECRET_ENV}`,
+    );
+  }
+  return administrator
+    ? {
+        kind: "password",
+        username: readRequired(env, ADMIN_USER_ENV),
+        password: readRequired(env, ADMIN_PASSWORD_ENV),
+      }
+    : {
+        kind: "clientCredentials",
+        clientId: readRequired(env, CLIENT_ID_ENV),
+        clientSecret: readRequired(env, CLIENT_SECRET_ENV),
+      };
+}
+
 export function loadSetupConfig(env: Env, options: { yaml?: string } = {}): SetupConfig {
   let yaml = options.yaml;
   if (yaml === undefined) {
@@ -139,8 +178,7 @@ export function loadSetupConfig(env: Env, options: { yaml?: string } = {}): Setu
 
   return {
     baseUrl: readAddress(env),
-    adminUser: readRequired(env, ADMIN_USER_ENV),
-    adminPassword: readRequired(env, ADMIN_PASSWORD_ENV),
+    auth: readAuth(env),
     realm,
     serviceClientId: text(root.serviceClientId, "serviceClientId"),
     // At least one: an empty list would leave every account, the break-glass one too, unprotected.
