@@ -108,6 +108,12 @@ export const sessionDevHandlers = [
     return HttpResponse.json({ ok: true });
   }),
 
+  http.post("*/api/auth/login-link", () => {
+    if (getMockScenario() !== "default") return undefined;
+    setSignedIn(true);
+    return HttpResponse.json({ ok: true });
+  }),
+
   http.post("*/api/auth/sign-out", () => {
     if (getMockScenario() !== "default") return undefined;
     setSignedIn(false);

@@ -253,6 +253,11 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return err ?? HttpResponse.json({ providers: [{ id: "mock-oidc", name: "Demo" }] });
     }),
 
+    "auth.redeemLoginLink": http.post(url("auth.redeemLoginLink"), () => {
+      const err = maybeScenarioError("auth.redeemLoginLink");
+      return err ?? HttpResponse.json({ ok: true as const });
+    }),
+
     "auth.handler": http.all(url("auth.handler"), () => {
       const err = maybeScenarioError("auth.handler");
       if (err) return err;

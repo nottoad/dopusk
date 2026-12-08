@@ -141,6 +141,19 @@ export {
 export { isCascadeGrantSyncKey } from "./grants/sync";
 export type { ListPage } from "./list";
 export {
+  ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MAX_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MIN_TTL_MINUTES,
+  digestAdminLoginToken,
+  type IssueAdminLoginLinkParams,
+  type IssueAdminLoginLinkResult,
+  issueAdminLoginLink,
+  type RedeemAdminLoginLinkParams,
+  type RedeemAdminLoginLinkResult,
+  redactAdminLoginTokens,
+  redeemAdminLoginLink,
+} from "./login-link";
+export {
   listMySessions,
   revokeMySessions,
 } from "./me/sessions";

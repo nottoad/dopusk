@@ -40,6 +40,16 @@ export interface AccessGrant {
   valid_from: Generated<Timestamp>;
 }
 
+export interface AdminLoginToken {
+  created_at: Timestamp;
+  created_by: string;
+  expires_at: Timestamp;
+  id: string;
+  token_hash: string;
+  used_at: Timestamp | null;
+  user_id: string;
+}
+
 export interface AgentToken {
   auth_user_id: string;
   created_at: Timestamp;
@@ -376,6 +386,7 @@ export interface VpnProfilePickup {
 
 export interface DB {
   access_grant: AccessGrant;
+  admin_login_token: AdminLoginToken;
   agent_token: AgentToken;
   approval: Approval;
   audit_event: AuditEvent;

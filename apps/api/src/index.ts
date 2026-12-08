@@ -14,6 +14,7 @@ import {
   type OffboardingNotifier,
   type OutboxService,
   type RoleNotifier,
+  redeemAdminLoginLink,
   revokeMySessions,
   type SettingsChangedNotifier,
   updateMyProfile,
@@ -35,6 +36,7 @@ import {
 import {
   type ApiAuth,
   assertUserActor,
+  buildBetterAuthSessionCookie,
   createAuthSessionResolver,
   createBossReadyGuard,
   lazyBossStart,
@@ -49,6 +51,7 @@ import { createGrantHandlers } from "./grants";
 import { requireRouteRole } from "./http/access";
 import { type ErrorLogger, mapErrorToResponse } from "./http/errors";
 import { checkDatabaseReady } from "./http/probes";
+import { createSlidingWindowRateLimiter } from "./http/rate-limit";
 import {
   applySecurityHeaders,
   createCorsDeniedResponse,
@@ -99,6 +102,7 @@ interface ApiOptions {
   logger?: ErrorLogger;
   observability?: ObservabilityRuntime;
   adminCountCacheTtlMs?: number;
+  loginLinkRateLimit?: { maxAttempts?: number; windowMs?: number };
 }
 
 type ActorResolver = (request: Request) => Promise<Actor | null>;
@@ -120,6 +124,29 @@ const DEFAULT_PORT = 3000;
 const DEFAULT_HOSTNAME = "0.0.0.0";
 const DEFAULT_STATIC_DIR = resolve(import.meta.dir, "../../web/dist");
 const DEFAULT_ADMIN_COUNT_CACHE_TTL_MS = 5_000;
+const DEFAULT_LOGIN_LINK_MAX_ATTEMPTS = 10;
+const DEFAULT_LOGIN_LINK_WINDOW_MS = 60_000;
+const SAFE_IP_RE = /^[0-9a-fA-F:.]{2,45}$/;
+
+function extractClientIp(request: Request): string | undefined {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first && SAFE_IP_RE.test(first)) {
+      return first;
+    }
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp && SAFE_IP_RE.test(realIp)) {
+    return realIp;
+  }
+  return undefined;
+}
+
+function isLoginLinkPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return pathname === "/api/auth/login-link";
+}
 
 function isApiPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
@@ -208,6 +235,10 @@ export function createApp(deps: ApiDeps): ApiApp {
     };
 
   const adminCountCacheTtlMs = deps.adminCountCacheTtlMs ?? DEFAULT_ADMIN_COUNT_CACHE_TTL_MS;
+  const loginLinkRateLimiter = createSlidingWindowRateLimiter(clock, {
+    maxAttempts: deps.loginLinkRateLimit?.maxAttempts ?? DEFAULT_LOGIN_LINK_MAX_ATTEMPTS,
+    windowMs: deps.loginLinkRateLimit?.windowMs ?? DEFAULT_LOGIN_LINK_WINDOW_MS,
+  });
   let cachedAdminCount: number | undefined;
   let cachedAdminCountAtMs = -Infinity;
   let inFlightAdminCount: Promise<number> | undefined;
@@ -427,6 +458,61 @@ export function createApp(deps: ApiDeps): ApiApp {
     "auth.providers": () => ({
       providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
     }),
+    "auth.redeemLoginLink": async ({ request, body }) => {
+      const clientIp = extractClientIp(request);
+      const rateDecision = loginLinkRateLimiter.check(clientIp ?? "unknown");
+      if (!rateDecision.allowed) {
+        return new Response(
+          JSON.stringify({
+            code: "forbidden",
+            message: "Too many sign-in link attempts",
+            details: { reason: "rate_limited" },
+          }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              pragma: "no-cache",
+              "retry-after": String(rateDecision.retryAfterSeconds),
+              ...SECURITY_HEADERS,
+            },
+          },
+        );
+      }
+
+      try {
+        const redeemed = await redeemAdminLoginLink(deps.db, {
+          token: body.token,
+          sessionLifetimeMs: deps.config.auth.sessionLifetime,
+          ipAddress: clientIp,
+          userAgent: request.headers.get("user-agent"),
+          clock,
+          correlationId: getAuditCorrelationId(),
+          secretValues,
+        });
+        const setCookie = await buildBetterAuthSessionCookie(
+          deps.auth,
+          deps.config,
+          redeemed.sessionToken,
+        );
+        return new Response(JSON.stringify({ ok: true as const }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            pragma: "no-cache",
+            "set-cookie": setCookie,
+            ...SECURITY_HEADERS,
+          },
+        });
+      } catch (error) {
+        const res = mapErrorToResponse("UNKNOWN", error, logger);
+        res.headers.set("cache-control", "no-store");
+        res.headers.set("pragma", "no-cache");
+        return res;
+      }
+    },
     "auth.handler": ({ request }) => deps.auth.handler(request),
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));
@@ -579,6 +665,12 @@ export function createApp(deps: ApiDeps): ApiApp {
       applySecurityHeaders(set.headers);
       if (request.method === "OPTIONS" && request.headers.has("origin")) {
         return createCorsDeniedResponse();
+      }
+      if (isLoginLinkPath(request.url)) {
+        if (isCrossOriginUnsafeRequest(request, appOrigin)) {
+          return createCorsDeniedResponse();
+        }
+        return;
       }
       if (!isApiPath(request.url) || isAuthPath(request.url)) {
         return;

@@ -19,6 +19,16 @@ export const authProvidersResponseSchema = z.object({
 });
 export type AuthProvidersResponse = z.infer<typeof authProvidersResponseSchema>;
 
+export const redeemLoginLinkBodySchema = z.object({
+  token: z.string().min(1).max(256),
+});
+export type RedeemLoginLinkBody = z.infer<typeof redeemLoginLinkBodySchema>;
+
+export const redeemLoginLinkResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type RedeemLoginLinkResponse = z.infer<typeof redeemLoginLinkResponseSchema>;
+
 export const meResponseSchema = z.object({
   email: z.string().min(1),
   person: personSummarySchema,

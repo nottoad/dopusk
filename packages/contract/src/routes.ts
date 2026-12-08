@@ -40,6 +40,12 @@ export const ROUTES = {
     access: "public",
     caller: "public",
   },
+  "auth.redeemLoginLink": {
+    method: "POST",
+    path: "/api/auth/login-link",
+    access: "public",
+    caller: "public",
+  },
   "auth.handler": {
     method: "*",
     path: "/api/auth/*",

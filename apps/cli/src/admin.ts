@@ -1,5 +1,8 @@
 import { type AppConfig, getConfigSecretValues, systemClock } from "@dopusk/config";
 import {
+  ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MAX_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MIN_TTL_MINUTES,
   AppError,
   type CliNotifier,
   type Clock,
@@ -7,13 +10,93 @@ import {
   cliReactivatePerson,
   cliSetUserRole,
   getConnectorSchema,
+  issueAdminLoginLink,
   type OutboxService,
   type UserRole,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 
 const ADMIN_USAGE =
-  "Usage: dopusk admin <list | set-role <email> <admin|user> | reactivate <login>>";
+  "Usage: dopusk admin <list | set-role <email> <admin|user> | reactivate <login> | login-link <email-or-login> [--ttl <minutes>] [--origin <url>]>";
+
+const LOGIN_LINK_USAGE =
+  "Usage: dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]";
+
+function normalizeLoginLinkOrigin(rawOrigin: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    return null;
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0
+  ) {
+    return null;
+  }
+  const basePath = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${basePath}`;
+}
+
+function parseLoginLinkArgs(
+  args: readonly string[],
+): { target: string; ttlMinutes: number; origin?: string } | { error: string } {
+  let target: string | undefined;
+  let ttlMinutes = ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES;
+  let origin: string | undefined;
+
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--ttl" || arg.startsWith("--ttl=")) {
+      const raw = arg === "--ttl" ? args[++i] : arg.slice("--ttl=".length);
+      if (!raw || !/^\d+$/.test(raw)) {
+        return {
+          error: `Invalid --ttl value: must be an integer between ${ADMIN_LOGIN_LINK_MIN_TTL_MINUTES} and ${ADMIN_LOGIN_LINK_MAX_TTL_MINUTES} minutes.`,
+        };
+      }
+      const parsed = Number(raw);
+      if (
+        !Number.isInteger(parsed) ||
+        parsed < ADMIN_LOGIN_LINK_MIN_TTL_MINUTES ||
+        parsed > ADMIN_LOGIN_LINK_MAX_TTL_MINUTES
+      ) {
+        return {
+          error: `Invalid --ttl value: must be between ${ADMIN_LOGIN_LINK_MIN_TTL_MINUTES} and ${ADMIN_LOGIN_LINK_MAX_TTL_MINUTES} minutes.`,
+        };
+      }
+      ttlMinutes = parsed;
+      continue;
+    }
+
+    if (arg === "--origin" || arg.startsWith("--origin=")) {
+      const raw = arg === "--origin" ? args[++i] : arg.slice("--origin=".length);
+      if (!raw || raw.trim().length === 0) {
+        return { error: "Missing value for --origin." };
+      }
+      origin = raw.trim();
+      continue;
+    }
+
+    if (arg.startsWith("-")) {
+      return { error: LOGIN_LINK_USAGE };
+    }
+
+    if (target !== undefined) {
+      return { error: LOGIN_LINK_USAGE };
+    }
+    target = arg;
+  }
+
+  if (!target || target.trim().length === 0) {
+    return { error: LOGIN_LINK_USAGE };
+  }
+
+  return { target, ttlMinutes, origin };
+}
 
 export interface AdminCommandServices {
   outbox: OutboxService;
@@ -90,6 +173,38 @@ export async function executeAdminCommand(
       console.log(
         `Reactivated ${res.login} (status: ${res.previousStatus} -> active, user unblocked: ${res.userUnblocked}, accounts re-enabled: ${res.accountsReenabled}).`,
       );
+      return 0;
+    }
+
+    if (subcommand === "login-link") {
+      const parsed = parseLoginLinkArgs(args);
+      if ("error" in parsed) {
+        console.error(parsed.error);
+        return 1;
+      }
+      const baseOrigin = normalizeLoginLinkOrigin(parsed.origin ?? config.app.baseUrl);
+      if (!baseOrigin) {
+        console.error(
+          "Invalid --origin URL: expected an http(s) URL without credentials, query parameters, or fragment.",
+        );
+        return 1;
+      }
+
+      const issued = await issueAdminLoginLink(db, {
+        target: parsed.target,
+        ttlMinutes: parsed.ttlMinutes,
+        createdBy: "cli",
+        clock,
+        secretValues,
+      });
+
+      const loginUrl = `${baseOrigin}/login#login-link=${encodeURIComponent(issued.token)}`;
+      console.log(`One-time admin sign-in link for ${issued.email} (${issued.login}):`);
+      console.log(loginUrl);
+      console.log(
+        `Expires at: ${issued.expiresAt.toISOString()} (${issued.ttlMinutes} min, single-use)`,
+      );
+      console.log("Keep this link secret; it grants administrator access and works once.");
       return 0;
     }
 
