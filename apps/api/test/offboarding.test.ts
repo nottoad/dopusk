@@ -472,4 +472,142 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       retriedCard.offboarding?.grants.find((g) => g.grantId === Number(glGrant.id))?.status,
     ).toBe("revoking");
   });
+
+  it("exposes ownedSystems on GET /api/people/:id and atomically transfers ownership via POST /api/people/:id/offboard", async () => {
+    const owner = await db
+      .insertInto("person")
+      .values({
+        login: "off.owner",
+        full_name: "Off Owner",
+        email: "off.owner@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const successor = await db
+      .insertInto("person")
+      .values({
+        login: "off.successor",
+        full_name: "Off Successor",
+        email: "off.successor@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const disabledRecipient = await db
+      .insertInto("person")
+      .values({
+        login: "off.disabled.rec",
+        full_name: "Off Disabled Rec",
+        email: "off.disabled.rec@example.com",
+        kind: "employee",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: kcSystemId, person_id: owner.id })
+      .execute();
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: glEntId, person_id: owner.id })
+      .execute();
+
+    // GET /api/people/:id includes ownedSystems
+    const ownerCardRes = await callApi("GET", `/api/people/${owner.id}`, "admin");
+    expect(ownerCardRes.status).toBe(200);
+    const ownerCard = personCardSchema.parse(await ownerCardRes.json());
+    expect(ownerCard.ownedSystems?.map((s) => s.code)).toEqual(["keycloak"]);
+    expect(ownerCard.owns.filter((o) => !o.inherited).map((o) => o.id)).toEqual([Number(glEntId)]);
+
+    // Rejects duplicate systemCode via contract schema validation
+    const dupRes = await callApi("POST", `/api/people/${owner.id}/offboard`, "admin", {
+      justification: "Duplicate check",
+      ownershipTransfer: {
+        systems: [
+          { systemCode: "keycloak", toPersonId: Number(successor.id) },
+          { systemCode: "keycloak", toPersonId: Number(successor.id) },
+        ],
+      },
+    });
+    expect(dupRes.status).toBe(422);
+
+    // Rejects disabled recipient with 409 conflict
+    const disabledRecRes = await callApi("POST", `/api/people/${owner.id}/offboard`, "admin", {
+      justification: "Disabled recipient",
+      ownershipTransfer: {
+        defaultToPersonId: Number(disabledRecipient.id),
+      },
+    });
+    expect(disabledRecRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await disabledRecRes.json())).toMatchObject({
+      code: "conflict",
+      details: { reason: "person_disabled" },
+    });
+
+    // Rejects self recipient with 422 validation
+    const selfRecRes = await callApi("POST", `/api/people/${owner.id}/offboard`, "admin", {
+      justification: "Self recipient",
+      ownershipTransfer: {
+        defaultToPersonId: Number(owner.id),
+      },
+    });
+    expect(selfRecRes.status).toBe(422);
+
+    // Succeeds with explicit system + entitlement handoff
+    const okRes = await callApi("POST", `/api/people/${owner.id}/offboard`, "admin", {
+      justification: "Planned departure with handoff",
+      ownershipTransfer: {
+        systems: [{ systemCode: "keycloak", toPersonId: Number(successor.id) }],
+        entitlements: [{ entitlementId: Number(glEntId), toPersonId: Number(successor.id) }],
+      },
+    });
+    expect(okRes.status).toBe(201);
+    const detail = requestDetailSchema.parse(await okRes.json());
+    expect(detail.kind).toBe("offboarding");
+    expect(detail.status).toBe("completed");
+
+    // Verify GET /api/people/:id reflects transfer on both cards
+    const ownerCardAfter = personCardSchema.parse(
+      await (await callApi("GET", `/api/people/${owner.id}`, "admin")).json(),
+    );
+    expect(ownerCardAfter.ownedSystems).toEqual([]);
+    expect(ownerCardAfter.owns).toEqual([]);
+
+    const successorCardAfter = personCardSchema.parse(
+      await (await callApi("GET", `/api/people/${successor.id}`, "admin")).json(),
+    );
+    expect(successorCardAfter.ownedSystems?.map((s) => s.code)).toEqual(["keycloak"]);
+    expect(successorCardAfter.owns.some((o) => o.id === Number(glEntId) && !o.inherited)).toBe(
+      true,
+    );
+
+    const auditEvent = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "person.offboarded")
+      .where("object_id", "=", owner.id)
+      .executeTakeFirstOrThrow();
+    const details = auditEvent.details as Record<string, unknown>;
+    expect(details.ownerlessEntitlementIds).toEqual([]);
+    expect(details.transferredSystemOwnerships).toEqual([
+      expect.objectContaining({
+        systemCode: "keycloak",
+        toPersonId: Number(successor.id),
+        toPersonLogin: "off.successor",
+      }),
+    ]);
+    expect(details.transferredEntitlementOwnerships).toEqual([
+      expect.objectContaining({
+        entitlementId: Number(glEntId),
+        toPersonId: Number(successor.id),
+        toPersonLogin: "off.successor",
+      }),
+    ]);
+  });
 });
