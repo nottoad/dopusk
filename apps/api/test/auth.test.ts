@@ -1486,7 +1486,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       expect(aliceAccountAfter.id_token).toBeNull();
       expect(aliceAccountAfter.password).toBeNull();
 
-      // Unsupported Accept-Language falls back to the default language setting ('ru')
+      // Unsupported Accept-Language falls back to the default language setting ('en')
       const bobSignIn = await signInViaKeycloak({
         appBaseUrl: srv.baseUrl,
         username: "bob",
@@ -1499,7 +1499,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         .selectAll()
         .where("email", "=", "bob@example.com")
         .executeTakeFirstOrThrow();
-      expect(bobUser.locale).toBe("ru");
+      expect(bobUser.locale).toBe("en");
 
       // Secrets must never appear in logs
       const allLogs = srv.capturedLogs.join("\n");
@@ -1817,10 +1817,10 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
             .where("email", "=", email)
             .executeTakeFirstOrThrow()
         ).locale;
-      expect(await localeOf("settingsnewcomer@example.com")).toBe("ru");
-      await putSettings({ defaultLanguage: "en" });
+      expect(await localeOf("settingsnewcomer@example.com")).toBe("en");
+      await putSettings({ defaultLanguage: "ru" });
       expect((await signIn("settingslocale")).hasSessionCookie).toBe(true);
-      expect(await localeOf("settingslocale@example.com")).toBe("en");
+      expect(await localeOf("settingslocale@example.com")).toBe("ru");
     } finally {
       await ownerDb
         .updateTable("auth_user")

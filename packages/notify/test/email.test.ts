@@ -349,20 +349,20 @@ describe("@dopusk/notify email delivery over SMTP", () => {
     const person = await addPerson();
 
     await run.execute(await addNotification(person));
-    const ruMail = parseMail(onlyMail(smtp).data);
-    expect(ruMail.subject).toBe("Доступ выдан: Grafana Editor");
-    expect(ruMail.parts[0]?.text).toContain(RU_BODY);
-
-    await tdb.ownerDb
-      .insertInto("setting")
-      .values({ key: "defaultLanguage", value: JSON.stringify("en") })
-      .execute();
-    await run.execute(await addNotification(person));
-    expect(smtp.mails).toHaveLength(2);
-    const enMail = parseMail(smtp.mails[1]?.data ?? "");
+    const enMail = parseMail(onlyMail(smtp).data);
     expect(enMail.subject).toBe("Access granted: Grafana Editor");
     expect(enMail.parts[0]?.text).toContain(EN_BODY);
     expect(enMail.parts[0]?.text).not.toContain("Получатель:");
+
+    await tdb.ownerDb
+      .insertInto("setting")
+      .values({ key: "defaultLanguage", value: JSON.stringify("ru") })
+      .execute();
+    await run.execute(await addNotification(person));
+    expect(smtp.mails).toHaveLength(2);
+    const ruMail = parseMail(smtp.mails[1]?.data ?? "");
+    expect(ruMail.subject).toBe("Доступ выдан: Grafana Editor");
+    expect(ruMail.parts[0]?.text).toContain(RU_BODY);
   });
 
   it("escapes every slot in the HTML and keeps the subject on one line", async () => {

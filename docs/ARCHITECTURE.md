@@ -288,7 +288,7 @@ The admin preview compares proposed and saved name-based relationships in a read
   - Secret expiry check: daily at `03:00` UTC (`30`, `7`, and `0` day warnings via `secretExpiresAt`)
   - Outbox retries: up to `10` (`outbox.retryLimit`), `30s` initial delay, `10m` max delay (`outbox.retryDelay`, `outbox.retryDelayMax`)
   - Session lifetime: `12h` (`auth.sessionLifetime`)
-  - Default DB settings: `autoCancelDays = 14`, `extensionWindowDays = 14`, `registration.mode = closed`, `defaultLanguage = ru`
+  - Default DB settings: `autoCancelDays = 14`, `extensionWindowDays = 14`, `registration.mode = closed`, `defaultLanguage = en`
   - System favicon cache: `PNG` or `ICO` up to `64 KiB` (no SVG, no JS execution, no cross-host redirects)
 
 ---

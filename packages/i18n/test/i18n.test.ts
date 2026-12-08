@@ -39,6 +39,18 @@ describe("@dopusk/i18n", () => {
     ).toBe("en");
     expect(resolveLocale({ browserLocales: ["fr-FR", "en-US"], defaultLocale: "ru" })).toBe("en");
     expect(resolveLocale({ browserLocales: ["de-DE"], defaultLocale: "ru" })).toBe("ru");
+
+    // Without defaultLocale, unknown or empty browser locales fall back to English; Russian still matches.
+    expect(resolveLocale({ browserLocales: ["zh-CN"] })).toBe("en");
+    expect(resolveLocale({ browserLocales: ["ja"] })).toBe("en");
+    expect(resolveLocale({ browserLocales: ["de-DE"] })).toBe("en");
+    expect(resolveLocale({ browserLocales: ["fr-FR"] })).toBe("en");
+    expect(resolveLocale({ browserLocales: [] })).toBe("en");
+    expect(resolveLocale({ browserLocales: "" })).toBe("en");
+    expect(resolveLocale({})).toBe("en");
+    expect(resolveLocale({ browserLocales: ["ru-RU"] })).toBe("ru");
+    expect(resolveLocale({ browserLocales: ["fr-FR", "ru"] })).toBe("ru");
+    expect(resolveLocale({ browserLocales: "fr-FR,ru;q=0.9" })).toBe("ru");
   });
 
   it("formats dates, numbers, units and plurals per locale using Intl", () => {
