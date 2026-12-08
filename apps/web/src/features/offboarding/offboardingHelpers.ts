@@ -1,4 +1,10 @@
-import type { MeResponse, OffboardingProgress, PersonCard } from "@dopusk/contract";
+import type {
+  MeResponse,
+  OffboardingProgress,
+  OffboardOwnershipTransfer,
+  PersonCard,
+  SystemSummaryRef,
+} from "@dopusk/contract";
 
 export interface OffboardingSummary {
   totalSteps: number;
@@ -82,5 +88,92 @@ export function computeOffboardingConsequences(card: PersonCard): OffboardingCon
     accountSystemsText: accountSystems.join(", "),
     activeGrantsCount: activeGrants.length,
     grantSystemsText: grantSystems.join(", "),
+  };
+}
+
+export const OWNERSHIP_NONE_VALUE = "__none__";
+export const OWNERSHIP_MIXED_VALUE = "__mixed__";
+
+export interface OffboardingOwnedItems {
+  systems: readonly SystemSummaryRef[];
+  directEntitlements: readonly PersonCard["owns"][number][];
+  totalCount: number;
+  hasOwnership: boolean;
+}
+
+export function getOffboardingOwnedItems(card: PersonCard): OffboardingOwnedItems {
+  const systems = card.ownedSystems ?? [];
+  const directEntitlements = card.owns.filter((item) => !item.inherited);
+  const totalCount = systems.length + directEntitlements.length;
+  return {
+    systems,
+    directEntitlements,
+    totalCount,
+    hasOwnership: totalCount > 0,
+  };
+}
+
+export function computeUniformTransferSelection(
+  systems: readonly SystemSummaryRef[],
+  directEntitlements: readonly PersonCard["owns"][number][],
+  systemRecipients: Readonly<Record<string, string>>,
+  entitlementRecipients: Readonly<Record<number, string>>,
+): string {
+  const values: string[] = [
+    ...systems.map((sys) => systemRecipients[sys.code] ?? OWNERSHIP_NONE_VALUE),
+    ...directEntitlements.map((ent) => entitlementRecipients[ent.id] ?? OWNERSHIP_NONE_VALUE),
+  ];
+  if (values.length === 0) return OWNERSHIP_NONE_VALUE;
+  const first = values[0] ?? OWNERSHIP_NONE_VALUE;
+  return values.every((val) => val === first) ? first : OWNERSHIP_MIXED_VALUE;
+}
+
+export function hasOwnershipTransferSelections(
+  systemRecipients: Readonly<Record<string, string>>,
+  entitlementRecipients: Readonly<Record<number, string>>,
+): boolean {
+  return (
+    Object.values(systemRecipients).some((val) => val !== "" && val !== OWNERSHIP_NONE_VALUE) ||
+    Object.values(entitlementRecipients).some((val) => val !== "" && val !== OWNERSHIP_NONE_VALUE)
+  );
+}
+
+function parseRecipientId(value: string | undefined): number | undefined {
+  if (!value || value === OWNERSHIP_NONE_VALUE || value === OWNERSHIP_MIXED_VALUE) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function buildOffboardingOwnershipTransfer(
+  systems: readonly SystemSummaryRef[],
+  directEntitlements: readonly PersonCard["owns"][number][],
+  systemRecipients: Readonly<Record<string, string>>,
+  entitlementRecipients: Readonly<Record<number, string>>,
+): OffboardOwnershipTransfer | undefined {
+  const systemTransfers: Array<{ systemCode: string; toPersonId: number }> = [];
+  for (const sys of systems) {
+    const toPersonId = parseRecipientId(systemRecipients[sys.code]);
+    if (toPersonId !== undefined) {
+      systemTransfers.push({ systemCode: sys.code, toPersonId });
+    }
+  }
+
+  const entitlementTransfers: Array<{ entitlementId: number; toPersonId: number }> = [];
+  for (const ent of directEntitlements) {
+    const toPersonId = parseRecipientId(entitlementRecipients[ent.id]);
+    if (toPersonId !== undefined) {
+      entitlementTransfers.push({ entitlementId: ent.id, toPersonId });
+    }
+  }
+
+  if (systemTransfers.length === 0 && entitlementTransfers.length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...(systemTransfers.length > 0 ? { systems: systemTransfers } : {}),
+    ...(entitlementTransfers.length > 0 ? { entitlements: entitlementTransfers } : {}),
   };
 }

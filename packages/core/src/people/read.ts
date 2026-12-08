@@ -384,6 +384,24 @@ async function loadOwnedResources(db: PeopleDb, personId: string): Promise<Perso
   }));
 }
 
+async function loadOwnedSystems(db: PeopleDb, personId: string): Promise<SystemSummaryRef[]> {
+  const rows = await db
+    .selectFrom("system_owner")
+    .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+    .select([
+      "target_system.code as system_code",
+      "target_system.name as system_name",
+      "target_system.mark as system_mark",
+      "target_system.icon_at as system_icon_at",
+    ])
+    .where("system_owner.person_id", "=", personId)
+    .orderBy("target_system.name", "asc")
+    .orderBy("target_system.code", "asc")
+    .execute();
+
+  return rows.map(toSystemRef);
+}
+
 async function loadApproversByItemId(
   db: PeopleDb,
   itemIds: readonly string[],
@@ -900,9 +918,10 @@ export async function getPersonCard(
   const historyInFull = isSelf || isAdmin || settings.requestVisibility === "all";
   const ownerScopePersonId = !isSelf && !isAdmin && callerIsOwner ? caller.personId : null;
 
-  const [owns, grants, history, authUser, accounts, offboarding, mergedTargets] = await Promise.all(
-    [
+  const [owns, ownedSystems, grants, history, authUser, accounts, offboarding, mergedTargets] =
+    await Promise.all([
       loadOwnedResources(db, person.id),
+      loadOwnedSystems(db, person.id),
       accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
       historyInFull
         ? loadPersonHistory(db, person)
@@ -917,8 +936,7 @@ export async function getPersonCard(
       person.merged_into !== null
         ? loadMergedTargets(db, [person.merged_into])
         : Promise.resolve(new Map<string, PersonSummary>()),
-    ],
-  );
+    ]);
 
   // Under "participants" a person who takes part in none of these requests sees the history as hidden.
   const historyVisible = historyInFull || history.length > 0;
@@ -932,6 +950,7 @@ export async function getPersonCard(
       ...(person.disabled_at !== null ? { disabledAt: person.disabled_at.toISOString() } : {}),
     },
     owns,
+    ownedSystems,
     accessVisible,
     grants,
     historyVisible,
