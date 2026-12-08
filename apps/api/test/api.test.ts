@@ -53,6 +53,16 @@ function createStaticFixture(): string {
   mkdirSync(join(dir, "assets"), { recursive: true });
   writeFileSync(join(dir, "index.html"), "<!doctype html><html><body>dopusk-spa</body></html>");
   writeFileSync(join(dir, "assets", "main.js"), "console.log('ok');\n");
+  writeFileSync(
+    join(dir, "favicon.ico"),
+    Buffer.from([0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x00]),
+  );
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  writeFileSync(join(dir, "app-icon-32.png"), pngHeader);
+  writeFileSync(join(dir, "apple-touch-icon.png"), pngHeader);
+  const svgIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"></svg>\n';
+  writeFileSync(join(dir, "app-icon.svg"), svgIcon);
+  writeFileSync(join(dir, "app-icon-dark.svg"), svgIcon);
   return dir;
 }
 
@@ -360,6 +370,24 @@ describe("API scaffold", () => {
       expect(assetRes.status).toBe(200);
       expect(await assetRes.text()).toContain("console.log('ok')");
       expect(assetRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      for (const [iconPath, expectedContentType] of [
+        ["/favicon.ico", "image/x-icon"],
+        ["/app-icon-32.png", "image/png"],
+        ["/app-icon.svg", "image/svg+xml"],
+        ["/app-icon-dark.svg", "image/svg+xml"],
+        ["/apple-touch-icon.png", "image/png"],
+      ] as const) {
+        const iconRes = await app.handle(new Request(`http://localhost${iconPath}`));
+        expect(iconRes.status).toBe(200);
+        const contentType = iconRes.headers.get("content-type");
+        expect(contentType).toContain(expectedContentType);
+        expect(contentType).not.toContain("text/html");
+        expect(iconRes.headers.get("x-content-type-options")).toBe("nosniff");
+        const bytes = new Uint8Array(await iconRes.arrayBuffer());
+        expect(bytes.byteLength).toBeGreaterThan(0);
+        expect(new TextDecoder().decode(bytes)).not.toContain("dopusk-spa");
+      }
 
       const spaRoot = await app.handle(new Request("http://localhost/"));
       expect(spaRoot.status).toBe(200);
