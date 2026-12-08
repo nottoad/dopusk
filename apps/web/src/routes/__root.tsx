@@ -1,6 +1,7 @@
 import { PageHead, ThemeProvider, ToastProvider, type UiTheme } from "@dopusk/ui";
 import { createRootRouteWithContext, Outlet, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { reportDemoScreen } from "../features/demo/demoStats";
 import { AppShell } from "../features/shell/AppShell";
 import { findNavItemByPath } from "../features/shell/navigation";
 import { NotFoundState } from "../features/shell/StateScreens";
@@ -46,6 +47,12 @@ function RootLayout() {
   const { t } = useI18n();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [theme, setTheme] = useState<UiTheme>(readInitialTheme);
+
+  useEffect(() => {
+    if (import.meta.env.MODE === "demo") {
+      reportDemoScreen(pathname);
+    }
+  }, [pathname]);
 
   const handleThemeChange = (next: UiTheme) => {
     setTheme(next);

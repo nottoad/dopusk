@@ -1,4 +1,4 @@
-import { readStatistics } from "./statistics.ts";
+import { readSiteStatistics, readStatistics, type SiteStatistic } from "./statistics.ts";
 import { type Locale, statisticsMessages } from "./statistics-messages.ts";
 
 const styles = `
@@ -8,18 +8,21 @@ nav { display: flex; justify-content: space-between; gap: 1rem; padding-block-en
 nav a:first-child { font-weight: 700; }
 h1 { margin-block: 0 0.5rem; font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.15; }
 h2 { margin-block: 0 0.75rem; font-size: 1.125rem; }
+h3 { margin-block: 0 0.75rem; font-size: 1rem; }
 header { margin-block: 2rem; }
 header p, footer p, section p { margin: 0; }
 dl { display: flex; flex-wrap: wrap; gap: 1.5rem; margin-block: 1.25rem 0; }
 dd { margin: 0; font-size: 1.5rem; font-weight: 700; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; }
 section { padding: 1rem; border: thin solid var(--line); border-radius: 0.75rem; }
-.versions, .breakdowns { margin-block-start: 1rem; }
-.breakdowns p { margin-block: 0 0.75rem; }
+.versions, .breakdowns, .site-stats { margin-block-start: 1rem; }
+.breakdowns p, .site-stats > p { margin-block: 0 0.75rem; }
+.site-stats dl { margin-block: 0 1rem; }
 table { inline-size: 100%; border-collapse: collapse; }
 th, td { padding-block: 0.375rem; text-align: start; border-block-end: thin solid var(--line); }
 tbody th { font-weight: 400; }
 tr > :last-child { padding-inline-start: 1rem; text-align: end; font-variant-numeric: tabular-nums; }
+.site-stats td, .site-stats thead th:not(:first-child) { padding-inline-start: 1rem; text-align: end; font-variant-numeric: tabular-nums; }
 tbody tr:last-child > * { border-block-end: 0; }
 `;
 
@@ -37,7 +40,92 @@ function table(headings: string[], rows: string[][], empty: string) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body.join("")}</tbody></table>`;
 }
 
-function renderStatistics(rows: Awaited<ReturnType<typeof readStatistics>>, locale: Locale) {
+function sumSiteWindow(rows: readonly SiteStatistic[]) {
+  let day1 = 0;
+  let day7 = 0;
+  let day30 = 0;
+  let allTime = 0;
+  for (const row of rows) {
+    day1 += Number(row.day1 ?? 0);
+    day7 += Number(row.day7 ?? 0);
+    day30 += Number(row.day30 ?? 0);
+    allTime += Number(row.all_time ?? 0);
+  }
+  return { day1, day7, day30, allTime };
+}
+
+function renderSiteSection(siteRows: readonly SiteStatistic[], locale: Locale) {
+  const copy = statisticsMessages[locale];
+  const siteCopy = copy.siteDemo;
+  const count = new Intl.NumberFormat(locale).format;
+
+  const pageRows = siteRows.filter((row) => row.metric === "page_view");
+  const screenRows = siteRows.filter((row) => row.metric === "demo_screen");
+  const pageTotals = sumSiteWindow(pageRows);
+  const screenTotals = sumSiteWindow(screenRows);
+
+  const summaryItems = [
+    [siteCopy.pageTotals.day1, pageTotals.day1],
+    [siteCopy.pageTotals.day7, pageTotals.day7],
+    [siteCopy.pageTotals.day30, pageTotals.day30],
+    [siteCopy.pageTotals.allTime, pageTotals.allTime],
+    [siteCopy.demoTotals.day1, screenTotals.day1],
+    [siteCopy.demoTotals.day7, screenTotals.day7],
+    [siteCopy.demoTotals.day30, screenTotals.day30],
+    [siteCopy.demoTotals.allTime, screenTotals.allTime],
+  ] as const;
+
+  const summaryHtml = summaryItems
+    .map(([label, total]) => `<div><dt>${label}</dt><dd>${count(total)}</dd></div>`)
+    .join("");
+
+  const windowHeaders = [
+    siteCopy.windows.day1,
+    siteCopy.windows.day7,
+    siteCopy.windows.day30,
+    siteCopy.windows.allTime,
+  ];
+
+  const pageTableRows = pageRows.map((row) => [
+    Object.hasOwn(siteCopy.pages, row.value) ? (siteCopy.pages[row.value] ?? row.value) : row.value,
+    count(Number(row.day1 ?? 0)),
+    count(Number(row.day7 ?? 0)),
+    count(Number(row.day30 ?? 0)),
+    count(Number(row.all_time ?? 0)),
+  ]);
+
+  const screenTableRows = screenRows.map((row) => [
+    Object.hasOwn(siteCopy.screens, row.value)
+      ? (siteCopy.screens[row.value] ?? row.value)
+      : row.value,
+    count(Number(row.day1 ?? 0)),
+    count(Number(row.day7 ?? 0)),
+    count(Number(row.day30 ?? 0)),
+    count(Number(row.all_time ?? 0)),
+  ]);
+
+  return `<div class="site-stats">
+      <h2 id="site-demo">${siteCopy.heading}</h2>
+      <p>${siteCopy.lead}</p>
+      <dl>${summaryHtml}</dl>
+      <div class="grid">
+        <section aria-labelledby="site-pages">
+          <h3 id="site-pages">${siteCopy.pagesHeading}</h3>
+          ${table([siteCopy.pageColumn, ...windowHeaders], pageTableRows, copy.noGroups)}
+        </section>
+        <section aria-labelledby="demo-screens">
+          <h3 id="demo-screens">${siteCopy.screensHeading}</h3>
+          ${table([siteCopy.screenColumn, ...windowHeaders], screenTableRows, copy.noGroups)}
+        </section>
+      </div>
+    </div>`;
+}
+
+function renderStatistics(
+  rows: Awaited<ReturnType<typeof readStatistics>>,
+  siteRows: readonly SiteStatistic[],
+  locale: Locale,
+) {
   const copy = statisticsMessages[locale];
   const count = new Intl.NumberFormat(locale).format;
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
@@ -107,11 +195,12 @@ function renderStatistics(rows: Awaited<ReturnType<typeof readStatistics>>, loca
     <div class="breakdowns">
       <p>${copy.latest}</p>
       <div class="grid">${breakdowns.join("")}</div>
-    </div>`;
+    </div>
+    ${renderSiteSection(siteRows, locale)}`;
 }
 
 export async function statisticsPage(db: D1Database, locale: Locale): Promise<Response> {
-  const rows = await readStatistics(db).catch(() => null);
+  const loaded = await Promise.all([readStatistics(db), readSiteStatistics(db)]).catch(() => null);
   const copy = statisticsMessages[locale];
   const alternate = locale === "en" ? { lang: "ru", path: "/ru/" } : { lang: "en", path: "/" };
   const site = locale === "en" ? "https://dopusk.dev/" : "https://dopusk.dev/ru/";
@@ -131,15 +220,15 @@ export async function statisticsPage(db: D1Database, locale: Locale): Promise<Re
   <main>
     <header>
       <h1>${copy.title}</h1>
-      <p>${rows ? copy.period : copy.unavailable}</p>
+      <p>${loaded ? copy.period : copy.unavailable}</p>
     </header>
-    ${rows ? renderStatistics(rows, locale) : ""}
+    ${loaded ? renderStatistics(loaded[0], loaded[1], locale) : ""}
   </main>
 </body>
 </html>`;
 
   return new Response(html, {
-    status: rows ? 200 : 503,
+    status: loaded ? 200 : 503,
     headers: {
       "Cache-Control": "private, no-store",
       "Content-Language": locale,

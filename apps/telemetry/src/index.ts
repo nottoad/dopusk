@@ -1,5 +1,6 @@
 import { aggregateReports } from "./aggregate.ts";
 import { usageReportSchema } from "./schema.ts";
+import { aggregateSiteAnalytics, type SiteRollupEnv } from "./site-rollup.ts";
 import { hasStatisticsAccess, type StatisticsAccessSettings } from "./statistics-access.ts";
 import { statisticsPage } from "./statistics-page.ts";
 
@@ -90,5 +91,6 @@ export default {
 
   async scheduled(controller, env) {
     await aggregateReports(env.DB, controller.scheduledTime);
+    await aggregateSiteAnalytics(env, controller.scheduledTime);
   },
-} satisfies ExportedHandler<Env & StatisticsAccessSettings>;
+} satisfies ExportedHandler<Env & StatisticsAccessSettings & SiteRollupEnv>;

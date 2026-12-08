@@ -41,6 +41,16 @@ rolling active count includes installations with reports on at least two
 distinct UTC days in the 30 days ending on the metric's day. Reports are
 unsigned, so treat the counts as usage estimates.
 
+### Site and demo statistics rollup
+
+The same 00:20 UTC scheduled handler queries the Cloudflare Workers Analytics
+Engine dataset `dopusk_site` (written by `apps/site/src/worker.ts`) for the
+previous 30 complete UTC days and idempotently upserts daily totals into the D1
+table `site_daily_metric` (`(day, metric, value) -> count`), keeping only
+allowlisted `page_view` and `demo_screen` codes. When the optional rollup
+credentials (`ANALYTICS_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`) are not set on
+the Worker, this step skips cleanly without failing the cron run.
+
 ## Private statistics
 
 The English (`/`) and Russian (`/ru/`) pages show reporting installations for
@@ -48,7 +58,9 @@ The English (`/`) and Russian (`/ru/`) pages show reporting installations for
 counts and shares. Weekly new installations are based on the first report
 still in retention. Deployment, connector, country, user range, and active
 grant range use each installation's latest report in the 30-day window.
-Counts are aggregated across installations.
+Counts are aggregated across installations. A **Site & Demo** section below the
+installation breakdowns shows 1-, 7-, 30-day, and all-time totals from
+`site_daily_metric` for landing page loads and opened demo screens.
 
 1. Create a self-hosted Cloudflare Access application for `<statistics-host>`.
    Add an **Allow** policy that includes only the email addresses of maintainers
@@ -124,6 +136,11 @@ is ambiguous, or the Access variables are missing or invalid.
 5. In the Worker dashboard under **Settings → Domains & Routes**, verify or add
    the Custom Domain `telemetry.dopusk.dev`. Verify that Workers logs are
    disabled and that the 00:20 UTC cron trigger is active.
+6. *(Optional — enables daily Site & Demo rollup)* Create an API token scoped to
+   **Account → Account Analytics → Read** and set `ANALYTICS_API_TOKEN` (secret)
+   and `CLOUDFLARE_ACCOUNT_ID` (variable or secret) on the `dopusk-telemetry`
+   Worker (`keep_vars = true` preserves dashboard variables across deploys;
+   optionally override `SITE_ANALYTICS_DATASET`, which defaults to `dopusk_site`).
 
 The maintainer can smoke-test the deployment from this directory. Remove the
 fixture row in D1 after confirming the `204`.
