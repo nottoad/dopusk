@@ -43,7 +43,7 @@ describe("@dopusk/web audit object and details column classes", () => {
           items: [
             createAuditEvent({
               id: 1001,
-              action: "grant.created",
+              action: "grant.granted",
               details: { entitlementId: 10, entitlementName: "Grafana Editor", personId: 5 },
             }),
           ],
