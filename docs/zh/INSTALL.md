@@ -575,7 +575,33 @@ systems:
 
 设置 `accounts: jit` 可使账号平时保持 `NOLOGIN`，仅在持有有效授权期间启用登录。在已有目标库上启用 JIT 模式前，请先将当前未持有任何受管权限的现有个人角色切换为 `NOLOGIN` 并终止其会话。如需纳管（adopt）已有个人角色，请开启 `adoptExisting`，将 `dopusk_conn` 设为这些角色的唯一成员并授予 `WITH ADMIN OPTION, INHERIT FALSE, SET FALSE`，同时单独为其准备好身份认证配置；未持有授权的纳管角色应以 `NOLOGIN` 起步。
 
-`accountRoles` 用于配置不含数据访问权限的预置认证角色，该列表与可申请的分组角色 `roles` 必须互不相交。请像对数据访问角色一样，授予连接器对每个认证角色的 `WITH ADMIN OPTION, INHERIT FALSE, SET FALSE`。对于 AWS RDS IAM 认证，请设置 `accountRoles: [rds_iam]` 并在集群启用 RDS IAM 认证；在 AWS IAM 中为每位人员及其精确 PostgreSQL 登录名授予 `rds-db:connect`，`dopusk` 会在创建账号时自动添加相应的 SQL 角色成员关系。[AWS RDS 数据库认证](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+`accountRoles` 用于配置不含数据访问权限的预置认证角色，该列表与可申请的分组角色 `roles` 必须互不相交。请像对数据访问角色一样，授予连接器对每个认证角色的 `WITH ADMIN OPTION, INHERIT FALSE, SET FALSE`。
+
+对于 AWS RDS IAM 认证，请在集群上启用 RDS IAM 认证，向 `dopusk_conn` 授予带 `ADMIN TRUE` 的 `rds_iam`（连接器在数据访问 `roles` 上保持 `INHERIT FALSE, SET FALSE`，而 `rds_iam` 成员关系使 `dopusk_conn` 能通过 IAM 认证并向受管账号授予 `rds_iam`），设置 `accountRoles: [rds_iam]`，并在 `connection.auth` 中配置仅限 `worker` 使用的 AWS 凭据：
+
+```yaml
+systems:
+  - code: pg-prod
+    name: Production database
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: [rds_iam]
+      auth:
+        provider: aws_rds_iam
+        region: us-east-1
+        # 当 urlEnv 指向隧道或代理而非直接指向 RDS 端点时可选填：
+        # endpoint: pg-prod.123456789012.us-east-1.rds.amazonaws.com:5432
+    secrets:
+      urlEnv: DOPUSK_PG_PROD_URL # postgresql://dopusk_conn@<rds-endpoint>:5432/<db>?sslmode=verify-full
+      awsAccessKeyIdEnv: DOPUSK_PG_PROD_AWS_ACCESS_KEY_ID
+      awsSecretAccessKeyEnv: DOPUSK_PG_PROD_AWS_SECRET_ACCESS_KEY
+      awsSessionTokenEnv: DOPUSK_PG_PROD_AWS_SESSION_TOKEN # 可选，用于 STS 临时凭据
+    reconcileCeiling: observe
+```
+
+`worker` 会在本地生成有效期为 15 分钟的 SigV4 `rds-db:connect` 令牌，并在过期前自动刷新。请在 AWS IAM 中为 `worker` 主体（`dbuser:<dbi-resource-id>/dopusk_conn`）以及每位人员及其精确小写 PostgreSQL 登录名授予 `rds-db:connect` 权限；`dopusk` 会在创建账号时自动添加 `rds_iam` SQL 角色成员关系。由于 `dopusk` 的自动化测试在无 AWS 网络访问的环境下运行，请在目标部署中使用 **Test connection** 实际验证 RDS 集群连通性与 IAM 策略生效情况。[AWS RDS 数据库认证](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
 
 ## 接入 Kubernetes 集群
 
@@ -1046,7 +1072,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].name` | — | 面板中显示的系统名称 |
 | `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)） |
 | `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；`createAccounts` 为 `true` 时必填）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
-| `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
+| `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`（当 `connection.auth.provider` 为 `aws_rds_iam` 时另加 `awsAccessKeyIdEnv`、`awsSecretAccessKeyEnv` 及可选 `awsSessionTokenEnv`）、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | 密钥到期日期；提前 30 天与 7 天发出告警 |
 | `systems[].mark` | — | 系统图形徽标编号（`0` 到 `11`）；省略时自动分配 |
 | `systems[].reconcileCeiling` | `observe` | 系统对账模式上限：`off`、`observe` 或 `enforce` |
@@ -1149,3 +1175,5 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **轮换密钥：** 在密钥管理系统中更新密钥值后，重启 `api` 与 `worker`（例如通过修改 `podAnnotations` 触发滚动更新）：运行中的 Pod 会继续沿用启动时的环境变量。若使用 `secrets.create`，修改 `stringData` 会在升级时自动触发重启。别忘了同步更新 `secretExpiresAt` 中的到期日期。
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/README.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
+
+[//]: # (dopusk-en-source: 1d63c658e00c227ebb5103e6fabe20e8996cedec4c787e9a917b68fcefe8476c)

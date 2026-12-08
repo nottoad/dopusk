@@ -1,4 +1,4 @@
-[English](../INSTALL.md) | Русский
+[English](../INSTALL.md) | Русский | [简体中文](../zh/INSTALL.md)
 
 # Установка dopusk
 
@@ -1258,3 +1258,5 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Ротация секрета**: измените значение в хранилище секретов и перезапустите `api` и `worker`, например через изменение `podAnnotations`: работающие поды сохраняют окружение, с которым стартовали. С `secrets.create` изменённый `stringData` перезапускает их сам при обновлении. Запишите новый день истечения в `secretExpiresAt`.
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/README.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
+
+[//]: # (dopusk-en-source: 1d63c658e00c227ebb5103e6fabe20e8996cedec4c787e9a917b68fcefe8476c)

@@ -198,3 +198,5 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 ## Лицензия
 
 [Apache License 2.0](LICENSE).
+
+[//]: # (dopusk-en-source: a505d362c30d9837491e0a3d116a1d04d474bbdb17ea2b9063b8d385a5cf37c5)

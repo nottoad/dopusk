@@ -55,3 +55,5 @@ openssl s_client -connect smtp.example.com:587 -starttls smtp \
 - **外部 HTTPS 端点：** 必须由对端服务器支持该混合密钥交换组。2026-12-03 的实测中，Google OAuth API、Google Admin API 及 GitLab.com 均成功协商该组；GitHub API 与 GHCR 在仅提供混合组时未协商成功。请核实您部署所连接的实际主机名，包括各类代理或自托管 GitLab 实例。
 - **OIDC、GitHub App 认证与发布证明：** 混合 TLS 不会改变令牌与制品的签名算法。OIDC 签名取决于身份提供方，GitHub App JWT 使用 RS256，而 GitHub 制品证明（attestation）的算法迁移取决于 GitHub 与 Sigstore 对签名和验签的支持进展。[Keycloak OIDC ML-DSA 进展](https://github.com/keycloak/keycloak/pull/50358) · [GitHub App JWT 说明](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app) · [Sigstore ML-DSA 追踪](https://github.com/sigstore/cosign/issues/5269)
 - **SSH 与 VPN 认证：** 请保持签名算法可配置，并通过 `secretExpiresAt` 跟踪并轮换长期 CA 密钥与证书固定（pin）配置。SSH 混合签名需要客户端与目标主机的 OpenSSH 均提供相应支持。VPN 代理的混合 TLS 仅保护传输层，其 P-384 证书双向认证仍属于传统算法；代理认证向 ML-DSA 的迁移取决于 Bun TLS 客户端对 ML-DSA 证书的支持情况。OpenVPN 的后量子支持则取决于通信双方的 TLS 库能力及客户端对新型证书算法的支持。[SSH 设计文档](../adr/0008-ssh-certificate-authority.md) · [VPN 设计文档](../adr/0009-vpn-module.md#8-post-quantum)
+
+[//]: # (dopusk-en-source: d0a5a0a67b171a25cf94067d66a02e35dbe72d163c4e24172d9370fbd26d481f)

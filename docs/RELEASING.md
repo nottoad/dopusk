@@ -29,8 +29,9 @@ The change log is the list of GitHub Releases: no `CHANGELOG.md`, no release com
 
 ## Cutting a release
 
-1. Merge the pull request that prepares the release, including its [written notes](#release-notes). Open Actions → **Release** → **Run workflow**. Choose `main` for a regular release or `release/YYYY.M` for a fix of a past series.
-2. The **Plan the release** job takes a minute or two. It refuses, with a reason in the log, when:
+1. Before merging the pull request that prepares the release, run `bun run docs:translations` to inspect translations (`README.ru.md`, `README.zh.md`, `docs/ru/`, `docs/zh/`, and future `docs/<lang>/` mirrors) that have fallen behind their English source so you can update them or ship knowingly.
+2. Merge the pull request that prepares the release, including its [written notes](#release-notes). Open Actions → **Release** → **Run workflow**. Choose `main` for a regular release or `release/YYYY.M` for a fix of a past series.
+3. The **Plan the release** job takes a minute or two. It refuses, with a reason in the log, when:
    - the commit has no successful push run of **CI** and of **Container Image**. Only a push run publishes and attests the image of the commit, and a pull request run checks a trial merge, not the commit that lands on the branch, so a green pull request is not enough;
    - the run is from a tag, not from a branch;
    - the commit is not on `origin/main` (or on `origin/release/YYYY.M` for a fix);
@@ -41,8 +42,8 @@ The change log is the list of GitHub Releases: no `CHANGELOG.md`, no release com
    - the image tagged with the full commit hash has no provenance attestation from `image.yml` for this commit.
 
    The run summary shows the tag, the commit and the release page as it will be published. The chart digest reads `pending` in the artifact list and provenance command until Helm pushes the chart after approval.
-3. The **Tag and publish** job waits for the `release` environment. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
-4. After the approval the job:
+4. The **Tag and publish** job waits for the `release` environment. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
+5. After the approval the job:
    - creates the annotated tag with the token of the release app;
    - tags the verified image digest with the version (and `latest` from `main`) without rebuilding it, then checks the digest;
    - packages the chart from the same commit, pushes it to `oci://ghcr.io/nottoad/charts` and attests its provenance;
@@ -135,7 +136,7 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 
 ## Documentation site (docs.dopusk.dev)
 
-The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](docs.json) (English at root paths and Russian under `/ru/`, with search and sidebar navigation, and no copies of the Markdown files).
+The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](docs.json) (English at root paths, Russian under `/ru/`, and Simplified Chinese under `/zh/`, with search and sidebar navigation, and no copies of the Markdown files).
 
 ### One-time Mintlify and DNS setup (maintainer-only)
 
