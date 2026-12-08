@@ -1561,7 +1561,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         .values({
           login: "step3_person",
           full_name: "Step3 Person",
-          email: "STEP3ONLY@EXAMPLE.COM",
+          email: "step3only@example.com",
           kind: "employee",
           status: "active",
         })

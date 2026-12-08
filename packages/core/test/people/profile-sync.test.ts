@@ -35,7 +35,13 @@ function afterOwnershipCheck(hook: () => Promise<void>): KyselyPlugin {
   const checks = new Set<QueryId>();
   return {
     transformQuery({ node, queryId }) {
-      if (node.kind === "SelectQueryNode" && JSON.stringify(node).includes("lower(email) = ")) {
+      const query = JSON.stringify(node);
+      if (
+        node.kind === "SelectQueryNode" &&
+        query.includes('"name":"person"') &&
+        query.includes('"name":"email"') &&
+        query.includes('"employee"')
+      ) {
         checks.add(queryId);
       }
       return node;
@@ -1635,5 +1641,36 @@ systems:
           .executeTakeFirstOrThrow()
       ).email_verified,
     ).toBe(false);
+  });
+
+  it("canonicalizes non-ASCII/NFD emails on profile sync and detects canonical conflicts", async () => {
+    const holderId = await seedLinkedPerson("kc-unicode-holder", {
+      login: "unicode.holder",
+      email: "jos\u00E9@example.com",
+    });
+    const personId = await seedLinkedPerson("kc-unicode-sync", {
+      login: "unicode.sync",
+      email: null,
+    });
+
+    const conflictResult = await snapshot([
+      account("kc-unicode-sync", {
+        email: "\t\u00A0Jose\u0301@Example.COM\r\n",
+        emailVerified: true,
+      }),
+    ]);
+    expect(conflictResult.counts).toMatchObject({ peopleEmailConflicts: 1 });
+    expect((await personOf(personId)).email).toBeNull();
+    expect((await personOf(holderId)).email).toBe("jos\u00E9@example.com");
+
+    const updatedResult = await snapshot([
+      account("kc-unicode-sync", {
+        email: " T\u0308om@Example.COM ",
+        emailVerified: true,
+      }),
+    ]);
+    expect(updatedResult.counts).toMatchObject({ peopleUpdated: 1, peopleEmailConflicts: 0 });
+    expect((await personOf(personId)).email).toBe("\u1E97om@example.com");
+    expect(await syncedEmailOf("kc-unicode-sync")).toBe("\u1E97om@example.com");
   });
 });

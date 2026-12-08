@@ -72,7 +72,8 @@ describe("normalizeEmail and findEmailIdentity", () => {
       expect(queries).toHaveLength(2);
       expect(queries[0]?.sql).toContain('"auth_user"."email" = $1');
       expect(queries[0]?.sql).not.toMatch(/lower\(|regexp_replace\(|normalize\(/i);
-      expect(queries[1]?.sql).toContain('lower("person"."email") = $1');
+      expect(queries[1]?.sql).toContain('"person"."email" = $1');
+      expect(queries[1]?.sql).not.toMatch(/lower\(|regexp_replace\(|normalize\(/i);
       for (const query of queries) {
         expect(query.parameters[0]).toBe("jos\u00E9@example.com");
       }

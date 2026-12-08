@@ -425,12 +425,17 @@ async function addressFreeFor(
   if (target.kind !== "employee" && target.kind !== "guest") {
     return true;
   }
+  const normalized = normalizeEmail(email);
+  if (normalized.length === 0) {
+    return true;
+  }
   const holder = await db
     .selectFrom("person")
     .select("id")
     .where("id", "not in", [target.id, source.id])
     .where("kind", "in", ["employee", "guest"])
-    .where(sql<boolean>`lower(email) = ${email.toLowerCase()}`)
+    .where("email", "is not", null)
+    .where("email", "=", normalized)
     .limit(1)
     .executeTakeFirst();
   return holder === undefined;
@@ -448,14 +453,15 @@ async function resolveKeptEmail(
   source: MergePerson,
 ): Promise<string | null> {
   if (target.email !== null) {
-    return target.email;
+    return normalizeEmail(target.email) || null;
   }
+  const sourceEmail = source.email !== null ? normalizeEmail(source.email) || null : null;
   if (
-    source.email !== null &&
+    sourceEmail !== null &&
     canDonateEmail(source) &&
-    (await addressFreeFor(db, target, source, source.email))
+    (await addressFreeFor(db, target, source, sourceEmail))
   ) {
-    return source.email;
+    return sourceEmail;
   }
   return null;
 }
@@ -564,10 +570,10 @@ export async function mergePersons(
       }
 
       // The kept person now holds another address than the one the link was trusted with.
-      if (link && keptEmail !== null && keptEmail.toLowerCase() !== link.synced_email) {
+      if (link && keptEmail !== null && keptEmail !== link.synced_email) {
         await trx
           .updateTable("external_account")
-          .set({ synced_email: keptEmail.toLowerCase() })
+          .set({ synced_email: keptEmail })
           .where("id", "=", link.id)
           .execute();
       }

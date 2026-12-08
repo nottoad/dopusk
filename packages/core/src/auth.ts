@@ -202,7 +202,7 @@ export function addressKeepsIdentityLinkTrusted(
 ): RawBuilder<boolean> {
   const address = sql`${holder.email}::text`;
   return sql<boolean>`coalesce((
-    (${address} is null or lower(${address}) = ${eb.ref("external_account.synced_email")})
+    (${address} is null or ${address} = ${eb.ref("external_account.synced_email")})
     and ${eb.exists(
       eb
         .selectFrom("access_grant")
@@ -285,7 +285,7 @@ export async function findEmailIdentity(db: DopuskDatabase, email: string) {
       .selectFrom("person")
       .leftJoin("auth_user", "auth_user.person_id", "person.id")
       .select(["person.id", "person.status", "auth_user.id as auth_user_id"])
-      .where(sql<string>`lower(${sql.ref("person.email")})`, "=", normalizedEmail)
+      .where("person.email", "=", normalizedEmail)
       .where("person.kind", "in", ["employee", "guest"])
       .executeTakeFirst(),
   ]);
@@ -520,7 +520,7 @@ export async function resolvePersonForNewAuthUser(
     .values({
       login,
       full_name: fullName,
-      email: emailVerified ? normalizedEmail : null,
+      email: emailVerified ? normalizedEmail || null : null,
       kind: "employee",
       status: "active",
     })
@@ -641,7 +641,7 @@ async function updateAuthUserProfileSafely(
       .selectFrom("auth_user")
       .select("id")
       .where("id", "<>", authUserId)
-      .where(sql<boolean>`lower(email) = ${next.email}`)
+      .where("email", "=", next.email)
       .limit(1)
       .executeTakeFirst();
     if (taken) {

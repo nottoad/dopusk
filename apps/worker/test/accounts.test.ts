@@ -3658,4 +3658,81 @@ describe("worker ensure_account and disable_account handlers", () => {
       operation: "enable_account",
     });
   }, 20_000);
+
+  it("protects an account whose snapshot email is NFD when an active admin holds the NFC email", async () => {
+    const adminPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "nfd-admin-owner",
+        full_name: "NFD Admin Owner",
+        email: "jos\u00E9.worker.admin@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("auth_user")
+      .values({
+        id: "auth-nfd-worker-admin",
+        name: "NFD Worker Admin",
+        email: "jos\u00E9.worker.admin@example.com",
+        email_verified: true,
+        role: "admin",
+        banned: false,
+        person_id: adminPerson.id,
+        locale: "en",
+      })
+      .execute();
+
+    const targetPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "nfd-worker-target",
+        full_name: "NFD Worker Target",
+        email: null,
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const targetAcc = idpConnector.seedAccount(
+      "nfd-worker-target",
+      "Jose\u0301.Worker.Admin@Example.COM",
+    );
+    await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: targetAcc.externalId,
+        login: targetAcc.login,
+        person_id: targetPerson.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values({
+        system_id: idpSystemId,
+        kind: "account",
+        external_id: targetAcc.externalId,
+        parent_external_id: "",
+        name: targetAcc.login,
+        attrs: { login: targetAcc.login, email: "Jose\u0301.Worker.Admin@Example.COM" },
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const task = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "disable_account",
+        personId: targetPerson.id,
+        systemId: idpSystemId,
+        retryLimit: 3,
+        retryDelaySeconds: 1,
+      }),
+    );
+    const result = await waitForTaskDoneOrFailed(tdb, task.id);
+    expect(result.status).toBe("failed");
+    expect(result.attempts).toBe(1);
+    expect(result.last_error).toContain("is protected");
+  }, 15_000);
 });

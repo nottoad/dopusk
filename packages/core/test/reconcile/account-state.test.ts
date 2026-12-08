@@ -5,7 +5,13 @@ import type { PgBoss } from "pg-boss";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import { getConnectorSchema } from "../../src/connector-schemas";
 import { createOutbox, outboxIdempotencyKey } from "../../src/outbox";
-import { type ReconcileNotifierEvent, runSystemReconcile } from "../../src/reconcile";
+import {
+  loadActiveAdminProtection,
+  matchesAccountIdentifierSet,
+  normalizeAccountIdentifiers,
+  type ReconcileNotifierEvent,
+  runSystemReconcile,
+} from "../../src/reconcile";
 import type { ReconcileRunOptions } from "../../src/reconcile/run";
 
 describe("account state drift observation", () => {
@@ -743,5 +749,81 @@ describe("account state drift observation", () => {
         payload: { driftEventId: Number(drift.id) },
       },
     ]);
+  });
+
+  it("matches NFD and composite Unicode admin emails uniformly in loadActiveAdminProtection, matchesAccountIdentifierSet, and drift observation", async () => {
+    const joseAdminId = await seedPerson("jose.admin", "active", "jos\u00E9@example.com");
+    const tomAdminId = await seedPerson("tom.admin", "active", "\u1E97om@example.com");
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values([
+        {
+          id: `admin-jose-${fixtureNumber}`,
+          person_id: joseAdminId,
+          name: "Jose Admin",
+          email: "Jose\u0301@Example.COM",
+          locale: "en",
+          role: "admin",
+        },
+        {
+          id: `admin-tom-${fixtureNumber}`,
+          person_id: tomAdminId,
+          name: "Tom Admin",
+          email: "T\u0308om@Example.COM",
+          locale: "en",
+          role: "admin",
+        },
+      ])
+      .execute();
+
+    const protection = await loadActiveAdminProtection(tdb.appDb, clock.now());
+    expect(protection.adminEmails.has("jos\u00E9@example.com")).toBe(true);
+    expect(protection.adminEmails.has("\u1E97om@example.com")).toBe(true);
+
+    expect(
+      matchesAccountIdentifierSet(
+        { external_id: "kc-other-1", login: "other.1" },
+        "Jose\u0301@Example.COM",
+        protection.adminEmails,
+      ),
+    ).toBe(true);
+    expect(
+      matchesAccountIdentifierSet(
+        { external_id: "kc-other-2", login: "other.2" },
+        "T\u0308om@Example.COM",
+        protection.adminEmails,
+      ),
+    ).toBe(true);
+
+    const nfdProtectedSet = normalizeAccountIdentifiers([
+      "Jose\u0301@Example.COM",
+      "T\u0308om@Example.COM",
+    ]);
+    expect(
+      matchesAccountIdentifierSet(
+        { external_id: "kc-other-3", login: "other.3" },
+        "jos\u00E9@example.com",
+        nfdProtectedSet,
+      ),
+    ).toBe(true);
+    expect(
+      matchesAccountIdentifierSet(
+        { external_id: "kc-other-4", login: "other.4" },
+        "\u1E97om@example.com",
+        nfdProtectedSet,
+      ),
+    ).toBe(true);
+
+    // An account with NFD email matching an active admin's canonical NFC email is protected from account drift.
+    const holderId = await seedPerson("jose.holder", "active", "jose.holder@example.com");
+    await seedLinkedAccount({
+      externalId: "kc-jose-nfd",
+      login: "jose.holder",
+      personId: holderId,
+      snapshotAttrs: { email: "Jose\u0301@Example.COM", enabled: false },
+    });
+    const result = await run();
+    expect({ ...result }).toMatchObject({ status: "done", accountFound: 0 });
+    expect(await accountDriftRows()).toEqual([]);
   });
 });

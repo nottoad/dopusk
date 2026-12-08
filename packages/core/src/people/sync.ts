@@ -1,3 +1,4 @@
+import { normalizeEmail } from "@dopusk/config";
 import type { DB } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
@@ -78,8 +79,11 @@ function trimmedOrNull(value: unknown): string | null {
 }
 
 function normalizedEmail(value: string | null): string | null {
-  const trimmed = trimmedOrNull(value);
-  return trimmed !== null ? trimmed.toLowerCase() : null;
+  if (value === null) {
+    return null;
+  }
+  const normalized = normalizeEmail(value);
+  return normalized.length > 0 ? normalized : null;
 }
 
 // Inverse of the Keycloak connector's name split, so a name written from the account reads back
@@ -122,7 +126,7 @@ async function emailHeldByAnotherPerson(
     .select("id")
     .where("id", "<>", personId)
     .where("email", "is not", null)
-    .where(sql<boolean>`lower(email) = ${email}`)
+    .where("email", "=", email)
     .where("kind", "in", ["employee", "guest"])
     .limit(1)
     .executeTakeFirst();
@@ -193,7 +197,7 @@ export async function syncPersonProfiles(
     const after: Partial<Record<ProfileField, string | null>> = {};
     const updates: { email?: string; full_name?: string; title?: string; team?: string } = {};
 
-    if (profile.email !== null && profile.email !== person.email?.toLowerCase()) {
+    if (profile.email !== null && profile.email !== person.email) {
       // Serialise writers of the same address; the check below then holds until commit.
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`person.email:${profile.email}`}::text, 0))`.execute(
         trx,

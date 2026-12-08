@@ -1,4 +1,4 @@
-import { type SystemConfig, systemClock } from "@dopusk/config";
+import { normalizeEmail, type SystemConfig, systemClock } from "@dopusk/config";
 import type {
   EntitlementHolder,
   EntitlementHoldersResponse,
@@ -280,8 +280,8 @@ export async function listPeople(
     builder = builder.where("person.kind", "=", query.kind);
   }
   if (query.email !== undefined) {
-    const email = assertNoNulByte(query.email, "email").trim().toLowerCase();
-    builder = builder.where(sql<boolean>`lower(${sql.ref("person.email")}) = ${email}`);
+    const email = normalizeEmail(assertNoNulByte(query.email, "email"));
+    builder = builder.where("person.email", "=", email);
   }
   if (cursor) {
     builder = builder.where(

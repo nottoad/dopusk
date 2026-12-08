@@ -1,3 +1,4 @@
+import { normalizeEmail } from "@dopusk/config";
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import { isUserBanned } from "../auth";
@@ -77,9 +78,7 @@ function readBoolean(attrs: Json | undefined, key: string): boolean | undefined 
 }
 
 export function normalizeAccountIdentifiers(values: readonly string[]): ReadonlySet<string> {
-  return new Set(
-    values.map((value) => value.trim().toLowerCase()).filter((value) => value.length > 0),
-  );
+  return new Set(values.map((value) => normalizeEmail(value)).filter((value) => value.length > 0));
 }
 
 export function matchesAccountIdentifierSet(
@@ -93,7 +92,7 @@ export function matchesAccountIdentifierSet(
   const identifiers = [account.external_id, account.login ?? undefined, email].filter(
     (identifier): identifier is string => identifier !== undefined,
   );
-  return identifiers.some((identifier) => identifierSet.has(identifier.trim().toLowerCase()));
+  return identifiers.some((identifier) => identifierSet.has(normalizeEmail(identifier)));
 }
 
 export async function loadActiveAdminProtection(
@@ -125,14 +124,14 @@ export async function loadActiveAdminProtection(
       adminPersonIds.add(row.person_id);
     }
     for (const email of [row.auth_email, row.person_email]) {
-      const normalized = email?.trim().toLowerCase();
+      const normalized = email ? normalizeEmail(email) : "";
       if (normalized) {
         adminEmails.add(normalized);
       }
     }
   }
   if (adminRows.length === 0 && options?.bootstrapAdmin) {
-    const bootstrap = options.bootstrapAdmin.trim().toLowerCase();
+    const bootstrap = normalizeEmail(options.bootstrapAdmin);
     if (bootstrap.length > 0) {
       adminEmails.add(bootstrap);
     }

@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
-import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import {
+  createKysely,
+  createServicePool,
+  type DopuskDatabase,
+  syncTargetSystems,
+} from "@dopusk/db";
+import { createTestDatabase, ManualClock, startPostgres, type TestDatabase } from "@dopusk/testing";
+import { FileMigrationProvider, Migrator } from "kysely/migration";
 import { findEmailIdentity } from "../../src/auth";
 import {
   type Actor,
@@ -1041,6 +1049,163 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
         .executeTakeFirstOrThrow();
       expect(stored.email, name).toBe(expected);
       expect((await findEmailIdentity(db, input)).user?.id, name).toBe(userId);
+
+      const personOnlyEmail = `person.${expected}`;
+      const personOnlyInput = ` \tperson.${input.trimStart()}`;
+      const personOnly = await insertPerson(`norm.person.${name}`, personOnlyEmail);
+      expect((await findEmailIdentity(db, personOnlyInput)).person?.id, `${name} person`).toBe(
+        personOnly.id,
+      );
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: `norm-person-sub-${name}`,
+          email: personOnlyInput,
+          emailVerified: true,
+          emailTrust: "claim",
+          clock,
+        }),
+        `${name} sign-in`,
+      ).toEqual({
+        allowed: true,
+        matchedStep: "person_email",
+        personId: personOnly.id,
+      });
     }
   });
+
+  it("keeps pre-025 NFD and whitespace-padded synced_email trusted for Step 2 OIDC sign-in after migration 025", async () => {
+    const postgres = await startPostgres();
+    const upgradeDb = createKysely(createServicePool({ connectionString: postgres.url }));
+    try {
+      const migrator = new Migrator({
+        db: upgradeDb,
+        provider: new FileMigrationProvider({
+          fs,
+          path,
+          migrationFolder: path.join(
+            path.dirname(Bun.resolveSync("@dopusk/db", import.meta.dir)),
+            "migrations",
+          ),
+        }),
+      });
+      expect((await migrator.migrateTo("024_drift_account_state")).error).toBeUndefined();
+      await syncTargetSystems(upgradeDb, config.systems);
+
+      const kcSystem = await upgradeDb
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "keycloak")
+        .executeTakeFirstOrThrow();
+      const kcEnt = await upgradeDb
+        .insertInto("entitlement")
+        .values({
+          system_id: kcSystem.id,
+          code: "kc-pre025-import",
+          name: "KC Pre-025 Import",
+          external_ref: JSON.stringify({ object: "/pre025" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const jose = await upgradeDb
+        .insertInto("person")
+        .values({
+          login: "pre025.jose",
+          full_name: "Jose Pre025",
+          email: "jose\u0301@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const alice = await upgradeDb
+        .insertInto("person")
+        .values({
+          login: "pre025.alice",
+          full_name: "Alice Pre025",
+          email: " Alice@Example.COM ",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      await upgradeDb
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: kcSystem.id,
+            external_id: "kc-pre025-jose",
+            login: "pre025.jose",
+            person_id: jose.id,
+            created_by_dopusk: false,
+            synced_email: "jose\u0301@example.com",
+          },
+          {
+            system_id: kcSystem.id,
+            external_id: "kc-pre025-alice",
+            login: "pre025.alice",
+            person_id: alice.id,
+            created_by_dopusk: false,
+            synced_email: " alice@example.com ",
+          },
+        ])
+        .execute();
+      await upgradeDb
+        .insertInto("access_grant")
+        .values([
+          {
+            person_id: jose.id,
+            entitlement_id: kcEnt.id,
+            origin: "import",
+            status: "active",
+            valid_from: clock.now(),
+          },
+          {
+            person_id: alice.id,
+            entitlement_id: kcEnt.id,
+            origin: "import",
+            status: "active",
+            valid_from: clock.now(),
+          },
+        ])
+        .execute();
+
+      expect((await migrator.migrateToLatest()).error).toBeUndefined();
+
+      expect(
+        await evaluateOidcSignIn(upgradeDb, {
+          action: "create-user",
+          sub: "kc-pre025-jose",
+          email: "Jose\u0301@Example.COM",
+          emailVerified: false,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({
+        allowed: true,
+        matchedStep: "external_account",
+        personId: jose.id,
+      });
+
+      expect(
+        await evaluateOidcSignIn(upgradeDb, {
+          action: "create-user",
+          sub: "kc-pre025-alice",
+          email: "alice@example.com",
+          emailVerified: false,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({
+        allowed: true,
+        matchedStep: "external_account",
+        personId: alice.id,
+      });
+    } finally {
+      await upgradeDb.destroy();
+      await postgres.stop();
+    }
+  }, 120_000);
 });
