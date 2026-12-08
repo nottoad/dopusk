@@ -17,6 +17,8 @@ import {
   type OutboxTaskRecord,
   resolveItemStepPool,
   revokeAdminRole,
+  setEntitlementOwners,
+  setSystemOwners,
   updateAdminSettings,
 } from "../../src/index";
 
@@ -1628,5 +1630,321 @@ describe("core approvals", () => {
     });
     expect(ownersOnlyPool.approvers?.kind).toBe("owners");
     expect(ownersOnlyPool.approvers?.people?.map((p) => p.id)).toEqual([owner1.personId]);
+  });
+
+  it("excludes system owners from primary approval pool when item owners exist across all standard modes", async () => {
+    const { outbox } = createFakeOutbox();
+    const notify = async () => {};
+    const sysOwner = await seedUser("appr.b2.sysowner", "B2 System Owner", "user");
+    const itemOwner1 = await seedUser("appr.b2.itemowner1", "B2 Item Owner 1", "user");
+    const itemOwner2 = await seedUser("appr.b2.itemowner2", "B2 Item Owner 2", "user");
+
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: "b2-override", name: "B2 Override", connector_type: "keycloak", mark: 3 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const mkEnt = async (
+      code: string,
+      approvalClass: "standard" | "privileged",
+      reqs: 1 | 2 | null,
+    ) =>
+      Number(
+        (
+          await db
+            .insertInto("entitlement")
+            .values({
+              system_id: system.id,
+              code,
+              name: code,
+              external_ref: JSON.stringify({ object: `/${code}` }),
+              approval_class: approvalClass,
+              approvals_required: reqs,
+              is_requestable: true,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id,
+      );
+
+    const entOneOwnerId = await mkEnt("b2-one-owner", "standard", 1);
+    const entTwoOwnersId = await mkEnt("b2-two-owners", "standard", 2);
+    const entSystemOnlyId = await mkEnt("b2-system-only", "standard", 1);
+    const entPrivId = await mkEnt("b2-priv", "privileged", 1);
+
+    await setSystemOwners(db, admin1, "b2-override", { personIds: [sysOwner.personId] }, { clock });
+    await setEntitlementOwners(
+      db,
+      admin1,
+      entOneOwnerId,
+      { personIds: [itemOwner1.personId] },
+      { clock },
+    );
+    await setEntitlementOwners(
+      db,
+      admin1,
+      entTwoOwnersId,
+      { personIds: [itemOwner1.personId, itemOwner2.personId] },
+      { clock },
+    );
+    await setEntitlementOwners(
+      db,
+      admin1,
+      entPrivId,
+      { personIds: [itemOwner1.personId] },
+      { clock },
+    );
+
+    try {
+      // 1) owner_or_admin: system owner is excluded when item owners exist; included when no item owners exist
+      await setApprovalsSettings({ standardMode: "owner_or_admin" });
+      const reqOrAdmin = await seedRequest({
+        author: user1,
+        items: [{ entitlementId: entOneOwnerId }, { entitlementId: entSystemOnlyId }],
+      });
+      const ownedItemId = reqOrAdmin.itemIds[0] ?? 0;
+      const sysOnlyItemId = reqOrAdmin.itemIds[1] ?? 0;
+
+      const ownedPool = await approversOf(db, ownedItemId, { clock });
+      expect(ownedPool.approvers?.kind).toBe("owners_or_admins");
+      expect(ownedPool.approvers?.people?.map((p) => p.id)).toEqual([itemOwner1.personId]);
+      expect(ownedPool.eligiblePersonIds).toEqual([
+        itemOwner1.personId,
+        admin1.personId,
+        admin2.personId,
+        admin3.personId,
+      ]);
+      expect(ownedPool.eligiblePersonIds).not.toContain(sysOwner.personId);
+
+      const sysOwnerQueue = await listPendingApprovals(db, sysOwner, {}, { clock });
+      expect(sysOwnerQueue.items.some((entry) => entry.itemId === ownedItemId)).toBe(false);
+      expect(sysOwnerQueue.items.some((entry) => entry.itemId === sysOnlyItemId)).toBe(true);
+
+      await expect(
+        decideRequestItemWithExtension(
+          db,
+          sysOwner,
+          ownedItemId,
+          { decision: "approved" },
+          { clock, outbox, notify },
+          async () => {},
+        ),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "not_eligible" } });
+
+      const sysOnlyPool = await approversOf(db, sysOnlyItemId, { clock });
+      expect(sysOnlyPool.approvers?.escalationReason).toBeUndefined();
+      expect(sysOnlyPool.eligiblePersonIds).toContain(sysOwner.personId);
+
+      // 2) owner_only (1-step and 2-step): only item owners decide on both steps while available
+      await setApprovalsSettings({ standardMode: "owner_only" });
+      const reqOwnerOnly = await seedRequest({
+        author: user1,
+        items: [
+          { entitlementId: entOneOwnerId },
+          { entitlementId: entTwoOwnersId },
+          { entitlementId: entSystemOnlyId },
+          { entitlementId: entPrivId },
+        ],
+      });
+      const ooOneId = reqOwnerOnly.itemIds[0] ?? 0;
+      const ooTwoId = reqOwnerOnly.itemIds[1] ?? 0;
+      const ooSysId = reqOwnerOnly.itemIds[2] ?? 0;
+      const ooPrivId = reqOwnerOnly.itemIds[3] ?? 0;
+
+      const ooOnePool = await approversOf(db, ooOneId, { clock });
+      expect(ooOnePool.eligiblePersonIds).toEqual([itemOwner1.personId]);
+      expect(ooOnePool.approvers).toMatchObject({ kind: "owners", noOwner: false });
+      expect(ooOnePool.approvers?.escalationReason).toBeUndefined();
+
+      const ooSysPool = await approversOf(db, ooSysId, { clock });
+      expect(ooSysPool.eligiblePersonIds).toEqual([sysOwner.personId]);
+      expect(ooSysPool.approvers).toMatchObject({ kind: "owners", noOwner: false });
+      expect(ooSysPool.approvers?.escalationReason).toBeUndefined();
+
+      // Privileged item remains admin-only regardless of item or system owners
+      const ooPrivPool = await approversOf(db, ooPrivId, { clock });
+      expect(ooPrivPool.eligiblePersonIds).toEqual([
+        admin1.personId,
+        admin2.personId,
+        admin3.personId,
+      ]);
+      expect(ooPrivPool.eligiblePersonIds).not.toContain(itemOwner1.personId);
+      expect(ooPrivPool.eligiblePersonIds).not.toContain(sysOwner.personId);
+
+      // 2-step with 2 item owners: step 1 = [itemOwner1, itemOwner2], step 2 after itemOwner1 = [itemOwner2] (never sysOwner)
+      const ooTwoStep1 = await approversOf(db, ooTwoId, { clock });
+      expect(ooTwoStep1.eligiblePersonIds).toEqual([itemOwner1.personId, itemOwner2.personId]);
+      await decideRequestItemWithExtension(
+        db,
+        itemOwner1,
+        ooTwoId,
+        { decision: "approved" },
+        { clock, outbox, notify },
+        async () => {},
+      );
+      const ooTwoStep2 = await approversOf(db, ooTwoId, { clock });
+      expect(ooTwoStep2.step).toBe(2);
+      expect(ooTwoStep2.eligiblePersonIds).toEqual([itemOwner2.personId]);
+      expect(ooTwoStep2.approvers?.escalationReason).toBeUndefined();
+      await expect(
+        decideRequestItemWithExtension(
+          db,
+          sysOwner,
+          ooTwoId,
+          { decision: "approved" },
+          { clock, outbox, notify },
+          async () => {},
+        ),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "not_eligible" } });
+
+      // 3) owner_then_admin: step 1 = only itemOwner1 (never sysOwner), step 2 = admins
+      await setApprovalsSettings({ standardMode: "owner_then_admin" });
+      const reqThen = await seedRequest({
+        author: user1,
+        items: [{ entitlementId: entOneOwnerId }],
+      });
+      const thenItemId = reqThen.itemIds[0] ?? 0;
+      const thenPool1 = await approversOf(db, thenItemId, { clock });
+      expect(thenPool1.eligiblePersonIds).toEqual([itemOwner1.personId]);
+      expect(thenPool1.approvers?.escalationReason).toBeUndefined();
+      await expect(
+        decideRequestItemWithExtension(
+          db,
+          sysOwner,
+          thenItemId,
+          { decision: "approved" },
+          { clock, outbox, notify },
+          async () => {},
+        ),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "not_eligible" } });
+    } finally {
+      await setApprovalsSettings({ standardMode: "owner_or_admin" });
+    }
+  });
+
+  it("falls back to system owners when item owners are excluded or disabled, and recalculates on owner changes", async () => {
+    const { outbox } = createFakeOutbox();
+    const notify = async () => {};
+    const sysOwner = await seedUser("appr.b2fb.sysowner", "B2FB Sys Owner", "user");
+    const itemOwner = await seedUser("appr.b2fb.itemowner", "B2FB Item Owner", "user");
+
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: "b2-fallback", name: "B2 Fallback", connector_type: "keycloak", mark: 4 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const ent = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: "b2-fb-ent",
+        name: "B2 Fallback Ent",
+        external_ref: JSON.stringify({ object: "/b2-fb-ent" }),
+        approval_class: "standard",
+        approvals_required: 2,
+        is_requestable: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const entId = Number(ent.id);
+
+    await setSystemOwners(db, admin1, "b2-fallback", { personIds: [sysOwner.personId] }, { clock });
+
+    try {
+      await setApprovalsSettings({ standardMode: "owner_only" });
+
+      // Start with NO item owners -> primary pool is system owner
+      const req = await seedRequest({
+        author: user1,
+        items: [{ entitlementId: entId }],
+      });
+      const itemId = req.itemIds[0] ?? 0;
+      expect((await approversOf(db, itemId, { clock })).eligiblePersonIds).toEqual([
+        sysOwner.personId,
+      ]);
+
+      // Add item owner dynamically -> pending pool drops system owner and uses item owner
+      await setEntitlementOwners(db, admin1, entId, { personIds: [itemOwner.personId] }, { clock });
+      const afterAdd = await approversOf(db, itemId, { clock });
+      expect(afterAdd.eligiblePersonIds).toEqual([itemOwner.personId]);
+      expect(afterAdd.approvers?.escalationReason).toBeUndefined();
+
+      // Remove item owner dynamically -> pending pool restores system owner
+      await setEntitlementOwners(db, admin1, entId, { personIds: [] }, { clock });
+      const afterRemove = await approversOf(db, itemId, { clock });
+      expect(afterRemove.eligiblePersonIds).toEqual([sysOwner.personId]);
+      expect(afterRemove.approvers?.escalationReason).toBeUndefined();
+
+      // Re-add item owner: step 1 goes to itemOwner; after itemOwner approves, step 2 falls back to sysOwner (before admins)
+      await setEntitlementOwners(db, admin1, entId, { personIds: [itemOwner.personId] }, { clock });
+      await decideRequestItemWithExtension(
+        db,
+        itemOwner,
+        itemId,
+        { decision: "approved" },
+        { clock, outbox, notify },
+        async () => {},
+      );
+      const step2Pool = await approversOf(db, itemId, { clock });
+      expect(step2Pool.step).toBe(2);
+      expect(step2Pool.eligiblePersonIds).toEqual([sysOwner.personId]);
+      expect(step2Pool.approvers).toMatchObject({
+        kind: "owners",
+        escalationReason: "no_other_owner",
+      });
+      const step2Done = await decideRequestItemWithExtension(
+        db,
+        sysOwner,
+        itemId,
+        { decision: "approved" },
+        { clock, outbox, notify },
+        async () => {},
+      );
+      expect(step2Done.item.status).toBe("approved");
+
+      // Disabled item owner -> loadActiveOwnersByEntitlement skips disabled person, falls back to sysOwner
+      const reqDisabled = await seedRequest({
+        author: user2,
+        items: [{ entitlementId: entId }],
+      });
+      const disabledItemId = reqDisabled.itemIds[0] ?? 0;
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", String(itemOwner.personId))
+        .execute();
+      const disabledPool = await approversOf(db, disabledItemId, { clock });
+      expect(disabledPool.eligiblePersonIds).toEqual([sysOwner.personId]);
+      await db
+        .updateTable("person")
+        .set({ status: "active", disabled_at: null })
+        .where("id", "=", String(itemOwner.personId))
+        .execute();
+
+      // Both item owner (author) and system owner (beneficiary) excluded -> escalates to admins
+      const reqBothExcluded = await seedRequest({
+        author: itemOwner,
+        beneficiary: sysOwner,
+        items: [{ entitlementId: entId }],
+      });
+      const bothExclPool = await approversOf(db, reqBothExcluded.itemIds[0] ?? 0, { clock });
+      expect(bothExclPool.approvers).toMatchObject({
+        kind: "admins",
+        noOwner: false,
+        escalationReason: "no_other_owner",
+      });
+      expect(bothExclPool.eligiblePersonIds).toEqual([
+        admin1.personId,
+        admin2.personId,
+        admin3.personId,
+      ]);
+    } finally {
+      await db
+        .updateTable("person")
+        .set({ status: "active", disabled_at: null })
+        .where("id", "=", String(itemOwner.personId))
+        .execute();
+      await setApprovalsSettings({ standardMode: "owner_or_admin" });
+    }
   });
 });

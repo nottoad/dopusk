@@ -1,9 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
+  adminCatalogListResponseSchema,
   adminSettingsResponseSchema,
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
+  catalogDetailSchema,
+  entitlementHoldersResponseSchema,
+  entitlementOwnersResponseSchema,
   errorEnvelopeSchema,
   itemDecisionResponseSchema,
   personCardSchema,
@@ -862,6 +866,315 @@ describe("Approvals HTTP API (/api/approvals, /api/request-items/:id/decision)",
           .parse(decided.body)
           .items.find((entry) => entry.item.itemId === item.id)?.item,
       ).toMatchObject(noLinkException);
+    });
+  });
+
+  describe("item owners override system owners (#109)", () => {
+    let overrideSystemId: string;
+    let overrideEntId: number;
+    let initialSettings: Awaited<ReturnType<typeof getSettingsState>>;
+
+    async function seedLocalActor(key: string, login: string, fullName: string) {
+      const person = await db
+        .insertInto("person")
+        .values({
+          login,
+          full_name: fullName,
+          email: `${login}@example.com`,
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const userId = `api-appr-${key}`;
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: userId,
+          name: fullName,
+          email: `${login}@example.com`,
+          role: "user",
+          person_id: person.id,
+          locale: "en",
+        })
+        .execute();
+      actors[key] = {
+        kind: "user",
+        userId,
+        personId: Number(person.id),
+        login,
+        role: "user",
+        locale: "en",
+      };
+    }
+
+    beforeAll(async () => {
+      await seedLocalActor("sysOwner109", "api.appr.sysowner109", "Sergei SystemOwner");
+      await seedLocalActor("itemOwner109", "api.appr.itemowner109", "Irina ItemOwner");
+      await seedLocalActor("holder109", "api.appr.holder109", "Pavel Holder");
+
+      const system = await db
+        .insertInto("target_system")
+        .values({ code: "keycloak-109", name: "Keycloak 109", connector_type: "keycloak", mark: 5 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      overrideSystemId = system.id;
+
+      const ent = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: overrideSystemId,
+          code: "kc-109-override",
+          name: "Keycloak 109 Override",
+          external_ref: JSON.stringify({ object: "/kc-109-override" }),
+          approval_class: "standard",
+          is_requestable: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      overrideEntId = Number(ent.id);
+
+      const sysRes = await call("PUT", "/api/admin/systems/keycloak-109/owners", "admin1", {
+        personIds: [actors.sysOwner109?.personId],
+      });
+      expect(sysRes.status).toBe(200);
+
+      initialSettings = await getSettingsState(db);
+    });
+
+    afterAll(async () => {
+      if (!initialSettings) return;
+      const { revision } = await getSettingsState(db);
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        {
+          settings: {
+            accessVisibility: initialSettings.settings.accessVisibility,
+            requestVisibility: initialSettings.settings.requestVisibility,
+            approvals: initialSettings.settings.approvals,
+          },
+          revision,
+        },
+        { clock },
+      );
+    });
+
+    it("overrides system owners on primary pool, falls back when item owners are unavailable, keeps oversight visibility, and recalculates dynamically", async () => {
+      const rev0 = (await getSettingsState(db)).revision;
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        {
+          settings: {
+            accessVisibility: "owners_admins",
+            requestVisibility: "participants",
+            approvals: { standardMode: "owner_only", autoApproveOwnerRequests: true },
+          },
+          revision: rev0,
+        },
+        { clock },
+      );
+
+      // Seed an active grant so oversight visibility on holders and person card can be verified
+      await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(actors.holder109?.personId),
+          entitlement_id: String(overrideEntId),
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+        })
+        .execute();
+
+      // 1) Item starts with NO item owners -> system owner is in primary pool
+      const created = await call("POST", "/api/requests", "user1", {
+        justification: "Need override test access",
+        items: [{ entitlementId: overrideEntId, perpetual: true }],
+      });
+      expect(created.status).toBe(201);
+      const req1 = requestDetailSchema.parse(created.body);
+      const item1Id = req1.items[0]?.id ?? 0;
+
+      const sysQueueBefore = approvalsListResponseSchema.parse(
+        (await call("GET", "/api/approvals?limit=100", "sysOwner109")).body,
+      );
+      expect(sysQueueBefore.items.some((entry) => entry.itemId === item1Id)).toBe(true);
+
+      // 2) Add item owner via HTTP -> pending pool drops system owner and includes only item owner
+      const setItemOwnerRes = await call(
+        "PUT",
+        `/api/admin/entitlements/${overrideEntId}/owners`,
+        "admin1",
+        { personIds: [actors.itemOwner109?.personId] },
+      );
+      expect(setItemOwnerRes.status).toBe(200);
+      expect(entitlementOwnersResponseSchema.parse(setItemOwnerRes.body).owners).toHaveLength(2);
+
+      const sysQueueAfterAdd = approvalsListResponseSchema.parse(
+        (await call("GET", "/api/approvals?limit=100", "sysOwner109")).body,
+      );
+      expect(sysQueueAfterAdd.items.some((entry) => entry.itemId === item1Id)).toBe(false);
+
+      const itemOwnerQueue = approvalsListResponseSchema.parse(
+        (await call("GET", "/api/approvals?limit=100", "itemOwner109")).body,
+      );
+      expect(itemOwnerQueue.items.some((entry) => entry.itemId === item1Id)).toBe(true);
+
+      const sysDeny = await call("POST", `/api/request-items/${item1Id}/decision`, "sysOwner109", {
+        decision: "approved",
+      });
+      expect(sysDeny.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(sysDeny.body).details).toMatchObject({
+        reason: "not_eligible",
+      });
+
+      // Auto-approval for owner requests: system owner submitting for another person does NOT auto-approve when item owners exist
+      // (Use requestVisibility: "all" briefly so non-admin sysOwner109 can request for user3, then restore "participants")
+      const revAutoVis = (await getSettingsState(db)).revision;
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        { settings: { requestVisibility: "all" }, revision: revAutoVis },
+        { clock },
+      );
+      const sysOwnerSubmitted = await call("POST", "/api/requests", "sysOwner109", {
+        beneficiaryId: actors.user3?.personId,
+        justification: "System owner requesting item with item owner",
+        items: [{ entitlementId: overrideEntId, perpetual: true }],
+      });
+      expect(sysOwnerSubmitted.status).toBe(201);
+      const sysReqParsed = requestDetailSchema.parse(sysOwnerSubmitted.body);
+      expect(sysReqParsed.status).toBe("pending");
+      expect(sysReqParsed.items[0]?.status).toBe("pending");
+      expect(sysReqParsed.items[0]?.decisions).toEqual([]);
+      const revRestoreVis = (await getSettingsState(db)).revision;
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        { settings: { requestVisibility: "participants" }, revision: revRestoreVis },
+        { clock },
+      );
+
+      // 3) Oversight visibility: even while overridden on primary pool under restricted visibility,
+      // system owner can still read the request, catalog card, admin catalog, holders, and person card
+      const reqOversight = await call("GET", `/api/requests/${req1.id}`, "sysOwner109");
+      expect(reqOversight.status).toBe(200);
+      const reqOversightParsed = requestDetailSchema.parse(reqOversight.body);
+      expect(reqOversightParsed.items[0]?.canDecide).toBe(false);
+      expect(reqOversightParsed.author.canOpenCard).toBe(false);
+      expect(reqOversightParsed.items[0]?.currentApprovers).toMatchObject({
+        kind: "owners",
+        people: [{ id: actors.itemOwner109?.personId }],
+      });
+
+      const catalogCardRes = await call("GET", `/api/catalog/${overrideEntId}`, "sysOwner109");
+      expect(catalogCardRes.status).toBe(200);
+      expect(catalogDetailSchema.parse(catalogCardRes.body).effectiveMode).toBeDefined();
+
+      const adminCatalogRes = await call("GET", "/api/admin/catalog?limit=100", "sysOwner109");
+      expect(adminCatalogRes.status).toBe(200);
+      expect(
+        adminCatalogListResponseSchema
+          .parse(adminCatalogRes.body)
+          .items.some((entry) => entry.id === overrideEntId),
+      ).toBe(true);
+
+      const holdersRes = await call(
+        "GET",
+        `/api/entitlements/${overrideEntId}/holders`,
+        "sysOwner109",
+      );
+      expect(holdersRes.status).toBe(200);
+      expect(
+        entitlementHoldersResponseSchema
+          .parse(holdersRes.body)
+          .items.some((entry) => entry.person.id === actors.holder109?.personId),
+      ).toBe(true);
+
+      const holderCardRes = await call(
+        "GET",
+        `/api/people/${actors.holder109?.personId}`,
+        "sysOwner109",
+      );
+      expect(holderCardRes.status).toBe(200);
+      const holderCard = personCardSchema.parse(holderCardRes.body);
+      expect(holderCard.accessVisible).toBe(true);
+      expect(holderCard.grants.some((g) => g.entitlement.id === overrideEntId)).toBe(true);
+
+      // 4) Fallback when sole item owner is excluded (item owner is requester) -> falls back to system owner before admins
+      const rev1 = (await getSettingsState(db)).revision;
+      await updateAdminSettings(
+        db,
+        actors.admin1 ?? null,
+        {
+          settings: { approvals: { standardMode: "owner_only", autoApproveOwnerRequests: false } },
+          revision: rev1,
+        },
+        { clock },
+      );
+
+      const itemOwnerSelfReq = await call("POST", "/api/requests", "itemOwner109", {
+        justification: "Item owner requesting for self",
+        items: [{ entitlementId: overrideEntId, perpetual: true }],
+      });
+      expect(itemOwnerSelfReq.status).toBe(201);
+      const fallbackReq = requestDetailSchema.parse(itemOwnerSelfReq.body);
+      const fallbackItemId = fallbackReq.items[0]?.id ?? 0;
+      const fallbackDetailRes = await call("GET", `/api/requests/${fallbackReq.id}`, "sysOwner109");
+      expect(fallbackDetailRes.status).toBe(200);
+      const fallbackDetail = requestDetailSchema.parse(fallbackDetailRes.body);
+      expect(fallbackDetail.items[0]?.canDecide).toBe(true);
+      expect(fallbackDetail.items[0]?.currentApprovers).toMatchObject({
+        kind: "owners",
+        people: [{ id: actors.sysOwner109?.personId }],
+        escalationReason: "no_other_owner",
+      });
+
+      const adminFallbackDeny = await call(
+        "POST",
+        `/api/request-items/${fallbackItemId}/decision`,
+        "admin1",
+        { decision: "approved" },
+      );
+      expect(adminFallbackDeny.status).toBe(403);
+
+      const sysFallbackApprove = await call(
+        "POST",
+        `/api/request-items/${fallbackItemId}/decision`,
+        "sysOwner109",
+        { decision: "approved" },
+      );
+      expect(sysFallbackApprove.status).toBe(200);
+      expect(itemDecisionResponseSchema.parse(sysFallbackApprove.body).item.status).toBe(
+        "approved",
+      );
+
+      // 5) Remove item owner dynamically via HTTP -> pending item1Id restores system owner and allows approval
+      const clearItemOwnersRes = await call(
+        "PUT",
+        `/api/admin/entitlements/${overrideEntId}/owners`,
+        "admin1",
+        { personIds: [] },
+      );
+      expect(clearItemOwnersRes.status).toBe(200);
+
+      const sysQueueRestored = approvalsListResponseSchema.parse(
+        (await call("GET", "/api/approvals?limit=100", "sysOwner109")).body,
+      );
+      expect(sysQueueRestored.items.some((entry) => entry.itemId === item1Id)).toBe(true);
+
+      const sysApproveRestored = await call(
+        "POST",
+        `/api/request-items/${item1Id}/decision`,
+        "sysOwner109",
+        { decision: "approved" },
+      );
+      expect(sysApproveRestored.status).toBe(200);
+      expect(itemDecisionResponseSchema.parse(sysApproveRestored.body).item.status).toBe(
+        "approved",
+      );
     });
   });
 });

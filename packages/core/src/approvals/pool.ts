@@ -247,7 +247,14 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
   const eligibleSystemOwners = (input.systemOwners ?? []).filter(
     (owner) => !excluded.has(owner.id),
   );
-  const eligibleOwners = mergeUniquePeople(eligibleSystemOwners, eligibleOwnOwners);
+  const hasOwnOwners = input.owners.length > 0;
+  const hasSystemOwners = (input.systemOwners?.length ?? 0) > 0;
+  // Item owners override system owners in the primary pool; system owners serve as
+  // primary only when no active item owner exists, and as fallback when all item owners
+  // are excluded.
+  const primaryOwners = hasOwnOwners ? eligibleOwnOwners : eligibleSystemOwners;
+  const fallbackOwners = hasOwnOwners ? eligibleSystemOwners : [];
+  const effectiveOwners = primaryOwners.length > 0 ? primaryOwners : fallbackOwners;
 
   if (!input.peerApproval && input.approvalClass === "privileged") {
     return {
@@ -267,17 +274,17 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
   const mode = input.settings.approvals.standardMode;
 
   if (input.peerApproval || mode === "owner_or_admin") {
-    const eligibleAll = mergeUniquePeople(eligibleOwners, eligibleAdmins);
+    const eligibleAll = mergeUniquePeople(effectiveOwners, eligibleAdmins);
     const noApprover = eligibleAll.length === 0;
-    const ownerIds = new Set(eligibleOwners.map((owner) => owner.id));
+    const ownerIds = new Set(effectiveOwners.map((owner) => owner.id));
     const hasOtherAdmins = eligibleAdmins.some((admin) => !ownerIds.has(admin.id));
     const kind: CurrentApprovers["kind"] =
-      eligibleOwners.length > 0 && hasOtherAdmins
+      effectiveOwners.length > 0 && hasOtherAdmins
         ? "owners_or_admins"
-        : eligibleOwners.length > 0
+        : effectiveOwners.length > 0
           ? "owners"
           : "admins";
-    const displayPeople = eligibleOwners.length > 0 ? eligibleOwners : eligibleAdmins;
+    const displayPeople = effectiveOwners.length > 0 ? effectiveOwners : eligibleAdmins;
     return {
       itemId: input.itemId,
       status: input.status,
@@ -292,58 +299,37 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
     };
   }
 
-  if (
-    (step === 1 && eligibleOwnOwners.length === 0) ||
-    (mode === "owner_only" && step === 2 && eligibleOwners.length === 0)
-  ) {
-    const escalatedOwners = eligibleSystemOwners;
-    const people = escalatedOwners.length > 0 ? escalatedOwners : eligibleAdmins;
+  // owner_then_admin: step 2 (when present) is admins only.
+  if (mode === "owner_then_admin" && step === 2) {
     return {
       itemId: input.itemId,
       status: input.status,
       step,
       stepsTotal,
       approvers: {
-        kind: escalatedOwners.length > 0 ? "owners" : "admins",
+        kind: "admins",
+        people: toSummaryList(eligibleAdmins),
+        noApprover: eligibleAdmins.length === 0,
+      },
+      eligiblePersonIds: eligibleAdmins.map((admin) => Number(admin.id)),
+    };
+  }
+
+  if (primaryOwners.length === 0) {
+    const people = fallbackOwners.length > 0 ? fallbackOwners : eligibleAdmins;
+    return {
+      itemId: input.itemId,
+      status: input.status,
+      step,
+      stepsTotal,
+      approvers: {
+        kind: fallbackOwners.length > 0 ? "owners" : "admins",
         people: toSummaryList(people),
         noApprover: people.length === 0,
-        noOwner: input.owners.length === 0 && (input.systemOwners?.length ?? 0) === 0,
+        noOwner: !hasOwnOwners && !hasSystemOwners,
         escalationReason: "no_other_owner",
       },
       eligiblePersonIds: people.map((person) => Number(person.id)),
-    };
-  }
-
-  if (mode === "owner_only") {
-    return {
-      itemId: input.itemId,
-      status: input.status,
-      step,
-      stepsTotal,
-      approvers: {
-        kind: "owners",
-        people: toSummaryList(eligibleOwners),
-        noApprover: eligibleOwners.length === 0,
-        noOwner: false,
-      },
-      eligiblePersonIds: eligibleOwners.map((owner) => Number(owner.id)),
-    };
-  }
-
-  // owner_then_admin: step 1 is owners only; step 2 (when present) is admins only.
-  if (step === 1) {
-    return {
-      itemId: input.itemId,
-      status: input.status,
-      step,
-      stepsTotal,
-      approvers: {
-        kind: "owners",
-        people: toSummaryList(eligibleOwners),
-        noApprover: eligibleOwners.length === 0,
-        noOwner: input.owners.length === 0,
-      },
-      eligiblePersonIds: eligibleOwners.map((owner) => Number(owner.id)),
     };
   }
 
@@ -353,11 +339,12 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
     step,
     stepsTotal,
     approvers: {
-      kind: "admins",
-      people: toSummaryList(eligibleAdmins),
-      noApprover: eligibleAdmins.length === 0,
+      kind: "owners",
+      people: toSummaryList(primaryOwners),
+      noApprover: false,
+      noOwner: false,
     },
-    eligiblePersonIds: eligibleAdmins.map((admin) => Number(admin.id)),
+    eligiblePersonIds: primaryOwners.map((owner) => Number(owner.id)),
   };
 }
 
