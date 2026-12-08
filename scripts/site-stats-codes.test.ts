@@ -7,7 +7,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
 function extractConstTuple(relPath: string, name: string): string[] {
   const source = readFileSync(join(REPO_ROOT, relPath), "utf8");
   const match = source.match(
-    new RegExp(`export\\s+const\\s+${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as\\s+const`),
+    new RegExp(`(?:export\\s+)?const\\s+${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as\\s+const`),
   );
   if (!match?.[1]) {
     throw new Error(`Could not find exported const tuple ${name} in ${relPath}`);

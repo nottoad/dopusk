@@ -20,7 +20,7 @@ export interface CursorQueryOptions<TPage, TQueryKey extends QueryKey = QueryKey
   queryFn?: QueryFunction<TPage, TQueryKey, never> | SkipToken;
 }
 
-export function mergeCursorPages<TItem, TKey extends string | number>(
+function mergeCursorPages<TItem, TKey extends string | number>(
   pages: readonly (CursorListPage<TItem> | undefined)[] | undefined,
   getKey: (item: TItem) => TKey,
 ): TItem[] {

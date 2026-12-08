@@ -2,7 +2,7 @@ import { type Mailbox, parseMailbox, type SmtpSecurity } from "@dopusk/config";
 import { TaskError } from "@dopusk/core";
 import nodemailer, { type Transporter } from "nodemailer";
 
-export interface EmailAttachment {
+interface EmailAttachment {
   readonly filename: string;
   readonly content: Buffer;
   readonly contentType: string;

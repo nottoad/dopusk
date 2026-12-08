@@ -31,7 +31,7 @@ export function getCheckedStepStatuses(state: SetupStateResponse, signIn?: SignI
   return signIn ? { "sign-in": isSignInStepDone(signIn) ? "done" : "open", ...checked } : checked;
 }
 
-export const SETUP_SIGN_IN_CONFIRMED_STORAGE_KEY = "dopusk.setup.signInConfirmed";
+const SETUP_SIGN_IN_CONFIRMED_STORAGE_KEY = "dopusk.setup.signInConfirmed";
 
 export function isSignInStepConfirmed(): boolean {
   try {

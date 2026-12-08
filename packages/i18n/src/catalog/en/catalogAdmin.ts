@@ -169,7 +169,6 @@ export const catalogAdmin = {
   "catalogAdmin.form.externalObjectPath": "Group or project path",
   "catalogAdmin.form.externalObjectPlaceholder": "group:engineering/core",
   "catalogAdmin.form.externalObjectHint": "The group or project must already exist in the system.",
-  "catalogAdmin.form.gitlabAccessLevel": "Access level",
   "catalogAdmin.form.reconcileMode": "Reconciliation mode",
   "catalogAdmin.form.switchManagementToDopusk": "Switch management to dopusk",
   "catalogAdmin.form.systemCeiling": "System ceiling for {system}: {mode}",

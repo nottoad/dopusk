@@ -66,5 +66,3 @@ export const configSchema = z
       new Set(openVpn.map(({ management }) => management)).size === openVpn.length
     );
   }, "Endpoint IDs, tunnel interfaces, revocation directories and management sockets must be unique");
-
-export type AgentConfig = z.output<typeof configSchema>;

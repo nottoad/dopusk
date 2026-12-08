@@ -176,7 +176,6 @@ export const drift = {
   "drift.link.toast": "Account linked to {person}",
 
   "drift.runs.colSystem": "System",
-  "drift.runs.colTime": "Time",
   "drift.runs.colCeiling": "System ceiling",
   "drift.runs.colChecked": "Checked",
   "drift.runs.colExtra": "Extra",

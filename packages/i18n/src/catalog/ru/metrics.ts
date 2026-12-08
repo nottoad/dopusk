@@ -1,6 +1,5 @@
 export const metrics = {
   // Отчёт по метрикам (/admin/metrics)
-  "metrics.menuLabel": "Отчёт по\u00a0метрикам",
   "metrics.title": "Отчёт по\u00a0метрикам",
   "metrics.lead":
     "До\u00a0— базовые значения, которые Вы вводите. После\u00a0— метрики за\u00a0выбранный период.",

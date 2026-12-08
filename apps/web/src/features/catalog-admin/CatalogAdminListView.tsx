@@ -78,7 +78,7 @@ import {
   renderEntitlementState,
 } from "./CatalogAdminShared";
 
-export interface CatalogAdminFilters {
+interface CatalogAdminFilters {
   q?: string;
   system?: string;
   tag?: string | string[];

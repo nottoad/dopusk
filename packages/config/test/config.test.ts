@@ -13,7 +13,6 @@ import {
   formatConfigForPrint,
   getConfigSecretValues,
   getEffectiveSystemCeiling,
-  IMAGE_NAME,
   isSecretKeyName,
   loadConfig,
   METRICS_PREFIX,
@@ -90,7 +89,6 @@ describe("packages/config", () => {
     expect(ENV_PREFIX).toBe("DOPUSK_");
     expect(METRICS_PREFIX).toBe("dopusk_");
     expect(DB_APP_ROLE).toBe("dopusk_app");
-    expect(IMAGE_NAME).toBe("dopusk");
     expect(CONTAINER_IMAGE).toBe("ghcr.io/nottoad/dopusk");
   });
 

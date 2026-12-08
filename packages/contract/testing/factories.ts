@@ -11,6 +11,7 @@ import type {
   CatalogDetail,
   CatalogItem,
   CatalogTerm,
+  CompleteSetupResponse,
   CurrentApprovers,
   DecidedApprovalItem,
   DeleteEntitlementResponse,
@@ -58,7 +59,6 @@ import type {
   RetireEntitlementResponse,
   RevokeGrantResponse,
   RevokeSessionsResponse,
-  SetupCompletion,
   SetupStateResponse,
   SnapshotObject,
   SystemObjectsResponse,
@@ -1136,7 +1136,9 @@ export function createSetupState(overrides: Partial<SetupStateResponse> = {}): S
   };
 }
 
-export function createSetupCompletion(overrides: Partial<SetupCompletion> = {}): SetupCompletion {
+export function createSetupCompletion(
+  overrides: Partial<CompleteSetupResponse> = {},
+): CompleteSetupResponse {
   return {
     completedAt: MOCK_NOW,
     completedBy: {

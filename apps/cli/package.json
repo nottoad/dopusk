@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@dopusk/config": "workspace:*",
-    "@dopusk/connector-gitlab": "workspace:*",
     "@dopusk/connector-keycloak": "workspace:*",
     "@dopusk/connector-vpn": "workspace:*",
     "@dopusk/core": "workspace:*",

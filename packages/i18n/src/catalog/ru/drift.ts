@@ -179,7 +179,6 @@ export const drift = {
   "drift.link.toast": "Учётная запись привязана к\u00a0{person}",
 
   "drift.runs.colSystem": "Система",
-  "drift.runs.colTime": "Время",
   "drift.runs.colCeiling": "Потолок системы",
   "drift.runs.colChecked": "Проверено",
   "drift.runs.colExtra": "Лишних",

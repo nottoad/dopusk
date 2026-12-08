@@ -160,7 +160,6 @@
     color: var(--ink2);
   }
 
-  .panel > .panel-f.frm,
   .panel-b.btns {
     padding: var(--size-12) var(--size-16);
     display: flex;

@@ -66,7 +66,7 @@ export interface ConnectorPerson {
 }
 
 // Closed lists: docs/WRITING.md, section 4.4.
-export const CONNECTION_CHECK_PERMISSIONS = [
+const CONNECTION_CHECK_PERMISSIONS = [
   "authentication",
   "api",
   "admin_mode",
@@ -93,7 +93,7 @@ export const CONNECTION_CHECK_PERMISSIONS = [
 ] as const;
 export type ConnectionCheckPermission = (typeof CONNECTION_CHECK_PERMISSIONS)[number];
 
-export const CONNECTION_CHECK_WARNINGS = [
+const CONNECTION_CHECK_WARNINGS = [
   "server_error",
   "response_forbidden",
   "unexpected_response",

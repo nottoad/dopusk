@@ -144,7 +144,7 @@ const PERSON_16 = createPersonDirectoryItem({
   mergedInto: createSecondPersonSummary(),
 });
 
-export const MOCK_PEOPLE_DIRECTORY: readonly PersonDirectoryItem[] = [
+const MOCK_PEOPLE_DIRECTORY: readonly PersonDirectoryItem[] = [
   PERSON_1,
   PERSON_2,
   PERSON_3,

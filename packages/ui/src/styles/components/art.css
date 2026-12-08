@@ -26,11 +26,6 @@
     height: var(--size-56);
   }
 
-  .avs {
-    display: inline-flex;
-    gap: var(--size-4);
-  }
-
   .sys {
     flex: none;
     width: var(--size-32);

@@ -1,7 +1,7 @@
 import { CheckIcon, FileTextIcon } from "@dopusk/ui";
 import type { SummaryStepId } from "./setupModel";
 
-export interface SetupProgressStep {
+interface SetupProgressStep {
   id: SummaryStepId;
   label: string;
   done: boolean;
@@ -9,7 +9,7 @@ export interface SetupProgressStep {
   hint?: string;
 }
 
-export interface SetupSummaryNode {
+interface SetupSummaryNode {
   label: string;
   done: boolean;
   current: boolean;

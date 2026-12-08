@@ -1,7 +1,7 @@
-export const SITE_PAGE_CODES = ["home_en", "home_ru", "demo"] as const;
+const SITE_PAGE_CODES = ["home_en", "home_ru", "demo"] as const;
 export type SitePageCode = (typeof SITE_PAGE_CODES)[number];
 
-export const DEMO_SCREEN_CODES = [
+const DEMO_SCREEN_CODES = [
   "dashboard",
   "access",
   "catalog",
@@ -30,7 +30,7 @@ export const DEMO_SCREEN_CODES = [
 ] as const;
 export type DemoScreenCode = (typeof DEMO_SCREEN_CODES)[number];
 
-export type SiteMetricKind = "page_view" | "demo_screen";
+type SiteMetricKind = "page_view" | "demo_screen";
 
 export type SiteRollupEnv = {
   DB: D1Database;

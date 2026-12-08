@@ -71,10 +71,6 @@
     flex-direction: column;
   }
 
-  .xp {
-    padding: 0 var(--size-16) var(--size-16) var(--size-48);
-  }
-
   @variant app-mobile {
     .jr {
       grid-template-columns: var(--size-16) minmax(0, 1fr);
@@ -86,10 +82,6 @@
 
     .jr .mk::before {
       height: var(--size-20);
-    }
-
-    .xp {
-      padding: 0 var(--size-16) var(--size-16);
     }
   }
 }

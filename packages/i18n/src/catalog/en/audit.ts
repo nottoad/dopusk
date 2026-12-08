@@ -141,7 +141,6 @@ export const audit = {
   "audit.action.vpnProfileIssued": "VPN profile issued",
   "audit.footerCount": "Loaded: {count}",
   "audit.showMore": "Show {count} more",
-  "audit.loadingMore": "Loading…",
   "audit.emptyTitle": "No events yet",
   "audit.emptyBody": "Actions on requests, approvals, access grants and settings appear here.",
   "audit.emptyFilteredTitle": "Nothing found",

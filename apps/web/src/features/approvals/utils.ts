@@ -1,4 +1,4 @@
-import type { ApprovalQueueItem, MeResponse, PersonKind } from "@dopusk/contract";
+import type { ApprovalQueueItem, MeResponse } from "@dopusk/contract";
 import {
   getReasonText,
   type Locale,
@@ -6,7 +6,6 @@ import {
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
-import type { AvatarKind } from "@dopusk/ui";
 import { z } from "zod";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 
@@ -27,12 +26,6 @@ export interface RequestGroup {
 
 export function formatRequestNumber(id: number): string {
   return String(id).padStart(4, "0");
-}
-
-export function mapPersonKindToAvatar(kind: PersonKind): AvatarKind {
-  if (kind === "service") return "service";
-  if (kind === "guest" || kind === "legacy") return "external";
-  return "person";
 }
 
 export function isOwnApprovalItem(item: ApprovalQueueItem, me?: MeResponse): boolean {

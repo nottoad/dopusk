@@ -4,12 +4,6 @@ import { settingsUpdatedBySchema } from "./settings";
 
 const countSchema = z.number().int().nonnegative();
 
-export const setupCompletionSchema = z.object({
-  completedAt: isoDatetimeSchema,
-  completedBy: settingsUpdatedBySchema,
-});
-export type SetupCompletion = z.infer<typeof setupCompletionSchema>;
-
 export const setupStateResponseSchema = z.object({
   completedAt: isoDatetimeSchema.optional(),
   completedBy: settingsUpdatedBySchema.optional(),
@@ -33,5 +27,8 @@ export const setupStateResponseSchema = z.object({
 });
 export type SetupStateResponse = z.infer<typeof setupStateResponseSchema>;
 
-export const completeSetupResponseSchema = setupCompletionSchema;
+export const completeSetupResponseSchema = z.object({
+  completedAt: isoDatetimeSchema,
+  completedBy: settingsUpdatedBySchema,
+});
 export type CompleteSetupResponse = z.infer<typeof completeSetupResponseSchema>;

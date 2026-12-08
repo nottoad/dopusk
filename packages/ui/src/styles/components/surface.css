@@ -69,8 +69,7 @@
     border-top: var(--line-thin) solid var(--line);
   }
 
-  .li.h:hover,
-  .li.hov:hover {
+  .li.h:hover {
     background: var(--sunken);
   }
 

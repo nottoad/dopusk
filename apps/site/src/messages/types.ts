@@ -4,32 +4,32 @@ import type { IconName } from "../icons.ts";
 export type Locale = "en" | "ru";
 
 /** A file or, with a trailing slash, a directory of the repository. */
-export interface RepoLink {
+interface RepoLink {
   label: string;
   path: string;
 }
 
 /** A documentation page (and optional heading fragment) on docs.dopusk.dev. */
-export interface DocsLink {
+interface DocsLink {
   label: string;
   docs: string;
 }
 
 export type ExternalLink = RepoLink | DocsLink | { label: string; href: string };
 
-export type FeatureCard = ({ art: FeatureArtKind } | { icon: IconName }) & {
+type FeatureCard = ({ art: FeatureArtKind } | { icon: IconName }) & {
   title: string;
   text: string;
 };
 
-export type ConnectorCard = ({ kind: ConnectorKind } | { id: string; icon: IconName }) & {
+type ConnectorCard = ({ kind: ConnectorKind } | { id: string; icon: IconName }) & {
   title: string;
   badge: string;
   text: string;
   link: DocsLink;
 };
 
-export interface Screen {
+interface Screen {
   id: string;
   label: string;
   caption: string;
@@ -38,7 +38,7 @@ export interface Screen {
 }
 
 /** Screens one audience works with; the first one opens by default. */
-export interface ScreenGroup {
+interface ScreenGroup {
   id: string;
   icon: IconName;
   label: string;
@@ -46,7 +46,7 @@ export interface ScreenGroup {
   screens: Screen[];
 }
 
-export interface SetupStep {
+interface SetupStep {
   title: string;
   text: string;
 }
@@ -74,7 +74,7 @@ export interface ArchLabels {
   notifySub: string;
 }
 
-export interface InstallMethod {
+interface InstallMethod {
   id: string;
   icon: IconName;
   label: string;

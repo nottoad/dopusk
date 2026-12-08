@@ -55,7 +55,7 @@ import { RequestsTab } from "./RequestsTab";
 import { ResourceEditTab } from "./ResourceEditTab";
 import { ResourceSidebar } from "./ResourceSidebar";
 
-export type ResourceCardTab = "holders" | "requests" | "drift" | "history" | "edit";
+type ResourceCardTab = "holders" | "requests" | "drift" | "history" | "edit";
 
 export interface ResourceCardViewProps {
   entitlementId: number;

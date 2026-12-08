@@ -6,7 +6,7 @@ import {
   vpnAccountSchema,
 } from "@dopusk/connector-vpn/schema";
 
-export interface ParsedIndexCert {
+interface ParsedIndexCert {
   readonly serial: string;
   readonly commonName: string;
   readonly notAfter: string;

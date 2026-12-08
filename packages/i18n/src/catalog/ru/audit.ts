@@ -141,7 +141,6 @@ export const audit = {
   "audit.action.vpnProfileIssued": "Профиль VPN выдан",
   "audit.footerCount": "Показано: {count}",
   "audit.showMore": "Показать ещё {count}",
-  "audit.loadingMore": "Загружаем…",
   "audit.emptyTitle": "Событий пока нет",
   "audit.emptyBody":
     "Здесь появляются действия с\u00a0заявками, согласованиями, доступами и\u00a0настройками.",

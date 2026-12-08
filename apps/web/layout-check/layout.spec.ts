@@ -174,11 +174,29 @@ function measureDialogFooter(dialog: Locator) {
   });
 }
 
+async function measureSummaryGeometry(page: Page, width: number) {
+  const summary = page.locator("main .page-head .summary").first();
+  if ((await summary.count()) === 0) return;
+  const metrics = await summary.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      width: box.width,
+      height: box.height,
+      rowWidth: element.parentElement?.clientWidth ?? 0,
+    };
+  });
+  const expectedWidth = width >= 1024 ? 360 : metrics.rowWidth;
+  const expectedHeight = width < 768 ? 99 : width < 1024 ? 107 : 106;
+  expect(Math.abs(metrics.width - expectedWidth), "summary width").toBeLessThanOrEqual(1);
+  expect(Math.abs(metrics.height - expectedHeight), "summary height").toBeLessThanOrEqual(1);
+}
+
 for (const width of [360, 768, 1280]) {
   for (const path of Object.values(routes)) {
     if (width === 768 && path !== "/admin/settings") continue;
     test(`${width}px ${path}`, async ({ page }) => {
       await openDemoPage(page, path, width);
+      await measureSummaryGeometry(page, width);
       if (path === "/admin/settings") {
         await expect(
           page.getByRole("button", { name: en["settings.telemetry.preview"] }),
@@ -726,5 +744,207 @@ for (const [locale, catalog] of [
         expect(await measureLayout(page)).toEqual([]);
       });
     }
+
+    if (locale === "ru-RU") {
+      test("1440px Russian admin settings, catalog and drift values fit without clipping", async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/admin/settings", 1440, catalog);
+        const registration = page.getByText(catalog["settings.registration.mode.domain"], {
+          exact: true,
+        });
+        await expect(registration).toBeVisible();
+        const registrationFits = await registration.evaluate(
+          (element) =>
+            element.scrollWidth <= element.clientWidth + 1 &&
+            element.scrollHeight <= element.clientHeight + 1,
+        );
+        expect(registrationFits, "Russian registration value fits at 1440").toBe(true);
+        expect(await measureLayout(page)).toEqual([]);
+
+        for (const path of ["/catalog?tab=manage", "/drift", "/drift?tab=closed"] as const) {
+          await page.goto(`/demo/#${path}`);
+          await expect(
+            page.getByRole("main").getByRole("heading", { level: 1 }).first(),
+          ).toBeVisible();
+          await expect(page.locator("main [aria-busy=true]:visible, main .sk:visible")).toHaveCount(
+            0,
+          );
+          expect(await measureLayout(page), `${path} layout at 1440`).toEqual([]);
+        }
+      });
+    }
   });
 }
+
+test("/admin/users responsive table columns and status layout", async ({ page }) => {
+  await openDemoPage(page, "/admin/users", 1280);
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const blockedRow = page
+      .getByRole("row")
+      .filter({ hasText: en["users.status.blocked"] })
+      .first();
+    const status = blockedRow.getByText(en["users.status.blocked"]);
+    const action = blockedRow.getByRole("button", { name: en["users.action.unblock"] });
+    await expect(status).toBeVisible();
+    await expect(action).toBeVisible();
+    for (const neighbor of [
+      blockedRow.locator(`td[data-label="${en["users.colLastSignIn"]}"]`),
+      action,
+    ]) {
+      if (!(await neighbor.isVisible())) continue;
+      const statusBox = await status.boundingBox();
+      const neighborBox = await neighbor.boundingBox();
+      if (!statusBox || !neighborBox) throw new Error("Missing status or neighboring bounds");
+      expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(neighborBox.x + 1);
+    }
+  }
+
+  await page.setViewportSize({ width: 1700, height: 900 });
+  const scroll = page.locator(".tbl-scroll").first();
+  const row = scroll.locator("tbody tr:not(.grp-row)").first();
+  await expect(row.locator("td.col-main")).toBeVisible();
+  const lowCell = row.locator(`td[data-label="${en["users.colLastSignIn"]}"]`);
+  const medCell = row.locator(`td[data-label="${en["users.colRole"]}"]`);
+  const lowMeta = row.locator(".tbl-meta-low");
+  const medMeta = row.locator(".tbl-meta-med:not(.tbl-meta-low)");
+
+  await scroll.evaluate((element) => {
+    (element as HTMLElement).style.width = "1200px";
+  });
+  await expect(lowCell).toBeVisible();
+  await expect(medCell).toBeVisible();
+  await expect(lowMeta).toBeHidden();
+
+  await scroll.evaluate((element) => {
+    (element as HTMLElement).style.width = "900px";
+  });
+  await expect(lowCell).toBeHidden();
+  await expect(medCell).toBeVisible();
+  await expect(lowMeta).toBeVisible();
+
+  await scroll.evaluate((element) => {
+    (element as HTMLElement).style.width = "700px";
+  });
+  await expect(medCell).toBeHidden();
+  await expect(medMeta).toBeVisible();
+  await expect(lowMeta).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await scroll.evaluate((element) => {
+    (element as HTMLElement).style.width = "";
+  });
+  await expect(lowCell).toBeHidden();
+  await expect(medCell).toBeHidden();
+  await expect(medMeta).toBeVisible();
+});
+
+test("/catalog row navigation on desktop and mobile and keyboard focus", async ({ page }) => {
+  await openDemoPage(page, "/catalog", 1280);
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
+  const cell = row.locator(`td[data-label="${en["catalog.colDuration"]}"]`);
+  await cell.scrollIntoViewIfNeeded();
+  const box = await cell.boundingBox();
+  if (!box) throw new Error("Duration cell is not visible");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page).toHaveURL(/#\/catalog\/10$/);
+
+  await page.goto("/demo/#/catalog?tab=manage");
+  const adminRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
+  const adminCell = adminRow.locator(`td[data-label="${en["catalogAdmin.colClassDuration"]}"]`);
+  await adminCell.scrollIntoViewIfNeeded();
+  const adminBox = await adminCell.boundingBox();
+  if (!adminBox) throw new Error("Admin catalog cell is not visible");
+  const adminPoint = { x: adminBox.x + adminBox.width / 2, y: adminBox.y + adminBox.height / 2 };
+  const hoverTitle = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.getAttribute("title") ?? null,
+    adminPoint,
+  );
+  expect(hoverTitle).toBeNull();
+  await page.mouse.click(adminPoint.x, adminPoint.y);
+  await expect(page).toHaveURL(/#\/catalog\/10$/);
+
+  await page.goto("/demo/#/catalog");
+  const nextRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
+  const add = nextRow.getByRole("button", { name: "Add to request: Grafana Editor" });
+  await add.press("Enter");
+  const remove = nextRow.getByRole("button", { name: "Remove from request: Grafana Editor" });
+  await expect(remove).toBeFocused();
+  await expect(page).toHaveURL(/#\/catalog$/);
+  const proceed = page.getByRole("button", { name: en["catalog.selection.proceed"] });
+  await proceed.press("Enter");
+  await expect(page).toHaveURL(/#\/catalog\?panel=cart$/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/catalog$/);
+  await expect(proceed).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Grafana Editor" }) });
+  const mobileCell = mobileRow.locator(`td[data-label="${en["catalog.colDuration"]}"]`);
+  await mobileCell.scrollIntoViewIfNeeded();
+  const mobileBox = await mobileCell.boundingBox();
+  if (!mobileBox) throw new Error("Mobile duration cell is not visible");
+  await page.mouse.click(mobileBox.x + mobileBox.width / 2, mobileBox.y + mobileBox.height / 2);
+  await expect(page).toHaveURL(/#\/catalog\/10$/);
+});
+
+test.describe("touch action hints", () => {
+  test.use({ hasTouch: true });
+
+  async function expectActionHintAccessible(page: Page, hint: Locator) {
+    const id = await hint.getAttribute("aria-describedby");
+    if (!id) throw new Error("Missing tooltip description");
+    const tooltip = page.locator(`[id="${id}"]`);
+    await hint.hover();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(0, 0);
+    await hint.focus();
+    await expect(tooltip).toBeVisible();
+    await hint.blur();
+    await hint.tap();
+    await expect(tooltip).toBeVisible();
+    const box = await tooltip.boundingBox();
+    if (!box) throw new Error("Missing tooltip bounds");
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    for (const x of [box.x + 2, box.x + box.width / 2, box.x + box.width - 2]) {
+      expect(
+        await tooltip.evaluate((element, point) => {
+          const bounds = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(point, bounds.y + bounds.height / 2));
+        }, x),
+      ).toBe(true);
+    }
+    await hint.press("Escape");
+    await expect(tooltip).toBeHidden();
+  }
+
+  test("390px /approvals and /drift action hints stay within viewport", async ({ page }) => {
+    await openDemoPage(page, "/approvals", 390);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const approvalHint = page
+      .getByRole("button", { name: en["approvals.ownItemStandard"] })
+      .first();
+    await expect(approvalHint).toBeVisible();
+    await expectActionHintAccessible(page, approvalHint);
+
+    await page.goto("/demo/#/drift");
+    const driftRow = page.getByRole("row").filter({ hasText: "Release Approver" }).first();
+    await expect(driftRow).toBeVisible();
+    const driftHint = driftRow.getByRole("button", { name: en["drift.ownAccountCaption"] });
+    await expect(driftHint).toHaveCount(1);
+    await expect(driftRow.getByRole("button", { name: en["drift.action.accept"] })).toBeDisabled();
+    await expectActionHintAccessible(page, driftHint);
+  });
+});

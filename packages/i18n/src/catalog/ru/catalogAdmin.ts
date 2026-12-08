@@ -170,7 +170,6 @@ export const catalogAdmin = {
   "catalogAdmin.form.externalObjectPlaceholder": "group:engineering/core",
   "catalogAdmin.form.externalObjectHint":
     "Группа или проект в\u00a0системе уже должны существовать.",
-  "catalogAdmin.form.gitlabAccessLevel": "Уровень доступа",
   "catalogAdmin.form.reconcileMode": "Режим сверки",
   "catalogAdmin.form.switchManagementToDopusk": "Передать управление dopusk",
   "catalogAdmin.form.systemCeiling": "Потолок системы для {system}: {mode}",

@@ -292,7 +292,7 @@ export async function findEmailIdentity(db: DopuskDatabase, email: string) {
   return { user, person };
 }
 
-export function matchesRequiredClaim(
+function matchesRequiredClaim(
   claims: Readonly<Record<string, unknown>> | null | undefined,
   requirement: OidcClaimRequirement,
 ): boolean {

@@ -1,4 +1,4 @@
-export type Breakdown = "deployment" | "country" | "connector" | "people" | "grants";
+type Breakdown = "deployment" | "country" | "connector" | "people" | "grants";
 
 type Statistic = {
   metric: "total" | "daily" | "new" | "version" | Breakdown;

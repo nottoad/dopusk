@@ -5,18 +5,18 @@ import {
   kubernetesConnectionSchema,
 } from "../../packages/connector-kubernetes/src/schema";
 
-export const VERIFY_CONFIG_FILE_ENV = "DOPUSK_VERIFY_CONFIG";
-export const KEYCLOAK_BASE_URL_ENV = "DOPUSK_VERIFY_KEYCLOAK_BASE_URL";
+const VERIFY_CONFIG_FILE_ENV = "DOPUSK_VERIFY_CONFIG";
+const KEYCLOAK_BASE_URL_ENV = "DOPUSK_VERIFY_KEYCLOAK_BASE_URL";
 export const KEYCLOAK_CLIENT_SECRET_ENV = "DOPUSK_VERIFY_KEYCLOAK_CLIENT_SECRET";
-export const GITLAB_BASE_URL_ENV = "DOPUSK_VERIFY_GITLAB_BASE_URL";
+const GITLAB_BASE_URL_ENV = "DOPUSK_VERIFY_GITLAB_BASE_URL";
 export const GITLAB_TOKEN_ENV = "DOPUSK_VERIFY_GITLAB_TOKEN";
 const KUBERNETES_SERVER_ENV = "DOPUSK_VERIFY_KUBERNETES_SERVER";
 const KUBERNETES_TOKEN_ENV = "DOPUSK_VERIFY_KUBERNETES_TOKEN";
-export const DEFAULT_VERIFY_CONFIG_FILE = "verify-connectors.yaml";
+const DEFAULT_VERIFY_CONFIG_FILE = "verify-connectors.yaml";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
-export interface CheckPermsConfig {
+interface CheckPermsConfig {
   readonly protectedUsers: readonly string[];
   readonly unprotectedUser: string;
   readonly privilegedGroup: string;
@@ -25,7 +25,7 @@ export interface CheckPermsConfig {
   readonly benignCompositeRoles: readonly string[];
 }
 
-export interface KeycloakVerifyConfig {
+interface KeycloakVerifyConfig {
   readonly baseUrl: string;
   readonly realm: string;
   readonly clientId: string;
@@ -37,7 +37,7 @@ export interface KeycloakVerifyConfig {
   readonly checkPerms: CheckPermsConfig;
 }
 
-export interface GitLabVerifyConfig {
+interface GitLabVerifyConfig {
   readonly baseUrl: string;
   readonly token: string;
   readonly testGroup: string;

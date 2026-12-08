@@ -28,7 +28,6 @@ export const resourceCard = {
   "resourceCard.holders.hiddenOwnersAdmins": "Держатели видны владельцам и\u00a0администраторам",
   "resourceCard.holders.hiddenAdmins": "Держатели видны только администраторам",
   "resourceCard.holders.hiddenHint": "Так задано в\u00a0настройках.",
-  "resourceCard.holders.colPerson": "Сотрудник",
   "resourceCard.holders.colOrigin": "Происхождение",
   "resourceCard.holders.colGranted": "Выдан",
   "resourceCard.holders.colExpires": "Срок",

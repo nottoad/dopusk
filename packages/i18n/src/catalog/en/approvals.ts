@@ -33,7 +33,6 @@ export const approvals = {
   "approvals.colActions": "Actions",
   "approvals.colRecipient": "Recipient",
   "approvals.colDecision": "Decision",
-  "approvals.colComment": "Comment",
   "approvals.colTime": "Time",
   "approvals.colRequester": "Requested by",
   "approvals.colReason": "Why no approver",
