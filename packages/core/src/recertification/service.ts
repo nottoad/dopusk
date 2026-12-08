@@ -30,7 +30,6 @@ import {
   waitForExtensionHolders,
 } from "../extension";
 import { grantChangeAuthority } from "../grants/change";
-import type { GrantNotifier } from "../grants/notifications";
 import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { ListPage } from "../list";
 import type { OutboxService } from "../outbox";
@@ -140,12 +139,16 @@ export interface RecertificationTasksQuery {
 // End of the TEMP block: contract types.
 
 // TEMP(Part 2: wire @dopusk/contract before merge to main, #19): the limits are copies of
-// MAX_RECERTIFICATION_TITLE_LENGTH and MAX_RECERTIFICATION_NOTE_LENGTH.
+// MAX_RECERTIFICATION_TITLE_LENGTH, MAX_RECERTIFICATION_NOTE_LENGTH, MAX_RECERTIFICATION_PERIOD_DAYS
+// and MAX_RECERTIFICATION_DUE_DAYS.
 const MAX_TITLE_LENGTH = 200;
 const MAX_NOTE_LENGTH = 1000;
+const MAX_PERIOD_DAYS = 3650;
+const MAX_DUE_DAYS = 365;
 
 const DAY_MS = 86_400_000;
 const MAX_EXTENSION_BUSY_ATTEMPTS = 3;
+const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 
 export const RECERTIFICATION_SETTING_KEYS = {
   enabled: "recertificationEnabled",
@@ -225,7 +228,7 @@ export interface RecertificationOptions {
 
 export interface RecertificationDecisionOptions extends RecertificationOptions {
   outbox: OutboxService;
-  notify?: ExtensionNotifier & GrantNotifier;
+  notify?: ExtensionNotifier;
 }
 
 export interface RecertificationRunResult {
@@ -249,16 +252,20 @@ export async function readRecertificationSettings(
     periodDays: positiveDays(
       values.get(RECERTIFICATION_SETTING_KEYS.periodDays),
       DEFAULT_RECERTIFICATION_SETTINGS.periodDays,
+      MAX_PERIOD_DAYS,
     ),
     dueDays: positiveDays(
       values.get(RECERTIFICATION_SETTING_KEYS.dueDays),
       DEFAULT_RECERTIFICATION_SETTINGS.dueDays,
+      MAX_DUE_DAYS,
     ),
   };
 }
 
-function positiveDays(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : fallback;
+function positiveDays(value: unknown, fallback: number, max: number): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max
+    ? value
+    : fallback;
 }
 
 // A transaction that flushes its audit events after commit, as auditedTransaction does. Campaign
@@ -330,7 +337,7 @@ function decodeCursor(raw: string): string {
     const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
     const id =
       typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : undefined;
-    if (typeof id === "string" && /^[1-9][0-9]*$/.test(id)) {
+    if (typeof id === "string" && /^[1-9][0-9]*$/.test(id) && BigInt(id) <= MAX_PG_BIGINT) {
       return id;
     }
   } catch {
@@ -721,8 +728,8 @@ export async function createRecertificationCampaign(
       });
     }
 
-    let scope: CampaignScope = { kind: "all" };
-    if (body.scope.kind === "system") {
+    let scope: CampaignScope;
+    if (body.scope?.kind === "system") {
       const system = await trx
         .selectFrom("target_system")
         .select("id")
@@ -732,7 +739,7 @@ export async function createRecertificationCampaign(
         throw new AppError("not_found", "Target system not found");
       }
       scope = { kind: "system", systemId: system.id };
-    } else if (body.scope.kind === "entitlement") {
+    } else if (body.scope?.kind === "entitlement") {
       const entitlement = await trx
         .selectFrom("entitlement")
         .select("id")
@@ -742,6 +749,12 @@ export async function createRecertificationCampaign(
         throw new AppError("not_found", "Entitlement not found");
       }
       scope = { kind: "entitlement", entitlementId: entitlement.id };
+    } else if (body.scope?.kind === "all") {
+      scope = { kind: "all" };
+    } else {
+      throw new AppError("validation", "Invalid campaign scope", {
+        issues: [{ path: "scope.kind", message: "Expected all, system or entitlement" }],
+      });
     }
 
     const campaignId = await insertCampaign(
@@ -845,8 +858,18 @@ function notPending(): AppError {
   });
 }
 
+function itemNotFound(): AppError {
+  return new AppError("not_found", "Recertification item not found");
+}
+
 function ownAccess(): AppError {
   return new AppError("forbidden", "Nobody decides their own access", { reason: "own_account" });
+}
+
+function ownerRequired(): AppError {
+  return new AppError("forbidden", "Only an owner of the access may decide it", {
+    reason: "owner_required",
+  });
 }
 
 function campaignClosed(): AppError {
@@ -873,46 +896,51 @@ async function decideOnce(
     const record = (input: RecordAuditInput) =>
       audit(trx, user, input, { clock, correlationId, secretValues: options.secretValues });
 
-    const reference = await trx
-      .selectFrom("recertification_item")
-      .select("campaign_id")
-      .where("id", "=", itemId)
+    // Authorization comes before any lock and any state check: a caller who may not decide the
+    // task gets the same refusal whether it is pending, decided or skipped.
+    const task = await itemSource(trx)
+      .select((eb) => [
+        "recertification_item.campaign_id",
+        "access_grant.person_id as holder_id",
+        deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
+          "may_decide",
+        ),
+      ])
+      .where("recertification_item.id", "=", itemId)
       .executeTakeFirst();
-    if (!reference) {
-      throw new AppError("not_found", "Recertification item not found");
+    if (!task) {
+      throw itemNotFound();
     }
+    if (task.holder_id === String(user.personId)) {
+      throw ownAccess();
+    }
+    if (!task.may_decide) {
+      throw ownerRequired();
+    }
+
     // The campaign lock serializes decisions with a cancellation, which skips the pending items.
     const campaign = await trx
       .selectFrom("recertification_campaign")
-      .select(["id", "title", "status"])
-      .where("id", "=", reference.campaign_id)
+      .select(["id", "status"])
+      .where("id", "=", task.campaign_id)
       .forUpdate()
-      .executeTakeFirstOrThrow();
+      .executeTakeFirst();
+    if (!campaign) {
+      throw itemNotFound();
+    }
     const row = await itemSource(trx)
       .select([...ITEM_COLUMNS, "entitlement.system_id as entitlement_system_id"])
       .where("recertification_item.id", "=", itemId)
       .forUpdate(["recertification_item", "access_grant"])
       .executeTakeFirst();
-    if (row?.status !== "pending") {
+    if (!row) {
+      throw itemNotFound();
+    }
+    if (row.status !== "pending") {
       throw notPending();
     }
     if (campaign.status !== "open") {
       throw campaignClosed();
-    }
-    if (row.holder_id === String(user.personId)) {
-      throw ownAccess();
-    }
-    if (user.role !== "admin") {
-      const allowed = await itemSource(trx)
-        .select((eb) => eb.lit(1).as("allowed"))
-        .where("recertification_item.id", "=", itemId)
-        .where((eb) => deciderFilter(eb, { personId: String(user.personId), isAdmin: false }))
-        .executeTakeFirst();
-      if (!allowed) {
-        throw new AppError("forbidden", "Only an owner of the access may decide it", {
-          reason: "owner_required",
-        });
-      }
     }
 
     let status: RecertificationItemStatus;
@@ -1031,6 +1059,12 @@ export async function decideRecertificationItem(
 ): Promise<RecertificationItem> {
   const user = requireUser(actor);
   const id = normalizeId(itemId, "recertification item");
+  // A direct caller skips the contract schema, as the MCP adapter does.
+  if (body.action !== "confirm" && body.action !== "revoke") {
+    throw new AppError("validation", "Invalid decision", {
+      issues: [{ path: "action", message: "Decision must be confirm or revoke" }],
+    });
+  }
   const note = normalizeNote(body.note);
   const recert = recertificationDb(db);
 

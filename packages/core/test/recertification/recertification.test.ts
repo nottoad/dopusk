@@ -6,6 +6,7 @@ import type { PgBoss } from "pg-boss";
 import type { UserActor } from "../../src/auth";
 import { createOutbox, type OutboxService } from "../../src/index";
 import {
+  type CreateRecertificationCampaignBody,
   cancelRecertificationCampaign,
   createRecertificationCampaign,
   type DecideRecertificationItemBody,
@@ -135,6 +136,9 @@ describe("owner recertification", () => {
     if (!row) throw new Error("Recertification item not found");
     return Number(row.id);
   }
+
+  const cursorOf = (id: string) =>
+    Buffer.from(JSON.stringify({ id }), "utf8").toString("base64url");
 
   const campaignGrantIds = async (campaignId: number): Promise<string[]> =>
     (
@@ -337,12 +341,18 @@ describe("owner recertification", () => {
     clock.set(NOW);
 
     await setSettings({ periodDays: 0 });
+    const defaults = { enabled: true, periodDays: 90, dueDays: 14 };
+    expect(await readRecertificationSettings(tdb.appDb)).toEqual(defaults);
+    // A value outside the contract limits falls back like an unreadable one.
+    await setSettings({ periodDays: 3651, dueDays: 366 });
+    expect(await readRecertificationSettings(tdb.appDb)).toEqual(defaults);
+    await setSettings({ periodDays: 3650, dueDays: 365 });
     expect(await readRecertificationSettings(tdb.appDb)).toEqual({
       enabled: true,
-      periodDays: 90,
-      dueDays: 14,
+      periodDays: 3650,
+      dueDays: 365,
     });
-    await setSettings({ periodDays: 90 });
+    await setSettings({ periodDays: 90, dueDays: 14 });
   });
 
   it("snapshots the active grants of the scope and closes a campaign without tasks", async () => {
@@ -468,6 +478,13 @@ describe("owner recertification", () => {
     await expect(tasks(admin, campaign.id, { cursor: "not-a-cursor" })).rejects.toMatchObject({
       code: "validation",
     });
+    // A cursor is a bigint id: anything above the PostgreSQL range is invalid, not a database error.
+    const tail = await tasks(admin, campaign.id, { cursor: cursorOf("9223372036854775807") });
+    expect(tail.items).toHaveLength(4);
+    expect(tail.nextCursor).toBeNull();
+    await expect(
+      tasks(admin, campaign.id, { cursor: cursorOf("9223372036854775808") }),
+    ).rejects.toMatchObject({ code: "validation", details: { issues: [{ path: "cursor" }] } });
     expect((await tasks(admin, campaign.id, { status: "confirmed" })).items).toEqual([]);
   });
 
@@ -781,6 +798,61 @@ describe("owner recertification", () => {
     clock.set(NOW);
   });
 
+  it("refuses a caller without the right before looking at the state of the task", async () => {
+    const decided = await createCampaign("Hidden decided", { kind: "all" });
+    const skipped = await createCampaign("Hidden cancelled", { kind: "all" });
+    await decide(itemOwner, await itemIdOf(decided.id, grantA), { action: "confirm" });
+    await decide(sysOwner, await itemIdOf(decided.id, grantAdmin), { action: "confirm" });
+    await cancelRecertificationCampaign(tdb.appDb, admin, skipped.id, { clock });
+
+    const ownerRequired = { code: "forbidden", details: { reason: "owner_required" } };
+    const ownAccess = { code: "forbidden", details: { reason: "own_account" } };
+    for (const campaignId of [decided.id, skipped.id]) {
+      const itemA = await itemIdOf(campaignId, grantA);
+      await expect(decide(outsider, itemA, { action: "confirm" })).rejects.toMatchObject(
+        ownerRequired,
+      );
+      // Excluded by Option B2: the item has other item owners.
+      await expect(decide(sysOwner, itemA, { action: "revoke" })).rejects.toMatchObject(
+        ownerRequired,
+      );
+      await expect(decide(holderA, itemA, { action: "confirm" })).rejects.toMatchObject(ownAccess);
+      await expect(
+        decide(admin, await itemIdOf(campaignId, grantAdmin), { action: "revoke" }),
+      ).rejects.toMatchObject(ownAccess);
+      // Only the caller with the right learns that the task is closed.
+      await expect(decide(itemOwner, itemA, { action: "confirm" })).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "item_not_pending" },
+      });
+    }
+
+    // A direct caller does not get past the service with an unknown action or scope.
+    const pending = await createCampaign("Unknown inputs", { kind: "all" });
+    const item = await itemIdOf(pending.id, grantA);
+    const rawDecide = (actor: UserActor, body: unknown) =>
+      decide(actor, item, body as DecideRecertificationItemBody);
+    await expect(rawDecide(itemOwner, { action: "approve" })).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "action" }] },
+    });
+    expect(
+      (await tasks(itemOwner, pending.id)).items.find((task) => task.id === item),
+    ).toMatchObject({ status: "pending" });
+    expect(await grantRow(grantA)).toEqual({ status: "active", revoke_reason: null });
+
+    const campaigns = (await listRecertificationCampaigns(tdb.appDb, admin, {})).items.length;
+    const rawCreate = (body: unknown) =>
+      createRecertificationCampaign(tdb.appDb, admin, body as CreateRecertificationCampaignBody, {
+        clock,
+      });
+    await expect(rawCreate({ title: "Wide", scope: { kind: "everything" } })).rejects.toMatchObject(
+      { code: "validation", details: { issues: [{ path: "scope.kind" }] } },
+    );
+    await expect(rawCreate({ title: "Wide" })).rejects.toMatchObject({ code: "validation" });
+    expect((await listRecertificationCampaigns(tdb.appDb, admin, {})).items.length).toBe(campaigns);
+  });
+
   it("lists campaigns for administrators", async () => {
     await expect(listRecertificationCampaigns(tdb.appDb, itemOwner, {})).rejects.toMatchObject({
       code: "forbidden",
@@ -829,5 +901,15 @@ describe("owner recertification", () => {
     await expect(
       listRecertificationCampaigns(tdb.appDb, admin, { cursor: "%%%" }),
     ).rejects.toMatchObject({ code: "validation" });
+    await expect(
+      listRecertificationCampaigns(tdb.appDb, admin, { cursor: cursorOf("9223372036854775808") }),
+    ).rejects.toMatchObject({ code: "validation", details: { issues: [{ path: "cursor" }] } });
+    expect(
+      (
+        await listRecertificationCampaigns(tdb.appDb, admin, {
+          cursor: cursorOf("9223372036854775807"),
+        })
+      ).items.length,
+    ).toBe(all.items.length);
   });
 });
