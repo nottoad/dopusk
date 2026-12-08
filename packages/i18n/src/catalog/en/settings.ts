@@ -116,7 +116,7 @@ export const settings = {
   "settings.approvals.mode.ownerThenAdmin": "Owner, then admin",
   "settings.approvals.ownerAutoApproval.label": "Automatic approval of owner requests",
   "settings.approvals.ownerAutoApproval.desc":
-    "Counts as the first approval when a system or access owner requests standard access they own for someone else. A second step still requires another approver.",
+    "Counts as the first approval when an access owner—or a system owner when no access owners are set—requests standard access they own for someone else. A second step still requires another approver.",
   "settings.approvals.ownerAutoApproval.enable": "Enable automatic approval",
   "settings.approvals.ownerAutoApproval.on": "On",
   "settings.approvals.ownerAutoApproval.off": "Off",

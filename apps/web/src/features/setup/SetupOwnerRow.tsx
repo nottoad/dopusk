@@ -18,6 +18,7 @@ import {
   setupKeys,
   systemKeys,
 } from "../../services";
+import { isInheritedOnlyOwner } from "../catalog/owners";
 import { PersonLink } from "../links";
 import { PersonSearch } from "./PersonSearch";
 
@@ -117,7 +118,9 @@ export function SetupOwnerRow({ system }: { system: AdminSystemSummary }) {
       const catalog = await queryClient.fetchQuery(
         adminCatalogQueryOptions({ system: system.code }),
       );
-      const unowned = catalog.items.filter((item) => item.owners.every((o) => o.inherited)).length;
+      const unowned = catalog.items.filter((item) =>
+        item.owners.every(isInheritedOnlyOwner),
+      ).length;
       setPendingLast({ owner, unowned });
     } catch (error) {
       setError(getErrorDisplay(error, locale).description);

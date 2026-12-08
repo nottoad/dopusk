@@ -3,7 +3,8 @@ export const systemDetail = {
   "systemDetail.metaCeiling":
     "Потолок сверки: {mode}\u00a0· меняется в\u00a0конфигурации инсталляции",
   "systemDetail.owners.title": "Владельцы системы",
-  "systemDetail.owners.subtitle": "согласуют заявки на\u00a0все доступы {system}",
+  "systemDetail.owners.subtitle":
+    "согласуют заявки на\u00a0доступы {system} без\u00a0своих владельцев и\u00a0служат резервными, когда свои владельцы недоступны",
   "systemDetail.owners.removeAria": "Убрать владельца: {person}",
   "systemDetail.owners.addLabel": "Добавить владельца",
   "systemDetail.owners.searchPlaceholder": "Имя или логин",

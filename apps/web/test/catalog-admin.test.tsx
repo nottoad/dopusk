@@ -5,6 +5,8 @@ import {
   createAdminSystemSummary,
   createCatalogDetail,
   createMeResponse,
+  createOwnerPerson,
+  createPersonDirectoryItem,
   createSystemSummaryRef,
 } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -547,5 +549,91 @@ describe("@dopusk/web catalog-admin review fixes", () => {
     expect(await screen.findByRole("checkbox", { name: "app-auditor" })).toBeDefined();
     expect(screen.getByRole("checkbox", { name: "app-viewer" })).toBeDefined();
     expect(requestedCursors).toEqual([null, "page-2"]);
+  });
+
+  it("keeps dual-level owners and lets admins pick a system owner into access-specific owners", async () => {
+    const dualOwner = createOwnerPerson({
+      id: 2,
+      login: "sergei.system",
+      fullName: "Sergei SystemOwner",
+      inherited: true,
+      direct: true,
+    });
+    const sysOnlyOwner = createOwnerPerson({
+      id: 3,
+      login: "oleg.system",
+      fullName: "Oleg OnlySystem",
+      inherited: true,
+    });
+    const detail = createAdminEntitlementDetail({
+      id: 10,
+      system: createSystemSummaryRef({ code: "kc-corp", name: "Corp Keycloak" }),
+      code: "kc-ops",
+      name: "KC Ops",
+      externalRef: { object: "/ops", realmRoles: [], clientRoles: {} },
+      owners: [dualOwner, sysOnlyOwner],
+    });
+    let savedPersonIds: number[] | undefined;
+
+    mockMe(createMeResponse({ role: "admin", owns: [], adminCount: 2 }));
+    mockKeycloakSystem();
+    mockServer.use(
+      http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
+      http.get("*/api/admin/systems/:code/objects", () =>
+        HttpResponse.json({
+          items: [REALM_VIEWER],
+          nextCursor: null,
+          snapshotAt: SNAPSHOT_AT,
+          snapshotMissing: false,
+        }),
+      ),
+      http.get("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
+      http.get("*/api/people", () =>
+        HttpResponse.json({
+          items: [
+            createPersonDirectoryItem({
+              id: 2,
+              login: "sergei.system",
+              fullName: "Sergei SystemOwner",
+            }),
+            createPersonDirectoryItem({
+              id: 3,
+              login: "oleg.system",
+              fullName: "Oleg OnlySystem",
+            }),
+          ],
+          nextCursor: null,
+        }),
+      ),
+      http.patch("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
+      http.put("*/api/admin/entitlements/10/owners", async ({ request }) => {
+        const body = (await request.json()) as { personIds: number[] };
+        savedPersonIds = body.personIds;
+        return HttpResponse.json({
+          entitlementId: 10,
+          owners: [dualOwner, { ...sysOnlyOwner, direct: true }],
+        });
+      }),
+      ...createCatalogAdminDevHandlers(),
+    );
+
+    renderCatalogApp("/admin/catalog/10");
+
+    await screen.findByDisplayValue("KC Ops");
+    expect(screen.getAllByText("Sergei SystemOwner").length).toBe(2);
+    expect(screen.getAllByText("Oleg OnlySystem").length).toBe(1);
+
+    const search = screen.getByLabelText("Add access owner");
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: "oleg" } });
+
+    const option = await screen.findByRole("option", { name: /Oleg OnlySystem/ });
+    expect(screen.queryByRole("option", { name: /Sergei SystemOwner/ })).toBeNull();
+    fireEvent.mouseDown(option);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(savedPersonIds).toEqual([2, 3]);
+    });
   });
 });

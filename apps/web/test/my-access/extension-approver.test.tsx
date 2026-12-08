@@ -1,6 +1,7 @@
 import {
   createCatalogDetail,
   createMyGrant,
+  createOwnerPerson,
   createSecondPersonSummary,
 } from "@dopusk/contract/testing";
 import { ToastProvider } from "@dopusk/ui";
@@ -102,3 +103,89 @@ it.each([
     }
   },
 );
+
+it.each([
+  {
+    name: "shows only item owners for a standard grant when system owners are overridden",
+    currentUserId: 99,
+    owners: [
+      createOwnerPerson({
+        id: 10,
+        login: "sergei.system",
+        fullName: "Sergei SystemOwner",
+        inherited: true,
+      }),
+      createOwnerPerson({
+        id: 20,
+        login: "irina.item",
+        fullName: "Irina ItemOwner",
+        inherited: false,
+      }),
+    ],
+    expected: "Approver: Irina ItemOwner or admin",
+  },
+  {
+    name: "falls back to system owners when the holder is the sole item owner",
+    currentUserId: 20,
+    owners: [
+      createOwnerPerson({
+        id: 10,
+        login: "sergei.system",
+        fullName: "Sergei SystemOwner",
+        inherited: true,
+      }),
+      createOwnerPerson({
+        id: 20,
+        login: "irina.item",
+        fullName: "Irina ItemOwner",
+        inherited: false,
+      }),
+    ],
+    expected: "Approver: Sergei SystemOwner or admin",
+  },
+])("$name", async ({ currentUserId, owners, expected }) => {
+  const grant = createMyGrant();
+  grant.entitlement.approvalClass = "standard";
+  mockServer.use(
+    http.get(`*/api/catalog/${grant.entitlement.id}`, () =>
+      HttpResponse.json(
+        createCatalogDetail({
+          id: grant.entitlement.id,
+          approvalClass: "standard",
+          owners,
+        }),
+      ),
+    ),
+  );
+
+  const queryClient = createQueryClient({ retry: false });
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <ExtendGrantDialog
+          open
+          grants={[grant]}
+          serverTimeMs={Date.parse("2026-12-01T10:00:00Z")}
+          currentUserId={currentUserId}
+          onOpenChange={() => {}}
+        />
+      ),
+    }),
+    history: createMemoryHistory(),
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="en">
+        <ToastProvider closeLabel="Close">
+          <RouterProvider router={router} />
+        </ToastProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  await screen.findByRole("dialog");
+  const { queryKey } = catalogDetailQueryOptions(grant.entitlement.id);
+  await waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe("success"));
+  expect(screen.getByText(expected)).toBeDefined();
+});

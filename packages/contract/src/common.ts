@@ -427,6 +427,7 @@ export const ownerPersonSchema = z.object({
   login: z.string().min(1),
   fullName: z.string().min(1),
   inherited: z.boolean().optional(),
+  direct: z.boolean().optional(),
 });
 export type OwnerPerson = z.infer<typeof ownerPersonSchema>;
 

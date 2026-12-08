@@ -973,6 +973,7 @@ export function OnboardingView({
               ) : undefined
             }
             items={selectedItems}
+            liveCatalogItems={lastLoadedCatalogItemsById ?? undefined}
             itemErrors={itemErrors}
             excludedIds={excludedIds}
             currentUserId={me?.person.id ?? 0}

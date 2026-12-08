@@ -49,6 +49,7 @@ import {
   systemObjectsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
+import { isDirectOwner } from "../catalog/owners";
 import { GitLabLevelFields, ReconciliationFields } from "../catalog-admin/CatalogAccessFields";
 import {
   countRemovedKeycloakRoles,
@@ -539,7 +540,7 @@ export function ResourceEditTab({
       initializedIdRef.current = detail.id;
       forceResetRef.current = false;
       form.reset(buildEditValues(detail));
-      setCustomOwners(detail.owners.filter((o) => !o.inherited));
+      setCustomOwners(detail.owners.filter(isDirectOwner));
       setOwnersDirty(false);
       setConflictError(false);
       setServerFieldErrors({});
@@ -647,7 +648,7 @@ export function ResourceEditTab({
                   if (res.data) {
                     forceResetRef.current = false;
                     form.reset(buildEditValues(res.data));
-                    setCustomOwners(res.data.owners.filter((o) => !o.inherited));
+                    setCustomOwners(res.data.owners.filter(isDirectOwner));
                     setOwnersDirty(false);
                     setServerFieldErrors({});
                     setFormBannerError(null);

@@ -86,7 +86,8 @@ async function ownOwnersOf(
   return byEntitlement;
 }
 
-// System owners come first; a person owning at both levels is listed once, as inherited.
+// System owners come first; a person owning at both levels stays marked
+// inherited: true and carries direct: true so callers keep both roles.
 export async function ownersByEntitlement(
   db: CatalogDb,
   entitlements: readonly OwnerKey[],
@@ -100,6 +101,8 @@ export async function ownersByEntitlement(
   ]);
   const result = new Map<string, OwnerPerson[]>();
   for (const entry of entitlements) {
+    const ownRows = own.get(entry.id) ?? [];
+    const ownIds = new Set(ownRows.map((row) => row.id));
     const seen = new Set<string>();
     const owners: OwnerPerson[] = [];
     for (const row of inherited.get(entry.system_id) ?? []) {
@@ -109,9 +112,10 @@ export async function ownersByEntitlement(
         login: row.login,
         fullName: row.full_name,
         inherited: true,
+        ...(ownIds.has(row.id) ? { direct: true } : {}),
       });
     }
-    for (const row of own.get(entry.id) ?? []) {
+    for (const row of ownRows) {
       if (!seen.has(row.id)) {
         owners.push({
           id: Number(row.id),

@@ -762,9 +762,9 @@ export async function autoApproveOwnerRequest(
     const entitlement = entitlements.get(item.entitlement_id);
     if (entitlement?.approval_class !== "standard" || item.kind !== "grant") continue;
     const owners = ownersByEntitlement.get(entitlement.id);
-    const isOwner = [...(owners?.owners ?? []), ...(owners?.systemOwners ?? [])].some(
-      (owner) => owner.id === request.author_id,
-    );
+    const primaryOwners =
+      (owners?.owners.length ?? 0) > 0 ? (owners?.owners ?? []) : (owners?.systemOwners ?? []);
+    const isOwner = primaryOwners.some((owner) => owner.id === request.author_id);
     if (!isOwner) continue;
 
     decidedItemIds.add(item.id);
