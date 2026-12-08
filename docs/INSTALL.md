@@ -605,7 +605,33 @@ Configure personal sign-in in PostgreSQL with an authentication method that need
 
 Set `accounts: jit` to create accounts with `NOLOGIN` and enable sign-in during a grant. When enabling JIT on an existing target, first switch existing personal roles that hold no managed access to `NOLOGIN` and end their sessions. To adopt a pre-existing personal role, enable `adoptExisting`, give `dopusk_conn` `ADMIN OPTION` with `INHERIT FALSE, SET FALSE` on that role, and prepare its authentication separately. The connector must be its only member. Start an adopted role without a grant at `NOLOGIN`.
 
-Use `accountRoles` for pre-existing authentication roles without data access. These roles and the requestable group list `roles` are disjoint. Give the connector `ADMIN OPTION` on each authentication role with `INHERIT FALSE, SET FALSE`, as for the access groups. For AWS RDS IAM authentication, set `accountRoles: [rds_iam]` and enable RDS IAM authentication on the cluster. In IAM, grant `rds-db:connect` for each person and their exact PostgreSQL login. dopusk adds the SQL membership when it creates the account. [AWS RDS database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+Use `accountRoles` for pre-existing authentication roles without data access. These roles and the requestable group list `roles` are disjoint. Give the connector `ADMIN OPTION` on each authentication role with `INHERIT FALSE, SET FALSE`, as for the access groups.
+
+For AWS RDS IAM authentication, enable RDS IAM authentication on the cluster, grant `rds_iam` to `dopusk_conn` with `ADMIN TRUE` (the connector keeps `INHERIT FALSE, SET FALSE` on access `roles`, while `rds_iam` membership lets `dopusk_conn` authenticate and grant `rds_iam` to managed accounts), set `accountRoles: [rds_iam]`, and configure `connection.auth` with worker-only AWS credentials:
+
+```yaml
+systems:
+  - code: pg-prod
+    name: Production database
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: [rds_iam]
+      auth:
+        provider: aws_rds_iam
+        region: us-east-1
+        # Optional when urlEnv points to a tunnel or proxy instead of the RDS endpoint:
+        # endpoint: pg-prod.123456789012.us-east-1.rds.amazonaws.com:5432
+    secrets:
+      urlEnv: DOPUSK_PG_PROD_URL # postgresql://dopusk_conn@<rds-endpoint>:5432/<db>?sslmode=verify-full
+      awsAccessKeyIdEnv: DOPUSK_PG_PROD_AWS_ACCESS_KEY_ID
+      awsSecretAccessKeyEnv: DOPUSK_PG_PROD_AWS_SECRET_ACCESS_KEY
+      awsSessionTokenEnv: DOPUSK_PG_PROD_AWS_SESSION_TOKEN # optional, for STS credentials
+    reconcileCeiling: observe
+```
+
+The worker generates 15-minute SigV4 `rds-db:connect` tokens locally and refreshes them before expiry. Grant `rds-db:connect` in IAM for the worker principal (`dbuser:<dbi-resource-id>/dopusk_conn`) and for each person and their exact lowercase PostgreSQL login. dopusk adds the `rds_iam` SQL membership when it creates the account. Because dopusk's automated tests run without AWS network access, verify live RDS cluster connectivity and IAM policy enforcement in the target installation with **Test connection**. [AWS RDS database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
 
 ## Connecting a Kubernetes cluster
 
@@ -1121,7 +1147,7 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `systems[].name` | — | Name of the system in the panel |
 | `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
 | `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |
