@@ -25,7 +25,9 @@ export function notFoundLangScript(locales: readonly Messages[]): string {
       ? "ru"
       : lang === "zh" || lang.startsWith("zh-cn") || lang.startsWith("zh-sg") || lang.startsWith("zh-hans")
         ? "zh"
-        : "en";
+        : lang === "ja" || lang.startsWith("ja-")
+          ? "ja"
+          : "en";
   root.dataset.site404 = key;
   const map = ${copy};
   const copy = map[key];

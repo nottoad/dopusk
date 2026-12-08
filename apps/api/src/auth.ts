@@ -798,3 +798,77 @@ export function assertUserActor(actor: Actor | null): UserActor {
   }
   return actor;
 }
+
+interface SessionCookieAttributes {
+  httpOnly?: boolean;
+  sameSite?: string | boolean;
+  path?: string;
+  secure?: boolean;
+  domain?: string;
+  partitioned?: boolean;
+}
+
+async function signCookieValue(value: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  const sig = Buffer.from(sigBuf).toString("base64");
+  return encodeURIComponent(`${value}.${sig}`);
+}
+
+function serializeSetCookie(
+  name: string,
+  encodedValue: string,
+  maxAgeSeconds: number,
+  attributes: SessionCookieAttributes,
+): string {
+  const parts = [`${name}=${encodedValue}`, `Max-Age=${Math.max(1, Math.floor(maxAgeSeconds))}`];
+  if (attributes.domain) parts.push(`Domain=${attributes.domain}`);
+  parts.push(`Path=${attributes.path ?? "/"}`);
+  if (attributes.httpOnly !== false) parts.push("HttpOnly");
+  if (attributes.secure) parts.push("Secure");
+  if (typeof attributes.sameSite === "string" && attributes.sameSite.length > 0) {
+    const normalized =
+      attributes.sameSite[0]?.toUpperCase() + attributes.sameSite.slice(1).toLowerCase();
+    parts.push(`SameSite=${normalized}`);
+  } else if (attributes.sameSite === true) {
+    parts.push("SameSite=Strict");
+  }
+  if (attributes.partitioned) parts.push("Partitioned");
+  return parts.join("; ");
+}
+
+export async function buildBetterAuthSessionCookie(
+  auth: Pick<ApiAuth, "handler"> & Partial<Pick<ApiAuth, "$context">>,
+  config: AppConfig,
+  sessionToken: string,
+): Promise<string> {
+  if (auth.$context) {
+    const ctx = await auth.$context;
+    const cookie = ctx.authCookies.sessionToken;
+    const signedValue = await signCookieValue(sessionToken, ctx.secret);
+    return serializeSetCookie(
+      cookie.name,
+      signedValue,
+      ctx.sessionConfig.expiresIn,
+      cookie.attributes,
+    );
+  }
+
+  const secure = config.app.baseUrl.startsWith("https://");
+  const name = secure ? "__Secure-better-auth.session_token" : "better-auth.session_token";
+  const secret = config.secrets.sessionSecret ?? "";
+  const signedValue = await signCookieValue(sessionToken, secret);
+  const maxAgeSeconds = Math.max(1, Math.floor(config.auth.sessionLifetime / 1000));
+  return serializeSetCookie(name, signedValue, maxAgeSeconds, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    secure,
+  });
+}

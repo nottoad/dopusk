@@ -20,6 +20,7 @@ import {
   decideRequestItemWithExtension,
   executeSyncGrant,
   failSyncGrant,
+  getPersonCard,
   listAdminCatalog,
   loadOffboardingProgress,
   type OutboxService,
@@ -1834,5 +1835,506 @@ systems:
       Object.getOwnPropertyDescriptor(completedProgress?.accounts[0], "remainingMemberships")
         ?.value,
     ).toBeUndefined();
+  });
+
+  it("transfers all system and direct entitlement ownerships via defaultToPersonId and excludes them from ownerlessEntitlementIds", async () => {
+    const leaver = await createPersonWithUser({
+      login: "handoff.default.leaver",
+      fullName: "Handoff Default Leaver",
+      email: "handoff.default.leaver@example.com",
+    });
+    const successor = await createPersonWithUser({
+      login: "handoff.default.next",
+      fullName: "Handoff Default Next",
+      email: "handoff.default.next@example.com",
+    });
+
+    const dedicatedSys = await db
+      .insertInto("target_system")
+      .values({
+        code: "handoff-sys-def",
+        name: "Handoff Sys Def",
+        connector_type: "gitlab",
+        mark: 1,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const dedicatedSysEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: dedicatedSys.id,
+        code: "handoff-sys-def-ent",
+        name: "Handoff Sys Def Ent",
+        external_ref: { object: "group:def" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const directEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: passiveSystemId,
+        code: "handoff-direct-def",
+        name: "Handoff Direct Def",
+        external_ref: { object: "group:direct-def" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: dedicatedSys.id, person_id: leaver.personId })
+      .execute();
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: directEnt.id, person_id: leaver.personId })
+      .execute();
+
+    const cardBefore = await getPersonCard(db, adminActor, Number(leaver.personId), { clock });
+    expect(cardBefore.ownedSystems).toEqual([
+      expect.objectContaining({ code: "handoff-sys-def", name: "Handoff Sys Def" }),
+    ]);
+    expect(cardBefore.owns.filter((o) => !o.inherited).map((o) => o.id)).toEqual([
+      Number(directEnt.id),
+    ]);
+
+    await offboardPerson(
+      db,
+      adminActor,
+      Number(leaver.personId),
+      {
+        justification: "Default ownership handoff",
+        ownershipTransfer: { defaultToPersonId: Number(successor.personId) },
+      },
+      { clock, outbox, connectorSchemas },
+    );
+
+    const leaverSysOwners = await db
+      .selectFrom("system_owner")
+      .selectAll()
+      .where("person_id", "=", leaver.personId)
+      .execute();
+    const leaverEntOwners = await db
+      .selectFrom("entitlement_owner")
+      .selectAll()
+      .where("person_id", "=", leaver.personId)
+      .execute();
+    expect(leaverSysOwners).toHaveLength(0);
+    expect(leaverEntOwners).toHaveLength(0);
+
+    const successorCard = await getPersonCard(db, adminActor, Number(successor.personId), {
+      clock,
+    });
+    expect(successorCard.ownedSystems?.map((s) => s.code)).toContain("handoff-sys-def");
+    expect(successorCard.owns.some((o) => o.id === Number(directEnt.id) && !o.inherited)).toBe(
+      true,
+    );
+    expect(successorCard.owns.some((o) => o.id === Number(dedicatedSysEnt.id) && o.inherited)).toBe(
+      true,
+    );
+
+    const auditEvent = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+      .where("object_id", "=", leaver.personId)
+      .executeTakeFirstOrThrow();
+    const details = auditEvent.details as Record<string, unknown>;
+    expect(details.ownerlessEntitlementIds).toEqual([]);
+    expect(details.transferredSystemOwnerships).toEqual([
+      {
+        systemId: Number(dedicatedSys.id),
+        systemCode: "handoff-sys-def",
+        systemName: "Handoff Sys Def",
+        toPersonId: Number(successor.personId),
+        toPersonLogin: "handoff.default.next",
+        toPersonName: "Handoff Default Next",
+      },
+    ]);
+    expect(details.transferredEntitlementOwnerships).toEqual([
+      {
+        entitlementId: Number(directEnt.id),
+        entitlementCode: "handoff-direct-def",
+        entitlementName: "Handoff Direct Def",
+        systemCode: "passive",
+        toPersonId: Number(successor.personId),
+        toPersonLogin: "handoff.default.next",
+        toPersonName: "Handoff Default Next",
+      },
+    ]);
+  });
+
+  it("supports per-system and per-entitlement handoff, handles existing co-owners without duplicates, and leaves unselected items ownerless", async () => {
+    const leaver = await createPersonWithUser({
+      login: "handoff.per.leaver",
+      fullName: "Handoff Per Leaver",
+      email: "handoff.per.leaver@example.com",
+    });
+    const coOwner = await createPersonWithUser({
+      login: "handoff.per.coowner",
+      fullName: "Handoff Per CoOwner",
+      email: "handoff.per.coowner@example.com",
+    });
+    const entNext = await createPersonWithUser({
+      login: "handoff.per.entnext",
+      fullName: "Handoff Per EntNext",
+      email: "handoff.per.entnext@example.com",
+    });
+
+    const sysA = await db
+      .insertInto("target_system")
+      .values({
+        code: "handoff-sys-a",
+        name: "Handoff Sys A",
+        connector_type: "gitlab",
+        mark: 2,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const sysB = await db
+      .insertInto("target_system")
+      .values({
+        code: "handoff-sys-b",
+        name: "Handoff Sys B",
+        connector_type: "gitlab",
+        mark: 3,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const sysAEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: sysA.id,
+        code: "handoff-sys-a-ent",
+        name: "Handoff Sys A Ent",
+        external_ref: { object: "group:a" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const sysBEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: sysB.id,
+        code: "handoff-sys-b-ent",
+        name: "Handoff Sys B Ent",
+        external_ref: { object: "group:b" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const directEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: passiveSystemId,
+        code: "handoff-direct-per",
+        name: "Handoff Direct Per",
+        external_ref: { object: "group:direct-per" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // coOwner already co-owns sysA and directEnt? Put coOwner on sysA to test ON CONFLICT DO NOTHING.
+    await db
+      .insertInto("system_owner")
+      .values([
+        { system_id: sysA.id, person_id: leaver.personId },
+        { system_id: sysA.id, person_id: coOwner.personId },
+        { system_id: sysB.id, person_id: leaver.personId },
+      ])
+      .execute();
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: directEnt.id, person_id: leaver.personId },
+        { entitlement_id: directEnt.id, person_id: entNext.personId },
+      ])
+      .execute();
+
+    await offboardPerson(
+      db,
+      adminActor,
+      Number(leaver.personId),
+      {
+        justification: "Selective handoff",
+        ownershipTransfer: {
+          systems: [{ systemCode: "handoff-sys-a", toPersonId: Number(coOwner.personId) }],
+          entitlements: [
+            { entitlementId: Number(directEnt.id), toPersonId: Number(entNext.personId) },
+          ],
+        },
+      },
+      { clock, outbox, connectorSchemas },
+    );
+
+    const sysAOwners = await db
+      .selectFrom("system_owner")
+      .select("person_id")
+      .where("system_id", "=", sysA.id)
+      .execute();
+    expect(sysAOwners.map((r) => r.person_id)).toEqual([coOwner.personId]);
+
+    const sysBOwners = await db
+      .selectFrom("system_owner")
+      .select("person_id")
+      .where("system_id", "=", sysB.id)
+      .execute();
+    expect(sysBOwners).toHaveLength(0);
+
+    const directOwners = await db
+      .selectFrom("entitlement_owner")
+      .select("person_id")
+      .where("entitlement_id", "=", directEnt.id)
+      .execute();
+    expect(directOwners.map((r) => r.person_id)).toEqual([entNext.personId]);
+
+    const auditEvent = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+      .where("object_id", "=", leaver.personId)
+      .executeTakeFirstOrThrow();
+    const details = auditEvent.details as Record<string, unknown>;
+    expect(details.ownerlessEntitlementIds).toEqual([Number(sysBEnt.id)]);
+    expect(details.ownerlessEntitlementIds).not.toContain(Number(sysAEnt.id));
+    expect(details.ownerlessEntitlementIds).not.toContain(Number(directEnt.id));
+    expect(details.transferredSystemOwnerships).toHaveLength(1);
+    expect(details.transferredEntitlementOwnerships).toHaveLength(1);
+  });
+
+  it("fails closed on invalid ownership transfer recipients, duplicates, and non-owned resources without mutating state", async () => {
+    const leaver = await createPersonWithUser({
+      login: "handoff.fail.leaver",
+      fullName: "Handoff Fail Leaver",
+      email: "handoff.fail.leaver@example.com",
+    });
+    const activePerson = await createPersonWithUser({
+      login: "handoff.fail.active",
+      fullName: "Handoff Fail Active",
+      email: "handoff.fail.active@example.com",
+    });
+    const disabledPerson = await db
+      .insertInto("person")
+      .values({
+        login: "handoff.fail.disabled",
+        full_name: "Handoff Fail Disabled",
+        email: "handoff.fail.disabled@example.com",
+        kind: "employee",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const mergedPerson = await db
+      .insertInto("person")
+      .values({
+        login: "handoff.fail.merged",
+        full_name: "Handoff Fail Merged",
+        email: null,
+        kind: "legacy",
+        status: "disabled",
+        disabled_at: clock.now(),
+        merged_into: activePerson.personId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const pendingPerson = await db
+      .insertInto("person")
+      .values({
+        login: "handoff.fail.pending",
+        full_name: "Handoff Fail Pending",
+        email: "handoff.fail.pending@example.com",
+        kind: "employee",
+        status: "pending",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const ownedSys = await db
+      .insertInto("target_system")
+      .values({
+        code: "handoff-fail-sys",
+        name: "Handoff Fail Sys",
+        connector_type: "gitlab",
+        mark: 4,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const inheritedEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: ownedSys.id,
+        code: "handoff-fail-inherited",
+        name: "Handoff Fail Inherited",
+        external_ref: { object: "group:fail-inherited" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: ownedSys.id, person_id: leaver.personId })
+      .execute();
+
+    // Self transfer
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Self transfer",
+          ownershipTransfer: { defaultToPersonId: Number(leaver.personId) },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // Disabled recipient
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Disabled recipient",
+          ownershipTransfer: { defaultToPersonId: Number(disabledPerson.id) },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "person_disabled" } });
+
+    // Merged recipient
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Merged recipient",
+          ownershipTransfer: { defaultToPersonId: Number(mergedPerson.id) },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "person_merged" } });
+
+    // Pending recipient
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Pending recipient",
+          ownershipTransfer: { defaultToPersonId: Number(pendingPerson.id) },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // Unknown recipient
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Unknown recipient",
+          ownershipTransfer: { defaultToPersonId: 999_999_991 },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // Duplicate systemCode
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Duplicate system",
+          ownershipTransfer: {
+            systems: [
+              { systemCode: "handoff-fail-sys", toPersonId: Number(activePerson.personId) },
+              { systemCode: "handoff-fail-sys", toPersonId: Number(activePerson.personId) },
+            ],
+          },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // System not owned by leaver
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Unowned system",
+          ownershipTransfer: {
+            systems: [{ systemCode: "gitlab", toPersonId: Number(activePerson.personId) }],
+          },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // Entitlement only inherited via system_owner, not directly owned
+    await expect(
+      offboardPerson(
+        db,
+        adminActor,
+        Number(leaver.personId),
+        {
+          justification: "Inherited entitlement",
+          ownershipTransfer: {
+            entitlements: [
+              { entitlementId: Number(inheritedEnt.id), toPersonId: Number(activePerson.personId) },
+            ],
+          },
+        },
+        { clock, outbox, connectorSchemas },
+      ),
+    ).rejects.toMatchObject({ code: "validation" });
+
+    // Verify leaver is still active and still owns the system (no partial mutation)
+    const leaverRow = await db
+      .selectFrom("person")
+      .select("status")
+      .where("id", "=", leaver.personId)
+      .executeTakeFirstOrThrow();
+    expect(leaverRow.status).toBe("active");
+
+    const stillOwned = await db
+      .selectFrom("system_owner")
+      .select("person_id")
+      .where("system_id", "=", ownedSys.id)
+      .execute();
+    expect(stillOwned.map((r) => r.person_id)).toEqual([leaver.personId]);
+
+    const auditCount = await db
+      .selectFrom("audit_event")
+      .select((eb) => eb.fn.count<string>("id").as("cnt"))
+      .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+      .where("object_id", "=", leaver.personId)
+      .executeTakeFirstOrThrow();
+    expect(Number(auditCount.cnt)).toBe(0);
   });
 });

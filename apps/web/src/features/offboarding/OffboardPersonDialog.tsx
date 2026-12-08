@@ -1,14 +1,39 @@
 import type { PersonCard } from "@dopusk/contract";
 import { selectPlural } from "@dopusk/i18n";
-import { Button, FormDialog, TextField, useToast } from "@dopusk/ui";
+import {
+  Button,
+  FilterSelect,
+  FormDialog,
+  SelectField,
+  type SelectOption,
+  SystemMark,
+  TextField,
+  useToast,
+} from "@dopusk/ui";
 import { useForm } from "@tanstack/react-form";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { grantKeys, offboardPersonMutationOptions, peopleKeys, requestKeys } from "../../services";
-import { computeOffboardingConsequences } from "./offboardingHelpers";
+import {
+  catalogKeys,
+  grantKeys,
+  offboardPersonMutationOptions,
+  peopleKeys,
+  peopleListQueryOptions,
+  requestKeys,
+  systemKeys,
+} from "../../services";
+import {
+  buildOffboardingOwnershipTransfer,
+  computeOffboardingConsequences,
+  computeUniformTransferSelection,
+  getOffboardingOwnedItems,
+  hasOwnershipTransferSelections,
+  OWNERSHIP_MIXED_VALUE,
+  OWNERSHIP_NONE_VALUE,
+} from "./offboardingHelpers";
 
 export interface OffboardPersonDialogProps {
   open: boolean;
@@ -30,9 +55,73 @@ export function OffboardPersonDialog({
 
   const [serverError, setServerError] = useState<string | null>(null);
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
+  const [systemRecipients, setSystemRecipients] = useState<Record<string, string>>({});
+  const [entitlementRecipients, setEntitlementRecipients] = useState<Record<number, string>>({});
 
   const { person } = card;
   const consequences = useMemo(() => computeOffboardingConsequences(card), [card]);
+  const ownership = useMemo(() => getOffboardingOwnedItems(card), [card]);
+
+  const peopleQuery = useQuery({
+    ...peopleListQueryOptions({ status: "active", limit: 100 }),
+    enabled: open && ownership.hasOwnership,
+  });
+
+  const candidatePeople = useMemo(
+    () =>
+      (peopleQuery.data?.items ?? []).filter(
+        (item) => item.status === "active" && !item.mergedInto && item.id !== person.id,
+      ),
+    [peopleQuery.data?.items, person.id],
+  );
+
+  const recipientOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: OWNERSHIP_NONE_VALUE, label: t("offboarding.dialog.ownershipDoNotTransfer") },
+      ...candidatePeople.map((candidate) => ({
+        value: String(candidate.id),
+        label: `${candidate.fullName} (${candidate.login})`,
+      })),
+    ],
+    [candidatePeople, t],
+  );
+
+  const bulkValue = useMemo(
+    () =>
+      computeUniformTransferSelection(
+        ownership.systems,
+        ownership.directEntitlements,
+        systemRecipients,
+        entitlementRecipients,
+      ),
+    [ownership.systems, ownership.directEntitlements, systemRecipients, entitlementRecipients],
+  );
+
+  const bulkOptions = useMemo<SelectOption[]>(
+    () =>
+      bulkValue === OWNERSHIP_MIXED_VALUE
+        ? [
+            { value: OWNERSHIP_MIXED_VALUE, label: t("offboarding.dialog.ownershipMixed") },
+            ...recipientOptions,
+          ]
+        : recipientOptions,
+    [bulkValue, recipientOptions, t],
+  );
+
+  const handleTransferAllChange = (next: string) => {
+    if (next === OWNERSHIP_MIXED_VALUE) return;
+    setDiscardPromptOpen(false);
+    const nextSystems: Record<string, string> = {};
+    for (const sys of ownership.systems) {
+      nextSystems[sys.code] = next;
+    }
+    const nextEntitlements: Record<number, string> = {};
+    for (const ent of ownership.directEntitlements) {
+      nextEntitlements[ent.id] = next;
+    }
+    setSystemRecipients(nextSystems);
+    setEntitlementRecipients(nextEntitlements);
+  };
 
   const formSchema = useMemo(
     () =>
@@ -70,14 +159,25 @@ export function OffboardPersonDialog({
       setServerError(null);
       setDiscardPromptOpen(false);
       try {
+        const ownershipTransfer = buildOffboardingOwnershipTransfer(
+          ownership.systems,
+          ownership.directEntitlements,
+          systemRecipients,
+          entitlementRecipients,
+        );
         await offboardMutation.mutateAsync({
           id: person.id,
-          body: { justification: value.justification.trim() },
+          body: {
+            justification: value.justification.trim(),
+            ...(ownershipTransfer ? { ownershipTransfer } : {}),
+          },
         });
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: peopleKeys.all }),
           queryClient.invalidateQueries({ queryKey: grantKeys.all }),
           queryClient.invalidateQueries({ queryKey: requestKeys.all }),
+          queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
+          queryClient.invalidateQueries({ queryKey: systemKeys.all }),
         ]);
         onOpenChange(false);
         toast.showSuccess(t("offboarding.toastStarted", { person: person.fullName }));
@@ -94,6 +194,8 @@ export function OffboardPersonDialog({
     wasOpenRef.current = open;
     if (justOpened) {
       form.reset({ justification: "", confirmLogin: "" });
+      setSystemRecipients({});
+      setEntitlementRecipients({});
       setServerError(null);
       setDiscardPromptOpen(false);
     }
@@ -102,7 +204,10 @@ export function OffboardPersonDialog({
   const requestClose = () => {
     if (offboardMutation.isPending) return;
     const values = form.state.values;
-    const isDirty = values.justification.trim().length > 0 || values.confirmLogin.length > 0;
+    const isDirty =
+      values.justification.trim().length > 0 ||
+      values.confirmLogin.length > 0 ||
+      hasOwnershipTransferSelections(systemRecipients, entitlementRecipients);
     if (isDirty) {
       setDiscardPromptOpen(true);
       return;
@@ -113,6 +218,8 @@ export function OffboardPersonDialog({
   const confirmForceClose = () => {
     setDiscardPromptOpen(false);
     form.reset({ justification: "", confirmLogin: "" });
+    setSystemRecipients({});
+    setEntitlementRecipients({});
     setServerError(null);
     onOpenChange(false);
   };
@@ -185,6 +292,107 @@ export function OffboardPersonDialog({
           <span>{grantsLine}</span>
           <span className="sm mu">{t("offboarding.dialog.requestsCancelled")}</span>
         </div>
+
+        {ownership.hasOwnership ? (
+          <div className="sunk col p-ui-12 gap-ui-12">
+            <div className="col gap-ui-4">
+              <span className="b">{t("offboarding.dialog.ownershipTitle")}</span>
+              <span className="sm mu">{t("offboarding.dialog.ownershipHint")}</span>
+            </div>
+
+            {peopleQuery.isPending ? (
+              <span className="sm mu">{t("offboarding.dialog.ownershipLoading")}</span>
+            ) : peopleQuery.isError ? (
+              <p className="hint err-tx" role="alert">
+                {t("offboarding.dialog.ownershipLoadError")}
+              </p>
+            ) : candidatePeople.length === 0 ? (
+              <span className="sm mu">{t("offboarding.dialog.ownershipNoCandidates")}</span>
+            ) : (
+              <div className="col gap-ui-12">
+                {ownership.totalCount > 1 ? (
+                  <SelectField
+                    id="offboard-transfer-all"
+                    label={t("offboarding.dialog.ownershipAllLabel")}
+                    options={bulkOptions}
+                    value={bulkValue}
+                    compact
+                    onValueChange={handleTransferAllChange}
+                  />
+                ) : null}
+
+                {ownership.systems.length > 0 ? (
+                  <div className="col gap-ui-8">
+                    <span className="lab">{t("offboarding.dialog.ownershipSystemsHeading")}</span>
+                    {ownership.systems.map((sys) => (
+                      <div key={sys.code} className="row gap-ui-8 justify-between flex-wrap">
+                        <div className="row gap-ui-8 min-w-0 flex-1">
+                          <SystemMark
+                            name={sys.name}
+                            code={sys.code}
+                            mark={sys.mark}
+                            iconAt={sys.iconAt}
+                            size={24}
+                          />
+                          <span className="b cut">{sys.name}</span>
+                        </div>
+                        <FilterSelect
+                          id={`offboard-transfer-system-${sys.code}`}
+                          ariaLabel={t("offboarding.dialog.ownershipRecipientAria", {
+                            item: sys.name,
+                          })}
+                          options={recipientOptions}
+                          value={systemRecipients[sys.code] ?? OWNERSHIP_NONE_VALUE}
+                          onValueChange={(next) => {
+                            setDiscardPromptOpen(false);
+                            setSystemRecipients((prev) => ({ ...prev, [sys.code]: next }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {ownership.directEntitlements.length > 0 ? (
+                  <div className="col gap-ui-8">
+                    <span className="lab">
+                      {t("offboarding.dialog.ownershipEntitlementsHeading")}
+                    </span>
+                    {ownership.directEntitlements.map((ent) => (
+                      <div key={ent.id} className="row gap-ui-8 justify-between flex-wrap">
+                        <div className="row gap-ui-8 min-w-0 flex-1">
+                          <SystemMark
+                            name={ent.system.name}
+                            code={ent.system.code}
+                            mark={ent.system.mark}
+                            iconAt={ent.system.iconAt}
+                            size={24}
+                          />
+                          <div className="col min-w-0 flex-1">
+                            <span className="b cut">{ent.name}</span>
+                            <span className="sm mu cut">{ent.system.name}</span>
+                          </div>
+                        </div>
+                        <FilterSelect
+                          id={`offboard-transfer-entitlement-${ent.id}`}
+                          ariaLabel={t("offboarding.dialog.ownershipRecipientAria", {
+                            item: ent.name,
+                          })}
+                          options={recipientOptions}
+                          value={entitlementRecipients[ent.id] ?? OWNERSHIP_NONE_VALUE}
+                          onValueChange={(next) => {
+                            setDiscardPromptOpen(false);
+                            setEntitlementRecipients((prev) => ({ ...prev, [ent.id]: next }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
 
         <form.Field name="justification">
           {(field) => {

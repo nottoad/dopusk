@@ -53,4 +53,17 @@ export const metrics = {
   "metrics.errorTitle": "Не\u00a0удалось загрузить отчёт",
   "metrics.footerNote":
     "Значения «до» хранятся в\u00a0адресе страницы, сравнение можно отправить ссылкой.",
+  "metrics.kpi.aria": "Ключевые показатели",
+  "metrics.kpi.noBaseline": "Базовое значение не\u00a0задано",
+  "metrics.kpi.vsBaseline": "{delta} к\u00a0базовому значению",
+  "metrics.kpi.ratio": "{part} из\u00a0{total}",
+  "metrics.kpi.catalogChanges": "Изменения каталога: {count}",
+  "metrics.chart.durations": "Сроки",
+  "metrics.chart.durationsEmpty": "За\u00a0этот период нет завершённых заявок или отзывов",
+  "metrics.chart.driftEmpty": "За\u00a0этот период расхождений нет",
+  "metrics.chart.driftAria":
+    "Расхождения по\u00a0неделям\u00a0· недель: {weeks}\u00a0· расхождений: {total}",
+  "metrics.chart.weekTitle":
+    "Неделя с\u00a0{date}\u00a0· лишнее право: {extra}\u00a0· отсутствующее право: {missing}\u00a0· настройки группы: {object}",
+  "metrics.chart.baselineTitle": "До: {value}",
 } as const;

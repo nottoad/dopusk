@@ -44,10 +44,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` assigns or removes `admin` when the web panel cannot be used (for example, when no administrator is left).
 - `reactivate` restores a mistakenly offboarded person to `active`, unblocks dopusk sign-in, and queues a task that enables each external account dopusk disabled in Keycloak and GitLab (the same transaction as the status change; the disabled flag clears when the task succeeds). Systems whose connector cannot enable accounts only have the flag cleared in dopusk. A GitLab account blocked by LDAP or banned is not unblocked and its task fails with a reason. It does **not** restore revoked grants: submit new access requests.
+- `login-link` issues a short-lived, single-use emergency sign-in URL for an active, unblocked `admin` user when the only configured OIDC sign-in provider is unavailable (no local passwords are stored or used):
+  1. Run `dopusk admin login-link <email-or-login>` (optional `--ttl` from `1` to `60` minutes, default `10`; optional `--origin` to override `app.baseUrl`).
+  2. Open the printed `/login#login-link=...` URL in your browser (the token travels in the URL fragment so it stays out of HTTP server/proxy logs and `Referer` headers) and click **Sign in** to exchange the token via `POST /api/auth/login-link` for a regular panel session.
+  3. Issuing a new link invalidates any prior unused links for the same administrator. Both issuance (`admin.login_link_issued` + `cli.command`) and redemption or failure (`admin.login_link_used` + `admin.sign_in` or `admin.login_link_failed`) are recorded in the audit log without storing or logging the plaintext token.
 
 ## Initial setup
 
@@ -346,7 +351,7 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
-For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN`, and ends its sessions. To allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role.
+For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage
@@ -776,6 +781,14 @@ Follow the service client setup in [ADR-0002](adr/0002-keycloak-service-client.m
 
 > [!NOTE]
 > Rotating the OIDC sign-in client secret (`DOPUSK_OIDC_CLIENT_SECRET`) or session secret (`DOPUSK_AUTH_SECRET`) affects `api`, not `worker`: update the Secret and restart `api`.
+
+### Setup credentials of `keycloak-setup`
+
+`dopusk keycloak-setup` signs in to the `master` realm as an administrator (`DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD`) or as a client created for it (`DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET`), never both; the client and its rights are described in [Installing dopusk, step 2](INSTALL.md#2-keycloak-realm). These credentials go to the Secret of the Job alone, never to the Secrets of `api`, `worker` or `migrate`. To rotate the secret of the setup client:
+
+1. In the `master` realm of Keycloak, open the setup client -> **Credentials** and regenerate (or add a new) client secret. The client keeps the `admin` role on its service account and the `kc-admin-api` client scope; a new client needs both.
+2. Store the new secret under the key mapped to `DOPUSK_KC_SETUP_CLIENT_SECRET` and update the Secret of the Job.
+3. Delete the Job and apply it again with `--dry-run`: the plan prints only when the sign-in succeeded, and nothing is written.
 
 ### SSH CA key rotation
 

@@ -40,49 +40,54 @@ export function SnapshotData({
 
   const formattedTime = hasSnapshot ? formatTime(snapshotAt, locale) : "";
 
-  const hasSecondRow = Boolean((isRefreshing && !onRefresh) || errorText || errorCode || onRefresh);
+  const hasStatusOrError = Boolean((isRefreshing && !onRefresh) || errorText || errorCode);
+
+  const primaryRow = (
+    <div className="row gap-ui-8 items-center flex-wrap">
+      {hasSnapshot ? (
+        <span className={isStale ? "sm st warn whitespace-nowrap" : "sm mu whitespace-nowrap"}>
+          {t("common.dataAsOf", { time: formattedTime })}
+        </span>
+      ) : (
+        <span className="sm mu whitespace-nowrap">{t("common.noDataYet")}</span>
+      )}
+
+      {isStale ? <Tag tone="warn">{t("common.snapshotOlder")}</Tag> : null}
+
+      {onRefresh ? (
+        <Button
+          variant="tertiary"
+          size="sm"
+          className="inline"
+          aria-label={refreshAriaLabel}
+          busy={isRefreshing}
+          busyLabel={t("common.sending")}
+          onClick={onRefresh}
+        >
+          {t("common.refresh")}
+        </Button>
+      ) : null}
+    </div>
+  );
+
+  if (!hasStatusOrError) {
+    return primaryRow;
+  }
 
   return (
     <div className="col gap-ui-4 items-start">
+      {primaryRow}
       <div className="row gap-ui-8 flex-wrap">
-        {hasSnapshot ? (
-          <span className={isStale ? "sm st warn whitespace-nowrap" : "sm mu whitespace-nowrap"}>
-            {t("common.dataAsOf", { time: formattedTime })}
+        {isRefreshing && !onRefresh ? (
+          <StatusBadge label={t("common.sending")} tone="now" shape="progress" />
+        ) : null}
+
+        {errorText || errorCode ? (
+          <span className="sm st err">
+            {errorText ?? (errorCode ? getReasonText(locale, "connector", errorCode) : "")}
           </span>
-        ) : (
-          <span className="sm mu whitespace-nowrap">{t("common.noDataYet")}</span>
-        )}
-
-        {isStale ? <Tag tone="warn">{t("common.snapshotOlder")}</Tag> : null}
+        ) : null}
       </div>
-
-      {hasSecondRow ? (
-        <div className="row gap-ui-8 flex-nowrap">
-          {isRefreshing && !onRefresh ? (
-            <StatusBadge label={t("common.sending")} tone="now" shape="progress" />
-          ) : null}
-
-          {errorText || errorCode ? (
-            <span className="sm st err">
-              {errorText ?? (errorCode ? getReasonText(locale, "connector", errorCode) : "")}
-            </span>
-          ) : null}
-
-          {onRefresh ? (
-            <Button
-              variant="tertiary"
-              size="sm"
-              className="inline"
-              aria-label={refreshAriaLabel}
-              busy={isRefreshing}
-              busyLabel={t("common.sending")}
-              onClick={onRefresh}
-            >
-              {t("common.refresh")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }

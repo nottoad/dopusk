@@ -271,6 +271,25 @@ ALTER TABLE public.access_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY
 
 
 --
+-- Name: admin_login_token; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.admin_login_token (
+    id uuid NOT NULL,
+    user_id text NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_by text NOT NULL,
+    CONSTRAINT admin_login_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '01:00:00'::interval)))),
+    CONSTRAINT admin_login_token_check1 CHECK (((used_at IS NULL) OR (isfinite(used_at) AND (used_at >= created_at)))),
+    CONSTRAINT admin_login_token_created_by_check CHECK ((btrim(created_by) <> ''::text)),
+    CONSTRAINT admin_login_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_token; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1037,6 +1056,22 @@ ALTER TABLE ONLY public.access_grant
 
 
 --
+-- Name: admin_login_token admin_login_token_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: admin_login_token admin_login_token_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: agent_token agent_token_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1410,6 +1445,20 @@ CREATE UNIQUE INDEX access_grant_open_uq ON public.access_grant USING btree (per
 
 
 --
+-- Name: admin_login_token_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_login_token_expires_idx ON public.admin_login_token USING btree (expires_at) WHERE (used_at IS NULL);
+
+
+--
+-- Name: admin_login_token_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_login_token_user_idx ON public.admin_login_token USING btree (user_id);
+
+
+--
 -- Name: agent_token_auth_user_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1704,6 +1753,14 @@ ALTER TABLE ONLY public.access_grant
 
 ALTER TABLE ONLY public.access_grant
     ADD CONSTRAINT access_grant_request_item_id_fkey FOREIGN KEY (request_item_id) REFERENCES public.request_item(id);
+
+
+--
+-- Name: admin_login_token admin_login_token_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.auth_user(id) ON DELETE CASCADE;
 
 
 --
@@ -2123,6 +2180,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_grant TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.access_grant_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE admin_login_token; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.admin_login_token TO dopusk_app;
 
 
 --

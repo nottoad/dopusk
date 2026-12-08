@@ -38,6 +38,9 @@ auth:
   identitySystem: "keycloak"
   sessionLifetime: "12h"
 
+# Connected systems. The type decides which connection and secret keys are accepted; see README.md.
+# GitLab connection.scope: groups and projects name individual targets, groupTrees names a group with all its
+# subgroups, and treeProjects: true adds the projects of those groups.
 systems: []
 
 lifecycle:
@@ -84,6 +87,10 @@ secrets:
   worker:
     existingSecret: "dopusk-worker-secrets"
     databaseUrlKey: "DOPUSK_DATABASE_URL"
+    # Every name under systems[].secrets is read from secrets.worker.existingSecret under the same key and passed to
+    # worker only. Map a name here when its value lives in another Secret or under another key. A VPN system names
+    # agentClientKeyEnv, plus openvpnCaKeyEnv, openvpnTlsCryptKeyEnv and the optional openvpnCaKeyPassphraseEnv when it
+    # has an OpenVPN endpoint; a Kubernetes system names tokenEnv.
     connectorKeys: {}
     # SMTP credentials, passed to worker only while notify.email.enabled is true.
     smtp:
@@ -253,6 +260,7 @@ networkPolicy:
     #       - 587
     #     ipBlock:
     #       cidr: 203.0.113.25/32
+    # A VPN system needs connection.agentUrl reachable from worker, a Kubernetes system its connection.server.
     egress:
       - ports:
           - 443

@@ -2,6 +2,10 @@
 
 Short guide for employees and resource owners. For administration and catalog setup, see [ADMIN.md](ADMIN.md).
 
+English · [Русский](ru/USER.md) · [简体中文](zh/USER.md) · [日本語](ja/USER.md)
+
+---
+
 ## Sign in and profile
 
 Sign in through your organization's identity provider (**Sign in with SSO**): dopusk stores no passwords of its own. On first sign-in your UI language comes from your browser (`Accept-Language`) or the installation default; use the controls at the bottom of the sidebar to switch between `RU` and `EN` and choose the light, dark, or system theme. Your choices are saved in your profile.

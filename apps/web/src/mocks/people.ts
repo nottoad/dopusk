@@ -1,6 +1,7 @@
 import type {
   LinkExternalAccountBody,
   OffboardingProgress,
+  OffboardOwnershipTransfer,
   PersonCard,
   PersonDirectoryItem,
 } from "@dopusk/contract";
@@ -191,6 +192,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
           inherited: false,
         },
       ],
+      ownedSystems: [],
       grants: [
         createPersonGrant({
           id: 101,
@@ -490,6 +492,7 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
             },
           ]
         : [],
+    ownedSystems: item.id === 2 ? [gitlabSystem] : [],
     grants: baseGrants,
     history: [
       createPersonHistoryEntry({
@@ -915,7 +918,10 @@ export const devPeopleHandlers = [
       return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
     }
 
-    const body = (await request.json().catch(() => ({}))) as { justification?: string };
+    const body = (await request.json().catch(() => ({}))) as {
+      justification?: string;
+      ownershipTransfer?: OffboardOwnershipTransfer;
+    };
     const justification = body.justification?.trim() ?? "";
     if (!justification) {
       return HttpResponse.json(
@@ -924,6 +930,110 @@ export const devPeopleHandlers = [
         }),
         { status: 400 },
       );
+    }
+
+    const transfer = body.ownershipTransfer;
+    if (transfer) {
+      const recipientIds = new Set<number>();
+      if (transfer.defaultToPersonId !== undefined) recipientIds.add(transfer.defaultToPersonId);
+      for (const entry of transfer.systems ?? []) recipientIds.add(entry.toPersonId);
+      for (const entry of transfer.entitlements ?? []) recipientIds.add(entry.toPersonId);
+
+      for (const recipientId of recipientIds) {
+        if (recipientId === id) {
+          return HttpResponse.json(
+            createErrorEnvelope("validation", {
+              details: {
+                issues: [
+                  {
+                    path: "ownershipTransfer",
+                    message: "Recipient must differ from the offboarded person",
+                  },
+                ],
+              },
+            }),
+            { status: 422 },
+          );
+        }
+        const recipientCard = getOrCreateCard(recipientId);
+        if (!recipientCard) {
+          return HttpResponse.json(
+            createErrorEnvelope("validation", {
+              details: {
+                issues: [{ path: "ownershipTransfer", message: `Person ${recipientId} not found` }],
+              },
+            }),
+            { status: 422 },
+          );
+        }
+        if (recipientCard.person.mergedInto) {
+          return HttpResponse.json(
+            createErrorEnvelope("conflict", {
+              details: { reason: "person_merged", personId: recipientId },
+            }),
+            { status: 409 },
+          );
+        }
+        if (recipientCard.person.status === "disabled") {
+          return HttpResponse.json(
+            createErrorEnvelope("conflict", {
+              details: { reason: "person_disabled", personId: recipientId },
+            }),
+            { status: 409 },
+          );
+        }
+        if (recipientCard.person.status !== "active") {
+          return HttpResponse.json(
+            createErrorEnvelope("validation", {
+              details: {
+                issues: [
+                  {
+                    path: "ownershipTransfer",
+                    message: `Person ${recipientCard.person.login} is not active`,
+                  },
+                ],
+              },
+            }),
+            { status: 422 },
+          );
+        }
+      }
+
+      const systemMap = new Map(
+        (transfer.systems ?? []).map((entry) => [entry.systemCode, entry.toPersonId]),
+      );
+      const entMap = new Map(
+        (transfer.entitlements ?? []).map((entry) => [entry.entitlementId, entry.toPersonId]),
+      );
+
+      for (const ownedSys of card.ownedSystems ?? []) {
+        const toPersonId = systemMap.get(ownedSys.code) ?? transfer.defaultToPersonId;
+        if (toPersonId === undefined) continue;
+        const recipientCard = getOrCreateCard(toPersonId);
+        if (!recipientCard) continue;
+        const existingSystems = recipientCard.ownedSystems ?? [];
+        const nextOwnedSystems = existingSystems.some((s) => s.code === ownedSys.code)
+          ? existingSystems
+          : [...existingSystems, ownedSys];
+        statefulCards.set(toPersonId, {
+          ...recipientCard,
+          ownedSystems: nextOwnedSystems,
+        });
+      }
+
+      for (const ownedEnt of card.owns.filter((entry) => !entry.inherited)) {
+        const toPersonId = entMap.get(ownedEnt.id) ?? transfer.defaultToPersonId;
+        if (toPersonId === undefined) continue;
+        const recipientCard = getOrCreateCard(toPersonId);
+        if (!recipientCard) continue;
+        const nextOwns = recipientCard.owns.some((o) => o.id === ownedEnt.id)
+          ? recipientCard.owns
+          : [...recipientCard.owns, { ...ownedEnt, inherited: false }];
+        statefulCards.set(toPersonId, {
+          ...recipientCard,
+          owns: nextOwns,
+        });
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -955,6 +1065,8 @@ export const devPeopleHandlers = [
     offboardPollStep.set(id, 0);
     statefulCards.set(id, {
       ...card,
+      owns: [],
+      ownedSystems: [],
       person: {
         ...card.person,
         status: "disabled",

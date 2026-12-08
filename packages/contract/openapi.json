@@ -120,6 +120,160 @@
         "operationId": "getApiAuthProviders"
       }
     },
+    "/api/auth/login-link": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "postApiAuthLogin-link"
+      }
+    },
     "/api/auth/*": {
       "get": {
         "responses": {
@@ -2033,6 +2187,31 @@
                               "rank"
                             ],
                             "additionalProperties": false
+                          },
+                          "location": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "group",
+                                  "project",
+                                  "team",
+                                  "repo",
+                                  "role",
+                                  "database",
+                                  "other"
+                                ]
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -2545,6 +2724,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -3404,6 +3608,31 @@
                             ],
                             "additionalProperties": false
                           },
+                          "location": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "group",
+                                  "project",
+                                  "team",
+                                  "repo",
+                                  "role",
+                                  "database",
+                                  "other"
+                                ]
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
                           "covered": {
                             "type": "object",
                             "properties": {
@@ -3980,6 +4209,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -5182,6 +5436,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -6455,6 +6734,31 @@
                       ],
                       "additionalProperties": false
                     },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
                     "covered": {
                       "type": "object",
                       "properties": {
@@ -7203,6 +7507,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -7960,6 +8289,31 @@
                         "app",
                         "role",
                         "rank"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "project",
+                            "team",
+                            "repo",
+                            "role",
+                            "database",
+                            "other"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "path"
                       ],
                       "additionalProperties": false
                     },
@@ -22768,6 +23122,38 @@
                         "additionalProperties": false
                       }
                     },
+                    "ownedSystems": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "mark": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 11
+                          },
+                          "iconAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "name",
+                          "mark"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "accessVisible": {
                       "type": "boolean"
                     },
@@ -26537,6 +26923,62 @@
                   "justification": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "ownershipTransfer": {
+                    "type": "object",
+                    "properties": {
+                      "defaultToPersonId": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "systems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "systemCode": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "systemCode",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "entitlements": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "entitlementId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -26553,6 +26995,62 @@
                   "justification": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "ownershipTransfer": {
+                    "type": "object",
+                    "properties": {
+                      "defaultToPersonId": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "systems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "systemCode": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "systemCode",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "entitlements": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "entitlementId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -26569,6 +27067,62 @@
                   "justification": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "ownershipTransfer": {
+                    "type": "object",
+                    "properties": {
+                      "defaultToPersonId": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "systems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "systemCode": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "systemCode",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "entitlements": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "entitlementId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -37021,6 +37575,9 @@
                 "admin.bootstrapped",
                 "cli.command",
                 "admin.sign_in",
+                "admin.login_link_issued",
+                "admin.login_link_used",
+                "admin.login_link_failed",
                 "auth_account.linked",
                 "import.applied",
                 "external_account.linked",
@@ -37152,6 +37709,9 @@
                               "admin.bootstrapped",
                               "cli.command",
                               "admin.sign_in",
+                              "admin.login_link_issued",
+                              "admin.login_link_used",
+                              "admin.login_link_failed",
                               "auth_account.linked",
                               "import.applied",
                               "external_account.linked",
@@ -37733,6 +38293,8 @@
                   "domain_not_allowed",
                   "account_not_linked",
                   "membership_required",
+                  "login_link_invalid",
+                  "rate_limited",
                   "own_request",
                   "own_role",
                   "last_admin",

@@ -94,6 +94,10 @@ export {
   type PopoverMenuItem,
 } from "./components/Menu";
 export {
+  PreviewCard,
+  type PreviewCardProps,
+} from "./components/PreviewCard";
+export {
   MiniProgress,
   type ProgressStep,
   ProgressSteps,

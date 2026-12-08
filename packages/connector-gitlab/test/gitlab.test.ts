@@ -612,6 +612,29 @@ describe("GitLab connector", () => {
     ).toBe(true);
   });
 
+  it("accepts oidcUidField sub or login only next to oidcProvider", () => {
+    const withProvider = { baseUrl: "https://git.example.com", oidcProvider: "openid_connect" };
+    for (const oidcUidField of ["sub", "login"] as const) {
+      expect(gitlabConnectionSchema.safeParse({ ...withProvider, oidcUidField }).success).toBe(
+        true,
+      );
+    }
+
+    const unknown = gitlabConnectionSchema.safeParse({ ...withProvider, oidcUidField: "email" });
+    expect(unknown.success).toBe(false);
+
+    const withoutProvider = gitlabConnectionSchema.safeParse({
+      baseUrl: "https://git.example.com",
+      oidcUidField: "login",
+    });
+    expect(withoutProvider.success).toBe(false);
+    if (!withoutProvider.success) {
+      expect(withoutProvider.error.issues.map((issue) => issue.path.join("."))).toEqual([
+        "oidcUidField",
+      ]);
+    }
+  });
+
   it("creates users with configured OIDC provider and extern_uid, skips confirmation, and is idempotent", async () => {
     const stub = makeStub();
     const connector = createGitLabConnector({

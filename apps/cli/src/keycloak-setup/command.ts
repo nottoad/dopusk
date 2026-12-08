@@ -101,6 +101,26 @@ function header(
   ];
 }
 
+function requestAdminToken(config: SetupConfig, fetch: FetchLike): Promise<string> {
+  const auth = config.auth;
+  return auth.kind === "clientCredentials"
+    ? requestClientCredentialsToken({
+        baseUrl: config.baseUrl,
+        realm: "master",
+        clientId: auth.clientId,
+        clientSecret: auth.clientSecret,
+        fetch,
+      })
+    : requestPasswordToken({
+        baseUrl: config.baseUrl,
+        realm: "master",
+        clientId: "admin-cli",
+        username: auth.username,
+        password: auth.password,
+        fetch,
+      });
+}
+
 async function run(
   config: SetupConfig,
   flags: { dryRun: boolean; protectOnly: boolean },
@@ -110,18 +130,7 @@ async function run(
   const admin = new KeycloakAdminClient(
     config.baseUrl,
     config.realm,
-    cachedToken(
-      () =>
-        requestPasswordToken({
-          baseUrl: config.baseUrl,
-          realm: "master",
-          clientId: "admin-cli",
-          username: config.adminUser,
-          password: config.adminPassword,
-          fetch: httpFetch,
-        }),
-      TOKEN_TTL_MS,
-    ),
+    cachedToken(() => requestAdminToken(config, httpFetch), TOKEN_TTL_MS),
     httpFetch,
   );
   const options: SetupPermissionsOptions = {

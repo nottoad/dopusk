@@ -1,4 +1,9 @@
-import { type AppConfig, redactSecrets, scheduleIntervalToCron } from "@dopusk/config";
+import {
+  type AppConfig,
+  redactSecrets,
+  type SystemConfig,
+  scheduleIntervalToCron,
+} from "@dopusk/config";
 import {
   type ConnectionCheck,
   type Connector,
@@ -16,6 +21,7 @@ import {
   type WorkerScheduleRegistration,
 } from "@dopusk/core";
 import type { PgBoss } from "pg-boss";
+import { usesIdentityLogin } from "./accounts";
 import { resolveSystemAndConnector, toTaskError } from "./common";
 import { type FaviconFetchFn, fetchSystemFavicon } from "./favicon";
 
@@ -41,6 +47,10 @@ function connectionNameFormat(
   connection: Readonly<Record<string, unknown>> | undefined,
 ): PersonNameFormat {
   return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
+}
+
+function connectionIdentityAccountField(system: SystemConfig | undefined): "externalId" | "login" {
+  return system && usesIdentityLogin(system) ? "login" : "externalId";
 }
 
 export function registerSnapshotHandlers(
@@ -123,6 +133,7 @@ export function registerSnapshotHandlers(
         objects,
         membersByGroup,
         nameFormat: connectionNameFormat(systemConfig?.connection),
+        identityAccountField: connectionIdentityAccountField(systemConfig),
         observedAt,
         clock: ctx.clock,
         logger: deps.logger,

@@ -46,10 +46,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` 用于在 Web 面板不可用时（例如系统中已无管理员）授予或移除 `admin` 角色。
 - `reactivate` 用于将被误离职人员恢复为 `active` 状态、解除 `dopusk` 登录封锁，并在同一事务中入队任务以重新启用 `dopusk` 在 Keycloak 与 GitLab 中禁用的外部账号（任务成功后清除禁用标记）。对于连接器不支持启用账号的目标系统，仅在 `dopusk` 内部清除禁用标记。在 GitLab 中被 LDAP 封锁或被管理员封禁的账号不会被解除封锁，对应任务会失败并报告原因。该命令**不会**恢复此前已回收的授权：请按需重新提交权限申请。
+- `login-link` 用于在唯一配置的 OIDC 登录提供方不可用时，为处于在职且未被封禁状态的 `admin` 用户签发一个短期、一次性应急登录链接（系统不存储也不使用本地密码）：
+  1. 运行 `dopusk admin login-link <email-or-login>`（可选 `--ttl` 参数，范围 `1` 至 `60` 分钟，默认 `10`；可选 `--origin` 以覆盖 `app.baseUrl`）。
+  2. 在浏览器中打开打印出的 `/login#login-link=...` URL（令牌通过 URL 片段传输，从而避免进入 HTTP 服务器/代理日志及 `Referer` 请求头），然后点击 **Sign in**，通过 `POST /api/auth/login-link` 兑换为常规面板会话。
+  3. 签发新链接会使同一管理员此前所有未使用的旧链接失效。链接签发（`admin.login_link_issued` + `cli.command`）以及兑换成功或失败（`admin.login_link_used` + `admin.sign_in` 或 `admin.login_link_failed`）均会记入审计日志，且绝不存储或记录明文令牌。
 
 ## 初始设置
 
@@ -107,7 +112,7 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
 | **Visibility** | 申请可见性 | `All employees` | `All employees` 或 `Request participants and admins`（控制申请进度、申请理由、审批决定与历史；用户始终可见自己的申请） |
 | **Approval and justification** | 标准权限审批 | `1` 次审批（`Owner or admin`） | 审批主体：`Owner or admin`、`Owner only` 或 `Owner, then admin`（两步） |
 | **Approval and justification** | 高权限审批 | `1` 次审批 | 管理员审批次数：`1` 或 `2 different people` |
-| **Approval and justification** | 负责人申请自动审批 | `Off` | 当系统负责人或资源负责人为他人提交自己负责的标准权限新申请时，自动计为第一步批准 |
+| **Approval and justification** | 负责人申请自动审批 | `Off` | 当主要负责人（权限项专属负责人，或在权限项未设置专属负责人时的系统负责人）为他人提交标准权限新申请时，自动计为第一步批准 |
 | **Approval and justification** | 必填申请理由 | `Always` | `Always` 或 `Privileged only` |
 | **Durations by class** | 标准类别（Standard） | `No expiry` | 默认有效期（或 `No expiry`）、最长有效期、提醒天数（默认 `14, 7, 1`） |
 | **Durations by class** | 高权限类别（Privileged） | `30` 天（最长 `90` 天） | 默认有效期、最长有效期、提醒天数（默认 `14, 7, 1`） |
@@ -122,11 +127,11 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
 
 当任一可见性设置收紧时，普通用户仍可看到指向自己人员卡片的链接，管理员可看到指向所有人员卡片的链接。对于当前步骤有审批权或已人工审批过某一步骤的人员，申请及审批列表行也会显示指向申请人与接收人卡片的链接。负责人自动审批下，姓名仍受常规链接可见性规则限制。所有已登录用户均可以直接打开人员卡片，而授权与历史记录标签页则遵循各自对应的可见性设置。
 
-对于 `Owner or admin` 模式下的标准权限，合资格的负责人与管理员均可审批。在 `Owner only` 与 `Owner, then admin` 模式下，若没有合资格的权限项专属负责人可审批第一步，系统会转交合资格的系统负责人；若系统负责人也无合资格人员，则转交合资格的管理员。在 `Owner only` 模式下，若第二步没有其余合资格负责人，也会转交合资格的管理员。人工审批始终排除申请人、接收人以及此前步骤的审批人；两步审批必须由两位不同人员完成。高权限授权或升级申请由管理员审批。当某位负责人为同一资源的另一位负责人申请降级或回收权限（含高权限）时，需由合资格的第三位负责人或管理员批准。若找不到任何合资格审批人，该申请项会保持等待状态，直至管理员补齐覆盖配置。
+对于标准权限，当权限项配置了有效的专属负责人时，仅由这些合资格的权限项专属负责人构成主要负责人审批池——不包含系统负责人；当权限项未设置专属负责人时，则由合资格的系统负责人构成主要负责人审批池。在 `Owner or admin` 模式下，合资格的主要负责人与管理员均可审批；当所有主要权限项负责人均不可用或被排除时，审批回退至合资格的系统负责人及管理员。在 `Owner only` 与 `Owner, then admin` 模式下，若没有合资格的主要权限项负责人（不可用或被排除），该步骤会回退至合资格的系统负责人，若仍无合资格负责人则再回退至合资格的管理员。在 `Owner only` 模式下，第二步同样依次从权限项专属负责人回退至合资格的系统负责人，再回退至合资格的管理员。人工审批始终排除申请人、接收人以及此前步骤的审批人；两步审批必须由两位不同人员完成。高权限授权或升级申请由管理员审批。当某位负责人为同一资源的另一位负责人申请降级或回收权限（含高权限）时，需由合资格的第三位负责人或管理员批准。若找不到任何合资格审批人，该申请项会保持等待状态，直至管理员补齐覆盖配置。
 
-启用负责人申请自动审批后，系统负责人为其负责系统内的任意标准权限代他人提交申请，或权限项负责人为其负责的权限项代他人提交申请时，均会触发自动审批。该规则适用于已登录用户提交的新申请中的每一项，审计日志会记录 **Approved automatically: owner request**。单步审批项会直接进入授予队列，两步审批项则会等待另一位审批人。在撤回规则中，自动批准算作已完成第一次审批决定，因此申请人提交后即无法再撤回该申请项或整条申请。负责人为自己本人申请的权限以及高权限项仍按常规审批流程处理。
+启用负责人申请自动审批后，权限项负责人为其负责的标准权限代他人提交申请，或系统负责人为其负责系统内**未设置专属负责人**的标准权限代他人提交申请时，均会触发自动审批。该规则适用于已登录用户提交的新申请中的每一项，审计日志会记录 **Approved automatically: owner request**。单步审批项会直接进入授予队列，两步审批项则会等待另一位审批人。在撤回规则中，自动批准算作已完成第一次审批决定，因此申请人提交后即无法再撤回该申请项或整条申请。负责人为自己本人申请的权限以及高权限项仍按常规审批流程处理。
 
-**系统负责人（System owners）** 在各系统的详情页（`/systems/:code`，可从 **Settings** 与 **Systems** 进入）配置，保存后立即生效、写入审计日志，并自动由该系统下的所有权限项继承。
+**系统负责人（System owners）** 在各系统的详情页（`/systems/:code`，可从 **Settings** 与 **Systems** 进入）配置，保存后立即生效并写入审计日志。系统负责人保留该系统内所有权限项与申请的只读与监督可见性，在权限项未设置专属负责人时担任主要审批人，并在所有权限项专属负责人均不可用或被排除时担任回退审批人。
 
 **Settings** 页面底部的 **From configuration** 区块以只读方式展示部署配置文件中的参数（目标系统及其对账上限、全局对账限制以及通知渠道）。修改这些配置需要更新部署配置并重启相应进程。
 
@@ -152,7 +157,7 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
   - **审批类别（Approval class）：** `standard` 或 `privileged`。
   - **审批次数（Number of approvals）：** 沿用类别默认、`1` 或 `2` 位不同审批人。
   - **有效期（Duration）：** `Class default`（类别默认）、`Custom duration`（自定义默认天数与最大天数）或 **No expiry**（长期有效 / `perpetual`）。续期提醒与延期操作仅适用于设有到期时间的权限；权限到期后的行为取决于生效的对账模式。
-- **负责人：** **System owners** 自动继承自所属系统；也可为单个权限项额外增删 **Access-specific owners**。所有负责人权限均等——任一负责人均可审批或回收该权限项的授权。
+- **负责人：** **System owners** 自动继承自所属系统，提供只读与监督可见性，并在未配置权限项专属负责人时担任主要审批人及在专属负责人不可用或被排除时担任回退审批人；也可为单个权限项额外增删 **Access-specific owners**，配置后将在主要负责人审批池中覆盖系统负责人，使该权限项仅由合资格的权限项专属负责人进行主要审批（任一负责人仍可查看与回收该权限项的授权）。
 - **对账模式：** `Off`、`Observe` 或 `Enforce`（受限于所属系统的对账上限及全局对账限制）。
 
 ### 资源链接
@@ -306,7 +311,7 @@ GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配�
 
 `dopusk` 绝不会禁用持有 `realm-management` 客户端任意角色的 Keycloak 账号，也不会修改其直接角色：对应账号步骤会以 `account is protected`（`protected_account`）原因失败，账号及其成员关系与角色保持启用状态不变。如需离职该账号，请先在 Keycloak 中移除该角色后再点击 **Retry**。
 
-对于 PostgreSQL，离职回收会保留数据库角色及其审计身份，将其切换为 `NOLOGIN` 并终止现有活动会话。如需允许 `dopusk` 禁用被纳管的既有角色，数据库管理员必须先将该角色的 `ADMIN OPTION` 授予连接器账号。
+对于 PostgreSQL，离职回收会保留数据库角色及其审计身份，将其切换为 `NOLOGIN`（当 `connection.auth.provider` 为 `yandex_mdb` 时，通过 Yandex Managed PostgreSQL API 设置 `login: false`），并终止现有活动会话。对于普通 PostgreSQL 与 AWS RDS PostgreSQL，如需允许 `dopusk` 禁用被纳管的既有角色，数据库管理员必须先将该角色的 `ADMIN OPTION` 授予连接器账号。在 `yandex_mdb` 个人账号模式下，重新激活人员时会通过云服务商 API 重新启用登录（`login: true`）。
 
 对于 Tailscale，离职回收会挂起（suspend）该用户；对于 Headscale，则会使该用户的个人节点与预授权密钥过期并保留用户记录。请单独处置带标签（tagged）的设备，并在身份提供方中封禁登录以防 Headscale 用户重新注册。误离职后的恢复步骤见[误离职恢复手册](../runbooks/mistaken-offboarding.md)。
 
@@ -680,6 +685,14 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 > [!NOTE]
 > 轮换 OIDC 登录客户端密钥（`DOPUSK_OIDC_CLIENT_SECRET`）或会话密钥（`DOPUSK_AUTH_SECRET`）影响的是 `api` 而非 `worker`：更新对应 Secret 后请重启 `api`。
 
+### `keycloak-setup` 配置凭据
+
+`dopusk keycloak-setup` 使用管理员账号（`DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD`）或为其创建的专用客户端（`DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET`）登录 `master` Realm，二者不可同时设置；该客户端及其权限要求见[安装 dopusk 第 2 步](INSTALL.md#2-keycloak-realm)。这些凭据仅放入配置 Job 的 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret。轮换配置客户端密钥的步骤如下：
+
+1. 在 Keycloak 的 `master` Realm 中打开配置客户端 -> **Credentials**，重新生成（或新增）客户端密钥。该客户端需保持其服务账号上的 `admin` 角色以及 `kc-admin-api` 客户端作用域；新建客户端必须同时配置这两项。
+2. 将新密钥存入映射至 `DOPUSK_KC_SETUP_CLIENT_SECRET` 的键下，并更新 Job 的 Secret。
+3. 删除原有 Job 并使用 `--dry-run` 重新应用清单：仅当登录校验成功时才会打印执行计划，且不会写入任何变更。
+
 ### SSH CA 密钥轮换
 
 1. 为目标信任域生成一对新的 Ed25519 CA 密钥，并将新私钥存入部署方的密钥管理系统。
@@ -747,3 +760,5 @@ dopusk audit verify
 ```
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
+
+[//]: # (dopusk-en-source: 6b5c32d90c3dab902110f0db27f8d79c189f225eb3c1d5b5961b580b275c38f8)

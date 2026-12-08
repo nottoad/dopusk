@@ -234,15 +234,18 @@ systems:
 - **Accepted residual risks**: on unprotected accounts Keycloak 26.8.2 cannot separate changing the email (and sending the "set password" email to the new address) and resetting the password from disabling an account, so the service client can do both; the full list is in the ADR.
   The mitigations are the deny on the protected accounts, the read-only email in the profile, the secret on `worker` only, the audit of every operation and the expiry warnings on the secret. Revisit when Keycloak is upgraded.
 
-**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file and three variables:
+**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator or as a client created for the setup, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file, the address of Keycloak and one pair of sign-in variables:
 
 | Variable | Value |
 |---|---|
 | `DOPUSK_KC_SETUP_CONFIG` | Path of the YAML file: `realm`, `serviceClientId`, `protectedUsernames` (the dopusk administrators and the break-glass account), `protectedGroups` (optional group paths), `forbiddenRealmRoles`, `forbiddenClientRoles` |
 | `DOPUSK_KC_SETUP_BASE_URL` | Address of Keycloak, without `/realms` |
 | `DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD` | An administrator of the `master` realm |
+| `DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET` | A client of the `master` realm with the rights of that administrator, for an installation that keeps no administrator account |
 
-The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The administrator credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
+Set exactly one pair: the command refuses before its first call (`2`) when both pairs are set, when only one variable of a pair is, or when neither is. The client is created in `master` for the setup: confidential, with service accounts enabled, its service account holding the `admin` role of `master` (or fine-grained admin permissions that cover the calls of the setup), and with the built-in `kc-admin-api` client scope assigned to it as a default scope. Without that scope Keycloak 26.8.2 answers `401 Unauthorized` to every call of its Admin REST API. The client secret goes to the Secret of the Job like the administrator credentials and never reaches the output of the command.
+
+The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
 
 ```sh
 kubectl -n dopusk create secret generic dopusk-keycloak-setup --from-env-file=keycloak-setup.env
@@ -294,7 +297,7 @@ spec:
               value: https://idp.example.com
           envFrom:
             - secretRef:
-                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD
+                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD, or DOPUSK_KC_SETUP_CLIENT_ID, DOPUSK_KC_SETUP_CLIENT_SECRET
           volumeMounts:
             - name: config
               mountPath: /etc/dopusk
@@ -322,6 +325,7 @@ When a dopusk administrator is added or removed, update `protectedUsernames` and
 - Snapshot refresh marks accounts GitLab identifies as bots or internal users. Reconciliation skips their memberships.
 - **Protected accounts**: active dopusk administrators and accounts in `systems[].connection.protectedAccounts` are protected from account disabling and password emails; reconciliation and enforcement can change their ordinary memberships. GitLab `root` and each connector's own service account remain protected from membership changes. Disabled or banned administrators are not protected from account disabling so offboarding can complete.
 - Set `connection.oidcProvider` (and `connection.createAccounts: true` if dopusk should provision missing GitLab accounts).
+- GitLab stores the identifier of the identity provider in each linked account as `extern_uid`. By default that is the subject (`sub`) of the Keycloak account: dopusk creates GitLab accounts with it and links a snapshot account to a person by it. When the provider is configured with another `uid_field`, such as `preferred_username`, set `connection.oidcUidField: login`: dopusk then uses the login of the Keycloak account for both. The option requires `connection.oidcProvider`. A Keycloak account without a login fails the GitLab account creation with a reason; its subject is never used instead.
 
 ```yaml
 systems:
@@ -632,6 +636,32 @@ systems:
 ```
 
 The worker generates 15-minute SigV4 `rds-db:connect` tokens locally and refreshes them before expiry. Grant `rds-db:connect` in IAM for the worker principal (`dbuser:<dbi-resource-id>/dopusk_conn`) and for each person and their exact lowercase PostgreSQL login. dopusk adds the `rds_iam` SQL membership when it creates the account. Because dopusk's automated tests run without AWS network access, verify live RDS cluster connectivity and IAM policy enforcement in the target installation with **Test connection**. [AWS RDS database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+
+For Yandex Managed Service for PostgreSQL, SQL `CREATE ROLE`, `ALTER ROLE`, and persistent `GRANT` statements are managed by the Yandex Cloud control plane. Configure `connection.auth` with `provider: yandex_mdb` and `clusterId`, create the `NOLOGIN` access group roles in the cluster, give `dopusk_conn` the `mdb_admin` role in its Managed PostgreSQL user `grants` (which provides `pg_signal_backend` in Yandex Managed PostgreSQL; no `CREATEROLE` or `ADMIN OPTION` is required), and provide a worker-only Yandex Cloud service account authorized key JSON (`{ id, service_account_id, private_key }`) in `secrets.yandexSaKeyJsonEnv` with permissions to manage users on the cluster (`managed-postgresql.editor` or equivalent) alongside `secrets.urlEnv`:
+
+```yaml
+systems:
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them for cached IAM tokens, creates IAM-authenticated cluster users (`AUTH_METHOD_IAM`), manages `grants` and `login` via the Managed PostgreSQL v1 API and Operations API, and uses the SQL connection for catalog verification, per-account advisory locks, and session termination. When connecting through the pooler port `:6432` (Odyssey/PgBouncer), keep `dopusk_conn` in `SESSION` pool mode so per-account `pg_advisory_lock` calls remain session-scoped. When `urlEnv` omits a password, the worker authenticates to PostgreSQL using the same cached Yandex IAM token. Allow worker egress to both the PostgreSQL cluster and Yandex Cloud API endpoints in the installation's NetworkPolicy, and verify live cluster connectivity with **Test connection**.
 
 ## Connecting a Kubernetes cluster
 
@@ -1146,8 +1176,8 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
 | `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
+| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`; or `yandexSaKeyJsonEnv` when `connection.auth.provider` is `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |

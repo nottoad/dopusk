@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { siteErrors } from "../scripts/check.ts";
+import { ja } from "../src/messages/ja.ts";
 import { ru } from "../src/messages/ru.ts";
 import { zh } from "../src/messages/zh.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
@@ -26,19 +27,43 @@ function pageHtml(title: string, scripts: readonly string[], extraHead = "", bod
 }
 
 function buildSite(): void {
-  const langScript = notFoundLangScript([ru, zh]);
+  const langScript = notFoundLangScript([ru, zh, ja]);
   write("assets/site.css");
   write(
     "index.html",
-    pageHtml("dopusk", [themeScript], "", '<a href="/ru/">RU</a><a href="/zh/">ZH</a>'),
+    pageHtml(
+      "dopusk",
+      [themeScript],
+      "",
+      '<a href="/ru/">RU</a><a href="/zh/">ZH</a><a href="/ja/">JA</a>',
+    ),
   );
   write(
     "ru/index.html",
-    pageHtml("dopusk RU", [themeScript], "", '<a href="/">EN</a><a href="/zh/">ZH</a>'),
+    pageHtml(
+      "dopusk RU",
+      [themeScript],
+      "",
+      '<a href="/">EN</a><a href="/zh/">ZH</a><a href="/ja/">JA</a>',
+    ),
   );
   write(
     "zh/index.html",
-    pageHtml("dopusk ZH", [themeScript], "", '<a href="/">EN</a><a href="/ru/">RU</a>'),
+    pageHtml(
+      "dopusk ZH",
+      [themeScript],
+      "",
+      '<a href="/">EN</a><a href="/ru/">RU</a><a href="/ja/">JA</a>',
+    ),
+  );
+  write(
+    "ja/index.html",
+    pageHtml(
+      "dopusk JA",
+      [themeScript],
+      "",
+      '<a href="/">EN</a><a href="/ru/">RU</a><a href="/zh/">ZH</a>',
+    ),
   );
   write(
     "404.html",
@@ -46,14 +71,15 @@ function buildSite(): void {
       "404",
       [themeScript, langScript],
       "",
-      '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a>',
+      '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a><a href="/ja/404.html">JA</a>',
     ),
   );
   write("ru/404.html", pageHtml("404 RU", [themeScript], "", '<a href="/ru/">Home</a>'));
   write("zh/404.html", pageHtml("404 ZH", [themeScript], "", '<a href="/zh/">Home</a>'));
+  write("ja/404.html", pageHtml("404 JA", [themeScript], "", '<a href="/ja/">Home</a>'));
   write(
     "sitemap.xml",
-    '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://dopusk.dev/</loc></url><url><loc>https://dopusk.dev/ru/</loc></url><url><loc>https://dopusk.dev/zh/</loc></url></urlset>',
+    '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://dopusk.dev/</loc></url><url><loc>https://dopusk.dev/ru/</loc></url><url><loc>https://dopusk.dev/zh/</loc></url><url><loc>https://dopusk.dev/ja/</loc></url></urlset>',
   );
   write("robots.txt", "Sitemap: https://dopusk.dev/sitemap.xml\n");
   write(
@@ -73,7 +99,7 @@ afterEach(() => {
 });
 
 describe("site:check required pages and CSP scripts", () => {
-  it("accepts a build with all six pages and matching CSP script hashes", async () => {
+  it("accepts a build with all eight pages and matching CSP script hashes", async () => {
     buildSite();
     expect(await siteErrors(dist)).toEqual([]);
   });
@@ -82,9 +108,11 @@ describe("site:check required pages and CSP scripts", () => {
     "index.html",
     "ru/index.html",
     "zh/index.html",
+    "ja/index.html",
     "404.html",
     "ru/404.html",
     "zh/404.html",
+    "ja/404.html",
   ]) {
     it(`rejects a build missing ${required}`, async () => {
       buildSite();
@@ -102,7 +130,7 @@ describe("site:check required pages and CSP scripts", () => {
         "404",
         [themeScript],
         "",
-        '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a>',
+        '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a><a href="/ja/404.html">JA</a>',
       ),
     );
     expect(await siteErrors(dist)).toEqual([
@@ -114,8 +142,10 @@ describe("site:check required pages and CSP scripts", () => {
     "index.html",
     "ru/index.html",
     "zh/index.html",
+    "ja/index.html",
     "ru/404.html",
     "zh/404.html",
+    "ja/404.html",
   ]) {
     it(`rejects ${page} when the inline theme script is replaced`, async () => {
       buildSite();
@@ -126,15 +156,15 @@ describe("site:check required pages and CSP scripts", () => {
     });
   }
 
-  it("rejects a corrupted CSP script hash on 404.html, ru/404.html, and zh/404.html", async () => {
+  it("rejects a corrupted CSP script hash on 404.html, ru/404.html, zh/404.html, and ja/404.html", async () => {
     buildSite();
-    const langScript = notFoundLangScript([ru, zh]);
+    const langScript = notFoundLangScript([ru, zh, ja]);
     const badHash = (h: string) => `${h[0] === "A" ? "B" : "A"}${h.slice(1)}`;
     const root404 = pageHtml(
       "404",
       [themeScript, langScript],
       "",
-      '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a>',
+      '<a href="/ru/404.html">RU</a><a href="/zh/404.html">ZH</a><a href="/ja/404.html">JA</a>',
     ).replace(sha256(langScript), badHash(sha256(langScript)));
     write("404.html", root404);
     const ru404 = pageHtml("404 RU", [themeScript], "", '<a href="/ru/">Home</a>').replace(
@@ -147,8 +177,14 @@ describe("site:check required pages and CSP scripts", () => {
       badHash(sha256(themeScript)),
     );
     write("zh/404.html", zh404);
+    const ja404 = pageHtml("404 JA", [themeScript], "", '<a href="/ja/">Home</a>').replace(
+      sha256(themeScript),
+      badHash(sha256(themeScript)),
+    );
+    write("ja/404.html", ja404);
     expect(await siteErrors(dist)).toEqual([
       "dist/404.html: CSP hashes do not match the inline head scripts",
+      "dist/ja/404.html: CSP hashes do not match the inline head scripts",
       "dist/ru/404.html: CSP hashes do not match the inline head scripts",
       "dist/zh/404.html: CSP hashes do not match the inline head scripts",
     ]);

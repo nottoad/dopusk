@@ -11,7 +11,7 @@
 <img alt="以表盘展示的 dopusk 权限生命周期：申请、审批、授予、按时到期与对账" src="docs/screens/readme/dial-en-light.svg#gh-light-mode-only" width="560">
 <img alt="以表盘展示的 dopusk 权限生命周期：申请、审批、授予、按时到期与对账" src="docs/screens/readme/dial-en-dark.svg#gh-dark-mode-only" width="560">
 
-[English](README.md) · [Русский](README.ru.md) · 简体中文
+[English](README.md) · [Русский](README.ru.md) · 简体中文 · [日本語](README.ja.md)
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
@@ -173,7 +173,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 | [STACK.md](docs/STACK.md)（英文） | 技术栈与锁定版本 |
 | [TESTING.md](docs/TESTING.md)（英文） | 测试策略与最小自动化测试范围 |
 | [UI.md](docs/UI.md)（英文） | Web 面板设计令牌、界面层级、组件、页面模板、交互规则与图形规范 |
-| [apps/site/](apps/site/README.md)（英文） | 官网 `dopusk.dev`：基于面板样式的英文、俄文与简体中文静态页面 |
+| [apps/site/](apps/site/README.md)（英文） | 官网 `dopusk.dev`：基于面板样式的英文、俄文、简体中文与日文静态页面 |
 | [apps/telemetry/](apps/telemetry/README.md)（英文） | 使用统计接收器、数据保留、本地测试与部署 |
 | [WRITING.md](docs/WRITING.md)（英文） | 界面文案规范、模板、系统原因目录与 RU → EN 术语表 |
 | [GLOSSARY.md](docs/zh/GLOSSARY.md) | 简体中文规范术语表与排版约定 |
@@ -193,3 +193,5 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 ## 许可证
 
 [Apache License 2.0](LICENSE)。
+
+[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)

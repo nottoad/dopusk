@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { ConnectorSecretRejectedError, type MutationResult } from "@dopusk/connector-kit";
 import { runConnectorContract } from "@dopusk/connector-kit/testing";
 import { ManualClock, startPostgres } from "@dopusk/testing";
@@ -740,5 +741,444 @@ test("AWS RDS IAM auth authenticates with SigV4 token, refreshes across clock ad
     await admin.query("DROP OWNED BY rds_iam_user").catch(() => {});
     await admin.query("DROP ROLE IF EXISTS rds_iam_user").catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${iamRoleName}`).catch(() => {});
+  }
+});
+
+interface StubMdbUserRecord {
+  name: string;
+  login: boolean;
+  grants: string[];
+  permissions: Array<{ databaseName: string }>;
+  authMethod?: string;
+}
+
+function createYandexMdbStub(options: {
+  readonly clusterId: string;
+  readonly clock: ManualClock;
+  readonly initialUsers?: readonly StubMdbUserRecord[];
+}) {
+  const users = new Map<string, StubMdbUserRecord>();
+  for (const user of options.initialUsers ?? []) {
+    users.set(user.name, {
+      name: user.name,
+      login: user.login,
+      grants: [...user.grants],
+      permissions: user.permissions.map((p) => ({ ...p })),
+      ...(user.authMethod ? { authMethod: user.authMethod } : {}),
+    });
+  }
+  let opSeq = 0;
+  const pendingOps = new Map<string, number>();
+  let failMode: null | "401" | "403" | "404" | "503" = null;
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  const fetchImpl = async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+
+    if (url.endsWith("/iam/v1/tokens") && method === "POST") {
+      return json({
+        iamToken: "t1.stub-yandex-iam-token",
+        expiresAt: new Date(options.clock.now().getTime() + 3600_000).toISOString(),
+      });
+    }
+
+    if (failMode === "401") return json({ message: "unauthorized" }, 401);
+    if (failMode === "403") return json({ message: "forbidden" }, 403);
+    if (failMode === "404") return json({ message: "not found" }, 404);
+    if (failMode === "503") return json({ message: "unavailable" }, 503);
+
+    const opMatch = /\/operations\/([^/?]+)$/.exec(url);
+    if (opMatch && method === "GET") {
+      const id = decodeURIComponent(opMatch[1] ?? "");
+      const remaining = (pendingOps.get(id) ?? 0) - 1;
+      pendingOps.set(id, remaining);
+      return json({ id, done: remaining <= 0 });
+    }
+
+    const clusterPrefix = `/managed-postgresql/v1/clusters/${encodeURIComponent(options.clusterId)}`;
+    const parsedUrl = new URL(url);
+    if (parsedUrl.pathname === clusterPrefix && method === "GET") {
+      return json({ id: options.clusterId, name: "test-mdb", status: "RUNNING" });
+    }
+
+    if (parsedUrl.pathname === `${clusterPrefix}/users` && method === "GET") {
+      return json({ users: [...users.values()] });
+    }
+
+    if (parsedUrl.pathname === `${clusterPrefix}/users` && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        userSpec?: {
+          name: string;
+          login?: boolean;
+          grants?: string[];
+          permissions?: Array<{ databaseName: string }>;
+          authMethod?: string;
+        };
+      };
+      const spec = body.userSpec;
+      if (!spec?.name) return json({ message: "missing name" }, 400);
+      if (users.has(spec.name)) return json({ message: "exists" }, 409);
+      users.set(spec.name, {
+        name: spec.name,
+        login: spec.login ?? true,
+        grants: [...(spec.grants ?? [])],
+        permissions: (spec.permissions ?? []).map((p) => ({ ...p })),
+        authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+      });
+      const opId = `op-${++opSeq}`;
+      pendingOps.set(opId, 1);
+      return json({ id: opId, done: false });
+    }
+
+    const userPrefix = `${clusterPrefix}/users/`;
+    if (parsedUrl.pathname.startsWith(userPrefix)) {
+      const name = decodeURIComponent(parsedUrl.pathname.slice(userPrefix.length));
+      if (method === "GET") {
+        const user = users.get(name);
+        return user ? json(user) : json({ message: "not found" }, 404);
+      }
+      if (method === "PATCH") {
+        const user = users.get(name);
+        if (!user) return json({ message: "not found" }, 404);
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          updateMask?: string;
+          login?: boolean;
+          grants?: string[];
+          permissions?: Array<{ databaseName: string }>;
+        };
+        const fields = new Set((body.updateMask ?? "").split(",").filter(Boolean));
+        if (fields.has("login") && typeof body.login === "boolean") user.login = body.login;
+        if (fields.has("grants") && Array.isArray(body.grants)) user.grants = [...body.grants];
+        if (fields.has("permissions") && Array.isArray(body.permissions)) {
+          user.permissions = body.permissions.map((p) => ({ ...p }));
+        }
+        const opId = `op-${++opSeq}`;
+        pendingOps.set(opId, 1);
+        return json({ id: opId, done: false });
+      }
+    }
+
+    return json({ message: `unhandled ${method} ${url}` }, 404);
+  };
+
+  return {
+    users,
+    fetch: fetchImpl,
+    setFailMode: (next: typeof failMode) => {
+      failMode = next;
+    },
+  };
+}
+
+test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and manages full personal & JIT lifecycle", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const saKeyJson = JSON.stringify({
+    id: "aje11111111111111111",
+    service_account_id: "aje22222222222222222",
+    private_key: privateKey,
+  });
+  const clusterId = "c9qtestcluster123456";
+  const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
+  const yandexConnRole = "dopusk_yandex_conn";
+  const dbName = decodeURIComponent(new URL(target.url).pathname.slice(1));
+
+  await admin.query(`
+    CREATE ROLE mdb_admin NOLOGIN;
+    CREATE ROLE ${yandexConnRole} LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+    GRANT pg_signal_backend TO ${yandexConnRole} WITH INHERIT TRUE, SET FALSE;
+    CREATE ROLE yandex_session_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+    CREATE ROLE yandex_jit_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+  `);
+
+  const stub = createYandexMdbStub({
+    clusterId,
+    clock,
+    initialUsers: [
+      {
+        name: "mdb_existing_pw",
+        login: true,
+        grants: [],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_PASSWORD",
+      },
+      {
+        name: "mdb_admin_user",
+        login: true,
+        grants: ["mdb_admin"],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
+        name: "mdb_write_all_user",
+        login: true,
+        grants: ["mdb_write_all_data"],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
+        name: "mdb_repl_user",
+        login: true,
+        grants: ["mdb_replication"],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
+        name: "yandex_session_user",
+        login: true,
+        grants: [],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
+        name: "yandex_jit_user",
+        login: false,
+        grants: [],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+    ],
+  });
+
+  const makeYandexConnector = (connectionOverrides: Record<string, unknown> = {}) =>
+    createPostgresConnector(
+      {
+        connection: {
+          accounts: "personal",
+          roles: [role.object, reportsRole.object],
+          protectedAccounts: ["protected_user"],
+          auth: { provider: "yandex_mdb", clusterId },
+          ...connectionOverrides,
+        },
+        secrets: {
+          urlEnv: urlFor(yandexConnRole),
+          yandexSaKeyJsonEnv: saKeyJson,
+        },
+      },
+      {
+        clock,
+        fetch: stub.fetch,
+        yandexMdb: { pollIntervalMs: 1, sleep: async () => {} },
+      },
+    );
+
+  try {
+    // Plain PostgreSQL connector detects mdb_admin and requires the provider connector.
+    const plainCheck = await connector.check();
+    expect(plainCheck).toMatchObject({
+      reachable: true,
+      error: { code: "system_denied" },
+    });
+    expect(plainCheck.missingPermissions).toContain("postgres_sql_role_management");
+    expect(plainCheck.warnings).toContain("postgres_provider_connector_required");
+    await expect(connector.grant(account("existing_user"), role)).rejects.toMatchObject(
+      permanent("system_denied"),
+    );
+
+    // Yandex MDB mode succeeds without CREATEROLE or ADMIN OPTION even with mdb_admin present.
+    const personalConnector = makeYandexConnector();
+    expect(personalConnector.describe().capabilities).toEqual([
+      "ensureAccount",
+      "disableAccount",
+      "enableAccount",
+    ]);
+    expect(await personalConnector.check()).toMatchObject({
+      reachable: true,
+      missingPermissions: [],
+      warnings: [],
+    });
+
+    // Personal lifecycle: ensureAccount -> listObjects -> grant -> listMembers -> revoke.
+    const created = await personalConnector.ensureAccount(person("Yandex.Alice"));
+    expect(created).toEqual({
+      result: "changed",
+      account: { externalId: "yandex.alice", login: "yandex.alice" },
+    });
+    expect(stub.users.get("yandex.alice")).toEqual({
+      name: "yandex.alice",
+      login: true,
+      grants: [],
+      permissions: [{ databaseName: dbName }],
+      authMethod: "AUTH_METHOD_IAM",
+    });
+    await expect(personalConnector.ensureAccount(person("yandex.alice"))).resolves.toEqual({
+      result: "already",
+      account: { externalId: "yandex.alice", login: "yandex.alice" },
+    });
+
+    expect(await personalConnector.listObjects()).toContainEqual({
+      kind: "account",
+      externalId: "yandex.alice",
+      name: "yandex.alice",
+      attrs: { login: "yandex.alice", canLogin: true, managed: true },
+    });
+
+    await expect(personalConnector.grant(created.account, role)).resolves.toEqual({
+      result: "changed",
+    });
+    await expect(personalConnector.grant(created.account, role)).resolves.toEqual({
+      result: "already",
+    });
+    expect(await personalConnector.listMembers(role.object)).toContainEqual({
+      account: created.account,
+      attrs: { grantor: "yandex_mdb", canLogin: true },
+    });
+    await expect(personalConnector.revoke(created.account, role)).resolves.toEqual({
+      result: "changed",
+    });
+    await expect(personalConnector.revoke(created.account, role)).resolves.toEqual({
+      result: "already",
+    });
+    expect(
+      (await personalConnector.listMembers(role.object)).some(
+        (m) => m.account.externalId === "yandex.alice",
+      ),
+    ).toBe(false);
+
+    // Protected / privileged / unlisted / unmanaged password user guards.
+    await expect(personalConnector.grant(account("mdb_admin_user"), role)).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(personalConnector.disableAccount(account("mdb_admin_user"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(
+      personalConnector.grant(account("mdb_write_all_user"), role),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(personalConnector.disableAccount(account("mdb_repl_user"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(
+      personalConnector.enableAccount?.(account("protected_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(
+      personalConnector.enableAccount?.(account("mdb_admin_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(
+      personalConnector.enableAccount?.(account("mdb_write_all_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(personalConnector.enableAccount?.(account("mdb_repl_user"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(
+      personalConnector.enableAccount?.(account("missing_mdb_user")),
+    ).rejects.toMatchObject(permanent("account_missing"));
+    await expect(
+      personalConnector.grant(created.account, { object: "outside_role" }),
+    ).rejects.toMatchObject(permanent("role_missing"));
+    await expect(personalConnector.ensureAccount(person("mdb_existing_pw"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    const adoptingConnector = makeYandexConnector({ adoptExisting: true });
+    await expect(adoptingConnector.ensureAccount(person("mdb_existing_pw"))).resolves.toEqual({
+      result: "already",
+      account: { externalId: "mdb_existing_pw", login: "mdb_existing_pw" },
+    });
+
+    // disableAccount sets login:false AND terminates active SQL session; enableAccount re-enables login.
+    const personalSession = new Client({ connectionString: urlFor("yandex_session_user") });
+    personalSession.on("error", () => {});
+    try {
+      await personalSession.connect();
+      expect(await sessionCount("yandex_session_user")).toBe(1);
+      await expect(
+        personalConnector.disableAccount(account("yandex_session_user")),
+      ).resolves.toEqual({ result: "changed" });
+      expect(stub.users.get("yandex_session_user")?.login).toBe(false);
+      expect(await sessionCount("yandex_session_user")).toBe(0);
+      await expect(
+        personalConnector.disableAccount(account("yandex_session_user")),
+      ).resolves.toEqual({ result: "already" });
+      await expect(
+        personalConnector.enableAccount?.(account("yandex_session_user")),
+      ).resolves.toEqual({ result: "changed" });
+      expect(stub.users.get("yandex_session_user")?.login).toBe(true);
+      await expect(
+        personalConnector.enableAccount?.(account("yandex_session_user")),
+      ).resolves.toEqual({ result: "already" });
+    } finally {
+      await personalSession.end();
+    }
+
+    // JIT lifecycle: ensureAccount(login=false), grant enables login, last revoke disables login & ends session.
+    const jitConnector = makeYandexConnector({ accounts: "jit" });
+    expect(jitConnector.describe().capabilities).toEqual(["ensureAccount", "disableAccount"]);
+    expect(jitConnector.enableAccount).toBeUndefined();
+
+    const jitCreated = await jitConnector.ensureAccount(person("yandex_jit_new"));
+    expect(jitCreated.result).toBe("changed");
+    expect(stub.users.get("yandex_jit_new")?.login).toBe(false);
+
+    const jitMember = account("yandex_jit_user");
+    await expect(jitConnector.grant(jitMember, role)).resolves.toEqual({ result: "changed" });
+    expect(stub.users.get("yandex_jit_user")?.login).toBe(true);
+    await expect(jitConnector.grant(jitMember, reportsRole)).resolves.toEqual({
+      result: "changed",
+    });
+
+    const jitSession = new Client({ connectionString: urlFor("yandex_jit_user") });
+    jitSession.on("error", () => {});
+    try {
+      await jitSession.connect();
+      expect(await sessionCount("yandex_jit_user")).toBe(1);
+      await expect(jitConnector.revoke(jitMember, role)).resolves.toEqual({ result: "changed" });
+      expect(stub.users.get("yandex_jit_user")?.login).toBe(true);
+      expect(await sessionCount("yandex_jit_user")).toBe(1);
+
+      await expect(jitConnector.revoke(jitMember, reportsRole)).resolves.toEqual({
+        result: "changed",
+      });
+      expect(stub.users.get("yandex_jit_user")?.login).toBe(false);
+      expect(await sessionCount("yandex_jit_user")).toBe(0);
+    } finally {
+      await jitSession.end();
+    }
+
+    // check() error mapping against live SQL + stubbed MDB API errors.
+    stub.setFailMode("401");
+    expect(await personalConnector.check()).toMatchObject({
+      reachable: true,
+      missingPermissions: ["authentication"],
+      warnings: ["credentials_rejected"],
+      error: { code: "system_denied" },
+      credentialsRejected: true,
+    });
+
+    stub.setFailMode("403");
+    expect(await personalConnector.check()).toMatchObject({
+      reachable: true,
+      missingPermissions: ["users_manage"],
+      warnings: ["response_forbidden"],
+      error: { code: "system_denied" },
+    });
+
+    stub.setFailMode("404");
+    expect(await personalConnector.check()).toMatchObject({
+      reachable: false,
+      missingPermissions: ["api"],
+      warnings: ["unexpected_response"],
+      error: { code: "system_unavailable" },
+    });
+
+    stub.setFailMode("503");
+    expect(await personalConnector.check()).toMatchObject({
+      reachable: false,
+      missingPermissions: [],
+      warnings: ["no_response"],
+      error: { code: "system_unavailable" },
+    });
+  } finally {
+    await admin.query("DROP ROLE IF EXISTS yandex_session_user").catch(() => {});
+    await admin.query("DROP ROLE IF EXISTS yandex_jit_user").catch(() => {});
+    await admin.query(`DROP ROLE IF EXISTS ${yandexConnRole}`).catch(() => {});
+    await admin.query("DROP ROLE IF EXISTS mdb_admin").catch(() => {});
   }
 });

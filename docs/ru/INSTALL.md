@@ -1,4 +1,4 @@
-[English](../INSTALL.md) | Русский
+[English](../INSTALL.md) | Русский | [简体中文](../zh/INSTALL.md)
 
 # Установка dopusk
 
@@ -210,15 +210,18 @@ systems:
 - **Принятые остаточные риски**: в Keycloak 26.8.2 на незащищённых учётных записях нельзя отделить смену почты (и отправку письма «set password» на новый адрес) и сброс пароля от отключения учётной записи, поэтому служебный клиент может и то и другое; полный список — в ADR.
   Меры: запрет на защищённых учётных записях, почта только для чтения в профиле, секрет только у `worker`, аудит каждой операции и предупреждения об истечении секрета. Пересмотрите эти риски после обновления Keycloak.
 
-**Применение рецепта.** Образ несёт команду, которая его применяет: `dopusk keycloak-setup` (в checkout — `bun run keycloak:setup`). Она входит в realm `master` как администратор Keycloak, записывает политики и разрешения служебного клиента, затем входит как служебный клиент и проверяет, что ему разрешено. Команда отказывает до первой записи, пока на служебной учётной записи есть роль `realm-management` кроме `view-realm`. `--dry-run` печатает план и ничего не пишет; `--protect-only` повторно синхронизирует защищённые учётные записи и привилегированные группы, а разрешающие права оставляет как есть. Код выхода: `0` — готово и проверено, `1` — вызов завершился ошибкой, `2` — отказ и ничего не записано, `3` — записано, но проверка показала, что служебный клиент ограничен слабее, чем требуется. Команда читает YAML-файл и три переменные:
+**Применение рецепта.** Образ несёт команду, которая его применяет: `dopusk keycloak-setup` (в checkout — `bun run keycloak:setup`). Она входит в realm `master` как администратор Keycloak или как клиент, созданный для настройки, записывает политики и разрешения служебного клиента, затем входит как служебный клиент и проверяет, что ему разрешено. Команда отказывает до первой записи, пока на служебной учётной записи есть роль `realm-management` кроме `view-realm`. `--dry-run` печатает план и ничего не пишет; `--protect-only` повторно синхронизирует защищённые учётные записи и привилегированные группы, а разрешающие права оставляет как есть. Код выхода: `0` — готово и проверено, `1` — вызов завершился ошибкой, `2` — отказ и ничего не записано, `3` — записано, но проверка показала, что служебный клиент ограничен слабее, чем требуется. Команда читает YAML-файл, адрес Keycloak и одну пару переменных для входа:
 
 | Переменная | Значение |
 |---|---|
 | `DOPUSK_KC_SETUP_CONFIG` | Путь к YAML-файлу: `realm`, `serviceClientId`, `protectedUsernames` (администраторы dopusk и аварийная (break-glass) учётная запись), `protectedGroups` (необязательные пути групп), `forbiddenRealmRoles`, `forbiddenClientRoles` |
 | `DOPUSK_KC_SETUP_BASE_URL` | Адрес Keycloak, без `/realms` |
 | `DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD` | Администратор realm `master` |
+| `DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET` | Клиент realm `master` с правами такого администратора — для инсталляции, где нет учётной записи администратора |
 
-Chart эту команду не запускает. В Kubernetes запустите её разовым Job в namespace релиза, когда realm и служебный клиент уже существуют. Учётные данные администратора идут в отдельный Secret, никогда — в Secret `api`, `worker` или `migrate`; создайте его из файла, как в [шаге 4](#4-секреты), и удалите после запуска:
+Задаётся ровно одна пара: команда отказывает до первого вызова (`2`), если заданы обе пары, если задана только одна переменная пары или не задано ничего. Клиент создаётся в `master` для настройки: конфиденциальный, с включёнными служебными учётными записями (service accounts), его служебная учётная запись держит роль `admin` realm `master` (или детальные права администратора, покрывающие вызовы настройки), и ему назначена встроенная клиентская область (client scope) `kc-admin-api` как область по умолчанию. Без этой области Keycloak 26.8.2 отвечает `401 Unauthorized` на каждый вызов своего Admin REST API. Секрет клиента попадает в Secret Job так же, как учётные данные администратора, и не попадает в вывод команды.
+
+Chart эту команду не запускает. В Kubernetes запустите её разовым Job в namespace релиза, когда realm и служебный клиент уже существуют. Учётные данные для входа идут в отдельный Secret, никогда — в Secret `api`, `worker` или `migrate`; создайте его из файла, как в [шаге 4](#4-секреты), и удалите после запуска:
 
 ```sh
 kubectl -n dopusk create secret generic dopusk-keycloak-setup --from-env-file=keycloak-setup.env
@@ -270,7 +273,7 @@ spec:
               value: https://idp.example.com
           envFrom:
             - secretRef:
-                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD
+                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD или DOPUSK_KC_SETUP_CLIENT_ID, DOPUSK_KC_SETUP_CLIENT_SECRET
           volumeMounts:
             - name: config
               mountPath: /etc/dopusk
@@ -298,6 +301,7 @@ spec:
 - При обновлении снимка dopusk помечает учётные записи, которые GitLab определяет как ботов или внутренних пользователей. Сверка пропускает их членство.
 - **Защищённые учётные записи**: активные администраторы dopusk и учётные записи из `systems[].connection.protectedAccounts` защищены от отключения и повторного письма с паролем; сверка и приведение могут менять их членство в обычных группах. `root` GitLab и собственная служебная учётная запись каждого коннектора остаются защищены от изменения членства. Отключённые или заблокированные администраторы не защищены от отключения учётной записи, чтобы оффбординг мог завершиться.
 - Задайте `connection.oidcProvider` (и `connection.createAccounts: true`, если dopusk должен создавать недостающие учётные записи GitLab).
+- GitLab хранит идентификатор identity provider в каждой привязанной учётной записи как `extern_uid`. По умолчанию это субъект (`sub`) учётной записи Keycloak: с ним dopusk создаёт учётные записи GitLab и по нему привязывает учётную запись из снимка к человеку. Если провайдер настроен на другое поле `uid_field`, например `preferred_username`, задайте `connection.oidcUidField: login`: тогда dopusk использует логин учётной записи Keycloak в обоих случаях. Опция требует `connection.oidcProvider`. Учётная запись Keycloak без логина завершает создание учётной записи GitLab ошибкой с причиной; её субъект не подставляется.
 
 ```yaml
 systems:
@@ -609,6 +613,32 @@ systems:
 ```
 
 `worker` локально подписывает 15-минутные токены SigV4 `rds-db:connect` и обновляет их до истечения срока. В IAM разрешите `rds-db:connect` для IAM-принципала `worker` (`dbuser:<dbi-resource-id>/dopusk_conn`) и для каждого человека и его точного логина PostgreSQL в нижнем регистре. dopusk добавляет членство `rds_iam` в SQL при создании учётной записи. Поскольку автотесты dopusk выполняются без сетевого доступа к AWS, проверяйте подключение к реальному кластеру RDS и политику IAM в целевой инсталляции через **«Проверить связь»**. [Аутентификация в AWS RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+
+Для Yandex Managed Service for PostgreSQL операции `CREATE ROLE`, `ALTER ROLE` и постоянные `GRANT` выполняются через API управления Yandex Cloud. Настройте `connection.auth` с `provider: yandex_mdb` и `clusterId`, создайте групповые роли доступа с `NOLOGIN` в кластере, назначьте `dopusk_conn` роль `mdb_admin` в `grants` пользователя Managed PostgreSQL (в Yandex Managed PostgreSQL право `pg_signal_backend` предоставляется через `mdb_admin`; `CREATEROLE` и `ADMIN OPTION` в SQL не требуются) и передайте только в окружение `worker` авторизованный ключ сервисного аккаунта Yandex Cloud в JSON (`{ id, service_account_id, private_key }`) через `secrets.yandexSaKeyJsonEnv` с правами управления пользователями кластера (`managed-postgresql.editor` или эквивалент) вместе с `secrets.urlEnv`:
+
+```yaml
+systems:
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        # Необязательные HTTPS-адреса API (по умолчанию iam/mdb/operation.api.cloud.yandex.net):
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+`worker` локально подписывает PS256 JWT ключом из `yandexSaKeyJsonEnv`, обменивает его на кэшируемый IAM-токен, создаёт пользователей кластера с `AUTH_METHOD_IAM`, управляет их `grants` и флагом `login` через Managed PostgreSQL v1 API и Operations API, а SQL-подключение использует для проверки каталога, advisory-блокировок и завершения сессий. При подключении через порт пулера `:6432` (Odyssey/PgBouncer) сохраняйте для `dopusk_conn` режим пула `SESSION`, чтобы сессионные блокировки `pg_advisory_lock` работали корректно. Если в `urlEnv` не указан пароль, `worker` подключается к PostgreSQL по тому же кэшируемому IAM-токену. Разрешите исходящий трафик `worker` до кластера PostgreSQL и эндпоинтов API Yandex Cloud в NetworkPolicy инсталляции и проверьте подключение к реальному кластеру через **«Проверить связь»**.
 
 ## Подключение кластера Kubernetes
 
@@ -1128,8 +1158,8 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].code` | — | Код системы, уникальный среди систем |
 | `systems[].name` | — | Имя системы в панели |
 | `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true`), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
+| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true` или задан `oidcUidField`), `oidcUidField` (`sub` по умолчанию или `login`: поле учётной записи Keycloak, которое GitLab хранит как `extern_uid` identity), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`; либо `yandexSaKeyJsonEnv`, когда `connection.auth.provider` — `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | День истечения секретов; предупреждения за 30 и 7 дней |
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
 | `systems[].reconcileCeiling` | `observe` | Потолок режима сверки системы: `off`, `observe` или `enforce` |
@@ -1232,3 +1262,5 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Ротация секрета**: измените значение в хранилище секретов и перезапустите `api` и `worker`, например через изменение `podAnnotations`: работающие поды сохраняют окружение, с которым стартовали. С `secrets.create` изменённый `stringData` перезапускает их сам при обновлении. Запишите новый день истечения в `secretExpiresAt`.
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/README.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
+
+[//]: # (dopusk-en-source: b7e86039644658e423ea92036b44931e5dc847fff855cc4e2f922d1d0ede1fc2)

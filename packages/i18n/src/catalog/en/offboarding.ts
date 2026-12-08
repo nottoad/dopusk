@@ -19,6 +19,19 @@ export const offboarding = {
   "offboarding.dialog.grantsOther": "{count} access items in {systems} will be revoked",
   "offboarding.dialog.noGrants": "No active access items",
   "offboarding.dialog.requestsCancelled": "Pending requests for this person will be cancelled",
+  "offboarding.dialog.ownershipTitle": "Ownership handoff",
+  "offboarding.dialog.ownershipHint":
+    "Choose who takes over owned systems and catalog items, or leave them without an owner.",
+  "offboarding.dialog.ownershipAllLabel": "Transfer all ownership to one person",
+  "offboarding.dialog.ownershipDoNotTransfer": "Do not transfer (remove ownership)",
+  "offboarding.dialog.ownershipMixed": "Custom selection per item",
+  "offboarding.dialog.ownershipSystemsHeading": "Systems",
+  "offboarding.dialog.ownershipEntitlementsHeading": "Direct catalog items",
+  "offboarding.dialog.ownershipRecipientAria": "New owner for {item}",
+  "offboarding.dialog.ownershipLoading": "Loading active people…",
+  "offboarding.dialog.ownershipLoadError":
+    "Could not load active people. You can still offboard without transferring ownership.",
+  "offboarding.dialog.ownershipNoCandidates": "No other active people are available for handoff.",
   "offboarding.dialog.reasonLabel": "Reason",
   "offboarding.dialog.reasonPlaceholder": "Why this person is being offboarded",
   "offboarding.dialog.reasonHint": "Required. Admins will see it in the audit log.",
@@ -89,4 +102,7 @@ export const offboarding = {
   "offboarding.status.inProgress": "In progress",
   "offboarding.status.completed": "Completed",
   "offboarding.status.failed": "Failed",
+  "offboarding.audit.ownershipTransferred": "Ownership handoff",
+  "offboarding.audit.systemLabel": "System:",
+  "offboarding.audit.entitlementLabel": "Resource:",
 } as const;

@@ -1,6 +1,7 @@
 import type { CatalogNameParts } from "@dopusk/contract";
 
 export type CatalogGroupMode = "app" | "system";
+export type CatalogGroupKind = "app" | "system";
 
 export const CATALOG_GROUP_THRESHOLD = 7;
 
@@ -20,7 +21,7 @@ export interface CatalogGroupableItem {
 export interface CatalogRowGroup<T> {
   key: string;
   title: string;
-  isOther: boolean;
+  groupKind: CatalogGroupKind;
   rows: T[];
 }
 
@@ -47,7 +48,6 @@ export function groupCatalogRows<T>(
   getItem: (row: T) => CatalogGroupableItem,
   options: {
     mode: CatalogGroupMode;
-    otherLabel: string;
   },
 ): CatalogRowGroup<T>[] {
   if (options.mode === "system") {
@@ -60,7 +60,7 @@ export function groupCatalogRows<T>(
         grp = {
           key: `sys:${sys.code}`,
           title: sys.name,
-          isOther: false,
+          groupKind: "system",
           rows: [],
         };
         byCode.set(sys.code, grp);
@@ -72,14 +72,23 @@ export function groupCatalogRows<T>(
   }
 
   const appBuckets = new Map<string, { title: string; entries: IndexedEntry<T>[] }>();
-  const otherEntries: IndexedEntry<T>[] = [];
+  const systemBuckets = new Map<string, { code: string; title: string; rows: T[] }>();
 
   for (const row of rows) {
     const item = getItem(row);
     const entry = { row, item };
     const parts = item.nameParts;
     if (!parts) {
-      otherEntries.push(entry);
+      let sysBucket = systemBuckets.get(item.system.code);
+      if (!sysBucket) {
+        sysBucket = {
+          code: item.system.code,
+          title: item.system.name,
+          rows: [],
+        };
+        systemBuckets.set(item.system.code, sysBucket);
+      }
+      sysBucket.rows.push(row);
       continue;
     }
     const key = JSON.stringify([parts.app, parts.env, parts.team]);
@@ -101,21 +110,21 @@ export function groupCatalogRows<T>(
       return {
         key: `app:${key}`,
         title: bucket.title,
-        isOther: false,
+        groupKind: "app",
         rows: sorted.map((entry) => entry.row),
       };
     });
 
-  if (otherEntries.length > 0) {
-    sortedAppGroups.push({
-      key: "other",
-      title: options.otherLabel,
-      isOther: true,
-      rows: otherEntries.map((entry) => entry.row),
-    });
-  }
+  const sortedSystemGroups: CatalogRowGroup<T>[] = Array.from(systemBuckets.values())
+    .sort((a, b) => compareText(a.title, b.title) || compareText(a.code, b.code))
+    .map((bucket) => ({
+      key: `sys:${bucket.code}`,
+      title: bucket.title,
+      groupKind: "system",
+      rows: bucket.rows,
+    }));
 
-  return sortedAppGroups;
+  return [...sortedAppGroups, ...sortedSystemGroups];
 }
 
 export function readStoredGroupMode(storageKey: string): CatalogGroupMode {
