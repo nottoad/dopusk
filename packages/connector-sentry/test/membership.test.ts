@@ -1,0 +1,256 @@
+import { expect, it } from "bun:test";
+import type { ConnectorAccount } from "@dopusk/connector-kit";
+import { createSentryConnector, type SentryConnectorOptions } from "../src";
+import type { SentryExternalRef } from "../src/schema";
+import { createSentryStub } from "../testing";
+
+const NOW = () => Date.parse("2026-12-09T10:00:00Z");
+const ALICE: ConnectorAccount = { externalId: "12", login: "alice@example.com" };
+const DAVE: ConnectorAccount = { externalId: "15", login: "dave@example.com" };
+const ORG_ROLE: SentryExternalRef = { object: "orgRole", level: "admin" };
+
+function fixture(
+  connection: Record<string, unknown> = {},
+  fetch?: SentryConnectorOptions["fetch"],
+) {
+  const stub = createSentryStub();
+  return {
+    stub,
+    connector: createSentryConnector(
+      { connection: { ...stub.connection, ...connection }, secrets: stub.secrets },
+      { fetch: fetch ?? stub.fetch, now: NOW },
+    ),
+  };
+}
+
+const member = (stub: ReturnType<typeof createSentryStub>, id: string) =>
+  stub.members.find((entry) => entry.id === id);
+
+it("adds and removes a team membership idempotently", async () => {
+  const { stub, connector } = fixture();
+  const ref: SentryExternalRef = { object: "team:frontend" };
+
+  expect(await connector.grant(DAVE, ref)).toEqual({ result: "changed" });
+  expect(await connector.grant(DAVE, ref)).toEqual({ result: "already" });
+  expect(member(stub, "15")?.teams).toEqual(["frontend"]);
+  expect(await connector.revoke(DAVE, ref)).toEqual({ result: "changed" });
+  expect(await connector.revoke(DAVE, ref)).toEqual({ result: "already" });
+  expect(member(stub, "15")?.teams).toEqual([]);
+  expect(stub.requests.filter((request) => request.startsWith("PUT "))).toEqual([]);
+});
+
+it("marks a grant to an invitation that is still pending", async () => {
+  const { connector } = fixture();
+
+  expect(
+    await connector.grant(
+      { externalId: "14", login: "carol@example.com" },
+      { object: "team:frontend" },
+    ),
+  ).toEqual({ result: "changed", details: { invitation: true } });
+});
+
+it("creates the base organization membership before the first team when account creation is on", async () => {
+  const missing: ConnectorAccount = { externalId: "999", login: "Gina@example.com" };
+  const creation = fixture({ createAccounts: true });
+  expect(await creation.connector.grant(missing, { object: "team:backend-core" })).toEqual({
+    result: "changed",
+    details: { invitation: true },
+  });
+  expect(creation.stub.members.at(-1)).toMatchObject({
+    email: "gina@example.com",
+    orgRole: "member",
+    pending: true,
+    teams: ["backend-core"],
+  });
+
+  const linkOnly = fixture();
+  await expect(
+    linkOnly.connector.grant(missing, { object: "team:backend-core" }),
+  ).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "account_missing",
+  });
+});
+
+it("releases an organization role down to the base role while the member keeps a team", async () => {
+  const { stub, connector } = fixture();
+
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "changed" });
+  expect(member(stub, "12")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "already" });
+});
+
+it("removes a member without teams from the organization when the organization role is released", async () => {
+  const { stub, connector } = fixture();
+
+  expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual({ result: "changed" });
+  expect(member(stub, "15")).toBeUndefined();
+  expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual({ result: "already" });
+  expect(await connector.revoke(DAVE, { object: "team:frontend" })).toEqual({ result: "already" });
+});
+
+it("applies the granted organization role inside the allowed range", async () => {
+  const { stub, connector } = fixture();
+
+  expect(await connector.grant(ALICE, { object: "orgRole", level: "owner" })).toEqual({
+    result: "changed",
+  });
+  expect(member(stub, "12")?.orgRole).toBe("owner");
+  expect(await connector.grant(ALICE, { object: "orgRole", level: "owner" })).toEqual({
+    result: "already",
+  });
+  await expect(
+    connector.grant(
+      ALICE,
+      { object: "orgRole", level: "admin", maxLevel: "admin" },
+      { level: "manager" },
+    ),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "role_missing" });
+  await expect(
+    connector.grant(ALICE, { object: "team:frontend" }, { level: "member" }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "role_missing" });
+});
+
+it("never demotes or removes the last owner who accepted the invitation", async () => {
+  const { stub, connector } = fixture();
+  stub.members.push({
+    id: "19",
+    email: "owner-invite@example.com",
+    name: "Owner Invite",
+    orgRole: "owner",
+    pending: true,
+    teams: [],
+  });
+  const olivia: ConnectorAccount = { externalId: "10", login: "olivia@example.com" };
+  const ollie: ConnectorAccount = { externalId: "11", login: "ollie@example.com" };
+  expect(await connector.revoke(olivia, ORG_ROLE)).toEqual({ result: "changed" });
+
+  const protection = { kind: "permanent", reason: "protected_account" };
+  const writes = stub.requests.filter((request) => /^(PUT|DELETE) /.test(request)).length;
+  await expect(connector.revoke(ollie, ORG_ROLE)).rejects.toMatchObject(protection);
+  await expect(connector.grant(ollie, { object: "orgRole", level: "admin" })).rejects.toMatchObject(
+    protection,
+  );
+  await expect(connector.disableAccount?.(ollie)).rejects.toMatchObject(protection);
+  expect(stub.requests.filter((request) => /^(PUT|DELETE) /.test(request))).toHaveLength(writes);
+  expect(member(stub, "11")?.orgRole).toBe("owner");
+  expect(await connector.grant(ollie, { object: "team:frontend" })).toEqual({ result: "changed" });
+});
+
+it("keeps protected accounts and unmanaged roles out of organization changes", async () => {
+  const { stub, connector } = fixture({
+    protectedAccounts: ["12", "Dave@Example.com"],
+  });
+  stub.members.push({
+    id: "18",
+    email: "billing@example.com",
+    name: "Billing",
+    orgRole: "billing",
+    teams: [],
+  });
+  const billing: ConnectorAccount = { externalId: "18", login: "billing@example.com" };
+
+  await expect(connector.revoke(ALICE, ORG_ROLE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "protected_account",
+  });
+  await expect(
+    connector.grant(ALICE, { object: "orgRole", level: "member" }),
+  ).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "protected_account",
+  });
+  expect(await connector.revoke(ALICE, { object: "team:backend-core" })).toEqual({
+    result: "changed",
+  });
+  await expect(connector.disableAccount?.(DAVE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "protected_account",
+  });
+  await expect(connector.revoke(billing, ORG_ROLE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "system_denied",
+  });
+  await expect(connector.disableAccount?.(billing)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "system_denied",
+  });
+  expect(stub.requests.filter((request) => /^(PUT|DELETE) /.test(request))).toEqual([
+    "DELETE /api/0/organizations/example-org/members/12/teams/backend-core/",
+  ]);
+});
+
+it("reads the teams of a member from the team lists when the member response names none", async () => {
+  const { stub, connector } = fixture({}, async (url, init) => {
+    const response = await stub.fetch(url, init);
+    return url.pathname === "/api/0/organizations/example-org/members/12/"
+      ? Response.json({ ...(await response.json()), teamRoles: undefined })
+      : response;
+  });
+
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "changed" });
+  expect(member(stub, "12")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+});
+
+it("counts only accepted and active owners and heeds the last-owner flag of Sentry", async () => {
+  const { stub, connector } = fixture();
+  // Olivia leaves, and a suspended owner cannot take her place.
+  stub.members.splice(
+    stub.members.findIndex((entry) => entry.id === "10"),
+    1,
+  );
+  stub.members.push({
+    id: "20",
+    email: "suspended@example.com",
+    name: "Suspended Owner",
+    orgRole: "owner",
+    suspended: true,
+    teams: [],
+  });
+  const ollie: ConnectorAccount = { externalId: "11", login: "ollie@example.com" };
+  const protection = { kind: "permanent", reason: "protected_account" };
+
+  await expect(connector.disableAccount?.(ollie)).rejects.toMatchObject(protection);
+
+  // A second accepted owner releases the first one.
+  stub.members.push({
+    id: "21",
+    email: "second@example.com",
+    name: "Second Owner",
+    orgRole: "owner",
+    teams: [],
+  });
+  expect(await connector.disableAccount?.(ollie)).toEqual({ result: "changed" });
+  expect(member(stub, "11")).toBeUndefined();
+
+  // The flag of Sentry alone protects as well.
+  stub.members.push({
+    id: "11",
+    email: "ollie@example.com",
+    name: "Ollie Owner",
+    orgRole: "owner",
+    teams: [],
+  });
+  const flagged = fixture({}, async (url, init) => {
+    const response = await stub.fetch(url, init);
+    return url.pathname === "/api/0/organizations/example-org/members/11/"
+      ? Response.json({ ...(await response.json()), isOnlyOwner: true })
+      : response;
+  });
+  await expect(flagged.connector.disableAccount?.(ollie)).rejects.toMatchObject(protection);
+  expect(member(flagged.stub, "11")?.orgRole).toBe("owner");
+});
+
+it("refuses a protected address before inviting an unknown member", async () => {
+  const { stub, connector } = fixture({
+    createAccounts: true,
+    protectedAccounts: ["Absent@Example.com"],
+  });
+
+  await expect(
+    connector.grant({ externalId: "998", login: "absent@example.com" }, { object: "orgRole" }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+  expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+  expect(stub.members.some((entry) => entry.email === "absent@example.com")).toBe(false);
+});
