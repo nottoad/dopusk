@@ -50,8 +50,9 @@
     border-radius: var(--radius-sm);
   }
 
-  .rl-word.bad {
-    box-shadow: inset 0 0 0 var(--line-thin) var(--err);
+  /* The error ring sits on the chip surface: a ring of the wrapper would be covered by the chip. */
+  .rl-word.bad > .sunk {
+    box-shadow: inset 0 0 0 var(--size-2) var(--err);
   }
 
   .rl-add {

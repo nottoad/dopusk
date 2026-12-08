@@ -65,6 +65,16 @@ describe("Metrics charts", () => {
     expect(coverage?.querySelector(".kpi-progress")).toBeNull();
   });
 
+  it("drops an empty share from the two-segment bar", () => {
+    renderCharts({ activeGrants: { total: 42, withExpiry: 0, perpetual: 42 } });
+    const access = cards()[1];
+    expect(access?.textContent).toContain("0%");
+    expect(access?.textContent).toContain("0 With expiry");
+    const segments = access?.querySelectorAll(".sbar i");
+    expect(segments).toHaveLength(1);
+    expect(segments?.[0]?.classList.contains("ink")).toBe(false);
+  });
+
   it("compares the request to grant median with its baseline", () => {
     renderCharts({
       requestToGrantDuration: { medianMs: 3_600_000, p90Ms: null, maxMs: null },

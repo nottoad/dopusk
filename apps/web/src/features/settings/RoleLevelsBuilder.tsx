@@ -1,4 +1,4 @@
-import { Button, OwnerChip, Tag, XIcon } from "@dopusk/ui";
+import { Button, OwnerChip, Tag, TextAreaField, XIcon } from "@dopusk/ui";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -10,6 +10,12 @@ interface RoleLevelsIssue {
   message: string;
 }
 
+// The draft of the editor: the committed synonyms of every level and the text typed in its input.
+export interface RoleLevelsDraft {
+  levels: string[][];
+  inputs: string[];
+}
+
 function toWords(text: string): string[] {
   return text
     .split(",")
@@ -18,13 +24,27 @@ function toWords(text: string): string[] {
 }
 
 // One level per line from the lowest; the synonyms on a line are separated by commas.
-// An empty line is an empty level, so a level added in the builder survives the text mode.
-export function parseRoleLevels(text: string): string[][] {
-  return text.trim().length === 0 ? [] : text.split(/\r?\n/).map(toWords);
+// An empty line is an empty level, and empty text is one empty level.
+function parseRoleLevels(text: string): string[][] {
+  return text.split(/\r?\n/).map(toWords);
 }
 
-export function serializeRoleLevels(levels: readonly (readonly string[])[]): string {
+function serializeRoleLevels(levels: readonly (readonly string[])[]): string {
   return levels.map((words) => words.join(", ")).join("\n");
+}
+
+// The synonyms of a level as they are saved: the committed ones, then those typed in its input.
+function levelWords(words: readonly string[], input: string): string[] {
+  return [...words, ...toWords(input).filter((word) => !words.includes(word))];
+}
+
+export function roleLevelDraft(levels: readonly (readonly string[])[]): RoleLevelsDraft {
+  return { levels: levels.map((words) => [...words]), inputs: levels.map(() => "") };
+}
+
+// A synonym typed in an input but not committed yet is saved with its level as well.
+export function roleLevelWords(draft: RoleLevelsDraft): string[][] {
+  return draft.levels.map((words, index) => levelWords(words, draft.inputs[index] ?? ""));
 }
 
 // `levels.N` names level N and `levels.N.M` its M-th synonym, both zero-based.
@@ -64,6 +84,37 @@ export function RoleLevelsList({ levels }: { levels: readonly (readonly string[]
   );
 }
 
+export function RoleLevelsText({
+  id,
+  draft,
+  error,
+  onChange,
+}: {
+  id: string;
+  draft: RoleLevelsDraft;
+  error: string | undefined;
+  onChange: (draft: RoleLevelsDraft) => void;
+}) {
+  const { t } = useI18n();
+  // The text stays as typed; every change is parsed into the shared draft.
+  const [text, setText] = useState(() => serializeRoleLevels(roleLevelWords(draft)));
+  return (
+    <TextAreaField
+      id={id}
+      label={t("hierarchy.levels.title")}
+      rows={8}
+      hint={t("hierarchy.levels.hint")}
+      error={error}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(roleLevelDraft(parseRoleLevels(event.target.value)));
+      }}
+      spellCheck={false}
+    />
+  );
+}
+
 function WordChip({
   word,
   number,
@@ -94,62 +145,77 @@ function WordChip({
   );
 }
 
-interface RoleLevelsBuilderProps {
-  id: string;
-  levels: string[][];
-  issues: readonly RoleLevelsIssue[];
-  onChange: (levels: string[][]) => void;
+// The issues of one level: the level itself, its committed synonyms and the text typed in its input.
+function levelIssues(
+  issues: readonly RoleLevelsIssue[],
+  inputId: string,
+  committed: number,
+): {
+  message: string | undefined;
+  inputError: string | undefined;
+  badWords: ReadonlySet<number>;
+  typed: { word: number } | undefined;
+} {
+  const prefix = `${inputId}-`;
+  const own = issues.filter((issue) => issue.id === inputId);
+  const synonyms = issues
+    .filter((issue) => issue.id.startsWith(prefix))
+    .map((issue) => ({ message: issue.message, word: Number(issue.id.slice(prefix.length)) }));
+  const typed = synonyms.find(({ word }) => word >= committed);
+  return {
+    message: own[0]?.message ?? synonyms[0]?.message,
+    inputError: own[0]?.message ?? typed?.message,
+    badWords: new Set(synonyms.filter(({ word }) => word < committed).map(({ word }) => word)),
+    typed,
+  };
 }
 
-// The synonym drafts follow their level, so an uncommitted word survives reordering.
-export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBuilderProps) {
+function swap<T>(items: readonly T[], first: number, second: number): T[] {
+  const a = items[first];
+  const b = items[second];
+  if (a === undefined || b === undefined) return [...items];
+  return items.map((item, index) => (index === first ? b : index === second ? a : item));
+}
+
+interface RoleLevelsBuilderProps {
+  id: string;
+  draft: RoleLevelsDraft;
+  issues: readonly RoleLevelsIssue[];
+  onChange: (draft: RoleLevelsDraft) => void;
+}
+
+export function RoleLevelsBuilder({ id, draft, issues, onChange }: RoleLevelsBuilderProps) {
   const { t } = useI18n();
-  const [drafts, setDrafts] = useState<string[]>(() => levels.map(() => ""));
+  const { levels, inputs } = draft;
+  const at = (index: number) => levels[index] ?? [];
+  const typed = (index: number) => inputs[index] ?? "";
 
-  const commit = (nextLevels: string[][], nextDrafts: string[]) => {
-    setDrafts(nextDrafts);
-    onChange(nextLevels);
+  const setLevel = (index: number, words: string[], input: string) =>
+    onChange({
+      levels: levels.map((current, i) => (i === index ? words : current)),
+      inputs: inputs.map((current, i) => (i === index ? input : current)),
+    });
+  const commit = (index: number) => {
+    if (typed(index) === "") return;
+    setLevel(index, levelWords(at(index), typed(index)), "");
   };
-
-  const addWords = (index: number) => {
-    const current = levels[index] ?? [];
-    const words = toWords(drafts[index] ?? "").filter((word) => !current.includes(word));
-    if (words.length === 0) return;
-    commit(
-      levels.map((level, i) => (i === index ? [...current, ...words] : level)),
-      drafts.map((draft, i) => (i === index ? "" : draft)),
+  const removeWord = (index: number, word: string) =>
+    setLevel(
+      index,
+      at(index).filter((item) => item !== word),
+      typed(index),
     );
-  };
-
-  const removeWord = (index: number, word: string) => {
-    const current = levels[index] ?? [];
-    commit(
-      levels.map((words, i) => (i === index ? current.filter((item) => item !== word) : words)),
-      drafts,
-    );
-  };
-
   const move = (index: number, offset: -1 | 1) => {
     const target = index + offset;
-    const level = levels[index];
-    const neighbor = levels[target];
-    if (!level || !neighbor) return;
-    commit(
-      levels.map((words, i) => (i === index ? neighbor : i === target ? level : words)),
-      drafts.map((draft, i) =>
-        i === index ? (drafts[target] ?? "") : i === target ? (drafts[index] ?? "") : draft,
-      ),
-    );
+    if (target < 0 || target >= levels.length) return;
+    onChange({ levels: swap(levels, index, target), inputs: swap(inputs, index, target) });
   };
-
-  const removeLevel = (index: number) => {
-    commit(
-      levels.filter((_, i) => i !== index),
-      drafts.filter((_, i) => i !== index),
-    );
-  };
-
-  const addLevel = () => commit([...levels, []], [...drafts, ""]);
+  const removeLevel = (index: number) =>
+    onChange({
+      levels: levels.filter((_, i) => i !== index),
+      inputs: inputs.filter((_, i) => i !== index),
+    });
+  const addLevel = () => onChange({ levels: [...levels, []], inputs: [...inputs, ""] });
   const general = issues.find((issue) => issue.id === id)?.message;
   const generalErrorId = `${id}-error`;
 
@@ -166,13 +232,15 @@ export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBu
           const number = index + 1;
           const inputId = roleLevelDomId(id, index);
           const errorId = `${inputId}-error`;
-          const error = issues.find(
-            (issue) => issue.id === inputId || issue.id.startsWith(`${inputId}-`),
-          )?.message;
-          const draft = drafts[index] ?? "";
+          const {
+            message,
+            inputError,
+            badWords,
+            typed: typedIssue,
+          } = levelIssues(issues, inputId, words.length);
 
           return (
-            <li key={index} className={error ? "rl-step item-err-box" : "rl-step sunk"}>
+            <li key={index} className={message ? "rl-step item-err-box" : "rl-step sunk"}>
               <LevelNumber number={number} />
               <div className="rl-chips">
                 {words.map((word, wordIndex) => (
@@ -181,12 +249,16 @@ export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBu
                     word={word}
                     number={number}
                     domId={roleLevelDomId(id, index, wordIndex)}
-                    bad={issues.some((issue) => issue.id === roleLevelDomId(id, index, wordIndex))}
+                    bad={badWords.has(wordIndex)}
                     onRemove={() => removeWord(index, word)}
                   />
                 ))}
-                <div className="rl-add">
-                  <div className={error ? "fld c bad" : "fld c"}>
+                <div
+                  className="rl-add"
+                  id={typedIssue ? roleLevelDomId(id, index, typedIssue.word) : undefined}
+                  tabIndex={typedIssue ? -1 : undefined}
+                >
+                  <div className={inputError ? "fld c bad" : "fld c"}>
                     <input
                       id={inputId}
                       type="text"
@@ -194,18 +266,15 @@ export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBu
                       spellCheck={false}
                       placeholder={t("hierarchy.levels.wordPlaceholder")}
                       aria-label={t("hierarchy.levels.wordLabel", { number })}
-                      aria-invalid={error ? true : undefined}
-                      aria-describedby={error ? errorId : undefined}
-                      value={draft}
-                      onChange={(event) =>
-                        setDrafts(
-                          drafts.map((current, i) => (i === index ? event.target.value : current)),
-                        )
-                      }
+                      aria-invalid={inputError ? true : undefined}
+                      aria-describedby={inputError ? errorId : undefined}
+                      value={typed(index)}
+                      onChange={(event) => setLevel(index, at(index), event.target.value)}
+                      onBlur={() => commit(index)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === ",") {
                           event.preventDefault();
-                          addWords(index);
+                          commit(index);
                         }
                       }}
                     />
@@ -214,8 +283,8 @@ export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBu
                     variant="tertiary"
                     iconOnly
                     aria-label={t("hierarchy.levels.addWord", { number })}
-                    disabled={toWords(draft).length === 0}
-                    onClick={() => addWords(index)}
+                    disabled={toWords(typed(index)).length === 0}
+                    onClick={() => commit(index)}
                   >
                     +
                   </Button>
@@ -250,9 +319,9 @@ export function RoleLevelsBuilder({ id, levels, issues, onChange }: RoleLevelsBu
                   <XIcon />
                 </Button>
               </div>
-              {error ? (
+              {message ? (
                 <span id={errorId} className="hint err-tx rl-error">
-                  {error}
+                  {message}
                 </span>
               ) : null}
             </li>

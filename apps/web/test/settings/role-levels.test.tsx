@@ -30,6 +30,7 @@ const DEFAULT_TEXT =
   "admin, administrator, owner, superuser";
 
 let saved: HierarchyResponse;
+let previewBodies: unknown[];
 
 // The API answers with the issue paths of the contract's own schema.
 function validate(body: unknown) {
@@ -55,6 +56,7 @@ function useHierarchyMocks(levels: readonly (readonly string[])[] = DEFAULT_ROLE
     presets: [...NAMING_PATTERN_PRESETS],
     revision: 1,
   };
+  previewBodies = [];
   mockServer.use(
     http.get("*/api/me", () =>
       HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
@@ -62,7 +64,9 @@ function useHierarchyMocks(levels: readonly (readonly string[])[] = DEFAULT_ROLE
     http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
     http.get("*/api/admin/hierarchy", () => HttpResponse.json(saved)),
     http.post("*/api/admin/hierarchy/preview", async ({ request }) => {
-      const patch = validate(await request.json());
+      const body = await request.json();
+      previewBodies.push(body);
+      const patch = validate(body);
       return Array.isArray(patch) ? validationResponse(patch) : HttpResponse.json({ systems: [] });
     }),
     http.put("*/api/admin/hierarchy", async ({ request }) => {
@@ -95,6 +99,8 @@ const levelInput = (number: number) =>
 const steps = () =>
   within(screen.getByRole("group", { name: "Role levels" })).getAllByRole("listitem");
 const impactButton = () => screen.getByRole("button", { name: "Check impact" });
+const textArea = () => screen.getByRole("textbox", { name: "Role levels" });
+const stepTexts = () => steps().map((step) => step.textContent ?? "");
 
 async function openBuilder() {
   renderSettings();
@@ -185,13 +191,18 @@ describe("Settings: role levels builder", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add level" }));
     expect(steps()).toHaveLength(7);
 
-    // The empty level is the last line of the text and comes back from it.
+    // The empty level is the last line of the text and comes back from it,
+    // and the synonym typed without Enter is the last word of its own line.
     fireEvent.click(screen.getByRole("tab", { name: "Text" }));
-    const textarea = screen.getByRole("textbox", { name: "Role levels" });
-    expect(textarea).toHaveProperty("value", `${DEFAULT_TEXT}\n`.replace("reporter, triage\n", ""));
+    expect(textArea()).toHaveProperty(
+      "value",
+      `${DEFAULT_TEXT}\n`.replace("reporter, triage\n", "").replace("guest\n", "guest, visitor\n"),
+    );
     fireEvent.click(screen.getByRole("tab", { name: "Builder" }));
     expect(steps()).toHaveLength(7);
     expect(levelInput(7)).toHaveProperty("value", "");
+    expect(levelInput(2)).toHaveProperty("value", "visitor");
+    expect(screen.queryByRole("button", { name: "Remove visitor from level 2" })).toBeNull();
 
     addSynonym(7, "auditor");
     await screen.findByRole("button", { name: "Remove auditor from level 7" });
@@ -220,54 +231,120 @@ describe("Settings: role levels builder", () => {
     );
   });
 
+  it("keeps empty levels through the builder and the text", async () => {
+    useHierarchyMocks([["viewer"], ["admin"]]);
+    await openBuilder();
+
+    // The last synonym of a level leaves an empty level in place.
+    fireEvent.click(screen.getByRole("button", { name: "Remove viewer from level 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove admin from level 2" }));
+    expect(steps()).toHaveLength(2);
+    expect(stepTexts()).toEqual(["1+↑↓", "2+↑↓"]);
+
+    // Empty levels are empty lines of the text and come back unchanged.
+    fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+    expect(textArea()).toHaveProperty("value", "\n");
+    fireEvent.click(screen.getByRole("tab", { name: "Builder" }));
+    expect(steps()).toHaveLength(2);
+    expect(stepTexts()).toEqual(["1+↑↓", "2+↑↓"]);
+    expect(impactButton().hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(impactButton());
+    await waitFor(() => expect(stepTexts()[0]).toContain("Level 1: Add the required values"));
+    expect(stepTexts()[1]).toContain("Level 2: Add the required values");
+
+    // A cleared text is one empty level, and the builder adds the next one to it.
+    fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+    fireEvent.change(textArea(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Builder" }));
+    expect(steps()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Add level" }));
+    expect(steps()).toHaveLength(2);
+    addSynonym(2, "auditor");
+    await screen.findByRole("button", { name: "Remove auditor from level 2" });
+    fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+    expect(textArea()).toHaveProperty("value", "\nauditor");
+  });
+
+  it("counts a synonym that is typed but not committed yet", async () => {
+    useHierarchyMocks();
+    await openBuilder();
+    fireEvent.click(screen.getByRole("button", { name: "Add level" }));
+    fireEvent.change(levelInput(8), { target: { value: "superadmin" } });
+    expect(impactButton().hasAttribute("disabled")).toBe(false);
+
+    // The typed synonym is sent with the impact check instead of an empty level.
+    fireEvent.click(impactButton());
+    await screen.findByText("No systems have naming patterns enabled.");
+    expect(previewBodies[0]).toEqual({
+      levels: [...DEFAULT_ROLE_LEVELS.map((words) => [...words]), ["superadmin"]],
+    });
+    expect(screen.queryByText(/Add the required values/)).toBeNull();
+
+    // It is still in its input when the builder comes back from the text that lists it.
+    fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+    expect(textArea()).toHaveProperty("value", `${DEFAULT_TEXT}\nsuperadmin`);
+    fireEvent.click(screen.getByRole("tab", { name: "Builder" }));
+    expect(levelInput(8)).toHaveProperty("value", "superadmin");
+    expect(screen.queryByRole("button", { name: "Remove superadmin from level 8" })).toBeNull();
+  });
+
+  it("commits a typed synonym when its input is left", async () => {
+    useHierarchyMocks();
+    await openBuilder();
+    fireEvent.change(levelInput(3), { target: { value: "reviewer" } });
+    fireEvent.blur(levelInput(3));
+    await screen.findByRole("button", { name: "Remove reviewer from level 3" });
+    expect(levelInput(3)).toHaveProperty("value", "");
+  });
+
   it("switches between the builder and the text of the same draft", async () => {
     useHierarchyMocks();
     await openBuilder();
     addSynonym(3, "reviewer");
 
     fireEvent.click(screen.getByRole("tab", { name: "Text" }));
-    const textarea = screen.getByRole("textbox", { name: "Role levels" });
-    expect(textarea).toHaveProperty(
+    expect(textArea()).toHaveProperty(
       "value",
       DEFAULT_TEXT.replace("reporter, triage", "reporter, triage, reviewer"),
     );
     expect(screen.queryByRole("textbox", { name: "Role name for level 1" })).toBeNull();
 
-    fireEvent.change(textarea, { target: { value: "viewer\nguest, visitor\n\nadmin" } });
+    fireEvent.change(textArea(), { target: { value: "viewer\nguest, visitor\n\nadmin" } });
     fireEvent.click(screen.getByRole("tab", { name: "Builder" }));
     expect(steps()).toHaveLength(4);
-    expect(steps()[0]?.textContent).toBe("1viewer+↑↓");
-    expect(steps()[1]?.textContent).toBe("2guestvisitor+↑↓");
-    expect(steps()[2]?.textContent).toBe("3+↑↓");
-    expect(levelInput(2)).toHaveProperty("value", "");
+    expect(stepTexts()).toEqual(["1viewer+↑↓", "2guestvisitor+↑↓", "3+↑↓", "4admin+↑↓"]);
+    expect(levelInput(3)).toHaveProperty("value", "");
 
     fireEvent.click(screen.getByRole("tab", { name: "Text" }));
-    expect(screen.getByRole("textbox", { name: "Role levels" })).toHaveProperty(
-      "value",
-      "viewer\nguest, visitor\n\nadmin",
-    );
+    expect(textArea()).toHaveProperty("value", "viewer\nguest, visitor\n\nadmin");
   });
 
-  it("highlights the level and the synonym a validation issue names", async () => {
+  it("marks only the synonym a validation issue names", async () => {
     useHierarchyMocks();
     await openBuilder();
     addSynonym(1, "guest");
     fireEvent.click(impactButton());
 
+    const message = await screen.findByText("Level 2: This value is already listed", {
+      selector: ".rl-error",
+    });
     const input = levelInput(2);
-    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
-    const describedBy = input.getAttribute("aria-describedby");
-    if (!describedBy) throw new Error("the level input does not name its error");
-    const message = document.getElementById(describedBy);
-    expect(message?.textContent).toBe("Level 2: This value is already listed");
-    expect(message?.closest("li")).toBe(input.closest("li"));
-    expect(screen.getAllByText("Level 2: This value is already listed")).toHaveLength(2);
+    expect(message.closest("li")).toBe(input.closest("li"));
+    // The issue belongs to the chip, so the empty input next to it stays valid.
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(input.closest(".fld")?.classList.contains("bad")).toBe(false);
     expect(levelInput(1).getAttribute("aria-invalid")).toBeNull();
 
+    // The error ring is drawn by the chip surface itself, not by an element under it.
     const synonym = screen
       .getByRole("button", { name: "Remove guest from level 2" })
       .closest(".rl-word");
     expect(synonym?.classList.contains("bad")).toBe(true);
+    expect(synonym?.firstElementChild).toBe(
+      screen.getByRole("button", { name: "Remove guest from level 2" }).closest(".sunk"),
+    );
     await waitFor(() => expect(document.activeElement).toBe(synonym));
     expect(
       screen
@@ -280,14 +357,35 @@ describe("Settings: role levels builder", () => {
     await waitFor(() =>
       expect(screen.queryByText("Level 2: This value is already listed")).toBeNull(),
     );
-    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(steps()[1]?.classList.contains("item-err-box")).toBe(false);
+  });
 
+  it("marks the input when the issue is the level or its typed text", async () => {
+    useHierarchyMocks();
+    await openBuilder();
+    fireEvent.change(levelInput(2), { target: { value: "guest, ad-min" } });
+    fireEvent.click(impactButton());
+
+    const input = levelInput(2);
+    await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+    const describedBy = input.getAttribute("aria-describedby");
+    if (!describedBy) throw new Error("the level input does not name its error");
+    expect(document.getElementById(describedBy)?.textContent).toBe(
+      "Level 2: Use 1–32 letters or digits",
+    );
+    expect(input.closest(".fld")?.classList.contains("bad")).toBe(true);
+    expect(document.activeElement).toBe(input.closest(".rl-add"));
+
+    fireEvent.change(levelInput(2), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Remove guest from level 2" }));
     fireEvent.click(impactButton());
-    await waitFor(() => expect(document.activeElement).toBe(input));
-    expect(document.getElementById(describedBy)?.textContent).toBe(
-      "Level 2: Add the required values",
+    await waitFor(() =>
+      expect(document.getElementById(describedBy)?.textContent).toBe(
+        "Level 2: Add the required values",
+      ),
     );
+    expect(document.activeElement).toBe(input);
+    expect(levelInput(1).getAttribute("aria-invalid")).toBeNull();
   });
 
   it("names the line of a validation issue in the text mode", async () => {
@@ -295,14 +393,13 @@ describe("Settings: role levels builder", () => {
     await openBuilder();
     fireEvent.click(screen.getByRole("tab", { name: "Text" }));
 
-    const textarea = screen.getByRole("textbox", { name: "Role levels" });
-    fireEvent.change(textarea, { target: { value: "viewer\nguest, viewer\nadmin" } });
+    fireEvent.change(textArea(), { target: { value: "viewer\nguest, viewer\nadmin" } });
     fireEvent.click(impactButton());
     // The issue is listed in the summary above the form and under the field.
     await waitFor(() =>
       expect(screen.getAllByText("Line 2: This value is already listed")).toHaveLength(2),
     );
-    await waitFor(() => expect(document.activeElement).toBe(textarea));
+    await waitFor(() => expect(document.activeElement).toBe(textArea()));
     expect(screen.queryByText("Level 2: This value is already listed")).toBeNull();
   });
 
@@ -323,5 +420,17 @@ describe("Settings: role levels builder", () => {
     expect(items[6]?.textContent).toBe("7maintainermaintainoperatormanagerpoweruser");
     expect(saved.levels[1]).toEqual(["guest", "visitor"]);
     expect(saved.levels[5]?.[0]).toBe("admin");
+  });
+
+  it("saves a synonym that was typed when the impact was checked", async () => {
+    useHierarchyMocks();
+    await openBuilder();
+    fireEvent.change(levelInput(2), { target: { value: "visitor" } });
+    fireEvent.click(impactButton());
+    await screen.findByText("No systems have naming patterns enabled.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByRole("list", { name: "Role levels" });
+    expect(saved.levels[1]).toEqual(["guest", "visitor"]);
   });
 });

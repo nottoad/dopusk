@@ -81,6 +81,11 @@
     gap: var(--size-6);
   }
 
+  .mtr-legend b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+
   .mtr-kind-extra {
     background: var(--ink);
   }

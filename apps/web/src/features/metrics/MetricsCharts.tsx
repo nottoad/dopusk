@@ -88,6 +88,8 @@ function DriftChart({
   useEffect(() => {
     const axis = axisRef.current;
     if (!axis) return;
+    // A period without drift leaves no budget for the labels of the next one.
+    setSlots(weeks.length);
     const update = () => {
       const labelWidth = axis.querySelector(".mtr-week-label")?.scrollWidth ?? 0;
       if (axis.clientWidth > 0 && labelWidth > 0) {
@@ -98,7 +100,7 @@ function DriftChart({
     observer.observe(axis);
     update();
     return () => observer.disconnect();
-  }, [weeks.length]);
+  }, [weeks.length, locale]);
 
   if (weeks.length === 0) {
     return <p className="sm mu">{t("metrics.chart.driftEmpty")}</p>;
@@ -107,7 +109,7 @@ function DriftChart({
   const max = niceCeil(Math.max(...weeks.map((week) => week.extra + week.missing + week.object)));
   const mid = max / 2;
   const total = weeks.reduce((sum, week) => sum + week.extra + week.missing + week.object, 0);
-  const every = Math.ceil(weeks.length / slots);
+  const every = Math.ceil(weeks.length / Math.max(1, slots));
 
   return (
     <div className="col gap-ui-8">
@@ -307,6 +309,10 @@ export function MetricsCharts({ report }: { report: MetricsReportResponse }) {
   const { requestToGrantDuration, activeGrants, approverCoverage } = report;
   const median = requestToGrantDuration.medianMs;
   const baselineMedian = baseline["requestToGrantDuration.medianMs"];
+  const grantSegments = [
+    { tone: "ink", value: activeGrants.withExpiry },
+    { tone: undefined, value: activeGrants.perpetual },
+  ];
   const durationStat = (label: string, value: number | null) => (
     <>
       {label} {value === null ? "—" : formatDuration(value, locale)}
@@ -351,11 +357,15 @@ export function MetricsCharts({ report }: { report: MetricsReportResponse }) {
           {activeGrants.total > 0 ? (
             <>
               <div className="sbar" aria-hidden="true">
-                <i
-                  className="ink"
-                  style={{ "--summary-segment": activeGrants.withExpiry } as CSSProperties}
-                />
-                <i style={{ "--summary-segment": activeGrants.perpetual } as CSSProperties} />
+                {grantSegments.map(({ tone, value }, index) =>
+                  value > 0 ? (
+                    <i
+                      key={index}
+                      className={tone}
+                      style={{ "--summary-segment": value } as CSSProperties}
+                    />
+                  ) : null,
+                )}
               </div>
               <div className="mtr-legend">
                 <span>

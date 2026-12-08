@@ -1,12 +1,4 @@
-import {
-  Button,
-  Panel,
-  PanelBody,
-  PanelHeader,
-  SkeletonRows,
-  Tabs,
-  TextAreaField,
-} from "@dopusk/ui";
+import { Button, Panel, PanelBody, PanelHeader, SkeletonRows, Tabs } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
@@ -15,12 +7,13 @@ import { hierarchyQueryOptions } from "../../services/hierarchy";
 import { BlockErrorState } from "../shell/StateScreens";
 import { HierarchyEditor } from "./HierarchyEditor";
 import {
-  parseRoleLevels,
   RoleLevelsBuilder,
   RoleLevelsList,
+  RoleLevelsText,
   roleLevelDomId,
+  roleLevelDraft,
   roleLevelIssueTarget,
-  serializeRoleLevels,
+  roleLevelWords,
 } from "./RoleLevelsBuilder";
 
 type RoleLevelsMode = "builder" | "text";
@@ -38,7 +31,6 @@ export function RoleLevelsPanel({
   const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<RoleLevelsMode>("builder");
   const data = query.data;
-  const text = data ? serializeRoleLevels(data.levels) : "";
 
   return (
     <Panel>
@@ -75,9 +67,9 @@ export function RoleLevelsPanel({
       )}
       {editing && data ? (
         <HierarchyEditor
-          initialDraft={text}
+          initialDraft={roleLevelDraft(data.levels)}
           revision={data.revision}
-          toPatch={(draft) => ({ levels: parseRoleLevels(draft) })}
+          toPatch={(draft) => ({ levels: roleLevelWords(draft) })}
           previewLabel="hierarchy.preview.checkImpact"
           onClose={() => setEditing(false)}
           onDirtyChange={onDirtyChange}
@@ -96,22 +88,13 @@ export function RoleLevelsPanel({
           }}
           renderFields={(draft, change, issues) =>
             mode === "builder" ? (
-              <RoleLevelsBuilder
-                id={fieldId}
-                levels={parseRoleLevels(draft)}
-                issues={issues}
-                onChange={(levels) => change(serializeRoleLevels(levels))}
-              />
+              <RoleLevelsBuilder id={fieldId} draft={draft} issues={issues} onChange={change} />
             ) : (
-              <TextAreaField
+              <RoleLevelsText
                 id={fieldId}
-                label={t("hierarchy.levels.title")}
-                rows={8}
-                hint={t("hierarchy.levels.hint")}
+                draft={draft}
                 error={issues[0]?.message}
-                value={draft}
-                onChange={(event) => change(event.target.value)}
-                spellCheck={false}
+                onChange={change}
               />
             )
           }
