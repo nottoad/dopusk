@@ -48,9 +48,10 @@ function applicationPart(value: string | undefined): string | undefined {
   return undefined;
 }
 
-// An imported group belongs to an application when its name or own path segment, the
-// application part of an `<application>-<role>` name with a role from the dictionary, or the
-// parent segment of its path is the slug or the name of exactly one known application.
+// An imported group belongs to an application when its name and its own path segment agree on
+// the slug or the name of exactly one known application, or agree on the application part of an
+// `<application>-<role>` name with a role from the dictionary, or when the parent segment of its
+// path is that slug or name.
 export function resolveImportApplication({
   name,
   path,
@@ -69,17 +70,22 @@ export function resolveImportApplication({
     const ids = key === undefined ? undefined : known.get(key);
     return ids?.size === 1 ? ([...ids][0] ?? null) : null;
   };
+  // One application resolves the level, none leaves it open and more than one is ambiguous.
+  const matches = (...keys: ReadonlyArray<string | undefined>): string | null | undefined => {
+    const ids = new Set(keys.map(unique).filter((id): id is string => id !== null));
+    const [only] = ids;
+    return ids.size === 1 ? only : ids.size > 1 ? null : undefined;
+  };
 
   const segments = path.split("/").filter((segment) => segment !== "");
   const leaf = segments.at(-1);
   const parent = segments.at(-2);
-  for (const key of [name, leaf]) {
-    const found = unique(key === undefined ? undefined : normalizeNaming(key));
-    if (found !== null) return found;
-  }
-  for (const value of [leaf, name]) {
-    const found = unique(applicationPart(value));
-    if (found !== null) return found;
-  }
+  const exact = matches(
+    normalizeNaming(name),
+    leaf === undefined ? undefined : normalizeNaming(leaf),
+  );
+  if (exact !== undefined) return exact;
+  const template = matches(applicationPart(leaf), applicationPart(name));
+  if (template !== undefined) return template;
   return unique(parent === undefined ? undefined : normalizeNaming(parent));
 }

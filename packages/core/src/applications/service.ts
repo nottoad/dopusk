@@ -308,6 +308,7 @@ function decodeCursor(raw: string): ApplicationCursor {
     !("name" in parsed) ||
     !("id" in parsed) ||
     typeof parsed.name !== "string" ||
+    parsed.name.includes("\0") ||
     typeof parsed.id !== "string" ||
     !APPLICATION_UUID.test(parsed.id)
   ) {

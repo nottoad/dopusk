@@ -847,10 +847,22 @@ describe("application directory", () => {
     expect(slugs(await listApplications(db, admin, { q: "zeb" }))).toEqual(["zebra"]);
     expect(slugs(await listApplications(db, admin, { q: "FRUIT" }))).toEqual(["banana"]);
     expect(slugs(await listApplications(db, admin, { q: "%" }))).toEqual([]);
-    await expect(listApplications(db, admin, { cursor: "not-a-cursor" })).rejects.toMatchObject({
+    const invalidCursor = {
       code: "validation",
       details: { issues: [{ path: "cursor", message: "Invalid pagination cursor" }] },
-    });
+    };
+    await expect(listApplications(db, admin, { cursor: "not-a-cursor" })).rejects.toMatchObject(
+      invalidCursor,
+    );
+    // PostgreSQL rejects NUL bytes in text parameters, so the cursor is refused before the query.
+    const nulCursor = (name: string) =>
+      Buffer.from(
+        JSON.stringify({ name, id: "00000000-0000-4000-8000-000000000000" }),
+        "utf8",
+      ).toString("base64url");
+    await expect(
+      listApplications(db, admin, { cursor: nulCursor("a\u0000b") }),
+    ).rejects.toMatchObject(invalidCursor);
   }, 30_000);
 
   const directory = [
@@ -903,6 +915,22 @@ describe("application directory", () => {
     expect(
       resolveImportApplication({ name: "admin", path: "/airflow/admin", existingApplications: [] }),
     ).toBeNull();
+
+    // A name and a path that name two different applications on one level leave the group unassigned.
+    const withPortal = [...directory, { id: "a-portal", slug: "portal", name: "Portal" }];
+    for (const [name, path] of [
+      ["Billing", "/portal"],
+      ["billing-admin", "/portal-admin"],
+    ] as const) {
+      expect(resolveImportApplication({ name, path, existingApplications: withPortal })).toBeNull();
+    }
+    expect(
+      resolveImportApplication({
+        name: "portal-admin",
+        path: "/portal-admins",
+        existingApplications: withPortal,
+      }),
+    ).toBe("a-portal");
   });
 
   it("assigns the application resolved for an imported group", async () => {
