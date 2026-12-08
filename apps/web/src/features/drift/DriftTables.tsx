@@ -33,6 +33,7 @@ import {
   getAccountStateTagTone,
   getClosedResolutionText,
   getConnectorActionHint,
+  getDirectRoleDriftBreakdown,
   getDriftLevelText,
   getModeLabelKey,
   getNextRunText,
@@ -235,6 +236,7 @@ export function DriftItemsTable({
           const item = row.original;
           const effectiveError = item.lastError ?? localErrors[item.id] ?? null;
           const objectDetails = getObjectDriftText(item, locale);
+          const directRoleBreakdown = getDirectRoleDriftBreakdown(item);
           const levelText = getDriftLevelText(item, locale, t);
           const accountStateNote = getAccountStateNote(item, t);
           const actionHint = effectiveError ? getConnectorActionHint(locale, effectiveError) : null;
@@ -261,6 +263,25 @@ export function DriftItemsTable({
               ) : null}
               {levelText ? <span className="sm mu">{levelText}</span> : null}
               {objectDetails ? <span className="sm mu">{objectDetails}</span> : null}
+              {directRoleBreakdown ? (
+                <div className="col gap-ui-4 min-w-0">
+                  {directRoleBreakdown.catalogRoles.length > 0 ? (
+                    <span className="sm mu whitespace-normal wrap-anywhere">
+                      {t("drift.directRoles.catalog", {
+                        roles: directRoleBreakdown.catalogRoles.join(", "),
+                      })}
+                    </span>
+                  ) : null}
+                  {directRoleBreakdown.viaComposite.map((entry) => (
+                    <span key={entry.directRole} className="sm mu whitespace-normal wrap-anywhere">
+                      {t("drift.directRoles.viaComposite", {
+                        role: entry.directRole,
+                        catalogRoles: entry.catalogRoles.join(", "),
+                      })}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               {effectiveError ? (
                 <div className="col gap-ui-4">
                   <StatusBadge
@@ -346,6 +367,9 @@ export function DriftItemsTable({
           header: () => t("drift.col.actions"),
           cell: ({ row }) => {
             const item = row.original;
+            if (item.kind === "direct_role") {
+              return null;
+            }
             if (item.isOwnAccount) {
               return (
                 <span className="row gap-ui-4">
@@ -390,10 +414,6 @@ export function DriftItemsTable({
                   </Button>
                 </span>
               );
-            }
-
-            if (item.kind === "direct_role") {
-              return null;
             }
 
             if (item.kind !== "extra") {

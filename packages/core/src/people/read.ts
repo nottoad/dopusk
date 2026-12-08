@@ -1,4 +1,5 @@
 import { normalizeEmail, type SystemConfig, systemClock } from "@dopusk/config";
+import { parseDirectRoleId } from "@dopusk/connector-keycloak/schema";
 import type {
   EntitlementHolder,
   EntitlementHoldersResponse,
@@ -35,6 +36,7 @@ import {
 } from "../external-accounts/snapshot-presence";
 import { lastRevokeErrors } from "../grants/revoke-errors";
 import { loadOffboardingProgress } from "../offboarding";
+import { extractCatalogRoleKeys } from "../reconcile/direct-roles";
 import { isDelegatedAgent, toCaller } from "../requests/common";
 import { canReadRequest } from "../requests/read";
 import { getSettings } from "../settings";
@@ -220,6 +222,27 @@ function extractSnapshotEmail(attrs: JsonValue | null): string | undefined {
   }
   const raw = (attrs as Record<string, unknown>).email;
   return typeof raw === "string" && raw.trim().length > 0 ? raw : undefined;
+}
+
+function extractSnapshotDirectRoles(attrs: JsonValue | null): string[] {
+  if (typeof attrs !== "object" || attrs === null || Array.isArray(attrs)) {
+    return [];
+  }
+  const raw = (attrs as Record<string, unknown>).directRoles;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const keys = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== "string") {
+      continue;
+    }
+    const key = parseDirectRoleId(entry);
+    if (key !== null) {
+      keys.add(key);
+    }
+  }
+  return [...keys].sort();
 }
 
 function ownedByPersonFilter(
@@ -757,6 +780,7 @@ async function loadAdminAccounts(
     )
     .select([
       "external_account.id",
+      "external_account.system_id",
       "external_account.external_id",
       "external_account.login",
       "external_account.person_id",
@@ -781,7 +805,35 @@ async function loadAdminAccounts(
     .orderBy("external_account.id", "asc")
     .execute();
 
-  return rows.map((row) => {
+  const directRoleKeysByRow = rows.map((row) => extractSnapshotDirectRoles(row.snapshot_attrs));
+  const systemsWithDirectRoles = [
+    ...new Set(
+      rows
+        .filter((_, index) => (directRoleKeysByRow[index]?.length ?? 0) > 0)
+        .map((row) => row.system_id),
+    ),
+  ];
+  const catalogRolesBySystemId = new Map<string, Set<string>>();
+  if (systemsWithDirectRoles.length > 0) {
+    const entitlementRows = await db
+      .selectFrom("entitlement")
+      .select(["system_id", "external_ref"])
+      .where("system_id", "in", systemsWithDirectRoles)
+      .where("retired_at", "is", null)
+      .execute();
+    for (const ent of entitlementRows) {
+      let keys = catalogRolesBySystemId.get(ent.system_id);
+      if (!keys) {
+        keys = new Set<string>();
+        catalogRolesBySystemId.set(ent.system_id, keys);
+      }
+      for (const key of extractCatalogRoleKeys(ent.external_ref)) {
+        keys.add(key);
+      }
+    }
+  }
+
+  return rows.map((row, index) => {
     const email = extractSnapshotEmail(row.snapshot_attrs);
     const missingInSnapshot = isAccountMissingInSnapshot({
       hasAccountDirectory: hasAccountDirectory(
@@ -795,6 +847,12 @@ async function loadAdminAccounts(
     });
     const isIdentitySystem =
       options.identitySystem !== undefined && row.system_code === options.identitySystem;
+    const directRoleKeys = directRoleKeysByRow[index] ?? [];
+    const catalogRoles = catalogRolesBySystemId.get(row.system_id);
+    const directRoles = directRoleKeys.map((role) => ({
+      role,
+      inCatalog: catalogRoles?.has(role) ?? false,
+    }));
     return {
       id: Number(row.id),
       system: toSystemRef(row),
@@ -806,6 +864,7 @@ async function loadAdminAccounts(
       ...(row.manual_link ? { manualLink: true as const } : {}),
       ...(missingInSnapshot ? { missingInSnapshot: true as const } : {}),
       ...(isIdentitySystem ? { identitySystem: true as const } : {}),
+      ...(directRoles.length > 0 ? { directRoles } : {}),
       createdAt: row.created_at.toISOString(),
       ...(row.disabled_at !== null ? { disabledAt: row.disabled_at.toISOString() } : {}),
     };

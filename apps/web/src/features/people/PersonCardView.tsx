@@ -739,6 +739,21 @@ function AccountsTable({
                     {account.externalId}
                   </span>
                 </div>
+                {account.directRoles && account.directRoles.length > 0 ? (
+                  <div className="people-card-direct-roles">
+                    <span className="sm mu">{t("people.accounts.directRolesLabel")}</span>
+                    <ul className="people-card-direct-roles-list">
+                      {account.directRoles.map((entry) => (
+                        <li key={entry.role} className="people-card-direct-role-item">
+                          <span className="mono whitespace-normal wrap-anywhere">{entry.role}</span>
+                          {!entry.inCatalog ? (
+                            <Tag tone="warn">{t("people.accounts.outsideCatalog")}</Tag>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 <span className="tbl-meta tbl-meta-low tbl-meta-med">{originShort}</span>
               </div>
             </div>

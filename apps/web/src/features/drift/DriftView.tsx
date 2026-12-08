@@ -512,6 +512,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
   const missingOpenCount = openUnfilteredItems.filter((i) => i.kind === "missing").length;
   const objectOpenCount = openUnfilteredItems.filter((i) => i.kind === "object").length;
   const accountOpenCount = openUnfilteredItems.filter((i) => i.kind === "account").length;
+  const directRoleOpenCount = openUnfilteredItems.filter((i) => i.kind === "direct_role").length;
 
   const showSummaryFigure =
     !summaryQuery.isLoading &&
@@ -654,7 +655,12 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   tone: "warn",
                   segments:
                     !openUnfilteredQuery.data?.nextCursor &&
-                    extraOpenCount + missingOpenCount + objectOpenCount + accountOpenCount > 0
+                    extraOpenCount +
+                      missingOpenCount +
+                      objectOpenCount +
+                      accountOpenCount +
+                      directRoleOpenCount >
+                      0
                       ? [
                           { tone: "warn", value: extraOpenCount, label: t("drift.summary.extra") },
                           {
@@ -677,6 +683,15 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                                   tone: "now" as const,
                                   value: accountOpenCount,
                                   label: t("drift.summary.account"),
+                                },
+                              ]
+                            : []),
+                          ...(directRoleOpenCount > 0
+                            ? [
+                                {
+                                  tone: "now" as const,
+                                  value: directRoleOpenCount,
+                                  label: t("drift.summary.directRole"),
                                 },
                               ]
                             : []),
@@ -779,6 +794,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 { value: "missing", label: t("drift.filterMissing") },
                 { value: "object", label: t("drift.filterObject") },
                 { value: "account", label: t("drift.filterAccount") },
+                { value: "direct_role", label: t("drift.filterDirectRole") },
               ]}
             />
           ) : null}

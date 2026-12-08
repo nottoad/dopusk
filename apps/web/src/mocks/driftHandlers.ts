@@ -337,6 +337,40 @@ function createInitialDriftItems(): DriftItem[] {
       isOwnAccount: false,
     }),
     createDriftItem({
+      id: 411,
+      kind: "direct_role",
+      system: KEYCLOAK_SYS,
+      entitlement: undefined,
+      effectiveMode: "enforce",
+      account: {
+        id: 315,
+        externalId: "kc-user-oleg",
+        login: "oleg.kuznetsov",
+        email: "oleg.kuznetsov@example.com",
+        personId: 2,
+      },
+      person: createPersonSummary({
+        id: 2,
+        login: "oleg.kuznetsov",
+        fullName: "Oleg Kuznetsov",
+        title: "Engineering Manager",
+        team: "Platform",
+      }),
+      directRoles: {
+        roles: ["realm:dashboard-editor", "realm:ops-bundle"],
+        catalogRoles: ["client:dashboards:writer", "realm:dashboard-editor"],
+        viaComposite: [
+          {
+            directRole: "realm:ops-bundle",
+            catalogRoles: ["client:dashboards:writer"],
+          },
+        ],
+      },
+      runId: 801,
+      detectedAt: "2026-11-27T12:25:00Z",
+      isOwnAccount: false,
+    }),
+    createDriftItem({
       id: 391,
       kind: "extra",
       entitlement: {
@@ -493,6 +527,36 @@ function createInitialDriftItems(): DriftItem[] {
       resolution: "disappeared",
       isOwnAccount: false,
     }),
+    createDriftItem({
+      id: 396,
+      kind: "direct_role",
+      system: KEYCLOAK_SYS,
+      entitlement: undefined,
+      effectiveMode: "enforce",
+      account: {
+        id: 316,
+        externalId: "kc-user-anna",
+        login: "anna.smirnova",
+        email: "anna.smirnova@example.com",
+        personId: 3,
+      },
+      person: createPersonSummary({
+        id: 3,
+        login: "anna.smirnova",
+        fullName: "Anna Smirnova",
+        title: "Security Lead",
+        team: "Security",
+      }),
+      directRoles: {
+        roles: ["realm:dashboard-editor"],
+        catalogRoles: ["realm:dashboard-editor"],
+      },
+      runId: 800,
+      detectedAt: "2026-11-26T03:00:00Z",
+      resolvedAt: "2026-11-26T09:30:00Z",
+      resolution: "enforced",
+      isOwnAccount: false,
+    }),
     ...Array.from({ length: 50 }, (_, index) => {
       const id = 501 + index;
       return createDriftItem({
@@ -570,6 +634,7 @@ function createInitialRuns(): ReconcileRun[] {
       missingFound: 1,
       objectFound: 1,
       accountFound: 1,
+      directRoleFound: 1,
       enforced: 2,
     }),
     createReconcileRun({
@@ -582,7 +647,9 @@ function createInitialRuns(): ReconcileRun[] {
       entitlementsChecked: 8,
       extraFound: 2,
       missingFound: 1,
+      objectFound: 0,
       accountFound: 1,
+      directRoleFound: 0,
       enforced: 0,
     }),
     createReconcileRun({
@@ -595,6 +662,9 @@ function createInitialRuns(): ReconcileRun[] {
       entitlementsChecked: 3,
       extraFound: 0,
       missingFound: 1,
+      objectFound: 0,
+      accountFound: 0,
+      directRoleFound: 0,
       enforced: 0,
       error: "Grafana API did not respond in time",
     }),
@@ -610,6 +680,9 @@ function createInitialRuns(): ReconcileRun[] {
         entitlementsChecked: 10,
         extraFound: 1,
         missingFound: 0,
+        objectFound: 0,
+        accountFound: 0,
+        directRoleFound: 0,
         enforced: 0,
       });
     }),
@@ -760,7 +833,10 @@ export function createDriftDevHandlers(): HttpHandler[] {
           { status: 403 },
         );
       }
-      if (current.kind === "account" && current.accountState && !current.accountState.supported) {
+      if (
+        current.kind === "direct_role" ||
+        (current.kind === "account" && current.accountState && !current.accountState.supported)
+      ) {
         return HttpResponse.json(
           {
             code: "conflict",
