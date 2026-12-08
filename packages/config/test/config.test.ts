@@ -1312,4 +1312,77 @@ describe("strict config keys and schedule intervals", () => {
       ),
     ).toThrow(/systems\.2\.connection\.auth\.awsSecretAccessKey/);
   });
+
+  it("loads and redacts PostgreSQL Yandex MDB secrets and rejects inline secrets", () => {
+    const saKeyJson = JSON.stringify({
+      id: "aje11111111111111111",
+      service_account_id: "aje22222222222222222",
+      private_key: "yandex-mdb-private-key-secret-value",
+    });
+    const pgUrl = "postgresql://dopusk_conn:pg-secret@example.com:6432/app";
+
+    const yamlWithYandexMdb = `${BASE_YAML}
+  - code: pg-mdb
+    name: Yandex MDB PG
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+    secrets:
+      urlEnv: PG_MDB_URL
+      yandexSaKeyJsonEnv: PG_MDB_SA_KEY_JSON`;
+
+    const loaded = loadConfig(
+      {
+        DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+        DOPUSK_AUTH_SECRET: "auth-secret-32-chars-minimum-value",
+        DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+        DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+        GITLAB_ADMIN_TOKEN: "gl-secret",
+        PG_MDB_URL: pgUrl,
+        PG_MDB_SA_KEY_JSON: saKeyJson,
+      },
+      { profile: "worker", yaml: yamlWithYandexMdb },
+    );
+
+    expect(loaded.secrets.connectors["pg-mdb"]).toEqual({
+      urlEnv: pgUrl,
+      yandexSaKeyJsonEnv: saKeyJson,
+    });
+    const secretValues = getConfigSecretValues(loaded);
+    expect(secretValues).toContain(saKeyJson);
+    expect(secretValues).toContain(pgUrl);
+
+    const printed = formatConfigForPrint(loaded);
+    expect(printed).not.toContain(saKeyJson);
+    expect(printed).not.toContain("yandex-mdb-private-key-secret-value");
+    expect(printed).not.toContain(pgUrl);
+
+    expect(() =>
+      loadConfig(
+        {
+          DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+          DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+          GITLAB_ADMIN_TOKEN: "gl-secret",
+          PG_MDB_URL: pgUrl,
+        },
+        { profile: "worker", yaml: yamlWithYandexMdb },
+      ),
+    ).toThrow(/PG_MDB_SA_KEY_JSON/);
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: yamlWithYandexMdb.replace(
+            "        clusterId: c9q1234567890abcdef0",
+            "        clusterId: c9q1234567890abcdef0\n        privateKey: raw-secret",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.2\.connection\.auth\.privateKey/);
+  });
 });

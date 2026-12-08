@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 
 export const MANAGED_ROLE_COMMENT = "managed by dopusk";
 
-const PRIVILEGED_ROLES = [
+export const PRIVILEGED_ROLES = [
   "pg_write_all_data",
   "pg_write_server_files",
   "pg_read_server_files",
@@ -13,7 +13,9 @@ const PRIVILEGED_ROLES = [
   "rds_superuser",
   "mdb_admin",
   "mdb_superuser",
-];
+] as const;
+
+export const PRIVILEGED_ROLE_SET: ReadonlySet<string> = new Set(PRIVILEGED_ROLES);
 
 export interface Server {
   roleName: string;
