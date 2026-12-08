@@ -251,6 +251,7 @@ export const reason = {
   "reason.auth.vpn_endpoint_unknown": "Profile delivery is unavailable for this VPN endpoint",
   "reason.auth.vpn_device_limit": "Remove a VPN device before sending a new profile",
   "reason.auth.account_linked": "The account is already linked to a person",
+  "reason.auth.account_not_disabled": "The account is not disabled",
   "reason.auth.email_mismatch": "The account email does not match the person's email",
   "reason.auth.account_login_ambiguous": "More than one account has this login in the system",
   "reason.auth.account_link_not_manual": "This person has no manual link to the account",

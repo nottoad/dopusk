@@ -93,6 +93,7 @@ export const drift = {
   "drift.action.accept": "Принять",
   "drift.action.enforce": "Привести",
   "drift.action.removeAllAccess": "Снять все доступы ({count})",
+  "drift.action.removeAllAccountAccess": "Снять все доступы",
   "drift.action.grantAgain": "Выдать снова",
   "drift.action.enableAccount": "Включить учётку",
   "drift.action.disableAccount": "Отключить учётку",
@@ -118,6 +119,14 @@ export const drift = {
   "drift.enforceAccount.descriptionOther":
     "У\u00a0{account} в\u00a0{system} будут сняты все {count} открытых лишних доступов. Привязка к\u00a0сотруднику не\u00a0требуется.",
   "drift.enforceAccount.toast": "Снятие поставлено в\u00a0очередь для {account} ({count})",
+
+  "drift.removeAccountAccess.title": "Снять все доступы у\u00a0{account}?",
+  "drift.removeAccountAccess.description":
+    "У\u00a0{account} в\u00a0{system} будут сняты все членства в\u00a0области снимка, включая доступы вне\u00a0каталога. Привязка к\u00a0сотруднику не\u00a0требуется.",
+  "drift.removeAccountAccess.confirm": "Снять все доступы",
+  "drift.removeAccountAccess.queuedToast":
+    "Снятие всех доступов поставлено в\u00a0очередь для {account}",
+  "drift.removeAccountAccess.toast": "Все доступы сняты для {account}",
 
   "drift.enforceMissing.title": "Выдать {access} снова для {target}?",
   "drift.enforceMissing.description": "Право будет выдано повторно в\u00a0{system} для {account}.",

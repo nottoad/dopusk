@@ -1,5 +1,6 @@
 export {
   getReconcileSummary,
+  isAccountDisabledState,
   listDrift,
   listReconcileRuns,
 } from "./read";
@@ -12,4 +13,5 @@ export {
   enforceDrift,
   isDriftAccountProtected,
   linkExternalAccount,
+  removeDisabledUnlinkedAccountAccess,
 } from "./service";

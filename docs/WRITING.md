@@ -393,6 +393,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `vpn_endpoint_unknown` | Profile delivery is unavailable for this VPN endpoint | My access, person card |
 | `vpn_device_limit` | Remove a VPN device before sending a new profile | Same |
 | `account_linked` | The account is already linked to a person | Reconciliation |
+| `account_not_disabled` | The account is not disabled | Reconciliation |
 | `account_login_ambiguous` | More than one account has this login in the system | Manual account links |
 | `account_link_not_manual` | This person has no manual link to the account | Manual account links |
 | `identity_system_manual_link` | Manual account linking is unavailable for the sign-in system | Manual account links |

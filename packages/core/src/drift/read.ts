@@ -222,6 +222,34 @@ function extractSnapshotAccountEnabled(
   }
 }
 
+export function isAccountDisabledState(input: {
+  readonly connectorType: string;
+  readonly disabledAt: Date | string | null;
+  readonly snapshotAttrs: Json | null | undefined;
+  readonly snapshotSeenAt: Date | string | null | undefined;
+}): boolean {
+  if (input.disabledAt !== null) {
+    const snapshotAccountEnabled = extractSnapshotAccountEnabled(
+      input.connectorType,
+      input.snapshotAttrs,
+    );
+    const snapshotSeenAt =
+      input.snapshotSeenAt !== null && input.snapshotSeenAt !== undefined
+        ? toDate(input.snapshotSeenAt)
+        : null;
+    const disabledAt = toDate(input.disabledAt);
+    if (
+      snapshotAccountEnabled === true &&
+      snapshotSeenAt !== null &&
+      snapshotSeenAt.getTime() > disabledAt.getTime()
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return extractSnapshotEnabled(input.snapshotAttrs) === false;
+}
+
 function resolveAccountSourceState(
   row: DriftRow,
   accountId: string | null,

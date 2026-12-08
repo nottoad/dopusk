@@ -50,6 +50,13 @@ export function enforceAccountDriftMutationOptions() {
   });
 }
 
+export function removeAccountAccessMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (accountId: number) =>
+      unwrapEden(await api.api.drift.accounts({ id: accountId })["remove-all-access"].post()),
+  });
+}
+
 export function linkExternalAccountMutationOptions() {
   return mutationOptions({
     mutationFn: async ({ id, body }: { id: number; body: LinkExternalAccountBody }) =>

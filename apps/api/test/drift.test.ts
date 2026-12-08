@@ -1656,4 +1656,193 @@ describe("Drift & Reconcile HTTP API", () => {
       expect(errorEnvelopeSchema.parse(await ownRes.json()).details?.reason).toBe("own_account");
     }
   });
+
+  it("POST /api/drift/accounts/:id/remove-all-access queues remove_account_access for disabled unlinked accounts and enforces RBAC and guards", async () => {
+    const disabledUnlinked = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-remove-all-disabled",
+        login: "api.disabled.unlinked",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-api-remove-all-disabled",
+        name: "api.disabled.unlinked",
+        attrs: JSON.stringify({ email: "api.disabled.unlinked@example.com", enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const activeUnlinked = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-remove-all-active",
+        login: "api.active.unlinked",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-api-remove-all-active",
+        name: "api.active.unlinked",
+        attrs: JSON.stringify({ email: "api.active.unlinked@example.com", enabled: true }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const linkedAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-remove-all-linked",
+        login: "api.linked.disabled",
+        person_id: employeeId,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const rootAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-api-remove-all-root",
+        login: "root",
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-api-remove-all-root",
+        name: "root",
+        attrs: JSON.stringify({ enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    // Unauthenticated -> 401; employee / owner -> 403.
+    currentActor = null;
+    expect(
+      (
+        await app.handle(
+          new Request(
+            `http://localhost/api/drift/accounts/${disabledUnlinked.id}/remove-all-access`,
+            {
+              method: "POST",
+            },
+          ),
+        )
+      ).status,
+    ).toBe(401);
+
+    for (const caller of [actors.employee, actors.owner]) {
+      currentActor = caller;
+      expect(
+        (
+          await app.handle(
+            new Request(
+              `http://localhost/api/drift/accounts/${disabledUnlinked.id}/remove-all-access`,
+              { method: "POST" },
+            ),
+          )
+        ).status,
+      ).toBe(403);
+    }
+
+    currentActor = actors.admin;
+
+    // Missing -> 404.
+    expect(
+      (
+        await app.handle(
+          new Request("http://localhost/api/drift/accounts/999998/remove-all-access", {
+            method: "POST",
+          }),
+        )
+      ).status,
+    ).toBe(404);
+
+    // Linked -> 409 account_linked.
+    const linkedRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${linkedAcc.id}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(linkedRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await linkedRes.json()).details?.reason).toBe(
+      "account_linked",
+    );
+
+    // Enabled -> 409 account_not_disabled.
+    const activeRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${activeUnlinked.id}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(activeRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await activeRes.json()).details?.reason).toBe(
+      "account_not_disabled",
+    );
+
+    // Protected -> 409 protected_account.
+    const protRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${rootAcc.id}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(protRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await protRes.json()).details?.reason).toBe(
+      "protected_account",
+    );
+
+    // Own account -> 403 own_account.
+    const ownRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${ownAdminAccountId}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(ownRes.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(await ownRes.json()).details?.reason).toBe("own_account");
+
+    // Disabled unlinked -> 202 { taskId }, pollable via GET /api/tasks/:id, idempotent on repeat.
+    const okRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${disabledUnlinked.id}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(okRes.status).toBe(202);
+    const accepted = taskAcceptedSchema.parse(await okRes.json());
+
+    const repeatRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${disabledUnlinked.id}/remove-all-access`, {
+        method: "POST",
+      }),
+    );
+    expect(repeatRes.status).toBe(202);
+    expect(taskAcceptedSchema.parse(await repeatRes.json())).toEqual(accepted);
+
+    const pollRes = await app.handle(new Request(`http://localhost/api/tasks/${accepted.taskId}`));
+    expect(pollRes.status).toBe(200);
+    expect(taskResponseSchema.parse(await pollRes.json())).toMatchObject({
+      id: accepted.taskId,
+      operation: "remove_account_access",
+      status: "queued",
+    });
+  });
 });

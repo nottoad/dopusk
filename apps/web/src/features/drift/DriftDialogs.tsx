@@ -16,6 +16,7 @@ import {
   linkExternalAccountMutationOptions,
   meQueryOptions,
   peopleListQueryOptions,
+  removeAccountAccessMutationOptions,
 } from "../../services";
 import {
   getAccountDriftActionKey,
@@ -338,6 +339,71 @@ export function EnforceAccountDriftDialog({
       cancelLabel={t("common.keep")}
       intent="destructive"
       busy={enforceAccountMutation.isPending}
+      busyLabel={t("common.sending")}
+      error={error ?? undefined}
+      onConfirm={handleConfirm}
+    >
+      {item?.effectiveMode === "observe" ? (
+        <p className="hint">{t("drift.observeNoAutoRemove")}</p>
+      ) : null}
+    </ConfirmDialog>
+  );
+}
+
+export interface RemoveAccountAccessDialogProps {
+  item: DriftItem | null;
+  onOpenChange: (open: boolean) => void;
+  onTaskStarted: (accountId: number, taskId: number, item: DriftItem) => void;
+}
+
+export function RemoveAccountAccessDialog({
+  item,
+  onOpenChange,
+  onTaskStarted,
+}: RemoveAccountAccessDialogProps) {
+  const { t, locale } = useI18n();
+  const removeAccessMutation = useMutation(removeAccountAccessMutationOptions());
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+  }, [item?.account?.id, item?.id]);
+
+  const accountId = item?.account?.id;
+  const accountLabel = item ? getAccountLabel(item) : "";
+  const systemName = item?.system.name ?? "";
+
+  const handleConfirm = () => {
+    if (!item || accountId === undefined) return;
+    setError(null);
+    removeAccessMutation.mutate(accountId, {
+      onSuccess: (accepted) => {
+        onTaskStarted(accountId, accepted.taskId, item);
+        onOpenChange(false);
+      },
+      onError: (err) => {
+        setError(getErrorDisplay(err, locale).description);
+      },
+    });
+  };
+
+  return (
+    <ConfirmDialog
+      open={item !== null && accountId !== undefined}
+      onOpenChange={(next) => {
+        if (!removeAccessMutation.isPending) {
+          onOpenChange(next);
+        }
+      }}
+      title={t("drift.removeAccountAccess.title", { account: accountLabel })}
+      description={t("drift.removeAccountAccess.description", {
+        system: systemName,
+        account: accountLabel,
+      })}
+      confirmLabel={t("drift.removeAccountAccess.confirm")}
+      cancelLabel={t("common.keep")}
+      intent="destructive"
+      busy={removeAccessMutation.isPending}
       busyLabel={t("common.sending")}
       error={error ?? undefined}
       onConfirm={handleConfirm}

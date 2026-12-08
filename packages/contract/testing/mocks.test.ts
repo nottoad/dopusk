@@ -161,6 +161,7 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "drift.accept": { status: 200, schema: driftAcceptResponseSchema },
   "drift.enforce": { status: 202, schema: taskAcceptedSchema },
   "drift.enforceAccount": { status: 202, schema: driftEnforceAccountResponseSchema },
+  "drift.removeAccountAccess": { status: 202, schema: taskAcceptedSchema },
   "externalAccounts.link": { status: 200, schema: externalAccountSchema },
   "adminExternalAccounts.lookup": { status: 200, schema: externalAccountLookupResponseSchema },
   "adminExternalAccounts.link": { status: 200, schema: accountLinkResponseSchema },

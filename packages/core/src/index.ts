@@ -102,10 +102,12 @@ export {
   enforceAccountDrift,
   enforceDrift,
   getReconcileSummary,
+  isAccountDisabledState,
   isDriftAccountProtected,
   linkExternalAccount,
   listDrift,
   listReconcileRuns,
+  removeDisabledUnlinkedAccountAccess,
 } from "./drift";
 export {
   AppError,

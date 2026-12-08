@@ -14,6 +14,7 @@ import {
   linkExternalAccount,
   listDrift,
   listReconcileRuns,
+  removeDisabledUnlinkedAccountAccess,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
 import { applyMemberImport, applySystemSnapshot } from "../../src/index";
@@ -3118,4 +3119,366 @@ describe("core drift read, accept, and account linking", () => {
       await Promise.all([linkDb.destroy(), snapshotDb.destroy()]);
     }
   }, 30_000);
+
+  it("removeDisabledUnlinkedAccountAccess enqueues remove_account_access with audit for disabled unlinked accounts and deduplicates", async () => {
+    const db = tdb.ownerDb;
+    const cfg = makeConfig();
+
+    const disabledInSourceAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-unlinked-disabled-src",
+        login: "unlinked.disabled.src",
+        person_id: null,
+        disabled_at: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: glSystemId,
+        kind: "account",
+        external_id: "gl-unlinked-disabled-src",
+        name: "unlinked.disabled.src",
+        attrs: JSON.stringify({ email: "unlinked.disabled.src@example.com", enabled: false }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const erroredDrift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: glRunId,
+        entitlement_id: glEntId,
+        kind: "extra",
+        external_account_id: disabledInSourceAcc.id,
+        last_error: "system_unavailable",
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Unlinked account disabled by dopusk with zero open drift rows (memberships only outside catalog).
+    const disabledByDopuskNoDriftAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-unlinked-disabled-dopusk",
+        login: "unlinked.disabled.dopusk",
+        person_id: null,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+
+    try {
+      const outbox = createOutbox({ boss: apiBoss });
+
+      await expect(
+        removeDisabledUnlinkedAccountAccess(
+          tdb.appDb,
+          userActor(),
+          Number(disabledInSourceAcc.id),
+          {
+            config: cfg,
+            outbox,
+            clock,
+          },
+        ),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+
+      const first = await removeDisabledUnlinkedAccountAccess(
+        tdb.appDb,
+        adminActor(),
+        Number(disabledInSourceAcc.id),
+        { config: cfg, outbox, clock },
+      );
+      const repeat = await removeDisabledUnlinkedAccountAccess(
+        tdb.appDb,
+        adminActor(),
+        Number(disabledInSourceAcc.id),
+        { config: cfg, outbox, clock },
+      );
+      expect(repeat.taskId).toBe(first.taskId);
+
+      const taskRow = await db
+        .selectFrom("outbox_task")
+        .select(["id", "operation", "system_id", "person_id", "payload", "requested_by", "status"])
+        .where("id", "=", String(first.taskId))
+        .executeTakeFirstOrThrow();
+      expect(taskRow).toEqual({
+        id: String(first.taskId),
+        operation: "remove_account_access",
+        system_id: glSystemId,
+        person_id: null,
+        payload: { externalAccountId: Number(disabledInSourceAcc.id) },
+        requested_by: String(adminActor().personId),
+        status: "queued",
+      });
+
+      const driftAfter = await db
+        .selectFrom("drift_event")
+        .select("last_error")
+        .where("id", "=", erroredDrift.id)
+        .executeTakeFirstOrThrow();
+      expect(driftAfter.last_error).toBeNull();
+
+      const auditRows = await db
+        .selectFrom("audit_event")
+        .select(["action", "object_type", "object_id", "details"])
+        .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED)
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+        .where("object_id", "=", disabledInSourceAcc.id)
+        .orderBy("id", "asc")
+        .execute();
+      expect(auditRows.length).toBeGreaterThanOrEqual(1);
+      expect(auditRows[0]?.details).toMatchObject({
+        mode: "manual",
+        scope: "account_all_access",
+        operation: "remove_account_access",
+        taskId: first.taskId,
+        systemCode: "gitlab",
+        accountId: Number(disabledInSourceAcc.id),
+        externalId: "gl-unlinked-disabled-src",
+        driftIds: [Number(erroredDrift.id)],
+      });
+
+      // Works with zero open extra drift rows too.
+      const noDriftRes = await removeDisabledUnlinkedAccountAccess(
+        tdb.appDb,
+        adminActor(),
+        Number(disabledByDopuskNoDriftAcc.id),
+        { config: cfg, outbox, clock },
+      );
+      const noDriftTask = await db
+        .selectFrom("outbox_task")
+        .select(["operation", "system_id", "person_id", "payload"])
+        .where("id", "=", String(noDriftRes.taskId))
+        .executeTakeFirstOrThrow();
+      expect(noDriftTask).toEqual({
+        operation: "remove_account_access",
+        system_id: glSystemId,
+        person_id: null,
+        payload: { externalAccountId: Number(disabledByDopuskNoDriftAcc.id) },
+      });
+    } finally {
+      await apiBoss.stop();
+    }
+  });
+
+  it("removeDisabledUnlinkedAccountAccess refuses linked, enabled, own, and protected/admin/bot/excluded accounts", async () => {
+    const db = tdb.ownerDb;
+    const failOutbox: OutboxService = {
+      enqueue: async () => {
+        throw new Error(
+          "removeDisabledUnlinkedAccountAccess must not enqueue for refused accounts",
+        );
+      },
+    };
+    const cfg = loadConfig(BASE_ENV, {
+      profile: "api",
+      yaml: BASE_YAML.replace(
+        "      baseUrl: https://gitlab.example.com",
+        "      baseUrl: https://gitlab.example.com\n      protectedAccounts: [cfg.protected.unlinked]\n      import:\n        excludeAccounts: [excluded.unlinked]",
+      ),
+    });
+
+    const seedUnlinked = async (input: {
+      externalId: string;
+      login: string;
+      attrs?: Record<string, unknown>;
+      disabledAt?: Date | null;
+      seenAt?: Date;
+    }) => {
+      const acc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: input.externalId,
+          login: input.login,
+          person_id: null,
+          disabled_at: input.disabledAt ?? null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      if (input.attrs) {
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: glSystemId,
+            kind: "account",
+            external_id: input.externalId,
+            name: input.login,
+            attrs: JSON.stringify(input.attrs),
+            seen_at: input.seenAt ?? clock.now(),
+          })
+          .execute();
+      }
+      return acc.id;
+    };
+
+    // Missing account -> 404.
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), 999_999, {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    // Linked to caller -> 403 own_account.
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(adminGlAccountId), {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+
+    // Linked to another person (even if disabled) -> 409 account_linked.
+    const linkedPerson = await db
+      .insertInto("person")
+      .values({
+        login: "linked.disabled.target",
+        full_name: "Linked Disabled Target",
+        email: "linked.disabled.target@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const linkedAcc = await db
+      .insertInto("external_account")
+      .values({
+        system_id: glSystemId,
+        external_id: "gl-linked-disabled-target",
+        login: "linked.disabled.target",
+        person_id: linkedPerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(linkedAcc.id), {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "account_linked" } });
+
+    // Unlinked account matching caller's email -> 403 own_account.
+    const ownEmailUnlinked = await seedUnlinked({
+      externalId: "gl-own-email-unlinked",
+      login: "alias.own",
+      attrs: { email: "DRIFT.ADMIN@EXAMPLE.COM", enabled: false },
+    });
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(ownEmailUnlinked), {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+
+    // Active / enabled unlinked account -> 409 account_not_disabled.
+    const activeUnlinked = await seedUnlinked({
+      externalId: "gl-active-unlinked",
+      login: "active.unlinked.check",
+      attrs: { email: "active.unlinked.check@example.com", enabled: true },
+    });
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(activeUnlinked), {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "account_not_disabled" } });
+
+    // Unlinked account disabled_at set, then re-enabled in a newer snapshot -> 409 account_not_disabled.
+    const reenabledUnlinked = await seedUnlinked({
+      externalId: "gl-reenabled-unlinked",
+      login: "reenabled.unlinked.check",
+      disabledAt: new Date(clock.now().getTime() - 60_000),
+      seenAt: clock.now(),
+      attrs: { email: "reenabled.unlinked.check@example.com", enabled: true },
+    });
+    await expect(
+      removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(reenabledUnlinked), {
+        config: cfg,
+        outbox: failOutbox,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "account_not_disabled" } });
+
+    // Protected accounts (root, configured protectedAccounts, import.excludeAccounts, bot, tokenAccount, other active admin email) -> 409 protected_account.
+    const otherAdminPerson = await db
+      .insertInto("person")
+      .values({
+        login: "unlinked.admin.prot",
+        full_name: "Unlinked Admin Prot",
+        email: "other.active.admin@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: "auth-unlinked-admin-prot",
+        person_id: otherAdminPerson.id,
+        name: "Unlinked Admin Prot",
+        email: "other.active.admin@example.com",
+        locale: "en",
+        role: "admin",
+      })
+      .execute();
+
+    const protectedIds = await Promise.all([
+      seedUnlinked({
+        externalId: "gl-root-unlinked-check",
+        login: "root",
+        attrs: { email: "root@example.com", enabled: false },
+      }),
+      seedUnlinked({
+        externalId: "gl-cfg-prot-unlinked",
+        login: "cfg.protected.unlinked",
+        attrs: { email: "cfg.prot@example.com", enabled: false },
+      }),
+      seedUnlinked({
+        externalId: "gl-excl-unlinked",
+        login: "excluded.unlinked",
+        attrs: { email: "excluded@example.com", enabled: false },
+      }),
+      seedUnlinked({
+        externalId: "gl-bot-unlinked",
+        login: "project_99_bot",
+        attrs: { bot: true, enabled: false },
+      }),
+      seedUnlinked({
+        externalId: "gl-token-unlinked",
+        login: "service.token",
+        attrs: { tokenAccount: true, enabled: false },
+      }),
+      seedUnlinked({
+        externalId: "gl-other-admin-email-unlinked",
+        login: "former.admin.alias",
+        attrs: { email: "OTHER.ACTIVE.ADMIN@EXAMPLE.COM", enabled: false },
+      }),
+    ]);
+
+    for (const accId of protectedIds) {
+      await expect(
+        removeDisabledUnlinkedAccountAccess(tdb.appDb, adminActor(), Number(accId), {
+          config: cfg,
+          outbox: failOutbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
+    }
+  });
 });

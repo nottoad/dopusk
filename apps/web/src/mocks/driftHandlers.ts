@@ -626,7 +626,10 @@ export function createDriftDevHandlers(): HttpHandler[] {
   let driftItems = createInitialDriftItems();
   const runs = createInitialRuns();
   let nextTaskId = 3200;
-  const tasks = new Map<number, { driftId: number; polls: number; operation: OutboxOperation }>();
+  const tasks = new Map<
+    number,
+    { driftId?: number; accountId?: number; polls: number; operation: OutboxOperation }
+  >();
 
   return [
     http.get("*/api/drift", ({ request }) => {
@@ -815,6 +818,49 @@ export function createDriftDevHandlers(): HttpHandler[] {
       return HttpResponse.json({ tasks: started }, { status: 202 });
     }),
 
+    http.post("*/api/drift/accounts/:id/remove-all-access", ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const accountId = Number(params.id);
+      const accountItems = driftItems.filter((item) => item.account?.id === accountId);
+      const sample = accountItems[0];
+      if (!sample?.account) {
+        return HttpResponse.json({ code: "not_found", message: "Not found" }, { status: 404 });
+      }
+      if (sample.isOwnAccount) {
+        return HttpResponse.json(
+          { code: "forbidden", message: "Own account", details: { reason: "own_account" } },
+          { status: 403 },
+        );
+      }
+      if (sample.person || sample.account.personId !== undefined) {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "External account is already linked to a person",
+            details: { reason: "account_linked" },
+          },
+          { status: 409 },
+        );
+      }
+      if (
+        sample.account.sourceState !== "disabled_in_source" &&
+        sample.account.sourceState !== "disabled_by_dopusk"
+      ) {
+        return HttpResponse.json(
+          {
+            code: "conflict",
+            message: "External account is not disabled",
+            details: { reason: "account_not_disabled" },
+          },
+          { status: 409 },
+        );
+      }
+      const taskId = nextTaskId;
+      nextTaskId += 1;
+      tasks.set(taskId, { accountId, polls: 0, operation: "remove_account_access" });
+      return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
     http.get("*/api/tasks/:id", ({ params }) => {
       if (getMockScenario() !== "default") return undefined;
       const id = Number(params.id);
@@ -823,19 +869,27 @@ export function createDriftDevHandlers(): HttpHandler[] {
       entry.polls += 1;
       const status = entry.polls >= 2 ? "done" : "queued";
       if (status === "done" && entry.operation !== "apply_entitlement") {
-        driftItems = driftItems.map((item) =>
-          item.id === entry.driftId
-            ? {
-                ...item,
-                resolvedAt: new Date().toISOString(),
-                resolution: "enforced",
-                lastError: undefined,
-                ...(entry.operation === "enable_account" && item.account
-                  ? { account: { ...item.account, sourceState: undefined } }
-                  : {}),
-              }
-            : item,
-        );
+        driftItems = driftItems.map((item) => {
+          const matchesDrift = entry.driftId !== undefined && item.id === entry.driftId;
+          const matchesAccount =
+            entry.operation === "remove_account_access" &&
+            entry.accountId !== undefined &&
+            item.kind === "extra" &&
+            !item.resolution &&
+            item.account?.id === entry.accountId;
+          if (!matchesDrift && !matchesAccount) {
+            return item;
+          }
+          return {
+            ...item,
+            resolvedAt: new Date().toISOString(),
+            resolution: "enforced",
+            lastError: undefined,
+            ...(entry.operation === "enable_account" && item.account
+              ? { account: { ...item.account, sourceState: undefined } }
+              : {}),
+          };
+        });
       }
       return HttpResponse.json(
         createTaskResponse({

@@ -57,9 +57,12 @@ describe("drift disabled account state and bulk removal", () => {
       disabledInSource: "Disabled in GitLab",
       disabledByDopusk: "Disabled by dopusk",
       notInSystem: "Not in system",
-      removeAllBtn: "Remove all access (2)",
-      dialogDescription:
-        "All 2 open extra access items in GitLab for former.dev will be removed. No link to a person is required.",
+      removeAllUnlinkedBtn: "Remove all access",
+      removeAllLinkedBtn: "Remove all access (1)",
+      unlinkedDialogDescription:
+        "All memberships of former.dev in GitLab within the snapshot scope will be removed, including access outside the catalog. No link to a person is required.",
+      linkedDialogDescription:
+        "1 open extra access item in Keycloak for offboarded.user will be removed. No link to a person is required.",
       observeHint: "In observe mode, dopusk does not remove access automatically",
       unlinkedHint: "link it to a person first",
     },
@@ -68,25 +71,31 @@ describe("drift disabled account state and bulk removal", () => {
       disabledInSource: "Отключена в GitLab",
       disabledByDopusk: "Отключена dopusk",
       notInSystem: "Нет в системе",
-      removeAllBtn: "Снять все доступы (2)",
-      dialogDescription:
-        "У former.dev в GitLab будут сняты все 2 открытых лишних доступа. Привязка к сотруднику не требуется.",
+      removeAllUnlinkedBtn: "Снять все доступы",
+      removeAllLinkedBtn: "Снять все доступы (1)",
+      unlinkedDialogDescription:
+        "У former.dev в GitLab будут сняты все членства в области снимка, включая доступы вне каталога. Привязка к сотруднику не требуется.",
+      linkedDialogDescription:
+        "У offboarded.user в Keycloak будет снят 1 открытый лишний доступ. Привязка к сотруднику не требуется.",
       observeHint: "В режиме наблюдения dopusk сам не снимает доступ",
       unlinkedHint: "сначала привяжите к сотруднику",
     },
   ])(
-    "renders the three account state badges, observe hint, and triggers bulk enforce in $locale",
+    "renders the three account state badges, observe hint, and triggers remove-all-access for disabled unlinked accounts and bulk enforce for linked accounts in $locale",
     async ({
       locale,
       disabledInSource,
       disabledByDopusk,
       notInSystem,
-      removeAllBtn,
-      dialogDescription,
+      removeAllUnlinkedBtn,
+      removeAllLinkedBtn,
+      unlinkedDialogDescription,
+      linkedDialogDescription,
       observeHint,
       unlinkedHint,
     }) => {
       const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
+      const removeAllAccountIds: string[] = [];
       const enforcedAccountIds: string[] = [];
 
       const items = [
@@ -171,27 +180,29 @@ describe("drift disabled account state and bulk removal", () => {
           HttpResponse.json(createReconcileSummaryResponse()),
         ),
         http.get("*/api/drift", () => HttpResponse.json({ items, nextCursor: null })),
+        http.post("*/api/drift/accounts/:id/remove-all-access", ({ params }) => {
+          removeAllAccountIds.push(String(params.id));
+          return HttpResponse.json({ taskId: 5000 }, { status: 202 });
+        }),
         http.post("*/api/drift/accounts/:id/enforce", ({ params }) => {
           enforcedAccountIds.push(String(params.id));
           return HttpResponse.json(
             {
-              tasks: [
-                { driftId: 901, taskId: 5001 },
-                { driftId: 904, taskId: 5002 },
-              ],
+              tasks: [{ driftId: 902, taskId: 5001 }],
             },
             { status: 202 },
           );
         }),
-        http.get("*/api/tasks/:id", ({ params }) =>
-          HttpResponse.json(
+        http.get("*/api/tasks/:id", ({ params }) => {
+          const id = Number(params.id);
+          return HttpResponse.json(
             createTaskResponse({
-              id: Number(params.id),
-              operation: "resolve_drift",
+              id,
+              operation: id === 5000 ? "remove_account_access" : "resolve_drift",
               status: "done",
             }),
-          ),
-        ),
+          );
+        }),
       );
 
       renderDrift(locale);
@@ -204,16 +215,34 @@ describe("drift disabled account state and bulk removal", () => {
       expect(screen.queryByText(unlinkedHint)).toBeNull();
       expect(screen.getAllByText(observeHint).length).toBeGreaterThan(0);
 
-      const actionButton = screen.getByRole("button", { name: removeAllBtn });
-      fireEvent.click(actionButton);
+      // Unlinked disabled account triggers remove-all-access (including outside catalog).
+      const unlinkedRow = screen.getByText("GitLab Backend").closest("tr");
+      if (!unlinkedRow) throw new Error("Expected table row for GitLab Backend");
+      const unlinkedActionButton = within(unlinkedRow).getByRole("button", {
+        name: removeAllUnlinkedBtn,
+      });
+      fireEvent.click(unlinkedActionButton);
 
-      const dialog = await screen.findByRole("alertdialog");
-      expect(within(dialog).getByText(dialogDescription)).toBeTruthy();
-      const confirmButton = within(dialog).getByRole("button", { name: removeAllBtn });
-      fireEvent.click(confirmButton);
+      const unlinkedDialog = await screen.findByRole("alertdialog");
+      expect(within(unlinkedDialog).getByText(unlinkedDialogDescription)).toBeTruthy();
+      fireEvent.click(within(unlinkedDialog).getByRole("button", { name: removeAllUnlinkedBtn }));
 
       await waitFor(() => {
-        expect(enforcedAccountIds).toEqual(["701"]);
+        expect(removeAllAccountIds).toEqual(["701"]);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+
+      // Linked disabled account still triggers catalog bulk enforce.
+      const linkedRow = screen.getByText("Keycloak Ops").closest("tr");
+      if (!linkedRow) throw new Error("Expected table row for Keycloak Ops");
+      fireEvent.click(within(linkedRow).getByRole("button", { name: removeAllLinkedBtn }));
+
+      const linkedDialog = await screen.findByRole("alertdialog");
+      expect(within(linkedDialog).getByText(linkedDialogDescription)).toBeTruthy();
+      fireEvent.click(within(linkedDialog).getByRole("button", { name: removeAllLinkedBtn }));
+
+      await waitFor(() => {
+        expect(enforcedAccountIds).toEqual(["702"]);
       });
     },
   );
@@ -368,19 +397,19 @@ describe("drift disabled account state and bulk removal", () => {
       locale: "en" as const,
       moreActions: "More actions",
       linkAction: "Link to person",
-      removeAllTwo: "Remove all access (2)",
+      removeAllBtn: "Remove all access",
       dialogTitle: "Link account disabled.link to person",
     },
     {
       locale: "ru" as const,
       moreActions: "Ещё действия",
       linkAction: "Привязать к\u00a0сотруднику",
-      removeAllTwo: "Снять все доступы (2)",
+      removeAllBtn: "Снять все доступы",
       dialogTitle: "Привязать учётку disabled.link к сотруднику",
     },
   ])(
     "keeps Link to person available for a disabled unlinked account with email in $locale",
-    async ({ locale, moreActions, linkAction, removeAllTwo, dialogTitle }) => {
+    async ({ locale, moreActions, linkAction, removeAllBtn, dialogTitle }) => {
       const gitlab = createGitLabSystemRef({ code: "gitlab", name: "GitLab" });
 
       const items = [
@@ -453,7 +482,7 @@ describe("drift disabled account state and bulk removal", () => {
 
       const linkableRow = screen.getByText("GitLab Disabled Linkable").closest("tr");
       if (!linkableRow) throw new Error("Expected table row for GitLab Disabled Linkable");
-      expect(within(linkableRow).getByRole("button", { name: removeAllTwo })).toBeTruthy();
+      expect(within(linkableRow).getByRole("button", { name: removeAllBtn })).toBeTruthy();
 
       const directLinkButton = within(linkableRow).queryByRole("button", { name: linkAction });
       if (directLinkButton) {

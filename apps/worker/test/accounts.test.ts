@@ -3735,4 +3735,423 @@ describe("worker ensure_account and disable_account handlers", () => {
     expect(result.attempts).toBe(1);
     expect(result.last_error).toContain("is protected");
   }, 15_000);
+
+  it("remove_account_access removes catalog and outside-catalog in-scope memberships, skips out-of-scope, closes matching drift, and repeats as already", async () => {
+    const extId = "885";
+    gitlabStub.state.users.set(885, {
+      id: 885,
+      username: "dopusk-test-unlinked-disabled",
+      name: "Former Dev",
+      state: "blocked",
+      email: "former.dev.285@example.com",
+      identities: [],
+    });
+    // Ensure a second in-scope project/group exists in GitLab stub alongside platform/core:
+    // check configured scope: platform/core is in scope; add project platform/core/app if needed,
+    // or use Keycloak stub for two groups + GitLab for in-scope vs out-of-scope!
+    const coreMembers = gitlabStub.state.groupMembers.get("platform/core") ?? new Map();
+    coreMembers.set(885, { userId: 885, level: 30, expiresAt: null });
+    gitlabStub.state.groupMembers.set("platform/core", coreMembers);
+
+    const ext = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabSystemId,
+        external_id: extId,
+        login: "dopusk-test-unlinked-disabled",
+        person_id: null,
+        disabled_at: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: gitlabSystemId,
+          kind: "account",
+          external_id: extId,
+          parent_external_id: "",
+          name: "dopusk-test-unlinked-disabled",
+          attrs: { email: "former.dev.285@example.com", enabled: false },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: gitlabSystemId,
+          kind: "membership",
+          external_id: extId,
+          parent_external_id: "group:platform/core",
+          name: "dopusk-test-unlinked-disabled",
+          attrs: { level: "developer" },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: gitlabSystemId,
+          kind: "membership",
+          external_id: extId,
+          parent_external_id: "group:outside/secret",
+          name: "dopusk-test-unlinked-disabled",
+          attrs: { level: "maintainer" },
+          seen_at: clock.now(),
+        },
+      ])
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    // Open catalog extra drift for group:platform/core should close as enforced.
+    const ent = await tdb.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: gitlabSystemId,
+        code: "gl-285-core",
+        name: "GitLab 285 Core",
+        external_ref: JSON.stringify({ object: "group:platform/core", level: "developer" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const run = await tdb.appDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: gitlabSystemId,
+        started_at: clock.now(),
+        finished_at: clock.now(),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const openDrift = await tdb.appDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: ent.id,
+        kind: "extra",
+        external_account_id: ext.id,
+        detected_at: clock.now(),
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    gitlabStub.clearRequests();
+    const firstTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "remove_account_access",
+        systemId: gitlabSystemId,
+        externalAccountId: ext.id,
+      }),
+    );
+    const firstRes = await waitForTaskDoneOrFailed(tdb, firstTask.id);
+    expect(firstRes.status).toBe("done");
+    expect(firstRes.result).toEqual({
+      result: "changed",
+      externalId: extId,
+      removedMemberships: ["group:platform/core"],
+    });
+    expect(gitlabStub.state.groupMembers.get("platform/core")?.has(885)).toBe(false);
+    expect(
+      gitlabStub.requests.some(
+        (req) => req.path.includes("outside%2Fsecret") || req.path.includes("outside/secret"),
+      ),
+    ).toBe(false);
+
+    const driftAfter = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolution", "resolved_at", "last_error"])
+      .where("id", "=", openDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(driftAfter.resolution).toBe("enforced");
+    expect(driftAfter.resolved_at).not.toBeNull();
+    expect(driftAfter.last_error).toBeNull();
+
+    const opAudit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+      .where("object_type", "=", AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT)
+      .where("object_id", "=", ext.id)
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    expect(opAudit.details).toMatchObject({
+      operation: "remove_account_access",
+      result: "changed",
+      systemCode: "gitlab-main",
+      accountId: Number(ext.id),
+      externalId: extId,
+      removedMemberships: ["group:platform/core"],
+    });
+
+    // Repeat task is idempotent and returns result: "already".
+    const repeatTask = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "remove_account_access",
+        systemId: gitlabSystemId,
+        externalAccountId: ext.id,
+      }),
+    );
+    const repeatRes = await waitForTaskDoneOrFailed(tdb, repeatTask.id);
+    expect(repeatRes.status).toBe("done");
+    expect(repeatRes.result).toEqual({
+      result: "already",
+      externalId: extId,
+    });
+  }, 20_000);
+
+  it("remove_account_access removes catalog + outside-catalog memberships, retries retryable partial failures, and refuses invalid/protected accounts", async () => {
+    // 1. Catalog group + outside-catalog group on keycloak-idp; retryable error on second group succeeds on retry.
+    const kcAcc = idpConnector.seedAccount(
+      "unlinked-disabled-285",
+      "unlinked-disabled-285@example.com",
+    );
+    kcAcc.enabled = false;
+    idpConnector.memberships.set("/team-catalog-285", new Set([kcAcc.externalId]));
+    idpConnector.memberships.set("/outside-catalog-285", new Set([kcAcc.externalId]));
+
+    const kcExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: kcAcc.externalId,
+        login: kcAcc.login,
+        person_id: null,
+        disabled_at: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: idpSystemId,
+          kind: "account",
+          external_id: kcAcc.externalId,
+          parent_external_id: "",
+          name: kcAcc.login,
+          attrs: { email: kcAcc.email, enabled: false },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: kcAcc.externalId,
+          parent_external_id: "/team-catalog-285",
+          name: kcAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: kcAcc.externalId,
+          parent_external_id: "/outside-catalog-285",
+          name: kcAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const kcEnt = await tdb.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: idpSystemId,
+        code: "kc-285-catalog",
+        name: "KC 285 Catalog",
+        external_ref: JSON.stringify({ object: "/team-catalog-285" }),
+        approval_class: "standard",
+        term_policy: "class",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const kcRun = await tdb.appDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: idpSystemId,
+        started_at: clock.now(),
+        finished_at: clock.now(),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const kcDrift = await tdb.appDb
+      .insertInto("drift_event")
+      .values({
+        run_id: kcRun.id,
+        entitlement_id: kcEnt.id,
+        kind: "extra",
+        external_account_id: kcExt.id,
+        detected_at: clock.now(),
+        details: "{}",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Inject transient retryable failure on /team-catalog-285, then clear it for retry.
+    const originalRevoke = idpConnector.revoke.bind(idpConnector);
+    let failOnce = true;
+    idpConnector.revoke = async (account, ref) => {
+      if (ref.object === "/team-catalog-285" && failOnce) {
+        failOnce = false;
+        throw new ConnectorError("retryable", "system_unavailable", "temporary 503");
+      }
+      return originalRevoke(account, ref);
+    };
+
+    try {
+      const retryTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "remove_account_access",
+          systemId: idpSystemId,
+          externalAccountId: kcExt.id,
+          retryLimit: 3,
+          retryDelaySeconds: 1,
+        }),
+      );
+      const retryRes = await waitForTaskDoneOrFailed(tdb, retryTask.id, 15_000);
+      expect(retryRes.status).toBe("done");
+      expect(retryRes.attempts).toBe(2);
+      expect(retryRes.result).toEqual({
+        result: "changed",
+        externalId: kcAcc.externalId,
+        removedMemberships: ["/outside-catalog-285", "/team-catalog-285"],
+      });
+      expect(idpConnector.memberships.get("/outside-catalog-285")?.has(kcAcc.externalId)).toBe(
+        false,
+      );
+      expect(idpConnector.memberships.get("/team-catalog-285")?.has(kcAcc.externalId)).toBe(false);
+
+      const kcDriftAfter = await tdb.appDb
+        .selectFrom("drift_event")
+        .select(["resolution", "resolved_at"])
+        .where("id", "=", kcDrift.id)
+        .executeTakeFirstOrThrow();
+      expect(kcDriftAfter.resolution).toBe("enforced");
+      expect(kcDriftAfter.resolved_at).not.toBeNull();
+    } finally {
+      idpConnector.revoke = originalRevoke;
+    }
+
+    // 2. Refusals (permanent failures, zero revoke calls): enabled, linked, protected/admin.
+    const activeAcc = idpConnector.seedAccount("unlinked-active-285", "active285@example.com");
+    idpConnector.memberships.set("/team-285-guard", new Set([activeAcc.externalId]));
+    const activeExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: activeAcc.externalId,
+        login: activeAcc.login,
+        person_id: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: idpSystemId,
+          kind: "account",
+          external_id: activeAcc.externalId,
+          parent_external_id: "",
+          name: activeAcc.login,
+          attrs: { email: activeAcc.email, enabled: true },
+          seen_at: clock.now(),
+        },
+        {
+          system_id: idpSystemId,
+          kind: "membership",
+          external_id: activeAcc.externalId,
+          parent_external_id: "/team-285-guard",
+          name: activeAcc.login,
+          attrs: {},
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const linkedPerson = await tdb.appDb
+      .insertInto("person")
+      .values({
+        login: "linked-person-285",
+        full_name: "Linked Person 285",
+        email: "linked-person-285@example.com",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const linkedAcc = idpConnector.seedAccount(
+      "linked-person-285",
+      "linked-person-285@example.com",
+    );
+    const linkedExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: linkedAcc.externalId,
+        login: linkedAcc.login,
+        person_id: linkedPerson.id,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const protectedAcc = idpConnector.seedAccount(
+      "unlinked-admin-285",
+      "jos\u00E9.worker.admin@example.com",
+    );
+    const protectedExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: protectedAcc.externalId,
+        login: protectedAcc.login,
+        person_id: null,
+        disabled_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("external_object")
+      .values({
+        system_id: idpSystemId,
+        kind: "account",
+        external_id: protectedAcc.externalId,
+        parent_external_id: "",
+        name: protectedAcc.login,
+        attrs: { email: "Jose\u0301.Worker.Admin@Example.COM", enabled: false },
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const revokesBefore = idpConnector.revokeCalls.length;
+    for (const [accountId, expectedCode] of [
+      [activeExt.id, "account_not_disabled"],
+      [linkedExt.id, "account_linked"],
+      [protectedExt.id, "protected_account"],
+    ] as const) {
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "remove_account_access",
+          systemId: idpSystemId,
+          externalAccountId: accountId,
+          retryLimit: 3,
+          retryDelaySeconds: 1,
+        }),
+      );
+      const res = await waitForTaskDoneOrFailed(tdb, task.id);
+      expect(res.status).toBe("failed");
+      expect(res.attempts).toBe(1);
+      expect(res.result).toMatchObject({ kind: "permanent", code: expectedCode });
+    }
+    expect(idpConnector.revokeCalls.length).toBe(revokesBefore);
+  }, 25_000);
 });

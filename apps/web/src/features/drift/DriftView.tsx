@@ -46,6 +46,7 @@ import {
   EnforceAccountDriftDialog,
   EnforceDriftDialog,
   LinkPersonDialog,
+  RemoveAccountAccessDialog,
 } from "./DriftDialogs";
 import { DriftSummaryPanel } from "./DriftSummaryPanel";
 import { DriftItemsTable, ReconcileRunsTable } from "./DriftTables";
@@ -82,6 +83,28 @@ function DriftTaskPoller({
     invalidateQueryKeys: [driftKeys.all],
     onSuccess: () => onDone(driftId, item),
     onError: (task) => onFailed(driftId, task?.error ?? "unknown"),
+  });
+  return null;
+}
+
+function AccountAccessTaskPoller({
+  accountId,
+  taskId,
+  item,
+  onDone,
+  onFailed,
+}: {
+  accountId: number;
+  taskId: number;
+  item?: DriftItem;
+  onDone: (accountId: number, item?: DriftItem) => void;
+  onFailed: (accountId: number, errorCode: ConnectorErrorReason) => void;
+}) {
+  useJobPoll({
+    taskId,
+    invalidateQueryKeys: [driftKeys.all],
+    onSuccess: () => onDone(accountId, item),
+    onError: (task) => onFailed(accountId, task?.error ?? "unknown"),
   });
   return null;
 }
@@ -198,6 +221,8 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
   const refreshMutation = useMutation(refreshSystemSnapshotMutationOptions());
 
   const [inFlightTasks, setInFlightTasks] = useState<Record<number, number>>({});
+  const [inFlightAccountTasks, setInFlightAccountTasks] = useState<Record<number, number>>({});
+  const [accountTaskItems, setAccountTaskItems] = useState<Record<number, DriftItem>>({});
   const [taskItems, setTaskItems] = useState<Record<number, DriftItem>>({});
   const [localErrors, setLocalErrors] = useState<Record<number, ConnectorErrorReason | null>>({});
   const [refreshTaskIds, setRefreshTaskIds] = useState<Record<string, number>>({});
@@ -208,6 +233,9 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
   const [acceptTarget, setAcceptTarget] = useState<DriftItem | null>(null);
   const [enforceTarget, setEnforceTarget] = useState<DriftItem | null>(null);
   const [enforceAccountTarget, setEnforceAccountTarget] = useState<DriftItem | null>(null);
+  const [removeAccountAccessTarget, setRemoveAccountAccessTarget] = useState<DriftItem | null>(
+    null,
+  );
   const [linkTarget, setLinkTarget] = useState<DriftItem | null>(null);
 
   const summary = summaryQuery.data;
@@ -295,6 +323,69 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
         count: tasks.length,
       }),
     );
+  };
+
+  const handleAccountAccessTaskStarted = (accountId: number, taskId: number, item: DriftItem) => {
+    setLocalErrors((prev) => {
+      const next = { ...prev };
+      for (const entry of rawOpenItems) {
+        if (entry.kind === "extra" && entry.account?.id === accountId) {
+          delete next[entry.id];
+        }
+      }
+      return next;
+    });
+    setAccountTaskItems((prev) => ({ ...prev, [accountId]: item }));
+    setInFlightAccountTasks((prev) => ({ ...prev, [accountId]: taskId }));
+    toast.showSuccess(
+      t("drift.removeAccountAccess.queuedToast", {
+        account: getAccountLabel(item),
+      }),
+    );
+  };
+
+  const handleAccountAccessTaskDone = (accountId: number, item?: DriftItem) => {
+    setInFlightAccountTasks((prev) => {
+      const next = { ...prev };
+      delete next[accountId];
+      return next;
+    });
+    setAccountTaskItems((prev) => {
+      const next = { ...prev };
+      delete next[accountId];
+      return next;
+    });
+    if (item) {
+      toast.showSuccess(
+        t("drift.removeAccountAccess.toast", {
+          account: getAccountLabel(item),
+        }),
+      );
+    }
+    void queryClient.invalidateQueries({ queryKey: driftKeys.all });
+  };
+
+  const handleAccountAccessTaskFailed = (accountId: number, errorCode: ConnectorErrorReason) => {
+    setInFlightAccountTasks((prev) => {
+      const next = { ...prev };
+      delete next[accountId];
+      return next;
+    });
+    setAccountTaskItems((prev) => {
+      const next = { ...prev };
+      delete next[accountId];
+      return next;
+    });
+    setLocalErrors((prev) => {
+      const next = { ...prev };
+      for (const entry of rawOpenItems) {
+        if (entry.kind === "extra" && entry.account?.id === accountId) {
+          next[entry.id] = errorCode;
+        }
+      }
+      return next;
+    });
+    void queryClient.invalidateQueries({ queryKey: driftKeys.all });
   };
 
   const handleTaskDone = (driftId: number, item?: DriftItem) => {
@@ -516,6 +607,20 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
             item={taskItems[driftId]}
             onDone={handleTaskDone}
             onFailed={handleTaskFailed}
+          />
+        );
+      })}
+
+      {Object.entries(inFlightAccountTasks).map(([idStr, taskId]) => {
+        const accountId = Number(idStr);
+        return (
+          <AccountAccessTaskPoller
+            key={`account:${accountId}:${taskId}`}
+            accountId={accountId}
+            taskId={taskId}
+            item={accountTaskItems[accountId]}
+            onDone={handleAccountAccessTaskDone}
+            onFailed={handleAccountAccessTaskFailed}
           />
         );
       })}
@@ -742,6 +847,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 items={filteredOpenItems}
                 summary={summary}
                 inFlightTasks={inFlightTasks}
+                inFlightAccountTasks={inFlightAccountTasks}
                 localErrors={localErrors}
                 groupByKind={!filters.kind}
                 onAccept={(item) => setAcceptTarget(item)}
@@ -749,6 +855,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   setEnforceTarget({ ...item, lastError: localErrors[item.id] ?? item.lastError })
                 }
                 onEnforceAccount={(item) => setEnforceAccountTarget(item)}
+                onRemoveAccountAccess={(item) => setRemoveAccountAccessTarget(item)}
                 onLink={(item) => setLinkTarget(item)}
               />
             )
@@ -791,11 +898,13 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                 items={filteredClosedItems}
                 summary={summary}
                 inFlightTasks={inFlightTasks}
+                inFlightAccountTasks={inFlightAccountTasks}
                 localErrors={localErrors}
                 groupByKind={false}
                 onAccept={(item) => setAcceptTarget(item)}
                 onEnforce={(item) => setEnforceTarget(item)}
                 onEnforceAccount={(item) => setEnforceAccountTarget(item)}
+                onRemoveAccountAccess={(item) => setRemoveAccountAccessTarget(item)}
                 onLink={(item) => setLinkTarget(item)}
               />
             )
@@ -922,6 +1031,14 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
           if (!next) setEnforceAccountTarget(null);
         }}
         onTasksStarted={handleAccountTasksStarted}
+      />
+
+      <RemoveAccountAccessDialog
+        item={removeAccountAccessTarget}
+        onOpenChange={(next) => {
+          if (!next) setRemoveAccountAccessTarget(null);
+        }}
+        onTaskStarted={handleAccountAccessTaskStarted}
       />
 
       <LinkPersonDialog
