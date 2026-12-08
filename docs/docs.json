@@ -114,7 +114,7 @@
           },
           {
             "group": "Release Notes",
-            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6"]
+            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6", "releases/2026.12.7"]
           }
         ]
       },
