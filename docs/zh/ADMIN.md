@@ -1,0 +1,749 @@
+[English](../ADMIN.md) · [Русский](../ru/ADMIN.md) · 简体中文
+
+# 管理 dopusk
+
+面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](INSTALL.md)。
+
+## 角色与访问控制
+
+`dopusk` 独立管理自身的授权体系，不依赖身份提供方（IdP）的群组或声明：
+
+| 角色 | 权限范围 | 分配方式 |
+|---|---|---|
+| `admin` | 完整平台管理权限：用户与角色、管理员设置、权限目录管理、导入、入职配置、离职回收、权限对账、审计日志、目标系统以及高权限审批 | 引导配置、`Users and roles` 或应急 CLI |
+| `user` | 自助服务：**My access**、**Catalog**、**Requests**、**People**（受可见性设置约束） | 首次登录时自动授予，或通过入职配置创建 |
+
+**资源负责人（Resource owner）** 并非平台角色，而是配置在目标系统（**Settings** 或 `/systems/:code`）或单个权限项（**Catalog management**）上的目录属性。负责人会在导航栏看到 **Approvals** 入口，并在 **Catalog** 中看到只读的 **My resources** 标签页，可审批或回收自己负责的权限。
+
+### 分配与移除角色
+
+在 Web 面板中打开 **Users and roles**（`/admin/users`）：
+
+- **Make admin** / **Remove role** —— 立即授予或移除 `admin` 角色（无有效期）。每次变更均会记录在审计日志中。
+- **Block sign-in** / **Unblock sign-in** —— 封禁或恢复登录 `dopusk` 的权限，不改动外部目标系统中的已有权限。如需彻底停用某位人员并回收其全部权限，请在其人员详情页使用 **Offboard person**。
+- **Sessions** —— 打开用户的活动会话面板，可通过 **End all** 一次性终止该用户的全部会话。
+
+服务端内置以下安全保护，防止平台陷入无人管理的状态：
+
+- 您无法修改自身角色或封禁自己。
+- 无法移除最后一位管理员的 `admin` 角色或将其封禁。当系统中仅剩一位管理员时，`dopusk` 会在页面顶栏和 **Users and roles** 中显示警告横幅。
+
+> [!IMPORTANT]
+> 每当新增或移除 `dopusk` 管理员时，请同步更新 Keycloak 服务客户端的 `dopusk-users-deny-protected` 权限策略，以确保新管理员账号受到保护，并按您的 Realm 策略处置已卸任管理员。详见 [ADR-0002](../adr/0002-keycloak-service-client.md)。
+
+### 首位管理员与应急 CLI
+
+首位管理员通过 `bootstrapAdmin`（环境变量 `DOPUSK_BOOTSTRAP_ADMIN`）进行引导：
+
+1. 当 PostgreSQL 中尚不存在任何 `admin` 用户时，与 `bootstrapAdmin` 匹配的已验证邮箱无论当前注册模式如何均可登录，并自动获授 `admin` 角色。
+2. 若数据库中已存在该邮箱的用户记录，`dopusk migrate` 同样会为其授予 `admin` 角色。
+3. 一旦系统中存在至少一位管理员，`bootstrapAdmin` 即不再起作用。请以第二位用户身份登录并在 **Users and roles** 中将其提升为管理员，以便审批高权限申请（平台禁止自批）。
+
+若所有管理员均无法登录或某位管理员被误执行了离职回收，可在 `api` 容器或 Pod 中运行应急命令（每条命令均会写入一条审计事件）：
+
+```sh
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+```
+
+- `set-role` 用于在 Web 面板不可用时（例如系统中已无管理员）授予或移除 `admin` 角色。
+- `reactivate` 用于将被误离职人员恢复为 `active` 状态、解除 `dopusk` 登录封锁，并在同一事务中入队任务以重新启用 `dopusk` 在 Keycloak 与 GitLab 中禁用的外部账号（任务成功后清除禁用标记）。对于连接器不支持启用账号的目标系统，仅在 `dopusk` 内部清除禁用标记。在 GitLab 中被 LDAP 封锁或被管理员封禁的账号不会被解除封锁，对应任务会失败并报告原因。该命令**不会**恢复此前已回收的授权：请按需重新提交权限申请。
+
+## 初始设置
+
+位于 `/admin/setup` 的初始设置向导（菜单项 **Initial setup**，仅限管理员可见）按顺序引导完成首次配置：登录规则与默认语言、连接检查与首次快照、目录导入、第二位管理员与负责人配置，以及未完成事项总览。向导中的每项操作均调用常规页面相同的路由，因此确认弹窗、审计事件与通知行为完全一致。
+
+- **自动弹出时机：** 在初始设置尚未完成时，管理员每次打开根路径 `/` 会被引导至该向导（每个浏览器会话最多一次）。提醒链接会直接打开 **My access**（`/access?extend=<id>`），包括从 `/?extend=<id>` 重定向的旧格式链接。点击 **Not now** 会写入相同的单会话标记并跳转至 **My access**。
+- **菜单计数：** 在完成向导前，菜单项会显示系统连接、导入与人员三步中尚未完成的步骤数（`0`–`3`）。当所有已配置系统均通过连接检查且拥有快照时，系统步骤完成；当权限目录中存在至少一条有效权限项时，导入步骤完成；当至少有两位管理员且每项权限均已指定负责人时，人员步骤完成。
+- **跳过步骤：** 点击 **Continue** 无论当前步骤是否完成均可继续推进，跳过不会写入任何配置。各步骤通过 `?step=` 参数定位，可随时返回修改。
+- **检查系统：** 在系统行点击 **Check** 会执行连接检查，成功后随即刷新快照。若任务在队列中等待超过一分钟仍无执行尝试，该行会提示没有 `worker` 接取任务：请检查 `worker` 是否正常运行且持有连接器密钥。
+- **导入：** 每个系统行会显示快照中新增群组数量以及已存在于权限目录中的权限项数量。点击 **Import** 会打开常规导入向导，并在末尾提供返回初始设置向导的链接。导入的成员会成为可通过受邀方式登录的人员记录。
+- **人员与负责人：** 列出当前管理员及已登录用户，并提供 **Make admin** 与 **Remove role** 操作（与 **Users and roles** 使用相同的确认弹窗）。在尚无其他人登录时，该步骤会展示当前规则下允许登录的人员及可分享的面板地址。系统负责人支持就地编辑并立即保存；移除最后一位负责人时会弹出确认。当配置了 Keycloak 系统且发生角色变更后，页面会提示更新 Keycloak 服务客户端的受保护账号列表（`keycloak:setup --protect-only`）；**Users and roles** 页面也会显示同一提示。
+- **完成向导：** 在总览页点击 **Finish setup** 会记录完成人与完成时间（审计事件 `setup.completed`）。若仍有未完成步骤，系统会提示确认。此后向导不再对任何管理员自动弹出，但仍可从 **Settings** 或直接访问 `/admin/setup` 打开。
+
+在本地体验环境中，`bun run stand:seed` 会在填充测试数据后自动标记初始设置完成，以便 E2E 场景与截图从 **My access** 开始；单独运行 `bun run stand:up` 则会保持向导处于未完成状态。
+
+## 注册模式
+
+决定哪些用户可以在首次通过 OIDC 登录时创建 `dopusk` 账号属于管理员设置：**Settings → Sign-in → Who can sign in for the first time**。该设置保存在 PostgreSQL 中，保存后从下一次登录尝试起立即生效（无需重启），且每次变更均记入审计日志。
+
+| 模式 | 允许首次登录的人员 | 典型用途 |
+|---|---|---|
+| **Invite only**（`closed`，默认） | 仅限已通过入职配置或目录导入提前在 `dopusk` 中创建的人员 | 严格控制能够进入面板的人员 |
+| **Invited people and email domains**（`domain`） | 额外允许拥有 **Email domains** 中已验证邮箱的任意人员；`dopusk` 会为其创建无初始权限的在职员工记录 | 拥有统一企业邮箱域名的组织 |
+| **Everyone the sign-in service lets in**（`open`） | 身份提供方放行的任何人，包括未验证邮箱（未验证时创建不含邮箱的人员记录） | 测试环境 |
+
+**Email domains** 可填写 1 到 50 个域名（例如 `example.com`）。域名采用精确匹配：`example.com` 不涵盖 `sub.example.com`，子域名必须单独列出。不支持通配符、`@`、空格或末尾点号，保存时统一转为小写。切换至其他模式时该列表仍会保留，但仅 **Invited people and email domains** 模式依赖它：若列表为空则无法保存该模式。
+
+注册模式仅作用于首次登录。收紧模式后，此前已登录过的用户仍可继续登录；如需阻止其登录，请对其执行离职回收或使用 **Block sign-in**。添加公共邮箱服务商的域名会让所有持有该服务商已验证邮箱的用户进入系统，因此保存前确认弹窗会明确提示该影响。
+
+登录时，`dopusk` 会在匹配或关联账号前先按各提供方的 `emailTrust` 策略（默认为 `claim`，可选 `always` 或 `never`）评估邮箱可信度：
+
+- `claim`：仅当提供方验证过该邮箱（`email_verified: true`）时才信任。
+- `always`：即使缺少 `email_verified` 声明或为 `false`，也将该提供方的邮箱视为已验证（适用于省略该声明的可信企业目录）。
+- `never`：从不信任该邮箱用于匹配已有人员、域名注册、账号关联或 `bootstrapAdmin`。
+
+`dopusk` 按以下顺序匹配用户：`(provider, sub)` -> 当现有用户与新登录提供方对同一地址均拥有受信任的已验证邮箱时关联新提供方至现有 `auth_user`（写入第二条 `auth_account` 记录及 `auth_account.linked` 审计事件；已被封禁的用户和已禁用人员会被拒绝，对已关联的 `provider` ID 使用第二个 `sub` 会被以 `account_not_linked` 拒绝）-> 在提供方绑定的 `system` 中由 `dopusk` 创建或导入的 `external_account` -> 通过受信任邮箱匹配尚无登录用户的已有 `person` -> 按注册模式处理。已禁用人员（`person_disabled`）、被封禁用户（`sign_in_blocked`）、`closed` 模式下未受邀用户（`registration_closed`）、`domain` 模式下未验证/不受信任或未在列表中的域名（`domain_not_allowed`）、不受信任或未验证邮箱冲突（`account_not_linked`）以及令牌缺少提供方 `require` 声明值（`membership_required`）均会在登录时以各自独立的提示被拒绝。当系统尚无管理员时，`bootstrapAdmin` 指定的首位管理员在任何注册模式下均可登录，前提是提供方的 `emailTrust` 不为 `never` 且通过了 `hostedDomain` 与 `require` 校验。
+
+OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
+
+### 在登录提供方之间迁移
+
+如需在不删除 `auth_*` 数据行（从而保留管理员角色、界面语言、主题与活动会话）的前提下，将用户从一个 OIDC 提供方或 Keycloak Realm 迁移到另一个：
+
+1. 在 `auth.providers[]` 中保留旧提供方及其原有 `id`，并在旁边添加拥有不同 `id` 且配置了 `emailTrust: claim`（配合 `email_verified: true`）或 `emailTrust: always` 的新提供方。
+2. 在两个提供方同时生效的过渡期间，让用户通过新提供方登录。受信任的匹配邮箱会自动为每位现有 `auth_user` 关联一条新的 `auth_account` 记录，并在审计日志中记下 `auth_account.linked`。
+3. 用户迁移完成后，从 `auth.providers[]` 中移除旧提供方。PostgreSQL 中保留的旧提供方 `auth_account` 记录不会影响登录（`api` 仅会在启动时针对未配置的提供方 ID 输出一条告警）。完整切换步骤与未在过渡窗口内登录人员的回退恢复方式见 [Realm 切换手册](../runbooks/realm-change.md)。
+
+## 管理员设置
+
+打开 **Settings**（`/admin/settings`）可管理存储在 PostgreSQL 中的运行时工作规则。修改在确认（“Was → Will be”）后立即生效并记入审计日志。并发编辑通过 `revision` 乐观锁保护：若另一位管理员先行保存，请刷新页面后重试。
+
+| 分类 | 设置项 | 默认值 | 选项 / 说明 |
+|---|---|---|---|
+| **Visibility** | 他人权限可见性 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only`（控制人员详情页的有效授权及目录中的持有人列表） |
+| **Visibility** | 申请可见性 | `All employees` | `All employees` 或 `Request participants and admins`（控制申请进度、申请理由、审批决定与历史；用户始终可见自己的申请） |
+| **Approval and justification** | 标准权限审批 | `1` 次审批（`Owner or admin`） | 审批主体：`Owner or admin`、`Owner only` 或 `Owner, then admin`（两步） |
+| **Approval and justification** | 高权限审批 | `1` 次审批 | 管理员审批次数：`1` 或 `2 different people` |
+| **Approval and justification** | 负责人申请自动审批 | `Off` | 当系统负责人或资源负责人为他人提交自己负责的标准权限新申请时，自动计为第一步批准 |
+| **Approval and justification** | 必填申请理由 | `Always` | `Always` 或 `Privileged only` |
+| **Durations by class** | 标准类别（Standard） | `No expiry` | 默认有效期（或 `No expiry`）、最长有效期、提醒天数（默认 `14, 7, 1`） |
+| **Durations by class** | 高权限类别（Privileged） | `30` 天（最长 `90` 天） | 默认有效期、最长有效期、提醒天数（默认 `14, 7, 1`） |
+| **Durations by class** | 延期窗口 | `14` 天 | `1` 到 `365` 天。权限到期前多久允许发起延期：仅在窗口内显示 **Extend** 且允许提交延期申请。从下一条申请起生效，无需重启 |
+| **Requests and auto-cancel** | 允许代他人申请的范围 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only` |
+| **Requests and auto-cancel** | 未决定申请自动撤回 | `14` 天 | 无人作出决定的待审批项在多少天后自动撤回（设为 `0` 禁用） |
+| **Catalog** | 由团队负责人管理的权限 | `Off` | 允许管理员在目录项上选择 **Leads manage**。若希望所有权限均通过 `dopusk` 管理，请保持关闭 |
+| **Sign-in** | 允许首次登录的人员 | `Invite only` | `Invite only`、`Invited people and email domains` 或 `Everyone the sign-in service lets in`（见[注册模式](#注册模式)） |
+| **Sign-in** | 邮箱域名列表 | 无 | 最多 50 个域名；配合 `Invited people and email domains` 模式使用 |
+| **Language** | 默认界面语言 | `English` | `English` 或 `Russian`（见[默认语言](#默认语言)） |
+| **Usage statistics** | 发送使用统计 | `On` | 对应配置键 `telemetry.enabled`。允许 `worker` 每日发送[匿名使用统计](../TELEMETRY.md)；面板同时展示报告预览、首次发送日期与最近一次尝试状态。在非生产环境（`DOPUSK_ENV` 不为 `production`）或配置禁用（`telemetry.enabled: false`）时锁定为关闭；关闭后会删除已保存的实例 ID |
+
+当任一可见性设置收紧时，普通用户仍可看到指向自己人员卡片的链接，管理员可看到指向所有人员卡片的链接。对于当前步骤有审批权或已人工审批过某一步骤的人员，申请及审批列表行也会显示指向申请人与接收人卡片的链接。负责人自动审批下，姓名仍受常规链接可见性规则限制。所有已登录用户均可以直接打开人员卡片，而授权与历史记录标签页则遵循各自对应的可见性设置。
+
+对于 `Owner or admin` 模式下的标准权限，合资格的负责人与管理员均可审批。在 `Owner only` 与 `Owner, then admin` 模式下，若没有合资格的权限项专属负责人可审批第一步，系统会转交合资格的系统负责人；若系统负责人也无合资格人员，则转交合资格的管理员。在 `Owner only` 模式下，若第二步没有其余合资格负责人，也会转交合资格的管理员。人工审批始终排除申请人、接收人以及此前步骤的审批人；两步审批必须由两位不同人员完成。高权限授权或升级申请由管理员审批。当某位负责人为同一资源的另一位负责人申请降级或回收权限（含高权限）时，需由合资格的第三位负责人或管理员批准。若找不到任何合资格审批人，该申请项会保持等待状态，直至管理员补齐覆盖配置。
+
+启用负责人申请自动审批后，系统负责人为其负责系统内的任意标准权限代他人提交申请，或权限项负责人为其负责的权限项代他人提交申请时，均会触发自动审批。该规则适用于已登录用户提交的新申请中的每一项，审计日志会记录 **Approved automatically: owner request**。单步审批项会直接进入授予队列，两步审批项则会等待另一位审批人。在撤回规则中，自动批准算作已完成第一次审批决定，因此申请人提交后即无法再撤回该申请项或整条申请。负责人为自己本人申请的权限以及高权限项仍按常规审批流程处理。
+
+**系统负责人（System owners）** 在各系统的详情页（`/systems/:code`，可从 **Settings** 与 **Systems** 进入）配置，保存后立即生效、写入审计日志，并自动由该系统下的所有权限项继承。
+
+**Settings** 页面底部的 **From configuration** 区块以只读方式展示部署配置文件中的参数（目标系统及其对账上限、全局对账限制以及通知渠道）。修改这些配置需要更新部署配置并重启相应进程。
+
+## 默认语言
+
+默认语言对应管理员设置 **Settings → Language → Default language**（未显式保存任何 `defaultLanguage` 值时默认为 `English`；已在 **Settings → Language** 中显式保存过语言的部署会保留其已保存设置）。该设置无需重启，自下次生效：
+
+- **登录前：** 当浏览器请求 `ru`（或 `ru-*`）时，Web 面板选用俄语；对于英语或任何其他未知浏览器语言，回退至英语。
+- **渠道通知：** 即时通讯或 Webhook 渠道通知统一使用全站配置的默认语言发送。
+- **Web 面板界面语言：** 按用户保存在其个人资料（`locale`）中：首次登录时，`dopusk` 读取浏览器的 `Accept-Language` 请求头，若不支持则回退为全局默认语言。用户可随时在页眉/侧边栏切换自己的语言（`PATCH /api/me`）；修改全局默认语言不会改动已登录用户的语言偏好。
+- 权限目录中的权限名称与描述是由管理员录入的单值文本，不会自动翻译。
+
+## 权限目录管理
+
+打开 **Catalog management**（即 **Catalog** 的 **Management** 标签页，`/catalog?tab=manage`），即可创建、编辑、停用、恢复或删除权限项（资源）。
+
+### 权限项与有效期
+
+创建（`/admin/catalog/new`）或编辑（`/admin/catalog/:id`）资源时可配置：
+
+- **基本属性：** 目标系统、唯一 `code`、显示名称 `name`、`description` 以及 **Can be requested in the catalog**（`isRequestable`）。
+- **审批与有效期：**
+  - **审批类别（Approval class）：** `standard` 或 `privileged`。
+  - **审批次数（Number of approvals）：** 沿用类别默认、`1` 或 `2` 位不同审批人。
+  - **有效期（Duration）：** `Class default`（类别默认）、`Custom duration`（自定义默认天数与最大天数）或 **No expiry**（长期有效 / `perpetual`）。续期提醒与延期操作仅适用于设有到期时间的权限；权限到期后的行为取决于生效的对账模式。
+- **负责人：** **System owners** 自动继承自所属系统；也可为单个权限项额外增删 **Access-specific owners**。所有负责人权限均等——任一负责人均可审批或回收该权限项的授权。
+- **对账模式：** `Off`、`Observe` 或 `Enforce`（受限于所属系统的对账上限及全局对账限制）。
+
+### 资源链接
+
+资源属性中的 **Link** 字段控制资源卡片与 **Home** 磁贴上显示的访问地址：
+
+- **Automatic：** 使用最近一次系统快照中的地址。表单会展示地址来源或说明缺失原因；若存在多个候选地址，选择其中一个会自动切换为 **Custom link** 并填入该地址。新建资源或修改目标对象后需先保存才能看到自动解析的地址。
+- **Custom link：** 手动输入 HTTP 或 HTTPS 地址。表单仍会提示自动地址或缺失原因。所有可见该资源的人均能看到该链接，请勿在链接（含查询参数）中包含密码、令牌或其他密钥。
+- **Hide link：** 在资源卡片上隐藏链接，并使该资源不出现在 **Home** 页面；有效授权仍在 **My access** 中展示。
+
+### 群组、角色与目标对象
+
+- **Keycloak：** 指定 **Group path**（例如 `/dev-team/backend`），并从最近一次系统快照中选择 **Realm roles** 与 **Client roles**（若快照缺失或过期可点击 **Refresh**）。在连接器内置或自定义的 `forbiddenRoles` 禁用列表中的角色会被禁用不可选。
+  - 若目标群组在 Keycloak 中尚不存在，保存后会创建一条 `apply_entitlement` 任务（`Applying` -> `Applied`）以创建群组并分配所选角色。
+  - 一旦资源拥有有效授权，其群组路径将被锁定，但仍可编辑角色。从拥有有效成员的群组中移除角色需要二次确认，并会提示受影响人数。
+  - 如需提供自动应用链接，请在 Keycloak Realm 中打开 **Clients**，选择该群组所分配角色对应的客户端，并在 **Settings** 下设置其 **Home URL**（填写完整的 HTTP(S) URL 如 `https://tools.example.com/dashboard`，或搭配完整 **Root URL** 填写以 `/` 开头的路径）。`dopusk` 会在下一次刷新快照时采集变更。若群组本身未直接关联客户端角色，则沿用最近的上级群组；若群组及上级均无客户端角色，或最佳候选指向了多个不同地址，请手动配置链接。
+- **GitLab：** 指定已存在的目标对象（`group:<path>` 或 `project:<path>`）与 **Access level**（`guest`、`reporter`、`developer`、`maintainer`、`owner`）。一个群组或项目对应一个目录项。可通过管理员 API 设置 `externalRef.maxLevel`，以允许申请人从最低支持级别到该上限之间自由选择；否则只能申请目录项设定的固定级别。
+- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](INSTALL.md#接入-postgresql-目标库)。
+
+对于处于 `jit` 模式的 PostgreSQL 目标库，请设置固定的有效天数。首次授权会启用登录；当回收访问角色列表中的最后一条直接成员关系时，连接器会禁用登录并终止活动会话，而个人角色本身及其 `accountRoles` 认证角色成员关系会保留供下次授权复用。
+
+### SSH 权限项
+
+每个 `ssh-ca` 系统代表一个信任域。在 **Catalog management** 中为希望成员申请的每个主机组与本地账号组合创建权限项：选择对应的 SSH 系统，并将目标对象设为精确的 principal（例如 `web-prod.deploy`），同时在主机上 `deploy` 账号的 `AuthorizedPrincipalsFile` 中配置相同的 principal。本地账号、主机组与 `sudo` 规则通过基础设施配置工具管理。详见 [SSH CA 安装指南](INSTALL.md#接入-ssh-证书颁发机构)。
+
+按常规权限项配置负责人、审批流程与有效期。对于特权本地账号，请使用 `privileged` 审批类别。`forbiddenLogins` 默认为 `[root]`。手动回收或离职回收会立即停止签发新证书；已签发的证书在其有效期内仍可继续使用。
+
+如需审计某次 SSH 登录，请从主机认证日志中提取证书序号（serial），并通过 [SSH 证书历史 API](../API.md#ssh-certificates) 按 `serial`、系统编码或人员 ID 查询。记录中包含 CA 与用户密钥指纹、principals 与有效期窗口，并可将序号关联至签发时对应授权的 `ssh_certificate.issued` 审计事件。
+
+### 权限项之间的包含关系
+
+GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配置了命名模式（name-based hierarchy）的系统，同一名称组内的高权限角色会覆盖低权限角色。已停用权限项上的有效授权依然可以提供覆盖关系。
+
+在支持该功能的系统详情页，打开 **Name-based hierarchy → Edit**，最多可添加三条命名模式（可选内置模式或自定义如 `{app}-{env}-{role}`），系统会应用第一条命中的模式。点击 **Preview changes** 可查看识别出的名称组、被跳过的条目及原因、新增和移除的包含链路，以及因此获得覆盖关系的持有人数量；预览当前草稿后即可点击 **Save**。如需关闭名称匹配，删除所有模式、预览变更并保存即可。命名模式绑定于部署配置中的系统编码。
+
+打开 **Settings → Role levels → Edit** 可维护共享角色层级字典：每行一个级别，从最低级别开始，同一行内用逗号分隔等效角色名。点击 **Check impact** 可在保存前预览每个受影响系统的链路变化。两个编辑器在修改内容或重新加载新修订版本后均需重新执行预览才能保存。
+
+[管理员权限项 API](../API.md#catalog) 会列出每个权限项所包含的其他项、被哪些项包含以及管理员手动移除的推导链路。对于未内置权限级别阶梯的同系统权限项，管理员可手动替换基于名称的链路或添加手动链路；GitLab 的继承链路为只读。系统允许申请已被其他授权覆盖的权限项；若存在在所申请全部期限内均满足所需级别的可见覆盖授权，则提交单独申请必须填写申请理由（GitLab 申请还需至少达到继承级别）。他人覆盖提示的可见性取决于对覆盖方权限项持有人列表的查看权限设置。
+
+### 生命周期：应用、停用、恢复与删除
+
+- 若 Keycloak 资源应用失败（`Not applied`），请查看资源页面显示的失败原因，修复后点击 **Retry**。
+- **Retire（停用）：** 设置 `retired_at`。该权限项会从员工权限目录中下线，所有针对它的待审批申请项与待审批延期申请均会以固定原因 `access retired` 自动撤回（并通知申请人）。已批准的申请项仍会完成授予，已生效的授权则继续有效直至到期或被回收。
+- **Restore（恢复）：** 清除 `retired_at` 使其重新开放申请（已被自动撤回的历史条目不会恢复）。
+- **Delete（删除）：** 仅当权限项没有任何授权记录、申请记录、漂移项且无运行中的应用任务时，才允许永久删除。
+
+## 按登录名关联外部账号
+
+1. 打开 **People**，选择目标人员，进入 **Accounts** → **Link account**。
+2. 选择目标系统并输入完整的外部登录名，点击 **Find account** 核对登录名与外部 ID。若未找到该账号，请刷新该系统快照。
+3. 点击 **Link account**，随后重新执行相关权限项的成员导入。对账报告会立即将该账号归属到已关联人员。
+
+该操作仅在查看他人人员卡片时对管理员可用。若该登录名已关联给其他人员，必须先解除原关联。每位人员在每个系统中只能关联一个账号。如需修正手动关联或清理非身份系统中已标记为 **Not in system**（在最新快照中已消失）的陈旧账号关联，请在 **Accounts** 中点击其旁的 **Unlink account**。现有授权记录仍保留在当前持有人名下，后续请通过常规授权操作管理目标权限——解除已删除账号的关联后，下一次授权同步或点击 **Grant again** 会在支持创建账号的连接器上重建账号，或者在下一次快照时按常规匹配规则关联重建后的账号。若外部账号拥有匹配的邮箱或身份标识，后续快照也可能自动完成关联。当前配置为登录系统的系统（`auth.identitySystem`）不支持手动关联与解绑。在切换 `auth.identitySystem` 之前，请先清除新系统中的所有手动关联，因为该系统的账号将直接作为登录身份使用。关联与解绑操作均会将执行管理员写入审计日志。
+
+## 合并两名人员
+
+当同一位员工或外部访客在 `dopusk` 中存在两条人员记录时（例如一条来自导入、另一条来自首次登录），打开希望保留的人员记录（`/people/:id`）并点击 **Merge**。按姓名或登录名搜索待合并的另一条人员记录（至少输入 2 个字符），查看合并预览：`dopusk` 会列出将被迁移的账号、权限项、申请、审批与负责人身份数量，以及所有阻塞合并的规则和对应对象链接。待所有阻塞条件清除后点击 **Merge people**：所有记录将在单个事务中迁移至保留人员名下，不产生队列任务也不调用目标系统，并写入一条 `person.merged` 审计事件。被合并的原记录在 `dopusk` 中保持禁用状态，且无法重新激活。
+
+- 已拥有登录账号的人员不能作为被合并方：请保留该人员，将另一条记录合并进来。
+- 以下卡片会隐藏 **Merge** 按钮：管理员本人卡片、已禁用人员、正在执行离职回收的人员，以及已被合并至其他人员的记录。
+- 在 **People**（`/people`）页面，当未合并且非服务账号的人员记录之间存在相同的标准化邮箱（跨人员资料及已关联系统账号比对）或相同的标准化全名时，管理员还会看到 **Possible duplicates** 提示面板。每组候选均会说明匹配原因，并提供一键打开预填充合并界面的 **Merge** 链接。
+
+## 通过导入初始化目录与授权
+
+使用 **Import groups and memberships**（**Catalog** → **Management** → **Import groups**，或 `/admin/import`），可在不修改任何外部目标系统的前提下从现有系统初始化权限目录：
+
+1. **第 1 步 —— 群组：** 选择目标系统并按需刷新快照。查看标记为 `New`、`Already in catalog` 或 `Excluded`（携带 `forbidden_role` 的群组会自动跳过）的群组，勾选所需群组并点击 **Import**，创建初始目录草稿（`isRequestable: false`、`reconcileMode: observe`）。
+2. **第 2 步 —— 成员：** 预览将为每个导入资源生成的授权记录。当权限项由团队负责人管理或目录有效期设为长期有效时，导入的授权不设到期时间；其他授权则使用默认有效期。重点检查 **Unlinked accounts**，并对源系统中已禁用、缺少必需邮箱或持有超出允许范围 GitLab 级别的账号进行复核，同时处理[成员导入期间的潜在重复项](#成员导入期间的潜在重复项)。点击 **Import members** 生成来源为 `imported` 的有效授权。
+3. **第 3 步 —— 汇总：** 查看统计计数（`Drafts created`、`Groups skipped`、`Disappeared from snapshot`、`Grants created`、`Grants skipped`、`Unlinked accounts`），并可按需下载 CSV 报告。
+
+对于 GitLab，导入前必须至少配置 `connection.scope.groups`、`connection.scope.projects` 或 `connection.scope.groupTrees` 之一。群组树会自动包含根群组及其所有子群组（包括后续快照刷新中新发现的子群组）；设置 `connection.scope.treeProjects: true` 可一并纳入树内项目，也可在 `connection.scope.projects` 中单独列出项目。
+
+预览列表会在最近可见的上级群组下方展示子群组与项目。**Direct** 列统计直接成员数，其余列说明符合条件的直接成员关系：**Covered by parent** 表示上级已授予相同或更高级别，**Above parent** 表示成员在此处拥有更高级别，**Only here** 表示成员在上级没有匹配权限。标记为 **Recommended** 的新对象会默认勾选，您可在导入前手动调整。
+
+当勾选某个顶级群组同时连带选中其下推荐的子群组时，预览会在该群组旁显示连带选中的子群组数量并提供 **Top level only** 按钮，点击可清除自动连带勾选的子群组，同时保留您手动勾选的子群组。
+
+预览会以超出上级权限的最常见有效级别作为目录建议默认级别；对于未给出建议级别的对象，请在导入前手动指定。若配置了 `connection.scope.usernamePrefix`，则推荐级别、覆盖统计与导入均仅统计符合该前缀的成员登录名。不支持 GitLab 的 Planner 与 Security Manager 角色。
+
+成员导入会自动跳过 GitLab 标记为机器人（bot）或内部用户的账号，以及列在 `connection.import.excludeAccounts` 中的账号（按登录名或外部 ID 匹配），这些账号计入 **Grants skipped**；权限对账同样会跳过它们的成员关系。
+
+当 GitLab 成员的现有级别在目录项允许范围内时，导入会按实际级别记录在授权上；超出范围的成员会在对账时显示为多余权限。
+
+对账中点击 **Accept**（纳管）会在目录项允许的范围内按实际级别记录多余的 GitLab 权限；若级别超出允许范围，`dopusk` 会返回 `level_not_allowed`。
+
+对于 `personal` 模式的 PostgreSQL 目标库，导入依据当前 `connection.roles` 列表及最新快照中的直接成员关系执行，会跳过 `NOLOGIN` 角色、受保护账号及连接器自身账号。已关联人员的 PostgreSQL 账号即使没有邮箱也可导入；未关联人员的账号则会因缺少邮箱而出现在 **Unlinked accounts** 中（即使账号与人员同名，导入仍要求先存在关联关系）。
+
+对账中的 **Link to person** 操作要求邮箱一致。如需通过常规授权流程建立 PostgreSQL 账号关联，请先核实已有数据库角色确实归属于目标人员、为该目标库开启 `adoptExisting`，并为该人员提交并批准一条权限申请：`worker` 会在账号配置阶段自动关联该已有角色，之后刷新快照并导入其余成员关系即可。导入仅在 `dopusk` 中补录授权记录；对于非 `dopusk` 授予的已有成员关系，其原始授权方（grantor）保持不变，回收该授权时必须由原授权方在数据库中移除对应成员关系。
+
+导入完成后，请在 **Catalog management** 中打开这些草稿权限项，指定负责人与有效期，启用 **Can be requested in the catalog**，并在启用 `enforce` 前先在 `observe` 模式下观察对账结果。
+
+如需批量开放大量导入的权限项，可在 **Catalog management** 中使用 **Not open for requests** 筛选器，勾选多行（或表头全选框）并点击 **Open for requests (N)**。确认弹窗会提示其中尚无负责人的项数（无负责人项目的申请将由管理员审批）。每个条目独立更新：若其中某条在此期间被他人修改导致修订版本过期，该行会被保留选中并单独报错，其余条目仍会正常开放。初始设置向导的汇总页也直接链接到同一筛选视图。
+
+### 成员导入期间的潜在重复项
+
+成员导入会先按账号关联、再按邮箱查找成员对应的人员。当两者均未命中、且新建人员所需的登录名已被他人占用时，导入不会创建人员或授权，而是将该账号作为 **Possible duplicate** 列在 **Unlinked accounts** 下，并附带指向占用该登录名人员的链接。
+
+第 2 步会针对所选权限项列出 **People to create** 与 **Held back as possible duplicates**。请针对每个被暂缓的账号确认其与页面所指人员的关系：
+
+- **同一人：** 打开该人员卡片，[按登录名关联外部账号](#按登录名关联外部账号)，随后重新运行成员导入，授权就会记入该人员名下。
+- **同一人，且账号位于登录系统**（`auth.identitySystem`）：登录系统不支持手动关联。请在身份提供方中确认其邮箱地址、刷新快照后再重新导入——仅当外部账号邮箱与 `dopusk` 中人员邮箱完全一致时，快照才会自动关联。
+- **不同人员**（或同一人在已有账号的系统中拥有第二个账号）：勾选 **Create separate people for possible duplicates** 后导入，系统会为每个账号创建独立人员并分配带编号后缀的登录名（如 `name-2`）。
+
+该复选框会作用于所选权限项下的所有被暂缓账号，因此请先将属于已有人员的账号关联完毕再勾选。
+
+## Tailscale 与 Headscale
+
+1. 将目标系统添加至 `dopusk` 并提供 `worker` 凭据。对于 Tailscale，创建一个专用 OAuth 客户端，授予 `policy_file`（用于更新策略）与 `users`（用于停用用户），并一并勾选 [Tailscale 权限范围文档](https://tailscale.com/docs/reference/trust-credentials)中列出的 `policy_file` 前置权限 `devices:core:read` 与 `devices:posture_attributes`。对于 Headscale，请使用 0.29.5 或更高版本，设置 `policy.mode: database`，并使用 `headscale apikeys create --expiration 90d` 创建带有过期时间的专用 API 密钥（该密钥拥有服务端全局管理权限）。配置示例参见 [INSTALL.md](INSTALL.md#接入-tailscale-与-headscale)。
+2. 在 HuJSON 策略文件中声明每个受管群组（例如 `"groups": {"group:staff": []}`），并在管理员维护的 `grants` 或 `acls` 中引用 `group:staff`。配置 `connection.scope.groups: [staff]`，在权限目录中使用 `externalRef: { object: "group:staff", level: "member" }`。连接器仅会修改所列群组的成员关系。请使用 `protectedAccounts` 保护服务账号或应急账号免遭离职回收。
+3. 保留用于验证预期连通性与拒绝非预期访问的策略测试。若控制面拒绝某次策略更新，请检查失败任务日志与策略测试，修正策略或申请的权限后重试；被拒绝的更新会保留原有策略不变。
+4. 在 **Systems** 中点击 **Test connection**、检查告警并刷新快照。在 **Import** 中核对群组及其直接成员，并在导入成员前检查 **Unlinked accounts**。可通过 `connection.import.excludeAccounts` 跳过指定地址的导入与对账。Tailscale 使用标准化登录邮箱地址，Headscale 同时支持本地用户的 `<name>@` 形式。自动推导账号需要人员档案中存在邮箱。
+
+### 由 GitOps 或 Terraform 管理的策略
+
+若希望由 GitOps 或 Terraform 维护策略文件，请将系统上限保持在 `observe`，仅使用连接器进行快照拉取、导入和漂移审查；同时保持目录项不可申请，在策略仓库中变更成员关系。该上限约束对账与到期自动回收，而显式授予、回收和账号离职回收仍走各自独立路径。
+
+若仅需在 Tailscale 中进行只读观察，可仅为 OAuth 客户端授予 `policy_file:read`、`users:read`、`devices:core:read` 与 `devices:posture_attributes:read`。此时 **Test connection** 会报告缺少写权限，但读取功能仍正常可用。当 Tailscale 将策略标记为外部托管时，连接器会拒绝写入策略；Headscale 的 file 模式同样禁止写入策略（但其 API 密钥仍保有包括使节点与预授权密钥过期的全部服务端权限）。
+
+### 通过身份提供方管理成员关系
+
+当应由身份提供方掌控成员关系时，可将现有的身份提供方群组直接作为 `dopusk` 权限目录项。对于 Tailscale，启用 [Google Workspace 群组同步](https://tailscale.com/docs/integrations/google-sync)或 [Microsoft Entra ID SCIM](https://tailscale.com/docs/integrations/identity/entra/entra-id-scim)，并在 tailnet 策略中引用同步后的群组，成员变更将在同步完成后生效。对于 Headscale，在 OIDC 的 `groups` 声明中暴露该群组并加入 [`oidc.allowed_groups`](https://headscale.net/stable/ref/oidc/#authorize-users-with-filters)（Headscale 会在登录时校验该过滤条件）；如需紧急撤销访问权限，请在 Headscale 中手动使现有节点与预授权密钥过期。
+
+## 入职配置与离职回收
+
+### 入职配置
+
+打开 **Onboarding**（`/onboarding`）可在同一表单中创建新人员（`Employee` 或 `Guest`）并申请其首批权限：
+
+- 填写 `login`、`fullName`、`email`、人员类型、申请理由，并选择一个或多个权限项及其有效期。表单会实时校验 `login` 与 `email` 在 `dopusk` 及最新系统快照中的唯一性。
+- 提交后会创建一条入职申请。**仅当第一个权限项通过全部所需审批后**（例如需要两次审批时为 2/2），系统才会创建外部账号（`ensure_account`）并触发 IdP 的设置密码邮件；其余权限项随各自审批通过陆续授予；若所有权限项均被驳回，则不会创建任何账号。
+- 若账号创建失败（`Account not created: ...`）或用户遗漏了入职邮件，可在入职申请或人员详情页点击 **Retry** 或 **Send email again**。
+
+### 离职回收
+
+打开目标人员详情页（`/people/:id`）并点击 **Offboard person**：
+
+1. 核对受影响账号与当前有效授权，填写必填原因，并输入该人员的 `login` 以确认。管理员无法对自己或最后一位管理员执行离职回收。
+2. 在单个事务中，`dopusk` 会将该人员标记为已离职、封禁登录、删除所有活动会话、撤回所有待审批申请项、将所有有效授权置为 `revoking`，并入队高优先级的 `disable_account` 与权限回收任务。
+3. 可在 `/people/:id?tab=offboarding` 跟踪进度。若某个目标系统暂时不可达，其他系统的步骤仍会继续完成；待故障系统恢复后，在失败步骤上点击 **Retry** 即可。
+4. 若误操作执行了离职回收，请参阅[首位管理员与应急 CLI](#首位管理员与应急-cli)。
+
+离职回收属于显式操作，不受对账模式上限（`systems[].reconcileCeiling` 或 `DOPUSK_RECONCILE_CEILING`）限制。`dopusk` 从不删除外部账号：Keycloak 会禁用账号并终止其会话，GitLab 会封禁用户，从而完整保留历史与审计记录。禁用账号后，`dopusk` 会从最新快照中移除该账号在系统配置作用域内的全部成员关系（包括并非通过 `dopusk` 授予的成员关系）。在 Keycloak 中，接着还会移除该账号的所有直接分配角色（包括 Realm 角色和 Client 角色），仅保留 Realm 默认角色（`default-roles-<realm>` 及其包含角色）与 `connection.directRoles.keep` 中列出的角色。`/people/:id?tab=offboarding` 上的账号步骤会显示已移除的成员关系数量和直接角色数量，并列出任何移除失败的群组或角色及其原因；在已禁用的账号上点击 **Retry** 会继续移除剩余项。已移除的角色还会记入该步骤的审计事件以及 `worker` 日志（`connector-keycloak`、`Removed direct Keycloak roles on offboarding`）。
+
+如需在某个系统的离职回收过程中保留未纳管的成员关系以及（Keycloak 中的）直接角色（例如由 GitOps 或 Terraform 维护策略的场景），请在部署配置中为该系统设置 `systems[].offboardingUnmanagedAccess: keep`。仅在目录导入中排除群组或团队（`connection.import.excludeGroups` 或 `connection.import.excludeTeams`）并不会阻止离职回收移除其成员关系；控制保留未纳管权限的开关只有每个系统各自的 `systems[].offboardingUnmanagedAccess: keep`。设为 `keep` 时，在 `dopusk` 中没有对应授权的成员关系会留在目标系统中（直到 `enforce` 对账移除它们或管理员在 **Reconciliation** 中点击 **Remove all access (N)**），直接角色也会留在账号上（人员重新激活后会重新生效）。即使在默认的 `remove` 模式下，以下内容也始终保持不变：
+
+- 超出系统配置作用域的成员关系（例如 `connection.scope` 之外的群组或项目，或 PostgreSQL `connection.roles` 之外的角色）；
+- Realm 默认角色、`connection.directRoles.keep` 中的角色，以及当 `connection.directRoles.mode` 为 `ignore` 时的全部直接角色；
+- 受保护账号、连接器自身服务账号、机器人账号以及 `connection.import.excludeAccounts` 所列账号的成员关系与直接角色；
+- 连接器不支持禁用账号的系统，以及移除失败的任何群组或角色（会保留在离职回收步骤中等待重试）。
+
+在 Keycloak 中，当处于默认的 `connection.directRoles.mode: remove` 时，日常回收授权也会移除被回收权限项对应的用户直接角色（详见 [ADOPTION.md](../ADOPTION.md)），而离职回收则会按上述规则清理其余直接角色。离职回收完成后，账号仅保留 Realm 默认角色和 `connection.directRoles.keep` 中的角色；若设置了 `connection.directRoles.mode: ignore` 或 `systems[].offboardingUnmanagedAccess: keep`，则会保留所有直接角色——虽然账号处于禁用状态时这些角色不会产生实际权限，但在重新激活该人员前仍应先予核查。
+
+`dopusk` 绝不会禁用持有 `realm-management` 客户端任意角色的 Keycloak 账号，也不会修改其直接角色：对应账号步骤会以 `account is protected`（`protected_account`）原因失败，账号及其成员关系与角色保持启用状态不变。如需离职该账号，请先在 Keycloak 中移除该角色后再点击 **Retry**。
+
+对于 PostgreSQL，离职回收会保留数据库角色及其审计身份，将其切换为 `NOLOGIN` 并终止现有活动会话。如需允许 `dopusk` 禁用被纳管的既有角色，数据库管理员必须先将该角色的 `ADMIN OPTION` 授予连接器账号。
+
+对于 Tailscale，离职回收会挂起（suspend）该用户；对于 Headscale，则会使该用户的个人节点与预授权密钥过期并保留用户记录。请单独处置带标签（tagged）的设备，并在身份提供方中封禁登录以防 Headscale 用户重新注册。误离职后的恢复步骤见[误离职恢复手册](../runbooks/mistaken-offboarding.md)。
+
+## 权限对账与漂移
+
+`dopusk` 会定期从各目标系统刷新快照（`snapshot.interval`，默认 `15m`），并运行权限对账以比对目标系统实际成员关系与 `dopusk` 中的有效授权记录。处于 `pending` 或 `revoking` 途中的授权组合会被暂时排除。每次快照成功刷新后，对账还会检查目录中每个群组是否存在，并对 Keycloak 群组比对直接 Realm 与 Client 角色（跳过已停用项、处于 `off` 模式的项以及存在排队中或在快照后完成的应用任务的项）。
+
+### 模式、系统上限与 `DOPUSK_RECONCILE_CEILING`
+
+目录项的 `managedBy` 字段标识该权限项由谁管理：
+
+- **由 dopusk 管理（`dopusk`，默认）：** 对账会报告已知成员关系与授权级别之间的任何差异，并在漂移通知中计入新增的多余权限。支持 `Off`、`Observe` 与 `Enforce` 模式。
+- **由团队负责人管理（`leads`）：** 适用于由团队负责人直接授予权限的群组或项目。仅支持 `Off` 与 `Observe` 模式。当实际级别低于连接器权限阶梯中记录的级别时会报告漂移；比对成员级别时会忽略更高级别以及阶梯之外的级别。多余权限仍在漂移列表中展示但不发送通知。成员导入会为该类条目生成长期有效的授权。
+
+新安装或升级后的环境默认关闭 **Allow leads to manage access**。如需在创建或编辑目录项时可选 **Leads manage**，请在 **Settings → Catalog** 中启用并保存；如需重新关闭，请先将所有（包括已停用的）由团队负责人管理的条目切回 **dopusk manages**，设置页会显示尚待切换的条目数。
+
+通过目录 API 将条目从 `Enforce` 切换为由团队负责人管理时，必须在同一更新请求中同时发送 `managedBy: "leads"` 与 `reconcileMode: "observe"` 或 `"off"`。可调用 `GET /api/drift?managedBy=leads` 或 `GET /api/drift?managedBy=dopusk` 按管理模式筛选漂移项。
+
+单个权限项最终生效的对账模式取以下三层中的最低级别（`off < observe < enforce`）：
+
+1. **权限项模式**（**Catalog management** 中的 `reconcileMode`）：`Off`、`Observe` 或 `Enforce`。
+2. **系统上限**（部署配置中的 `systems[].reconcileCeiling`，默认 `observe`）：限制该系统内所有权限项的最高模式。在核查被成员导入跳过的成员期间，请将由 `dopusk` 管理的 GitLab 条目保持在 `observe`（这些成员因无授权而显示为 `extra`）。
+3. **全局对账限制**（环境变量 `DOPUSK_RECONCILE_CEILING` / 配置文件 `reconcileCeiling`）：`observe` 或 `off`（不能设为 `enforce`）。在不修改单个系统或目录项配置的情况下，将全站最高对账模式限制为不超过该值。生效时，**Reconciliation** 页面顶部会显示横幅提示。
+
+> [!WARNING]
+> 在将任何群组或系统切换为 `enforce` 模式前，请务必先在 `observe` 模式下运行观察（首批试点群组至少观察 3 天），并处理完毕全部未决漂移项。`enforce` 模式没有安全缓冲：在下一次对账执行时，它会自动移除目标系统中的多余权限并重新授予缺失权限。
+
+在生效的 `enforce` 模式下，`dopusk` 会按目录路径重建被删除的 Keycloak 群组、补全缺失的直接 Realm 与 Client 角色，并移除多余的直接角色；成员关系则会在下一次包含该群组的快照成功刷新后通过权限对账恢复。若应用群组设置永久失败或耗尽重试次数，漂移项会显示具体原因并暂停自动重试，直至观测到的群组详情发生变化。在执行版本升级前，建议设置 `DOPUSK_RECONCILE_CEILING=observe`，等待一次成功快照并核查 **Group settings** 漂移项后再移除限制。
+
+当某条授权到期时，`dopusk` 会取消尚未生效的级别变更并在审计日志中记录到期事件。若处于生效的 `enforce` 模式，`dopusk` 会在目标系统中排队执行回收；若处于 `observe` 或 `off` 模式，`dopusk` 仅在本地关闭该授权记录，由目标系统或其管理员自行清理外部成员关系（若下一次快照中仍存在该成员关系，将在 `observe` 模式下显示为多余权限）。设为 `Off` 则完全禁用该权限项的对账。
+
+### 审查权限漂移
+
+打开 **Reconciliation**（`/drift`）可查看各系统摘要及未决漂移项（包含标签页：**Drift**、**Closed**、**Runs**）：
+
+- **多余权限（`extra`）：** 用户在目标系统中拥有成员关系，但 `dopusk` 中没有对应的有效授权。
+  - **Accept（纳管）：** 保留目标系统中的现有权限，并在 `dopusk` 中以默认有效期创建一条来源为 `imported` 的授权记录。若账号尚未关联人员（`Unlinked account`），该按钮不可用：请先点击 **Link to person**（对于带状态徽章和邮箱的未关联账号，**Link to person** 位于行操作菜单 `⋯` 中；`dopusk` 仅关联至邮箱完全一致的人员）。
+  - **Enforce（强制移除）：** 从目标系统中移除该成员关系（入队任务执行，并将漂移项标记为 `enforced` 关闭）。即使在 `observe` 模式下也可手动点击执行。
+  - **账号状态与批量移除全部权限：** 漂移列表行会标记账号状态：**Disabled in `<system>`**（快照中 `enabled: false` 且非 `dopusk` 离职回收所致；PostgreSQL JIT 模式下无离职记录的 `NOLOGIN` 属于正常状态，不会显示此徽章）、**Disabled by dopusk**（由离职回收禁用；当在其禁用之后开始拉取的快照报告该账号恢复启用——即 Keycloak/GitLab/GitHub 中 `enabled: true`、PostgreSQL 中 `canLogin: true` 或 Tailscale 中 `status` 不再为 `suspended` 时清除；Headscale 快照不含启用状态，故徽章保留），或 **Not in system**（在拥有账号目录的系统如 Keycloak 或 GitLab 的最新快照中，该账号既不在账号列表也不在成员列表中；VPN 或 Kubernetes 等无账号目录的系统不显示）。对于已禁用的未关联账号（显示 **Disabled in `<system>`** 或 **Disabled by dopusk** 且未关联人员），**Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）会入队一条 `remove_account_access` 任务，在无需关联人员的前提下移除该账号在快照中位于系统作用域内的全部成员关系（包括目录外成员关系），将匹配的未决多余权限漂移标记为 `enforced` 关闭，适用于所有对账模式并写入审计事件，同时拒绝受保护/管理员/排除/机器人/令牌账号（`409 protected_account`）、已关联账号（`409 account_linked`）、未禁用账号（`409 account_not_disabled`）以及操作者本人账号（`403 own_account`）。对于已关联账号、活跃账号以及标记为 **Not in system** 的账号，**Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`，带状态徽章时显示为主行按钮，活跃账号下即使 `N = 1` 也位于行操作菜单 `⋯` 中）会在无需关联人员的前提下排队移除该账号在该系统中的全部未决多余权限项，适用于所有对账模式（没有独立的自动规则；`observe` 模式下 `dopusk` 不会自行移除权限），写入一条包含行数的汇总审计事件，并拒绝受保护/排除账号（`409 protected_account`，含最新快照中的机器人账号）及操作者本人账号（`403 own_account`）。对于带有状态徽章和邮箱的未关联账号，行操作菜单 `⋯` 中仍保留 **Link to person**。
+- **缺失权限（`missing`）：** `dopusk` 中存在有效授权，但用户缺少目标系统中的成员关系，或其级别不符合当前管理模式下的预期。
+  - **Grant again（重新授予）：** 入队 `sync_grant` 任务恢复成员关系（或在 GitLab 中恢复至授权记录上的级别——可能会将偏低级别提升或将人工调高级别降回）。**Reconciliation** 中不提供 **Accept** 或 **Revoke**：若不再需要该权限，请在人员页面或权限页面执行回收。
+- **组设置（`object`）：** 群组在目标系统中不存在，或其直接角色与权限目录配置不一致。对账会为每个目录项记录一条漂移并在后续快照恢复一致时关闭，新漂移项计入漂移通知。点击 **Enforce** 可在支持的系统上应用目录设置：在 Keycloak 中可重建缺失群组并增删直接角色分配；若目录中引用了缺失或被禁止的角色，会显示为应用错误。
+- **直接角色（`direct_role`）：** 在 Keycloak 中（除非 `connection.directRoles.mode` 为 `ignore`），对账会为每个持有直接分配目录角色的账号记录一条漂移——包括嵌套在直接分配复合角色内的目录角色——但排除 `default-roles-<realm>`、`connection.directRoles.keep`、在职 `dopusk` 管理员以及受保护/排除/令牌/机器人账号。直接角色漂移无法被纳管（`409 direct_role_not_acceptable`）。执行 **Enforce**（生效 `enforce` 下自动执行、受 `DOPUSK_RECONCILE_CEILING=observe` 暂停，且在 `observe` 模式下可手动触发）仅移除这些命中目录的直接角色，保留不相关的非目录角色、`default-roles-<realm>` 及 `connection.directRoles.keep` 原样不动。批量操作 **Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`）会将未决 `direct_role` 行与 `extra` 行一并包含在内，而针对已禁用未关联 Keycloak 账号的 **Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）也会移除直接角色并关闭对应的未决 `direct_role` 漂移。当任一有效目录角色与 `default-roles-<realm>` 相同或嵌套于其中时，**Reconciliation** 会在 **Mode by system** 上方显示警告横幅。
+- **未授予成功（`lastError`）：** 当重新授予永久失败（或耗尽重试次数）时，授权保持 `active`，漂移项保持未决并显示具体原因（如 `Not granted: group not found in the system` 或 `Not granted: no account in the system`）以及 **Retry** 按钮，自动重试会在快照更新前暂停。若提示群组缺失，请在 **Catalog management** 修复资源后点击 **Retry**；若为非身份系统中已删除的外部账号（人员卡片 **Accounts** 标签页及漂移行上标记为 **Not in system**），请在人员卡片点击 **Unlink account**，随后通过 **Grant again** / **Retry** 重新创建账号（在支持建号的系统中）或等待下次快照自动关联重建的账号——若不再需要该权限，请直接回收授权或离职回收该人员。登录系统（`auth.identitySystem`）中的账号无法通过该按钮解绑，需先恢复登录/身份提供方账号再重试。
+- **本人账号：** 您无法处理涉及自己账号的漂移项（`another admin decides`）。
+- **受保护账号：** 在职 `dopusk` 管理员及 `systems[].connection.protectedAccounts` 所列账号免于账号禁用与密码邮件操作，但其普通群组成员关系仍参与对账和调整。GitLab `root` 与连接器自身服务账号则完全免于成员关系变更。列在 `systems[].connection.import.excludeAccounts` 中的账号（每条仅按登录名和外部 ID 忽略大小写比对，规则与成员导入完全一致，从不比对快照邮箱；纯数字条目亦匹配该外部 ID）会被成员导入与对账同时跳过：不会产生多余或缺失漂移，此前未决的漂移行会在下一次运行时以 `disappeared` 关闭，`enforce` 不会入队移除任务，手动 **Enforce** 也会以 `409 protected_account` 拒绝。Keycloak 服务客户端权限同样会保护持有高权限角色的用户和配置账号，并拒绝修改高权限群组成员关系——变更角色、群组或管理员后请重新运行 `keycloak-setup`。请谨慎审视登录 `dopusk` 所依赖群组的对账模式。
+
+在 PostgreSQL 中，`protectedAccounts` 会阻止下发新授权并将这些账号排除在自动对账之外，但定时或手动回收仍可移除账号成为受保护或高权限角色之前由 `dopusk` 授予的成员关系。请在启用强制执行前将服务角色列入 `protectedAccounts`。快照会报告直接成员关系（包括嵌套在其中的群组作为直接成员）。连接器必须是其所管理成员关系的唯一授权方：若回收后仍残留其他授权方授予的成员关系，`dopusk` 会报错，需由数据库管理员在库内移除残留授权。在将某分组从 `connection.roles` 移除之前，请先停用对应权限项并回收所有存量授权。
+
+若在 JIT 模式下回收最后一条由 `dopusk` 授予的成员关系后，`roles` 中仍存在外部授予的成员关系，该授权会停留在 `revoking` 状态，错误信息会指明残留角色与授权方；请在 PostgreSQL 中移除这些残留成员关系后调用 `POST /api/grants/:id/retry` 完成禁用登录与会话终止。
+
+若 JIT 回收在移除最后一条成员关系后报告受保护错误或角色管理权限不足，则需由数据库管理员手动将该账号设为 `NOLOGIN` 并终止其会话，完成后再重试回收。此类账号可继续留在受保护列表中。
+
+### 账号状态
+
+在对账上限不为 `off` 且连接器会报告账号启用状态（`attrs.enabled`，不含 VPN 或 Kubernetes 等衍生目录系统）的系统上，每次刷新快照后，`dopusk` 会将每个已关联账号与其在 `dopusk` 中的人员状态进行比对：
+
+- 若人员在 `dopusk` 中处于有效状态（`pending` 或 `active`）而快照中其关联账号已被禁用（`enabled: false`），或人员在 `dopusk` 中已为 `disabled` 而快照中其关联账号仍处于启用状态（`enabled: true`），对账会为该账号创建一条 `account` 类型的漂移项。后续重复运行会保持该条唯一未决项，不会重复创建或再次发送通知。
+- 当后续快照报告状态恢复一致时，对账会以 `disappeared` 解决状态自动关闭该漂移项。
+- 以下情况不会记录账号状态漂移：未关联账号、在职 `dopusk` 管理员、匹配 `systems[].connection.protectedAccounts` 的账号、机器人（`bot: true`）、令牌账号（`tokenAccount: true`）、`connection.import.excludeAccounts` 所列账号、存在排队中（或在快照开始后完成）的 `enable_account` / `disable_account` 任务的账号，以及快照不携带启用状态的系统。
+- **强制执行与人工操作：** 在生效的 `enforce` 模式下（即 `systems[].reconcileCeiling` 与 `DOPUSK_RECONCILE_CEILING` 中的较低者），只要连接器支持对应能力，对账会自动为“在职人员但账号被外部禁用”的情况入队 `enable_account`，为“已离职人员但账号被外部启用”的情况入队 `disable_account`。任务完成（`changed` 或 `already`）后，`dopusk` 将漂移项标记为 `enforced` 关闭、写入审计事件并发送通知（`drift.account_enabled` 或 `drift.account_disabled`）。若任务永久失败或耗尽重试次数，`dopusk` 会在漂移项记录 `last_error`、发送 `drift.account_failed` 通知，并暂停自动重试直至观测状态发生变化或管理员手动重试。在 `observe` 模式下（包括全局 `DOPUSK_RECONCILE_CEILING=observe` 覆盖系统 `enforce` 的情况），对账不会自动入队任何账号状态任务。在任何模式下，管理员均可通过 `POST /api/drift/:id/enforce` 从漂移项手动入队 `enable_account` 或 `disable_account`（本人账号 `403 own_account`、受保护账号 `409 protected_account` 及不支持该操作的连接器 `409 account_action_not_supported` 除外）。通过漂移管理禁用被外部重新启用的账号时，即使人员在早先离职时已设置 `disabled_at`，`dopusk` 仍会下发至目标系统执行禁用。
+- **`enforce` 模式下已删除账号的自动重建：** 在拥有账号目录的非身份系统（除 `auth.identitySystem` 外）中，当某已关联账号从最新快照（账号列表与成员列表均无该账号）中消失时，`dopusk` 会在人员卡片与漂移行上将其标记为 **Not in system**。在支持创建账号（且 `connection.createAccounts` 不为 `false`）的非身份系统上处于生效 `enforce` 模式且开启 `systems[].reconcileRestoreDeletedAccounts`（默认 `true`）时，若未合并的在职人员在该系统上仍持有至少一条 `enforce` 权限项的有效授权，对账会自动解除该失效账号的关联（遵循在职管理员、`protectedAccounts`、`import.excludeAccounts`、`disabled_at` 与在途任务保护），写入 `external_account.unlinked`（`method: "reconcile_deleted_restore"`）审计事件，并通过 `sync_grant` → `ensure_account` 重建账号与成员关系。可设置 `systems[].reconcileRestoreDeletedAccounts: false` 按系统关闭自动重建。在 `observe` 模式、全局 `DOPUSK_RECONCILE_CEILING=observe`、已关闭自动重建的系统或 `auth.identitySystem` 上，`dopusk` 绝不会自动解绑或重建已删除账号——请改用 **Unlink account** 或离职回收/回收授权。
+
+> [!WARNING]
+> 当系统处于有效 `enforce` 模式且人员在 `dopusk` 中仍为在职状态时，若直接在目标系统中禁用该账号，`dopusk` 会在下一次对账周期（`snapshot.interval` 内）自动重新启用它。如需执行紧急封号并禁用人员全部外部账号，请直接在 `dopusk` 中对该人员执行离职回收，而不要仅在目标系统单方面禁用账号。
+
+## Kubernetes 访问权限
+
+每个 Kubernetes 权限目录项对应一个命名空间（`externalRef.object: ns:team-a`）或整个集群（`externalRef.object: cluster`，需启用 `connection.scope.cluster: true` 时可选 **Entire cluster**）。Kubernetes 使用与 `dopusk` 登录相同的 OIDC 签发方验证用户身份，`dopusk` 则通过命名空间 RoleBinding 或集群 ClusterRoleBinding 将权限授予映射后的用户名。ServiceAccount 与准入策略的配置见 [INSTALL.md](INSTALL.md#接入-kubernetes-集群)。
+
+命名空间级别的 `level` 与可选 `maxLevel` 取自 `connection.levels`（默认 `[view, edit, admin]`），全集群级别的则取自 `connection.clusterLevels`（默认 `[view]`）。该顺序由集群运维人员定义并负责：请审查包含聚合规则在内的实际权限，确保每个更高级别的 ClusterRole 都包含低级别的角色权限，`dopusk` 严格按声明顺序使用。在内置命名空间阶梯中，建议将普通申请上限设为 `maxLevel: edit`，并将 `admin` 放入需要高权限（`privileged`）审批的独立目录项中。在全集群作用域下，内置的 `edit`、`admin` 以及任何可读取 Secret 或创建 Pod 的角色均等效于集群管理员，务必将可授予这些角色的目录项全部设为高权限审批类别。在从任一阶梯移除级别或关闭集群作用域前，请先回收或迁移现有有效授权。
+
+请为 API Server 的 `--authentication-config` 配置集群登录客户端使用的签发方、受众（audience）与用户名映射规则。以下示例采用 Kubernetes 1.34 及以上版本的稳定版配置 API：
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+  - issuer:
+      url: https://idp.example.com/realms/main
+      audiences: [kubernetes]
+    claimMappings:
+      username:
+        claim: sub
+        prefix: "oidc:"
+    userValidationRules:
+      - expression: '!user.username.startsWith("system:")'
+        message: Usernames with the system prefix are reserved
+```
+
+请使用与您 Kubernetes 版本匹配的认证配置 API 版本；若使用传统的 OIDC 启动参数，请显式配置 `--oidc-username-claim` 与 `--oidc-username-prefix`。务必保持 `connection.subject.claim` 与 `connection.subject.prefix` 和集群映射完全一致。建议优先选用 `sub`（邮箱变更时仍保持稳定）；若选用 `email`，必须在认证器中要求 `email_verified: true` 并确保大小写与 `dopusk` 记录完全一致（邮箱变更会映射为不同用户名）。在正式发放权限前，请先让试点用户执行 `kubectl auth whoami` 核对 `Username` 是否与前缀及声明值相符。详见 [Kubernetes 认证参考](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#openid-connect-tokens)。
+
+导入向导会列出作用域内的命名空间以及（若启用）集群对象，为已关联人员按目录项允许的观测级别导入直接用户绑定，并创建由 `dopusk` 接管的绑定对象。请在确认替换绑定生效后再移除原有手工绑定。
+
+若快照中仍保留已停用权限级别对应的 `dopusk` 绑定，后续授权变更或回收会尝试删除这些绑定；若准入策略拒绝删除，`dopusk` 会报 `system_denied`，此时请由集群管理员手动移除旧绑定后再重试操作。若回收后外部仍存在授予当前阶梯角色的直接绑定，`dopusk` 会报 `unmanaged_access`，同样需由集群管理员移除外部绑定后重试回收。
+
+### 通过身份提供方群组管理访问权限
+
+若希望继续将集群 RBAC 完全保留在集群管理员手中，也可为每个命名空间与权限级别创建一个 IdP 群组，在集群中映射 OIDC `groups` 声明，并提前创建以加前缀的群组名为 `Group` 主体的静态 RoleBinding（例如在 `team-a` 中将 `oidc:k8s-example-team-a-view` 绑定至 `view`）。随后将该 IdP 群组通过对应的 IdP 连接器作为普通 `dopusk` 目录项发布，由 `dopusk` 对 IdP 群组成员关系进行对账。需注意，Kubernetes 在既有令牌过期前仍可能继续接受携带旧群组的令牌。
+
+## 接入 VPN 网关
+
+`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
+
+### 从发行版源码构建 `dopusk-vpn-agent`
+
+请使用与 `dopusk` worker 镜像完全相同的发布标签构建网关二进制文件，以使 `worker` 的版本校验通过且不产生 `vpn_agent_version_mismatch` 告警。将下方 `<release tag>` 替换为 GitHub Releases 中列出的对应标签（即 `v` 加 CalVer 版本号 `YYYY.M.MICRO`）。
+
+**方式 A —— 在网关本机（或相同操作系统与架构的主机）直接构建：**
+
+```sh
+git clone --depth 1 --branch <release tag> https://github.com/nottoad/dopusk.git
+cd dopusk
+bun install --frozen-lockfile
+bun run vpn-agent:build
+./apps/vpn-agent/dist/dopusk-vpn-agent --version
+```
+
+构建脚本会使用 `--no-compile-autoload-dotenv --no-compile-autoload-bunfig` 将版本号（不含前导 `v` 的 `YYYY.M.MICRO`）编译进 `./apps/vpn-agent/dist/dopusk-vpn-agent`。若在另一台同架构主机上构建，请先将其拷贝至网关，例如：
+
+```sh
+scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent vpn-eu.example.com:/tmp/dopusk-vpn-agent
+```
+
+**方式 B —— 在其他主机为 Linux 网关交叉编译：**
+
+```sh
+git clone --depth 1 --branch <release tag> https://github.com/nottoad/dopusk.git
+cd dopusk
+bun install --frozen-lockfile
+bun run vpn-agent:build -- --version <release tag> --target bun-linux-x64 --outfile ./dist/dopusk-vpn-agent-linux-x64
+```
+
+由于 `vpn-agent:build` 在 `apps/vpn-agent` 目录中执行，`--outfile ./dist/...` 会输出至 `./apps/vpn-agent/dist/dopusk-vpn-agent-linux-x64`。安装前请将其拷贝至网关主机，例如：
+
+```sh
+scp -o User=root ./apps/vpn-agent/dist/dopusk-vpn-agent-linux-x64 vpn-eu.example.com:/tmp/dopusk-vpn-agent
+```
+
+### 生成固定指纹的 mTLS 证书
+
+通信双方相互固定（pin）自签名的 ECDSA P-384 叶子证书（`CA:FALSE`）。请在每张证书的 `CN` 中包含日期以便在零停机轮换期间在证书包中共存两张证书，并在网关证书的 `subjectAltName` 中设置与 `connection.agentUrl` 一致的主机名或 IP：
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 365 \
+  -subj "/CN=vpn-eu-agent-2026-12" \
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=serverAuth" \
+  -addext "subjectAltName=DNS:vpn-eu.example.com" \
+  -keyout agent.key -out agent.crt
+
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 365 \
+  -subj "/CN=dopusk-worker-2026-12" \
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=clientAuth" \
+  -keyout worker-client.key -out worker-client.crt
+```
+
+请将 `agent.key` 仅保留在网关主机上（权限 `0600`，属主 `root`），并将 `worker-client.key` 仅保存在 `worker` 的密钥存储中（`secrets.agentClientKeyEnv`）。
+
+### 初始化 OpenVPN 客户端 CA
+
+对于 OpenVPN 端点，可生成专用客户端 CA 或纳管（adopt）已有 CA：
+
+- **专用客户端 CA（推荐）：** 在安全主机上使用 `dopusk` CLI 运行一次 `dopusk vpn-ca init`：
+
+  ```sh
+  dopusk vpn-ca init --cn "dopusk-openvpn-ca" --key-out openvpn-ca.key > openvpn-ca.crt
+  ```
+
+  该命令默认采用 `--curve p384` 与 `--days 3650`（也支持 `--curve p256`），以 `0600` 权限生成 `openvpn-ca.key`（`PKCS#8` PEM），仅向 `stdout` 输出 CA 证书 PEM，并在写入失败时自动删除密钥文件。请将 `openvpn-ca.key` 保存在 `worker` 的环境中（`secrets.openvpnCaKeyEnv`），切勿放置在网关主机上。
+- **纳管已有 CA：** 如需复用现有 CA（例如 easy-rsa CA），请通过 `secrets.openvpnCaKeyEnv` 提供其私钥，并按需通过 `secrets.openvpnCaKeyPassphraseEnv` 提供解密口令。签发证书要求一张包含 `keyCertSign` 用途（`keyUsage`）的 X.509 v3 CA 证书（`basicConstraints: CA:TRUE`）以及匹配的 RSA、ECDSA P-256 或 ECDSA P-384 私钥（`PKCS#1`、`PKCS#8` 或 `SEC1`）。使用缺少 `keyUsage` 的 OpenSSL `v3_ca` 默认模板生成的 CA 会被拒绝，必须重新签发或改用专用客户端 CA。
+
+在为已有活跃用户的网关选择 CA 模式前，请先阅读[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
+
+### 在网关上安装代理与 systemd 服务
+
+1. 将上述步骤产出的二进制文件安装到网关主机，并确认其编译版本号：
+
+   ```sh
+   # 若直接在网关的仓库检出目录中构建：
+   install -m 0755 ./apps/vpn-agent/dist/dopusk-vpn-agent /usr/local/bin/dopusk-vpn-agent
+
+   # 若在其他主机（方式 A 或 B）构建并拷贝到 /tmp/dopusk-vpn-agent：
+   # install -m 0755 /tmp/dopusk-vpn-agent /usr/local/bin/dopusk-vpn-agent && rm -f /tmp/dopusk-vpn-agent
+
+   /usr/local/bin/dopusk-vpn-agent --version
+   ```
+
+2. 创建配置与状态目录、各 OpenVPN 端点的吊销标记目录，并安装证书。在本部署方案中，请保持 `agent.key` 权限为 `0600`、`/var/lib/dopusk-vpn-agent` 权限为 `0700`，属主均为 `root`（运行时代理要求 TLS 私钥与状态文件归服务用户所有且无组或其他用户权限，状态目录归服务用户所有且不可被组或其他用户写入）。对于 OpenVPN，请将吊销目录权限设为 `0755` 以便 OpenVPN 守护进程在降权后仍能遍历目录并读取 `0644` 的吊销标记文件，并保持路径足够简短，使 `<revocationDir>/<decimal-serial>` 能够容纳在 OpenVPN 2.6 的 256 字节路径缓冲区内：
+
+   ```sh
+   install -d -m 0755 /etc/dopusk-vpn-agent
+   install -d -m 0700 /var/lib/dopusk-vpn-agent
+   install -d -m 0755 /var/lib/openvpn/revoked
+   install -m 0644 agent.crt /etc/dopusk-vpn-agent/agent.crt
+   install -m 0600 agent.key /etc/dopusk-vpn-agent/agent.key
+   install -m 0644 worker-client.crt /etc/dopusk-vpn-agent/worker-clients.pem
+   ```
+
+3. 编写 `/etc/dopusk-vpn-agent/config.json`（纳管既有网关时请以 `mode: "readOnly"` 起步，待导入与零漂移校验通过后再切换为 `"enforce"`；为每个 OpenVPN 实例配置独立的 `revocationDir` 与 `management` socket，并保持端点 `id` 稳定）：
+
+   ```json
+   {
+     "listen": "198.51.100.10:7443",
+     "tls": {
+       "certFile": "/etc/dopusk-vpn-agent/agent.crt",
+       "keyFile": "/etc/dopusk-vpn-agent/agent.key"
+     },
+     "trustedClientsFile": "/etc/dopusk-vpn-agent/worker-clients.pem",
+     "stateFile": "/var/lib/dopusk-vpn-agent/state.json",
+     "endpoints": [
+       { "id": "wg", "protocol": "wireguard", "interface": "wg0", "mode": "readOnly" },
+       { "id": "awg", "protocol": "amneziawg", "interface": "awg0", "mode": "readOnly" },
+       {
+         "id": "ovpn",
+         "protocol": "openvpn",
+         "mode": "readOnly",
+         "revocationDir": "/var/lib/openvpn/revoked",
+         "management": "/run/openvpn/management.sock",
+         "serverCaFile": "/etc/openvpn/server-ca.pem"
+       }
+     ]
+   }
+   ```
+
+   `serverCaFile` 保存 OpenVPN 客户端用于校验 OpenVPN 服务端证书的公共 CA 证书包。
+
+4. 安装 `/etc/systemd/system/dopusk-vpn-agent.service`（务必将每个 OpenVPN 端点的 `revocationDir` 加入 `ReadWritePaths`，以便代理创建并维护吊销标记文件）：
+
+   ```ini
+   [Unit]
+   Description=dopusk VPN gateway agent
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   Type=simple
+   WorkingDirectory=/var/lib/dopusk-vpn-agent
+   ExecStart=/usr/local/bin/dopusk-vpn-agent serve --config /etc/dopusk-vpn-agent/config.json
+   Restart=on-failure
+   RestartSec=5s
+   CapabilityBoundingSet=CAP_NET_ADMIN
+   AmbientCapabilities=CAP_NET_ADMIN
+   NoNewPrivileges=yes
+   ProtectSystem=strict
+   ReadWritePaths=/var/lib/dopusk-vpn-agent /var/lib/openvpn/revoked
+   ProtectHome=yes
+   PrivateTmp=yes
+   RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+5. 对于 WireGuard 与 AmneziaWG 接口，请在各受管接口的 `[Interface]` 节（`wg-quick` / `awg-quick`）中添加对等节点恢复指令，使网关重启时无需访问 `dopusk` 即可从 `state.json` 恢复节点：
+
+   ```ini
+   PostUp = /usr/local/bin/dopusk-vpn-agent restore %i
+   ```
+
+6. 对于 OpenVPN 端点，一次性更新 `server.conf` 并执行一次计划内重启：
+   - 在专用 CA 模式下，将 `ca` 指向同时包含旧 CA 与新 `dopusk` 客户端 CA 的 PEM 证书包（若为单 CA 纳管模式则保留原有 CA 即可）：
+     `ca /etc/openvpn/ca-bundle.pem`
+   - 将 CRL 校验指向吊销目录而非单个 `crl.pem` 文件：
+     `crl-verify /var/lib/openvpn/revoked dir`
+   - 启用限定为 `root`（与 `dopusk-vpn-agent` 运行用户一致）的无密码管理 Unix socket：
+     ```text
+     management /run/openvpn/management.sock unix
+     management-client-user root
+     ```
+   - 确保 `tls-crypt`（或服务端方向 `0` / 客户端方向 `1` 的 `tls-auth`）与端点的 `controlChannel` 及 `secrets.openvpnTlsCryptKeyEnv` 一致。
+   - **重启 OpenVPN 一次**。现有客户端使用原配置即可重连，此后 `dopusk` 的所有吊销操作均通过 `revocationDir` 标记与管理 socket `kill` 命令即时生效，无需再次重启 OpenVPN。
+   - 若正在纳管既有 OpenVPN PKI，请在切换 `server.conf` 前保持端点处于 `readOnly` 且 `dopusk` 处于 `observe`：`dopusk-vpn-agent import` 在启用 `management` socket 之前即可工作，而 **Refresh snapshot** 与 `dopusk-vpn-agent status` 则依赖该 socket，因此目录成员导入与零漂移校验应在完成本次 `server.conf` 切换之后、切入 `enforce` 之前执行（参见[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)）。
+
+7. 在主机防火墙中仅允许来自 `dopusk` `worker` 子网访问 TCP `7443` 端口，随后启动并检查服务状态：
+
+   ```sh
+   systemctl daemon-reload
+   systemctl enable --now dopusk-vpn-agent
+   systemctl status dopusk-vpn-agent
+   /usr/local/bin/dopusk-vpn-agent status --json
+   ```
+
+### 配置 worker 连接器
+
+为每个网关配置一条 `type: vpn` 的 `systems[]` 条目。将 `connection.agentUrl` 设为代理的 HTTPS 源地址，`connection.agentServerCertificates` 设为代理的 PEM 证书或轮换证书包，`connection.agentClientCertificate` 设为 `worker` 的 mTLS 公钥证书，并将 `secrets.agentClientKeyEnv` 设为保存其私钥的环境变量名。详见 [VPN 网关代理 ADR](../adr/0011-vpn-agent-on-gateway.md)。
+
+在 `connection.endpoints` 下声明受管端点 ID。每个端点需指定 `protocol: wireguard`、`protocol: amneziawg` 或 `protocol: openvpn`。权限目录项以端点 ID 作为 `externalRef.object`。
+
+对于 WireGuard 或 AmneziaWG 配置文件分发，需在端点上配置 `addressPool`（预留给客户端设备的 IPv4 CIDR）、`publicAddress`（客户端可访问的公网主机与端口）以及 `routes`（需经隧道路由的 CIDR 列表）。`worker` 会自动跳过已分配给未吊销设备（含导入设备）的地址；请勿将网关地址或其他保留地址放入地址池。也可按需配置 `dns`（DNS 解析器 IP 列表）与 `keepalive`（心跳间隔秒数）。
+
+对于 OpenVPN 配置文件分发，需在端点上配置：
+
+- `caCertificate`：用于签发的客户端 CA 证书单块 PEM（来自 `dopusk vpn-ca init` 输出，或拥有 `keyUsage: keyCertSign` 的既有纳管 CA）。
+- `publicAddress`：客户端可访问的 `host:port`。
+- `proto`：传输协议（默认 `udp`；还支持 `udp4`、`udp6`、`tcp`、`tcp4`、`tcp6`、`tcp-client`、`tcp4-client`、`tcp6-client`）。
+- `controlChannel`：`tls-crypt`（默认）或 `tls-auth`（渲染带 `key-direction 1` 的 `<tls-auth>` 块）。
+- `certLifetimeDays`：客户端证书有效天数（`1`–`3650`，默认 `365`），上限受 CA 自身到期时间制约；授权仍按到期/回收规则终止。
+- `maxDevicesPerPerson`：每人在此端点上的最大有效设备数（默认 `3`；WireGuard 与 AmneziaWG 端点同样支持此项）。
+- 可选 `serverName`（渲染 `verify-x509-name <serverName> name`）与 `clientOptions`（白名单内的客户端指令，如 `persist-key`、`persist-tun`）。
+- 在 `secrets` 下配置 `openvpnCaKeyEnv`（例如 `DOPUSK_VPN_OPENVPN_CA_KEY`）与 `openvpnTlsCryptKeyEnv`（例如 `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY`）；仅当纳管了带口令加密的既有 CA 私钥时才添加 `openvpnCaKeyPassphraseEnv`（例如 `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE`）。
+
+通过邮件发送配置文件需要启用 `notify.email`，且生产环境中邮件中继必须使用 TLS 或 STARTTLS。建议在 `notify.routes` 中将 `vpn.profile_failed` 路由至管理员渠道，以便在配置签发最终失败时及时收到告警。
+
+### 配置 Compose 并运行首次同步
+
+对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](../../deploy/compose/minimal/) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
+
+1. 进入 `deploy/compose/minimal` 并从 VPN 示例复制生成 `config.yaml`：
+
+   ```sh
+   cd deploy/compose/minimal
+   install -m 644 config.vpn.example.yaml config.yaml
+   ```
+
+   将 `agent.crt` 填入 `agentServerCertificates`，将 `worker-client.crt` 填入 `agentClientCertificate`，并在 `config.yaml` 中配置好端点、CIDR 与 SMTP 中继（若使用 OpenVPN，取消注释 `ovpn` 端点以及 `openvpnCaKeyEnv` / `openvpnTlsCryptKeyEnv`）。
+2. 在同一 `deploy/compose/minimal` 目录中，若尚未复制 `.env`，请从 `.env.example` 创建 `.env`（`chmod 600 .env`），并在 `.env` 中填入 `DOPUSK_VPN_CLIENT_KEY`（将 `worker-client.key` 的 PEM 内容格式化为带 `\n` 转义的单行双引号字符串）、`DOPUSK_SMTP_USER` 与 `DOPUSK_SMTP_PASSWORD`；若启用 OpenVPN，还需按相同格式填入 `DOPUSK_VPN_OPENVPN_CA_KEY` 与 `DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY`，仅当配置了 `openvpnCaKeyPassphraseEnv` 时再添加 `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE`。覆盖配置 `compose.vpn.yaml` 仅将这些变量传递给 `worker`，`api` 与 `migrate` 不会接收任何连接器或 SMTP 密钥。
+3. 仍在 `deploy/compose/minimal` 目录中校验并启动服务栈：
+
+   ```sh
+   docker compose -f compose.yaml -f compose.vpn.yaml config -q
+   docker compose -f compose.yaml -f compose.vpn.yaml up -d
+   ```
+
+4. 验证首次同步，并在启用 OpenVPN 时走通完整生命周期：
+   - 在网关上执行 `/usr/local/bin/dopusk-vpn-agent --version`，确认二进制版本与 `worker` 发行版本一致。
+   - 在面板 **Systems** 中对 VPN 系统点击 **Test connection**，确认状态为 **Connected** 且无 `vpn_agent_version_mismatch`、`vpn_endpoint_missing`、`vpn_revocation_dir_missing` 或 `vpn_management_unavailable` 告警（端点尚处于 `readOnly` 时出现 `vpn_endpoint_read_only` 告警属正常现象）。
+   - 点击 **Refresh snapshot** 并等待快照时间戳更新；此步会加载各隧道端点的服务端公钥、监听端口与 AmneziaWG 参数，以及各 OpenVPN 端点的 `serverCa` 证书包。
+   - 将端点导入权限目录，在 `/etc/dopusk-vpn-agent/config.json` 中将各个受管端点由 `readOnly` 切换为 `enforce`，并执行 `systemctl restart dopusk-vpn-agent` 重启代理。
+   - 再次运行 **Test connection** 并等待结果：确认状态为 **Connected** 且无任何告警（包括不再出现 `vpn_endpoint_read_only`、`vpn_endpoint_missing`、`vpn_agent_version_mismatch` 或 `no_response`），随后通过一次试点授权验证能下发可用配置文件并在回收时移除对等节点或吊销证书。
+   - 若使用 OpenVPN，建议在试点授权上完整验证以下路径：
+     - **邮件发放：** 授权生效（或请求通过邮件发送）时，WireGuard/AmneziaWG 会发送 `.conf` 文件与二维码，OpenVPN 则发送 `.ovpn` 附件（无二维码）。
+     - **浏览器领取：** 已登录的持有人在 **My access → VPN profile** 中可下载 `.conf` 文件并查看 SVG 二维码（WireGuard/AmneziaWG），或下载 `.ovpn` 文件（OpenVPN，无二维码），并成功连接网关。
+     - **回收吊销：** 回收设备或授权会在 `<revocationDir>/<decimal-serial>` 创建吊销标记（权限 `0644`），并通过管理 Unix socket 的 `kill` 命令立即断开活动会话而无需重启 OpenVPN；使用已吊销的 `.ovpn` 重连会失败，且 OpenVPN 日志中会记录 `VERIFY CRL: ... is revoked`。
+     - **权限对账：** 同步完成后，**Refresh snapshot** 与 **Reconciliation** 应显示零漂移。网关上遗留的未纳管证书会在 **Reconciliation** 中显示为 `extra` 漂移，对账不会自动吊销它们（`unmanaged_access`），请在网关上使用 `dopusk-vpn-agent revoke` 手动吊销。若 `revocationDir` 中的吊销标记被意外删除，对账不会报告此项，但在 `enforce` 模式下代理自身的 60 秒循环会自动重建该标记。
+
+### 分发 VPN 配置文件
+
+`worker` 负责配置 WireGuard 与 AmneziaWG 对等节点、签发 OpenVPN 客户端证书，并可将配置文件发送至持有人的邮箱（WireGuard 与 AmneziaWG 发送 `.conf` 及二维码；OpenVPN 发送 `.ovpn` 附件且无二维码）。VPN 设备 API 支持列出与吊销设备，以及发起再次邮件发送配置的请求。在 **My access** 中，已登录的持有人可通过 **VPN profile** 下载 `.conf` 并显示 SVG 二维码（WireGuard 与 AmneziaWG）或下载 `.ovpn` 文件（OpenVPN）。Web 面板会在浏览器标签页内生成密钥（WireGuard 与 AmneziaWG 使用 X25519；OpenVPN 使用 ECDSA P-384），通过带 `Cache-Control: no-store` 的请求一次性领取加密封装的其余配置并在标签页内组装最终文件；若浏览器不支持 ML-KEM-768，仍可使用邮件发送。`worker` 在创建设备时会排队向持有人发送通知，并自动清理过期的未领取记录和回收长期未领取的设备。隧道更新时要求代理启用 `preservePublicKeys`，以保留尚在领取途中的已安装对等节点。
+
+如需吊销单个不由 `dopusk` 管理的遗留证书，请在网关上执行 `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>`；端点处于 `readOnly` 模式时该命令会被拒绝（见[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)）。相关参考：[VPN 设备 API](../API.md#vpn-devices) · [OpenVPN CA 纳管](../adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration) · [配置文件分发](../adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)
+
+## 连接器密钥轮换
+
+连接器密钥保存在部署方的密钥管理系统中，且**仅**注入 `worker`（`api` 与 PostgreSQL 从不持有连接器密钥）。请配置 `systems[].secretExpiresAt`（`YYYY-MM-DD`），以便 `dopusk` 在到期前 30 天与 7 天发出告警。
+
+### GitLab 管理员令牌
+
+遵循 [ADR-0003](../adr/0003-gitlab-admin-token.md) 中关于专用管理员账号与权限作用域的约定：
+
+1. 以专用的服务管理员账号（绝不使用员工个人账号）登录 GitLab，创建一个带 `api` scope（若实例开启 Admin Mode，还需 `admin_mode`）且有效期不超过 **1 年**的新个人访问令牌。
+2. 将新令牌存入密钥管理系统中映射至 `GITLAB_ADMIN_TOKEN`（或 `systems[].secrets.tokenEnv`）的键下。
+3. 重启 `worker` 使 Pod 加载更新后的 Secret（运行中的 Pod 会保持启动时的环境变量）。
+4. 在部署配置中更新 `systems[].secretExpiresAt` 并应用。
+5. 在 `dopusk` 的 **Systems**（`/admin/systems`）中对 GitLab 点击 **Test connection**，确认状态显示 **Connected**。
+6. 在 GitLab 中吊销旧令牌。
+
+### Keycloak 服务客户端密钥
+
+遵循 [ADR-0002](../adr/0002-keycloak-service-client.md) 中的服务客户端配置规范：
+
+1. 在目标 Keycloak Realm 中打开机密服务客户端（例如 `dopusk-service`）-> **Credentials**，重新生成（或新增）一个客户端密钥。
+2. 将新密钥存入密钥管理系统中映射至 `DOPUSK_KEYCLOAK_CLIENT_SECRET`（或 `systems[].secrets.clientSecretEnv`）的键下。
+3. 重启 `worker` 使 Pod 加载更新后的 Secret。
+4. 在部署配置中更新 `systems[].secretExpiresAt` 并应用。
+5. 在 `dopusk` 的 **Systems**（`/admin/systems`）中对 Keycloak 点击 **Test connection**，确认状态显示 **Connected**。
+
+> [!NOTE]
+> 轮换 OIDC 登录客户端密钥（`DOPUSK_OIDC_CLIENT_SECRET`）或会话密钥（`DOPUSK_AUTH_SECRET`）影响的是 `api` 而非 `worker`：更新对应 Secret 后请重启 `api`。
+
+### SSH CA 密钥轮换
+
+1. 为目标信任域生成一对新的 Ed25519 CA 密钥，并将新私钥存入部署方的密钥管理系统。
+2. 将新公钥加入 `additionalTrustedKeys`，并将新旧两把公钥同时部署到信任域内主机的 `TrustedUserCAKeys` 文件；在切换签发密钥前，验证并重载每台主机的 `sshd`。
+3. 将新公钥提升为 `caPublicKey`，将旧公钥移至 `additionalTrustedKeys`。通过 `caPrivateKeyEnv` 向 `worker` 注入新私钥并重新部署 `dopusk`。在面板中对该 SSH 系统运行 **Test connection**，并确认新签发的证书通过 `ssh-keygen -L` 检查显示新 CA 指纹。
+4. 待旧密钥签发的最后一张证书到期后，从主机的信任文件以及 `additionalTrustedKeys` 中移除旧公钥。若无法确定最后到期时间，请在最后一次使用旧密钥签名后等待 24 小时（即最大证书有效期）。
+
+若怀疑私钥泄露，请立即按照[凭据泄露应急手册](../runbooks/credential-compromise.md#compromised-ssh-certificate-authority)撤销信任。
+
+## 指标报告与编辑人员信息
+
+### 指标报告
+
+打开 **Metrics**（`/admin/metrics`，仅限管理员）可将某时间段内的[生命周期指标](../API.md#audit-and-metrics)与您的基线数据进行对比。可选择统计周期（最近 7、30 或 90 天，或自定义起止日期，默认最近 30 天）。指标表按领域分组（申请到授予、审批到授予、有效授权、审批人覆盖、回收、按周漂移、权限目录、导入、人工操作步骤）。**After** 列展示所选周期的实际指标，可在 **Before** 列填入基线数值。基线数据会保存在页面 URL 中以便作为链接分享，点击 **Download CSV** 可将报告保存为文件。
+
+脚本也可使用已认证的管理员会话 Cookie（通过面板登录后保存，如 `-b cookies.txt`）通过 HTTP 获取同一报告。`GET /api/metrics/report` 返回指定时间段（`from` 与 `to` 可为 `YYYY-MM-DD` 或 ISO 8601 时间戳，默认最近 30 天）的汇总生命周期指标；传入 `format=csv` 可下载 `metric,before,after` 格式 CSV，并可通过可选参数 `baseline.<metric>=<number>` 填充 `before` 列：
+
+```sh
+curl -fsS -b cookies.txt \
+  "https://dopusk.example.com/api/metrics/report?from=2026-11-01&to=2026-11-30&format=csv&baseline.manualStepsPerRequest=3" \
+  -o metrics-report.csv
+```
+
+省略 `format=csv`（或指定 `format=json`）则返回 JSON 数据。完整的 `<metric>` 名称列表见 [API.md](../API.md#audit-and-metrics)。
+
+### 编辑人员信息
+
+在人员详情页（`/people/:id`）中，管理员点击 **Edit** 可打开 **Edit person** 对话框，编辑 **Full name**（必填）、**Title** 与 **Department**。**Save** 仅提交发生变更的字段；清空 **Title** 或 **Department** 会清除对应字段值，每次修改均会写入 `person.updated` 审计事件。除已被合并至其他人员的记录外，所有人员卡片（包括管理员本人卡片、已禁用人员以及正在离职回收的人员）均可使用该对话框。请注意，若手动修改的姓名与身份账号不一致，下一次[从身份账号同步人员资料](#从身份账号同步人员资料)时会再次将其覆盖。
+
+同一更新操作也可通过 HTTP 调用 `PATCH /api/admin/people/:id` 完成，支持 `fullName`、`title` 或 `team`（传入 `null` 可清空 `title` 与 `team`）：
+
+```sh
+curl -fsS -X PATCH -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{"fullName":"Elena Sokolova","title":"Lead Engineer","team":"Platform"}' \
+  "https://dopusk.example.com/api/admin/people/42"
+```
+
+### 从身份账号同步人员资料
+
+在登录系统（`auth.identitySystem`）每次刷新快照后，以及每次通过绑定到 `auth.identitySystem` 的提供方进行 OIDC 登录时，`dopusk` 会将该系统中已关联账号的每位人员的资料同步为账号当前信息：
+
+- **邮箱：** 已确认的邮箱地址（登录时遵循 `provider.emailTrust`）会替换原有地址，并在登录时保持 `auth_user.email` / `/api/me` 同步。未验证或空邮箱会被忽略：保留人员当前邮箱、不会提升 `email_verified`，也不会用其匹配任何人员。若该邮箱已被其他员工或外部访客占用，则跳过更新，快照或登录仍正常完成；如需修复重复占用，可参照[合并两名人员](#合并两名人员)。若新邮箱始终未同步，请检查身份提供方中的邮箱是否已标记为已验证。
+- **全名：** 根据账号的名与姓（登录时取 `given_name` 与 `family_name`，两者皆缺失时回退至标准化后的 `name`）按连接配置的 `nameFormat` 拼接（默认为 `lastFirst`，即“Ivanova Anna”；`firstLast` 则为“Anna Ivanova”）。若账号本身无姓名信息，则保留人员现有姓名不变。通过 `PATCH /api/admin/people/:id` 手工修改的姓名若与拼接结果不同，会在下次快照或登录时被覆盖。
+- **职位与部门：** 仅在当前值为空时从快照自动填充。
+- 已禁用或已合并的人员不会同步变更。在登录系统中没有账号的人员保留其创建时设置的资料；通过次要 OIDC 提供方登录不会修改人员资料。
+
+每次资料变更均由 `system` 执行者记录一条 `person.updated` 审计事件，携带 `source: identity_account`（来自快照）或 `source: oidc_sign_in`（来自 OIDC 登录）以及变更字段的 `before`/`after` 值。未产生任何字段变化的快照或登录不会写入审计事件。
+
+> [!WARNING]
+> 升级后的首次快照刷新会将所有“已关联且处于启用状态、但存储姓名与按 `nameFormat` 拼接的姓名不一致”的人员重命名（例如此前导入创建了“Anna Ivanova”，而连接配置使用默认的 `lastFirst`）。请在升级前将登录系统的 `nameFormat` 调整为您现有姓名所用的顺序，并在首次快照后检查 `person.updated` 审计事件。已禁用人员的姓名保持不变。
+
+## 数据库备份与恢复
+
+任何生产或试点部署**必须**配置每日自动 **PostgreSQL 备份**，并在上线前完成**至少一次经过验证的恢复演练**。
+
+从备份恢复时，请严格遵循 [INSTALL.md](INSTALL.md#运维操作) 中的安全恢复流程：先设置 `DOPUSK_RECONCILE_CEILING=observe` 与 `worker.replicas: 0`，在仅运行 `api` 的状态下检查排队中的 `outbox_task` 任务与已到期的授权，随后启动 `worker`、审查权限漂移，并在全部漂移处理完毕后再移除全局限制。
+
+## 校验审计日志
+
+请使用与 `dopusk migrate` 相同的配置及 Schema 拥有者数据库凭据运行校验（需已应用 `007_audit_hash_chain` 迁移）：
+
+```sh
+dopusk audit verify
+```
+
+校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。

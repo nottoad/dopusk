@@ -10,7 +10,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [USER.md](../USER.md)（英文） | 登录、界面语言与主题、**My access**（有效期、延期、主动放弃权限）、权限申请、申请跟踪与撤回、**People** 以及资源负责人审批 |
+| [USER.md](USER.md) | 登录、界面语言与主题、**My access**（有效期、延期、主动放弃权限）、权限申请、申请跟踪与撤回、**People** 以及资源负责人审批 |
 
 ---
 
@@ -18,10 +18,10 @@
 
 | 文档 | 内容 |
 |---|---|
-| [ADMIN.md](../ADMIN.md)（英文） | 角色与访问控制、初始设置向导、注册模式、管理员设置、权限目录管理、导入、入职配置、离职回收、权限对账与漂移、连接器密钥轮换与备份 |
+| [ADMIN.md](ADMIN.md) | 角色与访问控制、初始设置向导、注册模式、管理员设置、权限目录管理、导入、入职配置、离职回收、权限对账与漂移、连接器密钥轮换与备份 |
 | [ADOPTION.md](../ADOPTION.md)（英文） | 基础设施即代码边界（Terraform `removed` 代码块）与 `import` → `observe` → `enforce` 渐进上线 |
-| [INSTALL.md](../INSTALL.md)（英文） | Helm 与 Compose 安装、连接器配置、密钥、通知、使用统计、连接器校验与应急 CLI |
-| [SECURITY-HARDENING.md](../SECURITY-HARDENING.md)（英文） | PostgreSQL、Ingress、Keycloak 与 SMTP 中继的混合 TLS 1.3 密钥交换、逐端点校验与上游依赖说明 |
+| [INSTALL.md](INSTALL.md) | Helm 与 Compose 安装、连接器配置、密钥、通知、使用统计、连接器校验与应急 CLI |
+| [SECURITY-HARDENING.md](SECURITY-HARDENING.md) | PostgreSQL、Ingress、Keycloak 与 SMTP 中继的混合 TLS 1.3 密钥交换、逐端点校验与上游依赖说明 |
 | [MCP.md](../MCP.md)（英文） | MCP 传输协议、委托凭据、可用工具与审计归属 |
 | [TELEMETRY.md](../TELEMETRY.md)（英文） | 匿名使用统计、上报字段、预览与关闭方式 |
 | [运维手册](../runbooks/README.md)（英文） | 故障处置、数据库恢复、连接器凭据与 SSH CA 泄露应急及服务恢复流程 |
