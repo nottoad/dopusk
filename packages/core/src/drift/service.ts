@@ -1001,7 +1001,7 @@ export async function linkExternalAccount(
         .selectFrom("person")
         .select(["id", "login", "full_name", "email", "status"])
         .where("id", "=", targetPersonId)
-        .forUpdate()
+        .forNoKeyUpdate()
         .executeTakeFirst();
 
       const account = await trx

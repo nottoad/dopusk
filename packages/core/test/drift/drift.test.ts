@@ -16,7 +16,7 @@ import {
   listReconcileRuns,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
-import { applyMemberImport } from "../../src/index";
+import { applyMemberImport, applySystemSnapshot } from "../../src/index";
 import { createOutbox, type OutboxService } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
 import { openNamedDb, waitForLockWait } from "../locks";
@@ -2986,6 +2986,136 @@ describe("core drift read, accept, and account linking", () => {
       pause.release();
       await Promise.allSettled([linkPromise, importPromise]);
       await Promise.all([linkDb.destroy(), importDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("links an account alongside a non-identity snapshot without 40P01", async () => {
+    const db = tdb.ownerDb;
+    // The snapshot replaces every object of its system, so the race runs on a system of its own.
+    const snapSystemId = (
+      await db
+        .insertInto("target_system")
+        .values({
+          code: "gitlab-snapshot",
+          name: "GitLab Snapshot",
+          connector_type: "gitlab",
+          mark: 0,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const snapPersonId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.snap",
+          full_name: "Snap Link",
+          email: "snap.link@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const snapAccountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: snapSystemId,
+          external_id: "gl-snap",
+          login: "unlinked.snap",
+          person_id: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: snapSystemId,
+        kind: "account",
+        external_id: "gl-snap",
+        name: "unlinked.snap",
+        attrs: JSON.stringify({ email: "SNAP.LINK@EXAMPLE.COM" }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const linkDb = openNamedDb(tdb.appUrl, "drift-snapshot-link", { lockTimeoutMs: 5_000 });
+    const snapshotDb = openNamedDb(tdb.appUrl, "drift-snapshot-apply", {
+      lockTimeoutMs: 5_000,
+    });
+    const pause = createGate();
+    let snapshotSettled = false;
+    let linkPromise: ReturnType<typeof linkExternalAccount> | undefined;
+    let snapshotPromise: ReturnType<typeof applySystemSnapshot> | undefined;
+
+    try {
+      linkPromise = linkExternalAccount(
+        linkDb.withPlugin(
+          pauseOnceOnLock(
+            [{ table: "person", modifiers: ["ForShare", "ForNoKeyUpdate", "ForUpdate"] }],
+            async () => {
+              pause.markPaused();
+              await pause.gate;
+            },
+          ),
+        ),
+        adminActor(),
+        Number(snapAccountId),
+        { personId: Number(snapPersonId) },
+        { clock },
+      );
+      const linkOutcome = Promise.allSettled([linkPromise]);
+      await Promise.race([pause.paused, linkOutcome]);
+
+      snapshotPromise = applySystemSnapshot(snapshotDb, {
+        systemId: snapSystemId,
+        systemCode: "gitlab-snapshot",
+        identitySystemCode: "keycloak",
+        clock,
+        objects: [
+          {
+            kind: "account",
+            externalId: "gl-snap",
+            name: "unlinked.snap",
+            attrs: { email: "snap.link@example.com", login: "unlinked.snap" },
+          },
+        ],
+        membersByGroup: new Map(),
+      }).finally(() => {
+        snapshotSettled = true;
+      });
+      const snapshotOutcome = Promise.allSettled([snapshotPromise]);
+
+      // Not asserted: the snapshot settles without waiting, and a wait would surface as 40P01 below.
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "drift-snapshot-apply",
+        blocker: "drift-snapshot-link",
+        settled: () => snapshotSettled,
+      });
+
+      pause.release();
+      expect(await snapshotOutcome).toMatchObject([
+        { status: "fulfilled", value: { counts: { accountsLinked: 1 } } },
+      ]);
+      const [rejectedLink] = await linkOutcome;
+      expect(rejectedLink).toMatchObject({
+        status: "rejected",
+        reason: { code: "conflict", details: { reason: "account_linked" } },
+      });
+
+      const linked = await db
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", snapAccountId)
+        .executeTakeFirstOrThrow();
+      expect(linked.person_id).toBe(snapPersonId);
+    } finally {
+      pause.release();
+      await Promise.allSettled([linkPromise, snapshotPromise]);
+      await Promise.all([linkDb.destroy(), snapshotDb.destroy()]);
     }
   }, 30_000);
 });
