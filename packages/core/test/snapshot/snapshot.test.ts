@@ -655,6 +655,93 @@ describe("core snapshot storage, reconciliation, and queries", () => {
     expect(membershipRow.attrs).toEqual({ level: "maintainer", accessLevelCode: 40 });
   });
 
+  it("matches extern_uid against the login of an identity system account when asked to, and to nothing else", async () => {
+    const person = async (login: string): Promise<string> =>
+      (
+        await tdb.ownerDb
+          .insertInto("person")
+          .values({ login, full_name: login, status: "active" })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    const [byLogin, bySubject, twinOne, twinTwo, ownLogin] = await Promise.all([
+      person("login-matched"),
+      person("subject-matched"),
+      person("twin-one"),
+      person("twin-two"),
+      person("own-login"),
+    ]);
+    const identityAccount = (values: {
+      external_id: string;
+      login: string | null;
+      person_id: string;
+    }) =>
+      tdb.ownerDb
+        .insertInto("external_account")
+        .values({ system_id: idpSystemId, created_by_dopusk: false, ...values })
+        .execute();
+    await Promise.all([
+      identityAccount({
+        external_id: "idp-sub-of-login",
+        login: "idp.login",
+        person_id: byLogin,
+      }),
+      identityAccount({
+        external_id: "idp-sub-of-subject",
+        login: "idp.subject",
+        person_id: bySubject,
+      }),
+      identityAccount({ external_id: "idp-sub-twin-1", login: "shared.login", person_id: twinOne }),
+      identityAccount({ external_id: "idp-sub-twin-2", login: "shared.login", person_id: twinTwo }),
+      identityAccount({ external_id: "idp-sub-own", login: "own-login", person_id: ownLogin }),
+    ]);
+
+    await applySystemSnapshot(tdb.appDb, {
+      systemId: gitlabSystemId,
+      systemCode: "gitlab-main",
+      identitySystemCode: "keycloak-idp",
+      identityAccountField: "login",
+      membersByGroup: new Map(),
+      objects: [
+        {
+          kind: "account",
+          externalId: "9101",
+          name: "gl-one",
+          attrs: { login: "gl-one", externUid: "idp.login" },
+        },
+        // The subject of an identity account names nobody in this mode.
+        {
+          kind: "account",
+          externalId: "9102",
+          name: "gl-two",
+          attrs: { login: "gl-two", externUid: "idp-sub-of-subject" },
+        },
+        {
+          kind: "account",
+          externalId: "9103",
+          name: "gl-three",
+          attrs: { login: "gl-three", externUid: "shared.login" },
+        },
+        // The login of the GitLab account itself names nobody, as in the default mode.
+        { kind: "account", externalId: "9104", name: "own-login", attrs: { login: "own-login" } },
+      ],
+      clock: new ManualClock("2026-08-01T15:00:00.000Z"),
+    });
+
+    const linked = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select(["external_id", "person_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("external_id", "in", ["9101", "9102", "9103", "9104"])
+      .execute();
+    expect(Object.fromEntries(linked.map((row) => [row.external_id, row.person_id]))).toEqual({
+      9101: byLogin,
+      9102: null,
+      9103: null,
+      9104: null,
+    });
+  });
+
   it("saves and retrieves system favicon and exposes admin system summary without secrets", async () => {
     const config = loadConfig(
       {
