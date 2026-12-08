@@ -1,7 +1,7 @@
 import { normalizeEmail } from "@dopusk/config";
 import type { ExternalMember, ExternalObject } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -269,39 +269,55 @@ async function resolveSubToPersonMap(
   return map;
 }
 
-// A login held by identity accounts of several people names none of them.
+function normalizeIdentityLogin(login: string): string {
+  return login.trim().toLowerCase();
+}
+
+// Match only a single active (disabled_at is null) identity account whose normalized login is
+// unique across all active identity accounts in that system (including unlinked ones).
 async function resolveLoginToPersonMap(
   trx: Transaction<DB>,
   identitySystemCode: string,
   logins: readonly string[],
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
-  if (logins.length === 0) {
+  const normalizedLogins = [
+    ...new Set(logins.map(normalizeIdentityLogin).filter((login) => login.length > 0)),
+  ];
+  if (normalizedLogins.length === 0) {
     return map;
   }
 
+  const normalizedLoginExpr = sql<string>`lower(btrim(${sql.ref("external_account.login")}) collate "und-x-icu")`;
   const rows = await trx
     .selectFrom("external_account")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
-    .select(["external_account.login", "external_account.person_id"])
+    .leftJoin("person", "person.id", "external_account.person_id")
+    .select([
+      normalizedLoginExpr.as("normalized_login"),
+      "external_account.person_id",
+      "person.status as person_status",
+    ])
     .where("target_system.code", "=", identitySystemCode)
-    .where("external_account.login", "in", [...logins])
-    .where("external_account.person_id", "is not", null)
+    .where("external_account.disabled_at", "is", null)
+    .where("external_account.login", "is not", null)
+    .where(normalizedLoginExpr, "in", normalizedLogins)
     .execute();
 
-  const personsByLogin = new Map<string, Set<string>>();
+  const rowsByLogin = new Map<
+    string,
+    Array<{ person_id: string | null; person_status: string | null }>
+  >();
   for (const row of rows) {
-    if (row.login === null || row.person_id === null) continue;
-    const persons = personsByLogin.get(row.login) ?? new Set<string>();
-    persons.add(row.person_id);
-    personsByLogin.set(row.login, persons);
+    const matches = rowsByLogin.get(row.normalized_login) ?? [];
+    matches.push({ person_id: row.person_id, person_status: row.person_status });
+    rowsByLogin.set(row.normalized_login, matches);
   }
-  for (const [login, persons] of personsByLogin) {
-    if (persons.size === 1) {
-      const only = persons.values().next().value;
-      if (only !== undefined) {
-        map.set(login, only);
-      }
+  for (const [login, matches] of rowsByLogin) {
+    if (matches.length !== 1) continue;
+    const only = matches[0];
+    if (only && only.person_id !== null && only.person_status === "active") {
+      map.set(login, only.person_id);
     }
   }
 
@@ -418,7 +434,13 @@ async function resolveAccountTargets(
       continue;
     }
 
-    const bySub = acc.sub !== null ? subToPersonId.get(acc.sub) : undefined;
+    const lookupKey =
+      acc.sub === null
+        ? null
+        : identityAccountField === "login"
+          ? normalizeIdentityLogin(acc.sub)
+          : acc.sub;
+    const bySub = lookupKey !== null ? subToPersonId.get(lookupKey) : undefined;
     if (bySub !== undefined && !linkedPersonIdsInSystem.has(bySub)) {
       linkedPersonIdsInSystem.add(bySub);
       resolvedPersonByExternalId.set(acc.externalId, bySub);
