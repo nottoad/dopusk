@@ -130,7 +130,7 @@ The **From configuration** section at the bottom of **Settings** displays instal
 
 ## Default language
 
-The default language is the admin setting **Settings → Language → Default language** (`English` by default on a new installation; existing installations keep their stored setting). It applies from the next use, without a restart:
+The default language is the admin setting **Settings → Language → Default language** (`English` whenever no `defaultLanguage` value has been explicitly saved; installations that explicitly saved a language in **Settings → Language** keep theirs). It applies from the next use, without a restart:
 
 - **Before sign-in**, the web panel picks Russian when the browser requests `ru` (or `ru-*`) and falls back to English for English or any unknown browser language.
 - **Channel notifications** (messenger/webhook) are sent in the configured default language for the entire installation.

@@ -255,10 +255,6 @@
       flex: none;
     }
 
-    .tbl td:empty {
-      display: none;
-    }
-
     .tbl td.act {
       order: 1;
       padding-top: var(--size-4);
@@ -281,6 +277,10 @@
     .tbl td.col-p-low[data-label]:not(:empty),
     .tbl td.col-p-med[data-label]:not(:empty) {
       display: flex;
+    }
+
+    .tbl td:empty {
+      display: none;
     }
 
     .tbl:has(.tbl-meta):not(.people-card-table) tbody td.col-p-low,

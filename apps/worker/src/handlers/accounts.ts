@@ -2095,10 +2095,6 @@ export function registerAccountHandlers(
       const remainingDirectRoleEntries = Array.isArray(error.details?.remainingDirectRoles)
         ? error.details.remainingDirectRoles
         : undefined;
-      const directRolesFailed =
-        (remainingDirectRoleEntries !== undefined && remainingDirectRoleEntries.length > 0) ||
-        error.details?.directRolesError !== undefined ||
-        (remainingEntries === undefined && remainingDirectRoleEntries === undefined);
       const remainingObjects = new Set<string>();
       if (remainingEntries) {
         for (const entry of remainingEntries) {
@@ -2107,11 +2103,19 @@ export function registerAccountHandlers(
           }
         }
       }
+      const hasDirectRoleFailure =
+        (remainingDirectRoleEntries !== undefined && remainingDirectRoleEntries.length > 0) ||
+        error.details?.directRolesError !== undefined;
+      const hasGenericFailure =
+        remainingEntries === undefined &&
+        !hasDirectRoleFailure &&
+        remainingDirectRoleEntries === undefined;
+      const membershipsFailed = remainingObjects.size > 0 || hasGenericFailure;
+      const directRolesFailed = hasDirectRoleFailure || hasGenericFailure;
 
       const [openExtraDrifts, openDirectRoleDrifts] = await Promise.all([
-        remainingEntries !== undefined && remainingObjects.size === 0
-          ? Promise.resolve([])
-          : trx
+        membershipsFailed
+          ? trx
               .selectFrom("drift_event")
               .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
               .select(["drift_event.id", "entitlement.external_ref"])
@@ -2119,7 +2123,8 @@ export function registerAccountHandlers(
               .where("drift_event.kind", "=", "extra")
               .where("drift_event.resolved_at", "is", null)
               .where("entitlement.system_id", "=", task.systemId)
-              .execute(),
+              .execute()
+          : Promise.resolve([]),
         directRolesFailed
           ? trx
               .selectFrom("drift_event")
