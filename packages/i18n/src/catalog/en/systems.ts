@@ -26,6 +26,9 @@ export const systems = {
     "Addresses, keys and mode ceilings are set in the installation configuration (read-only).",
   "systems.toastConnected": "{system}: connected",
   "systems.toastRefreshed": "{system}: snapshot updated",
+  "systems.docsLink": "Documentation",
+  "systems.guideLink": "Guide",
+  "systems.guideLinkAria": "Configuration guide for {system}",
   "systems.workerNotPicked":
     "The worker did not pick up the job in {seconds} s. Check that it is running and has the connector secrets.",
 } as const;

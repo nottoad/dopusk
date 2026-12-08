@@ -72,12 +72,17 @@ Chart создаёт для `worker` отдельный ServiceAccount с име
 | | `DOPUSK_KEYCLOAK_CLIENT_SECRET` | `worker` | Секрет служебного клиента Keycloak |
 | | `GITLAB_ADMIN_TOKEN` | `worker` | Токен выделенной учётной записи администратора GitLab |
 | | `DOPUSK_GOOGLE_WORKSPACE_KEY` | `worker` | JSON служебной учётной записи Google Workspace, если настроен коннектор |
+| | `DOPUSK_GITHUB_KEY` | `worker` | Закрытый ключ RSA (PEM) GitHub App, если настроен коннектор |
+| | `DOPUSK_PG_DEV_URL` | `worker` | Строка подключения для целевой БД PostgreSQL (`secrets.urlEnv`) |
 | | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | Секрет OAuth-клиента настроенного tailnet Tailscale |
 | | `DOPUSK_HEADSCALE_API_KEY` | `worker` | Ключ API настроенного сервера Headscale |
+| | `DOPUSK_SSH_PROD_CA_KEY` | `worker` | Закрытый ключ Ed25519 CA (PEM) для настроенного центра сертификации SSH (`secrets.caPrivateKeyEnv`) |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Входящий webhook мессенджера или webhook-канала; только когда канал в `notify.channels` называет эту переменную. Без каналов Secret не нуждается в webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Пример имени переменной логина SMTP-релея. Используется, если почта включена и `notify.email.smtp.userEnv` указывает на эту переменную |
 | | `DOPUSK_SMTP_PASSWORD` | `worker` | Пароль учётной записи SMTP-релея. Используется с `notify.email.enabled`, одним из полей SMTP `user` или `userEnv` и `secrets.worker.smtp.enabled` |
 | `dopusk-migrate-secrets` | `DOPUSK_DATABASE_URL` | `migrate` | Строка подключения владельца схемы |
+
+Коннекторы, настраиваемые вне Helm chart (`kubernetes` и `vpn` в `config.yaml`), также передают свои секреты (`DOPUSK_KUBERNETES_TOKEN`, `DOPUSK_VPN_CLIENT_KEY` и ключи OpenVPN) исключительно процессу `worker`.
 
 Имена Secret, их ключей и переменных коннекторов — это values (`secrets.*`, `systems[].secrets`); в таблице — значения по умолчанию, которые сохраняют примеры. База не хранит секретов.
 
@@ -178,8 +183,26 @@ GitLab или другую систему с OIDC можно добавить р
 **Служебный клиент коннектора.** Рецепт со всеми политиками и разрешениями — в [`adr/0002-keycloak-service-client.md`](../adr/0002-keycloak-service-client.md); коротко:
 
 - Конфиденциальный клиент (например, `dopusk-service`) с включёнными service accounts, без standard flow и без direct access grants, с выключенным full scope, клиентским scope по умолчанию `kc-admin-api` и только `realm-management:view-realm` на его служебной учётной записи.
-  Его секрет идёт в `DOPUSK_KEYCLOAK_CLIENT_SECRET` и попадает только в `worker`.
+  Его секрет идёт в `DOPUSK_KEYCLOAK_CLIENT_SECRET` (в `dopusk-worker-secrets`, только для `worker`; секрет клиента входа `DOPUSK_OIDC_CLIENT_SECRET` хранится в `dopusk-api-secrets` для `api`).
   В values это система типа `keycloak`: `connection.baseUrl`, `connection.realm`, `connection.clientId`; её `code` — `auth.identitySystem`.
+
+```yaml
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+      clientId: dopusk-service
+      protectedAccounts:
+        - break-glass
+        - dopusk-admin
+    secrets:
+      clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
 - **Разрешено**: все пользователи realm (создание, добавление в группы, отключение, завершение сессий, отправка письма «set password», назначение и снятие прямых ролей), все группы (создание, управление участниками), назначение ролей группам и незащищённым пользователям, просмотр клиентов.
 - **Точечный запрет на защищённых учётных записях**: служебный клиент может читать защищённые учётные записи и управлять их членством в обычных группах, но не может изменять, отключать их, сбрасывать пароль или менять их прямые роли. Рецепт включает пользователей с привилегированными ролями; обязательный список `protectedUsernames` дополняет их администраторами dopusk и аварийной учётной записью. Изменять членство в группах с привилегированными ролями и группах из `protectedGroups`, включая дочерние, запрещено. Дополнительные учётные записи перечислите в `systems[].connection.protectedAccounts` для защиты внутри dopusk.
 - **Прямые роли пользователей**: `systems[].connection.directRoles.mode` по умолчанию равен `remove` (задайте `ignore`, если установка ведёт прямые роли пользователей вне dopusk). В режиме `remove` отзыв выдачи снимает прямые назначения ролей отзываемой позиции (кроме роли realm по умолчанию и списка `keep`), а проверка подключения сообщает о недостающем праве `users_map_roles`, пока в realm не выполнен повторный полный запуск `dopusk keycloak-setup`; `ignore` отключает снятие прямых ролей и эту проверку. В `systems[].connection.directRoles.keep` перечисляются идентификаторы ролей (`realm:<имя>`, `client:<клиент>:<имя>`), которые не нужно снимать; роль realm по умолчанию указывать не требуется. Подробнее — в [ADOPTION.md, раздел 4 (Keycloak)](../ADOPTION.md#keycloak) ([русская версия](ADOPTION.md#keycloak-прямые-роли-и-обходные-пути)).
@@ -276,6 +299,28 @@ spec:
 - **Защищённые учётные записи**: активные администраторы dopusk и учётные записи из `systems[].connection.protectedAccounts` защищены от отключения и повторного письма с паролем; сверка и приведение могут менять их членство в обычных группах. `root` GitLab и собственная служебная учётная запись каждого коннектора остаются защищены от изменения членства. Отключённые или заблокированные администраторы не защищены от отключения учётной записи, чтобы оффбординг мог завершиться.
 - Задайте `connection.oidcProvider` (и `connection.createAccounts: true`, если dopusk должен создавать недостающие учётные записи GitLab).
 
+```yaml
+systems:
+  - code: gitlab
+    name: GitLab
+    type: gitlab
+    connection:
+      baseUrl: https://git.example.com
+      oidcProvider: keycloak
+      scope:
+        groups:
+          - example/tooling
+      protectedAccounts:
+        - dopusk-admin
+        - ci-bot
+    secrets:
+      tokenEnv: GITLAB_ADMIN_TOKEN
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
+
+Ключ в Secret `dopusk-worker-secrets` (`secrets.worker.existingSecret`, передаётся только в `worker`): `GITLAB_ADMIN_TOKEN` (`secrets.tokenEnv`).
+
 ### Google Workspace
 
 Включите Admin SDK API в проекте Google Cloud и создайте отдельную служебную
@@ -285,8 +330,11 @@ spec:
 почту выделенного пользователя Workspace и разрешите только три области доступа
 из [ADR-0005](../adr/0005-google-workspace-service-account.md). Права
 суперадминистратора нужны человеку, который разрешает делегирование в консоли
-Google. Храните JSON служебной учётной записи в Secret для `worker`. Укажите
-срок действия или дату ротации в `secretExpiresAt`.
+Google. Храните JSON служебной учётной записи в `dopusk-worker-secrets`
+(`secrets.worker.existingSecret`) под ключом `DOPUSK_GOOGLE_WORKSPACE_KEY`
+(`secrets.serviceAccountKeyEnv`). Укажите срок действия или дату ротации в
+`secretExpiresAt`. Если настроен и вход через Google OIDC, поместите секрет
+веб-клиента OAuth в `dopusk-api-secrets` (например, `DOPUSK_GOOGLE_OIDC_SECRET`).
 
 ```yaml
 systems:
@@ -510,7 +558,7 @@ GRANT app_ro TO dopusk_conn WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
 GRANT pg_signal_backend TO dopusk_conn WITH INHERIT TRUE, SET FALSE;
 ```
 
-Аутентификацию для `dopusk_conn` настройте отдельно. Сохраните строку подключения `dopusk_conn` к PostgreSQL в Secret `worker` и передайте ключ через `worker.extraEnv` или `worker.extraEnvFrom`. Подключайтесь напрямую к одной базе кластера или через pooler в режиме session, чтобы `worker` мог удерживать advisory lock при завершении сессий. Используйте `sslmode=verify-full` с доверенным CA цели. Разрешите исходящий трафик `worker` до цели в NetworkPolicy инсталляции. Держите URL вне файла конфигурации и вне окружения API и миграции.
+Аутентификацию для `dopusk_conn` настройте отдельно. Сохраните строку подключения `dopusk_conn` к PostgreSQL в `dopusk-worker-secrets` (`secrets.worker.existingSecret`) под ключом `DOPUSK_PG_DEV_URL` (`secrets.urlEnv`) или передайте через `secrets.worker.connectorKeys` / `worker.extraEnv` / `worker.extraEnvFrom`. Подключайтесь напрямую к одной базе кластера или через pooler в режиме session, чтобы `worker` мог удерживать advisory lock при завершении сессий. Используйте `sslmode=verify-full` с доверенным CA цели. Разрешите исходящий трафик `worker` до цели в NetworkPolicy инсталляции. Держите URL вне файла конфигурации и вне окружения API и миграции.
 
 ```yaml
 systems:
@@ -550,6 +598,28 @@ systems:
 3. От имени администратора целевого кластера примените политики допуска и их привязки, затем манифест RBAC. Политики используют действие `Deny` и проверяют операции записи этой служебной учётной записи. При удалении проверяется сохранённая привязка. Сохраните имена политик и привязок из примеров, чтобы проверка связи распознавала их отказы.
 4. Запросите временный токен API выделенной учётной записи командой `kubectl create token dopusk-connector -n dopusk --duration=24h`. Направьте вывод напрямую в хранилище секретов. При планировании ротации учитывайте фактический срок, выданный API-сервером. Укажите `DOPUSK_KUBERNETES_TOKEN` в `systems[].secrets.tokenEnv` и передайте эту переменную только в окружение worker. После ротации перезапустите `worker`, чтобы он получил новый токен.
 5. Укажите HTTPS-адрес API целевого кластера в `connection.server`. Для частного центра сертификации добавьте его PEM-сертификаты в `connection.caCert`. Разрешите исходящий трафик worker к адресу и порту API в сетевой политике инсталляции. Выполните `dopusk config print` для проверки конфигурации и `dopusk migrate` для синхронизации системы.
+
+```yaml
+systems:
+  - code: k8s-prod
+    name: Production Kubernetes
+    type: kubernetes
+    connection:
+      server: https://k8s.example.com:6443
+      subject:
+        claim: sub
+        prefix: "oidc:"
+      levels: [view, edit, admin]
+      scope:
+        namespaces: [payments, billing]
+      denyNamespaces: [kube-system, dopusk]
+      protectedSubjects: ["oidc:break-glass"]
+    secrets:
+      tokenEnv: DOPUSK_KUBERNETES_TOKEN
+    reconcileCeiling: observe
+```
+
+Ключ секрета (только в окружении `worker`): `DOPUSK_KUBERNETES_TOKEN` (`secrets.tokenEnv`).
 6. В разделе **«Системы»** проверьте связь и устраните предупреждения о полномочиях. Обновите снимок и проверьте пространства имён, кластер при включённом кластерном доступе и их уровни доступа. Начните с `reconcileCeiling: observe` и следуйте [порядку настройки сверки](ADMIN.md#сверка-и-drift) перед включением приведения.
 
 ### Включение доступа на уровне кластера
@@ -701,6 +771,36 @@ docker compose -f compose.yaml -f compose.vpn.yaml up -d
 ```
 
 Файл `compose.vpn.yaml` передаёт переменные VPN и SMTP **только** в `worker` (`api` и `migrate` их не получают):
+
+```yaml
+systems:
+  - code: vpn-eu
+    name: VPN EU
+    type: vpn
+    reconcileCeiling: observe
+    connection:
+      agentUrl: https://vpn-eu.example.com:7443
+      agentServerCertificates: |
+        -----BEGIN CERTIFICATE-----
+        <сертификат агента шлюза в PEM>
+        -----END CERTIFICATE-----
+      agentClientCertificate: |
+        -----BEGIN CERTIFICATE-----
+        <клиентский сертификат worker в PEM>
+        -----END CERTIFICATE-----
+      endpoints:
+        wg:
+          protocol: wireguard
+          addressPool: 198.51.100.0/24
+          publicAddress: vpn-eu.example.com:51820
+          routes: [203.0.113.0/24]
+    secrets:
+      agentClientKeyEnv: DOPUSK_VPN_CLIENT_KEY
+      # Обязательно при наличии конечной точки openvpn:
+      # openvpnCaKeyEnv: DOPUSK_VPN_OPENVPN_CA_KEY
+      # openvpnTlsCryptKeyEnv: DOPUSK_VPN_OPENVPN_TLS_CRYPT_KEY
+      # openvpnCaKeyPassphraseEnv: DOPUSK_VPN_OPENVPN_CA_PASSPHRASE
+```
 
 | Переменная окружения | Ключ в `systems[].secrets` | Обязательность | Содержимое |
 |---|---|---|---|

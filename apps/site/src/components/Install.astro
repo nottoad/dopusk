@@ -1,6 +1,6 @@
 ---
 import type { Messages } from "../messages/types.ts";
-import { repoUrl } from "../site.ts";
+import { externalLinkUrl } from "../site.ts";
 import Icon from "./Icon.astro";
 import InlineCode from "./InlineCode.astro";
 import SectionHeading from "./SectionHeading.astro";
@@ -31,7 +31,7 @@ const { install } = Astro.props;
               <p class="site-inst-sum"><InlineCode text={method.summary} /></p>
               {method.commands && <pre class="site-pre" tabindex="0"><code>{method.commands.join("\n")}</code></pre>}
               <div class="site-inst-act">
-                <a class="btn p m" href={"href" in method.link ? method.link.href : repoUrl(method.link.path)}>{method.link.label}{" "}<Icon name="arrowUpRight" size={15} /></a>
+                <a class="btn p m" href={externalLinkUrl(method.link)}>{method.link.label}{" "}<Icon name="arrowUpRight" size={15} /></a>
               </div>
             </div>
           ))}

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Messages } from "./messages/types.ts";
+import type { ExternalLink, Messages } from "./messages/types.ts";
 
 export const SITE_URL = "https://dopusk.dev";
+export const DOCS_URL = "https://docs.dopusk.dev";
 export const REPO_URL = "https://github.com/nottoad/dopusk";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -35,6 +36,17 @@ export function repoUrl(path: string): string {
   const [target = "", fragment] = path.split("#");
   const kind = target.endsWith("/") ? "tree" : "blob";
   return `${REPO_URL}/${kind}/main/${target.replace(/\/$/, "")}${fragment ? `#${fragment}` : ""}`;
+}
+
+export function docsUrl(path: string): string {
+  const clean = path.replace(/^\/+/, "");
+  return clean ? `${DOCS_URL}/${clean}` : DOCS_URL;
+}
+
+export function externalLinkUrl(link: ExternalLink): string {
+  if ("href" in link) return link.href;
+  if ("docs" in link) return docsUrl(link.docs);
+  return repoUrl(link.path);
 }
 
 export function structuredData(m: Messages): string {

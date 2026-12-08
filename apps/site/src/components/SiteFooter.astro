@@ -1,6 +1,6 @@
 ---
 import type { Messages } from "../messages/types.ts";
-import { REPO_URL, repoUrl } from "../site.ts";
+import { externalLinkUrl, REPO_URL, repoUrl } from "../site.ts";
 import Wordmark from "./Wordmark.astro";
 
 interface Props {
@@ -25,7 +25,7 @@ const copyright = m.footer.copyright.replace("{year}", year);
           <div class="site-doc-col">
             <h3 class="site-doc-h">{group.title}</h3>
             <ul class="site-doc-list">
-              {group.links.map((link) => <li><a href={repoUrl(link.path)}>{link.label}</a></li>)}
+              {group.links.map((link) => <li><a href={externalLinkUrl(link)}>{link.label}</a></li>)}
             </ul>
           </div>
         ))}

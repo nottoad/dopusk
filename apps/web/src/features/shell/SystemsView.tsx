@@ -2,6 +2,7 @@ import type { AdminSystemSummary, ReconcileMode } from "@dopusk/contract";
 import {
   Button,
   EmptyState,
+  ExternalLinkIcon,
   PageHead,
   Panel,
   PanelBody,
@@ -17,6 +18,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
+import { systemDocsUrl } from "../../lib/docs";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -274,6 +276,16 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
             >
               {t("systems.testConnection")}
             </Button>
+            <a
+              href={systemDocsUrl(locale, sys.type)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn t"
+              aria-label={t("systems.guideLinkAria", { system: sys.name })}
+            >
+              <span>{t("systems.guideLink")}</span>
+              <ExternalLinkIcon size={14} />
+            </a>
           </span>
         );
       },
@@ -301,7 +313,21 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
 
   return (
     <div className="stack">
-      <PageHead title={t("systems.title")} lead={t("systems.lead")} />
+      <PageHead
+        title={t("systems.title")}
+        lead={t("systems.lead")}
+        actions={
+          <a
+            href={systemDocsUrl(locale)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn t"
+          >
+            <span>{t("systems.docsLink")}</span>
+            <ExternalLinkIcon size={14} />
+          </a>
+        }
+      />
 
       {systemsQuery.isError && systemsQuery.data ? (
         <LostConnectionBanner

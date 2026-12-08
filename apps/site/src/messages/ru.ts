@@ -191,12 +191,14 @@ export const ru = {
         title: "Keycloak",
         badge: "Доступен",
         text: "Группы, роли групп (realm и\u00a0client), членство, учётные записи, сверка настроек групп и\u00a0вход по\u00a0OIDC.",
+        link: { label: "Руководство", docs: "ru/INSTALL#2-realm-keycloak" },
       },
       {
         kind: "gitlab",
         title: "GitLab",
         badge: "Доступен",
         text: "Членство в\u00a0группах и\u00a0проектах с\u00a0уровнем доступа на\u00a0выдаче и\u00a0сроком, импорт дерева групп и\u00a0опциональное управление учётными записями.",
+        link: { label: "Руководство", docs: "ru/INSTALL#3-токен-gitlab" },
       },
       {
         id: "github",
@@ -204,6 +206,7 @@ export const ru = {
         title: "GitHub",
         badge: "Доступен",
         text: "Членство в\u00a0командах и\u00a0опционально напрямую в\u00a0организации через GitHub App, уровни в\u00a0командах и\u00a0импорт в\u00a0каталог.",
+        link: { label: "Руководство", docs: "ru/INSTALL#github" },
       },
       {
         id: "google-workspace",
@@ -211,6 +214,7 @@ export const ru = {
         title: "Google Workspace",
         badge: "Доступен",
         text: "Вход через Google OIDC и\u00a0прямое членство в\u00a0выделенных группах Google через Directory API.",
+        link: { label: "Руководство", docs: "ru/INSTALL#google-workspace" },
       },
       {
         id: "postgres",
@@ -218,6 +222,7 @@ export const ru = {
         title: "PostgreSQL",
         badge: "Доступен",
         text: "Членство в\u00a0настроенных групповых ролях PostgreSQL с\u00a0беспарольными личными или JIT-учётками; для JIT вход отключается и\u00a0сессии завершаются после отзыва последнего управляемого доступа.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-целевой-базы-postgresql" },
       },
       {
         id: "kubernetes",
@@ -225,6 +230,7 @@ export const ru = {
         title: "Kubernetes",
         badge: "Доступен",
         text: "`RoleBinding` в\u00a0выделенных namespace по\u00a0лестнице `ClusterRole` для пользователей OIDC, с\u00a0ограничением через RBAC и\u00a0политику допуска.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-кластера-kubernetes" },
       },
       {
         id: "tailscale",
@@ -232,6 +238,7 @@ export const ru = {
         title: "Tailscale",
         badge: "Доступен",
         text: "Членство в\u00a0выделенных группах политики tailnet через OAuth, с\u00a0проверкой ETag и\u00a0импортом связанных пользователей.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-tailscale-и-headscale" },
       },
       {
         id: "headscale",
@@ -239,6 +246,7 @@ export const ru = {
         title: "Headscale",
         badge: "Доступен",
         text: "Членство в\u00a0выделенных группах политики self-hosted Headscale по\u00a0API-ключу с\u00a0проверкой версий и\u00a0импортом связанных пользователей.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-tailscale-и-headscale" },
       },
       {
         id: "ssh-ca",
@@ -246,6 +254,7 @@ export const ru = {
         title: "SSH-сертификаты",
         badge: "Доступен",
         text: "Короткоживущие пользовательские сертификаты OpenSSH, подписанные ключом Ed25519 CA в\u00a0`worker`, для действующих доступов к\u00a0группам хостов.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-центра-сертификации-ssh" },
       },
       {
         id: "vpn",
@@ -253,12 +262,14 @@ export const ru = {
         title: "WireGuard / AmneziaWG",
         badge: "Доступен",
         text: "Управление пирами через отдельный агент на\u00a0шлюзе: отправка `.conf` и\u00a0QR-кода по\u00a0почте или одноразовое получение в\u00a0браузере, чтобы скачать `.conf` или показать QR-код.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-vpn-шлюза-compose" },
       },
       {
         kind: "kit",
         title: "Connector kit",
         badge: "Расширяемый",
         text: "Идемпотентный интерфейс для новых систем: логика заявок, согласований и\u00a0аудита остаётся общей.",
+        link: { label: "Архитектура", docs: "ARCHITECTURE#5-connectors-and-the-connector-kit" },
       },
     ],
   },
@@ -295,7 +306,7 @@ export const ru = {
       "Изменение состояния, запись в\u00a0audit log и\u00a0задача в\u00a0очереди фиксируются в\u00a0одной транзакции.",
       "По умолчанию `worker` раз в\u00a0сутки отправляет анонимный отчёт с\u00a0версией и\u00a0диапазонами размеров. Отправку можно отключить в\u00a0настройках или переменной `DOPUSK_TELEMETRY=off`.",
     ],
-    link: { label: "Подробная архитектура", path: "docs/ARCHITECTURE.md" },
+    link: { label: "Подробная архитектура", docs: "ARCHITECTURE" },
   },
   install: {
     eyebrow: "Запуск",
@@ -350,7 +361,7 @@ export const ru = {
           "  --version <version> \\",
           "  -f values.yaml",
         ],
-        link: { label: "Установка в\u00a0Kubernetes", path: "docs/ru/INSTALL.md" },
+        link: { label: "Установка в\u00a0Kubernetes", docs: "ru/INSTALL" },
       },
     ],
   },
@@ -384,32 +395,32 @@ export const ru = {
       label: "Первая настройка",
       alt: "Веб-панель dopusk: мастер первой настройки с\u00a0четырьмя пройденными шагами и\u00a0итогом",
     },
-    link: { label: "Первая настройка в\u00a0руководстве", path: "docs/ADMIN.md#initial-setup" },
+    link: { label: "Первая настройка в\u00a0руководстве", docs: "ru/ADMIN#первая-настройка" },
   },
   docs: {
     title: "Документация",
-    note: "Документация пока на\u00a0английском.",
+    note: "Руководства пользователя, администратора и\u00a0установки\u00a0— на\u00a0русском; спецификации архитектуры и\u00a0API\u00a0— на\u00a0английском.",
     groups: [
       {
         title: "Пользователям",
-        links: [{ label: "Руководство пользователя", path: "docs/USER.md" }],
+        links: [{ label: "Руководство пользователя", docs: "ru/USER" }],
       },
       {
         title: "Эксплуатация",
         links: [
-          { label: "Руководство администратора", path: "docs/ADMIN.md" },
-          { label: "Установка", path: "docs/INSTALL.md" },
-          { label: "Статистика использования", path: "docs/TELEMETRY.md" },
-          { label: "Внедрение", path: "docs/ADOPTION.md" },
-          { label: "Runbooks", path: "docs/runbooks/" },
+          { label: "Руководство администратора", docs: "ru/ADMIN" },
+          { label: "Установка", docs: "ru/INSTALL" },
+          { label: "Статистика использования", docs: "TELEMETRY" },
+          { label: "Внедрение", docs: "ru/ADOPTION" },
+          { label: "Runbooks", docs: "runbooks" },
         ],
       },
       {
         title: "Разработка",
         links: [
-          { label: "Архитектура", path: "docs/ARCHITECTURE.md" },
-          { label: "API", path: "docs/API.md" },
-          { label: "MCP-адаптер", path: "docs/MCP.md" },
+          { label: "Архитектура", docs: "ARCHITECTURE" },
+          { label: "API", docs: "API" },
+          { label: "MCP-адаптер", docs: "MCP" },
           { label: "Как участвовать", path: "CONTRIBUTING.md" },
         ],
       },

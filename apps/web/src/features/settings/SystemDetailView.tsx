@@ -19,6 +19,7 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  ExternalLinkIcon,
   OwnerChip,
   PageHead,
   Panel,
@@ -35,6 +36,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { systemDocsUrl } from "../../lib/docs";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -596,6 +598,16 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
         }
         actions={
           <>
+            <a
+              href={systemDocsUrl(locale, system.type)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn t"
+              aria-label={t("systems.guideLinkAria", { system: system.name })}
+            >
+              <span>{t("systems.guideLink")}</span>
+              <ExternalLinkIcon size={14} />
+            </a>
             <Link
               to={"/audit" as "/"}
               search={{ objectType: "target_system" } as never}

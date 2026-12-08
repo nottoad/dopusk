@@ -44,6 +44,6 @@
 | [WRITING.md](../WRITING.md) (англ.) | Принципы текстов интерфейса, шаблоны, системный каталог причин и таблица терминов RU → EN |
 | [design/logo/](../design/logo/README.md) (англ.) | Словесный знак, SVG-логотипы, иконки приложения и PNG-экспорты |
 | [screens/](../screens/) | Эталонные скриншоты веб-панели, используемые в документации |
-| [RELEASING.md](../RELEASING.md) (англ.) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта и проверка выпущенных образа и чарта. [Заметки к выпуску и разовая настройка Cloudflare](RELEASING.md) описаны по-русски |
+| [RELEASING.md](../RELEASING.md) (англ.) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта, настройка Mintlify (`docs.dopusk.dev`) и проверка выпущенных образа и чарта. [Заметки к выпуску, Cloudflare и Mintlify](RELEASING.md) описаны по-русски |
 
-Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](../../CONTRIBUTING.md) и [AGENTS.md](../../AGENTS.md) (англ.).
+Сайт документации `https://docs.dopusk.dev` описан в [`docs/docs.json`](../docs.json) (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](../../CONTRIBUTING.md) и [AGENTS.md](../../AGENTS.md) (англ.).

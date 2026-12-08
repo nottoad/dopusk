@@ -9,6 +9,14 @@ export interface RepoLink {
   path: string;
 }
 
+/** A documentation page (and optional heading fragment) on docs.dopusk.dev. */
+export interface DocsLink {
+  label: string;
+  docs: string;
+}
+
+export type ExternalLink = RepoLink | DocsLink | { label: string; href: string };
+
 export type FeatureCard = ({ art: FeatureArtKind } | { icon: IconName }) & {
   title: string;
   text: string;
@@ -18,6 +26,7 @@ export type ConnectorCard = ({ kind: ConnectorKind } | { id: string; icon: IconN
   title: string;
   badge: string;
   text: string;
+  link: DocsLink;
 };
 
 export interface Screen {
@@ -71,7 +80,7 @@ export interface InstallMethod {
   label: string;
   summary: string;
   commands?: string[];
-  link: RepoLink | { label: string; href: string };
+  link: ExternalLink;
 }
 
 /** Copy of one locale. Inline `code` in backticks is rendered in mono; everything else is text. */
@@ -132,7 +141,7 @@ export interface Messages {
     lead: string;
     arch: ArchLabels;
     facts: string[];
-    link: RepoLink;
+    link: RepoLink | DocsLink;
   };
   install: {
     eyebrow: string;
@@ -148,12 +157,12 @@ export interface Messages {
     steps: readonly [SetupStep, SetupStep, SetupStep, SetupStep];
     result: { title: string; text: string };
     screen: { label: string; alt: string };
-    link: RepoLink;
+    link: RepoLink | DocsLink;
   };
   docs: {
     title: string;
     note?: string;
-    groups: { title: string; links: RepoLink[] }[];
+    groups: { title: string; links: (RepoLink | DocsLink)[] }[];
   };
   footer: {
     license: string;

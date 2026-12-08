@@ -3,8 +3,17 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { ru } from "../src/messages/ru.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
-import { REPO_URL, SITE_URL } from "../src/site.ts";
+import { DOCS_URL, REPO_URL, SITE_URL } from "../src/site.ts";
 import { themeScript } from "../src/theme.ts";
+import {
+  collectDocsPages,
+  type DocsValidationContext,
+  isIgnoredMintlifyPage,
+  isTrackedDocsFile,
+  readDocsConfig,
+  validateDocsRedirects,
+  validateDocsUrl,
+} from "./docs-links.ts";
 
 interface Ref {
   page: string;
@@ -389,6 +398,23 @@ async function siteCheck(
   if (!isFile(robotsPath)) errors.push("dist/robots.txt is missing");
 
   const tracked = trackedFiles();
+  const docsConfig = readDocsConfig(repoRoot);
+  const docsPageList = collectDocsPages(docsConfig);
+  const docsPages = new Set(docsPageList);
+  const docsCtx: DocsValidationContext = {
+    docsOrigin: DOCS_URL,
+    configuredPages: docsPages,
+    tracked,
+    root: repoRoot,
+  };
+  for (const page of docsPageList) {
+    if (isIgnoredMintlifyPage(page)) {
+      errors.push(`docs/docs.json: page "${page}" uses an ignored Mintlify basename`);
+    } else if (!isTrackedDocsFile(`docs/${page}.md`, tracked, repoRoot)) {
+      errors.push(`docs/docs.json: docs/${page}.md is missing or not tracked`);
+    }
+  }
+  errors.push(...validateDocsRedirects(docsConfig.redirects, docsCtx));
   const trackedDirs = new Set(
     [...tracked].flatMap((f) => f.split("/").map((_, i, parts) => parts.slice(0, i).join("/"))),
   );
@@ -412,6 +438,14 @@ async function siteCheck(
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(own)) {
       if (ref.resource) {
         errors.push(`${where}: ${ref.url} loads a resource from another site`);
+        continue;
+      }
+      const parsedDocsUrl = URL.parse(own);
+      if (parsedDocsUrl && parsedDocsUrl.origin === DOCS_URL) {
+        const docsError = validateDocsUrl(own, docsCtx);
+        if (docsError) {
+          errors.push(`${where}: ${ref.url} ${docsError}`);
+        }
         continue;
       }
       const repo = own.match(REPO_FILE_RE);

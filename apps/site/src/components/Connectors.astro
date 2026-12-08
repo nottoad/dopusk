@@ -1,6 +1,7 @@
 ---
 import { connectorMark } from "@dopusk/ui/art";
 import type { Messages } from "../messages/types.ts";
+import { docsUrl } from "../site.ts";
 import Icon from "./Icon.astro";
 import InlineCode from "./InlineCode.astro";
 import SectionHeading from "./SectionHeading.astro";
@@ -28,6 +29,7 @@ const { connectors } = Astro.props;
           </div>
           <h3 class="site-h3">{connector.title}</h3>
           <p class="site-tx"><InlineCode text={connector.text} /></p>
+          <p class="site-link-row"><a class="site-link" href={docsUrl(connector.link.docs)} aria-label={`${connector.title}: ${connector.link.label}`}>{connector.link.label}</a></p>
         </article>
       ))}
     </div>

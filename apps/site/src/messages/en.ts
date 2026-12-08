@@ -190,12 +190,14 @@ export const en = {
         title: "Keycloak",
         badge: "Available",
         text: "Groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.",
+        link: { label: "Guide", docs: "INSTALL#2-keycloak-realm" },
       },
       {
         kind: "gitlab",
         title: "GitLab",
         badge: "Available",
         text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
+        link: { label: "Guide", docs: "INSTALL#3-gitlab-token" },
       },
       {
         id: "github",
@@ -203,6 +205,7 @@ export const en = {
         title: "GitHub",
         badge: "Available",
         text: "Scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import.",
+        link: { label: "Guide", docs: "INSTALL#github" },
       },
       {
         id: "google-workspace",
@@ -210,6 +213,7 @@ export const en = {
         title: "Google Workspace",
         badge: "Available",
         text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
+        link: { label: "Guide", docs: "INSTALL#google-workspace" },
       },
       {
         id: "postgres",
@@ -217,6 +221,7 @@ export const en = {
         title: "PostgreSQL",
         badge: "Available",
         text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked.",
+        link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
       },
       {
         id: "kubernetes",
@@ -224,6 +229,7 @@ export const en = {
         title: "Kubernetes",
         badge: "Available",
         text: "Scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and admission policy.",
+        link: { label: "Guide", docs: "INSTALL#connecting-a-kubernetes-cluster" },
       },
       {
         id: "tailscale",
@@ -231,6 +237,7 @@ export const en = {
         title: "Tailscale",
         badge: "Available",
         text: "Scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.",
+        link: { label: "Guide", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
         id: "headscale",
@@ -238,6 +245,7 @@ export const en = {
         title: "Headscale",
         badge: "Available",
         text: "Scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.",
+        link: { label: "Guide", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
         id: "ssh-ca",
@@ -245,6 +253,7 @@ export const en = {
         title: "SSH certificates",
         badge: "Available",
         text: "Short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.",
+        link: { label: "Guide", docs: "INSTALL#connecting-an-ssh-certificate-authority" },
       },
       {
         id: "vpn",
@@ -252,12 +261,14 @@ export const en = {
         title: "WireGuard / AmneziaWG",
         badge: "Available",
         text: "Peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.",
+        link: { label: "Guide", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
       },
       {
         kind: "kit",
         title: "Connector kit",
         badge: "Extensible",
         text: "Write idempotent connectors for additional systems without touching request, approval or audit logic.",
+        link: { label: "Architecture", docs: "ARCHITECTURE#5-connectors-and-the-connector-kit" },
       },
     ],
   },
@@ -294,7 +305,7 @@ export const en = {
       "State change, audit entry and outbox job commit in one transaction.",
       "By default, `worker` sends one anonymous usage report a day with the version and size ranges. Turn it off in Settings or with `DOPUSK_TELEMETRY=off`.",
     ],
-    link: { label: "Read the architecture guide", path: "docs/ARCHITECTURE.md" },
+    link: { label: "Read the architecture guide", docs: "ARCHITECTURE" },
   },
   install: {
     eyebrow: "Install",
@@ -344,7 +355,7 @@ export const en = {
           "  --version <version> \\",
           "  -f values.yaml",
         ],
-        link: { label: "Kubernetes installation guide", path: "docs/INSTALL.md" },
+        link: { label: "Kubernetes installation guide", docs: "INSTALL" },
       },
     ],
   },
@@ -378,28 +389,28 @@ export const en = {
       label: "Initial setup",
       alt: "dopusk web panel: initial setup wizard with four completed steps and a summary of what is set up",
     },
-    link: { label: "Initial setup guide", path: "docs/ADMIN.md#initial-setup" },
+    link: { label: "Initial setup guide", docs: "ADMIN#initial-setup" },
   },
   docs: {
     title: "Documentation",
     groups: [
-      { title: "Use", links: [{ label: "User guide", path: "docs/USER.md" }] },
+      { title: "Use", links: [{ label: "User guide", docs: "USER" }] },
       {
         title: "Operate",
         links: [
-          { label: "Administrator guide", path: "docs/ADMIN.md" },
-          { label: "Installation", path: "docs/INSTALL.md" },
-          { label: "Usage reports", path: "docs/TELEMETRY.md" },
-          { label: "Adoption", path: "docs/ADOPTION.md" },
-          { label: "Runbooks", path: "docs/runbooks/" },
+          { label: "Administrator guide", docs: "ADMIN" },
+          { label: "Installation", docs: "INSTALL" },
+          { label: "Usage reports", docs: "TELEMETRY" },
+          { label: "Adoption", docs: "ADOPTION" },
+          { label: "Runbooks", docs: "runbooks" },
         ],
       },
       {
         title: "Develop",
         links: [
-          { label: "Architecture", path: "docs/ARCHITECTURE.md" },
-          { label: "API", path: "docs/API.md" },
-          { label: "MCP", path: "docs/MCP.md" },
+          { label: "Architecture", docs: "ARCHITECTURE" },
+          { label: "API", docs: "API" },
+          { label: "MCP", docs: "MCP" },
           { label: "Contributing", path: "CONTRIBUTING.md" },
         ],
       },
