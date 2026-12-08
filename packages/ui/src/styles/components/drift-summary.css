@@ -1,0 +1,87 @@
+@layer components {
+  .drift-sys-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--size-320), 1fr));
+    gap: var(--size-12);
+    padding: var(--size-16);
+  }
+
+  .drift-sys-card {
+    min-width: 0;
+    padding: var(--size-12);
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-8);
+    background: var(--sunken);
+    border-radius: var(--radius-sm);
+  }
+
+  .drift-sys-card .sys {
+    background: var(--card);
+  }
+
+  .drift-sys-card .sys > svg > rect:first-child {
+    fill: var(--card);
+  }
+
+  .drift-sys-head {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--size-8);
+  }
+
+  .drift-sys-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .drift-sys-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-8);
+  }
+
+  .drift-sys-run {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4);
+  }
+
+  .drift-sys-bar {
+    width: 100%;
+    height: var(--size-4);
+    border-radius: var(--size-2);
+    background: var(--line);
+    overflow: hidden;
+  }
+
+  .drift-sys-bar-fill {
+    display: block;
+    width: var(--drift-bar-width, 0%);
+    height: 100%;
+    border-radius: var(--size-2);
+    background: var(--ink);
+  }
+
+  .drift-sys-bar-fill.now {
+    background: var(--accent);
+  }
+
+  .drift-sys-bar-fill.warn {
+    background: var(--warn);
+  }
+
+  .drift-sys-bar-fill.err {
+    background: var(--err);
+  }
+
+  @variant app-mobile {
+    .drift-sys-grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--size-8);
+      padding: var(--size-12);
+    }
+  }
+}
