@@ -34,12 +34,12 @@ export const applicationMarkSchema = token(32, "invalid_application_mark");
 const applicationNameSchema = z
   .string({ error: "invalid_application_name" })
   .trim()
-  .min(1, "invalid_application_name")
-  .max(120, "invalid_application_name")
+  .min(1, { error: "invalid_application_name", abort: true })
+  .max(120, { error: "invalid_application_name", abort: true })
   .refine((value) => validText(value), { error: "invalid_application_name" });
 const applicationDescriptionSchema = z
   .string({ error: "invalid_application_description" })
-  .max(1000, "invalid_application_description")
+  .max(1000, { error: "invalid_application_description", abort: true })
   .refine((value) => validText(value, true), { error: "invalid_application_description" });
 
 export const applicationSummarySchema = z.object({
@@ -85,7 +85,9 @@ export const updateApplicationBodySchema = z
     mark: applicationMarkSchema.nullable().optional(),
     description: applicationDescriptionSchema.nullable().optional(),
   })
-  .refine((body) => Object.keys(body).length > 0, { error: "application_update_empty" });
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    error: "application_update_empty",
+  });
 export type UpdateApplicationBody = z.infer<typeof updateApplicationBodySchema>;
 
 export const bulkAssignApplicationBodySchema = z.object({
