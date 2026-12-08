@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { DB_APP_ROLE } from "@dopusk/config";
-import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
-import { grantAppRolePrivileges } from "../src/index";
+import { type DopuskDatabase, grantAppRolePrivileges } from "../src/index";
 import { down, up } from "../src/migrations/029_applications";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
