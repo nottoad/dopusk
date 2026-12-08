@@ -22,19 +22,25 @@ function validText(value: string, lineBreaks = false): boolean {
 export const applicationIdSchema = z.uuid();
 export type ApplicationId = z.infer<typeof applicationIdSchema>;
 
-export const applicationSlugSchema = z.string().min(1).max(64).regex(TOKEN);
-export const applicationMarkSchema = z.string().min(1).max(32).regex(TOKEN);
+function token(maxLength: number, error: string) {
+  return z
+    .string({ error })
+    .refine((value) => value.length <= maxLength && TOKEN.test(value), { error });
+}
+
+export const applicationSlugSchema = token(64, "invalid_application_slug");
+export const applicationMarkSchema = token(32, "invalid_application_mark");
 
 const applicationNameSchema = z
-  .string()
+  .string({ error: "invalid_application_name" })
   .trim()
-  .min(1)
-  .max(120)
-  .refine((value) => validText(value));
+  .min(1, "invalid_application_name")
+  .max(120, "invalid_application_name")
+  .refine((value) => validText(value), { error: "invalid_application_name" });
 const applicationDescriptionSchema = z
-  .string()
-  .max(1000)
-  .refine((value) => validText(value, true));
+  .string({ error: "invalid_application_description" })
+  .max(1000, "invalid_application_description")
+  .refine((value) => validText(value, true), { error: "invalid_application_description" });
 
 export const applicationSummarySchema = z.object({
   id: applicationIdSchema,
@@ -79,11 +85,11 @@ export const updateApplicationBodySchema = z
     mark: applicationMarkSchema.nullable().optional(),
     description: applicationDescriptionSchema.nullable().optional(),
   })
-  .refine((body) => Object.keys(body).length > 0);
+  .refine((body) => Object.keys(body).length > 0, { error: "application_update_empty" });
 export type UpdateApplicationBody = z.infer<typeof updateApplicationBodySchema>;
 
 export const bulkAssignApplicationBodySchema = z.object({
-  entitlementIds: z.array(positiveIdSchema).min(1),
+  entitlementIds: z.array(positiveIdSchema).min(1, "entitlements_required"),
   applicationId: applicationIdSchema.nullable(),
 });
 export type BulkAssignApplicationBody = z.infer<typeof bulkAssignApplicationBodySchema>;
