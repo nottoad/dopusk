@@ -51,4 +51,16 @@ export const metrics = {
   "metrics.errorTitle": "Could not load the report",
   "metrics.footerNote":
     "Before values are stored in the page address, so the comparison can be shared as a link.",
+  "metrics.kpi.aria": "Key figures",
+  "metrics.kpi.noBaseline": "No baseline",
+  "metrics.kpi.vsBaseline": "{delta} vs baseline",
+  "metrics.kpi.ratio": "{part} of {total}",
+  "metrics.kpi.catalogChanges": "Catalog changes: {count}",
+  "metrics.chart.durations": "Durations",
+  "metrics.chart.durationsEmpty": "No completed requests or revocations in this period",
+  "metrics.chart.driftEmpty": "No drift in this period",
+  "metrics.chart.driftAria": "Drift by week · Weeks: {weeks} · Drift items: {total}",
+  "metrics.chart.weekTitle":
+    "Week of {date} · extra access: {extra} · missing access: {missing} · group settings: {object}",
+  "metrics.chart.baselineTitle": "Before: {value}",
 } as const;

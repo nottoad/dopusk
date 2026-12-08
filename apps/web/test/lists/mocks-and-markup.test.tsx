@@ -109,7 +109,7 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
 
   it("keeps drift weeks in the default metrics period", async () => {
     renderWithBrowserMocks("/admin/metrics");
-    await screen.findByText("Request to grant");
+    await screen.findAllByText("Request to grant");
     expect(screen.queryByText("Week of 01/03/2027: extra access")).not.toBeNull();
   });
 

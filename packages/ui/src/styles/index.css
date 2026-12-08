@@ -28,6 +28,8 @@
 @import "./components/catalog-admin-table.css";
 @import "./components/catalog-groups.css";
 @import "./components/hierarchy-links.css";
+@import "./components/role-levels.css";
+@import "./components/metrics.css";
 @import "./components/import-tree.css";
 @import "./components/people-card-table.css";
 @import "./components/request-detail.css";
