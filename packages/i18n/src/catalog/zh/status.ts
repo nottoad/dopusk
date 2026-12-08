@@ -1,0 +1,20 @@
+export const status = {
+  // Status labels
+  "status.pending": "待审批",
+  "status.approved": "已批准",
+  "status.rejected": "已驳回",
+  "status.granting": "授予中",
+  "status.closing": "关闭中",
+  "status.granted": "已授予",
+  "status.revoking": "回收中",
+  "status.revoked": "已回收",
+  "status.autoRevokeOn": "将于 {date} 自动回收",
+  "status.notRevokedLabel": "未回收",
+  "status.cancelled": "已撤回",
+  "status.active": "有效",
+  "status.notGranted": "未授予",
+  "status.extensionPending": "延期待审批",
+  "status.levelChangePending": "级别变更待审批",
+  "status.awaitsYourDecision": "待您审批",
+  "status.approvalStep": "审批第 {step} 步，共 {total} 步",
+} as const;

@@ -1,0 +1,21 @@
+export const nav = {
+  // Shell & navigation
+  "nav.primaryAria": "主导航",
+  "nav.home": "首页",
+  "nav.myAccess": "我的权限",
+  "nav.catalog": "权限目录",
+  "nav.requests": "申请",
+  "nav.people": "人员",
+  "nav.group.owners": "负责人",
+  "nav.approvals": "审批",
+  "nav.group.admin": "管理",
+  "nav.setup": "初始设置",
+  "nav.onboarding": "入职配置",
+  "nav.reconciliation": "对账",
+  "nav.auditLog": "审计日志",
+  "nav.catalogAdmin": "权限目录管理",
+  "nav.usersRoles": "用户与角色",
+  "nav.systems": "系统",
+  "nav.settings": "设置",
+  "nav.metrics": "指标",
+} as const;
