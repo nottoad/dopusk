@@ -1,4 +1,8 @@
 import { type AppConfig, normalizeEmail, systemClock } from "@dopusk/config";
+import {
+  KEYCLOAK_CONNECTOR_TYPE,
+  keycloakDirectRolesSchema,
+} from "@dopusk/connector-keycloak/schema";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import type {
   AdminSettings,
@@ -23,6 +27,7 @@ import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
 import { type OutboxService, type OutboxTaskRecord, outboxIdempotencyKey } from "../outbox";
 import {
+  type ActiveAdminProtection,
   loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
@@ -211,6 +216,43 @@ async function assertNotProtectedAccountForEnforce(
   }
 }
 
+async function assertNotProtectedDirectRoleAccount(
+  trx: Transaction<DB>,
+  input: {
+    systemId: string;
+    account: { external_id: string; login: string | null; person_id: string | null };
+    connection?: Readonly<Record<string, unknown>>;
+    protectedAccounts?: readonly string[];
+    activeAdmins: ActiveAdminProtection;
+    personEmail?: string;
+  },
+): Promise<void> {
+  if (
+    input.account.person_id !== null &&
+    input.activeAdmins.adminPersonIds.has(input.account.person_id)
+  ) {
+    throw new AppError("conflict", "Protected accounts cannot be modified", {
+      reason: "protected_account",
+    });
+  }
+  const configuredProtected = Array.isArray(input.connection?.protectedAccounts)
+    ? input.connection.protectedAccounts.filter(
+        (value): value is string => typeof value === "string" && value.trim().length > 0,
+      )
+    : [];
+  await assertNotProtectedAccountForEnforce(trx, {
+    systemId: input.systemId,
+    targetAccount: input.account,
+    protectedAccounts: [
+      ...(input.protectedAccounts ?? []),
+      ...configuredProtected,
+      ...input.activeAdmins.adminEmails,
+    ],
+    connection: input.connection,
+    ...(input.personEmail !== undefined ? { extraEmails: [input.personEmail] } : {}),
+  });
+}
+
 async function acceptDriftAttempt(
   db: DopuskDatabase,
   admin: ReturnType<typeof requireDriftAdmin>,
@@ -318,6 +360,11 @@ async function acceptDriftAttempt(
       if (drift.kind === "account") {
         throw new AppError("conflict", "Account state drift cannot be accepted", {
           reason: "account_not_acceptable",
+        });
+      }
+      if (drift.kind === "direct_role") {
+        throw new AppError("conflict", "Direct role drift cannot be accepted", {
+          reason: "direct_role_not_acceptable",
         });
       }
       if (drift.kind !== "extra" || !entitlement) {
@@ -714,8 +761,52 @@ export async function enforceDrift(
           });
         }
       } else if (drift.kind === "direct_role") {
-        throw new AppError("conflict", "Direct role drift enforcement is not supported yet", {
-          reason: "account_action_not_supported",
+        if (!account) {
+          throw new AppError("conflict", "Drift item has no external account", {
+            reason: "no_external_account",
+          });
+        }
+        const connection = findSystemConnection(
+          options.config.systems,
+          system.code,
+          system.connector_type,
+        );
+        const parsedDirectRoles =
+          system.connector_type === KEYCLOAK_CONNECTOR_TYPE
+            ? keycloakDirectRolesSchema.safeParse(connection?.directRoles)
+            : undefined;
+        if (
+          system.connector_type !== KEYCLOAK_CONNECTOR_TYPE ||
+          (parsedDirectRoles?.success && parsedDirectRoles.data.mode === "ignore")
+        ) {
+          throw new AppError("conflict", "Direct role drift enforcement is not supported", {
+            reason: "account_action_not_supported",
+          });
+        }
+        const [personRow, activeAdmins] = await Promise.all([
+          account.person_id !== null
+            ? trx
+                .selectFrom("person")
+                .select(["email"])
+                .where("id", "=", account.person_id)
+                .executeTakeFirst()
+            : Promise.resolve(undefined),
+          loadActiveAdminProtection(trx, clock.now(), {
+            bootstrapAdmin: options.config.bootstrapAdmin,
+          }),
+        ]);
+        const schemas = options.schemas ?? {};
+        const schema = Object.hasOwn(schemas, system.code)
+          ? schemas[system.code]
+          : getConnectorSchema(system.connector_type, connection);
+        const personEmail = personRow?.email?.trim() || undefined;
+        await assertNotProtectedDirectRoleAccount(trx, {
+          systemId: system.id,
+          account,
+          connection,
+          protectedAccounts: schema?.membershipProtectedAccounts,
+          activeAdmins,
+          personEmail,
         });
       } else {
         const connection = findSystemConnection(
@@ -747,7 +838,7 @@ export async function enforceDrift(
       }
 
       const enqueueTask = () => {
-        if (drift.kind === "extra") {
+        if (drift.kind === "extra" || drift.kind === "direct_role") {
           return options.outbox.enqueue(trx, {
             operation: "resolve_drift",
             driftEventId: drift.id,
@@ -849,12 +940,12 @@ export async function enforceAccountDrift(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
-      // Lock open extra drift rows before external_account to match enforceDrift's lock order.
+      // Lock open extra and direct_role drift rows before external_account to match enforceDrift's lock order.
       const openDrifts = await trx
         .selectFrom("drift_event")
-        .select(["id", "entitlement_id", "last_error"])
+        .select(["id", "kind", "entitlement_id", "last_error"])
         .where("external_account_id", "=", id)
-        .where("kind", "=", "extra")
+        .where("kind", "in", ["extra", "direct_role"])
         .where("resolved_at", "is", null)
         .orderBy("id", "asc")
         .forUpdate()
@@ -896,6 +987,10 @@ export async function enforceAccountDrift(
         connection,
       });
 
+      const directRolesIgnored =
+        system.connector_type === KEYCLOAK_CONNECTOR_TYPE &&
+        keycloakDirectRolesSchema.safeParse(connection?.directRoles).data?.mode === "ignore";
+
       let systemOpenDrifts = openDrifts;
       if (openDrifts.length > 0) {
         const entIds = [
@@ -913,9 +1008,34 @@ export async function enforceAccountDrift(
                 .execute()
             : [];
         const systemEntSet = new Set(systemEnts.map((row) => row.id));
-        systemOpenDrifts = openDrifts.filter(
-          (row) => row.entitlement_id !== null && systemEntSet.has(row.entitlement_id),
+        systemOpenDrifts = openDrifts.filter((row) =>
+          row.kind === "direct_role"
+            ? system.connector_type === KEYCLOAK_CONNECTOR_TYPE && !directRolesIgnored
+            : row.entitlement_id !== null && systemEntSet.has(row.entitlement_id),
         );
+      }
+
+      if (systemOpenDrifts.some((row) => row.kind === "direct_role")) {
+        const [personRow, activeAdmins] = await Promise.all([
+          account.person_id !== null
+            ? trx
+                .selectFrom("person")
+                .select(["email"])
+                .where("id", "=", account.person_id)
+                .executeTakeFirst()
+            : Promise.resolve(undefined),
+          loadActiveAdminProtection(trx, clock.now(), {
+            bootstrapAdmin: options.config.bootstrapAdmin,
+          }),
+        ]);
+        await assertNotProtectedDirectRoleAccount(trx, {
+          systemId: system.id,
+          account,
+          connection,
+          protectedAccounts: schema?.membershipProtectedAccounts,
+          activeAdmins,
+          personEmail: personRow?.email?.trim() || undefined,
+        });
       }
 
       if (systemOpenDrifts.length === 0) {
@@ -995,12 +1115,12 @@ export async function removeDisabledUnlinkedAccountAccess(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
-      // Lock open extra drift rows before external_account to match enforceDrift's lock order.
+      // Lock open extra and direct_role drift rows before external_account to match enforceDrift's lock order.
       const openDrifts = await trx
         .selectFrom("drift_event")
-        .select(["id", "entitlement_id", "last_error"])
+        .select(["id", "kind", "entitlement_id", "last_error"])
         .where("external_account_id", "=", id)
-        .where("kind", "=", "extra")
+        .where("kind", "in", ["extra", "direct_role"])
         .where("resolved_at", "is", null)
         .orderBy("id", "asc")
         .forUpdate()
@@ -1127,8 +1247,10 @@ export async function removeDisabledUnlinkedAccountAccess(
                 .execute()
             : [];
         const systemEntSet = new Set(systemEnts.map((row) => row.id));
-        systemOpenDrifts = openDrifts.filter(
-          (row) => row.entitlement_id !== null && systemEntSet.has(row.entitlement_id),
+        systemOpenDrifts = openDrifts.filter((row) =>
+          row.kind === "direct_role"
+            ? true
+            : row.entitlement_id !== null && systemEntSet.has(row.entitlement_id),
         );
       }
 

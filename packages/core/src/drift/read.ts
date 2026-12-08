@@ -1,5 +1,9 @@
 import { type AppConfig, getEffectiveSystemCeiling, redactSecrets } from "@dopusk/config";
 import {
+  KEYCLOAK_CONNECTOR_TYPE,
+  keycloakDirectRolesSchema,
+} from "@dopusk/connector-keycloak/schema";
+import {
   type ConnectorErrorReason,
   connectorErrorReasonSchema,
   DEFAULT_LIST_LIMIT,
@@ -33,7 +37,7 @@ import {
   isAccountMissingInSnapshot,
   hasAccountDirectory as systemHasAccountDirectory,
 } from "../external-accounts/snapshot-presence";
-import { parseDriftDetails } from "../reconcile";
+import { detectDefaultRoleCatalogRolesBySystem, parseDriftDetails } from "../reconcile";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { requireDriftAdmin } from "./access";
 
@@ -298,20 +302,44 @@ function resolveAccountSourceState(
 async function loadOpenExtraCounts(
   db: DriftDb,
   accountIds: readonly string[],
+  config: AppConfig,
 ): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
   if (accountIds.length === 0) {
     return counts;
   }
+  const ignoredDirectRoleSystemCodes = config.systems
+    .filter(
+      (sys) =>
+        sys.type === KEYCLOAK_CONNECTOR_TYPE &&
+        keycloakDirectRolesSchema.safeParse(sys.connection?.directRoles).data?.mode === "ignore",
+    )
+    .map((sys) => sys.code);
+
   const rows = await db
     .selectFrom("drift_event")
     .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
-    .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .leftJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
     .select(["drift_event.external_account_id", (eb) => eb.fn.countAll<string>().as("cnt")])
-    .where("drift_event.kind", "=", "extra")
     .where("drift_event.resolved_at", "is", null)
     .where("drift_event.external_account_id", "in", [...accountIds])
-    .whereRef("entitlement.system_id", "=", "external_account.system_id")
+    .where((eb) => {
+      const directRoleCond =
+        ignoredDirectRoleSystemCodes.length > 0
+          ? eb.and([
+              eb("drift_event.kind", "=", "direct_role"),
+              eb("target_system.code", "not in", ignoredDirectRoleSystemCodes),
+            ])
+          : eb("drift_event.kind", "=", "direct_role");
+      return eb.or([
+        eb.and([
+          eb("drift_event.kind", "=", "extra"),
+          eb("entitlement.system_id", "=", eb.ref("external_account.system_id")),
+        ]),
+        directRoleCond,
+      ]);
+    })
     .groupBy("drift_event.external_account_id")
     .execute();
   for (const row of rows) {
@@ -624,7 +652,11 @@ export async function loadDriftItemById(
     return undefined;
   }
   const accountId = row.extra_account_id ?? row.grant_account_id;
-  const openExtraCounts = await loadOpenExtraCounts(db, accountId !== null ? [accountId] : []);
+  const openExtraCounts = await loadOpenExtraCounts(
+    db,
+    accountId !== null ? [accountId] : [],
+    config,
+  );
   return mapDriftRow(row, callerPersonId, config, openExtraCounts);
 }
 
@@ -701,7 +733,7 @@ export async function listDrift(
         .filter((id): id is string => id !== null),
     ),
   ];
-  const openExtraCounts = await loadOpenExtraCounts(db, accountIds);
+  const openExtraCounts = await loadOpenExtraCounts(db, accountIds, options.config);
 
   return {
     items: page.map((row) => mapDriftRow(row, admin.personId, options.config, openExtraCounts)),
@@ -779,16 +811,20 @@ export async function getReconcileSummary(
 
   const dbSystems = await db
     .selectFrom("target_system")
-    .select(["id", "code", "name", "mark", "icon_at"])
+    .select(["id", "code", "name", "mark", "icon_at", "connector_type"])
     .execute();
   const dbByCode = new Map(dbSystems.map((row) => [row.code, row]));
   const systemIds = dbSystems.map((row) => row.id);
+  const keycloakSystemIds = dbSystems
+    .filter((row) => row.connector_type === KEYCLOAK_CONNECTOR_TYPE)
+    .map((row) => row.id);
 
   const lastRunBySystemId = new Map<string, ReconcileRun>();
   const openCountBySystemId = new Map<string, number>();
+  let defaultRoleCatalogRolesBySystem = new Map<string, string[]>();
 
   if (systemIds.length > 0) {
-    const [lastRunRows, openCountRows] = await Promise.all([
+    const [lastRunRows, openCountRows, detectedDefaultRoleCatalogRoles] = await Promise.all([
       db
         .selectFrom("reconcile_run")
         .innerJoin("target_system", "target_system.id", "reconcile_run.system_id")
@@ -838,7 +874,10 @@ export async function getReconcileSummary(
           sql`coalesce(${sql.ref("entitlement.system_id")}, ${sql.ref("external_account.system_id")})`,
         )
         .execute(),
+      detectDefaultRoleCatalogRolesBySystem(db, keycloakSystemIds),
     ]);
+
+    defaultRoleCatalogRolesBySystem = detectedDefaultRoleCatalogRoles;
 
     for (const row of lastRunRows) {
       lastRunBySystemId.set(row.system_id, mapRunRow(row, secretValues));
@@ -855,6 +894,9 @@ export async function getReconcileSummary(
       ? await getSystemSnapshotMeta(db, dbRow.id)
       : { snapshotAt: null, snapshotMissing: true };
     const lastRun = dbRow ? lastRunBySystemId.get(dbRow.id) : undefined;
+    const defaultRoleCatalogRoles = dbRow
+      ? defaultRoleCatalogRolesBySystem.get(dbRow.id)
+      : undefined;
     const ceiling: ReconcileMode = getEffectiveSystemCeiling(
       system.reconcileCeiling,
       options.config.reconcileCeiling,
@@ -874,6 +916,9 @@ export async function getReconcileSummary(
       snapshotAt: meta.snapshotAt ? meta.snapshotAt.toISOString() : null,
       snapshotMissing: meta.snapshotMissing,
       openDriftCount: dbRow ? (openCountBySystemId.get(dbRow.id) ?? 0) : 0,
+      ...(defaultRoleCatalogRoles && defaultRoleCatalogRoles.length > 0
+        ? { defaultRoleCatalogRoles }
+        : {}),
     });
   }
 

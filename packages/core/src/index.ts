@@ -175,6 +175,8 @@ export {
   retryOffboarding,
   type SnapshotAccountMembership,
   supportsDirectRoleRemoval,
+  supportsTargetedDirectRoleRemoval,
+  type TargetedDirectRoleRemovalConnector,
 } from "./offboarding";
 export {
   checkOnboardingAvailability,
@@ -230,6 +232,7 @@ export {
   loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
+  parseDriftDetails,
   recordStartupReconcileCeilings,
   resolveEffectiveReconcileMode,
   runSystemReconcile,

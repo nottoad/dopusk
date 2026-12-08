@@ -235,7 +235,17 @@ enforcement:
   `default-roles-<realm>` and any configured default groups to every new user.
   Keep application and catalog roles out of `default-roles-<realm>` and default
   groups: dopusk never removes the realm default role, so roles placed there
-  reach every new user outside the catalog.
+  reach every new user outside the catalog. When an active catalog role is
+  identical to or nested inside `default-roles-<realm>`, **Reconciliation**
+  displays a warning banner listing those roles.
+- **Direct catalog role reconciliation:** under effective `enforce` (when
+  neither `systems[].reconcileCeiling` nor `DOPUSK_RECONCILE_CEILING` caps it to
+  `observe`), reconciliation automatically removes directly assigned catalog
+  roles—and directly assigned composite roles containing catalog roles—detected
+  on non-protected accounts unless `connection.directRoles.mode` is `ignore`,
+  while leaving unrelated non-catalog direct roles, `default-roles-<realm>`,
+  and `connection.directRoles.keep` untouched. In `observe`, use **Enforce** or
+  **Remove all access** in **Reconciliation**.
 - **External identity provider mappers:** OIDC and SAML identity provider
   mappers can re-assign direct roles or group memberships on every sign-in,
   restoring access right after dopusk revokes it. Limit IdP mappers to profile

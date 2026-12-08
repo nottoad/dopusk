@@ -32132,6 +32132,13 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 9007199254740991
+                          },
+                          "defaultRoleCatalogRoles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
                           }
                         },
                         "required": [
@@ -37735,6 +37742,7 @@
                   "missing_not_acceptable",
                   "object_not_acceptable",
                   "account_not_acceptable",
+                  "direct_role_not_acceptable",
                   "apply_not_supported",
                   "account_action_not_supported",
                   "level_not_allowed",

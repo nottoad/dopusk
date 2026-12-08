@@ -1847,18 +1847,7 @@ describe("Drift & Reconcile HTTP API", () => {
     });
   });
 
-  it("GET /api/drift?kind=direct_role returns structured directRoles and refuses accept/enforce in PR-19a", async () => {
-    const kcSystem = await db
-      .insertInto("target_system")
-      .values({
-        code: "keycloak-direct-api",
-        name: "Keycloak Direct API",
-        connector_type: "keycloak",
-        mark: 0,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-
+  it("GET /api/drift?kind=direct_role returns structured directRoles, refuses accept with direct_role_not_acceptable, enforces manually and in bulk, and reports defaultRoleCatalogRoles in summary", async () => {
     const person = await db
       .insertInto("person")
       .values({
@@ -1873,7 +1862,7 @@ describe("Drift & Reconcile HTTP API", () => {
     const account = await db
       .insertInto("external_account")
       .values({
-        system_id: kcSystem.id,
+        system_id: kcSystemId,
         external_id: "kc-direct-user-id",
         login: "kc.direct.user",
         person_id: person.id,
@@ -1881,26 +1870,41 @@ describe("Drift & Reconcile HTTP API", () => {
       .returning("id")
       .executeTakeFirstOrThrow();
 
-    await db
+    const extraEnt = await db
       .insertInto("entitlement")
       .values({
-        system_id: kcSystem.id,
-        code: "kc-viewer",
-        name: "KC Viewer",
+        system_id: kcSystemId,
+        code: "kc-viewer-direct-api",
+        name: "KC Viewer Direct API",
         external_ref: JSON.stringify({
-          object: "/kc-viewer",
-          realmRoles: ["app-viewer"],
+          object: "/kc-viewer-direct-api",
+          realmRoles: ["app-viewer", "default-roles-main"],
           clientRoles: [{ client: "sample-app", role: "reader" }],
         }),
         reconcile_mode: "observe",
       })
-      .execute();
+      .returning("id")
+      .executeTakeFirstOrThrow();
 
     await db
       .insertInto("external_object")
       .values([
         {
-          system_id: kcSystem.id,
+          system_id: kcSystemId,
+          kind: "role",
+          external_id: "realm:default-roles-main",
+          name: "default-roles-main",
+          attrs: JSON.stringify({
+            scope: "realm",
+            role: "default-roles-main",
+            composite: true,
+            isDefaultRole: true,
+            compositeRoles: ["realm:offline_access", "client:sample-app:reader"],
+          }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
           kind: "role",
           external_id: "realm:ops-bundle",
           name: "ops-bundle",
@@ -1913,7 +1917,16 @@ describe("Drift & Reconcile HTTP API", () => {
           seen_at: clock.now(),
         },
         {
-          system_id: kcSystem.id,
+          system_id: kcSystemId,
+          kind: "membership",
+          parent_external_id: "/kc-viewer-direct-api",
+          external_id: "kc-direct-user-id",
+          name: "kc.direct.user",
+          attrs: JSON.stringify({}),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: kcSystemId,
           kind: "account",
           external_id: "kc-direct-user-id",
           name: "kc.direct.user",
@@ -1928,7 +1941,7 @@ describe("Drift & Reconcile HTTP API", () => {
       ])
       .execute();
 
-    const reconcileRes = await runSystemReconcile(db, kcSystem.id, {
+    const reconcileRes = await runSystemReconcile(db, kcSystemId, {
       clock,
       ceiling: "observe",
       accountDirectory: "external",
@@ -1949,7 +1962,8 @@ describe("Drift & Reconcile HTTP API", () => {
     expect(item?.entitlement).toBeUndefined();
     expect({ ...item }).toMatchObject({
       kind: "direct_role",
-      system: { code: "keycloak-direct-api" },
+      system: { code: "keycloak" },
+      account: { openExtraCount: 2 },
       directRoles: {
         roles: ["realm:app-viewer", "realm:ops-bundle"],
         catalogRoles: ["client:sample-app:reader", "realm:app-viewer"],
@@ -1967,27 +1981,64 @@ describe("Drift & Reconcile HTTP API", () => {
     }
 
     const runsRes = await app.handle(
-      new Request("http://localhost/api/reconcile/runs?system=keycloak-direct-api"),
+      new Request("http://localhost/api/reconcile/runs?system=keycloak"),
     );
     expect(runsRes.status).toBe(200);
-    expect(await runsRes.json()).toMatchObject({
-      items: [{ directRoleFound: 1 }],
-    });
+    const runsBody = (await runsRes.json()) as { items: Array<{ directRoleFound?: number }> };
+    expect(runsBody.items[0]).toMatchObject({ directRoleFound: 1 });
+
+    const summaryRes = await app.handle(new Request("http://localhost/api/reconcile/summary"));
+    expect(summaryRes.status).toBe(200);
+    const summary = reconcileSummaryResponseSchema.parse(await summaryRes.json());
+    const kcSummary = summary.systems.find((s) => s.system.code === "keycloak");
+    expect(kcSummary?.defaultRoleCatalogRoles).toEqual([
+      "client:sample-app:reader",
+      "realm:default-roles-main",
+    ]);
 
     const acceptRes = await app.handle(
       new Request(`http://localhost/api/drift/${item.id}/accept`, { method: "POST" }),
     );
     expect(acceptRes.status).toBe(409);
     expect(errorEnvelopeSchema.parse(await acceptRes.json()).details?.reason).toBe(
-      "missing_not_acceptable",
+      "direct_role_not_acceptable",
     );
 
     const enforceRes = await app.handle(
       new Request(`http://localhost/api/drift/${item.id}/enforce`, { method: "POST" }),
     );
-    expect(enforceRes.status).toBe(409);
-    expect(errorEnvelopeSchema.parse(await enforceRes.json()).details?.reason).toBe(
-      "account_action_not_supported",
+    expect(enforceRes.status).toBe(202);
+    const enforceBody = taskAcceptedSchema.parse(await enforceRes.json());
+    const singleTask = await db
+      .selectFrom("outbox_task")
+      .select(["id", "operation", "drift_event_id", "requested_by"])
+      .where("id", "=", String(enforceBody.taskId))
+      .executeTakeFirstOrThrow();
+    if (actors.admin.kind !== "user") {
+      throw new Error("Expected admin actor to be a user");
+    }
+    expect(singleTask).toMatchObject({
+      operation: "resolve_drift",
+      drift_event_id: String(item.id),
+      requested_by: String(actors.admin.personId),
+    });
+
+    // Bulk enforce on the account covers both extra and direct_role drift items (reusing queued resolve_drift).
+    const bulkRes = await app.handle(
+      new Request(`http://localhost/api/drift/accounts/${account.id}/enforce`, { method: "POST" }),
     );
+    expect(bulkRes.status).toBe(202);
+    const bulkBody = driftEnforceAccountResponseSchema.parse(await bulkRes.json());
+    const extraDriftRow = await db
+      .selectFrom("drift_event")
+      .select("id")
+      .where("entitlement_id", "=", extraEnt.id)
+      .where("external_account_id", "=", account.id)
+      .where("kind", "=", "extra")
+      .executeTakeFirstOrThrow();
+    expect(bulkBody.tasks.map((t) => t.driftId).sort()).toEqual(
+      [Number(extraDriftRow.id), item.id].sort(),
+    );
+    expect(bulkBody.tasks.find((t) => t.driftId === item.id)?.taskId).toBe(enforceBody.taskId);
   });
 });

@@ -38,6 +38,8 @@ export const drift = {
   "drift.systems.openOne": "{count} drift item",
   "drift.systems.openFew": "{count} drift items",
   "drift.systems.openOther": "{count} drift items",
+  "drift.systems.defaultRoleCatalogWarning":
+    "{system}: the realm default role includes catalog roles ({roles}). New users receive them outside dopusk — remove them from the default role in {system}.",
 
   "drift.searchPlaceholder": "Access, account or person",
   "drift.searchAria": "Search drift items and runs",
@@ -115,6 +117,12 @@ export const drift = {
     "Access will be removed in {system} for {account}. dopusk has no such access — if it is needed, the person can send a request.",
   "drift.enforceExtra.confirm": "Remove access",
   "drift.enforceExtra.toast": "Enforced: {resource}",
+
+  "drift.enforceDirectRole.title": "Remove direct roles from {target}?",
+  "drift.enforceDirectRole.description":
+    "Direct catalog roles will be removed in {system} for {account}. Kept roles and the default role stay.",
+  "drift.enforceDirectRole.confirm": "Remove direct roles",
+  "drift.enforceDirectRole.toast": "Enforced: {target}",
 
   "drift.enforceAccount.title": "Remove all extra access for {account}?",
   "drift.enforceAccount.descriptionOne":

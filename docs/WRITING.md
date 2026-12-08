@@ -382,6 +382,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `already_resolved` | The drift item is already closed | Reconciliation |
 | `object_not_acceptable` | Restore group settings or edit them in the catalog. | Reconciliation |
 | `account_not_acceptable` | Account state drift cannot be accepted. | Reconciliation |
+| `direct_role_not_acceptable` | Direct role drift cannot be accepted. | Reconciliation |
 | `account_action_not_supported` | The system does not support this account action. | Reconciliation |
 | `apply_not_supported` | The system does not support applying catalog settings. | Reconciliation |
 | `missing_not_acceptable` | Only extra access can be accepted | Same |

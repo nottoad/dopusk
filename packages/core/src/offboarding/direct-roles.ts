@@ -1,4 +1,8 @@
-import type { Connector, ConnectorAccount } from "@dopusk/connector-kit";
+import type {
+  Connector,
+  ConnectorAccount,
+  TargetedDirectRoleRemovalResult,
+} from "@dopusk/connector-kit";
 import {
   type ConnectorErrorReason,
   connectorErrorReasonSchema,
@@ -26,6 +30,13 @@ export interface DirectRoleRemovalConnector extends Connector {
   removeAccountDirectRoles(account: ConnectorAccount): Promise<AccountDirectRoleRemoval>;
 }
 
+export interface TargetedDirectRoleRemovalConnector extends Connector {
+  removeDirectRoles(
+    account: ConnectorAccount,
+    roleKeys: readonly string[],
+  ): Promise<TargetedDirectRoleRemovalResult>;
+}
+
 export function supportsDirectRoleRemoval(
   connector: Connector,
 ): connector is DirectRoleRemovalConnector {
@@ -33,6 +44,15 @@ export function supportsDirectRoleRemoval(
     "removeAccountDirectRoles" in connector &&
     typeof (connector as { removeAccountDirectRoles?: unknown }).removeAccountDirectRoles ===
       "function"
+  );
+}
+
+export function supportsTargetedDirectRoleRemoval(
+  connector: Connector,
+): connector is TargetedDirectRoleRemovalConnector {
+  return (
+    "removeDirectRoles" in connector &&
+    typeof (connector as { removeDirectRoles?: unknown }).removeDirectRoles === "function"
   );
 }
 

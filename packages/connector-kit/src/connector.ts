@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { ConnectorErrorReason } from "./error";
 
 type ConnectorCapability =
   | "ensureAccount"
@@ -184,6 +185,21 @@ export type MutationResult =
   | { readonly result: "changed"; readonly details?: Readonly<Record<string, unknown>> }
   | { readonly result: "already" };
 
+export interface DirectRoleRemovalRemaining {
+  readonly role: string;
+  readonly reason: ConnectorErrorReason;
+}
+
+export interface DirectRoleRemovalResult {
+  readonly removedDirectRoles: readonly string[];
+  readonly remainingDirectRoles: readonly DirectRoleRemovalRemaining[];
+  readonly hasRetryableFailure: boolean;
+}
+
+export interface TargetedDirectRoleRemovalResult extends DirectRoleRemovalResult {
+  readonly result: "changed" | "already";
+}
+
 export interface AccountResult {
   readonly result: "changed" | "already";
   readonly account: ConnectorAccount;
@@ -202,4 +218,8 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
+  removeDirectRoles?(
+    account: ConnectorAccount,
+    roleKeys: readonly string[],
+  ): Promise<TargetedDirectRoleRemovalResult>;
 }

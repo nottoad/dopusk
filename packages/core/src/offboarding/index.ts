@@ -5,6 +5,8 @@ export {
   type OffboardingDirectRoleSummary,
   type OffboardingRemainingDirectRole,
   supportsDirectRoleRemoval,
+  supportsTargetedDirectRoleRemoval,
+  type TargetedDirectRoleRemovalConnector,
 } from "./direct-roles";
 export {
   buildMembershipRevokeRef,

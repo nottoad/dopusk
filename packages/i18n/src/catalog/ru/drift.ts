@@ -38,6 +38,8 @@ export const drift = {
   "drift.systems.openOne": "{count}\u00a0расхождение",
   "drift.systems.openFew": "{count}\u00a0расхождения",
   "drift.systems.openOther": "{count}\u00a0расхождений",
+  "drift.systems.defaultRoleCatalogWarning":
+    "{system}: роль по\u00a0умолчанию в\u00a0области включает роли каталога ({roles}). Новые пользователи получают их\u00a0мимо dopusk\u00a0— уберите эти роли из\u00a0роли по\u00a0умолчанию в\u00a0{system}.",
 
   "drift.searchPlaceholder": "Доступ, учётка или сотрудник",
   "drift.searchAria": "Поиск расхождений и\u00a0прогонов",
@@ -116,6 +118,12 @@ export const drift = {
     "У\u00a0{account} в\u00a0{system} будет снято право. В\u00a0dopusk такого доступа нет\u00a0— если он нужен, сотрудник подаст заявку.",
   "drift.enforceExtra.confirm": "Снять право",
   "drift.enforceExtra.toast": "Приведено: {resource}",
+
+  "drift.enforceDirectRole.title": "Снять прямые роли у\u00a0{target}?",
+  "drift.enforceDirectRole.description":
+    "Прямые роли каталога будут сняты у\u00a0{account} в\u00a0{system}. Исключённые роли и\u00a0роль по\u00a0умолчанию останутся.",
+  "drift.enforceDirectRole.confirm": "Снять прямые роли",
+  "drift.enforceDirectRole.toast": "Приведено: {target}",
 
   "drift.enforceAccount.title": "Снять все лишние доступы у\u00a0{account}?",
   "drift.enforceAccount.descriptionOne":

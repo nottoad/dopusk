@@ -145,7 +145,7 @@ export function DriftItemsTable({
           const item = row.original;
           const isInProgress = Boolean(
             inFlightTasks[item.id] ||
-              (item.kind === "extra" &&
+              ((item.kind === "extra" || item.kind === "direct_role") &&
                 item.account?.id !== undefined &&
                 inFlightAccountTasks?.[item.account.id]),
           );
@@ -367,9 +367,6 @@ export function DriftItemsTable({
           header: () => t("drift.col.actions"),
           cell: ({ row }) => {
             const item = row.original;
-            if (item.kind === "direct_role") {
-              return null;
-            }
             if (item.isOwnAccount) {
               return (
                 <span className="row gap-ui-4">
@@ -382,7 +379,7 @@ export function DriftItemsTable({
             }
             if (
               inFlightTasks[item.id] ||
-              (item.kind === "extra" &&
+              ((item.kind === "extra" || item.kind === "direct_role") &&
                 item.account?.id !== undefined &&
                 inFlightAccountTasks?.[item.account.id])
             ) {
@@ -416,7 +413,7 @@ export function DriftItemsTable({
               );
             }
 
-            if (item.kind !== "extra") {
+            if (item.kind !== "extra" && item.kind !== "direct_role") {
               const action =
                 item.kind === "object" ? "drift.action.enforce" : "drift.action.grantAgain";
               return (
@@ -442,7 +439,7 @@ export function DriftItemsTable({
                       },
                     ]
                   : []),
-                ...(item.person && item.person.status !== "disabled"
+                ...(item.kind === "extra" && item.person && item.person.status !== "disabled"
                   ? [
                       {
                         id: "accept",
@@ -478,6 +475,46 @@ export function DriftItemsTable({
                     triggerLabel={t("common.moreActions")}
                     items={menuItems}
                   />
+                </span>
+              );
+            }
+
+            if (item.kind === "direct_role") {
+              const menuItems: PopoverMenuItem[] = [
+                ...(!item.person && item.account?.email?.trim()
+                  ? [
+                      {
+                        id: "link",
+                        label: t("drift.action.link"),
+                        onSelect: () => onLink(item),
+                      },
+                    ]
+                  : []),
+                ...(item.account && openExtraCount > 0
+                  ? [
+                      {
+                        id: "enforce-account",
+                        label: t("drift.action.removeAllAccess", { count: openExtraCount }),
+                        danger: true,
+                        onSelect: () => onEnforceAccount(item),
+                      },
+                    ]
+                  : []),
+              ];
+
+              return (
+                <span>
+                  <Button variant="secondary" size="sm" onClick={() => onEnforce(item)}>
+                    {t(hasError ? "common.retry" : "drift.action.enforce")}
+                  </Button>
+                  {menuItems.length > 0 ? (
+                    <PopoverMenu
+                      triggerVariant="icon"
+                      trigger={<MoreHorizontalIcon />}
+                      triggerLabel={t("common.moreActions")}
+                      items={menuItems}
+                    />
+                  ) : null}
                 </span>
               );
             }

@@ -58,7 +58,6 @@ export function shouldShowNextRunLabel(
   isInProgress: boolean,
 ): boolean {
   if (item.resolution || isInProgress) return false;
-  if (item.kind === "direct_role") return false;
   if (item.kind === "account" && item.accountState?.supported === false) return false;
   if (summary?.globalCeiling) return false;
   const sysSummary = summary?.systems.find((s) => s.system.code === item.system.code);
@@ -107,7 +106,7 @@ export function getAccountStateLabel(
 
 export function isDisabledUnlinkedAccount(item: DriftItem): boolean {
   return (
-    item.kind === "extra" &&
+    (item.kind === "extra" || item.kind === "direct_role") &&
     !item.person &&
     item.account !== undefined &&
     item.account.personId === undefined &&
@@ -125,7 +124,10 @@ export function getOpenExtraCountForAccount(item: DriftItem, items: readonly Dri
     return 1;
   }
   const visible = items.filter(
-    (entry) => entry.kind === "extra" && !entry.resolution && entry.account?.id === accountId,
+    (entry) =>
+      (entry.kind === "extra" || entry.kind === "direct_role") &&
+      !entry.resolution &&
+      entry.account?.id === accountId,
   ).length;
   return Math.max(1, visible);
 }
@@ -157,6 +159,7 @@ export function getAccountDriftActionKey(item: DriftItem): TranslationKey {
 export function getOwnAccountActionKey(item: DriftItem): TranslationKey {
   if (item.kind === "missing") return "drift.action.grantAgain";
   if (item.kind === "account") return getAccountDriftActionKey(item);
+  if (item.kind === "direct_role") return "drift.action.enforce";
   return "drift.action.accept";
 }
 

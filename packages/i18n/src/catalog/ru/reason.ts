@@ -250,6 +250,7 @@ export const reason = {
   "reason.auth.object_not_acceptable":
     "Приведите настройки группы или измените их в\u00a0каталоге.",
   "reason.auth.account_not_acceptable": "Расхождение состояния учётной записи нельзя принять.",
+  "reason.auth.direct_role_not_acceptable": "Расхождение по\u00a0прямым ролям нельзя принять.",
   "reason.auth.apply_not_supported":
     "Система не\u00a0поддерживает применение настроек из\u00a0каталога.",
   "reason.auth.account_action_not_supported":

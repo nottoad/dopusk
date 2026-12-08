@@ -329,7 +329,10 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     setLocalErrors((prev) => {
       const next = { ...prev };
       for (const entry of rawOpenItems) {
-        if (entry.kind === "extra" && entry.account?.id === accountId) {
+        if (
+          (entry.kind === "extra" || entry.kind === "direct_role") &&
+          entry.account?.id === accountId
+        ) {
           delete next[entry.id];
         }
       }
@@ -379,7 +382,10 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     setLocalErrors((prev) => {
       const next = { ...prev };
       for (const entry of rawOpenItems) {
-        if (entry.kind === "extra" && entry.account?.id === accountId) {
+        if (
+          (entry.kind === "extra" || entry.kind === "direct_role") &&
+          entry.account?.id === accountId
+        ) {
           next[entry.id] = errorCode;
         }
       }
@@ -404,16 +410,18 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
       toast.showSuccess(
         item.kind === "extra"
           ? t("drift.enforceExtra.toast", { resource: resourceName })
-          : item.kind === "object"
-            ? t("drift.enforceObject.toast", { resource: resourceName })
-            : item.kind === "account"
-              ? t(
-                  item.accountState?.expectedEnabled === false
-                    ? "drift.enforceAccountState.disableToast"
-                    : "drift.enforceAccountState.enableToast",
-                  { account: getAccountLabel(item) },
-                )
-              : t("drift.enforceMissing.toast", { resource: resourceName }),
+          : item.kind === "direct_role"
+            ? t("drift.enforceDirectRole.toast", { target: getAccountLabel(item) })
+            : item.kind === "object"
+              ? t("drift.enforceObject.toast", { resource: resourceName })
+              : item.kind === "account"
+                ? t(
+                    item.accountState?.expectedEnabled === false
+                      ? "drift.enforceAccountState.disableToast"
+                      : "drift.enforceAccountState.enableToast",
+                    { account: getAccountLabel(item) },
+                  )
+                : t("drift.enforceMissing.toast", { resource: resourceName }),
       );
     }
     void queryClient.invalidateQueries({ queryKey: driftKeys.all });

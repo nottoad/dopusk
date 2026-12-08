@@ -5,7 +5,7 @@ import {
   keycloakDirectRolesSchema,
   parseDirectRoleId,
 } from "@dopusk/connector-keycloak/schema";
-import type { DB, Json } from "@dopusk/db";
+import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import {
   loadActiveAdminProtection,
@@ -124,6 +124,115 @@ export function extractCatalogRoleKeys(externalRef: Json): string[] {
   return [...keys].sort();
 }
 
+function buildSnapshotRoleLookup(
+  snapshotRoleRows: ReadonlyArray<{ external_id: string; attrs: Json }>,
+): {
+  defaultRoleKeys: Set<string>;
+  compositeRolesByKey: Map<string, readonly string[]>;
+} {
+  const defaultRoleKeys = new Set<string>();
+  const compositeRolesByKey = new Map<string, readonly string[]>();
+  for (const row of snapshotRoleRows) {
+    const key = canonicalSnapshotRoleKey(row.external_id, row.attrs);
+    if (!isPlainRecord(row.attrs)) {
+      continue;
+    }
+    if (row.attrs.isDefaultRole === true) {
+      defaultRoleKeys.add(key);
+    }
+    if (Array.isArray(row.attrs.compositeRoles)) {
+      const children = [
+        ...new Set(
+          row.attrs.compositeRoles
+            .filter((value): value is string => typeof value === "string")
+            .map(normalizeRoleKey),
+        ),
+      ].sort();
+      if (children.length > 0) {
+        compositeRolesByKey.set(key, children);
+      }
+    }
+  }
+  return { defaultRoleKeys, compositeRolesByKey };
+}
+
+export async function detectDefaultRoleCatalogRolesBySystem(
+  db: DopuskDatabase | Transaction<DB>,
+  systemIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>();
+  if (systemIds.length === 0) {
+    return result;
+  }
+
+  const [entitlements, snapshotRoles] = await Promise.all([
+    db
+      .selectFrom("entitlement")
+      .select(["system_id", "external_ref"])
+      .where("system_id", "in", [...systemIds])
+      .where("retired_at", "is", null)
+      .execute(),
+    db
+      .selectFrom("external_object")
+      .select(["system_id", "external_id", "attrs"])
+      .where("system_id", "in", [...systemIds])
+      .where("kind", "=", "role")
+      .execute(),
+  ]);
+
+  const catalogRolesBySystem = new Map<string, Set<string>>();
+  for (const row of entitlements) {
+    const set = catalogRolesBySystem.get(row.system_id) ?? new Set<string>();
+    for (const key of extractCatalogRoleKeys(row.external_ref)) {
+      set.add(key);
+    }
+    catalogRolesBySystem.set(row.system_id, set);
+  }
+
+  const rolesBySystem = new Map<string, Array<{ external_id: string; attrs: Json }>>();
+  for (const row of snapshotRoles) {
+    const list = rolesBySystem.get(row.system_id) ?? [];
+    list.push({ external_id: row.external_id, attrs: row.attrs });
+    rolesBySystem.set(row.system_id, list);
+  }
+
+  for (const [systemId, catalogRoles] of catalogRolesBySystem) {
+    if (catalogRoles.size === 0) {
+      continue;
+    }
+    const systemRoles = rolesBySystem.get(systemId);
+    if (!systemRoles || systemRoles.length === 0) {
+      continue;
+    }
+    const { defaultRoleKeys, compositeRolesByKey } = buildSnapshotRoleLookup(systemRoles);
+    if (defaultRoleKeys.size === 0) {
+      continue;
+    }
+
+    const reachable = new Set<string>(defaultRoleKeys);
+    const queue = [...defaultRoleKeys];
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current) {
+        continue;
+      }
+      for (const child of compositeRolesByKey.get(current) ?? []) {
+        if (!reachable.has(child)) {
+          reachable.add(child);
+          queue.push(child);
+        }
+      }
+    }
+
+    const nestedCatalogRoles = [...reachable].filter((role) => catalogRoles.has(role)).sort();
+    if (nestedCatalogRoles.length > 0) {
+      result.set(systemId, nestedCatalogRoles);
+    }
+  }
+
+  return result;
+}
+
 export async function observeDirectRoleDrift(
   trx: Transaction<DB>,
   input: {
@@ -192,29 +301,7 @@ export async function observeDirectRoleDrift(
     loadActiveAdminProtection(trx, input.now),
   ]);
 
-  const defaultRoleKeys = new Set<string>();
-  const compositeRolesByKey = new Map<string, readonly string[]>();
-  for (const row of snapshotRoleRows) {
-    const key = canonicalSnapshotRoleKey(row.external_id, row.attrs);
-    if (!isPlainRecord(row.attrs)) {
-      continue;
-    }
-    if (row.attrs.isDefaultRole === true) {
-      defaultRoleKeys.add(key);
-    }
-    if (Array.isArray(row.attrs.compositeRoles)) {
-      const children = [
-        ...new Set(
-          row.attrs.compositeRoles
-            .filter((value): value is string => typeof value === "string")
-            .map(normalizeRoleKey),
-        ),
-      ].sort();
-      if (children.length > 0) {
-        compositeRolesByKey.set(key, children);
-      }
-    }
-  }
+  const { defaultRoleKeys, compositeRolesByKey } = buildSnapshotRoleLookup(snapshotRoleRows);
 
   const parsedKeep = keycloakDirectRolesSchema.shape.keep.safeParse(input.directRoles?.keep ?? []);
   const keepSet = new Set<string>(

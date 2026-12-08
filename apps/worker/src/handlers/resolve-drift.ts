@@ -1,11 +1,16 @@
 import type { AppConfig } from "@dopusk/config";
 import {
+  KEYCLOAK_CONNECTOR_TYPE,
+  keycloakDirectRolesSchema,
+} from "@dopusk/connector-keycloak/schema";
+import {
   CONNECTOR_ERROR_REASONS,
   type Connector,
   type ConnectorAccount,
   type ConnectorErrorReason,
   type ExternalRef,
   type MutationResult,
+  type TargetedDirectRoleRemovalResult,
 } from "@dopusk/connector-kit";
 import {
   type Actor,
@@ -15,12 +20,15 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isDriftAccountProtected,
+  loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   type OutboxFailureInfo,
   type OutboxRegistry,
+  parseDriftDetails,
   resolveEffectiveReconcileMode,
   snapshotGroupEnforceBlock,
+  supportsTargetedDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
 } from "@dopusk/core";
@@ -130,10 +138,12 @@ export function registerResolveDriftHandler(
         if (drift.resolved_at !== null) {
           return { status: "already_resolved", result: "noop" as const };
         }
-        if (drift.kind !== "extra") {
-          throw new TaskError("permanent", `Drift event ${drift.id} is not extra access`, {
-            code: "unknown",
-          });
+        if (drift.kind !== "extra" && drift.kind !== "direct_role") {
+          throw new TaskError(
+            "permanent",
+            `Drift event ${drift.id} kind "${drift.kind}" is not supported by resolve_drift`,
+            { code: "unknown" },
+          );
         }
 
         const currentTask = await trx
@@ -142,6 +152,305 @@ export function registerResolveDriftHandler(
           .where("id", "=", task.id)
           .executeTakeFirst();
         const requestedBy = currentTask !== undefined ? currentTask.requested_by : task.requestedBy;
+
+        if (drift.kind === "direct_role") {
+          const account =
+            drift.external_account_id !== null
+              ? await trx
+                  .selectFrom("external_account")
+                  .select(["id", "system_id", "external_id", "login", "person_id"])
+                  .where("id", "=", drift.external_account_id)
+                  .forUpdate()
+                  .executeTakeFirst()
+              : undefined;
+          if (!account) {
+            throw new TaskError("permanent", `Drift event ${drift.id} has no external account`, {
+              code: "account_missing",
+            });
+          }
+
+          const system = await trx
+            .selectFrom("target_system")
+            .select(["id", "code", "name", "connector_type"])
+            .where("id", "=", account.system_id)
+            .executeTakeFirstOrThrow();
+
+          const systemConfig = deps.config.systems.find((entry) => entry.code === system.code);
+          const connection =
+            systemConfig?.type === system.connector_type ? systemConfig.connection : undefined;
+          const schema = getConnectorSchema(system.connector_type, connection);
+          const parsedDirectRoles =
+            system.connector_type === KEYCLOAK_CONNECTOR_TYPE
+              ? keycloakDirectRolesSchema.safeParse(connection?.directRoles)
+              : undefined;
+          const directRolesIgnored =
+            system.connector_type !== KEYCLOAK_CONNECTOR_TYPE ||
+            (parsedDirectRoles?.success && parsedDirectRoles.data.mode === "ignore");
+
+          if (directRolesIgnored) {
+            if (requestedBy === null) {
+              await audit(
+                trx,
+                SYSTEM_ACTOR,
+                {
+                  action: AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
+                  objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                  objectId: Number(drift.id),
+                  details: {
+                    mode: "automatic",
+                    kind: "direct_role",
+                    skipReason: "direct_roles_ignored",
+                    operation: "resolve_drift",
+                    taskId: Number(task.id),
+                    systemCode: system.code,
+                    systemName: system.name,
+                  },
+                },
+                { clock: ctx.clock, secretValues },
+              );
+              return { status: "skipped", result: "noop" as const, reason: "direct_roles_ignored" };
+            }
+            throw new TaskError("permanent", "Direct role removal is disabled for this system", {
+              code: "unknown",
+            });
+          }
+
+          if (requestedBy === null) {
+            const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
+            const effective = resolveEffectiveReconcileMode({
+              entitlementMode: "enforce",
+              systemCeiling,
+              globalCeiling: deps.config.reconcileCeiling,
+            });
+            if (effective.mode !== "enforce") {
+              await audit(
+                trx,
+                SYSTEM_ACTOR,
+                {
+                  action: AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED,
+                  objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                  objectId: Number(drift.id),
+                  details: {
+                    mode: "automatic",
+                    kind: "direct_role",
+                    skipReason: effective.reason,
+                    operation: "resolve_drift",
+                    taskId: Number(task.id),
+                    systemCode: system.code,
+                    systemName: system.name,
+                    systemCeiling,
+                    effectiveMode: effective.mode,
+                    ...(deps.config.reconcileCeiling !== undefined
+                      ? { globalCeiling: deps.config.reconcileCeiling }
+                      : {}),
+                  },
+                },
+                { clock: ctx.clock, secretValues },
+              );
+              return { status: "skipped", result: "noop" as const, reason: effective.reason };
+            }
+          }
+
+          const [snapshotAccount, activeAdmins, person] = await Promise.all([
+            trx
+              .selectFrom("external_object")
+              .select("attrs")
+              .where("system_id", "=", system.id)
+              .where("kind", "=", "account")
+              .where("parent_external_id", "=", "")
+              .where("external_id", "=", account.external_id)
+              .executeTakeFirst(),
+            loadActiveAdminProtection(trx, now, {
+              bootstrapAdmin: deps.config.bootstrapAdmin,
+            }),
+            account.person_id !== null
+              ? trx
+                  .selectFrom("person")
+                  .select(["id", "login", "full_name", "email"])
+                  .where("id", "=", account.person_id)
+                  .executeTakeFirst()
+              : Promise.resolve(undefined),
+          ]);
+          const snapshotEmail = extractSnapshotEmail(snapshotAccount?.attrs);
+          const personEmail = person?.email?.trim() || undefined;
+          const configuredProtected = Array.isArray(connection?.protectedAccounts)
+            ? connection.protectedAccounts.filter(
+                (value): value is string => typeof value === "string" && value.trim().length > 0,
+              )
+            : [];
+          const protectedAccounts = [
+            ...(schema?.membershipProtectedAccounts ?? []),
+            ...configuredProtected,
+            ...activeAdmins.adminEmails,
+          ];
+          const isProtected =
+            (account.person_id !== null && activeAdmins.adminPersonIds.has(account.person_id)) ||
+            isDriftAccountProtected({
+              account,
+              snapshotAttrs: snapshotAccount?.attrs,
+              snapshotEmail,
+              protectedAccounts,
+              connection,
+            }) ||
+            (personEmail !== undefined &&
+              personEmail !== snapshotEmail &&
+              isDriftAccountProtected({
+                account,
+                snapshotAttrs: snapshotAccount?.attrs,
+                snapshotEmail: personEmail,
+                protectedAccounts,
+                connection,
+              }));
+          if (isProtected) {
+            throw new TaskError(
+              "permanent",
+              `Account "${account.login ?? account.external_id}" is protected`,
+              { code: "protected_account" },
+            );
+          }
+
+          let connector: Connector;
+          try {
+            connector = deps.resolveConnector(system.code);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            throw new TaskError("permanent", msg, { code: "unknown", cause: error });
+          }
+
+          if (!supportsTargetedDirectRoleRemoval(connector)) {
+            throw new TaskError(
+              "permanent",
+              `Connector "${system.code}" does not support targeted direct role removal`,
+              { code: "unknown" },
+            );
+          }
+
+          const connectorAccount: ConnectorAccount = {
+            externalId: account.external_id,
+            ...(account.login !== null ? { login: account.login } : {}),
+          };
+          const roleKeys = parseDriftDetails(drift.details).directRoles ?? [];
+
+          let removal: TargetedDirectRoleRemovalResult;
+          try {
+            const tokenIdentifiers = await readConnectorTokenIdentifiers(connector);
+            if (
+              tokenIdentifiers.length > 0 &&
+              matchesAccountIdentifierSet(
+                account,
+                snapshotEmail,
+                normalizeAccountIdentifiers(tokenIdentifiers),
+              )
+            ) {
+              throw new TaskError(
+                "permanent",
+                `Account "${account.login ?? account.external_id}" is protected`,
+                { code: "protected_account" },
+              );
+            }
+            removal = await connector.removeDirectRoles(connectorAccount, roleKeys);
+          } catch (error) {
+            if (error instanceof TaskError) {
+              throw error;
+            }
+            await deps.onSecretRejected?.(system.code, error);
+            toTaskError(error, secretValues);
+          }
+
+          if (removal.remainingDirectRoles.length > 0) {
+            const retryableReason = removal.hasRetryableFailure
+              ? (removal.remainingDirectRoles.find((entry) => entry.reason === "system_unavailable")
+                  ?.reason ?? "system_unavailable")
+              : (removal.remainingDirectRoles[0]?.reason ?? "unknown");
+            throw new TaskError(
+              removal.hasRetryableFailure ? "retryable" : "permanent",
+              `Failed to remove ${removal.remainingDirectRoles.length} direct role(s) for account "${account.login ?? account.external_id}"`,
+              {
+                code: retryableReason,
+                details: {
+                  ...(removal.removedDirectRoles.length > 0
+                    ? { removedDirectRoles: [...removal.removedDirectRoles] }
+                    : {}),
+                  remainingDirectRoles: removal.remainingDirectRoles.map((entry) => ({
+                    role: entry.role,
+                    reason: entry.reason,
+                  })),
+                },
+              },
+            );
+          }
+
+          await trx
+            .updateTable("drift_event")
+            .set({ resolved_at: now, resolution: "enforced", last_error: null })
+            .where("id", "=", drift.id)
+            .execute();
+
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+              objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+              objectId: Number(account.id),
+              details: {
+                operation: "resolve_drift",
+                kind: "direct_role",
+                result: removal.result,
+                systemCode: system.code,
+                accountId: Number(account.id),
+                externalId: account.external_id,
+                ...(account.login !== null ? { accountLogin: account.login } : {}),
+                ...(person ? { personId: Number(person.id) } : {}),
+                ...(removal.removedDirectRoles.length > 0
+                  ? { removedDirectRoles: [...removal.removedDirectRoles] }
+                  : {}),
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.DRIFT_RESOLVED,
+              objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+              objectId: Number(drift.id),
+              details: {
+                reason: "reconcile_enforced",
+                kind: "direct_role",
+                result: removal.result,
+                systemCode: system.code,
+                systemName: system.name,
+                accountId: Number(account.id),
+                externalId: account.external_id,
+                ...(account.login !== null ? { accountLogin: account.login } : {}),
+                ...(person
+                  ? {
+                      personId: Number(person.id),
+                      personLogin: person.login,
+                      personName: person.full_name,
+                    }
+                  : {}),
+                ...(removal.removedDirectRoles.length > 0
+                  ? { removedDirectRoles: [...removal.removedDirectRoles] }
+                  : {}),
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          return {
+            status: "enforced",
+            result: removal.result,
+            ...(removal.removedDirectRoles.length > 0
+              ? { removedDirectRoles: [...removal.removedDirectRoles] }
+              : {}),
+          };
+        }
 
         const entitlement = await trx
           .selectFrom("entitlement")

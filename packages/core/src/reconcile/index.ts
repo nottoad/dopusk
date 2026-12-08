@@ -4,6 +4,7 @@ export {
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
 } from "./account-state";
+export { detectDefaultRoleCatalogRolesBySystem } from "./direct-roles";
 export {
   type EffectiveReconcileMode,
   resolveEffectiveReconcileMode,
