@@ -901,6 +901,47 @@ describe("chart: GitLab scope", () => {
   });
 });
 
+describe("chart: GitLab oidcUidField", () => {
+  const gitlab = (connection: Values): Values => ({
+    code: "gitlab",
+    name: "GitLab",
+    type: "gitlab",
+    connection,
+    secrets: { tokenEnv: "DOPUSK_GITLAB_TOKEN" },
+  });
+  const withLogin = {
+    baseUrl: "https://git.example.com",
+    oidcProvider: "keycloak",
+    createAccounts: true,
+    oidcUidField: "login",
+  };
+
+  it("renders connection.oidcUidField into a connection the GitLab schema accepts", () => {
+    const config = renderedConfig(render({ systems: [gitlab(withLogin)] }));
+    expect(config).toMatchObject({ systems: [{ connection: withLogin }] });
+    expect(
+      connector("gitlab").connectionSchema.safeParse(config.systems[0]?.connection).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      "an unknown oidcUidField",
+      { ...withLogin, oidcUidField: "email" },
+      "/connection/oidcUidField",
+    ],
+    [
+      "oidcUidField without oidcProvider",
+      { baseUrl: "https://git.example.com", oidcUidField: "login" },
+      "/connection': missing property 'oidcProvider'",
+    ],
+  ])("rejects %s", (_case, connection, error) => {
+    const res = helm({ systems: [gitlab(connection)] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
+  });
+});
+
 describe("chart: VPN and Kubernetes systems", () => {
   // Framed like a PEM certificate: the schemas check the frame, not the key.
   const certificate = `-----BEGIN CERTIFICATE-----\n${"A".repeat(64)}\n${"B".repeat(62)}==\n-----END CERTIFICATE-----`;
