@@ -1,0 +1,833 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
+import type { PgBoss } from "pg-boss";
+import type { UserActor } from "../../src/auth";
+import { createOutbox, type OutboxService } from "../../src/index";
+import {
+  cancelRecertificationCampaign,
+  createRecertificationCampaign,
+  type DecideRecertificationItemBody,
+  decideRecertificationItem,
+  listRecertificationCampaigns,
+  listRecertificationTasks,
+  RECERTIFICATION_SETTING_KEYS,
+  readRecertificationSettings,
+  runRecertificationCheck,
+} from "../../src/recertification";
+
+const DAY_MS = 86_400_000;
+const NOW = "2026-12-08T10:00:00.000Z";
+
+type CampaignScope = Parameters<typeof createRecertificationCampaign>[2]["scope"];
+
+interface AuditEventRow {
+  action: string;
+  object_id: string | null;
+  actor_id: string | null;
+  details: Record<string, unknown>;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+describe("owner recertification", () => {
+  let tdb: TestDatabase;
+  let boss: PgBoss;
+  let outbox: OutboxService;
+  const clock = new ManualClock(NOW);
+
+  let adminId: string;
+  let admin: UserActor;
+  let itemOwner: UserActor;
+  let coOwner: UserActor;
+  let sysOwner: UserActor;
+  let outsider: UserActor;
+  let holderA: UserActor;
+
+  let sysId: string;
+  let otherSysId: string;
+  let e1: string;
+  let e2: string;
+  let e3: string;
+  let e9: string;
+  let emptyEntitlementId: string;
+  let grantA: string;
+  let grantB: string;
+  let grantCoOwner: string;
+  let grantAdmin: string;
+  let grantX: string;
+
+  async function setSettings(settings: {
+    enabled?: boolean;
+    periodDays?: number;
+    dueDays?: number;
+  }): Promise<void> {
+    const values = {
+      [RECERTIFICATION_SETTING_KEYS.enabled]: settings.enabled,
+      [RECERTIFICATION_SETTING_KEYS.periodDays]: settings.periodDays,
+      [RECERTIFICATION_SETTING_KEYS.dueDays]: settings.dueDays,
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) continue;
+      const serialized = JSON.stringify(value);
+      await tdb.ownerDb
+        .insertInto("setting")
+        .values({ key, value: serialized, revision: 1, updated_at: clock.now() })
+        .onConflict((oc) => oc.column("key").doUpdateSet({ value: serialized }))
+        .execute();
+    }
+  }
+
+  async function createPerson(login: string, fullName: string, role: "admin" | "user" = "user") {
+    const row = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login, full_name: fullName, email: `${login}@example.com` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const actor: UserActor = {
+      kind: "user",
+      userId: `u-${login}`,
+      personId: Number(row.id),
+      login,
+      role,
+    };
+    return { id: row.id, actor };
+  }
+
+  async function createGrant(
+    personId: string,
+    entitlementId: string,
+    status: "active" | "pending" | "revoked" = "active",
+  ): Promise<string> {
+    return (
+      await tdb.ownerDb
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entitlementId,
+          origin: "import",
+          status,
+          ...(status === "revoked" ? { revoked_at: clock.now(), revoke_reason: "expired" } : {}),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+  }
+
+  // A fresh holder with a grant of an item without item owners: the system owner decides it.
+  async function createSystemOwnerTask(): Promise<string> {
+    const holder = await createPerson(`recert.holder.${crypto.randomUUID()}`, "Fresh Holder");
+    return createGrant(holder.id, e2);
+  }
+
+  const createCampaign = (title: string, scope: CampaignScope) =>
+    createRecertificationCampaign(tdb.appDb, admin, { title, scope }, { clock });
+
+  async function itemIdOf(campaignId: number, grantId: string): Promise<number> {
+    const row = (
+      await sql<{ id: string }>`
+        SELECT id FROM recertification_item WHERE campaign_id = ${String(campaignId)} AND grant_id = ${grantId}
+      `.execute(tdb.appDb)
+    ).rows[0];
+    if (!row) throw new Error("Recertification item not found");
+    return Number(row.id);
+  }
+
+  const campaignGrantIds = async (campaignId: number): Promise<string[]> =>
+    (
+      await sql<{ grant_id: string }>`
+        SELECT grant_id FROM recertification_item WHERE campaign_id = ${String(campaignId)}
+      `.execute(tdb.appDb)
+    ).rows
+      .map((row) => row.grant_id)
+      .sort();
+
+  const decide = (
+    actor: UserActor,
+    itemId: number,
+    body: DecideRecertificationItemBody,
+    deps: OutboxService = outbox,
+  ) => decideRecertificationItem(tdb.appDb, actor, itemId, body, { clock, outbox: deps });
+
+  const tasks = (actor: UserActor, campaignId: number, query: object = {}) =>
+    listRecertificationTasks(tdb.appDb, actor, { campaignId, ...query });
+
+  const grantIds = async (actor: UserActor, campaignId: number): Promise<string[]> =>
+    (await tasks(actor, campaignId)).items.map((item) => String(item.grant.id));
+
+  const grantRow = (grantId: string) =>
+    tdb.appDb
+      .selectFrom("access_grant")
+      .select(["status", "revoke_reason"])
+      .where("id", "=", grantId)
+      .executeTakeFirstOrThrow();
+
+  const outboxTasks = (grantId: string) =>
+    tdb.appDb
+      .selectFrom("outbox_task")
+      .select(["operation", "grant_id", "status", "requested_by"])
+      .where("grant_id", "=", grantId)
+      .execute();
+
+  async function auditEvents(grantId: string): Promise<AuditEventRow[]> {
+    const rows = await tdb.appDb
+      .selectFrom("audit_event")
+      .select(["action", "object_id", "actor_id", "details"])
+      .where("object_type", "=", "access_grant")
+      .where("object_id", "=", grantId)
+      .orderBy("id")
+      .execute();
+    return rows.map((row) => ({
+      action: row.action,
+      object_id: row.object_id,
+      actor_id: row.actor_id,
+      details: isPlainRecord(row.details) ? row.details : {},
+    }));
+  }
+
+  async function campaignRow(campaignId: number) {
+    return (
+      await sql<{
+        status: string;
+        title: string;
+        scope_kind: string;
+        created_by_person_id: string | null;
+        due_at: Date;
+      }>`
+        SELECT status, title, scope_kind, created_by_person_id, due_at
+        FROM recertification_campaign WHERE id = ${String(campaignId)}
+      `.execute(tdb.appDb)
+    ).rows[0];
+  }
+
+  beforeAll(async () => {
+    tdb = await createTestDatabase();
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
+    boss = createApiBoss(tdb.appUrl);
+    boss.on("error", () => {});
+    await boss.start();
+    outbox = createOutbox({ boss });
+
+    const adminPerson = await createPerson("recert.admin", "Recert Admin", "admin");
+    const itemOwnerPerson = await createPerson("recert.item-owner", "Item Owner");
+    const coOwnerPerson = await createPerson("recert.co-owner", "Co Owner");
+    const sysOwnerPerson = await createPerson("recert.sys-owner", "System Owner");
+    const outsiderPerson = await createPerson("recert.outsider", "Outsider");
+    const holderAPerson = await createPerson("recert.holder.a", "Holder A");
+    const holderB = await createPerson("recert.holder.b", "Holder B");
+    const holderX = await createPerson("recert.holder.x", "Holder X");
+    const holderPending = await createPerson("recert.holder.pending", "Holder Pending");
+    adminId = adminPerson.id;
+    admin = adminPerson.actor;
+    itemOwner = itemOwnerPerson.actor;
+    coOwner = coOwnerPerson.actor;
+    sysOwner = sysOwnerPerson.actor;
+    outsider = outsiderPerson.actor;
+    holderA = holderAPerson.actor;
+
+    const system = async (code: string) =>
+      (
+        await tdb.ownerDb
+          .insertInto("target_system")
+          .values({ code, name: code, connector_type: "gitlab", mark: 0 })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    [sysId, otherSysId] = [await system("recert-sys"), await system("recert-other")];
+    const entitlement = async (systemId: string, code: string) =>
+      (
+        await tdb.ownerDb
+          .insertInto("entitlement")
+          .values({
+            system_id: systemId,
+            code,
+            name: `Access ${code}`,
+            external_ref: JSON.stringify({ object: `group:${code}` }),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    e1 = await entitlement(sysId, "recert-e1");
+    e2 = await entitlement(sysId, "recert-e2");
+    e3 = await entitlement(sysId, "recert-e3");
+    e9 = await entitlement(otherSysId, "recert-e9");
+    emptyEntitlementId = await entitlement(sysId, "recert-empty");
+
+    // Item owners override the system owner, who decides only items without another item owner.
+    await tdb.ownerDb
+      .insertInto("system_owner")
+      .values({ system_id: sysId, person_id: sysOwnerPerson.id })
+      .execute();
+    await tdb.ownerDb
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: e1, person_id: itemOwnerPerson.id },
+        { entitlement_id: e1, person_id: coOwnerPerson.id },
+        { entitlement_id: e3, person_id: itemOwnerPerson.id },
+        { entitlement_id: e3, person_id: coOwnerPerson.id },
+      ])
+      .execute();
+
+    grantA = await createGrant(holderAPerson.id, e1);
+    grantB = await createGrant(holderB.id, e2);
+    grantCoOwner = await createGrant(coOwnerPerson.id, e3);
+    grantAdmin = await createGrant(adminPerson.id, e2);
+    grantX = await createGrant(holderX.id, e9);
+    // Neither a pending nor a closed grant is active access.
+    await createGrant(holderPending.id, e1, "pending");
+    await createGrant(holderAPerson.id, e1, "revoked");
+  }, 60_000);
+
+  afterAll(async () => {
+    await boss.stop().catch(() => {});
+    await tdb.stop();
+  });
+
+  it("creates no campaign while recertification is disabled", async () => {
+    await expect(createCampaign("Q4", { kind: "all" })).rejects.toMatchObject({ code: "conflict" });
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual({
+      enabled: false,
+      createdCampaignId: null,
+    });
+    expect(
+      (await sql`SELECT count(*)::int AS count FROM recertification_campaign`.execute(tdb.appDb))
+        .rows,
+    ).toEqual([{ count: 0 }]);
+  });
+
+  it("runs the periodic check once per period", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const first = await runRecertificationCheck(tdb.appDb, { clock });
+    expect(first.enabled).toBe(true);
+    expect(first.createdCampaignId).not.toBeNull();
+    const firstId = Number(first.createdCampaignId);
+    expect(await campaignRow(firstId)).toEqual({
+      title: "2026-12-08",
+      scope_kind: "all",
+      status: "open",
+      created_by_person_id: null,
+      due_at: new Date("2026-12-22T10:00:00.000Z"),
+    });
+    expect(await campaignGrantIds(firstId)).toEqual(
+      [grantA, grantB, grantCoOwner, grantAdmin, grantX].sort(),
+    );
+
+    const notCreated = { enabled: true, createdCampaignId: null };
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
+    clock.advanceBy(89 * DAY_MS);
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
+    await cancelRecertificationCampaign(tdb.appDb, admin, firstId, { clock });
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
+
+    clock.advanceBy(DAY_MS);
+    const second = await runRecertificationCheck(tdb.appDb, { clock });
+    expect(second.createdCampaignId).not.toBeNull();
+    expect(second.createdCampaignId).not.toBe(first.createdCampaignId);
+    expect((await campaignRow(Number(second.createdCampaignId)))?.title).toBe("2027-03-08");
+    expect((await campaignRow(firstId))?.status).toBe("cancelled");
+    clock.set(NOW);
+
+    // An open campaign holds the period back, even once the period has passed.
+    clock.set("2027-06-06T10:00:00.000Z");
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
+    clock.set(NOW);
+
+    await setSettings({ periodDays: 0 });
+    expect(await readRecertificationSettings(tdb.appDb)).toEqual({
+      enabled: true,
+      periodDays: 90,
+      dueDays: 14,
+    });
+    await setSettings({ periodDays: 90 });
+  });
+
+  it("snapshots the active grants of the scope and closes a campaign without tasks", async () => {
+    const campaign = await createCampaign("  System review  ", {
+      kind: "system",
+      systemId: Number(sysId),
+    });
+    expect(campaign).toEqual({
+      id: campaign.id,
+      title: "System review",
+      scope: {
+        kind: "system",
+        systemId: Number(sysId),
+        systemCode: "recert-sys",
+        systemName: "recert-sys",
+      },
+      status: "open",
+      dueAt: "2026-12-22T10:00:00.000Z",
+      createdBy: { id: Number(adminId), login: "recert.admin", fullName: "Recert Admin" },
+      createdAt: NOW,
+      counts: { total: 4, pending: 4, confirmed: 0, revoked: 0, skipped: 0 },
+    });
+    expect(await campaignGrantIds(campaign.id)).toEqual(
+      [grantA, grantB, grantCoOwner, grantAdmin].sort(),
+    );
+
+    const empty = await createCampaign("Empty", {
+      kind: "entitlement",
+      entitlementId: Number(emptyEntitlementId),
+    });
+    expect(empty).toEqual({
+      id: empty.id,
+      title: "Empty",
+      scope: {
+        kind: "entitlement",
+        entitlementId: Number(emptyEntitlementId),
+        entitlementCode: "recert-empty",
+        entitlementName: "Access recert-empty",
+        systemId: Number(sysId),
+        systemCode: "recert-sys",
+        systemName: "recert-sys",
+      },
+      status: "completed",
+      dueAt: "2026-12-22T10:00:00.000Z",
+      createdBy: { id: Number(adminId), login: "recert.admin", fullName: "Recert Admin" },
+      createdAt: NOW,
+      completedAt: NOW,
+      counts: { total: 0, pending: 0, confirmed: 0, revoked: 0, skipped: 0 },
+    });
+
+    const create = (title: string, scope: CampaignScope, dueAt?: string) =>
+      createRecertificationCampaign(tdb.appDb, admin, { title, scope, dueAt }, { clock });
+    await expect(create("Past", { kind: "all" }, NOW)).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "dueAt" }] },
+    });
+    await expect(create("Past", { kind: "all" }, "not a date")).rejects.toMatchObject({
+      code: "validation",
+    });
+    await expect(createCampaign("   ", { kind: "all" })).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ path: "title" }] },
+    });
+    await expect(
+      createCampaign("Ghost", { kind: "system", systemId: 999_999 }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      createRecertificationCampaign(
+        tdb.appDb,
+        outsider,
+        { title: "Mine", scope: { kind: "all" } },
+        { clock },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+  });
+
+  it("shows each caller only the tasks that caller may decide", async () => {
+    const campaign = await createCampaign("Inbox", { kind: "all" });
+
+    expect((await grantIds(itemOwner, campaign.id)).sort()).toEqual([grantA, grantCoOwner].sort());
+    expect(await grantIds(coOwner, campaign.id)).toEqual([grantA]);
+    expect((await grantIds(sysOwner, campaign.id)).sort()).toEqual([grantB, grantAdmin].sort());
+    expect((await grantIds(admin, campaign.id)).sort()).toEqual(
+      [grantA, grantB, grantCoOwner, grantX].sort(),
+    );
+    expect((await tasks(outsider, campaign.id)).items).toEqual([]);
+    expect((await tasks(holderA, campaign.id)).items).toEqual([]);
+    await expect(listRecertificationTasks(tdb.appDb, null, {})).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
+
+    const found = (await tasks(itemOwner, campaign.id)).items.find(
+      (task) => String(task.grant.id) === grantA,
+    );
+    if (!found) throw new Error("Task not listed");
+    expect(found).toEqual({
+      id: found.id,
+      campaignId: campaign.id,
+      campaignTitle: "Inbox",
+      campaignDueAt: "2026-12-22T10:00:00.000Z",
+      status: "pending",
+      grant: { id: Number(grantA), status: "active", validFrom: found.grant.validFrom },
+      person: {
+        id: holderA.personId,
+        login: "recert.holder.a",
+        fullName: "Holder A",
+        kind: "employee",
+        status: "active",
+      },
+      entitlement: { id: Number(e1), code: "recert-e1", name: "Access recert-e1" },
+      system: { id: Number(sysId), code: "recert-sys", name: "recert-sys", mark: 0 },
+      createdAt: NOW,
+    });
+
+    const first = await tasks(admin, campaign.id, { limit: 2 });
+    expect(first.items).toHaveLength(2);
+    expect(first.nextCursor).toBeString();
+    const second = await tasks(admin, campaign.id, { limit: 2, cursor: first.nextCursor ?? "" });
+    expect(second.nextCursor).toBeNull();
+    expect([...first.items, ...second.items].map((task) => String(task.grant.id)).sort()).toEqual(
+      [grantA, grantB, grantCoOwner, grantX].sort(),
+    );
+    await expect(tasks(admin, campaign.id, { cursor: "not-a-cursor" })).rejects.toMatchObject({
+      code: "validation",
+    });
+    expect((await tasks(admin, campaign.id, { status: "confirmed" })).items).toEqual([]);
+  });
+
+  it("refuses a decision on the caller's own access or without the ownership", async () => {
+    const campaign = await createCampaign("Guard", { kind: "all" });
+    const own = await itemIdOf(campaign.id, grantCoOwner);
+    const adminOwn = await itemIdOf(campaign.id, grantAdmin);
+    const itemA = await itemIdOf(campaign.id, grantA);
+
+    const ownAccess = { code: "forbidden", details: { reason: "own_account" } };
+    await expect(decide(coOwner, own, { action: "confirm" })).rejects.toMatchObject(ownAccess);
+    await expect(decide(admin, adminOwn, { action: "revoke" })).rejects.toMatchObject(ownAccess);
+    const ownerRequired = { code: "forbidden", details: { reason: "owner_required" } };
+    await expect(decide(outsider, itemA, { action: "confirm" })).rejects.toMatchObject(
+      ownerRequired,
+    );
+    // A system owner does not decide an item that has other item owners.
+    await expect(decide(sysOwner, itemA, { action: "revoke" })).rejects.toMatchObject(
+      ownerRequired,
+    );
+    await expect(decide(holderA, itemA, { action: "confirm" })).rejects.toMatchObject(ownAccess);
+
+    expect((await tasks(admin, campaign.id)).items.map((task) => task.status)).toEqual([
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    expect(await grantRow(grantA)).toEqual({ status: "active", revoke_reason: null });
+    expect(await outboxTasks(grantA)).toEqual([]);
+    expect(await auditEvents(grantA)).toEqual([]);
+  });
+
+  it("records a confirmation with its decision in the audit log", async () => {
+    const campaign = await createCampaign("Confirm", { kind: "all" });
+    const itemA = await itemIdOf(campaign.id, grantA);
+    clock.set("2026-12-09T09:00:00.000Z");
+
+    const confirmed = await decide(itemOwner, itemA, {
+      action: "confirm",
+      note: "  Still on the project  ",
+    });
+    expect(confirmed).toEqual({
+      id: itemA,
+      campaignId: campaign.id,
+      campaignTitle: "Confirm",
+      campaignDueAt: "2026-12-22T10:00:00.000Z",
+      status: "confirmed",
+      grant: { id: Number(grantA), status: "active", validFrom: confirmed.grant.validFrom },
+      person: confirmed.person,
+      entitlement: confirmed.entitlement,
+      system: confirmed.system,
+      decidedBy: { id: itemOwner.personId, login: "recert.item-owner", fullName: "Item Owner" },
+      decidedAt: "2026-12-09T09:00:00.000Z",
+      decisionNote: "Still on the project",
+      createdAt: NOW,
+    });
+    expect(await grantRow(grantA)).toEqual({ status: "active", revoke_reason: null });
+    expect(await auditEvents(grantA)).toEqual([
+      {
+        action: "request_item.decided",
+        object_id: grantA,
+        actor_id: String(itemOwner.personId),
+        details: {
+          source: "recertification",
+          decision: "approved",
+          campaignId: campaign.id,
+          recertificationItemId: itemA,
+          comment: "Still on the project",
+        },
+      },
+    ]);
+
+    await expect(decide(itemOwner, itemA, { action: "revoke" })).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "item_not_pending" },
+    });
+    await expect(decide(admin, 999_999, { action: "confirm" })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(
+      decide(admin, itemA, { action: "confirm", note: "x".repeat(1001) }),
+    ).rejects.toMatchObject({ code: "validation", details: { issues: [{ path: "note" }] } });
+    expect((await campaignRow(campaign.id))?.status).toBe("open");
+    clock.set(NOW);
+  });
+
+  it("revokes the grant through the outbox in the same transaction", async () => {
+    const campaign = await createCampaign("Revoke", { kind: "all" });
+    const itemB = await itemIdOf(campaign.id, grantB);
+    clock.set("2026-12-09T11:00:00.000Z");
+
+    const revoked = await decide(sysOwner, itemB, { action: "revoke", note: "Left the team" });
+    expect(revoked).toMatchObject({
+      id: itemB,
+      status: "revoked",
+      decidedBy: { id: sysOwner.personId, login: "recert.sys-owner" },
+      decidedAt: "2026-12-09T11:00:00.000Z",
+      decisionNote: "Left the team",
+      grant: { id: Number(grantB), status: "revoking" },
+    });
+    expect(await grantRow(grantB)).toEqual({ status: "revoking", revoke_reason: "manual" });
+    const queued = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select(["id", "operation", "grant_id", "status", "requested_by"])
+      .where("grant_id", "=", grantB)
+      .execute();
+    const task = queued[0];
+    if (!task) throw new Error("sync_grant task not queued");
+    expect(queued).toEqual([
+      {
+        id: task.id,
+        operation: "sync_grant",
+        grant_id: grantB,
+        status: "queued",
+        requested_by: String(sysOwner.personId),
+      },
+    ]);
+    expect(
+      (
+        await sql`SELECT name FROM pgboss.job WHERE data->>'taskId' = ${task.id}`.execute(
+          tdb.ownerDb,
+        )
+      ).rows,
+    ).toEqual([{ name: "sync_grant" }]);
+    expect((await auditEvents(grantB)).map((event) => [event.action, event.details])).toEqual([
+      [
+        "grant.revoked",
+        expect.objectContaining({
+          status: "revoking",
+          reason: "manual",
+          comment: "Left the team",
+          personLogin: "recert.holder.b",
+          campaignId: campaign.id,
+          recertificationItemId: itemB,
+        }),
+      ],
+      [
+        "request_item.decided",
+        {
+          source: "recertification",
+          decision: "rejected",
+          campaignId: campaign.id,
+          recertificationItemId: itemB,
+          comment: "Left the team",
+        },
+      ],
+    ]);
+    expect((await auditEvents(grantB)).map((event) => event.actor_id)).toEqual([
+      String(sysOwner.personId),
+      String(sysOwner.personId),
+    ]);
+    clock.set(NOW);
+  });
+
+  it("leaves nothing behind when the transaction fails after the job is queued", async () => {
+    const campaign = await createCampaign("Atomic", { kind: "all" });
+    const itemX = await itemIdOf(campaign.id, grantX);
+    const failingOutbox: OutboxService = {
+      enqueue: async (trx, task) => {
+        await outbox.enqueue(trx, task);
+        throw new Error("commit blocked");
+      },
+    };
+
+    await expect(decide(admin, itemX, { action: "revoke" }, failingOutbox)).rejects.toThrow(
+      "commit blocked",
+    );
+    expect(await grantRow(grantX)).toEqual({ status: "active", revoke_reason: null });
+    expect(await outboxTasks(grantX)).toEqual([]);
+    expect(await auditEvents(grantX)).toEqual([]);
+    expect((await tasks(admin, campaign.id)).items.find((task) => task.id === itemX)).toMatchObject(
+      {
+        status: "pending",
+      },
+    );
+
+    expect(await decide(admin, itemX, { action: "revoke" })).toMatchObject({ status: "revoked" });
+    expect(await grantRow(grantX)).toEqual({ status: "revoking", revoke_reason: "manual" });
+  });
+
+  it("skips a task whose grant is no longer active access", async () => {
+    const stale = await createSystemOwnerTask();
+    const campaign = await createCampaign("Skipped", { kind: "all" });
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "revoked", revoked_at: clock.now(), revoke_reason: "expired" })
+      .where("id", "=", stale)
+      .execute();
+
+    const skipped = await decide(sysOwner, await itemIdOf(campaign.id, stale), {
+      action: "confirm",
+    });
+    expect(skipped).toMatchObject({
+      status: "skipped",
+      decidedAt: NOW,
+      grant: { id: Number(stale), status: "revoked" },
+    });
+    expect(skipped.decidedBy).toBeUndefined();
+    expect(skipped.decisionNote).toBeUndefined();
+    expect(await auditEvents(stale)).toEqual([]);
+  });
+
+  it("leaves a co-owner's revocation to a peer request or an administrator", async () => {
+    const first = await createCampaign("Peer", {
+      kind: "entitlement",
+      entitlementId: Number(e3),
+    });
+    const item = await itemIdOf(first.id, grantCoOwner);
+
+    await expect(decide(itemOwner, item, { action: "revoke" })).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(await grantRow(grantCoOwner)).toEqual({ status: "active", revoke_reason: null });
+    expect(await outboxTasks(grantCoOwner)).toEqual([]);
+    expect((await tasks(itemOwner, first.id)).items[0]?.status).toBe("pending");
+
+    const second = await createCampaign("Peer admin", {
+      kind: "entitlement",
+      entitlementId: Number(e3),
+    });
+    expect(
+      await decide(admin, await itemIdOf(second.id, grantCoOwner), { action: "revoke" }),
+    ).toMatchObject({ status: "revoked" });
+    expect(await grantRow(grantCoOwner)).toEqual({ status: "revoking", revoke_reason: "manual" });
+  });
+
+  it("closes the campaign when its last task is decided", async () => {
+    const systemTask = await createSystemOwnerTask();
+    const campaign = await createCampaign("Finish", { kind: "all" });
+    expect((await campaignRow(campaign.id))?.status).toBe("open");
+    const decideIn = async (
+      actor: UserActor,
+      grantId: string,
+      body: DecideRecertificationItemBody,
+    ) => decide(actor, await itemIdOf(campaign.id, grantId), body);
+
+    await decideIn(itemOwner, grantA, { action: "confirm" });
+    expect(
+      (await listRecertificationCampaigns(tdb.appDb, admin, {})).items.find(
+        (entry) => entry.id === campaign.id,
+      ),
+    ).toMatchObject({
+      status: "open",
+      counts: { total: 3, confirmed: 1, revoked: 0, pending: 2, skipped: 0 },
+    });
+    // Nobody decides their own access: an administrator's task goes to the system owner.
+    await decideIn(sysOwner, grantAdmin, { action: "confirm" });
+    expect((await campaignRow(campaign.id))?.status).toBe("open");
+    const last = await decideIn(sysOwner, systemTask, { action: "revoke" });
+    expect(last.status).toBe("revoked");
+
+    expect(
+      (await listRecertificationCampaigns(tdb.appDb, admin, {})).items.find(
+        (entry) => entry.id === campaign.id,
+      ),
+    ).toEqual({
+      id: campaign.id,
+      title: "Finish",
+      scope: { kind: "all" },
+      status: "completed",
+      dueAt: "2026-12-22T10:00:00.000Z",
+      createdBy: { id: Number(adminId), login: "recert.admin", fullName: "Recert Admin" },
+      createdAt: NOW,
+      completedAt: NOW,
+      counts: { total: 3, confirmed: 2, revoked: 1, pending: 0, skipped: 0 },
+    });
+  });
+
+  it("cancels an open campaign and skips its pending tasks", async () => {
+    const kept = await createSystemOwnerTask();
+    const dropped = await createSystemOwnerTask();
+    const campaign = await createCampaign("Cancel", { kind: "all" });
+    const keptItem = await itemIdOf(campaign.id, kept);
+    await decide(sysOwner, keptItem, { action: "confirm" });
+    clock.set("2026-12-10T08:00:00.000Z");
+
+    const cancelled = await cancelRecertificationCampaign(tdb.appDb, admin, campaign.id, { clock });
+    expect(cancelled).toEqual({
+      id: campaign.id,
+      title: "Cancel",
+      scope: { kind: "all" },
+      status: "cancelled",
+      dueAt: "2026-12-22T10:00:00.000Z",
+      createdBy: { id: Number(adminId), login: "recert.admin", fullName: "Recert Admin" },
+      createdAt: NOW,
+      cancelledAt: "2026-12-10T08:00:00.000Z",
+      counts: { total: 4, confirmed: 1, revoked: 0, pending: 0, skipped: 3 },
+    });
+    const remaining = (await tasks(admin, campaign.id)).items;
+    expect(remaining.find((task) => task.id === keptItem)).toMatchObject({ status: "confirmed" });
+    expect(remaining.find((task) => task.grant.id === Number(dropped))).toMatchObject({
+      status: "skipped",
+      decidedAt: "2026-12-10T08:00:00.000Z",
+    });
+    expect(remaining.find((task) => task.grant.id === Number(dropped))?.decidedBy).toBeUndefined();
+    expect(await grantRow(dropped)).toEqual({ status: "active", revoke_reason: null });
+
+    await expect(
+      cancelRecertificationCampaign(tdb.appDb, admin, campaign.id, { clock }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "already_resolved" } });
+    await expect(
+      cancelRecertificationCampaign(tdb.appDb, outsider, campaign.id, { clock }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+    await expect(
+      cancelRecertificationCampaign(tdb.appDb, admin, 999_999, { clock }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      decide(sysOwner, await itemIdOf(campaign.id, dropped), { action: "confirm" }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "item_not_pending" } });
+    clock.set(NOW);
+  });
+
+  it("lists campaigns for administrators", async () => {
+    await expect(listRecertificationCampaigns(tdb.appDb, itemOwner, {})).rejects.toMatchObject({
+      code: "forbidden",
+      details: { reason: "admin_required" },
+    });
+
+    const all = await listRecertificationCampaigns(tdb.appDb, admin, {});
+    expect(all.nextCursor).toBeNull();
+    expect(all.items.map((entry) => entry.id)).toEqual(
+      all.items.map((entry) => entry.id).sort((left, right) => right - left),
+    );
+    expect(all.items.find((entry) => entry.title === "System review")).toMatchObject({
+      scope: { kind: "system", systemId: Number(sysId) },
+      counts: { total: 4, confirmed: 0, revoked: 0, pending: 4, skipped: 0 },
+    });
+
+    const first = await listRecertificationCampaigns(tdb.appDb, admin, { limit: 3 });
+    const second = await listRecertificationCampaigns(tdb.appDb, admin, {
+      limit: 3,
+      cursor: first.nextCursor ?? "",
+    });
+    expect(first.items).toHaveLength(3);
+    expect([...first.items, ...second.items]).toEqual(all.items.slice(0, 6));
+
+    expect(
+      (await listRecertificationCampaigns(tdb.appDb, admin, { status: "cancelled" })).items.map(
+        (entry) => entry.title,
+      ),
+    ).toEqual(expect.arrayContaining(["Cancel"]));
+    expect(
+      await listRecertificationCampaigns(tdb.appDb, admin, {
+        scopeKind: "entitlement",
+        entitlementId: Number(e3),
+      }),
+    ).toMatchObject({
+      items: [
+        { title: "Peer admin", status: "completed" },
+        { title: "Peer", status: "open" },
+      ],
+      nextCursor: null,
+    });
+    expect(
+      (await listRecertificationCampaigns(tdb.appDb, admin, { systemId: Number(otherSysId) }))
+        .items,
+    ).toEqual([]);
+    await expect(
+      listRecertificationCampaigns(tdb.appDb, admin, { cursor: "%%%" }),
+    ).rejects.toMatchObject({ code: "validation" });
+  });
+});
