@@ -11,6 +11,7 @@
       "@dopusk/connector-google-workspace",
       "@dopusk/connector-kubernetes",
       "@dopusk/connector-postgres",
+      "@dopusk/connector-sentry",
       "@dopusk/connector-ssh-ca",
       "@dopusk/connector-tailscale",
       "@dopusk/connector-vpn",

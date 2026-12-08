@@ -174,6 +174,7 @@
         "@dopusk/connector-kit": "workspace:*",
         "@dopusk/connector-kubernetes": "workspace:*",
         "@dopusk/connector-postgres": "workspace:*",
+        "@dopusk/connector-sentry": "workspace:*",
         "@dopusk/connector-ssh-ca": "workspace:*",
         "@dopusk/connector-tailscale": "workspace:*",
         "@dopusk/connector-vpn": "workspace:*",
@@ -280,6 +281,7 @@
       "name": "@dopusk/connector-postgres",
       "version": "0.0.0",
       "dependencies": {
+        "@dopusk/config": "workspace:*",
         "@dopusk/connector-kit": "workspace:*",
         "pg": "catalog:",
         "zod": "catalog:",
@@ -288,6 +290,19 @@
         "@dopusk/testing": "workspace:*",
         "@types/bun": "catalog:",
         "@types/pg": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/connector-sentry": {
+      "name": "@dopusk/connector-sentry",
+      "version": "0.0.0",
+      "dependencies": {
+        "@dopusk/config": "workspace:*",
+        "@dopusk/connector-kit": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
     },
@@ -357,6 +372,7 @@
         "@dopusk/connector-kit": "workspace:*",
         "@dopusk/connector-kubernetes": "workspace:*",
         "@dopusk/connector-postgres": "workspace:*",
+        "@dopusk/connector-sentry": "workspace:*",
         "@dopusk/connector-ssh-ca": "workspace:*",
         "@dopusk/connector-tailscale": "workspace:*",
         "@dopusk/connector-vpn": "workspace:*",
@@ -746,6 +762,8 @@
     "@dopusk/connector-kubernetes": ["@dopusk/connector-kubernetes@workspace:packages/connector-kubernetes"],
 
     "@dopusk/connector-postgres": ["@dopusk/connector-postgres@workspace:packages/connector-postgres"],
+
+    "@dopusk/connector-sentry": ["@dopusk/connector-sentry@workspace:packages/connector-sentry"],
 
     "@dopusk/connector-ssh-ca": ["@dopusk/connector-ssh-ca@workspace:packages/connector-ssh-ca"],
 

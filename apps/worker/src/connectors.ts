@@ -16,6 +16,7 @@ import {
 import { createKubernetesConnector } from "@dopusk/connector-kubernetes";
 import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
 import { createPostgresConnector, POSTGRES_CONNECTOR_TYPE } from "@dopusk/connector-postgres";
+import { createSentryConnector, SENTRY_CONNECTOR_TYPE } from "@dopusk/connector-sentry";
 import { createSshCaConnector, SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca";
 import {
   createHeadscaleConnector,
@@ -44,6 +45,8 @@ export function createDefaultConnectorRegistry(
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
     [POSTGRES_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createPostgresConnector(context, clock ? { clock } : undefined),
+    [SENTRY_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createSentryConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createHeadscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [SSH_CA_CONNECTOR_TYPE]: (context: ConnectorContext) =>

@@ -1202,3 +1202,117 @@ describe("chart: VPN and Kubernetes systems", () => {
     expect(res.stderr).toContain(error);
   });
 });
+
+describe("chart: Sentry system", () => {
+  const sentryPeer = { ports: [443], ipBlock: { cidr: "203.0.113.20/32" } };
+  const sentrySystem = {
+    code: "sentry",
+    name: "Sentry",
+    type: "sentry",
+    connection: {
+      baseUrl: "https://sentry.example.com",
+      organizationSlug: "example-org",
+      createAccounts: true,
+      protectedAccounts: ["service-account@example.com"],
+      import: { excludeGroups: ["team:backend-core"], excludeAccounts: ["ci-bot@example.com"] },
+    },
+    secrets: { tokenEnv: "DOPUSK_SENTRY_TOKEN" },
+    secretExpiresAt: "2027-06-01",
+    reconcileCeiling: "observe",
+  };
+  const egressOf = (manifests: Manifest[], policy: string) =>
+    manifests.find((m) => m.kind === "NetworkPolicy" && m.metadata.name === policy)?.spec?.egress ??
+    [];
+
+  it("renders a Sentry system, passes tokenEnv to the worker only and lets the worker reach Sentry", () => {
+    const manifests = render({
+      systems: [sentrySystem],
+      networkPolicy: {
+        ...PEERS,
+        worker: { database: PEERS.worker.database, egress: [sentryPeer] },
+      },
+    });
+    const config = renderedConfig(manifests);
+    expect(config).toMatchObject({ systems: [sentrySystem] });
+    expect(
+      connector("sentry").connectionSchema.safeParse(config.systems[0]?.connection).success,
+    ).toBe(true);
+
+    const name = "DOPUSK_SENTRY_TOKEN";
+    expect(envOf(manifests, "dopusk-worker").filter((variable) => variable.name === name)).toEqual([
+      {
+        name,
+        valueFrom: { secretKeyRef: { name: "dopusk-worker-secrets", key: name } },
+      },
+    ]);
+    for (const other of [
+      envOf(manifests, "dopusk-api"),
+      envOf(manifests, "dopusk-migrate", "Job"),
+    ]) {
+      expect(other.some((variable) => variable.name === name)).toBe(false);
+    }
+
+    const sentryRule = {
+      to: [{ ipBlock: sentryPeer.ipBlock }],
+      ports: [{ protocol: "TCP", port: 443 }],
+    };
+    expect(egressOf(manifests, "dopusk-worker")).toContainEqual(sentryRule);
+    expect(egressOf(manifests, "dopusk-api")).not.toContainEqual(sentryRule);
+  });
+
+  it("accepts a loopback address for a local check", () => {
+    const connection = { ...sentrySystem.connection, baseUrl: "http://localhost:9000" };
+    const config = renderedConfig(render({ systems: [{ ...sentrySystem, connection }] }));
+    expect(config).toMatchObject({ systems: [{ connection }] });
+    expect(connector("sentry").connectionSchema.safeParse(connection).success).toBe(true);
+  });
+
+  it("requires tokenEnv and refuses a secret key of another connector", () => {
+    const missing = helm({ systems: [{ ...sentrySystem, secrets: {} }] });
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("/secrets': missing property 'tokenEnv'");
+
+    const extra = helm({
+      systems: [
+        {
+          ...sentrySystem,
+          secrets: { tokenEnv: "DOPUSK_SENTRY_TOKEN", apiKeyEnv: "DOPUSK_HEADSCALE_API_KEY" },
+        },
+      ],
+    });
+    expect(extra.code).not.toBe(0);
+    expect(extra.stderr).toContain("/secrets': additional properties 'apiKeyEnv' not allowed");
+  });
+
+  it.each([
+    [
+      "a missing organization slug",
+      { baseUrl: "https://sentry.example.com" },
+      "/connection': missing property 'organizationSlug'",
+    ],
+    [
+      "a plain HTTP address",
+      { ...sentrySystem.connection, baseUrl: "http://sentry.example.com" },
+      "/connection/baseUrl': 'http://sentry.example.com' does not match pattern",
+    ],
+    [
+      "an address with credentials",
+      { ...sentrySystem.connection, baseUrl: "http://token@localhost:9000" },
+      "/connection/baseUrl'",
+    ],
+    [
+      "an unknown connection key",
+      { ...sentrySystem.connection, requestTimeout: "5s" },
+      "/connection': additional properties 'requestTimeout' not allowed",
+    ],
+    [
+      "an unknown import key",
+      { ...sentrySystem.connection, import: { excludeTeams: ["backend-core"] } },
+      "/connection/import': additional properties 'excludeTeams' not allowed",
+    ],
+  ])("rejects a Sentry system with %s", (_case, connection, error) => {
+    const res = helm({ systems: [{ ...sentrySystem, connection }] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
+  });
+});

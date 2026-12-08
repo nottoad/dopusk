@@ -216,6 +216,31 @@ describe("packages/config", () => {
     expect(workerCfg.secrets.sessionSecret).toBeUndefined();
   });
 
+  it("resolves the Sentry auth token for the worker only", () => {
+    const yaml = `${BASE_YAML}
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN`;
+    const env = {
+      DOPUSK_DATABASE_URL: "postgres://user:db-secret-value@localhost/dopusk",
+      DOPUSK_AUTH_SECRET: "session-secret-value",
+      DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret-value",
+      DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret-value",
+      GITLAB_ADMIN_TOKEN: "gl-secret-value",
+      DOPUSK_SENTRY_TOKEN: "sentry-token-value",
+    };
+
+    expect(loadConfig(env, { yaml, profile: "worker" }).secrets.connectors.sentry).toEqual({
+      tokenEnv: "sentry-token-value",
+    });
+    expect(loadConfig(env, { yaml, profile: "api" }).secrets.connectors).toEqual({});
+  });
+
   it("rejects secret-like keys in systems[].connection regardless of casing and allows neutral keys", () => {
     const forbiddenKeys = [
       "clientSecret",
