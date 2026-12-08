@@ -30,7 +30,8 @@ describe("translation-freshness", () => {
   it("matches git hash-object blob SHA on UTF-8 and CJK text", () => {
     const sample = "# dopusk\n\n简体中文与 Русский\n";
     writeFixture("sample.md", sample);
-    const proc = Bun.spawnSync(["git", "hash-object", join(root, "sample.md")], {
+    const proc = Bun.spawnSync(["git", "hash-object", "--no-filters", join(root, "sample.md")], {
+      cwd: resolve(import.meta.dir, ".."),
       stdout: "pipe",
       stderr: "pipe",
     });
