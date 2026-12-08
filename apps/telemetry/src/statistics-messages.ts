@@ -16,12 +16,14 @@ const productNames: Record<string, string> = {
 const sitePagesEn: Record<SitePageCode, string> = {
   home_en: "Home (/)",
   home_ru: "Home (/ru/)",
+  home_zh: "Home (/zh/)",
   demo: "Demo (/demo/)",
 };
 
 const sitePagesRu: Record<SitePageCode, string> = {
   home_en: "Главная (/)",
   home_ru: "Главная (/ru/)",
+  home_zh: "Главная (/zh/)",
   demo: "Демо (/demo/)",
 };
 

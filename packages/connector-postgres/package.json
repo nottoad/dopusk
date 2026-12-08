@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@dopusk/config": "workspace:*",
     "@dopusk/connector-kit": "workspace:*",
     "pg": "catalog:",
     "zod": "catalog:"

@@ -1,4 +1,4 @@
-const SITE_PAGE_CODES = ["home_en", "home_ru", "demo"] as const;
+const SITE_PAGE_CODES = ["home_en", "home_ru", "home_zh", "demo"] as const;
 export type SitePageCode = (typeof SITE_PAGE_CODES)[number];
 
 const DEMO_SCREEN_CODES = [

@@ -79,6 +79,7 @@ Every element on a page must belong to a region (`PageHead`, `Panel`, `Banner`, 
 ## 3. Typography, Grid, and Spacing
 
 - **Fonts:** `IBM Plex Sans` (`--fs`) and `IBM Plex Mono` (`--fm`), tabular numbers (`font-variant-numeric: tabular-nums`), `hyphens: none`.
+- **CJK and `<html lang>`:** `--fs` falls back through `system-ui, sans-serif` to the OS system CJK font without bundling a separate CJK webfont. Set `<html lang="...">` accurately per locale (for example `<html lang="zh-Hans">` on `/zh/`) so browsers select the right Simplified Chinese glyph variants and line-breaking rules.
 - **Type scale:** **11, 12, 13, 15, 18, 24, 32** px (line-heights are multiples of 4). Weights: `400` body, `500` control labels/table headers, `600` headings/titles/buttons. No uppercase styling anywhere.
 - **Mono usage:** only machine values — logins, group/role names, request numbers, dates, and times. In Russian copy, render the `№` sign in `--fs` and digits in `.mono` inside `.nom` (`№\u00a0<span class="mono">0142</span>`).
 - **Spacing scale:** **0, 4, 8, 12, 16, 24, 32, 48** at the default browser text size. Use `0` for reset values, `var(--size-8)` in CSS, or a token utility such as `gap-ui-8` or `p-ui-16` in JSX.

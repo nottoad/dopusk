@@ -1084,6 +1084,10 @@ describe("Catalog reading, access cards and owners", () => {
       ["read.user2", true],
       ["read.entowner", false],
     ]);
+    const betaDual = adminCatalogListResponseSchema
+      .parse((await call("GET", "/api/admin/catalog?q=beta", "admin")).body)
+      .items[0]?.owners.find((entry) => entry.login === "read.user2");
+    expect(betaDual?.direct).toBe(true);
     expect(await ownersOf("epsilon")).toEqual([["read.user2", true]]);
     expect((await adminList("", "user2")).items.map((item) => item.name)).toEqual([
       "Beta Repo",

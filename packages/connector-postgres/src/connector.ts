@@ -1,3 +1,4 @@
+import { type ClockLike, redactSecrets, systemClock } from "@dopusk/config";
 import {
   type AccountResult,
   type ConnectionCheck,
@@ -14,11 +15,12 @@ import {
   type ExternalRef,
   type MutationResult,
 } from "@dopusk/connector-kit";
-import { escapeIdentifier, Pool, type PoolClient } from "pg";
+import { Client, escapeIdentifier, Pool, type PoolClient, type PoolConfig } from "pg";
 import {
   type AccountMembership,
   findWritableRoles,
   MANAGED_ROLE_COMMENT,
+  PRIVILEGED_ROLE_SET,
   type Role,
   readAccountMemberships,
   readMembers,
@@ -28,11 +30,25 @@ import {
   type Server,
 } from "./catalog";
 import {
+  createRdsIamTokenProvider,
+  MissingAwsIamCredentialsError,
+  type RdsIamTokenProvider,
+} from "./rds-iam";
+import {
   createPostgresConnectorSchema,
   type PostgresConnectionConfig,
+  parseRdsEndpoint,
   postgresConnectionSchema,
   postgresRoleName,
 } from "./schema";
+import {
+  createYandexMdbClient,
+  InvalidYandexMdbCredentialsError,
+  type YandexFetch,
+  type YandexMdbClient,
+  type YandexMdbUser,
+  YandexMdbUserAlreadyExistsError,
+} from "./yandex-mdb";
 
 const RETRYABLE_CODES = new Set([
   "53300",
@@ -63,10 +79,30 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-function postgresError(error: unknown, missing: MissingReason): ConnectorError {
-  if (error instanceof ConnectorError) return error;
+function postgresError(
+  error: unknown,
+  missing: MissingReason,
+  scrub: (text: string) => string,
+  tokenProvider?: RdsIamTokenProvider,
+  yandexMdbClient?: YandexMdbClient,
+): ConnectorError {
+  if (error instanceof MissingAwsIamCredentialsError) return error;
+  if (error instanceof InvalidYandexMdbCredentialsError) return error;
+  if (error instanceof ConnectorSecretRejectedError) {
+    return new ConnectorSecretRejectedError(scrub(error.message));
+  }
+  if (error instanceof ConnectorError) {
+    return new ConnectorError(
+      error.kind,
+      error.reason,
+      scrub(error.message),
+      error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined,
+    );
+  }
   const code = errorCode(error);
   if (code === "28P01" || code === "28000") {
+    tokenProvider?.invalidate();
+    yandexMdbClient?.invalidateIamToken();
     return new ConnectorSecretRejectedError(
       `PostgreSQL rejected the connection credentials (${code})`,
     );
@@ -100,11 +136,13 @@ function postgresError(error: unknown, missing: MissingReason): ConnectorError {
   return new ConnectorError(
     "permanent",
     "unknown",
-    `PostgreSQL connection or operation failed${detail}`,
+    scrub(`PostgreSQL connection or operation failed${detail}`),
   );
 }
 
-function createPool(connectionString: string | undefined): Pool {
+const DEFAULT_POSTGRES_PORT = 5432;
+
+function parsePostgresUrl(connectionString: string | undefined): URL {
   try {
     const url = new URL(connectionString ?? "");
     if (
@@ -115,6 +153,7 @@ function createPool(connectionString: string | undefined): Pool {
     ) {
       throw new Error();
     }
+    return url;
   } catch {
     throw new ConnectorError(
       "permanent",
@@ -122,8 +161,98 @@ function createPool(connectionString: string | undefined): Pool {
       "Invalid PostgreSQL connection URL in secrets.urlEnv",
     );
   }
-  const pool = new Pool({
-    connectionString,
+}
+
+function collectStaticSecrets(
+  secrets: Readonly<Record<string, string>>,
+  url: URL,
+): readonly string[] {
+  const values = new Set<string>();
+  for (const val of Object.values(secrets)) {
+    if (val.trim() !== "") values.add(val);
+  }
+  if (url.password) {
+    values.add(url.password);
+    try {
+      values.add(decodeURIComponent(url.password));
+    } catch {
+      // Ignore malformed percent sequences when collecting extra redaction candidates.
+    }
+  }
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+function buildDynamicPasswordPoolConfig(
+  connectionString: string | undefined,
+  url: URL,
+  sharedPoolOptions: PoolConfig,
+  password: () => Promise<string>,
+): {
+  readonly poolConfig: PoolConfig;
+  readonly parsedClient: Client;
+  readonly defaultPort: number;
+  readonly username: string;
+} {
+  let parsedClient: Client;
+  try {
+    parsedClient = new Client({ connectionString });
+  } catch {
+    throw new ConnectorError(
+      "permanent",
+      "unknown",
+      "Invalid PostgreSQL connection URL in secrets.urlEnv",
+    );
+  }
+  const defaultPort =
+    Number.isInteger(parsedClient.port) && parsedClient.port > 0
+      ? parsedClient.port
+      : DEFAULT_POSTGRES_PORT;
+  const username = parsedClient.user || decodeURIComponent(url.username);
+  const applicationName = url.searchParams.get("application_name") ?? undefined;
+  const pgOptions = url.searchParams.get("options") ?? undefined;
+  const clientEncoding = url.searchParams.get("client_encoding") ?? undefined;
+  const sslNegotiationParam = url.searchParams.get("sslnegotiation");
+  const sslnegotiation =
+    sslNegotiationParam === "postgres" || sslNegotiationParam === "direct"
+      ? sslNegotiationParam
+      : undefined;
+
+  // Pass parsed connection parameters without `connectionString` so `pg` keeps the async `password` callback.
+  const poolConfig: PoolConfig = {
+    ...sharedPoolOptions,
+    host: parsedClient.host,
+    port: defaultPort,
+    user: username,
+    database: parsedClient.database,
+    ssl: parsedClient.ssl,
+    ...(sslnegotiation ? { sslnegotiation } : {}),
+    ...(applicationName ? { application_name: applicationName } : {}),
+    ...(pgOptions ? { options: pgOptions } : {}),
+    ...(clientEncoding ? { client_encoding: clientEncoding } : {}),
+    password,
+  };
+  return { poolConfig, parsedClient, defaultPort, username };
+}
+
+function createPool(
+  config: PostgresConnectionConfig,
+  secrets: Readonly<Record<string, string>>,
+  clock: ClockLike,
+  options?: PostgresConnectorOptions,
+): {
+  readonly pool: Pool;
+  readonly tokenProvider?: RdsIamTokenProvider;
+  readonly yandexMdbClient?: YandexMdbClient;
+  readonly usesYandexIamSqlPassword: boolean;
+  readonly databaseName: string;
+  readonly staticSecrets: readonly string[];
+} {
+  const connectionString = secrets.urlEnv;
+  const url = parsePostgresUrl(connectionString);
+  const databaseName = decodeURIComponent(url.pathname.slice(1));
+  const staticSecrets = collectStaticSecrets(secrets, url);
+
+  const sharedPoolOptions: PoolConfig = {
     max: 2,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 5_000,
@@ -133,10 +262,97 @@ function createPool(connectionString: string | undefined): Pool {
         "SET search_path = pg_catalog; SET lock_timeout = '5s'; SET statement_timeout = '30s'",
       );
     },
-  });
+  };
+
+  let tokenProvider: RdsIamTokenProvider | undefined;
+  let yandexMdbClient: YandexMdbClient | undefined;
+  let usesYandexIamSqlPassword = false;
+  let pool: Pool;
+
+  if (config.auth?.provider === "aws_rds_iam") {
+    let parsedClient: Client;
+    try {
+      parsedClient = new Client({ connectionString });
+    } catch {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "Invalid PostgreSQL connection URL in secrets.urlEnv",
+      );
+    }
+    const endpoint = config.auth.endpoint ? parseRdsEndpoint(config.auth.endpoint) : null;
+    const defaultPort =
+      Number.isInteger(parsedClient.port) && parsedClient.port > 0
+        ? parsedClient.port
+        : DEFAULT_POSTGRES_PORT;
+    const tokenHost = endpoint ? endpoint.hostname : url.hostname.toLowerCase();
+    const tokenPort = endpoint ? (endpoint.port ?? DEFAULT_POSTGRES_PORT) : defaultPort;
+    const username = parsedClient.user || decodeURIComponent(url.username);
+
+    tokenProvider = createRdsIamTokenProvider({
+      hostname: tokenHost,
+      port: tokenPort,
+      region: config.auth.region,
+      username,
+      accessKeyId: secrets.awsAccessKeyIdEnv,
+      secretAccessKey: secrets.awsSecretAccessKeyEnv,
+      sessionToken: secrets.awsSessionTokenEnv,
+      clock,
+    });
+
+    const provider = tokenProvider;
+    const { poolConfig } = buildDynamicPasswordPoolConfig(
+      connectionString,
+      url,
+      sharedPoolOptions,
+      () => provider.getToken(),
+    );
+    pool = new Pool(poolConfig);
+  } else if (config.auth?.provider === "yandex_mdb") {
+    yandexMdbClient = createYandexMdbClient({
+      clusterId: config.auth.clusterId,
+      saKeyJson: secrets.yandexSaKeyJsonEnv,
+      iamEndpoint: config.auth.iamEndpoint,
+      mdbEndpoint: config.auth.mdbEndpoint,
+      operationEndpoint: config.auth.operationEndpoint,
+      clock,
+      fetch: options?.fetch,
+      ...options?.yandexMdb,
+    });
+
+    if (url.password === "") {
+      usesYandexIamSqlPassword = true;
+      const client = yandexMdbClient;
+      const { poolConfig } = buildDynamicPasswordPoolConfig(
+        connectionString,
+        url,
+        sharedPoolOptions,
+        () => client.getIamToken(),
+      );
+      pool = new Pool(poolConfig);
+    } else {
+      pool = new Pool({
+        ...sharedPoolOptions,
+        connectionString,
+      });
+    }
+  } else {
+    pool = new Pool({
+      ...sharedPoolOptions,
+      connectionString,
+    });
+  }
+
   // The pool removes failed idle clients. Operations report errors through the connector contract.
   pool.on("error", () => {});
-  return pool;
+  return {
+    pool,
+    tokenProvider,
+    yandexMdbClient,
+    usesYandexIamSqlPassword,
+    databaseName,
+    staticSecrets,
+  };
 }
 
 function requireSupportedServer(server: Server): void {
@@ -149,19 +365,50 @@ function requireSupportedServer(server: Server): void {
   }
 }
 
+function requireSupportedYandexServer(server: Server): void {
+  if (!server.supported) {
+    throw new ConnectorError(
+      "permanent",
+      "system_denied",
+      "PostgreSQL target must be version 16 or newer",
+    );
+  }
+}
+
 function unsafeGroup(role: Role): boolean {
   return role.canLogin || role.privileged || role.tokenAccount || role.managed;
 }
 
-function requireAssignableGroup(role: Role | undefined): void {
+function isPrivilegedMdbUser(user: YandexMdbUser | null | undefined): boolean {
+  return user ? user.grants.some((grant) => PRIVILEGED_ROLE_SET.has(grant)) : false;
+}
+
+function requireAssignableGroup(role: Role | undefined, allowConnectorAccess = false): void {
   if (!role) {
     throw new ConnectorError("permanent", "role_missing", "PostgreSQL group role does not exist");
   }
-  if (unsafeGroup(role) || !role.canAdminister || role.connectorHasAccess) {
+  if (
+    unsafeGroup(role) ||
+    !role.canAdminister ||
+    (!allowConnectorAccess && role.connectorHasAccess)
+  ) {
     throw new ConnectorError(
       "permanent",
       "system_denied",
       "PostgreSQL group role is unsafe or cannot be administered",
+    );
+  }
+}
+
+function requireAssignableYandexGroup(role: Role | undefined): void {
+  if (!role) {
+    throw new ConnectorError("permanent", "role_missing", "PostgreSQL group role does not exist");
+  }
+  if (unsafeGroup(role) || role.connectorHasAccess) {
+    throw new ConnectorError(
+      "permanent",
+      "system_denied",
+      "PostgreSQL group role is unsafe or accessible to the connector",
     );
   }
 }
@@ -219,6 +466,19 @@ async function withAccountLock<T>(
   }
 }
 
+async function withAccountSessionLock<T>(
+  client: PoolClient,
+  name: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  await client.query(`SELECT pg_advisory_lock(${ACCOUNT_LOCK_KEY})`, [name]);
+  try {
+    return await action();
+  } finally {
+    await client.query(`SELECT pg_advisory_unlock(${ACCOUNT_LOCK_KEY})`, [name]).catch(() => {});
+  }
+}
+
 interface Revocation {
   result: MutationResult["result"];
   endSessions?: true;
@@ -234,21 +494,74 @@ function outsideMembershipError(memberships: readonly AccountMembership[]): Conn
   );
 }
 
+export interface PostgresConnectorOptions {
+  readonly clock?: ClockLike;
+  readonly fetch?: YandexFetch;
+  readonly yandexMdb?: {
+    readonly pollIntervalMs?: number;
+    readonly maxPollAttempts?: number;
+    readonly operationTimeoutMs?: number;
+    readonly requestTimeoutMs?: number;
+    readonly sleep?: (ms: number) => Promise<void>;
+  };
+}
+
 class PostgresConnector implements Connector {
   private readonly config: PostgresConnectionConfig;
   private readonly pool: Pool;
+  private readonly tokenProvider?: RdsIamTokenProvider;
+  private readonly yandexMdbClient?: YandexMdbClient;
+  private readonly usesYandexIamSqlPassword: boolean;
+  private readonly databaseName: string;
+  private readonly staticSecrets: readonly string[];
   private readonly groups: ReadonlySet<string>;
   private readonly accountRoles: readonly string[];
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly schema;
+  readonly enableAccount?: (account: ConnectorAccount) => Promise<MutationResult>;
 
-  constructor(config: PostgresConnectionConfig, context: ConnectorContext) {
+  constructor(
+    config: PostgresConnectionConfig,
+    context: ConnectorContext,
+    clock: ClockLike,
+    options?: PostgresConnectorOptions,
+  ) {
     this.config = config;
-    this.pool = createPool(context.secrets.urlEnv);
+    const {
+      pool,
+      tokenProvider,
+      yandexMdbClient,
+      usesYandexIamSqlPassword,
+      databaseName,
+      staticSecrets,
+    } = createPool(config, context.secrets, clock, options);
+    this.pool = pool;
+    this.tokenProvider = tokenProvider;
+    this.yandexMdbClient = yandexMdbClient;
+    this.usesYandexIamSqlPassword = usesYandexIamSqlPassword;
+    this.databaseName = databaseName;
+    this.staticSecrets = staticSecrets;
     this.groups = new Set(config.roles);
     this.accountRoles = [...new Set(config.accountRoles)];
     this.protectedAccounts = new Set(config.protectedAccounts.map((name) => name.toLowerCase()));
     this.schema = createPostgresConnectorSchema(context.connection);
+    if (this.yandexMdbClient && config.accounts === "personal") {
+      this.enableAccount = (account: ConnectorAccount) => this.enableAccountYandexMdb(account);
+    }
+  }
+
+  private scrub(text: string): string {
+    const dynamicSecrets = [
+      ...(this.tokenProvider?.scrubbedSecrets() ?? []),
+      ...(this.yandexMdbClient?.scrubbedSecrets() ?? []),
+    ];
+    if (dynamicSecrets.length === 0) {
+      return redactSecrets(text, this.staticSecrets);
+    }
+    const all = [...new Set([...this.staticSecrets, ...dynamicSecrets])].sort(
+      (a, b) => b.length - a.length,
+    );
+    return redactSecrets(text, all);
   }
 
   describe() {
@@ -262,11 +575,21 @@ class PostgresConnector implements Connector {
     let client: PoolClient | undefined;
     let failed = false;
     try {
+      await this.tokenProvider?.getToken();
+      if (this.usesYandexIamSqlPassword) {
+        await this.yandexMdbClient?.getIamToken();
+      }
       client = await this.pool.connect();
       return await action(client);
     } catch (error) {
       failed = true;
-      throw postgresError(error, missing);
+      throw postgresError(
+        error,
+        missing,
+        (text) => this.scrub(text),
+        this.tokenProvider,
+        this.yandexMdbClient,
+      );
     } finally {
       client?.release(failed);
     }
@@ -274,14 +597,18 @@ class PostgresConnector implements Connector {
 
   async check(): Promise<ConnectionCheck> {
     try {
+      if (this.yandexMdbClient) {
+        await this.yandexMdbClient.getIamToken();
+      }
       return await this.withClient<ConnectionCheck>(async (client) => {
         const server = await readServer(client);
+        const yandexMdb = this.yandexMdbClient;
         const missingPermissions = new Set<ConnectionCheckPermission>();
         const warnings: ConnectionCheckWarning[] = [];
         if (!server.supported) warnings.push("version_unsupported");
-        if (!server.canCreateRoles) missingPermissions.add("postgres_create_role");
+        if (!yandexMdb && !server.canCreateRoles) missingPermissions.add("postgres_create_role");
         if (!server.canTerminateSessions) missingPermissions.add("postgres_signal_backend");
-        if (server.yandexManaged) {
+        if (server.yandexManaged && !yandexMdb) {
           missingPermissions.add("postgres_sql_role_management");
           warnings.push("postgres_provider_connector_required");
         }
@@ -293,16 +620,65 @@ class PostgresConnector implements Connector {
             missingPermissions.add("postgres_group_role");
             continue;
           }
-          if (!role.canAdminister) {
+          if (!yandexMdb && !role.canAdminister) {
             missingPermissions.add("postgres_role_admin_option");
           }
-          if (role.connectorHasAccess) {
+          const allowRdsIamConnectorMembership =
+            this.config.auth?.provider === "aws_rds_iam" &&
+            name === "rds_iam" &&
+            this.accountRoles.includes(name);
+          if (role.connectorHasAccess && !allowRdsIamConnectorMembership) {
             missingPermissions.add("postgres_role_isolation");
           }
         }
         const writable = await findWritableRoles(client, names);
         if (writable.length > 0) warnings.push("postgres_role_writable");
-        const result = { reachable: true as const, version: server.version, warnings };
+        const version = this.scrub(server.version);
+
+        if (yandexMdb) {
+          try {
+            await yandexMdb.getCluster();
+            await yandexMdb.listUsers();
+          } catch (error) {
+            if (error instanceof InvalidYandexMdbCredentialsError) {
+              throw error;
+            }
+            if (error instanceof ConnectorSecretRejectedError) {
+              return {
+                reachable: true,
+                version,
+                missingPermissions: ["authentication"],
+                warnings: ["credentials_rejected"],
+                error: { code: "system_denied" },
+                credentialsRejected: true,
+              };
+            }
+            if (error instanceof ConnectorError && error.kind === "retryable") {
+              throw error;
+            }
+            if (error instanceof ConnectorError && error.reason === "system_unavailable") {
+              return {
+                reachable: false,
+                version,
+                missingPermissions: ["api"],
+                warnings: ["unexpected_response"],
+                error: { code: "system_unavailable" },
+              };
+            }
+            if (error instanceof ConnectorError && error.reason === "system_denied") {
+              missingPermissions.add("users_manage");
+              warnings.push("response_forbidden");
+            } else {
+              throw error;
+            }
+          }
+        }
+
+        const result = {
+          reachable: true as const,
+          version,
+          warnings,
+        };
         return server.supported && missingPermissions.size === 0
           ? { ...result, missingPermissions: [] }
           : {
@@ -320,17 +696,106 @@ class PostgresConnector implements Connector {
           error: { code: "system_unavailable" },
         };
       }
-      throw error;
+      if (
+        (this.config.auth?.provider === "aws_rds_iam" ||
+          this.config.auth?.provider === "yandex_mdb") &&
+        error instanceof ConnectorSecretRejectedError
+      ) {
+        return {
+          reachable: !(
+            error instanceof MissingAwsIamCredentialsError ||
+            error instanceof InvalidYandexMdbCredentialsError
+          ),
+          missingPermissions: ["authentication"],
+          warnings: ["credentials_rejected"],
+          error: { code: "system_denied" },
+          credentialsRejected: true,
+        };
+      }
+      throw postgresError(
+        error,
+        "role_missing",
+        (text) => this.scrub(text),
+        this.tokenProvider,
+        this.yandexMdbClient,
+      );
     }
   }
 
   listObjects(): Promise<readonly ExternalObject[]> {
-    return this.withClient((client) => readObjects(client, [...this.groups]));
+    const yandexMdb = this.yandexMdbClient;
+    if (!yandexMdb) {
+      return this.withClient((client) => readObjects(client, [...this.groups]));
+    }
+    return this.withClient(async (client) => {
+      const [sqlObjects, mdbUsers] = await Promise.all([
+        readObjects(client, [...this.groups]),
+        yandexMdb.listUsers(),
+      ]);
+      const groups: ExternalObject[] = [];
+      const accountsByName = new Map<string, ExternalObject>();
+      for (const object of sqlObjects) {
+        if (object.kind === "group") {
+          groups.push(object);
+        } else {
+          accountsByName.set(object.externalId, object);
+        }
+      }
+      for (const mdbUser of mdbUsers) {
+        const existing = accountsByName.get(mdbUser.name);
+        const hasManagedGrant = mdbUser.grants.some((grant) => this.groups.has(grant));
+        const isPureNonLoginRole =
+          (this.groups.has(mdbUser.name) || this.accountRoles.includes(mdbUser.name)) &&
+          !mdbUser.login &&
+          !hasManagedGrant &&
+          existing?.attrs.tokenAccount !== true;
+        if (isPureNonLoginRole) continue;
+        accountsByName.set(mdbUser.name, {
+          kind: "account",
+          externalId: mdbUser.name,
+          name: mdbUser.name,
+          attrs: {
+            login: mdbUser.name,
+            canLogin: mdbUser.login,
+            managed: existing?.attrs.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM",
+            ...(existing?.attrs.tokenAccount === true ? { tokenAccount: true } : {}),
+          },
+        });
+      }
+      return [...groups, ...accountsByName.values()].sort((a, b) =>
+        a.name === b.name
+          ? (a.kind === "group" ? 0 : 1) - (b.kind === "group" ? 0 : 1)
+          : a.name.localeCompare(b.name),
+      );
+    });
   }
 
   async listMembers(object: string): Promise<readonly ExternalMember[]> {
     const group = this.groupName(object);
-    return this.withClient((client) => readMembers(client, group));
+    const yandexMdb = this.yandexMdbClient;
+    if (!yandexMdb) {
+      return this.withClient((client) => readMembers(client, group));
+    }
+    return this.withClient(async (client) => {
+      const [sqlMembers, mdbUsers] = await Promise.all([
+        readMembers(client, group),
+        yandexMdb.listUsers(),
+      ]);
+      const membersByName = new Map<string, ExternalMember>();
+      for (const member of sqlMembers) {
+        membersByName.set(member.account.externalId, member);
+      }
+      for (const mdbUser of mdbUsers) {
+        if (!mdbUser.grants.includes(group)) continue;
+        membersByName.set(mdbUser.name, {
+          account: { externalId: mdbUser.name, login: mdbUser.name },
+          attrs: { grantor: "yandex_mdb", canLogin: mdbUser.login },
+        });
+      }
+      return [...membersByName.values()].sort((a, b) =>
+        a.account.externalId.localeCompare(b.account.externalId),
+      );
+    });
   }
 
   private groupName(name: string): string {
@@ -378,10 +843,39 @@ class PostgresConnector implements Connector {
     return this.protectedAccounts.has(name.toLowerCase()) || role?.privileged === true;
   }
 
+  private requireUnprotectedMdbAccount(
+    name: string,
+    role?: Role,
+    mdbUser?: YandexMdbUser | null,
+  ): void {
+    this.requireUnprotectedAccount(name, role);
+    if (isPrivilegedMdbUser(mdbUser)) {
+      throw new ConnectorError(
+        "permanent",
+        "protected_account",
+        "PostgreSQL account is protected or privileged",
+      );
+    }
+  }
+
+  private canAdoptMdbAccount(mdbUser: YandexMdbUser, sqlRole?: Role): boolean {
+    if (!this.config.adoptExisting) return false;
+    if (this.config.accounts === "personal") return mdbUser.login;
+    const hasConfiguredGrant = mdbUser.grants.some((grant) => this.groups.has(grant));
+    return !sqlRole?.hasOtherMembers && (!mdbUser.login || hasConfiguredGrant);
+  }
+
+  private isManagedMdbAccount(mdbUser: YandexMdbUser, sqlRole?: Role): boolean {
+    return sqlRole?.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM";
+  }
+
   async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
     const name = this.accountName(person.login).toLowerCase();
     this.requireUnprotectedAccount(name);
     const account = { externalId: name, login: name };
+    if (this.yandexMdbClient) {
+      return this.ensureAccountYandexMdb(this.yandexMdbClient, name, account);
+    }
     return this.withClient(async (client) => {
       const ensure = () =>
         withAccountLock<AccountResult>(client, name, async () => {
@@ -405,8 +899,11 @@ class PostgresConnector implements Connector {
             return { result: "already", account };
           }
 
-          for (const accountRole of this.accountRoles)
-            requireAssignableGroup(roles.get(accountRole));
+          for (const accountRole of this.accountRoles) {
+            const allowRdsIamConnectorMembership =
+              this.config.auth?.provider === "aws_rds_iam" && accountRole === "rds_iam";
+            requireAssignableGroup(roles.get(accountRole), allowRdsIamConnectorMembership);
+          }
           const identifier = escapeIdentifier(name);
           const login = this.config.accounts === "jit" ? "NOLOGIN" : "LOGIN";
           await client.query(`CREATE ROLE ${identifier} ${login} PASSWORD NULL`);
@@ -420,6 +917,68 @@ class PostgresConnector implements Connector {
       } catch (error) {
         if (errorCode(error) !== "42710") throw error;
         // A role created outside dopusk must pass the same adoption guards after a collision.
+        return ensure();
+      }
+    }, "account_missing");
+  }
+
+  private async ensureAccountYandexMdb(
+    yandexMdb: YandexMdbClient,
+    name: string,
+    account: ConnectorAccount,
+  ): Promise<AccountResult> {
+    return this.withClient(async (client) => {
+      const ensure = () =>
+        withAccountSessionLock<AccountResult>(client, name, async () => {
+          requireSupportedYandexServer(await readServer(client));
+          const [sqlRolesList, mdbUser] = await Promise.all([
+            readRoles(client, [name, ...this.accountRoles]),
+            yandexMdb.getUser(name),
+          ]);
+          const roles = new Map(sqlRolesList.map((role) => [role.name, role]));
+          const sqlRole = roles.get(name);
+          this.requireUnprotectedMdbAccount(name, sqlRole, mdbUser);
+
+          if (mdbUser) {
+            if (
+              !this.isManagedMdbAccount(mdbUser, sqlRole) &&
+              !this.canAdoptMdbAccount(mdbUser, sqlRole)
+            ) {
+              throw new ConnectorError(
+                "permanent",
+                "protected_account",
+                "PostgreSQL role already exists without the dopusk marker",
+              );
+            }
+            return { result: "already", account };
+          }
+
+          if (sqlRole) {
+            throw new ConnectorError(
+              "permanent",
+              "protected_account",
+              "PostgreSQL role already exists outside Yandex Managed PostgreSQL user management",
+            );
+          }
+
+          for (const accountRole of this.accountRoles) {
+            requireAssignableYandexGroup(roles.get(accountRole));
+          }
+
+          await yandexMdb.createUser({
+            name,
+            login: this.config.accounts !== "jit",
+            authMethod: "AUTH_METHOD_IAM",
+            grants: this.accountRoles,
+            ...(this.databaseName ? { permissions: [{ databaseName: this.databaseName }] } : {}),
+          });
+          return { result: "changed", account };
+        });
+
+      try {
+        return await ensure();
+      } catch (error) {
+        if (!(error instanceof YandexMdbUserAlreadyExistsError)) throw error;
         return ensure();
       }
     }, "account_missing");
@@ -440,6 +999,9 @@ class PostgresConnector implements Connector {
     const group = this.groupName(ref.object);
     const name = this.accountName(account.externalId);
     this.requireUnprotectedAccount(name);
+    if (this.yandexMdbClient) {
+      return this.grantYandexMdb(this.yandexMdbClient, name, group);
+    }
     return this.withClient(async (client) => {
       return withAccountLock(client, name, async () => {
         const server = await readServer(client);
@@ -482,10 +1044,69 @@ class PostgresConnector implements Connector {
     });
   }
 
+  private async grantYandexMdb(
+    yandexMdb: YandexMdbClient,
+    name: string,
+    group: string,
+  ): Promise<MutationResult> {
+    return this.withClient(async (client) => {
+      return withAccountSessionLock(client, name, async () => {
+        const server = await readServer(client);
+        requireSupportedYandexServer(server);
+        const [roles, mdbUser] = await Promise.all([
+          readRoles(client, [group, name]),
+          yandexMdb.getUser(name),
+        ]);
+        const target = roles.find((role) => role.name === group);
+        const sqlMember = roles.find((role) => role.name === name);
+        this.requireUnprotectedMdbAccount(name, sqlMember, mdbUser);
+        requireAssignableYandexGroup(target);
+        if (!mdbUser) {
+          throw new ConnectorError(
+            "permanent",
+            "account_missing",
+            "Yandex Managed PostgreSQL user does not exist",
+          );
+        }
+        const jit = this.config.accounts === "jit";
+        const eligible =
+          this.isManagedMdbAccount(mdbUser, sqlMember) ||
+          (jit ? this.canAdoptMdbAccount(mdbUser, sqlMember) : mdbUser.login);
+        if (!eligible) {
+          throw new ConnectorError(
+            "permanent",
+            "protected_account",
+            "PostgreSQL member is not an eligible personal account",
+          );
+        }
+        if (jit && !server.canTerminateSessions) {
+          throw new ConnectorError(
+            "permanent",
+            "system_denied",
+            "PostgreSQL connector cannot manage JIT sign-in",
+          );
+        }
+        const needsGrant = !mdbUser.grants.includes(group);
+        const needsLogin = jit && !mdbUser.login;
+        if (!needsGrant && !needsLogin) {
+          return { result: "already" };
+        }
+        await yandexMdb.updateUser(name, {
+          ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
+          ...(needsLogin ? { login: true } : {}),
+        });
+        return { result: "changed" };
+      });
+    });
+  }
+
   async revoke(account: ConnectorAccount, ref: ExternalRef): Promise<MutationResult> {
     const group = this.groupName(ref.object);
     const name = this.accountName(account.externalId);
     this.requireAccountTarget(name);
+    if (this.yandexMdbClient) {
+      return this.revokeYandexMdb(this.yandexMdbClient, name, group);
+    }
     return this.withClient(async (client) => {
       const jit = this.config.accounts === "jit";
       const groups = jit ? this.config.roles : [group];
@@ -538,6 +1159,75 @@ class PostgresConnector implements Connector {
     });
   }
 
+  private async revokeYandexMdb(
+    yandexMdb: YandexMdbClient,
+    name: string,
+    group: string,
+  ): Promise<MutationResult> {
+    return this.withClient(async (client) => {
+      return withAccountSessionLock<MutationResult>(client, name, async () => {
+        const server = await readServer(client);
+        requireSupportedYandexServer(server);
+        const [[sqlMember], mdbUser] = await Promise.all([
+          readRoles(client, [name]),
+          yandexMdb.getUser(name),
+        ]);
+        this.requireAccountTarget(name, sqlMember);
+        if (!mdbUser) {
+          return { result: "already" };
+        }
+        const hasGrant = mdbUser.grants.includes(group);
+        const nextGrants = hasGrant
+          ? mdbUser.grants.filter((existing) => existing !== group)
+          : mdbUser.grants;
+        const jit = this.config.accounts === "jit";
+        const remainingManagedGrants = nextGrants.filter((existing) => this.groups.has(existing));
+        const shouldEndJit =
+          jit &&
+          remainingManagedGrants.length === 0 &&
+          (this.isManagedMdbAccount(mdbUser, sqlMember) || this.config.adoptExisting);
+
+        if (shouldEndJit) {
+          if (this.isProtectedAccount(name, sqlMember) || isPrivilegedMdbUser(mdbUser)) {
+            if (hasGrant) {
+              await yandexMdb.updateUser(name, { grants: nextGrants });
+            }
+            if (!mdbUser.login) {
+              const { rows } = await client.query<{ active: boolean }>(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1) AS active",
+                [name],
+              );
+              if (rows[0]?.active === false) {
+                return { result: hasGrant ? "changed" : "already" };
+              }
+            }
+            throw new ConnectorError(
+              "permanent",
+              "protected_account",
+              "PostgreSQL JIT sign-in requires manual disablement and session termination for a protected account",
+            );
+          }
+
+          const needsDisableLogin = mdbUser.login;
+          if (hasGrant || needsDisableLogin) {
+            await yandexMdb.updateUser(name, {
+              ...(hasGrant ? { grants: nextGrants } : {}),
+              ...(needsDisableLogin ? { login: false } : {}),
+            });
+          }
+          await endAccountSessions(client, name);
+          return { result: hasGrant || needsDisableLogin ? "changed" : "already" };
+        }
+
+        if (!hasGrant) {
+          return { result: "already" };
+        }
+        await yandexMdb.updateUser(name, { grants: nextGrants });
+        return { result: "changed" };
+      });
+    });
+  }
+
   private async endJitSignIn(
     client: PoolClient,
     role: Role,
@@ -578,6 +1268,9 @@ class PostgresConnector implements Connector {
   async disableAccount(account: ConnectorAccount): Promise<MutationResult> {
     const name = this.accountName(account.externalId);
     this.requireUnprotectedAccount(name);
+    if (this.yandexMdbClient) {
+      return this.disableAccountYandexMdb(this.yandexMdbClient, name);
+    }
     return this.withClient(async (client) => {
       return withAccountLock<MutationResult>(
         client,
@@ -603,8 +1296,81 @@ class PostgresConnector implements Connector {
       );
     }, "account_missing");
   }
+
+  private async disableAccountYandexMdb(
+    yandexMdb: YandexMdbClient,
+    name: string,
+  ): Promise<MutationResult> {
+    return this.withClient(async (client) => {
+      return withAccountSessionLock<MutationResult>(client, name, async () => {
+        const server = await readServer(client);
+        requireSupportedYandexServer(server);
+        const [[sqlRole], mdbUser] = await Promise.all([
+          readRoles(client, [name]),
+          yandexMdb.getUser(name),
+        ]);
+        this.requireUnprotectedMdbAccount(name, sqlRole, mdbUser);
+        if (!mdbUser) return { result: "already" };
+        if (!server.canTerminateSessions) {
+          throw new ConnectorError(
+            "permanent",
+            "system_denied",
+            "PostgreSQL connector cannot terminate sessions",
+          );
+        }
+        const changed = mdbUser.login;
+        if (changed) {
+          await yandexMdb.updateUser(name, { login: false });
+        }
+        await endAccountSessions(client, name);
+        return { result: changed ? "changed" : "already" };
+      });
+    }, "account_missing");
+  }
+
+  private async enableAccountYandexMdb(account: ConnectorAccount): Promise<MutationResult> {
+    const yandexMdb = this.yandexMdbClient;
+    if (!yandexMdb) {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        "PostgreSQL connector does not support enabling accounts without Yandex MDB",
+      );
+    }
+    const name = this.accountName(account.externalId);
+    this.requireUnprotectedAccount(name);
+    return this.withClient(async (client) => {
+      return withAccountSessionLock<MutationResult>(client, name, async () => {
+        const server = await readServer(client);
+        requireSupportedYandexServer(server);
+        const [[sqlRole], mdbUser] = await Promise.all([
+          readRoles(client, [name]),
+          yandexMdb.getUser(name),
+        ]);
+        this.requireUnprotectedMdbAccount(name, sqlRole, mdbUser);
+        if (!mdbUser) {
+          throw new ConnectorError(
+            "permanent",
+            "account_missing",
+            "Yandex Managed PostgreSQL user does not exist",
+          );
+        }
+        if (mdbUser.login) return { result: "already" };
+        await yandexMdb.updateUser(name, { login: true });
+        return { result: "changed" };
+      });
+    }, "account_missing");
+  }
 }
 
-export function createPostgresConnector(context: ConnectorContext): PostgresConnector {
-  return new PostgresConnector(postgresConnectionSchema.parse(context.connection), context);
+export function createPostgresConnector(
+  context: ConnectorContext,
+  options?: PostgresConnectorOptions,
+): PostgresConnector {
+  return new PostgresConnector(
+    postgresConnectionSchema.parse(context.connection),
+    context,
+    options?.clock ?? systemClock,
+    options,
+  );
 }

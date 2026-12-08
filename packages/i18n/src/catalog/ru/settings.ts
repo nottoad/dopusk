@@ -116,7 +116,7 @@ export const settings = {
   "settings.approvals.mode.ownerThenAdmin": "Владелец, затем администратор",
   "settings.approvals.ownerAutoApproval.label": "Автоматическое согласование заявок владельцев",
   "settings.approvals.ownerAutoApproval.desc":
-    "Первый шаг согласуется автоматически, когда владелец системы или позиции запрашивает обычный доступ в\u00a0своей зоне ответственности для другого человека. Второй шаг согласует другой человек.",
+    "Первый шаг согласуется автоматически, когда владелец доступа\u00a0— или владелец системы, если своих владельцев нет\u00a0— запрашивает этот обычный доступ для другого человека. Второй шаг согласует другой человек.",
   "settings.approvals.ownerAutoApproval.enable": "Включить автоматическое согласование",
   "settings.approvals.ownerAutoApproval.on": "Включено",
   "settings.approvals.ownerAutoApproval.off": "Выключено",

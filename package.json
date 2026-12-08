@@ -68,6 +68,7 @@
     "contract:check": "bun --filter @dopusk/contract contract:check",
     "db:migrate": "bun run apps/cli/src/main.ts migrate",
     "db:schema:check": "bun --filter @dopusk/db schema:check",
+    "docs:translations": "bun run scripts/translation-freshness.ts",
     "i18n:check": "bun run packages/i18n/scripts/check.ts",
     "e2e": "bun run --cwd apps/web e2e",
     "screens": "bun run --cwd apps/web screens",

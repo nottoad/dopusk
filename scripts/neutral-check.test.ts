@@ -106,3 +106,43 @@ describe("neutral check: optional DOPUSK_NEUTRAL_WORDS_FILE", () => {
     expect(withoutFile.stderr.toString("utf8")).toBe("");
   });
 });
+
+describe("neutral check: CJK text handling", () => {
+  it("allows neutral Simplified Chinese documentation and site copy without false positives", () => {
+    const words = new Set(["contosoword", "示例组织"]);
+    const sample = [
+      "按时授予权限，按时回收权限。",
+      "使用 `dopusk audit verify` 校验哈希链，测试邮箱 alice@example.com，本地地址 127.0.0.1。",
+      "在 observe（仅观察）与 enforce（强制执行）模式下运行权限对账。",
+    ].join("\n");
+    expect(checkText("README.zh.md", sample, words)).toEqual([]);
+  });
+
+  it("catches Latin and CJK forbidden words embedded in Chinese text without spaces", () => {
+    const words = new Set(["contosoword", "示例组织", "acme科技"]);
+    expect(checkText("docs/zh/test.md", "接入ContosoWord平台后自动同步", words)).toEqual([
+      "docs/zh/test.md:1: forbidden word",
+    ]);
+    expect(checkText("docs/zh/test.md", "本指南面向示例组织内部团队", words)).toEqual([
+      "docs/zh/test.md:1: forbidden word",
+    ]);
+    expect(checkText("docs/zh/test.md", "由ACME科技维护的环境", words)).toEqual([
+      "docs/zh/test.md:1: forbidden word",
+    ]);
+  });
+
+  it("catches non-neutral emails, internal domains, and foreign dispatch prefixes inside CJK text", () => {
+    const email = ["ops", ["contoso", "invalid"].join(".")].join("@");
+    const internalHost = ["auth", "corp", "internal"].join(".");
+    const text = [
+      `请联系${email}获取支持`,
+      `访问${internalHost}查看详情`,
+      `设置${foreignEnv("DISPATCH")}变量`,
+    ].join("\n");
+    expect(checkText("docs/zh/test.md", text)).toEqual([
+      `docs/zh/test.md:1: forbidden email address (${email})`,
+      `docs/zh/test.md:2: forbidden internal domain (${internalHost})`,
+      `docs/zh/test.md:3: foreign prefix in environment variable (${foreignEnv("DISPATCH")})`,
+    ]);
+  });
+});

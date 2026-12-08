@@ -150,6 +150,31 @@
             "pages": ["ru/RELEASING"]
           }
         ]
+      },
+      {
+        "language": "zh",
+        "groups": [
+          {
+            "group": "概览",
+            "pages": ["zh/index"]
+          },
+          {
+            "group": "用户与资源负责人",
+            "pages": ["zh/USER"]
+          },
+          {
+            "group": "管理员与运维人员",
+            "pages": [
+              "zh/INSTALL",
+              "zh/ADMIN",
+              "zh/SECURITY-HARDENING"
+            ]
+          },
+          {
+            "group": "术语与规范",
+            "pages": ["zh/GLOSSARY"]
+          }
+        ]
       }
     ]
   }

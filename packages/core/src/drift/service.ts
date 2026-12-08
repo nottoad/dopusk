@@ -98,11 +98,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 const MAX_DRIFT_LOCK_ATTEMPTS = 10;
 
-class RetryAcceptDriftWithPersonError extends Error {
+class RetryDriftWithPersonError extends Error {
   readonly personId: string;
 
   constructor(personId: string) {
-    super("Retry drift accept after pre-locking linked person");
+    super("Retry drift operation after pre-locking linked person");
     this.personId = personId;
   }
 }
@@ -381,7 +381,7 @@ async function acceptDriftAttempt(
       }
 
       if (account.person_id !== candidatePersonId) {
-        throw new RetryAcceptDriftWithPersonError(account.person_id);
+        throw new RetryDriftWithPersonError(account.person_id);
       }
 
       const person = lockedPerson;
@@ -537,7 +537,7 @@ export async function acceptDrift(
     try {
       return await acceptDriftAttempt(db, admin, id, options, forceLockPersonId);
     } catch (error) {
-      if (!(error instanceof RetryAcceptDriftWithPersonError)) {
+      if (!(error instanceof RetryDriftWithPersonError)) {
         throw error;
       }
       if (attempt === MAX_DRIFT_LOCK_ATTEMPTS) {
@@ -583,14 +583,13 @@ async function enqueueAndPromoteTask(
   return task;
 }
 
-export async function enforceDrift(
+async function enforceDriftAttempt(
   db: DopuskDatabase,
-  actor: Actor | null,
-  driftId: number,
+  admin: ReturnType<typeof requireDriftAdmin>,
+  id: string,
   options: DriftEnforceOptions,
+  forceLockPersonId: string | null,
 ): Promise<TaskAccepted> {
-  const admin = requireDriftAdmin(actor);
-  const id = normalizePositiveId(driftId, "id");
   const clock = options.clock ?? systemClock;
 
   return auditedTransaction(
@@ -603,7 +602,32 @@ export async function enforceDrift(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
-      // Catalog deletion locks the entitlement before deleting its object drift.
+      let candidatePersonId = forceLockPersonId;
+      if (candidatePersonId === null) {
+        const previewAccount = await trx
+          .selectFrom("drift_event")
+          .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+          .select("external_account.person_id")
+          .where("drift_event.id", "=", id)
+          .where("drift_event.kind", "=", "account")
+          .executeTakeFirst();
+        candidatePersonId = previewAccount?.person_id ?? null;
+      }
+
+      // Follow canonical lock order: person -> entitlement -> access_grant -> drift_event -> external_account.
+      // FOR NO KEY UPDATE serializes against offboarding, member import, account workers, and reconcile
+      // without blocking FK FOR KEY SHARE checks from non-identity snapshots.
+      const lockedPerson =
+        candidatePersonId !== null
+          ? await trx
+              .selectFrom("person")
+              .select(["id", "status", "email"])
+              .where("id", "=", candidatePersonId)
+              .forNoKeyUpdate()
+              .executeTakeFirst()
+          : undefined;
+
+      // Catalog deletion and apply_entitlement lock the entitlement before object drift.
       const objectEntitlement = await trx
         .selectFrom("entitlement")
         .innerJoin("drift_event", "drift_event.entitlement_id", "entitlement.id")
@@ -619,6 +643,20 @@ export async function enforceDrift(
         .forShare("entitlement")
         .executeTakeFirst();
 
+      // sync_grant locks access_grant before missing drift.
+      const grant = await trx
+        .selectFrom("access_grant")
+        .innerJoin("drift_event", "drift_event.grant_id", "access_grant.id")
+        .select([
+          "access_grant.id",
+          "access_grant.person_id",
+          "access_grant.status",
+          "access_grant.expires_at",
+        ])
+        .where("drift_event.id", "=", id)
+        .forUpdate("access_grant")
+        .executeTakeFirst();
+
       const drift = await trx
         .selectFrom("drift_event")
         .selectAll()
@@ -630,20 +668,12 @@ export async function enforceDrift(
         throw new AppError("not_found", "Drift item not found");
       }
 
-      const [account, grant, entitlement] = await Promise.all([
+      const [account, entitlement] = await Promise.all([
         drift.external_account_id !== null
           ? trx
               .selectFrom("external_account")
               .select(["id", "system_id", "external_id", "login", "person_id"])
               .where("id", "=", drift.external_account_id)
-              .forUpdate()
-              .executeTakeFirst()
-          : Promise.resolve(undefined),
-        drift.grant_id !== null
-          ? trx
-              .selectFrom("access_grant")
-              .select(["id", "person_id", "status", "expires_at"])
-              .where("id", "=", drift.grant_id)
               .forUpdate()
               .executeTakeFirst()
           : Promise.resolve(undefined),
@@ -707,20 +737,16 @@ export async function enforceDrift(
             reason: "no_external_account",
           });
         }
-        const [personRow, activeAdmins] = await Promise.all([
-          trx
-            .selectFrom("person")
-            .select(["id", "status", "email"])
-            .where("id", "=", account.person_id)
-            .forShare()
-            .executeTakeFirst(),
-          loadActiveAdminProtection(trx, clock.now(), {
-            bootstrapAdmin: options.config.bootstrapAdmin,
-          }),
-        ]);
+        if (account.person_id !== candidatePersonId) {
+          throw new RetryDriftWithPersonError(account.person_id);
+        }
+        const personRow = lockedPerson;
         if (!personRow) {
           throw new AppError("not_found", "Person not found");
         }
+        const activeAdmins = await loadActiveAdminProtection(trx, clock.now(), {
+          bootstrapAdmin: options.config.bootstrapAdmin,
+        });
         if (activeAdmins.adminPersonIds.has(account.person_id)) {
           throw new AppError("conflict", "Protected accounts cannot be modified", {
             reason: "protected_account",
@@ -918,6 +944,33 @@ export async function enforceDrift(
       };
     },
   );
+}
+
+export async function enforceDrift(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  driftId: number,
+  options: DriftEnforceOptions,
+): Promise<TaskAccepted> {
+  const admin = requireDriftAdmin(actor);
+  const id = normalizePositiveId(driftId, "id");
+  let forceLockPersonId: string | null = null;
+
+  for (let attempt = 1; attempt <= MAX_DRIFT_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      return await enforceDriftAttempt(db, admin, id, options, forceLockPersonId);
+    } catch (error) {
+      if (!(error instanceof RetryDriftWithPersonError)) {
+        throw error;
+      }
+      if (attempt === MAX_DRIFT_LOCK_ATTEMPTS) {
+        throw new AppError("conflict", "Drift enforce exceeded lock retry limit");
+      }
+      forceLockPersonId = error.personId;
+    }
+  }
+
+  throw new AppError("conflict", "Drift enforce exceeded lock retry limit");
 }
 
 export async function enforceAccountDrift(

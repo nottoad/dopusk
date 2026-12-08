@@ -1,6 +1,6 @@
 # Security hardening
 
-[English](SECURITY-HARDENING.md) | [Русский](ru/SECURITY-HARDENING.md)
+[English](SECURITY-HARDENING.md) | [Русский](ru/SECURITY-HARDENING.md) | [简体中文](zh/SECURITY-HARDENING.md)
 
 ## Hybrid TLS 1.3
 

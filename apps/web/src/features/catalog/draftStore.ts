@@ -80,6 +80,7 @@ const draftItemSchema = z.object({
       login: z.string().min(1),
       fullName: z.string().min(1),
       inherited: z.boolean().optional(),
+      direct: z.boolean().optional(),
     }),
   ),
   term: z.object({

@@ -58,6 +58,7 @@ import {
   systemKeys,
   updateEntitlementMutationOptions,
 } from "../../services";
+import { isDirectOwner } from "../catalog/owners";
 import { getConnectorActionHint } from "../drift/driftHelpers";
 import { BlockErrorState, NoAccessState, NotFoundState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
@@ -647,7 +648,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     if (mode === "edit" && detail) {
       form.reset(buildInitialValues(detail, defaultSystemCode));
       setSelectedSystemCode(detail.system.code);
-      setCustomOwners(detail.owners.filter((o) => !o.inherited));
+      setCustomOwners(detail.owners.filter(isDirectOwner));
       setOwnersDirty(false);
       setConflictError(false);
       setServerFieldErrors({});
@@ -751,7 +752,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   const activeGrantsCount = detail?.activeGrantsCount ?? 0;
   const pendingItemsCount = detail?.pendingItemsCount ?? 0;
   const canDelete = mode === "edit" && activeGrantsCount === 0 && pendingItemsCount === 0;
-  const inheritedOwners = detail ? detail.owners.filter((o) => o.inherited) : [];
+  const inheritedOwners: OwnerPerson[] = detail
+    ? detail.owners.filter((o) => o.inherited)
+    : (selectedSystem?.owners?.map((o) => ({ ...o, inherited: true })) ?? []);
   const effectiveApplyState =
     applyPoll.isPolling && detail?.applyState !== "retrying"
       ? "pending"

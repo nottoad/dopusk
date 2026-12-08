@@ -14,6 +14,7 @@ import {
   grantKeys,
   requestKeys,
 } from "../../services";
+import { resolveApproverPreview } from "../catalog/owners";
 import {
   computeDaysLeft,
   type DurationPresetOption,
@@ -27,6 +28,7 @@ export interface ExtendGrantDialogProps {
   open: boolean;
   grants: readonly MyGrant[];
   serverTimeMs: number;
+  currentUserId?: number;
   effectiveSettings?: EffectiveSettingsResponse;
   onOpenChange: (open: boolean) => void;
 }
@@ -35,6 +37,7 @@ export function ExtendGrantDialog({
   open,
   grants,
   serverTimeMs,
+  currentUserId,
   effectiveSettings,
   onOpenChange,
 }: ExtendGrantDialogProps) {
@@ -287,11 +290,18 @@ export function ExtendGrantDialog({
           : "myAccess.extend.approverAdmin",
       );
     }
-    if (detail && detail.owners.length > 0) {
-      const ownerNames = detail.owners.map((o) => o.fullName).join(", ");
-      return t("myAccess.extend.approverNamed", {
-        approvers: t("myAccess.extend.approverOwnerOrAdmin", { owners: ownerNames }),
+    if (detail) {
+      const { approvers } = resolveApproverPreview({
+        approvalClass: primaryGrant.entitlement.approvalClass,
+        owners: detail.owners,
+        excludedPersonIds: [currentUserId],
       });
+      if (approvers.length > 0) {
+        const ownerNames = approvers.map((o) => o.fullName).join(", ");
+        return t("myAccess.extend.approverNamed", {
+          approvers: t("myAccess.extend.approverOwnerOrAdmin", { owners: ownerNames }),
+        });
+      }
     }
     return t("myAccess.extend.approverAdmin");
   })();

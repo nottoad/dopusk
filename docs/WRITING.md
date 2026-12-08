@@ -4,6 +4,8 @@ Rules, templates, system reason catalog, and RU → EN term table for all system
 
 Related docs: [UI.md](UI.md) (tokens, layout, screen behaviour), [API.md](API.md) (routes and error envelopes), [ARCHITECTURE.md](ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](../packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
 
+For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](../CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](zh/GLOSSARY.md).
+
 ---
 
 ## 1. Principles

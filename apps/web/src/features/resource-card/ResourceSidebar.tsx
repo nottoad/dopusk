@@ -28,6 +28,7 @@ import {
   retireEntitlementMutationOptions,
   useEffectiveSettings,
 } from "../../services";
+import { isInheritedOnlyOwner } from "../catalog/owners";
 import {
   formatTermSummary,
   getApplyStateHint,
@@ -397,7 +398,9 @@ export function ResourceSidebar({
                     showLogin
                     className="b flex-fill"
                   />
-                  {owner.inherited ? <Tag>{t("catalogAdmin.form.inheritedFromSystem")}</Tag> : null}
+                  {isInheritedOnlyOwner(owner) ? (
+                    <Tag>{t("catalogAdmin.form.inheritedFromSystem")}</Tag>
+                  ) : null}
                 </div>
               ))}
             </div>

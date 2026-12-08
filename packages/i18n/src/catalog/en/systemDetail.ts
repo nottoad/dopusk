@@ -2,7 +2,8 @@ export const systemDetail = {
   "systemDetail.lead": "System owners, connection, mode ceiling and access.",
   "systemDetail.metaCeiling": "Mode ceiling: {mode} · changed in installation configuration",
   "systemDetail.owners.title": "System owners",
-  "systemDetail.owners.subtitle": "approve requests for all {system} access",
+  "systemDetail.owners.subtitle":
+    "approve requests for {system} access without access-specific owners, and serve as fallback when access owners are unavailable",
   "systemDetail.owners.removeAria": "Remove owner: {person}",
   "systemDetail.owners.addLabel": "Add owner",
   "systemDetail.owners.searchPlaceholder": "Name or login",

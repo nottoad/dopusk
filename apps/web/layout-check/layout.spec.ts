@@ -762,11 +762,34 @@ for (const [locale, catalog] of [
         expect(registrationFits, "Russian registration value fits at 1440").toBe(true);
         expect(await measureLayout(page)).toEqual([]);
 
-        for (const path of ["/catalog?tab=manage", "/drift", "/drift?tab=closed"] as const) {
+        const routes: ReadonlyArray<{
+          path: string;
+          ready: () => Locator;
+        }> = [
+          {
+            path: "/catalog?tab=manage",
+            ready: () =>
+              page
+                .locator("main table.tbl")
+                .getByRole("columnheader", { name: catalog["catalogAdmin.colClassDuration"] }),
+          },
+          {
+            path: "/drift",
+            ready: () =>
+              page
+                .getByRole("tab", { name: catalog["drift.tabs.drift"] })
+                .and(page.locator("[aria-selected=true]")),
+          },
+          {
+            path: "/drift?tab=closed",
+            ready: () =>
+              page.getByText(catalog["drift.resolution.accountEnabled"], { exact: true }),
+          },
+        ];
+        for (const { path, ready } of routes) {
           await page.goto(`/demo/#${path}`);
-          await expect(
-            page.getByRole("main").getByRole("heading", { level: 1 }).first(),
-          ).toBeVisible();
+          await expect(ready()).toBeVisible();
+          await expect(page.locator("main table.tbl tbody tr:not(.grp-row)").first()).toBeVisible();
           await expect(page.locator("main [aria-busy=true]:visible, main .sk:visible")).toHaveCount(
             0,
           );

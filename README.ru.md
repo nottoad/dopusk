@@ -1,4 +1,4 @@
-[English](README.md) | Русский
+[English](README.md) | Русский | [简体中文](README.zh.md)
 
 <div align="center">
 
@@ -177,7 +177,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 | [STACK.md](docs/STACK.md) (англ.) | стек и зафиксированные версии |
 | [TESTING.md](docs/TESTING.md) (англ.) | политика тестирования и минимальный объём автоматических тестов |
 | [UI.md](docs/UI.md) (англ.) | токены веб-панели, поверхности, компоненты, шаблоны страниц, поведение экранов, графика |
-| [apps/site/](apps/site/README.md) (англ.) | лендинг `dopusk.dev`: статичные страницы на английском и русском в стилях панели |
+| [apps/site/](apps/site/README.md) (англ.) | лендинг `dopusk.dev`: статичные страницы на английском, русском и упрощённом китайском в стилях панели |
 | [apps/telemetry/](apps/telemetry/README.md) (англ.) | приёмник отчётов об использовании, хранение данных, локальные тесты и развёртывание |
 | [WRITING.md](docs/WRITING.md) (англ.) | правила текстов интерфейса, шаблоны, каталог причин и таблица терминов RU → EN |
 | [design/logo/](docs/design/logo/README.md) (англ.) | словесный знак и логотипы dopusk |
@@ -198,3 +198,5 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 ## Лицензия
 
 [Apache License 2.0](LICENSE).
+
+[//]: # (dopusk-en-source: a505d362c30d9837491e0a3d116a1d04d474bbdb17ea2b9063b8d385a5cf37c5)

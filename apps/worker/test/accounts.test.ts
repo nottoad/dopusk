@@ -255,7 +255,10 @@ async function waitForTaskDoneOrFailed(tdb: TestDatabase, taskId: string, timeou
       .select(["status", "attempts", "last_error", "result"])
       .where("id", "=", taskId)
       .executeTakeFirstOrThrow();
-    if (row.status === "done" || row.status === "failed") {
+    if (
+      (row.status === "done" || row.status === "failed") &&
+      !row.last_error?.startsWith("[outbox failure handler pending]")
+    ) {
       return row;
     }
     await Bun.sleep(50);
@@ -4259,5 +4262,172 @@ describe("worker ensure_account and disable_account handlers", () => {
       result: "changed",
       removedDirectRoles: ["client:app:editor", "realm:app-viewer"],
     });
+  }, 25_000);
+
+  it("remove_account_access.onFailure does not stamp unrelated open extra drift on direct-role-only failure", async () => {
+    const kcAcc = idpConnector.seedAccount(
+      "unlinked-disabled-direct-role-fail",
+      "unlinked-disabled-direct-role-fail@example.com",
+    );
+    kcAcc.enabled = false;
+    idpConnector.directRoles.set(kcAcc.externalId, ["realm:stuck-role"]);
+
+    const kcExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: kcAcc.externalId,
+        login: kcAcc.login,
+        person_id: null,
+        disabled_at: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.appDb
+      .insertInto("external_object")
+      .values({
+        system_id: idpSystemId,
+        kind: "account",
+        external_id: kcAcc.externalId,
+        parent_external_id: "",
+        name: kcAcc.login,
+        attrs: {
+          email: "unlinked-disabled-direct-role-fail@example.com",
+          enabled: false,
+          directRoles: ["realm:stuck-role"],
+        },
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const staleExtraEnt = await tdb.appDb
+      .insertInto("entitlement")
+      .values({
+        system_id: idpSystemId,
+        code: "kc-stale-extra-role",
+        name: "Keycloak Stale Extra Role",
+        approval_class: "standard",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "group:stale-extra" }),
+        is_requestable: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const run = await tdb.appDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: idpSystemId,
+        started_at: clock.now(),
+        finished_at: clock.now(),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const extraDrift = await tdb.appDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: staleExtraEnt.id,
+        kind: "extra",
+        external_account_id: kcExt.id,
+        detected_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const directRoleDrift = await tdb.appDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: null,
+        kind: "direct_role",
+        external_account_id: kcExt.id,
+        detected_at: clock.now(),
+        details: JSON.stringify({
+          directRoles: ["realm:stuck-role"],
+          catalogRoles: ["realm:stuck-role"],
+        }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    idpConnector.refusedDirectRoles.add("realm:stuck-role");
+    try {
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "remove_account_access",
+          systemId: idpSystemId,
+          externalAccountId: kcExt.id,
+        }),
+      );
+      const res = await waitForTaskDoneOrFailed(tdb, task.id);
+      expect(res.status).toBe("failed");
+
+      const [extraAfter, directAfter] = await Promise.all([
+        tdb.appDb
+          .selectFrom("drift_event")
+          .select(["resolved_at", "last_error"])
+          .where("id", "=", extraDrift.id)
+          .executeTakeFirstOrThrow(),
+        tdb.appDb
+          .selectFrom("drift_event")
+          .select(["resolved_at", "last_error"])
+          .where("id", "=", directRoleDrift.id)
+          .executeTakeFirstOrThrow(),
+      ]);
+      expect(extraAfter.resolved_at).toBeNull();
+      expect(extraAfter.last_error).toBeNull();
+      expect(directAfter.resolved_at).toBeNull();
+      expect(directAfter.last_error).toBe("system_denied");
+    } finally {
+      idpConnector.refusedDirectRoles.delete("realm:stuck-role");
+    }
+
+    // Also verify thrown directRolesError does not stamp unrelated open extra drift.
+    idpConnector.failRemoveDirectRoles = new ConnectorError(
+      "permanent",
+      "system_denied",
+      "Direct role cleanup failed",
+    );
+    try {
+      await tdb.appDb
+        .updateTable("drift_event")
+        .set({ last_error: null })
+        .where("id", "=", directRoleDrift.id)
+        .execute();
+      const task2 = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "remove_account_access",
+          systemId: idpSystemId,
+          externalAccountId: kcExt.id,
+        }),
+      );
+      const res2 = await waitForTaskDoneOrFailed(tdb, task2.id);
+      expect(res2.status).toBe("failed");
+
+      const [extraAfter2, directAfter2] = await Promise.all([
+        tdb.appDb
+          .selectFrom("drift_event")
+          .select(["resolved_at", "last_error"])
+          .where("id", "=", extraDrift.id)
+          .executeTakeFirstOrThrow(),
+        tdb.appDb
+          .selectFrom("drift_event")
+          .select(["resolved_at", "last_error"])
+          .where("id", "=", directRoleDrift.id)
+          .executeTakeFirstOrThrow(),
+      ]);
+      expect(extraAfter2.resolved_at).toBeNull();
+      expect(extraAfter2.last_error).toBeNull();
+      expect(directAfter2.resolved_at).toBeNull();
+      expect(directAfter2.last_error).toBe("system_denied");
+    } finally {
+      idpConnector.failRemoveDirectRoles = undefined;
+    }
   }, 25_000);
 });

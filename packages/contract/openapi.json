@@ -2003,6 +2003,9 @@
                                 },
                                 "inherited": {
                                   "type": "boolean"
+                                },
+                                "direct": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -2513,6 +2516,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -3370,6 +3376,9 @@
                                 },
                                 "inherited": {
                                   "type": "boolean"
+                                },
+                                "direct": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -3945,6 +3954,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -5144,6 +5156,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -6412,6 +6427,9 @@
                           },
                           "inherited": {
                             "type": "boolean"
+                          },
+                          "direct": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -7159,6 +7177,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -7913,6 +7934,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -8729,6 +8753,9 @@
                           },
                           "inherited": {
                             "type": "boolean"
+                          },
+                          "direct": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -9214,6 +9241,9 @@
                             "minLength": 1
                           },
                           "inherited": {
+                            "type": "boolean"
+                          },
+                          "direct": {
                             "type": "boolean"
                           }
                         },
@@ -29677,6 +29707,9 @@
                                   "minLength": 1
                                 },
                                 "inherited": {
+                                  "type": "boolean"
+                                },
+                                "direct": {
                                   "type": "boolean"
                                 }
                               },

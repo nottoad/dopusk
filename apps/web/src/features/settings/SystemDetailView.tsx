@@ -50,6 +50,7 @@ import {
   setSystemOwnersMutationOptions,
   systemKeys,
 } from "../../services";
+import { isInheritedOnlyOwner } from "../catalog/owners";
 import { PersonLink, ResourceLink } from "../links";
 import {
   BlockErrorState,
@@ -250,7 +251,7 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
 
   const entitlements: AdminCatalogItem[] = catalogQuery.data?.items ?? [];
   const unownedWithoutSystemCount = useMemo(
-    () => entitlements.filter((item) => item.owners.every((o) => o.inherited)).length,
+    () => entitlements.filter((item) => item.owners.every(isInheritedOnlyOwner)).length,
     [entitlements],
   );
 
@@ -801,7 +802,7 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
                               <PersonLink person={owner} viewer={viewer} variant="inline" />
                             </Fragment>
                           ))}
-                          {item.owners.every((o) => o.inherited)
+                          {item.owners.every(isInheritedOnlyOwner)
                             ? ` (${t("systemDetail.access.inheritedNote")})`
                             : ""}
                         </span>

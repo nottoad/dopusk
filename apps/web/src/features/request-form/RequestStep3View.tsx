@@ -31,6 +31,7 @@ import {
   resolveItemExpiryDateStr,
   useRequestDraft,
 } from "../catalog/draftStore";
+import { resolveApproverPreview } from "../catalog/owners";
 import { useDraftReconcile } from "../catalog/useDraftReconcile";
 import { BlockErrorState } from "../shell/StateScreens";
 import { accessLevelLabel, resolveRequestLevel } from "./accessLevel";
@@ -262,7 +263,13 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
                     {sendableItems.map((item) => {
                       const perpetual = isItemPerpetual(item.term);
                       const level = levelFor(item);
-                      const covered = catalogItemsById.get(item.entitlementId)?.covered;
+                      const liveItem = catalogItemsById.get(item.entitlementId);
+                      const covered = liveItem?.covered;
+                      const { approvers } = resolveApproverPreview({
+                        approvalClass: liveItem?.approvalClass ?? item.approvalClass,
+                        owners: liveItem?.owners ?? item.owners,
+                        excludedPersonIds: [me.person.id, recipientPerson?.id],
+                      });
                       const expiryStr = resolveItemExpiryDateStr(item);
                       const itemError = itemErrorsById[item.entitlementId];
                       const durationText = perpetual
@@ -302,8 +309,8 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
                                 </div>
                                 <span className="sm mu">
                                   {durationText} · {t("requestForm.approverLabel")}:{" "}
-                                  {item.owners.length > 0
-                                    ? item.owners.map((o) => o.fullName).join(", ")
+                                  {approvers.length > 0
+                                    ? approvers.map((o) => o.fullName).join(", ")
                                     : t("catalog.ownersAdmins")}
                                 </span>
                                 {level ? (

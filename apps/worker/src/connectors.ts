@@ -42,7 +42,8 @@ export function createDefaultConnectorRegistry(
         clock ? { now: () => clock.now().getTime() } : undefined,
       ),
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
-    [POSTGRES_CONNECTOR_TYPE]: createPostgresConnector,
+    [POSTGRES_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createPostgresConnector(context, clock ? { clock } : undefined),
     [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createHeadscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [SSH_CA_CONNECTOR_TYPE]: (context: ConnectorContext) =>

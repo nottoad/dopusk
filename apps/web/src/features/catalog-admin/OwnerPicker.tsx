@@ -41,10 +41,9 @@ export function OwnerPicker({
 
   const existingIds = useMemo(() => {
     const ids = new Set<number>();
-    for (const o of inheritedOwners) ids.add(o.id);
     for (const o of customOwners) ids.add(o.id);
     return ids;
-  }, [inheritedOwners, customOwners]);
+  }, [customOwners]);
 
   const suggestions = useMemo(
     () => (peopleQuery.data?.items ?? []).filter((p) => !existingIds.has(p.id)),
