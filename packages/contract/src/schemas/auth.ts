@@ -14,8 +14,17 @@ import {
 export const themeSchema = z.enum(["light", "dark", "system"]);
 export type Theme = z.infer<typeof themeSchema>;
 
+export const signInProviderTypeSchema = z.enum(["oidc", "github"]);
+export type SignInProviderType = z.infer<typeof signInProviderTypeSchema>;
+
 export const authProvidersResponseSchema = z.object({
-  providers: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
+  providers: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      type: signInProviderTypeSchema.optional(),
+    }),
+  ),
 });
 export type AuthProvidersResponse = z.infer<typeof authProvidersResponseSchema>;
 

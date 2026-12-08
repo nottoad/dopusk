@@ -425,7 +425,7 @@ export function createApp(deps: ApiDeps): ApiApp {
   };
   const handlers: ContractHandlers = {
     "auth.providers": () => ({
-      providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
+      providers: deps.config.auth.providers.map(({ id, name, type }) => ({ id, name, type })),
     }),
     "auth.handler": ({ request }) => deps.auth.handler(request),
     "me.get": async ({ request }) => {

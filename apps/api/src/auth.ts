@@ -30,7 +30,12 @@ import type { DB, DopuskDatabase } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
-import { admin, genericOAuth } from "better-auth/plugins";
+import {
+  admin,
+  type GenericOAuthConfig,
+  type GenericOAuthUserInfo,
+  genericOAuth,
+} from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, userAc } from "better-auth/plugins/admin/access";
 import type { Transaction } from "kysely";
@@ -40,6 +45,144 @@ import { getAuditCorrelationId, resolveAuditCorrelationUuid } from "./audit";
 import type { ErrorLogger } from "./http/errors";
 
 const SAFE_IP_ADDRESS_RE = /^[0-9a-fA-F:.]{2,45}$/;
+
+type GithubProvider = Extract<AppConfig["auth"]["providers"][number], { type: "github" }>;
+
+const GITHUB_API_VERSION = "2026-03-10";
+const GITHUB_HTTP_TIMEOUT_MS = 10_000;
+const GITHUB_CLOUD_API_URL = "https://api.github.com";
+const githubUserSchema = z.object({
+  id: z.number().int().positive(),
+  login: z.string().min(1),
+  name: z.string().nullish(),
+  email: z.string().nullish(),
+  avatar_url: z.string().nullish(),
+});
+const githubEmailSchema = z.object({
+  email: z.string().min(1),
+  primary: z.boolean(),
+  verified: z.boolean(),
+});
+const githubMembershipSchema = z.object({ state: z.enum(["active", "pending"]) });
+
+// github.com serves OAuth on the web host and the API on api.github.com; GitHub Enterprise Server
+// serves both on one host, with the API under /api/v3.
+function githubOAuthUrls(apiUrl: string): { authorizationUrl: string; tokenUrl: string } {
+  const webOrigin = apiUrl === GITHUB_CLOUD_API_URL ? "https://github.com" : new URL(apiUrl).origin;
+  return {
+    authorizationUrl: `${webOrigin}/login/oauth/authorize`,
+    tokenUrl: `${webOrigin}/login/oauth/access_token`,
+  };
+}
+
+function githubApiUrl(apiUrl: string, path: string): URL {
+  return new URL(path, `${apiUrl.replace(/\/+$/, "")}/`);
+}
+
+// `undefined` also covers a failed or malformed response, so a caller that needs an answer
+// refuses instead of guessing.
+async function getGitHubJson<T>(
+  url: URL,
+  accessToken: string,
+  schema: z.ZodType<T>,
+): Promise<T | undefined> {
+  try {
+    const response = await fetch(url, {
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: `Bearer ${accessToken}`,
+        "user-agent": "dopusk",
+        "x-github-api-version": GITHUB_API_VERSION,
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(GITHUB_HTTP_TIMEOUT_MS),
+    });
+    if (!response.ok) return undefined;
+    return schema.parse(await response.json());
+  } catch {
+    return undefined;
+  }
+}
+
+// Fail-closed: a GitHub API error, a pending invitation, or no matching team refuses the sign-in.
+async function meetsGitHubRequirement(
+  provider: GithubProvider,
+  accessToken: string,
+  login: string,
+): Promise<boolean> {
+  const requirement = provider.require;
+  if (!requirement) return true;
+  const isActive = async (path: string) =>
+    (await getGitHubJson(githubApiUrl(provider.baseUrl, path), accessToken, githubMembershipSchema))
+      ?.state === "active";
+  if (requirement.org && !(await isActive(`user/memberships/orgs/${requirement.org}`))) {
+    return false;
+  }
+  if (!requirement.teams) return true;
+  for (const team of requirement.teams) {
+    const org = team.org ?? requirement.org;
+    if (org && (await isActive(`orgs/${org}/teams/${team.slug}/memberships/${login}`))) return true;
+  }
+  return false;
+}
+
+// Set only after `require` was checked against GitHub for this profile; sign-in reads it to
+// refuse a profile that skipped or failed the check.
+const githubMembershipVerified = new WeakMap<object, true>();
+
+async function getGitHubProfile(
+  provider: GithubProvider,
+  accessToken: string | undefined,
+): Promise<GenericOAuthUserInfo | null> {
+  if (!accessToken) return null;
+  const user = await getGitHubJson(
+    githubApiUrl(provider.baseUrl, "user"),
+    accessToken,
+    githubUserSchema,
+  );
+  if (!user) return null;
+  const emails = await getGitHubJson(
+    githubApiUrl(provider.baseUrl, "user/emails"),
+    accessToken,
+    z.array(githubEmailSchema),
+  );
+  const primary = emails?.find((entry) => entry.primary);
+  const email = primary?.verified
+    ? primary.email
+    : (user.email ?? primary?.email ?? emails?.[0]?.email);
+  const profile: GenericOAuthUserInfo = {
+    // The numeric user ID is the account identity; the login and the email are not.
+    id: String(user.id),
+    login: user.login,
+    name: user.name?.trim() || user.login,
+    email: email ?? null,
+    emailVerified: false,
+    image: user.avatar_url || undefined,
+  };
+  if (await meetsGitHubRequirement(provider, accessToken, user.login)) {
+    githubMembershipVerified.set(profile, true);
+  }
+  return profile;
+}
+
+function githubOAuthConfig(provider: GithubProvider, clientSecret: string): GenericOAuthConfig {
+  const urls = githubOAuthUrls(provider.baseUrl);
+  return {
+    providerId: provider.id,
+    name: provider.name,
+    clientId: provider.clientId,
+    clientSecret,
+    authorizationUrl: urls.authorizationUrl,
+    tokenUrl: urls.tokenUrl,
+    scopes: provider.scopes,
+    pkce: true,
+    getUserInfo: (tokens) => getGitHubProfile(provider, tokens.accessToken),
+    mapProfileToUser: (profile) => ({
+      ...(profile.email ? { email: normalizeEmail(profile.email) } : {}),
+      emailVerified: false,
+    }),
+  };
+}
 
 const oidcClaimsSchema = z.object({
   sub: z.string().min(1),
@@ -412,12 +555,19 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             ? config.auth.providers.find((item) => item.id === data.source.oauth?.providerId)
             : undefined;
         if (!provider) return { error: "sign_in_blocked" };
-        const hostedDomain = provider.hostedDomain;
-        if (
-          hostedDomain &&
-          (typeof profile?.hd !== "string" || profile.hd.toLowerCase() !== hostedDomain)
-        ) {
-          return { error: "domain_not_allowed" };
+        if (provider.type === "github") {
+          if (!profile || githubMembershipVerified.get(profile) !== true) {
+            return { error: "membership_required" };
+          }
+        }
+        if (provider.type === "oidc") {
+          const hostedDomain = provider.hostedDomain;
+          if (
+            hostedDomain &&
+            (typeof profile?.hd !== "string" || profile.hd.toLowerCase() !== hostedDomain)
+          ) {
+            return { error: "domain_not_allowed" };
+          }
         }
         const sub =
           typeof profile?.sub === "string"
@@ -426,7 +576,11 @@ export function createApiAuth(options: CreateApiAuthOptions) {
               ? profile.id
               : null;
         const preferredUsername =
-          typeof profile?.preferred_username === "string" ? profile.preferred_username : null;
+          typeof profile?.preferred_username === "string"
+            ? profile.preferred_username
+            : provider.type === "github" && typeof profile?.login === "string"
+              ? profile.login
+              : null;
 
         const email = normalizeOptionalEmail(data.user.email) || null;
         const emailVerified = data.user.emailVerified === true;
@@ -441,8 +595,11 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           emailVerified,
           emailTrust: provider.emailTrust,
           identitySystem: provider.system,
-          requiredClaim: provider.require,
-          idTokenClaims: profile ? (verifiedIdTokenClaims.get(profile) ?? null) : null,
+          requiredClaim: provider.type === "oidc" ? provider.require : undefined,
+          idTokenClaims:
+            provider.type === "oidc" && profile
+              ? (verifiedIdTokenClaims.get(profile) ?? null)
+              : null,
           bootstrapAdmin: config.bootstrapAdmin,
           clock,
           logger: options.logger,
@@ -501,28 +658,40 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     },
     plugins: [
       genericOAuth({
-        config: config.auth.providers.map((provider) => ({
-          providerId: provider.id,
-          discoveryUrl: buildOidcDiscoveryUrl(provider.issuer),
-          clientId: provider.clientId,
-          clientSecret: oidcClientSecrets[provider.id] ?? "",
-          scopes: provider.scopes,
-          authorizationUrlParams: provider.hostedDomain ? { hd: provider.hostedDomain } : undefined,
-          getUserInfo: provider.hostedDomain || provider.require ? getIdTokenProfile : undefined,
-          mapProfileToUser: (profile) => {
-            const email = normalizeOptionalEmail(profile.email);
-            return {
-              ...(email !== undefined ? { email } : {}),
-              ...(provider.emailTrust === "always"
-                ? { emailVerified: true }
-                : provider.emailTrust === "never"
-                  ? { emailVerified: false }
-                  : {}),
-            };
-          },
-          pkce: true,
-          requireIdTokenVerification: true,
-        })),
+        config: [
+          ...config.auth.providers.flatMap((provider): GenericOAuthConfig[] => {
+            if (provider.type === "github") {
+              return [githubOAuthConfig(provider, oidcClientSecrets[provider.id] ?? "")];
+            }
+            return [
+              {
+                providerId: provider.id,
+                discoveryUrl: buildOidcDiscoveryUrl(provider.issuer),
+                clientId: provider.clientId,
+                clientSecret: oidcClientSecrets[provider.id] ?? "",
+                scopes: provider.scopes,
+                authorizationUrlParams: provider.hostedDomain
+                  ? { hd: provider.hostedDomain }
+                  : undefined,
+                getUserInfo:
+                  provider.hostedDomain || provider.require ? getIdTokenProfile : undefined,
+                mapProfileToUser: (profile) => {
+                  const email = normalizeOptionalEmail(profile.email);
+                  return {
+                    ...(email !== undefined ? { email } : {}),
+                    ...(provider.emailTrust === "always"
+                      ? { emailVerified: true }
+                      : provider.emailTrust === "never"
+                        ? { emailVerified: false }
+                        : {}),
+                  };
+                },
+                pkce: true,
+                requireIdTokenVerification: true,
+              },
+            ];
+          }),
+        ],
       }),
       admin({
         defaultRole: "user",

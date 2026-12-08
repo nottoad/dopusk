@@ -39,7 +39,10 @@ it("normalizes the configured OIDC issuer while preserving the realm path", () =
     },
   );
 
-  expect(config.auth.providers[0]?.issuer).toBe("https://idp.example.test/keycloak/realms/main");
+  expect(config.auth.providers[0]).toMatchObject({
+    type: "oidc",
+    issuer: "https://idp.example.test/keycloak/realms/main",
+  });
 });
 
 const EXPECTED_DISABLED_ADMIN_PATHS = [
@@ -1031,8 +1034,8 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         providers: [
-          { id: "keycloak", name: "Keycloak" },
-          { id: "second", name: "Second" },
+          { id: "keycloak", name: "Keycloak", type: "oidc" },
+          { id: "second", name: "Second", type: "oidc" },
         ],
       });
       expect((await fetch(`${srv.baseUrl}/api/auth/provider`)).status).toBe(404);
@@ -1224,9 +1227,11 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         const providerResponse = await fetch(`${srv.baseUrl}/api/auth/providers`);
         expect(providerResponse.status).toBe(200);
         const providerConfig = (await providerResponse.json()) as {
-          providers: Array<{ id: string; name: string }>;
+          providers: Array<{ id: string; name: string; type: string }>;
         };
-        expect(providerConfig).toEqual({ providers: [{ id: "google", name: "Google" }] });
+        expect(providerConfig).toEqual({
+          providers: [{ id: "google", name: "Google", type: "oidc" }],
+        });
 
         const signIn = async (profile: WorkspaceProfile | null) => {
           const jar = new CookieJar();
