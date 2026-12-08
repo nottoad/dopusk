@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { ja } from "../src/messages/ja.ts";
 import { ru } from "../src/messages/ru.ts";
 import { zh } from "../src/messages/zh.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
@@ -27,17 +28,19 @@ function sha256Base64(text: string): string {
 }
 
 const THEME_SCRIPT_HASH = sha256Base64(themeScript);
-const NOT_FOUND_LANG_HASH = sha256Base64(notFoundLangScript([ru, zh]));
+const NOT_FOUND_LANG_HASH = sha256Base64(notFoundLangScript([ru, zh, ja]));
 const REQUIRED_PAGE_SCRIPTS: Record<string, readonly { label: string; hash: string }[]> = {
   "index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
   "ru/index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
   "zh/index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
+  "ja/index.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
   "404.html": [
     { label: "theme script", hash: THEME_SCRIPT_HASH },
     { label: "404 language script", hash: NOT_FOUND_LANG_HASH },
   ],
   "ru/404.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
   "zh/404.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
+  "ja/404.html": [{ label: "theme script", hash: THEME_SCRIPT_HASH }],
 };
 
 const siteDir = resolve(import.meta.dir, "..");

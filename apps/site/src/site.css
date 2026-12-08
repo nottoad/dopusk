@@ -86,7 +86,8 @@
   }
 
   .dk[data-site-404="ru"] .site-404-main,
-  .dk[data-site-404="zh"] .site-404-main {
+  .dk[data-site-404="zh"] .site-404-main,
+  .dk[data-site-404="ja"] .site-404-main {
     visibility: hidden;
   }
 
