@@ -1,9 +1,17 @@
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import {
+  GenericContainer,
+  getContainerRuntimeClient,
+  ImageName,
+  PullPolicy,
+  type StartedTestContainer,
+  Wait,
+} from "testcontainers";
 
 const OPENSSH_IMAGE =
   "lscr.io/linuxserver/openssh-server@sha256:6e3ca2367a25ad4601ccc5170c283314bbe8ae3d472ede127a606a751cba5efb";
 
 const fixtureDir = "/ssh-test";
+const startupTimeoutMs = 30_000;
 const sshdConfig = `Port 2222
 ListenAddress 127.0.0.1
 HostKey ${fixtureDir}/host
@@ -36,15 +44,43 @@ printf '[127.0.0.1]:2222 %s\\n' "$(cat host.pub)" > known_hosts
 exec /usr/sbin/sshd.pam -D -e -f sshd_config
 `;
 
-export function startSshdFixture(): Promise<StartedTestContainer> {
-  return new GenericContainer(OPENSSH_IMAGE)
-    .withNetworkMode("none")
-    .withEntrypoint(["/bin/sh", "-eu", "-c"])
-    .withCommand([startSshd])
-    .withCopyContentToContainer([{ content: sshdConfig, target: `${fixtureDir}/sshd_config` }])
-    .withWaitStrategy(Wait.forLogMessage("Server listening on 127.0.0.1 port 2222."))
-    .withStartupTimeout(30_000)
-    .start();
+// testcontainers bounds the readiness wait only, and that wait starts after the image pull.
+// Both steps share one budget, so a stalled pull fails with a reason and not with the test timeout.
+export async function startSshdFixture(): Promise<StartedTestContainer> {
+  const deadline = Date.now() + startupTimeoutMs;
+  await pullImage(startupTimeoutMs);
+
+  const output: string[] = [];
+  try {
+    return await new GenericContainer(OPENSSH_IMAGE)
+      .withPullPolicy(PullPolicy.neverPull())
+      .withNetworkMode("none")
+      .withEntrypoint(["/bin/sh", "-eu", "-c"])
+      .withCommand([startSshd])
+      .withCopyContentToContainer([{ content: sshdConfig, target: `${fixtureDir}/sshd_config` }])
+      .withLogConsumer((stream) => stream.on("data", (chunk) => output.push(String(chunk))))
+      .withWaitStrategy(Wait.forLogMessage("Server listening on 127.0.0.1 port 2222."))
+      .withStartupTimeout(Math.max(deadline - Date.now(), 1))
+      .start();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const details = [reason, output.join("").trim()].filter(Boolean).join("\n");
+    throw new Error(`OpenSSH fixture did not start: ${details}`, { cause: error });
+  }
+}
+
+async function pullImage(timeoutMs: number): Promise<void> {
+  const { image } = await getContainerRuntimeClient();
+  const message = `OpenSSH fixture did not start: pulling ${OPENSSH_IMAGE} did not finish within ${timeoutMs} ms`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    await Promise.race([image.pull(ImageName.fromString(OPENSSH_IMAGE)), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function readSshFixtureFile(
