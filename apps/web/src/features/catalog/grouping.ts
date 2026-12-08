@@ -1,4 +1,4 @@
-import type { CatalogNameParts } from "@dopusk/contract";
+import type { ApplicationSummary, CatalogNameParts } from "@dopusk/contract";
 
 export type CatalogGroupMode = "app" | "system";
 export type CatalogGroupKind = "app" | "system";
@@ -12,6 +12,7 @@ export interface CatalogGroupableItem {
   code: string;
   name: string;
   nameParts?: CatalogNameParts;
+  application?: ApplicationSummary;
   system: {
     code: string;
     name: string;
@@ -22,6 +23,8 @@ export interface CatalogRowGroup<T> {
   key: string;
   title: string;
   groupKind: CatalogGroupKind;
+  // Set when the directory names the group.
+  application?: ApplicationSummary;
   rows: T[];
 }
 
@@ -32,6 +35,13 @@ function compareText(a: string, b: string): number {
 interface IndexedEntry<T> {
   row: T;
   item: CatalogGroupableItem;
+}
+
+interface NamedGroup<T> {
+  key: string;
+  title: string;
+  application?: ApplicationSummary;
+  entries: IndexedEntry<T>[];
 }
 
 function compareEntriesByRole<T>(a: IndexedEntry<T>, b: IndexedEntry<T>): number {
@@ -72,11 +82,26 @@ export function groupCatalogRows<T>(
   }
 
   const appBuckets = new Map<string, { title: string; entries: IndexedEntry<T>[] }>();
+  const directoryBuckets = new Map<
+    string,
+    { application: ApplicationSummary; entries: IndexedEntry<T>[] }
+  >();
   const systemBuckets = new Map<string, { code: string; title: string; rows: T[] }>();
 
   for (const row of rows) {
     const item = getItem(row);
     const entry = { row, item };
+    // An application of the directory names the group; otherwise the name is parsed.
+    const application = item.application;
+    if (application) {
+      let bucket = directoryBuckets.get(application.id);
+      if (!bucket) {
+        bucket = { application, entries: [] };
+        directoryBuckets.set(application.id, bucket);
+      }
+      bucket.entries.push(entry);
+      continue;
+    }
     const parts = item.nameParts;
     if (!parts) {
       let sysBucket = systemBuckets.get(item.system.code);
@@ -103,17 +128,28 @@ export function groupCatalogRows<T>(
     bucket.entries.push(entry);
   }
 
-  const sortedAppGroups: CatalogRowGroup<T>[] = Array.from(appBuckets.entries())
-    .sort(([, a], [, b]) => compareText(a.title, b.title))
-    .map(([key, bucket]) => {
-      const sorted = [...bucket.entries].sort(compareEntriesByRole);
-      return {
-        key: `app:${key}`,
-        title: bucket.title,
-        groupKind: "app",
-        rows: sorted.map((entry) => entry.row),
-      };
-    });
+  const namedGroups: NamedGroup<T>[] = [
+    ...[...directoryBuckets.values()].map((bucket) => ({
+      key: `application:${bucket.application.id}`,
+      title: bucket.application.name,
+      application: bucket.application,
+      entries: bucket.entries,
+    })),
+    ...[...appBuckets.entries()].map(([key, bucket]) => ({
+      key: `app:${key}`,
+      title: bucket.title,
+      entries: bucket.entries,
+    })),
+  ];
+
+  const sortedAppGroups: CatalogRowGroup<T>[] = namedGroups
+    .sort((a, b) => compareText(a.title, b.title))
+    .map(({ application, entries, ...group }) => ({
+      ...group,
+      groupKind: "app",
+      ...(application ? { application } : {}),
+      rows: [...entries].sort(compareEntriesByRole).map((entry) => entry.row),
+    }));
 
   const sortedSystemGroups: CatalogRowGroup<T>[] = Array.from(systemBuckets.values())
     .sort((a, b) => compareText(a.title, b.title) || compareText(a.code, b.code))

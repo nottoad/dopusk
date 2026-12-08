@@ -691,6 +691,14 @@ describe("Route access matrix over the contract", () => {
       .returning("id")
       .executeTakeFirstOrThrow();
     ids.entSsh = sshEntitlement.id;
+    for (const slug of ["routes-kept", "routes-deleted"]) {
+      const application = await db
+        .insertInto("application")
+        .values({ slug, name: slug })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[slug] = application.id;
+    }
 
     const addRequest = async (
       key: string,
@@ -1001,6 +1009,7 @@ describe("Route access matrix over the contract", () => {
 
       "catalog.list": any("/api/catalog"),
       "catalog.tags": any("/api/catalog/tags"),
+      "catalog.applications": any("/api/catalog/applications"),
       "catalog.get": any(`/api/catalog/${id("entOwn")}`),
       "entitlements.holders": {
         employee: [{ kind: "foreign", path: `/api/entitlements/${id("entOwn")}/holders` }],
@@ -1047,6 +1056,25 @@ describe("Route access matrix over the contract", () => {
       "adminEntitlements.setCovers": any(`/api/admin/entitlements/${id("entMut")}/covers`, {
         entitlementIds: [],
       }),
+      "adminEntitlements.setApplication": any(
+        `/api/admin/entitlements/${id("entMut")}/application`,
+        { applicationId: null },
+      ),
+      "applications.list": any("/api/admin/applications"),
+      "applications.match": any("/api/admin/applications/match?name=routes&path=/routes"),
+      "applications.create": any("/api/admin/applications", {
+        slug: "routes-created",
+        name: "Routes Created",
+      }),
+      "applications.get": any(`/api/admin/applications/${id("routes-kept")}`),
+      "applications.update": any(`/api/admin/applications/${id("routes-kept")}`, {
+        name: "Routes Renamed",
+      }),
+      "applications.assign": any("/api/admin/applications/assign", {
+        entitlementIds: [Number(id("entMut"))],
+        applicationId: null,
+      }),
+      "applications.delete": any(`/api/admin/applications/${id("routes-deleted")}`),
       "adminEntitlements.setOwners": any(`/api/admin/entitlements/${id("entMut")}/owners`, {
         personIds: [Number(id("other"))],
       }),

@@ -352,13 +352,9 @@ export function formatRequestEntityText(
   };
 }
 
-export function formatRequestParticipants(
-  author: PersonSummary,
-  beneficiary: PersonSummary,
-  t: TranslatorFn,
-) {
+export function formatRequestParticipants(author: PersonSummary, beneficiary: PersonSummary) {
   return author.id === beneficiary.id
-    ? formatRequestEntityText([author, t("requests.forThemselves")])
+    ? formatRequestEntityText([author])
     : formatRequestEntityText([author, beneficiary], " → ");
 }
 
@@ -382,7 +378,7 @@ export function buildRequestActivity(
       detail.items.length > 0
         ? `${t("requests.activitySent")} · ${formatItemsCountLabel(detail.items.length, locale, t)}`
         : t("requests.activitySent"),
-    subtitle: formatRequestParticipants(detail.author, detail.beneficiary, t).content,
+    subtitle: formatRequestParticipants(detail.author, detail.beneficiary).content,
   });
 
   if (detail.accountStep?.createdAt) {

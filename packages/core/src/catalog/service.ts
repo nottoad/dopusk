@@ -54,6 +54,7 @@ type EntitlementRow = Selectable<Entitlement>;
 export type SystemRow = Pick<Selectable<TargetSystem>, "id" | "code" | "name" | "mark" | "icon_at">;
 
 const SYSTEM_SUMMARY_COLUMNS = ["id", "code", "name", "mark", "icon_at"] as const;
+const APPLICATION_SUMMARY_COLUMNS = ["id", "slug", "name", "mark"] as const;
 
 export interface CatalogOptions {
   clock?: Clock;
@@ -362,37 +363,52 @@ export async function loadDetail(
   options: Pick<CatalogOptions, "config">,
 ): Promise<AdminEntitlementDetail> {
   const object = externalObject(row.external_ref);
-  const [settings, owners, activeGrants, pendingItems, latestTask, coverage, snapshot] =
-    await Promise.all([
-      getSettings(db),
-      ownersByEntitlement(db, [row]).then((owners) => owners.get(row.id) ?? []),
-      countActiveGrants(db, row.id),
-      db
-        .selectFrom("request_item")
-        .select((eb) => eb.fn.countAll<string>().as("cnt"))
-        .where("entitlement_id", "=", row.id)
-        .where("status", "=", "pending")
-        .executeTakeFirst(),
-      db
-        .selectFrom("outbox_task")
-        .select(["status", "last_error", "result"])
-        .where("entitlement_id", "=", row.id)
-        .where("operation", "=", "apply_entitlement")
-        .orderBy("id", "desc")
-        .limit(1)
-        .executeTakeFirst(),
-      loadCoverageGraph(db, [row.system_id], options.config.systems),
-      object === null
-        ? undefined
-        : db
-            .selectFrom("external_object")
-            .select("attrs")
-            .where("system_id", "=", row.system_id)
-            .where("kind", "=", "group")
-            .where("parent_external_id", "=", "")
-            .where("external_id", "=", object)
-            .executeTakeFirst(),
-    ]);
+  const [
+    settings,
+    owners,
+    activeGrants,
+    pendingItems,
+    latestTask,
+    coverage,
+    snapshot,
+    application,
+  ] = await Promise.all([
+    getSettings(db),
+    ownersByEntitlement(db, [row]).then((owners) => owners.get(row.id) ?? []),
+    countActiveGrants(db, row.id),
+    db
+      .selectFrom("request_item")
+      .select((eb) => eb.fn.countAll<string>().as("cnt"))
+      .where("entitlement_id", "=", row.id)
+      .where("status", "=", "pending")
+      .executeTakeFirst(),
+    db
+      .selectFrom("outbox_task")
+      .select(["status", "last_error", "result"])
+      .where("entitlement_id", "=", row.id)
+      .where("operation", "=", "apply_entitlement")
+      .orderBy("id", "desc")
+      .limit(1)
+      .executeTakeFirst(),
+    loadCoverageGraph(db, [row.system_id], options.config.systems),
+    object === null
+      ? undefined
+      : db
+          .selectFrom("external_object")
+          .select("attrs")
+          .where("system_id", "=", row.system_id)
+          .where("kind", "=", "group")
+          .where("parent_external_id", "=", "")
+          .where("external_id", "=", object)
+          .executeTakeFirst(),
+    row.application_id === null
+      ? undefined
+      : db
+          .selectFrom("application")
+          .select(APPLICATION_SUMMARY_COLUMNS)
+          .where("id", "=", row.application_id)
+          .executeTakeFirst(),
+  ]);
 
   const ceiling = systemCeiling(system.code, options.config);
   const reconcileMode = asReconcileMode(row.reconcile_mode);
@@ -408,6 +424,16 @@ export async function loadDetail(
       mark: system.mark,
       ...(system.icon_at !== null ? { iconAt: system.icon_at.toISOString() } : {}),
     },
+    ...(application
+      ? {
+          application: {
+            id: application.id,
+            slug: application.slug,
+            name: application.name,
+            mark: application.mark,
+          },
+        }
+      : {}),
     code: row.code,
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),

@@ -95,7 +95,7 @@ describe("opening imported access items for requests in bulk", () => {
     );
 
     fireEvent.click(
-      await screen.findByRole("checkbox", { name: "Select all items closed for requests" }),
+      await screen.findByRole("checkbox", { name: "Select all current access items" }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open for requests (2)" }));
     expect(queries[0]).toContain("requestable=false");
@@ -144,7 +144,7 @@ describe("opening imported access items for requests in bulk", () => {
     );
 
     fireEvent.click(
-      await screen.findByRole("checkbox", { name: "Select all items closed for requests" }),
+      await screen.findByRole("checkbox", { name: "Select all current access items" }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open for requests (2)" }));
 

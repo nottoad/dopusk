@@ -27,6 +27,7 @@ import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   canRequestForOthers,
+  catalogApplicationsQueryOptions,
   catalogListQueryOptions,
   catalogTagsQueryOptions,
   effectiveSettingsQueryOptions,
@@ -34,6 +35,7 @@ import {
   personDetailQueryOptions,
   systemsQueryOptions,
 } from "../../services";
+import { applicationOptions } from "../applications/applicationOptions";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
@@ -64,6 +66,7 @@ export interface CatalogViewSearchState {
   q?: string;
   system?: string;
   tag?: string | string[];
+  applicationId?: string;
   hideOwned?: boolean;
   for?: number;
   panel?: "cart";
@@ -145,6 +148,7 @@ export function CatalogView({
   const effectiveSettings = settingsQuery.data;
   const requestForOthers = canRequestForOthers(effectiveSettings, me);
   const systems = systemsQuery.data?.items ?? [];
+  const applications = useQuery(catalogApplicationsQueryOptions()).data?.items ?? [];
   const tagsQuery = useQuery(catalogTagsQueryOptions({ system: search.system }));
   const selectedTags = selectedCatalogTags(search.tag);
   const handleToggleTag = (tag: string) => {
@@ -274,13 +278,14 @@ export function CatalogView({
       q: search.q || undefined,
       system: search.system || undefined,
       tag: search.tag,
+      applicationId: search.applicationId,
       for: activeRecipientId,
     }),
-    [search.q, search.system, search.tag, activeRecipientId],
+    [search.q, search.system, search.tag, search.applicationId, activeRecipientId],
   );
 
   const hasServerFilters = Boolean(
-    listQueryParams.q || listQueryParams.system || search.tag?.length,
+    listQueryParams.q || listQueryParams.system || search.tag?.length || search.applicationId,
   );
   const getCatalogItemKey = useCallback((item: CatalogItem) => item.id, []);
   const {
@@ -522,15 +527,19 @@ export function CatalogView({
     if (!shouldGroup) return [];
     return groupCatalogRows(filteredItems, (item) => item, { mode: groupMode });
   }, [shouldGroup, filteredItems, groupMode]);
-  const rowHeaderById = useMemo(() => {
+  const rowHeaders = useMemo(() => {
     const map = new Map<number, CatalogRowHeader>();
+    const applicationsByRow = new Map<number, string>();
     for (const group of groupedItems) {
       for (const item of group.rows) {
         map.set(item.id, group.groupKind);
+        if (group.application) applicationsByRow.set(item.id, group.application.id);
       }
     }
-    return map;
+    return { kindByRow: map, applicationByRow: applicationsByRow };
   }, [groupedItems]);
+  const rowKind = rowHeaders.kindByRow;
+  const rowApplication = rowHeaders.applicationByRow;
 
   const columns = [
     columnHelper.display({
@@ -559,7 +568,8 @@ export function CatalogView({
           <div className="cell-cut">
             <CatalogItemSummary
               item={item}
-              header={rowHeaderById.get(item.id) ?? "none"}
+              header={rowKind.get(item.id) ?? "none"}
+              groupApplicationId={rowApplication.get(item.id)}
               selectedTags={selectedTags}
               onToggleTag={handleToggleTag}
               badges={
@@ -671,6 +681,7 @@ export function CatalogView({
         q: undefined,
         system: undefined,
         tag: undefined,
+        applicationId: undefined,
         hideOwned: undefined,
       }),
       { replace: true },
@@ -764,6 +775,20 @@ export function CatalogView({
             options={systemOptions}
           />
         )
+      ) : null}
+
+      {applications.length > 0 ? (
+        <SelectField
+          label={t("catalog.applicationFilterLabel")}
+          compact
+          value={search.applicationId ?? ""}
+          onValueChange={(nextApplication) => {
+            onUpdateSearch((prev) => ({ ...prev, applicationId: nextApplication || undefined }), {
+              replace: true,
+            });
+          }}
+          options={applicationOptions(applications, t("catalog.applicationFilterAll"))}
+        />
       ) : null}
 
       <CatalogTagFilter

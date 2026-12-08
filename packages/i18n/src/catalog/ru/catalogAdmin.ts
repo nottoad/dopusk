@@ -254,7 +254,7 @@ export const catalogAdmin = {
   "catalogAdmin.toast.deleted": "Ресурс «{name}» удалён",
   "catalogAdmin.toast.snapshotRefreshed": "{system}: снимок обновлён",
   "catalogAdmin.filterNotRequestable": "Не\u00a0открыты для заявок",
-  "catalogAdmin.bulk.selectAllAria": "Выбрать все доступы, закрытые для заявок",
+  "catalogAdmin.bulk.selectAllAria": "Выбрать все текущие доступы",
   "catalogAdmin.bulk.selectRowAria": "Выбрать: {name}",
   "catalogAdmin.bulk.barAria": "Выбранные доступы",
   "catalogAdmin.bulk.selected": "Выбрано: {count}",

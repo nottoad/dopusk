@@ -113,6 +113,12 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "catalog.applications": {
+    method: "GET",
+    path: "/api/catalog/applications",
+    access: "authenticated",
+    caller: "all",
+  },
   "catalog.get": {
     method: "GET",
     path: "/api/catalog/:id",
@@ -188,6 +194,54 @@ export const ROUTES = {
   "adminEntitlements.setCovers": {
     method: "PUT",
     path: "/api/admin/entitlements/:id/covers",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.list": {
+    method: "GET",
+    path: "/api/admin/applications",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.match": {
+    method: "GET",
+    path: "/api/admin/applications/match",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.create": {
+    method: "POST",
+    path: "/api/admin/applications",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.get": {
+    method: "GET",
+    path: "/api/admin/applications/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.update": {
+    method: "PATCH",
+    path: "/api/admin/applications/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.assign": {
+    method: "POST",
+    path: "/api/admin/applications/assign",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminEntitlements.setApplication": {
+    method: "PUT",
+    path: "/api/admin/entitlements/:id/application",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.delete": {
+    method: "DELETE",
+    path: "/api/admin/applications/:id",
     access: "admin",
     caller: "admin",
   },

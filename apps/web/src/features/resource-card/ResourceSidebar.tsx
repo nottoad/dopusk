@@ -28,6 +28,8 @@ import {
   retireEntitlementMutationOptions,
   useEffectiveSettings,
 } from "../../services";
+import { ApplicationMark } from "../applications/ApplicationMark";
+import { AssignApplicationDialog } from "../applications/AssignApplicationDialog";
 import { isInheritedOnlyOwner } from "../catalog/owners";
 import {
   formatTermSummary,
@@ -80,6 +82,7 @@ export function ResourceSidebar({
   const deleteMutation = useMutation(deleteEntitlementMutationOptions());
 
   const [applyError, setApplyError] = useState<ConnectorErrorReason | null>(null);
+  const [applicationDialog, setApplicationDialog] = useState(false);
   const [lifecycleConfirm, setLifecycleConfirm] = useState<{
     kind: LifecycleConfirmKind;
     error?: string;
@@ -236,6 +239,41 @@ export function ResourceSidebar({
               <dt>{t("resourceCard.sidebar.code")}</dt>
               <dd className="mono13">{detail.code}</dd>
             </div>
+            {detail.application || (isAdmin && !detail.retired) ? (
+              <div>
+                <dt>{t("applications.label")}</dt>
+                <dd>
+                  <span className="row gap-ui-8">
+                    {detail.application ? (
+                      <>
+                        <ApplicationMark application={detail.application} />
+                        <Link
+                          to="/catalog"
+                          search={{ applicationId: detail.application.id }}
+                          className="cut"
+                          title={detail.application.name}
+                        >
+                          {detail.application.name}
+                        </Link>
+                      </>
+                    ) : null}
+                    {isAdmin && !detail.retired ? (
+                      <Button
+                        variant="tertiary"
+                        size="sm"
+                        onClick={() => setApplicationDialog(true)}
+                      >
+                        {t(
+                          detail.application
+                            ? "applications.assign.change"
+                            : "applications.actionAssign",
+                        )}
+                      </Button>
+                    ) : null}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
             {address ? (
               <div>
                 <dt>{t("resourceCard.sidebar.address")}</dt>
@@ -485,6 +523,12 @@ export function ResourceSidebar({
           ) : null}
         </Panel>
       ) : null}
+
+      <AssignApplicationDialog
+        entitlementIds={applicationDialog ? [detail.id] : []}
+        currentApplicationId={detail.application?.id}
+        onClose={() => setApplicationDialog(false)}
+      />
 
       {lifecycleConfirm && adminDetail ? (
         lifecycleConfirm.kind === "delete" && !canDelete ? (

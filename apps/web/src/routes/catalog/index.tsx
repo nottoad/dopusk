@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef } from "react";
 import { z } from "zod";
+import { ApplicationsView } from "../../features/applications/ApplicationsView";
 import { CatalogView, type CatalogViewSearchState } from "../../features/catalog/CatalogView";
 import { catalogTagSearchSchema } from "../../features/catalog/catalogTags";
 import { CatalogAdminListView } from "../../features/catalog-admin/CatalogAdminListView";
@@ -18,7 +19,7 @@ const optionalBoolParam = z
   .catch(undefined);
 
 export const catalogSearchSchema = z.object({
-  tab: z.literal("manage").optional().catch(undefined),
+  tab: z.enum(["manage", "applications"]).optional().catch(undefined),
   q: z.string().optional().catch(undefined),
   system: z.string().optional().catch(undefined),
   tag: catalogTagSearchSchema,
@@ -48,6 +49,7 @@ export const catalogSearchSchema = z.object({
   noTags: optionalBoolParam,
   notApplied: optionalBoolParam,
   retired: optionalBoolParam,
+  applicationId: z.uuid().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/catalog/")({
@@ -61,6 +63,7 @@ function CatalogRoute() {
   const navigate = useNavigate({ from: Route.fullPath });
   const me = useQuery(meQueryOptions()).data;
   const canManage = Boolean(me && isOwnerOrAdmin(me));
+  const isAdmin = me?.role === "admin";
 
   // Each tab renders its own page head, so a switch replaces the focused tab.
   const refocusTab = useRef(false);
@@ -79,10 +82,11 @@ function CatalogRoute() {
           refocusTab.current = true;
           void navigate({
             search: (prev) => ({
-              tab: next === "manage" ? next : undefined,
+              tab: next === "manage" || next === "applications" ? next : undefined,
               q: prev.q,
               system: prev.system,
               tag: prev.tag,
+              applicationId: prev.applicationId,
             }),
           });
         }}
@@ -90,12 +94,36 @@ function CatalogRoute() {
           { value: "request", label: t("catalog.tab.request") },
           {
             value: "manage",
-            label: t(me?.role === "admin" ? "catalog.tab.manage" : "catalog.tab.mine"),
+            label: t(isAdmin ? "catalog.tab.manage" : "catalog.tab.mine"),
           },
+          // The application directory belongs to the catalog; only administrators manage it.
+          ...(isAdmin ? [{ value: "applications", label: t("catalog.tab.applications") }] : []),
         ]}
       />
     </div>
   ) : undefined;
+
+  // Without the right to a tab, its address shows the request catalog.
+  if (isAdmin && search.tab === "applications") {
+    return (
+      <ApplicationsView
+        tabs={tabs}
+        query={search.q}
+        onQueryChange={(q, options) =>
+          void navigate({
+            search: (prev) => ({
+              tab: "applications",
+              q,
+              system: prev.system,
+              tag: prev.tag,
+              applicationId: prev.applicationId,
+            }),
+            replace: options?.replace,
+          })
+        }
+      />
+    );
+  }
 
   if (canManage && search.tab === "manage") {
     return (
@@ -116,6 +144,7 @@ function CatalogRoute() {
               noTags: next.noTags ? true : undefined,
               notApplied: next.notApplied ? true : undefined,
               retired: next.retired ? true : undefined,
+              applicationId: next.applicationId,
             }),
             replace,
           })
@@ -135,6 +164,7 @@ function CatalogRoute() {
           q: prev.q,
           system: prev.system,
           tag: prev.tag,
+          applicationId: prev.applicationId,
           hideOwned: prev.hideOwned,
           for: prev.for,
           items: prev.items,

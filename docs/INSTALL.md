@@ -74,6 +74,7 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | | `DOPUSK_PG_DEV_URL` | `worker` | Connection URL for a configured PostgreSQL target (`secrets.urlEnv`) |
 | | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | OAuth client secret for the configured Tailscale tailnet |
 | | `DOPUSK_HEADSCALE_API_KEY` | `worker` | API key for the configured Headscale server |
+| | `DOPUSK_SENTRY_TOKEN` | `worker` | Auth token of the Sentry internal integration, if configured |
 | | `DOPUSK_SSH_PROD_CA_KEY` | `worker` | Ed25519 CA private key (PEM) for a configured SSH CA (`secrets.caPrivateKeyEnv`) |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Incoming webhook of a messenger or webhook channel; only when a channel in `notify.channels` names this variable. Without channels the Secret needs no webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Example variable name for the SMTP relay account when `notify.email.smtp.userEnv` is set and email is enabled |
@@ -832,6 +833,54 @@ name. When running without Helm, set the variables in the worker's
 environment. Run the normal migration step to register the systems, then
 check each connection and refresh its snapshot in the panel.
 
+## Connecting Sentry
+
+dopusk connects to one organization of a self-hosted Sentry (24.10 or newer) through the REST API. Under SAML or OIDC sign-in, Sentry adds a `member` at first login; dopusk manages the organization role and the team memberships of these members from there.
+
+Create a **Custom Internal Integration** of the organization (**Settings → Developer Settings → Custom Integrations**) and copy its token ([Sentry documentation](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Give it these permissions:
+
+| Permission | Scope | Used for |
+| --- | --- | --- |
+| **Organization: Read** | `org:read` | Connection check and the link to the organization |
+| **Team: Read** | `team:read` | Snapshot of the teams and their members |
+| **Team: Write** | `team:write` | Adding and removing team members |
+| **Member: Read** | `member:read` | Snapshot of the members and their pending invitations |
+| **Member: Write** | `member:write` | Inviting members and changing the organization role |
+| **Member: Admin** | `member:admin` | Removing members from the organization |
+
+- An **Organization Auth Token** carries `org:ci` for CI and cannot manage members. When Sentry refuses a role with `system_denied` ("You do not have permission to set that org-level role"), the token cannot grant it: use the user token of a dedicated service account that holds the `owner` role; list that account in `connection.protectedAccounts` and in `connection.import.excludeAccounts`, because its role stays outside dopusk.
+- `connection.baseUrl` is the root of the instance over HTTPS; an HTTP loopback address is allowed for a local check. The connector does not follow redirects. For Sentry SaaS, set the regional host (`https://us.sentry.io` or `https://de.sentry.io`). `connection.caCert` holds the PEM bundle of a private certificate authority.
+- A catalog item names the organization role (`object: "orgRole"`) or one team (`object: "team:<slug>"`). `orgRole` takes a default `level` and an optional `maxLevel`, from `member` through `admin` and `manager` to `owner`; without a role it grants `member`. Keep one catalog item per object, as for a GitLab group.
+- A team membership needs the base organization role. A grant of a team to a person outside the organization first adds them as `member`: with `connection.createAccounts: true` by invitation (`connection.sendInvite: false` creates the invitation without an email), otherwise the grant fails with `account_missing`. dopusk links people and members by their lowercased email. An invitation that is still pending is linked by its email too and is never invited again.
+- **Release and offboarding**: revoking an `orgRole` grant demotes the member to `member` while they keep a team, and removes them from the organization otherwise. Revoking the last team leaves the base role in place; the `orgRole` item removes it under `enforce` or after **Enforce** on the reported extra access. Offboarding removes the member from the organization together with every team, including teams without a catalog item; `offboardingUnmanagedAccess: keep` does not keep them.
+- **Protected accounts**: active dopusk administrators and `connection.protectedAccounts` (emails or member IDs) cannot be disabled through dopusk, and for `connection.protectedAccounts` the connector also refuses every change or removal of the organization role with `protected_account`; their team memberships stay grantable. Reconciliation does not skip these accounts. List in `connection.import.excludeAccounts` every account whose role is managed outside dopusk, such as the service account of a user token or an administrator without a grant: otherwise the `orgRole` item reports the account as extra access, and `enforce` on that item demotes or removes every reported account except those in `connection.protectedAccounts`, whose item stays open with `protected_account`. The connector never demotes or removes the last owner who accepted the invitation under an active user, in every reconciliation mode; such a change ends with `protected_account`.
+- `connection.import.excludeGroups` takes objects such as `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` and `externalAccounts` work as for GitLab.
+- Internal integration tokens do not expire by themselves. Put the rotation date into `secretExpiresAt`.
+
+```yaml
+systems:
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+      createAccounts: true
+      protectedAccounts:
+        - dopusk-sentry@example.com
+      import:
+        excludeGroups: [team:backend-core]
+        excludeAccounts: [dopusk-sentry@example.com]
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
+
+Secret key in `dopusk-worker-secrets` (`secrets.worker.existingSecret`, passed to `worker` only): `DOPUSK_SENTRY_TOKEN` (`secrets.tokenEnv`). Give `worker` HTTPS egress to the host of `connection.baseUrl` in `networkPolicy.worker.egress`.
+
+In the panel, run **Check connection**: it names a missing scope. Refresh the snapshot and open **Import**. The group import lists the teams and the organization role; an imported `orgRole` item starts with the role `member`. Set `level` and `maxLevel` through the admin API (`PATCH /api/admin/entitlements/:id`) before the membership import: the import stores the role of a member only when it lies within that range and lists the others as orphans. The catalog form does not offer the roles of Sentry yet. See [ADOPTION.md §5 (Sentry)](ADOPTION.md#sentry) for the access paths outside dopusk to review before enabling `enforce`.
+
 ## Connecting a VPN gateway (Compose)
 
 The Helm chart does not include VPN support: `systems[].type` in [`deploy/chart/values.schema.json`](../deploy/chart/values.schema.json) still rejects `vpn`. Install VPN gateways (WireGuard, AmneziaWG, and OpenVPN) with Docker Compose using [`deploy/compose/minimal/compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`deploy/compose/minimal/config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml), or another deployment that passes `config.yaml` and `worker` environment variables directly.
@@ -1175,9 +1224,9 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
-| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`; or `yandexSaKeyJsonEnv` when `connection.auth.provider` is `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
+| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
+| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (the connector refuses a change or removal of the organization role for these accounts; reconciliation still lists them, `import.excludeAccounts` skips an account), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`; or `yandexSaKeyJsonEnv` when `connection.auth.provider` is `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, Sentry `tokenEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |

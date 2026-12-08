@@ -21,6 +21,8 @@ import {
   createAdminSettingsResponse,
   createAdminSystemSummary,
   createAdminUser,
+  createApplicationDetail,
+  createApplicationSummary,
   createApprovalsListResponse,
   createAuditEvent,
   createCatalogDetail,
@@ -67,6 +69,7 @@ import {
   createTaskResponse,
   createUpdateAdminSettingsResponse,
   createUserSession,
+  MOCK_APPLICATION_ID,
   MOCK_NOW,
 } from "./factories";
 
@@ -93,6 +96,8 @@ export interface ContractMockController {
 }
 
 const DEFAULT_TASK_POLL_SEQUENCE: readonly OutboxStatus[] = ["queued", "done"];
+const SECOND_APPLICATION_ID = "00000000-0000-4000-8000-000000000082";
+const CREATED_APPLICATION_ID = "00000000-0000-4000-8000-000000000083";
 const SSH_CA_PUBLIC_KEY =
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICPvTsncn4W5IrbtklgZR25SzHG5mOFy7Ldr9ahTNEp1";
 
@@ -388,6 +393,14 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       () => maybeScenarioError("catalog.tags") ?? HttpResponse.json({ items: [] }),
     ),
 
+    "catalog.applications": http.get(url("catalog.applications"), () => {
+      const err = maybeScenarioError("catalog.applications");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createApplicationSummary()],
+      });
+    }),
+
     "catalog.get": http.get(url("catalog.get"), ({ params }) => {
       const err = maybeScenarioError("catalog.get");
       if (err) return err;
@@ -505,6 +518,149 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json({
         entitlementId,
         covers: { includes: [], includedIn: [], removed: [] },
+      });
+    }),
+
+    "applications.list": http.get(url("applications.list"), ({ request }) => {
+      const err = maybeScenarioError("applications.list");
+      if (err) return err;
+      if (getScenario() === "empty") {
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }
+      const queryFilter = new URL(request.url).searchParams.get("q")?.toLowerCase();
+      const items = [
+        createApplicationDetail(),
+        createApplicationDetail({
+          id: SECOND_APPLICATION_ID,
+          slug: "billing",
+          name: "Billing",
+          description: undefined,
+          entitlementsCount: 0,
+        }),
+      ].filter(
+        (item) =>
+          !queryFilter ||
+          [item.name, item.slug, item.description ?? ""].some((field) =>
+            field.toLowerCase().includes(queryFilter),
+          ),
+      );
+      return HttpResponse.json({ items, nextCursor: null });
+    }),
+
+    "applications.match": http.get(url("applications.match"), ({ request }) => {
+      const err = maybeScenarioError("applications.match");
+      if (err) return err;
+      const params = new URL(request.url).searchParams;
+      const known = [params.get("name") ?? "", params.get("path") ?? ""].some((value) =>
+        value.toLowerCase().includes("grafana"),
+      );
+      return HttpResponse.json({
+        application: known && getScenario() !== "empty" ? createApplicationSummary() : null,
+      });
+    }),
+
+    "applications.create": http.post(url("applications.create"), async ({ request }) => {
+      const err = maybeScenarioError("applications.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      const name = typeof body.name === "string" && body.name.length > 0 ? body.name : "Grafana";
+      return HttpResponse.json(
+        createApplicationDetail({
+          id: CREATED_APPLICATION_ID,
+          slug: typeof body.slug === "string" && body.slug.length > 0 ? body.slug : "grafana",
+          name,
+          mark: typeof body.mark === "string" ? body.mark : null,
+          description: typeof body.description === "string" ? body.description : undefined,
+          entitlementsCount: 0,
+        }),
+        { status: 201 },
+      );
+    }),
+
+    "applications.get": http.get(url("applications.get"), ({ params }) => {
+      const err = maybeScenarioError("applications.get");
+      if (err) return err;
+      const id = parseStringParam(params.id, MOCK_APPLICATION_ID);
+      if (id !== MOCK_APPLICATION_ID && id !== SECOND_APPLICATION_ID) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      return HttpResponse.json(
+        id === SECOND_APPLICATION_ID
+          ? createApplicationDetail({
+              id,
+              slug: "billing",
+              name: "Billing",
+              description: undefined,
+              entitlementsCount: 0,
+            })
+          : createApplicationDetail(),
+      );
+    }),
+
+    "applications.update": http.patch(url("applications.update"), async ({ params, request }) => {
+      const err = maybeScenarioError("applications.update");
+      if (err) return err;
+      const id = parseStringParam(params.id, MOCK_APPLICATION_ID);
+      if (id !== MOCK_APPLICATION_ID && id !== SECOND_APPLICATION_ID) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        createApplicationDetail({
+          id,
+          ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.mark === "string"
+            ? { mark: body.mark }
+            : body.mark === null
+              ? { mark: null }
+              : {}),
+          ...(typeof body.description === "string"
+            ? { description: body.description }
+            : body.description === null
+              ? { description: undefined }
+              : {}),
+        }),
+      );
+    }),
+
+    "applications.assign": http.post(url("applications.assign"), async ({ request }) => {
+      const err = maybeScenarioError("applications.assign");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      const entitlementIds = Array.isArray(body.entitlementIds)
+        ? body.entitlementIds.filter((id): id is number => typeof id === "number")
+        : [];
+      return HttpResponse.json({
+        entitlementIds,
+        applicationId: typeof body.applicationId === "string" ? body.applicationId : null,
+        changed: entitlementIds.length,
+      });
+    }),
+
+    "adminEntitlements.setApplication": http.put(
+      url("adminEntitlements.setApplication"),
+      async ({ params, request }) => {
+        const err = maybeScenarioError("adminEntitlements.setApplication");
+        if (err) return err;
+        const entitlementId = parsePositiveParam(params.id, 10);
+        const body = await readJsonRecord(request);
+        return HttpResponse.json({
+          entitlementIds: [entitlementId],
+          applicationId: typeof body.applicationId === "string" ? body.applicationId : null,
+          changed: 1,
+        });
+      },
+    ),
+
+    "applications.delete": http.delete(url("applications.delete"), ({ params }) => {
+      const err = maybeScenarioError("applications.delete");
+      if (err) return err;
+      const id = parseStringParam(params.id, SECOND_APPLICATION_ID);
+      return HttpResponse.json({
+        deleted: true as const,
+        id,
+        detachedEntitlements: id === MOCK_APPLICATION_ID ? 2 : 0,
       });
     }),
 

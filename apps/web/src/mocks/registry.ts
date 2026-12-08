@@ -1,4 +1,5 @@
 import { adminDevHandlers, createAdminSettingsDevHandlers } from "./adminHandlers";
+import { createApplicationsMock } from "./applications";
 import { approvalsDevHandlers } from "./approvals";
 import { createAuditMockHandlers } from "./auditHandlers";
 import { createCatalogAdminMock } from "./catalogAdmin";
@@ -22,6 +23,7 @@ import { vpnDevHandlers } from "./vpn";
 import { createVpnDownloadMockHandlers } from "./vpnDownload";
 
 const catalogAdminMock = createCatalogAdminMock();
+const applicationsMock = createApplicationsMock(catalogAdminMock);
 const myAccessMock = createMyAccessMock(catalogAdminMock.getEntitlement);
 const { "ssh.create": sshRequestMock, ...fallbackMocks } = getMockController().handlerMap;
 
@@ -34,6 +36,7 @@ export const browserMockHandlers = [
   ...kubernetesMockHandlers,
   ...catalogAdminMock.handlers,
   ...catalogAdminMock.coverageHandlers,
+  ...applicationsMock.handlers,
   ...adminDevHandlers,
   ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
   ...devPeopleHandlers,

@@ -76,6 +76,7 @@ Chart создаёт для `worker` отдельный ServiceAccount с име
 | | `DOPUSK_PG_DEV_URL` | `worker` | Строка подключения для целевой БД PostgreSQL (`secrets.urlEnv`) |
 | | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | Секрет OAuth-клиента настроенного tailnet Tailscale |
 | | `DOPUSK_HEADSCALE_API_KEY` | `worker` | Ключ API настроенного сервера Headscale |
+| | `DOPUSK_SENTRY_TOKEN` | `worker` | Токен внутренней интеграции Sentry, если она настроена |
 | | `DOPUSK_SSH_PROD_CA_KEY` | `worker` | Закрытый ключ Ed25519 CA (PEM) для настроенного центра сертификации SSH (`secrets.caPrivateKeyEnv`) |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Входящий webhook мессенджера или webhook-канала; только когда канал в `notify.channels` называет эту переменную. Без каналов Secret не нуждается в webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Пример имени переменной логина SMTP-релея. Используется, если почта включена и `notify.email.smtp.userEnv` указывает на эту переменную |
@@ -812,6 +813,54 @@ HTTPS-подключения к `api.tailscale.com` и к настроенном
 окружении `worker`. Выполните штатный шаг миграции для регистрации систем,
 затем проверьте связь и обновите снимок каждой системы в панели.
 
+## Подключение Sentry
+
+dopusk подключается к одной организации self-hosted Sentry (24.10 или новее) через REST API. При входе по SAML или OIDC Sentry добавляет участника с ролью `member` при первом входе; организационную роль и членства в командах таких участников с этого момента ведёт dopusk.
+
+Создайте **Custom Internal Integration** организации (**Settings → Developer Settings → Custom Integrations**) и скопируйте её токен ([документация Sentry](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Выдайте интеграции права:
+
+| Право | Scope | Для чего |
+| --- | --- | --- |
+| **Organization: Read** | `org:read` | Проверка связи и ссылка на организацию |
+| **Team: Read** | `team:read` | Снимок команд и их участников |
+| **Team: Write** | `team:write` | Добавление и удаление участников команд |
+| **Member: Read** | `member:read` | Снимок участников и ожидающих приглашений |
+| **Member: Write** | `member:write` | Приглашение участников и смена роли в организации |
+| **Member: Admin** | `member:admin` | Удаление участников из организации |
+
+- **Organization Auth Token** несёт `org:ci` для CI и не управляет участниками. Если Sentry отклоняет роль с `system_denied` («You do not have permission to set that org-level role»), токен не может её выдать: используйте пользовательский токен выделенной сервисной учётной записи с ролью `owner`; укажите эту учётную запись в `connection.protectedAccounts` и в `connection.import.excludeAccounts`, так как её роль остаётся вне dopusk.
+- `connection.baseUrl` — корень инстанса по HTTPS; HTTP-адрес loopback допускается для локальной проверки. Коннектор не следует за перенаправлениями. Для Sentry SaaS укажите хост региона (`https://us.sentry.io` или `https://de.sentry.io`). `connection.caCert` содержит PEM-пачку частного центра сертификации.
+- Позиция каталога называет роль в организации (`object: "orgRole"`) или одну команду (`object: "team:<slug>"`). Для `orgRole` задаются `level` по умолчанию и необязательный `maxLevel` — от `member` через `admin` и `manager` до `owner`; без роли выдаётся `member`. Держите одну позицию каталога на объект, как для группы GitLab.
+- Членство в команде требует базовой роли в организации. Выдача команды человеку вне организации сначала добавляет его как `member`: при `connection.createAccounts: true` — приглашением (`connection.sendInvite: false` создаёт приглашение без письма), иначе выдача завершается ошибкой `account_missing`. dopusk сопоставляет людей и участников по email в нижнем регистре. Ожидающее приглашение связывается так же, и dopusk не приглашает повторно участника, чьё приглашение уже ожидает.
+- **Снятие и офбординг**: отзыв выдачи на `orgRole` понижает участника до `member`, пока он остаётся в команде, иначе удаляет его из организации. Отзыв последней команды оставляет базовую роль; позиция `orgRole` снимает её в режиме `enforce` или после **«Привести»** по отмеченному лишнему доступу. Офбординг удаляет участника из организации вместе со всеми командами, включая команды без позиции каталога; `offboardingUnmanagedAccess: keep` их не сохраняет.
+- **Защищённые учётные записи**: активные администраторы dopusk и `connection.protectedAccounts` (email или идентификаторы участников) не отключаются через dopusk; для `connection.protectedAccounts` коннектор дополнительно отклоняет любое изменение или снятие роли в организации с ошибкой `protected_account`; членства в командах им выдаются. Сверка эти учётные записи не пропускает. Перечислите в `connection.import.excludeAccounts` каждую учётную запись, чья роль ведётся вне dopusk, — например, сервисную учётную запись пользовательского токена или администратора без выдачи: иначе позиция `orgRole` покажет её как лишний доступ, а `enforce` на этой позиции понизит или удалит каждую показанную учётную запись, кроме входящих в `connection.protectedAccounts` (их элемент остаётся открытым с ошибкой `protected_account`). Коннектор никогда не понижает и не удаляет последнего `owner`, принявшего приглашение под активной учётной записью, в любом режиме сверки; такое изменение завершается ошибкой `protected_account`.
+- `connection.import.excludeGroups` принимает объекты вида `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` и `externalAccounts` работают как для GitLab.
+- Токены внутренних интеграций не истекают сами. Укажите дату ротации в `secretExpiresAt`.
+
+```yaml
+systems:
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+      createAccounts: true
+      protectedAccounts:
+        - dopusk-sentry@example.com
+      import:
+        excludeGroups: [team:backend-core]
+        excludeAccounts: [dopusk-sentry@example.com]
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
+
+Ключ в Secret `dopusk-worker-secrets` (`secrets.worker.existingSecret`, передаётся только в `worker`): `DOPUSK_SENTRY_TOKEN` (`secrets.tokenEnv`). Разрешите `worker` исходящий HTTPS к хосту из `connection.baseUrl` в `networkPolicy.worker.egress`.
+
+В панели нажмите **«Проверить связь»**: проверка назовёт недостающее право. Обновите снимок и откройте **«Импорт»**. Импорт групп перечисляет команды и роль в организации; импортированная позиция `orgRole` начинается с роли `member`. Задайте `level` и `maxLevel` через admin API (`PATCH /api/admin/entitlements/:id`) до импорта участников: импорт сохраняет роль участника, только если она входит в этот диапазон, остальных перечисляет как несвязанные. Форма каталога пока не предлагает роли Sentry. Пути доступа мимо dopusk до включения `enforce` — в [ADOPTION.md, раздел «Sentry»](ADOPTION.md#sentry).
+
 ## Подключение VPN-шлюза (Compose)
 
 В Helm chart поддержка VPN не включена: поле `systems[].type` в [`deploy/chart/values.schema.json`](../../deploy/chart/values.schema.json) по-прежнему отклоняет `vpn`. Разворачивайте dopusk с VPN-шлюзами (WireGuard, AmneziaWG и OpenVPN) через Docker Compose с файлами [`deploy/compose/minimal/compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`deploy/compose/minimal/config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) либо другим способом, который передаёт `config.yaml` и переменные окружения `worker` напрямую.
@@ -1157,9 +1206,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
 | `systems[].code` | — | Код системы, уникальный среди систем |
 | `systems[].name` | — | Имя системы в панели |
-| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true` или задан `oidcUidField`), `oidcUidField` (`sub` по умолчанию или `login`: поле учётной записи Keycloak, которое GitLab хранит как `extern_uid` identity), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`; либо `yandexSaKeyJsonEnv`, когда `connection.auth.provider` — `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
+| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)) |
+| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true` или задан `oidcUidField`), `oidcUidField` (`sub` по умолчанию или `login`: поле учётной записи Keycloak, которое GitLab хранит как `extern_uid` identity), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (коннектор отклоняет изменение и снятие роли в организации для этих учётных записей; сверка их по-прежнему показывает, `import.excludeAccounts` пропускает учётную запись), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`; либо `yandexSaKeyJsonEnv`, когда `connection.auth.provider` — `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, Sentry `tokenEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | День истечения секретов; предупреждения за 30 и 7 дней |
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
 | `systems[].reconcileCeiling` | `observe` | Потолок режима сверки системы: `off`, `observe` или `enforce` |
@@ -1263,4 +1312,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/README.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: b7e86039644658e423ea92036b44931e5dc847fff855cc4e2f922d1d0ede1fc2)
+[//]: # (dopusk-en-source: ca38cde71b19f824d17369adc7c4e1add15a5ab8f3d715bfe7ad86404108c793)

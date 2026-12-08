@@ -3,6 +3,33 @@ import { Elysia } from "elysia";
 import { z } from "zod";
 import { errorEnvelopeSchema, type TaskAccepted, taskAcceptedSchema } from "./common";
 import {
+  type ApplicationDetail,
+  type ApplicationListQuery,
+  type ApplicationListResponse,
+  type ApplicationMatchQuery,
+  type ApplicationMatchResponse,
+  applicationDetailSchema,
+  applicationListQuerySchema,
+  applicationListResponseSchema,
+  applicationMatchQuerySchema,
+  applicationMatchResponseSchema,
+  applicationParamsSchema,
+  type BulkAssignApplicationBody,
+  type BulkAssignApplicationResponse,
+  bulkAssignApplicationBodySchema,
+  bulkAssignApplicationResponseSchema,
+  type CatalogApplicationsResponse,
+  type CreateApplicationBody,
+  catalogApplicationsResponseSchema,
+  createApplicationBodySchema,
+  type DeleteApplicationResponse,
+  deleteApplicationResponseSchema,
+  type SetEntitlementApplicationBody,
+  setEntitlementApplicationBodySchema,
+  type UpdateApplicationBody,
+  updateApplicationBodySchema,
+} from "./schemas/applications";
+import {
   type AuditListQuery,
   type AuditListResponse,
   auditListQuerySchema,
@@ -318,6 +345,7 @@ export interface ContractHandlers {
     HandlerBaseContext & { query: CatalogTagsQuery },
     CatalogTagsResponse
   >;
+  "catalog.applications": RouteHandler<HandlerBaseContext, CatalogApplicationsResponse>;
   "catalog.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, CatalogDetail>;
   "entitlements.holders": RouteHandler<
     HandlerBaseContext & {
@@ -369,6 +397,38 @@ export interface ContractHandlers {
   "adminEntitlements.setCovers": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: SetEntitlementCoversBody },
     SetEntitlementCoversResponse
+  >;
+  "applications.list": RouteHandler<
+    HandlerBaseContext & { query: ApplicationListQuery },
+    ApplicationListResponse
+  >;
+  "applications.get": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    ApplicationDetail
+  >;
+  "applications.create": RouteHandler<
+    HandlerBaseContext & { body: CreateApplicationBody },
+    ApplicationDetail
+  >;
+  "applications.update": RouteHandler<
+    HandlerBaseContext & { params: { id: string }; body: UpdateApplicationBody },
+    ApplicationDetail
+  >;
+  "applications.delete": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    DeleteApplicationResponse
+  >;
+  "applications.assign": RouteHandler<
+    HandlerBaseContext & { body: BulkAssignApplicationBody },
+    BulkAssignApplicationResponse
+  >;
+  "applications.match": RouteHandler<
+    HandlerBaseContext & { query: ApplicationMatchQuery },
+    ApplicationMatchResponse
+  >;
+  "adminEntitlements.setApplication": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: SetEntitlementApplicationBody },
+    BulkAssignApplicationResponse
   >;
   "adminSystems.setOwners": RouteHandler<
     HandlerBaseContext & { params: { code: string }; body: SetOwnersBody },
@@ -713,6 +773,11 @@ function registerRoutes(
       { query: catalogTagsQuerySchema, response: withErrors(200, catalogTagsResponseSchema) },
     )
     .get(
+      "/catalog/applications",
+      ({ request, headers }) => getHandler("catalog.applications")({ request, headers }),
+      { response: withErrors(200, catalogApplicationsResponseSchema) },
+    )
+    .get(
       "/catalog/:id",
       ({ request, headers, params }) => getHandler("catalog.get")({ request, headers, params }),
       {
@@ -827,6 +892,78 @@ function registerRoutes(
         params: adminEntitlementParamsSchema,
         body: setEntitlementCoversBodySchema,
         response: withErrors(200, setEntitlementCoversResponseSchema),
+      },
+    )
+    .get(
+      "/admin/applications",
+      ({ request, headers, query }) => getHandler("applications.list")({ request, headers, query }),
+      {
+        query: applicationListQuerySchema,
+        response: withErrors(200, applicationListResponseSchema),
+      },
+    )
+    .get(
+      "/admin/applications/match",
+      ({ request, headers, query }) =>
+        getHandler("applications.match")({ request, headers, query }),
+      {
+        query: applicationMatchQuerySchema,
+        response: withErrors(200, applicationMatchResponseSchema),
+      },
+    )
+    .post(
+      "/admin/applications",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("applications.create")({ request, headers, body })),
+      {
+        body: createApplicationBodySchema,
+        response: withErrors(201, applicationDetailSchema),
+      },
+    )
+    .get(
+      "/admin/applications/:id",
+      ({ request, headers, params }) =>
+        getHandler("applications.get")({ request, headers, params }),
+      {
+        params: applicationParamsSchema,
+        response: withErrors(200, applicationDetailSchema),
+      },
+    )
+    .patch(
+      "/admin/applications/:id",
+      ({ request, headers, params, body }) =>
+        getHandler("applications.update")({ request, headers, params, body }),
+      {
+        params: applicationParamsSchema,
+        body: updateApplicationBodySchema,
+        response: withErrors(200, applicationDetailSchema),
+      },
+    )
+    .post(
+      "/admin/applications/assign",
+      ({ request, headers, body }) => getHandler("applications.assign")({ request, headers, body }),
+      {
+        body: bulkAssignApplicationBodySchema,
+        response: withErrors(200, bulkAssignApplicationResponseSchema),
+      },
+    )
+    .put(
+      "/admin/entitlements/:id/application",
+      ({ request, headers, params, body }) =>
+        getHandler("adminEntitlements.setApplication")({ request, headers, params, body }),
+      {
+        params: adminEntitlementParamsSchema,
+        body: setEntitlementApplicationBodySchema,
+        response: withErrors(200, bulkAssignApplicationResponseSchema),
+      },
+    )
+    .delete(
+      "/admin/applications/:id",
+      ({ request, headers, params }) =>
+        getHandler("applications.delete")({ request, headers, params }),
+      {
+        params: applicationParamsSchema,
+        response: withErrors(200, deleteApplicationResponseSchema),
       },
     )
     .put(

@@ -85,6 +85,10 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP]: "audit.action.connectorServiceAccountOp",
   [AUDIT_ACTION.SSH_CERTIFICATE_ISSUED]: "audit.action.sshCertificateIssued",
   [AUDIT_ACTION.VPN_PROFILE_ISSUED]: "audit.action.vpnProfileIssued",
+  [AUDIT_ACTION.APPLICATION_CREATED]: "audit.action.applicationCreated",
+  [AUDIT_ACTION.APPLICATION_UPDATED]: "audit.action.applicationUpdated",
+  [AUDIT_ACTION.APPLICATION_DELETED]: "audit.action.applicationDeleted",
+  [AUDIT_ACTION.APPLICATION_ASSIGNED]: "audit.action.applicationAssigned",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;
@@ -103,6 +107,7 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.CLI]: "audit.object.cli",
   [AUDIT_OBJECT_TYPE.SSH_CERTIFICATE]: "audit.object.sshCertificate",
   [AUDIT_OBJECT_TYPE.VPN_DEVICE]: "audit.object.vpnDevice",
+  [AUDIT_OBJECT_TYPE.APPLICATION]: "audit.object.application",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;
@@ -252,6 +257,12 @@ export function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+// An application event keeps the application itself in its before and after snapshots.
+function snapshotName(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  return readNonEmptyString((value as { name?: unknown }).name);
+}
+
 export function resolveAuditActionLabel(
   action: string,
   t: (key: TranslationKey, params?: TranslationParams) => string,
@@ -311,6 +322,9 @@ export function resolveAuditObjectLink(event: AuditEvent): string | null {
   }
   if (objectType === AUDIT_OBJECT_TYPE.DRIFT_EVENT) {
     return "/drift";
+  }
+  if (objectType === AUDIT_OBJECT_TYPE.APPLICATION) {
+    return "/catalog?tab=applications";
   }
   return null;
 }
@@ -400,6 +414,11 @@ export function resolveAuditObjectDisplay(
     return {
       title: typeLabel,
       subtitle: settingName,
+    };
+  }
+  if (objectType === AUDIT_OBJECT_TYPE.APPLICATION) {
+    return {
+      title: snapshotName(details.after) ?? snapshotName(details.before) ?? typeLabel,
     };
   }
 

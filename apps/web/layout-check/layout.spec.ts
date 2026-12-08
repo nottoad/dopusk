@@ -30,6 +30,13 @@ const routes = {
   "/systems/$code": "/systems/keycloak",
 } satisfies Record<Exclude<FileRouteTypes["to"], "/__kit" | "/login">, string>;
 
+// Screens that live in a tab of a route rather than in a route of their own.
+const tabRoutes = {
+  "/catalog?tab=applications": "/catalog?tab=applications",
+} as const;
+
+const checkedRoutes: string[] = [...Object.values(routes), ...Object.values(tabRoutes)];
+
 async function openDemoPage(
   page: Page,
   path: string,
@@ -192,7 +199,7 @@ async function measureSummaryGeometry(page: Page, width: number) {
 }
 
 for (const width of [360, 768, 1280]) {
-  for (const path of Object.values(routes)) {
+  for (const path of checkedRoutes) {
     if (width === 768 && path !== "/admin/settings") continue;
     test(`${width}px ${path}`, async ({ page }) => {
       await openDemoPage(page, path, width);

@@ -1,0 +1,67 @@
+export const applications = {
+  // Applications tab of the catalog and the application directory
+  "applications.title": "Applications",
+  "applications.lead":
+    "Applications group access items in the catalog. Link access items to an application one by one or in bulk.",
+  "applications.label": "Application",
+  "applications.add": "Add application",
+  "applications.searchAria": "Search applications",
+  "applications.searchPlaceholder": "Name, slug, or description",
+  "applications.colApplication": "Application",
+  "applications.colSlug": "Slug",
+  "applications.colDescription": "Description",
+  "applications.colAccessItems": "Access items",
+  "applications.colActions": "Actions",
+  "applications.accessItemsOne": "{count} access item",
+  "applications.accessItemsFew": "{count} access items",
+  "applications.accessItemsOther": "{count} access items",
+  "applications.accessItemsAria": "Access items of {name}",
+  "applications.summaryUnitOne": "application",
+  "applications.summaryUnitFew": "applications",
+  "applications.summaryUnitOther": "applications",
+  "applications.footerCountOne": "Showing {count} application",
+  "applications.footerCountFew": "Showing {count} applications",
+  "applications.footerCountOther": "Showing {count} applications",
+  "applications.footerMore": "Showing {count} applications",
+  "applications.emptyTitle": "No applications yet",
+  "applications.emptyBody":
+    "Add an application to gather access items under one name in the catalog.",
+  "applications.actionEdit": "Edit application",
+  "applications.actionDelete": "Delete application",
+  "applications.actionAssign": "Assign application",
+  "applications.toast.created": "Application added · {name}",
+  "applications.toast.updated": "Application updated · {name}",
+  "applications.toast.deleted": "Application deleted · {name}",
+  "applications.toast.assigned": "Application assigned",
+  // Application form
+  "applications.form.createTitle": "Add application",
+  "applications.form.editTitle": "Edit application",
+  "applications.form.name": "Name",
+  "applications.form.namePlaceholder": "For example, Billing",
+  "applications.form.nameHint": "Up to 120 characters on one line.",
+  "applications.form.slug": "Slug",
+  "applications.form.slugHint": "1–64 lowercase letters, digits, and hyphens.",
+  "applications.form.mark": "Mark",
+  "applications.form.markAuto": "Automatic, from the name",
+  "applications.form.markOption": "Mark {number}",
+  "applications.form.markHint": "One of the 12 built-in marks.",
+  "applications.form.description": "Description",
+  "applications.form.descriptionHint": "Up to 1000 characters.",
+  // Delete dialog
+  "applications.delete.title": "Delete application “{name}”?",
+  "applications.delete.bodyNone":
+    "The application leaves the directory. No access item is linked to it.",
+  "applications.delete.bodyOne":
+    "The application leaves the directory and {count} access item loses it.",
+  "applications.delete.bodyFew":
+    "The application leaves the directory and {count} access items lose it.",
+  "applications.delete.bodyOther":
+    "The application leaves the directory and {count} access items lose it.",
+  // Assign dialog
+  "applications.assign.title": "Assign application",
+  "applications.assign.body": "Replaces the current application of each selected access item.",
+  "applications.assign.bodyOne": "Replaces the current application of the access item.",
+  "applications.assign.none": "No application",
+  "applications.assign.confirm": "Assign",
+  "applications.assign.change": "Change",
+} as const;

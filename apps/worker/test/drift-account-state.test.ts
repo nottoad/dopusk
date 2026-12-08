@@ -7,6 +7,8 @@ import { createGitLabStub } from "@dopusk/connector-gitlab/testing";
 import { createKeycloakConnector, type FetchLike } from "@dopusk/connector-keycloak";
 import type { Connector, ExternalMember } from "@dopusk/connector-kit";
 import { createPostgresConnector } from "@dopusk/connector-postgres";
+import { createSentryConnector } from "@dopusk/connector-sentry";
+import { createSentryStub } from "@dopusk/connector-sentry/testing";
 import { createHeadscaleConnector, createTailscaleConnector } from "@dopusk/connector-tailscale";
 import {
   type Actor,
@@ -363,6 +365,14 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
           "        groups: [staff]",
           "    secrets: { apiKeyEnv: HS_SEC }",
           "    reconcileCeiling: observe",
+          "  - code: sentry",
+          "    name: Sentry",
+          "    type: sentry",
+          "    connection:",
+          "      baseUrl: https://sentry.example.com",
+          "      organizationSlug: example-org",
+          "    secrets: { tokenEnv: SN_SEC }",
+          "    reconcileCeiling: observe",
           "",
         ].join("\n"),
       },
@@ -377,7 +387,7 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
     await tdb?.stop();
   }, 60_000);
 
-  it("enumerates all 6 disableAccount connectors, keeps disabled_by_dopusk while disabled, and clears it after external re-enable except Headscale", async () => {
+  it("enumerates all 7 disableAccount connectors, keeps disabled_by_dopusk while disabled, and clears it after external re-enable except Headscale and Sentry", async () => {
     const registry = createDefaultConnectorRegistry();
     const disableCapableTypes = Object.keys(registry)
       .filter((type) => {
@@ -395,9 +405,10 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
       "headscale",
       "keycloak",
       "postgres",
+      "sentry",
       "tailscale",
     ]);
-    expect(disableCapableTypes).toHaveLength(6);
+    expect(disableCapableTypes).toHaveLength(7);
 
     const systems = await tdb.ownerDb
       .selectFrom("target_system")
@@ -489,6 +500,19 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
       { now: () => clock.now().getTime(), fetch: hsStub.fetch },
     );
 
+    // Sentry has no disabled member: disabling removes the member from the organization.
+    const sentryStub = createSentryStub();
+    const sentryConnector = createSentryConnector(
+      {
+        connection: {
+          baseUrl: sentryStub.connection.baseUrl,
+          organizationSlug: sentryStub.connection.organizationSlug,
+        },
+        secrets: sentryStub.secrets,
+      },
+      { fetch: sentryStub.fetch, now: () => clock.now().getTime() },
+    );
+
     interface Scenario {
       readonly code: string;
       readonly entitlementRef: Record<string, unknown>;
@@ -575,6 +599,25 @@ describe("drift disabled_by_dopusk state across all disableAccount connectors", 
           }
         },
         stateAfterDisableSnapshot: "disabled_by_dopusk",
+        clearsOnReenable: false,
+      },
+      {
+        code: "sentry",
+        entitlementRef: { object: "team:backend-core" },
+        targetExternalId: "13",
+        targetLogin: "bob@example.com",
+        connector: sentryConnector,
+        reenableExternally: async () => {
+          // Invited again under the same member ID; a Sentry snapshot reports no enabled state.
+          sentryStub.members.push({
+            id: "13",
+            email: "bob@example.com",
+            name: "Bob",
+            orgRole: "member",
+            teams: ["backend-core"],
+          });
+        },
+        stateAfterDisableSnapshot: "not_in_system",
         clearsOnReenable: false,
       },
     ];

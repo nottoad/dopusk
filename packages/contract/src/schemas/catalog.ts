@@ -27,6 +27,7 @@ import {
   systemSummaryRefSchema,
   termPolicySchema,
 } from "../common";
+import { applicationSummarySchema, optionalQueryApplicationId } from "./applications";
 
 export const catalogTermSchema = z.object({
   perpetual: z.boolean(),
@@ -81,6 +82,7 @@ export const catalogListQuerySchema = createListQuerySchema({
     q: optionalQueryString,
     system: optionalQueryString,
     tag: optionalTagFilter,
+    applicationId: optionalQueryApplicationId,
     for: optionalQueryPositiveId,
   },
 });
@@ -131,6 +133,7 @@ export type CatalogLocation = z.infer<typeof catalogLocationSchema>;
 const catalogItemSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
+  application: applicationSummarySchema.optional(),
   code: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
@@ -215,6 +218,7 @@ export const adminCatalogListQuerySchema = createListQuerySchema({
     noDescription: optionalQueryBoolean,
     notApplied: optionalQueryBoolean,
     retired: optionalQueryBoolean,
+    applicationId: optionalQueryApplicationId,
   },
 });
 export type AdminCatalogListQuery = z.infer<typeof adminCatalogListQuerySchema>;
@@ -222,6 +226,7 @@ export type AdminCatalogListQuery = z.infer<typeof adminCatalogListQuerySchema>;
 const adminCatalogItemSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
+  application: applicationSummarySchema.optional(),
   code: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),

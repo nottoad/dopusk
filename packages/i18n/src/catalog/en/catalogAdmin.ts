@@ -248,7 +248,7 @@ export const catalogAdmin = {
   "catalogAdmin.toast.deleted": "Resource “{name}” deleted",
   "catalogAdmin.toast.snapshotRefreshed": "{system}: snapshot updated",
   "catalogAdmin.filterNotRequestable": "Not open for requests",
-  "catalogAdmin.bulk.selectAllAria": "Select all items closed for requests",
+  "catalogAdmin.bulk.selectAllAria": "Select all current access items",
   "catalogAdmin.bulk.selectRowAria": "Select: {name}",
   "catalogAdmin.bulk.barAria": "Selected access items",
   "catalogAdmin.bulk.selected": "Selected: {count}",
