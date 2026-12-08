@@ -709,7 +709,7 @@ for (const [locale, catalog] of [
       }) => {
         await openDemoPage(page, "/drift?kind=direct_role", width, catalog);
         await expect(
-          page.getByText("realm:legacy-support", { exact: false }).first(),
+          page.getByText("realm:dashboard-editor", { exact: false }).first(),
         ).toBeVisible();
         expect(await measureLayout(page)).toEqual([]);
       });
@@ -719,9 +719,10 @@ for (const [locale, catalog] of [
       }) => {
         await openDemoPage(page, "/people/2?tab=accounts", width, catalog);
         await expect(
-          page.getByText(catalog["people.accounts.outsideCatalog"], { exact: true }),
+          page.getByText(catalog["people.accounts.outsideCatalog"], { exact: true }).first(),
         ).toBeVisible();
-        await expect(page.getByText("client:dashboards:writer")).toBeVisible();
+        await expect(page.getByText("realm:dashboard-editor")).toBeVisible();
+        await expect(page.getByText("realm:legacy-support")).toBeVisible();
         expect(await measureLayout(page)).toEqual([]);
       });
     }

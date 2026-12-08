@@ -272,13 +272,6 @@ export function DriftItemsTable({
                       })}
                     </span>
                   ) : null}
-                  {directRoleBreakdown.outsideCatalogRoles.length > 0 ? (
-                    <span className="sm mu whitespace-normal wrap-anywhere">
-                      {t("drift.directRoles.outsideCatalog", {
-                        roles: directRoleBreakdown.outsideCatalogRoles.join(", "),
-                      })}
-                    </span>
-                  ) : null}
                   {directRoleBreakdown.viaComposite.map((entry) => (
                     <span key={entry.directRole} className="sm mu whitespace-normal wrap-anywhere">
                       {t("drift.directRoles.viaComposite", {

@@ -1344,16 +1344,21 @@ describe("@dopusk/web Person merge (#269)", () => {
       if (!kcRow || !glRow) throw new Error("Expected Keycloak and GitLab account rows");
 
       expect(within(kcRow).getByText(directRolesLabel)).toBeDefined();
-      expect(within(kcRow).getByText("client:dashboards:writer")).toBeDefined();
       expect(within(kcRow).getByText("realm:dashboard-editor")).toBeDefined();
       expect(within(kcRow).getByText("realm:legacy-support")).toBeDefined();
+      expect(within(kcRow).getByText("realm:ops-bundle")).toBeDefined();
 
       const legacyItem = within(kcRow).getByText("realm:legacy-support").closest("li");
+      const opsItem = within(kcRow).getByText("realm:ops-bundle").closest("li");
       const catalogItem = within(kcRow).getByText("realm:dashboard-editor").closest("li");
       expect(legacyItem).not.toBeNull();
+      expect(opsItem).not.toBeNull();
       expect(catalogItem).not.toBeNull();
       expect(
         within(legacyItem as HTMLElement).getByText(outsideCatalogLabel, { selector: ".tag" }),
+      ).toBeDefined();
+      expect(
+        within(opsItem as HTMLElement).getByText(outsideCatalogLabel, { selector: ".tag" }),
       ).toBeDefined();
       expect(within(catalogItem as HTMLElement).queryByText(outsideCatalogLabel)).toBeNull();
       expect(within(glRow).queryByText(directRolesLabel)).toBeNull();

@@ -443,9 +443,9 @@ function buildMockPersonCard(item: PersonDirectoryItem): PersonCard {
             ...(item.id === 2
               ? {
                   directRoles: [
-                    { role: "client:dashboards:writer", inCatalog: true },
                     { role: "realm:dashboard-editor", inCatalog: true },
                     { role: "realm:legacy-support", inCatalog: false },
+                    { role: "realm:ops-bundle", inCatalog: false },
                   ],
                 }
               : {}),

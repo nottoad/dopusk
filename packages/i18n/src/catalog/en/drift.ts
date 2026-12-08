@@ -67,7 +67,6 @@ export const drift = {
   "drift.kind.direct_role": "direct roles",
   "drift.kind.differentLevel": "different level",
   "drift.directRoles.catalog": "Catalog roles: {roles}",
-  "drift.directRoles.outsideCatalog": "Outside catalog: {roles}",
   "drift.directRoles.viaComposite": "Via composite {role}: {catalogRoles}",
   "drift.note.noSuchAccess": "no such access in dopusk",
   "drift.note.accountDisabledInSystem": "Account disabled in {system}",

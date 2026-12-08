@@ -341,7 +341,7 @@ function createInitialDriftItems(): DriftItem[] {
       kind: "direct_role",
       system: KEYCLOAK_SYS,
       entitlement: undefined,
-      effectiveMode: "observe",
+      effectiveMode: "enforce",
       account: {
         id: 315,
         externalId: "kc-user-oleg",
@@ -357,8 +357,8 @@ function createInitialDriftItems(): DriftItem[] {
         team: "Platform",
       }),
       directRoles: {
-        roles: ["realm:dashboard-editor", "realm:ops-bundle", "realm:legacy-support"],
-        catalogRoles: ["realm:dashboard-editor", "client:dashboards:writer"],
+        roles: ["realm:dashboard-editor", "realm:ops-bundle"],
+        catalogRoles: ["client:dashboards:writer", "realm:dashboard-editor"],
         viaComposite: [
           {
             directRole: "realm:ops-bundle",

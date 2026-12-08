@@ -11,6 +11,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getDirectRoleDriftBreakdown } from "../../src/features/drift/driftHelpers";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
@@ -50,12 +51,51 @@ function renderDrift(locale: "en" | "ru", initialEntry = "/drift") {
 }
 
 describe("drift direct_role filter, details, and own-account guard", () => {
+  it("computes direct_role breakdown from real listDrift shape without outsideCatalogRoles", () => {
+    const keycloak = createSystemSummaryRef({ code: "keycloak", name: "Keycloak", mark: 0 });
+    const withComposite = createDriftItem({
+      id: 411,
+      kind: "direct_role",
+      system: keycloak,
+      entitlement: undefined,
+      effectiveMode: "enforce",
+      directRoles: {
+        roles: ["realm:dashboard-editor", "realm:ops-bundle"],
+        catalogRoles: ["client:dashboards:writer", "realm:dashboard-editor"],
+        viaComposite: [
+          { directRole: "realm:ops-bundle", catalogRoles: ["client:dashboards:writer"] },
+        ],
+      },
+    });
+    const withoutComposite = createDriftItem({
+      id: 412,
+      kind: "direct_role",
+      system: keycloak,
+      entitlement: undefined,
+      effectiveMode: "enforce",
+      directRoles: {
+        roles: ["realm:dashboard-editor"],
+        catalogRoles: ["realm:dashboard-editor"],
+      },
+    });
+
+    expect(getDirectRoleDriftBreakdown(withComposite)).toEqual({
+      catalogRoles: ["client:dashboards:writer", "realm:dashboard-editor"],
+      viaComposite: [
+        { directRole: "realm:ops-bundle", catalogRoles: ["client:dashboards:writer"] },
+      ],
+    });
+    expect(getDirectRoleDriftBreakdown(withoutComposite)).toEqual({
+      catalogRoles: ["realm:dashboard-editor"],
+      viaComposite: [],
+    });
+  });
+
   it.each([
     {
       locale: "en" as const,
       filterLabel: "Direct roles",
       catalogLine: "Catalog roles: client:dashboards:writer, realm:dashboard-editor",
-      outsideLine: "Outside catalog: realm:legacy-support",
       compositeLine: "Via composite realm:ops-bundle: client:dashboards:writer",
       closedTab: "Closed",
       enforcedLabel: "enforced",
@@ -66,7 +106,6 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       locale: "ru" as const,
       filterLabel: "Прямые роли",
       catalogLine: "Роли каталога: client:dashboards:writer, realm:dashboard-editor",
-      outsideLine: "Вне каталога: realm:legacy-support",
       compositeLine: "Через композит realm:ops-bundle: client:dashboards:writer",
       closedTab: "Закрытые",
       enforcedLabel: "приведено",
@@ -79,7 +118,6 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       locale,
       filterLabel,
       catalogLine,
-      outsideLine,
       compositeLine,
       closedTab,
       enforcedLabel,
@@ -104,11 +142,11 @@ describe("drift direct_role filter, details, and own-account guard", () => {
         kind: "direct_role",
         system: keycloak,
         entitlement: undefined,
-        effectiveMode: "observe",
+        effectiveMode: "enforce",
         account: { id: 315, externalId: "kc-own-direct", login: "elena.sokolova", personId: 1 },
         person: createPersonSummary({ id: 1, login: "elena.sokolova", fullName: "Elena Sokolova" }),
         directRoles: {
-          roles: ["realm:dashboard-editor", "realm:ops-bundle", "realm:legacy-support"],
+          roles: ["realm:dashboard-editor", "realm:ops-bundle"],
           catalogRoles: ["client:dashboards:writer", "realm:dashboard-editor"],
           viaComposite: [
             { directRole: "realm:ops-bundle", catalogRoles: ["client:dashboards:writer"] },
@@ -167,7 +205,7 @@ describe("drift direct_role filter, details, and own-account guard", () => {
 
       // Breakdown details
       expect(within(directRow).getByText(catalogLine)).toBeTruthy();
-      expect(within(directRow).getByText(outsideLine)).toBeTruthy();
+      expect(within(directRow).queryByText(/Outside catalog|Вне каталога/)).toBeNull();
       expect(within(directRow).getByText(compositeLine)).toBeTruthy();
 
       // Filter pill
@@ -184,7 +222,7 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       await waitFor(() => {
         expect(screen.queryByRole("link", { name: "Elena Sokolova" })).toBeNull();
       });
-      fireEvent.change(searchInput, { target: { value: "legacy-support" } });
+      fireEvent.change(searchInput, { target: { value: "ops-bundle" } });
       await waitFor(() => {
         expect(screen.getByRole("link", { name: "Elena Sokolova" })).toBeTruthy();
       });

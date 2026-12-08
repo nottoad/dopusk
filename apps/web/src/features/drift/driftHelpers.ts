@@ -212,7 +212,6 @@ export function getNextRunText(kind: DriftKind, locale: Locale): string {
 
 export interface DirectRoleDriftBreakdown {
   readonly catalogRoles: readonly string[];
-  readonly outsideCatalogRoles: readonly string[];
   readonly viaComposite: readonly { directRole: string; catalogRoles: readonly string[] }[];
 }
 
@@ -220,16 +219,9 @@ export function getDirectRoleDriftBreakdown(item: DriftItem): DirectRoleDriftBre
   if (item.kind !== "direct_role" || !item.directRoles) {
     return null;
   }
-  const catalogSet = new Set(item.directRoles.catalogRoles);
-  const viaComposite = item.directRoles.viaComposite ?? [];
-  const compositeSet = new Set(viaComposite.map((entry) => entry.directRole));
-  const outsideCatalogRoles = item.directRoles.roles.filter(
-    (role) => !catalogSet.has(role) && !compositeSet.has(role),
-  );
   return {
     catalogRoles: item.directRoles.catalogRoles,
-    outsideCatalogRoles,
-    viaComposite,
+    viaComposite: item.directRoles.viaComposite ?? [],
   };
 }
 

@@ -67,7 +67,6 @@ export const drift = {
   "drift.kind.direct_role": "прямые роли",
   "drift.kind.differentLevel": "другой уровень",
   "drift.directRoles.catalog": "Роли каталога: {roles}",
-  "drift.directRoles.outsideCatalog": "Вне каталога: {roles}",
   "drift.directRoles.viaComposite": "Через композит {role}: {catalogRoles}",
   "drift.note.noSuchAccess": "в\u00a0dopusk такого доступа нет",
   "drift.note.accountDisabledInSystem": "Учётная запись отключена в\u00a0{system}",
