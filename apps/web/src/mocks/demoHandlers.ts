@@ -1,6 +1,6 @@
 import { systemSummaryRefSchema } from "@dopusk/contract";
 import type { Locale } from "@dopusk/i18n";
-import { getResponse, type HttpHandler, HttpResponse, http } from "msw";
+import { getResponse, type HttpHandler, HttpResponse, http, passthrough } from "msw";
 import { readMockLocale } from "../features/demo/demo";
 import { localizeDemoPerson } from "./demoPeople";
 import { getMockPersonEdits } from "./people";
@@ -42,6 +42,7 @@ function prepareDemoData(value: unknown, locale: Locale): unknown {
 
 export function createDemoMockHandlers(handlers: HttpHandler[]): HttpHandler[] {
   return [
+    http.post("/_stats", () => passthrough()),
     http.all("*", async ({ request }) => {
       const response = await getResponse(handlers, request);
       if (!response?.headers.get("content-type")?.startsWith("application/json")) return response;

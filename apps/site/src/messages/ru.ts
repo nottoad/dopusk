@@ -420,7 +420,8 @@ export const ru = {
     copyright: "©\u00a0{year}\u00a0Nikolai Markov, участники и\u00a0Nottoad",
     github: "GitHub",
     security: "Безопасность",
-    privacy: "Без cookies, аналитики и\u00a0сторонних запросов",
+    privacy:
+      "Без cookies, идентификаторов посетителей и\u00a0сторонних запросов\u00a0— только анонимные счётчики загрузок страниц (/, /ru/, /demo/) и\u00a0открытых экранов демо",
   },
   notFound: {
     title: "Страница не\u00a0найдена",

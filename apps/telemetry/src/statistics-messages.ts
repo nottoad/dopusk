@@ -1,3 +1,5 @@
+import type { DemoScreenCode, SitePageCode } from "./site-rollup.ts";
+
 export type Locale = keyof typeof statisticsMessages;
 
 const productNames: Record<string, string> = {
@@ -9,6 +11,74 @@ const productNames: Record<string, string> = {
   keycloak: "Keycloak",
   kubernetes: "Kubernetes",
   postgres: "PostgreSQL",
+};
+
+const sitePagesEn: Record<SitePageCode, string> = {
+  home_en: "Home (/)",
+  home_ru: "Home (/ru/)",
+  demo: "Demo (/demo/)",
+};
+
+const sitePagesRu: Record<SitePageCode, string> = {
+  home_en: "Главная (/)",
+  home_ru: "Главная (/ru/)",
+  demo: "Демо (/demo/)",
+};
+
+const demoScreensEn: Record<DemoScreenCode, string> = {
+  dashboard: "Home",
+  access: "My access",
+  catalog: "Catalog",
+  catalog_detail: "Access card",
+  requests: "Requests",
+  request_new: "New request",
+  request_new_review: "Request review",
+  request_detail: "Request detail",
+  approvals: "Approvals",
+  people: "People",
+  person_detail: "Person card",
+  drift: "Reconciliation",
+  audit: "Audit log",
+  system_detail: "System card",
+  onboarding: "Onboarding",
+  login: "Sign in",
+  admin_catalog: "Admin: catalog",
+  admin_catalog_new: "Admin: new access",
+  admin_catalog_detail: "Admin: edit access",
+  admin_import: "Admin: import",
+  admin_metrics: "Admin: metrics",
+  admin_settings: "Admin: settings",
+  admin_setup: "Admin: setup",
+  admin_systems: "Admin: systems",
+  admin_users: "Admin: users",
+};
+
+const demoScreensRu: Record<DemoScreenCode, string> = {
+  dashboard: "Главная",
+  access: "Мои доступы",
+  catalog: "Каталог",
+  catalog_detail: "Карточка доступа",
+  requests: "Заявки",
+  request_new: "Новая заявка",
+  request_new_review: "Проверка заявки",
+  request_detail: "Карточка заявки",
+  approvals: "Согласования",
+  people: "Люди",
+  person_detail: "Карточка сотрудника",
+  drift: "Сверка расхождений",
+  audit: "Журнал аудита",
+  system_detail: "Карточка системы",
+  onboarding: "Онбординг",
+  login: "Вход",
+  admin_catalog: "Админ: каталог",
+  admin_catalog_new: "Админ: новый доступ",
+  admin_catalog_detail: "Админ: редактирование доступа",
+  admin_import: "Админ: импорт",
+  admin_metrics: "Админ: метрики",
+  admin_settings: "Админ: настройки",
+  admin_setup: "Админ: первая настройка",
+  admin_systems: "Админ: системы",
+  admin_users: "Админ: пользователи",
 };
 
 export const statisticsMessages = {
@@ -40,6 +110,29 @@ export const statisticsMessages = {
       grants: { heading: "Active grants", label: "Grant count range" },
     },
     productNames,
+    siteDemo: {
+      heading: "Site & Demo",
+      lead: "Anonymous page loads and opened demo screens aggregated daily by UTC day.",
+      windows: { day1: "1d", day7: "7d", day30: "30d", allTime: "All time" },
+      pageTotals: {
+        day1: "Site loads (1d)",
+        day7: "Site loads (7d)",
+        day30: "Site loads (30d)",
+        allTime: "Site loads (all time)",
+      },
+      demoTotals: {
+        day1: "Demo screens (1d)",
+        day7: "Demo screens (7d)",
+        day30: "Demo screens (30d)",
+        allTime: "Demo screens (all time)",
+      },
+      pagesHeading: "Page loads",
+      pageColumn: "Page",
+      screensHeading: "Demo screens",
+      screenColumn: "Screen",
+      pages: sitePagesEn as Record<string, string>,
+      screens: demoScreensEn as Record<string, string>,
+    },
   },
   ru: {
     brand: "dopusk",
@@ -69,5 +162,28 @@ export const statisticsMessages = {
       grants: { heading: "Активные выдачи", label: "Диапазон числа выдач" },
     },
     productNames,
+    siteDemo: {
+      heading: "Сайт и демо",
+      lead: "Анонимные загрузки страниц и открытые экраны демо, агрегированные по дням UTC.",
+      windows: { day1: "1 д", day7: "7 д", day30: "30 д", allTime: "Всего" },
+      pageTotals: {
+        day1: "Загрузки сайта (1 д)",
+        day7: "Загрузки сайта (7 д)",
+        day30: "Загрузки сайта (30 д)",
+        allTime: "Загрузки сайта (всего)",
+      },
+      demoTotals: {
+        day1: "Экраны демо (1 д)",
+        day7: "Экраны демо (7 д)",
+        day30: "Экраны демо (30 д)",
+        allTime: "Экраны демо (всего)",
+      },
+      pagesHeading: "Загрузки страниц",
+      pageColumn: "Страница",
+      screensHeading: "Экраны демо",
+      screenColumn: "Экран",
+      pages: sitePagesRu as Record<string, string>,
+      screens: demoScreensRu as Record<string, string>,
+    },
   },
 };

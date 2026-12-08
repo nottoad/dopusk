@@ -64,3 +64,31 @@ export async function readStatistics(db: D1Database) {
     .all<Statistic>();
   return results;
 }
+
+export type SiteStatistic = {
+  metric: "page_view" | "demo_screen";
+  value: string;
+  day1: number;
+  day7: number;
+  day30: number;
+  all_time: number;
+};
+
+export async function readSiteStatistics(db: D1Database) {
+  const { results } = await db
+    .prepare(`
+      SELECT
+        metric,
+        value,
+        SUM(CASE WHEN day >= date('now', '-1 days') AND day < date('now') THEN count ELSE 0 END) AS day1,
+        SUM(CASE WHEN day >= date('now', '-7 days') AND day < date('now') THEN count ELSE 0 END) AS day7,
+        SUM(CASE WHEN day >= date('now', '-30 days') AND day < date('now') THEN count ELSE 0 END) AS day30,
+        SUM(count) AS all_time
+      FROM site_daily_metric
+      WHERE metric IN ('page_view', 'demo_screen')
+      GROUP BY metric, value
+      ORDER BY metric, day30 DESC, all_time DESC, value
+    `)
+    .all<SiteStatistic>();
+  return results;
+}

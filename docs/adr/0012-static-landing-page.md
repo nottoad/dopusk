@@ -34,3 +34,14 @@ one.
 Page structure lives in `.astro` components and the build emits static files
 for the existing site paths. `site:check` validates the output CSP, links
 and resources. Reverting the migration restores the previous Vite build.
+
+## Addendum (2026-12-08, #201)
+
+Astro keeps `output: "static"` and all pages remain pre-rendered static assets.
+A thin Cloudflare Worker (`apps/site/src/worker.ts`) sits in front of the
+`ASSETS` binding only for `/`, `/ru`, `/ru/`, `/demo`, `/demo/`, and `/_stats`
+(`run_worker_first`) with Workers observability disabled. It writes anonymous
+counters to the `dopusk_site` Workers Analytics Engine dataset for `200`
+`text/html` page loads and allowlisted demo screen transitions (`POST /_stats`),
+without reading or storing IP addresses, headers, cookies, query strings, or
+visitor identifiers.

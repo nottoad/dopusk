@@ -410,7 +410,8 @@ export const en = {
     copyright: "© {year} Nikolai Markov, contributors and Nottoad",
     github: "GitHub",
     security: "Security",
-    privacy: "No cookies, no analytics, no third-party requests",
+    privacy:
+      "No cookies, visitor identifiers or third-party requests — only anonymous counts of page loads (/, /ru/, /demo/) and opened demo screens",
   },
   notFound: {
     title: "Page not found",
