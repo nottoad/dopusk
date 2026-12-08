@@ -4,6 +4,8 @@ import { z } from "zod";
 export const POSTGRES_CONNECTOR_TYPE = "postgres";
 
 const RDS_ENDPOINT_MAX_PORT = 65535;
+const RDS_HOSTNAME_RE =
+  /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 const PLAIN_SECRET_KEYS = ["urlEnv"] as const;
 const AWS_RDS_IAM_SECRET_KEYS = ["urlEnv", "awsAccessKeyIdEnv", "awsSecretAccessKeyEnv"] as const;
 const AWS_RDS_IAM_OPTIONAL_SECRET_KEYS = ["awsSessionTokenEnv"] as const;
@@ -20,6 +22,7 @@ export function parseRdsEndpoint(
     trimmed.includes("?") ||
     trimmed.includes("#") ||
     trimmed.includes("@") ||
+    trimmed.includes("%") ||
     trimmed.endsWith(":")
   ) {
     return null;
@@ -31,6 +34,9 @@ export function parseRdsEndpoint(
       return null;
     }
     const hostname = parsed.hostname.toLowerCase();
+    if (!RDS_HOSTNAME_RE.test(hostname) || (!hostname.startsWith("[") && hostname.length > 253)) {
+      return null;
+    }
     if (parsed.port === "") {
       return { hostname };
     }

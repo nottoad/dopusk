@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createHash, createHmac } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { type ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
 import { ManualClock } from "@dopusk/testing";
@@ -7,43 +6,19 @@ import { createPostgresConnector } from "../src/index";
 import {
   buildRdsIamAuthToken,
   createRdsIamTokenProvider,
+  MissingAwsIamCredentialsError,
   RDS_IAM_TOKEN_EXPIRES_SECONDS,
 } from "../src/rds-iam";
 import {
   createPostgresConnectorSchema,
   POSTGRES_CONNECTOR_SCHEMA,
+  parseRdsEndpoint,
   postgresConnectionSchema,
 } from "../src/schema";
 
 const TEST_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
 const TEST_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
 const TEST_SESSION_TOKEN = "FwoGZXIvYXdzEBYaDExampleSessionToken+=/!*()";
-
-function expectedSigV4Signature(
-  secretAccessKey: string,
-  dateStamp: string,
-  region: string,
-  amzDate: string,
-  host: string,
-  canonicalQuery: string,
-): string {
-  const canonicalRequest = [
-    "GET",
-    "/",
-    canonicalQuery,
-    `host:${host}\n`,
-    "host",
-    "UNSIGNED-PAYLOAD",
-  ].join("\n");
-  const scope = `${dateStamp}/${region}/rds-db/aws4_request`;
-  const hashedRequest = createHash("sha256").update(canonicalRequest, "utf8").digest("hex");
-  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, hashedRequest].join("\n");
-  const kDate = createHmac("sha256", `AWS4${secretAccessKey}`).update(dateStamp, "utf8").digest();
-  const kRegion = createHmac("sha256", kDate).update(region, "utf8").digest();
-  const kService = createHmac("sha256", kRegion).update("rds-db", "utf8").digest();
-  const kSigning = createHmac("sha256", kService).update("aws4_request", "utf8").digest();
-  return createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
-}
 
 function buildPgPasswordRejectFrame(sqlState: "28P01" | "28000", message: string): Buffer {
   const fields = Buffer.concat([
@@ -140,18 +115,11 @@ describe("buildRdsIamAuthToken", () => {
       `X-Amz-Expires=${RDS_IAM_TOKEN_EXPIRES_SECONDS}`,
       "X-Amz-SignedHeaders=host",
     ].join("&");
-    const expectedSig = expectedSigV4Signature(
-      TEST_SECRET_ACCESS_KEY,
-      "20261208",
-      "us-east-1",
-      "20261208T094626Z",
-      host,
-      expectedQuery,
-    );
+    // Reference vector verified against botocore rds.generate_db_auth_token.
+    const expectedSignature = "d2324756f22890173decfbb698f79726a8c0c8833a492ceb9e07c21f5e67cfa8";
 
-    expect(token).toBe(`${host}/?${expectedQuery}&X-Amz-Signature=${expectedSig}`);
+    expect(token).toBe(`${host}/?${expectedQuery}&X-Amz-Signature=${expectedSignature}`);
     expect(token.startsWith("https://")).toBe(false);
-    expect(expectedSig).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("includes RFC 3986 encoded X-Amz-Security-Token in canonical alphabetical order", () => {
@@ -178,16 +146,24 @@ describe("buildRdsIamAuthToken", () => {
       `X-Amz-Security-Token=${encodedSession}`,
       "X-Amz-SignedHeaders=host",
     ].join("&");
-    const expectedSig = expectedSigV4Signature(
-      TEST_SECRET_ACCESS_KEY,
-      "20261208",
-      "us-west-2",
-      "20261208T094626Z",
-      host,
-      expectedQuery,
-    );
+    // Reference vector verified against botocore rds.generate_db_auth_token.
+    const expectedSignature = "9e71583310e8bc4464ade28a5bdf774df453ad7cfc45a5fc831751e6a725765c";
 
-    expect(token).toBe(`${host}/?${expectedQuery}&X-Amz-Signature=${expectedSig}`);
+    expect(token).toBe(`${host}/?${expectedQuery}&X-Amz-Signature=${expectedSignature}`);
+  });
+
+  test("rejects whitespace-only secretAccessKey", () => {
+    expect(() =>
+      buildRdsIamAuthToken({
+        hostname: "db.us-east-1.rds.amazonaws.com",
+        port: 5432,
+        region: "us-east-1",
+        username: "dopusk_conn",
+        accessKeyId: TEST_ACCESS_KEY_ID,
+        secretAccessKey: "   \t\n  ",
+        now: new Date("2026-12-08T09:46:26.000Z"),
+      }),
+    ).toThrow(MissingAwsIamCredentialsError);
   });
 });
 
@@ -263,11 +239,39 @@ describe("postgresConnectionSchema and secretKeys", () => {
         roles: ["app_ro"],
         auth: { provider: "aws_rds_iam", region: "us-east-1", endpoint: "db.example.com:70000" },
       },
+      {
+        roles: ["app_ro"],
+        auth: {
+          provider: "aws_rds_iam",
+          region: "us-east-1",
+          endpoint: "db.example.com%2f..:5432",
+        },
+      },
+      {
+        roles: ["app_ro"],
+        auth: { provider: "aws_rds_iam", region: "us-east-1", endpoint: "db..example.com:5432" },
+      },
+      {
+        roles: ["app_ro"],
+        auth: { provider: "aws_rds_iam", region: "us-east-1", endpoint: "-bad.example.com" },
+      },
+      {
+        roles: ["app_ro"],
+        auth: { provider: "aws_rds_iam", region: "us-east-1", endpoint: "bad-.example.com" },
+      },
       { roles: ["app_ro"], auth: { provider: "unknown_provider", region: "us-east-1" } },
     ];
     for (const invalid of invalidAuthConfigs) {
       expect(postgresConnectionSchema.safeParse(invalid).success).toBe(false);
     }
+
+    expect(parseRdsEndpoint("db.us-east-1.rds.amazonaws.com")).toEqual({
+      hostname: "db.us-east-1.rds.amazonaws.com",
+    });
+    expect(parseRdsEndpoint("127.0.0.1:5432")).toEqual({ hostname: "127.0.0.1", port: 5432 });
+    expect(parseRdsEndpoint("[::1]:5432")).toEqual({ hostname: "[::1]", port: 5432 });
+    expect(parseRdsEndpoint("db.example.com%2f..:5432")).toBeNull();
+    expect(parseRdsEndpoint("db_host.example.com:5432")).toBeNull();
   });
 });
 
@@ -333,6 +337,67 @@ describe("PostgreSQL AWS RDS IAM wire authentication and error handling", () => 
       });
     },
   );
+
+  test("defaults RDS IAM signing port to 5432 when endpoint omits :port over a non-5432 tunnel URL", async () => {
+    await withMockPgAuthServer("28P01", async (tunnelPort, capturedPasswords) => {
+      const clock = new ManualClock(new Date("2026-12-08T09:46:26.000Z"));
+      const connector = createPostgresConnector(
+        {
+          connection: {
+            roles: ["app_ro"],
+            accountRoles: ["rds_iam"],
+            auth: {
+              provider: "aws_rds_iam",
+              region: "us-east-1",
+              endpoint: "prod-db.123456789012.us-east-1.rds.amazonaws.com",
+            },
+          },
+          secrets: {
+            urlEnv: `postgresql://dopusk_conn@127.0.0.1:${tunnelPort}/app`,
+            awsAccessKeyIdEnv: TEST_ACCESS_KEY_ID,
+            awsSecretAccessKeyEnv: TEST_SECRET_ACCESS_KEY,
+          },
+        },
+        { clock },
+      );
+
+      await connector.check();
+      expect(capturedPasswords).toHaveLength(1);
+      expect(capturedPasswords[0]).toBe(
+        "prod-db.123456789012.us-east-1.rds.amazonaws.com:5432/?Action=connect&DBUser=dopusk_conn&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261208%2Fus-east-1%2Frds-db%2Faws4_request&X-Amz-Date=20261208T094626Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=d2324756f22890173decfbb698f79726a8c0c8833a492ceb9e07c21f5e67cfa8",
+      );
+    });
+  });
+
+  test("signs URL host and port when endpoint is omitted", async () => {
+    await withMockPgAuthServer("28P01", async (tunnelPort, capturedPasswords) => {
+      const clock = new ManualClock(new Date("2026-12-08T09:46:26.000Z"));
+      const connector = createPostgresConnector(
+        {
+          connection: {
+            roles: ["app_ro"],
+            accountRoles: ["rds_iam"],
+            auth: {
+              provider: "aws_rds_iam",
+              region: "us-east-1",
+            },
+          },
+          secrets: {
+            urlEnv: `postgresql://dopusk_conn@127.0.0.1:${tunnelPort}/app`,
+            awsAccessKeyIdEnv: TEST_ACCESS_KEY_ID,
+            awsSecretAccessKeyEnv: TEST_SECRET_ACCESS_KEY,
+          },
+        },
+        { clock },
+      );
+
+      await connector.check();
+      expect(capturedPasswords).toHaveLength(1);
+      expect(capturedPasswords[0]).toStartWith(
+        `127.0.0.1:${tunnelPort}/?Action=connect&DBUser=dopusk_conn`,
+      );
+    });
+  });
 
   test("fails closed when IAM credentials are missing in connector secrets", async () => {
     const connector = createPostgresConnector({

@@ -7,7 +7,7 @@ const RDS_IAM_TOKEN_REFRESH_MARGIN_MS = 60_000;
 const RDS_IAM_SERVICE = "rds-db";
 const SIGV4_ALGORITHM = "AWS4-HMAC-SHA256";
 const SIGV4_TERMINATOR = "aws4_request";
-const UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD";
+const EMPTY_PAYLOAD_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const MAX_TRACKED_TOKENS = 10;
 
 export class MissingAwsIamCredentialsError extends ConnectorSecretRejectedError {
@@ -83,7 +83,7 @@ export function buildRdsIamAuthToken(params: RdsIamTokenParams): string {
       "Missing region or username for AWS RDS IAM token generation",
     );
   }
-  if (!accessKeyId || !secretAccessKey) {
+  if (!accessKeyId || !secretAccessKey.trim()) {
     throw new MissingAwsIamCredentialsError();
   }
   if (
@@ -132,7 +132,7 @@ export function buildRdsIamAuthToken(params: RdsIamTokenParams): string {
     canonicalQueryString,
     `host:${host}\n`,
     "host",
-    UNSIGNED_PAYLOAD,
+    EMPTY_PAYLOAD_SHA256,
   ].join("\n");
 
   const stringToSign = [

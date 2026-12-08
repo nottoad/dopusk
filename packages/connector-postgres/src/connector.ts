@@ -214,8 +214,8 @@ function createPool(
       Number.isInteger(parsedClient.port) && parsedClient.port > 0
         ? parsedClient.port
         : DEFAULT_POSTGRES_PORT;
-    const tokenHost = endpoint?.hostname ?? url.hostname.toLowerCase();
-    const tokenPort = endpoint?.port ?? defaultPort;
+    const tokenHost = endpoint ? endpoint.hostname : url.hostname.toLowerCase();
+    const tokenPort = endpoint ? (endpoint.port ?? DEFAULT_POSTGRES_PORT) : defaultPort;
     const username = parsedClient.user || decodeURIComponent(url.username);
     const applicationName = url.searchParams.get("application_name") ?? undefined;
     const pgOptions = url.searchParams.get("options") ?? undefined;
