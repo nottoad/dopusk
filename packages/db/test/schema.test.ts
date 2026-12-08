@@ -589,6 +589,44 @@ describe("PostgreSQL schema migrations and constraints", () => {
     ).rejects.toMatchObject(constraint);
   });
 
+  it("requires system_id as the only subject for a remove_account_access outbox task", async () => {
+    const operation = "remove_account_access";
+    const valid = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation,
+        system_id: systemId,
+        payload: { externalAccountId: 42 },
+        idempotency_key: "remove-account-access:valid",
+      })
+      .returning(["system_id", "person_id", "payload"])
+      .executeTakeFirstOrThrow();
+    expect(valid).toEqual({
+      system_id: systemId,
+      person_id: null,
+      payload: { externalAccountId: 42 },
+    });
+
+    const constraint = { code: "23514", constraint: "outbox_task_check" };
+    await expect(
+      tdb.appDb
+        .insertInto("outbox_task")
+        .values({ operation, idempotency_key: "remove-account-access:no-system" })
+        .execute(),
+    ).rejects.toMatchObject(constraint);
+    await expect(
+      tdb.appDb
+        .insertInto("outbox_task")
+        .values({
+          operation,
+          system_id: systemId,
+          person_id: person1Id,
+          idempotency_key: "remove-account-access:extra-person",
+        })
+        .execute(),
+    ).rejects.toMatchObject(constraint);
+  });
+
   function vpnDevice(name: string) {
     return {
       name,

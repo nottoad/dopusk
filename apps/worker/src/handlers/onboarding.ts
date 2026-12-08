@@ -116,5 +116,12 @@ export function registerOnboardingAccountHandlers(
     registry.register("enable_account", enableReg);
   }
 
+  const removeAccountAccessReg = captured.get("remove_account_access") as
+    | OutboxOperationRegistration<"remove_account_access">
+    | undefined;
+  if (removeAccountAccessReg) {
+    registry.register("remove_account_access", removeAccountAccessReg);
+  }
+
   return registry;
 }

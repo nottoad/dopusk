@@ -828,6 +828,16 @@ describe("Route access matrix over the contract", () => {
     await addAccount("accOther", "other", "routes.other@example.com");
     await addAccount("accDrifter", "drifter", "routes.drifter@example.com");
     await addAccount("accUnlinked", null, "routes.linkable@example.com");
+    await addAccount("accDisabledUnlinked", null, "routes.disabled.unlinked@example.com");
+    await db
+      .updateTable("external_object")
+      .set({
+        attrs: JSON.stringify({ email: "routes.disabled.unlinked@example.com", enabled: false }),
+      })
+      .where("system_id", "=", kcId)
+      .where("kind", "=", "account")
+      .where("external_id", "=", "kc-accDisabledUnlinked")
+      .execute();
     await addAccount("accManual", null, "", glId);
     await db
       .insertInto("external_object")
@@ -1283,6 +1293,9 @@ describe("Route access matrix over the contract", () => {
       "drift.accept": any(`/api/drift/${id("driftAccept")}/accept`),
       "drift.enforce": any(`/api/drift/${id("driftEnforce")}/enforce`),
       "drift.enforceAccount": any(`/api/drift/accounts/${id("accDrifter")}/enforce`),
+      "drift.removeAccountAccess": any(
+        `/api/drift/accounts/${id("accDisabledUnlinked")}/remove-all-access`,
+      ),
       "externalAccounts.link": any(`/api/external-accounts/${id("accUnlinked")}/link`, {
         personId: Number(id("linkable")),
       }),

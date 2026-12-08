@@ -13,6 +13,7 @@ import {
   listDrift,
   listReconcileRuns,
   type OutboxService,
+  removeDisabledUnlinkedAccountAccess,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { getAuditCorrelationId } from "../audit";
@@ -32,6 +33,7 @@ export type DriftHandlerKeys =
   | "drift.accept"
   | "drift.enforce"
   | "drift.enforceAccount"
+  | "drift.removeAccountAccess"
   | "drift.list"
   | "externalAccounts.link"
   | "reconcile.runs"
@@ -96,6 +98,20 @@ export function createDriftHandlers(
         throw new AppError("internal", "Queue is unavailable");
       }
       return enforceAccountDrift(deps.db, actor, params.id, {
+        config: deps.config,
+        outbox: deps.outbox,
+        schemas,
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+      });
+    },
+    "drift.removeAccountAccess": async ({ request, params }) => {
+      const actor = await deps.resolveRequestActor(request);
+      if (!deps.outbox) {
+        throw new AppError("internal", "Queue is unavailable");
+      }
+      return removeDisabledUnlinkedAccountAccess(deps.db, actor, params.id, {
         config: deps.config,
         outbox: deps.outbox,
         schemas,

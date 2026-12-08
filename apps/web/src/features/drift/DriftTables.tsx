@@ -39,6 +39,7 @@ import {
   getObjectDriftText,
   getOpenExtraCountForAccount,
   getOwnAccountActionKey,
+  isDisabledUnlinkedAccount,
   shouldShowNextRunLabel,
 } from "./driftHelpers";
 
@@ -53,11 +54,13 @@ export interface DriftItemsTableProps {
   items: readonly DriftItem[];
   summary: ReconcileSummaryResponse | undefined;
   inFlightTasks: Readonly<Record<number, number>>;
+  inFlightAccountTasks?: Readonly<Record<number, number>>;
   localErrors: Readonly<Record<number, ConnectorErrorReason | null>>;
   groupByKind?: boolean;
   onAccept: (item: DriftItem) => void;
   onEnforce: (item: DriftItem) => void;
   onEnforceAccount: (item: DriftItem) => void;
+  onRemoveAccountAccess: (item: DriftItem) => void;
   onLink: (item: DriftItem) => void;
 }
 
@@ -66,11 +69,13 @@ export function DriftItemsTable({
   items,
   summary,
   inFlightTasks,
+  inFlightAccountTasks,
   localErrors,
   groupByKind = true,
   onAccept,
   onEnforce,
   onEnforceAccount,
+  onRemoveAccountAccess,
   onLink,
 }: DriftItemsTableProps) {
   const { t, locale } = useI18n();
@@ -126,7 +131,12 @@ export function DriftItemsTable({
         header: () => t("drift.col.mode"),
         cell: ({ row }) => {
           const item = row.original;
-          const isInProgress = Boolean(inFlightTasks[item.id]);
+          const isInProgress = Boolean(
+            inFlightTasks[item.id] ||
+              (item.kind === "extra" &&
+                item.account?.id !== undefined &&
+                inFlightAccountTasks?.[item.account.id]),
+          );
           const localErr = localErrors[item.id];
           const showNextRun =
             mode === "open" && !localErr && shouldShowNextRunLabel(item, summary, isInProgress);
@@ -335,7 +345,12 @@ export function DriftItemsTable({
                 </span>
               );
             }
-            if (inFlightTasks[item.id]) {
+            if (
+              inFlightTasks[item.id] ||
+              (item.kind === "extra" &&
+                item.account?.id !== undefined &&
+                inFlightAccountTasks?.[item.account.id])
+            ) {
               return (
                 <span>
                   <StatusBadge tone="now" shape="progress" label={t("drift.status.inProgress")} />
@@ -381,6 +396,7 @@ export function DriftItemsTable({
             const openExtraCount = getOpenExtraCountForAccount(item, items);
 
             if (item.account?.sourceState) {
+              const removeAllUnlinked = isDisabledUnlinkedAccount(item);
               const menuItems: PopoverMenuItem[] = [
                 ...(!item.person && item.account.email?.trim()
                   ? [
@@ -410,8 +426,16 @@ export function DriftItemsTable({
 
               return (
                 <span>
-                  <Button variant="secondary" size="sm" onClick={() => onEnforceAccount(item)}>
-                    {t("drift.action.removeAllAccess", { count: openExtraCount })}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      removeAllUnlinked ? onRemoveAccountAccess(item) : onEnforceAccount(item)
+                    }
+                  >
+                    {removeAllUnlinked
+                      ? t("drift.action.removeAllAccountAccess")
+                      : t("drift.action.removeAllAccess", { count: openExtraCount })}
                   </Button>
                   <PopoverMenu
                     triggerVariant="icon"
@@ -510,6 +534,7 @@ export function DriftItemsTable({
 
     return baseCols;
   }, [
+    inFlightAccountTasks,
     inFlightTasks,
     items,
     localErrors,
@@ -520,6 +545,7 @@ export function DriftItemsTable({
     onEnforce,
     onEnforceAccount,
     onLink,
+    onRemoveAccountAccess,
     summary,
     t,
   ]);

@@ -267,6 +267,7 @@ export const reason = {
   "reason.auth.vpn_endpoint_unknown": "Для этой точки VPN отправка профиля недоступна",
   "reason.auth.vpn_device_limit": "Удалите устройство VPN, чтобы отправить новый профиль",
   "reason.auth.account_linked": "Учётная запись уже привязана к\u00a0сотруднику",
+  "reason.auth.account_not_disabled": "Учётная запись не\u00a0отключена",
   "reason.auth.email_mismatch": "Почта учётной записи не\u00a0совпадает с\u00a0почтой сотрудника",
   "reason.auth.account_login_ambiguous":
     "В\u00a0системе несколько учётных записей с\u00a0этим логином",

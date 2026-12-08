@@ -549,6 +549,10 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number } },
     DriftEnforceAccountResponse
   >;
+  "drift.removeAccountAccess": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    TaskAccepted
+  >;
   "externalAccounts.link": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: LinkExternalAccountBody },
     ExternalAccount
@@ -1302,6 +1306,15 @@ function registerRoutes(
       {
         params: externalAccountIdParamsSchema,
         response: withErrors(202, driftEnforceAccountResponseSchema),
+      },
+    )
+    .post(
+      "/drift/accounts/:id/remove-all-access",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("drift.removeAccountAccess")({ request, headers, params })),
+      {
+        params: externalAccountIdParamsSchema,
+        response: withErrors(202, taskAcceptedSchema),
       },
     )
     .post(

@@ -104,6 +104,17 @@ export function getAccountStateLabel(
   }
 }
 
+export function isDisabledUnlinkedAccount(item: DriftItem): boolean {
+  return (
+    item.kind === "extra" &&
+    !item.person &&
+    item.account !== undefined &&
+    item.account.personId === undefined &&
+    (item.account.sourceState === "disabled_in_source" ||
+      item.account.sourceState === "disabled_by_dopusk")
+  );
+}
+
 export function getOpenExtraCountForAccount(item: DriftItem, items: readonly DriftItem[]): number {
   if (item.account?.openExtraCount !== undefined) {
     return item.account.openExtraCount;

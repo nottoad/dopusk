@@ -150,6 +150,7 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
     case "drift.accept":
     case "drift.enforce":
     case "drift.enforceAccount":
+    case "drift.removeAccountAccess":
     case "externalAccounts.link":
       return "own_account";
     default:
@@ -1254,6 +1255,12 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         { tasks: [{ driftId: 401, taskId: allocateTaskId() }] },
         { status: 202 },
       );
+    }),
+
+    "drift.removeAccountAccess": http.post(url("drift.removeAccountAccess"), () => {
+      const err = maybeScenarioError("drift.removeAccountAccess");
+      if (err) return err;
+      return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
     }),
 
     "externalAccounts.link": http.post(

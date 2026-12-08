@@ -92,6 +92,7 @@ export const drift = {
   "drift.action.accept": "Accept",
   "drift.action.enforce": "Enforce",
   "drift.action.removeAllAccess": "Remove all access ({count})",
+  "drift.action.removeAllAccountAccess": "Remove all access",
   "drift.action.grantAgain": "Grant again",
   "drift.action.enableAccount": "Enable account",
   "drift.action.disableAccount": "Disable account",
@@ -117,6 +118,13 @@ export const drift = {
   "drift.enforceAccount.descriptionOther":
     "All {count} open extra access items in {system} for {account} will be removed. No link to a person is required.",
   "drift.enforceAccount.toast": "Removal queued for {account} ({count})",
+
+  "drift.removeAccountAccess.title": "Remove all access for {account}?",
+  "drift.removeAccountAccess.description":
+    "All memberships of {account} in {system} within the snapshot scope will be removed, including access outside the catalog. No link to a person is required.",
+  "drift.removeAccountAccess.confirm": "Remove all access",
+  "drift.removeAccountAccess.queuedToast": "Removal of all access queued for {account}",
+  "drift.removeAccountAccess.toast": "All access removed for {account}",
 
   "drift.enforceMissing.title": "Grant {access} again for {target}?",
   "drift.enforceMissing.description": "Access will be granted again in {system} for {account}.",

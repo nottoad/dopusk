@@ -141,6 +141,16 @@ type OutboxTaskSubject =
       driftEventId?: never;
     }
   | {
+      operation: "remove_account_access";
+      systemId: DbId;
+      externalAccountId: DbId;
+      grantId?: never;
+      personId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
       operation: "notify";
       notificationId: DbId;
       grantId?: never;
@@ -247,6 +257,7 @@ interface OutboxTaskByOperation {
   };
   refresh_snapshot: OutboxTaskBase & { operation: "refresh_snapshot"; systemId: string };
   check_connection: OutboxTaskBase & { operation: "check_connection"; systemId: string };
+  remove_account_access: OutboxTaskBase & { operation: "remove_account_access"; systemId: string };
   notify: OutboxTaskBase & { operation: "notify"; notificationId: string };
   resolve_drift: OutboxTaskBase & { operation: "resolve_drift"; driftEventId: string };
   issue_ssh_certificate: OutboxTaskBase & {
@@ -301,6 +312,8 @@ export const outboxIdempotencyKey = {
     `apply_entitlement:${String(entitlementId)}:${revision}`,
   refreshSnapshot: (systemId: DbId): string => `refresh_snapshot:${String(systemId)}`,
   checkConnection: (systemId: DbId): string => `check_connection:${String(systemId)}`,
+  removeAccountAccess: (systemId: DbId, externalAccountId: DbId): string =>
+    `remove_account_access:${String(systemId)}:${String(externalAccountId)}`,
   notify: (notificationId: DbId): string => `notify:${String(notificationId)}`,
   resolveDrift: (driftEventId: DbId): string => `resolve_drift:${String(driftEventId)}`,
 } as const;
@@ -344,6 +357,8 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
       return outboxIdempotencyKey.refreshSnapshot(task.systemId);
     case "check_connection":
       return outboxIdempotencyKey.checkConnection(task.systemId);
+    case "remove_account_access":
+      return outboxIdempotencyKey.removeAccountAccess(task.systemId, task.externalAccountId);
     case "notify":
       return outboxIdempotencyKey.notify(task.notificationId);
     case "resolve_drift":
@@ -471,6 +486,11 @@ const TASK_BUILDERS: {
     operation: "check_connection",
     systemId: assertSubjectId(row.system_id, "system_id", "check_connection"),
   }),
+  remove_account_access: (row) => ({
+    ...mapBaseRow(row),
+    operation: "remove_account_access",
+    systemId: assertSubjectId(row.system_id, "system_id", "remove_account_access"),
+  }),
   notify: (row) => ({
     ...mapBaseRow(row),
     operation: "notify",
@@ -537,6 +557,7 @@ function subjectColumnsForInput(task: OutboxTaskInput): {
       return { ...base, entitlement_id: String(task.entitlementId) };
     case "refresh_snapshot":
     case "check_connection":
+    case "remove_account_access":
       return { ...base, system_id: String(task.systemId) };
     case "notify":
       return { ...base, notification_id: String(task.notificationId) };
@@ -566,6 +587,13 @@ export async function enqueueOutboxTask(
       throw new AppError("validation", "Invalid VPN profile delivery payload");
     }
     payload = parsed.data;
+  } else if (task.operation === "remove_account_access") {
+    const numericId = Number(task.externalAccountId);
+    const externalAccountId =
+      Number.isSafeInteger(numericId) && numericId > 0 ? numericId : String(task.externalAccountId);
+    const base =
+      payload !== null && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+    payload = { ...base, externalAccountId };
   }
   const subjects = subjectColumnsForInput(task);
   const cfg = options.outboxConfig ?? DEFAULT_OUTBOX_RETRY_CONFIG;

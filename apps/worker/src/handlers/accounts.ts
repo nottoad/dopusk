@@ -21,6 +21,7 @@ import {
   filterInScopeSnapshotMemberships,
   flushTransactionAuditLogs,
   getConnectorSchema,
+  isAccountDisabledState,
   isDriftAccountProtected,
   loadAccountSnapshotMemberships,
   matchesAccountIdentifierSet,
@@ -197,6 +198,56 @@ async function recordAccountDriftFailure(
       reasonCode,
     },
   });
+}
+
+function extractExternalAccountId(task: OutboxTaskFor<"remove_account_access">): string | null {
+  if (!isPlainRecord(task.payload)) {
+    return null;
+  }
+  const value = task.payload.externalAccountId;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return String(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^[1-9]\d*$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function readExternalRefObject(externalRef: Json): string | undefined {
+  if (!isPlainRecord(externalRef) || typeof externalRef.object !== "string") {
+    return undefined;
+  }
+  const trimmed = externalRef.object.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+async function matchesRequestedByOwnAccount(
+  trx: DbTransaction,
+  requestedBy: string | null,
+  account: { external_id: string; login: string | null },
+  snapshotEmail: string | undefined,
+): Promise<boolean> {
+  if (requestedBy === null) {
+    return false;
+  }
+  const [adminPerson, adminAuthUsers] = await Promise.all([
+    trx
+      .selectFrom("person")
+      .select(["login", "email"])
+      .where("id", "=", requestedBy)
+      .executeTakeFirst(),
+    trx.selectFrom("auth_user").select(["email"]).where("person_id", "=", requestedBy).execute(),
+  ]);
+  const ownIdentifiers = normalizeAccountIdentifiers([
+    ...(adminPerson?.login ? [adminPerson.login] : []),
+    ...(adminPerson?.email ? [adminPerson.email] : []),
+    ...adminAuthUsers.map((row) => row.email),
+  ]);
+  return matchesAccountIdentifierSet(account, snapshotEmail, ownIdentifiers);
 }
 
 interface TokenAccountConnector {
@@ -448,6 +499,7 @@ async function checkConnectorTokenAccount(input: {
 
 interface SnapshotMembershipCleanupResult {
   readonly tokenAccount: boolean;
+  readonly inScopeObjects: readonly string[];
   readonly removedMemberships: readonly string[];
   readonly remainingMemberships: readonly OffboardingRemainingMembership[];
   readonly hasRetryableFailure: boolean;
@@ -475,9 +527,11 @@ async function cleanupAccountSnapshotMemberships(input: {
     input.connection,
     input.schema,
   );
+  const inScopeObjects = inScopeTargets.map(({ membership }) => membership.object);
   if (inScopeTargets.length === 0) {
     return {
       tokenAccount: false,
+      inScopeObjects: [],
       removedMemberships: [],
       remainingMemberships: [],
       hasRetryableFailure: false,
@@ -494,6 +548,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   if (tokenCheck.kind === "error") {
     return {
       tokenAccount: false,
+      inScopeObjects,
       removedMemberships: [],
       remainingMemberships: inScopeTargets.map(({ membership }) => ({
         object: membership.object,
@@ -506,6 +561,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   if (tokenCheck.isTokenAccount) {
     return {
       tokenAccount: true,
+      inScopeObjects,
       removedMemberships: [],
       remainingMemberships: [],
       hasRetryableFailure: false,
@@ -522,6 +578,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   });
   return {
     tokenAccount: false,
+    inScopeObjects,
     removedMemberships: cleanup.removedMemberships,
     remainingMemberships: cleanup.remainingMemberships,
     hasRetryableFailure: cleanup.hasRetryableFailure,
@@ -539,16 +596,18 @@ async function resolveAccountProtection(
   deps: AccountHandlerDeps,
   ctx: OutboxHandlerContext,
   systemId: string,
-  personId: string,
+  personId: string | null,
   account: { external_id: string; login: string | null },
   connection: SystemConfig["connection"] | undefined,
   schema: ConnectorSchema | undefined,
   knownPersonEmail?: string | null,
 ): Promise<AccountProtectionState> {
   const [personRow, snapshotAccount, defaults] = await Promise.all([
-    knownPersonEmail === undefined
-      ? trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst()
-      : Promise.resolve({ email: knownPersonEmail }),
+    personId === null
+      ? Promise.resolve(undefined)
+      : knownPersonEmail === undefined
+        ? trx.selectFrom("person").select(["email"]).where("id", "=", personId).executeTakeFirst()
+        : Promise.resolve({ email: knownPersonEmail }),
     trx
       .selectFrom("external_object")
       .select(["attrs"])
@@ -570,7 +629,7 @@ async function resolveAccountProtection(
     (email) => email !== undefined && defaults.adminEmails.has(normalizeEmail(email)),
   );
   const accountProtected =
-    defaults.adminPersonIds.has(personId) ||
+    (personId !== null && defaults.adminPersonIds.has(personId)) ||
     defaults.tokenAccountExternalIds.has(account.external_id) ||
     hasAdminEmail ||
     matchesAnyProtectedEmail(account, emails, defaultProtectedSet) ||
@@ -1646,6 +1705,329 @@ export function registerAccountHandlers(
       return outcome;
     },
     onFailure: (trx, task, error, ctx) => recordAccountDriftFailure(trx, task, error, deps, ctx),
+  });
+
+  registry.register("remove_account_access", {
+    execute: async (task, ctx) => {
+      const externalAccountId = extractExternalAccountId(task);
+      if (externalAccountId === null) {
+        throw new TaskError("permanent", "Task payload is missing externalAccountId", {
+          code: "unknown",
+        });
+      }
+
+      const { systemId, systemCode, connector } = await resolveSystemAndConnector(
+        ctx,
+        task.systemId,
+        deps,
+      );
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      const connection = systemConfig?.connection;
+      const schema =
+        connector.describe() ??
+        (systemConfig ? getConnectorSchema(systemConfig.type, connection) : undefined);
+
+      let committedTrx: DbTransaction | undefined;
+      const outcome = await ctx.db.transaction().execute(async (trx) => {
+        committedTrx = trx;
+        const now = ctx.clock.now();
+
+        // Lock open extra drift rows before external_account to match drift lock order.
+        const openDrifts = await trx
+          .selectFrom("drift_event")
+          .select(["id", "entitlement_id"])
+          .where("external_account_id", "=", externalAccountId)
+          .where("kind", "=", "extra")
+          .where("resolved_at", "is", null)
+          .orderBy("id", "asc")
+          .forUpdate()
+          .execute();
+
+        const account = await trx
+          .selectFrom("external_account")
+          .select(["id", "system_id", "external_id", "login", "person_id", "disabled_at"])
+          .where("id", "=", externalAccountId)
+          .where("system_id", "=", systemId)
+          .forUpdate()
+          .executeTakeFirst();
+
+        if (!account) {
+          throw new TaskError(
+            "permanent",
+            `External account ${externalAccountId} in system "${systemCode}" not found`,
+            { code: "account_missing" },
+          );
+        }
+
+        const accountLabel = account.login ?? account.external_id;
+        if (account.person_id !== null) {
+          throw new TaskError(
+            "permanent",
+            `External account "${accountLabel}" is already linked to a person`,
+            { code: "account_linked" },
+          );
+        }
+
+        const [systemRow, snapshotAccount, currentTask] = await Promise.all([
+          trx
+            .selectFrom("target_system")
+            .select(["name", "connector_type"])
+            .where("id", "=", systemId)
+            .executeTakeFirstOrThrow(),
+          trx
+            .selectFrom("external_object")
+            .select(["attrs", "seen_at"])
+            .where("system_id", "=", systemId)
+            .where("kind", "=", "account")
+            .where("parent_external_id", "=", "")
+            .where("external_id", "=", account.external_id)
+            .executeTakeFirst(),
+          trx
+            .selectFrom("outbox_task")
+            .select("requested_by")
+            .where("id", "=", task.id)
+            .executeTakeFirst(),
+        ]);
+
+        const requestedBy = currentTask !== undefined ? currentTask.requested_by : task.requestedBy;
+        const snapshotEmail = readSnapshotEmail(snapshotAccount?.attrs);
+        const [protection, isOwnAccount] = await Promise.all([
+          resolveAccountProtection(trx, deps, ctx, systemId, null, account, connection, schema),
+          matchesRequestedByOwnAccount(trx, requestedBy, account, snapshotEmail),
+        ]);
+        if (protection.accountProtected || protection.membershipsSkipped || isOwnAccount) {
+          throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+            code: "protected_account",
+          });
+        }
+
+        if (
+          !isAccountDisabledState({
+            connectorType: systemRow.connector_type,
+            disabledAt: account.disabled_at,
+            snapshotAttrs: snapshotAccount?.attrs,
+            snapshotSeenAt: snapshotAccount?.seen_at,
+          })
+        ) {
+          throw new TaskError("permanent", `External account "${accountLabel}" is not disabled`, {
+            code: "account_not_disabled",
+          });
+        }
+
+        const connectorAccount: ConnectorAccount = {
+          externalId: account.external_id,
+          ...(account.login !== null ? { login: account.login } : {}),
+        };
+        const priorRemoved = extractOffboardingMembershipResult(task.result).removedMemberships;
+        const cleanup = await cleanupAccountSnapshotMemberships({
+          trx,
+          systemId,
+          systemCode,
+          account,
+          connectorAccount,
+          emails: protection.emails,
+          connection,
+          schema,
+          connector,
+          onSecretRejected: deps.onSecretRejected,
+        });
+        if (cleanup.tokenAccount) {
+          throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+            code: "protected_account",
+          });
+        }
+
+        const mergedRemoved = mergeRemovedMemberships(priorRemoved, cleanup.removedMemberships);
+        const remainingObjects = new Set(cleanup.remainingMemberships.map((entry) => entry.object));
+        const removedThisAttempt = new Set(cleanup.removedMemberships);
+        const succeededInScopeObjects = new Set(
+          cleanup.inScopeObjects.filter((object) => !remainingObjects.has(object)),
+        );
+
+        if (openDrifts.length > 0 && succeededInScopeObjects.size > 0) {
+          const entIds = [
+            ...new Set(
+              openDrifts
+                .map((row) => row.entitlement_id)
+                .filter((eid): eid is string => eid !== null),
+            ),
+          ];
+          const entitlements =
+            entIds.length > 0
+              ? await trx
+                  .selectFrom("entitlement")
+                  .select(["id", "code", "name", "external_ref"])
+                  .where("id", "in", entIds)
+                  .where("system_id", "=", systemId)
+                  .execute()
+              : [];
+          const entById = new Map(entitlements.map((row) => [row.id, row]));
+
+          for (const drift of openDrifts) {
+            if (drift.entitlement_id === null) continue;
+            const ent = entById.get(drift.entitlement_id);
+            if (!ent) continue;
+            const object = readExternalRefObject(ent.external_ref);
+            if (!object || !succeededInScopeObjects.has(object)) continue;
+
+            await trx
+              .updateTable("drift_event")
+              .set({ resolved_at: now, resolution: "enforced", last_error: null })
+              .where("id", "=", drift.id)
+              .where("resolved_at", "is", null)
+              .execute();
+
+            await audit(
+              trx,
+              SYSTEM_ACTOR,
+              {
+                action: AUDIT_ACTION.DRIFT_RESOLVED,
+                objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                objectId: Number(drift.id),
+                details: {
+                  reason: "reconcile_enforced",
+                  operation: "remove_account_access",
+                  result: removedThisAttempt.has(object) ? "changed" : "already",
+                  entitlementId: Number(ent.id),
+                  entitlementCode: ent.code,
+                  entitlementName: ent.name,
+                  systemCode,
+                  systemName: systemRow.name,
+                  accountId: Number(account.id),
+                  externalId: account.external_id,
+                  ...(account.login !== null ? { accountLogin: account.login } : {}),
+                  ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+                },
+              },
+              { clock: ctx.clock, secretValues },
+            );
+          }
+        }
+
+        const attemptResult: "changed" | "already" =
+          cleanup.removedMemberships.length > 0 ? "changed" : "already";
+        const details: AuditDetails = {
+          operation: "remove_account_access",
+          result: attemptResult,
+          systemCode,
+          accountId: Number(account.id),
+          externalId: account.external_id,
+          ...(account.login !== null ? { accountLogin: account.login } : {}),
+          ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+          ...(cleanup.removedMemberships.length > 0
+            ? { removedMemberships: [...cleanup.removedMemberships] }
+            : {}),
+          ...(cleanup.remainingMemberships.length > 0
+            ? {
+                remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships),
+              }
+            : {}),
+        };
+        await audit(
+          trx,
+          SYSTEM_ACTOR,
+          {
+            action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+            objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+            objectId: Number(account.id),
+            details,
+          },
+          { clock: ctx.clock, secretValues },
+        );
+
+        if (cleanup.remainingMemberships.length > 0) {
+          return {
+            failure: buildUnmanagedAccessCleanupError(
+              accountLabel,
+              account.external_id,
+              {
+                removedMemberships: mergedRemoved,
+                removedDirectRoles: [],
+                remainingMemberships: cleanup.remainingMemberships,
+                remainingDirectRoles: [],
+              },
+              cleanup.hasRetryableFailure,
+            ),
+          };
+        }
+
+        return {
+          taskResult: {
+            result: mergedRemoved.length > 0 ? ("changed" as const) : ("already" as const),
+            externalId: account.external_id,
+            ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+          },
+        };
+      });
+
+      if (committedTrx) {
+        flushTransactionAuditLogs(committedTrx, deps.logger);
+      }
+
+      if ("failure" in outcome && outcome.failure) {
+        throw outcome.failure;
+      }
+
+      return outcome.taskResult;
+    },
+    onFailure: async (trx, task, error) => {
+      const externalAccountId = extractExternalAccountId(task);
+      if (externalAccountId === null) {
+        return;
+      }
+      const newerTask = await trx
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("system_id", "=", task.systemId)
+        .where("operation", "=", "remove_account_access")
+        .where("idempotency_key", "=", task.idempotencyKey)
+        .where("id", ">", task.id)
+        .limit(1)
+        .executeTakeFirst();
+      if (newerTask) {
+        return;
+      }
+
+      const reasonCode = normalizeFailureReason(error);
+      const remainingEntries = Array.isArray(error.details?.remainingMemberships)
+        ? error.details.remainingMemberships
+        : undefined;
+      const remainingObjects = new Set<string>();
+      if (remainingEntries) {
+        for (const entry of remainingEntries) {
+          if (isPlainRecord(entry) && typeof entry.object === "string" && entry.object.trim()) {
+            remainingObjects.add(entry.object.trim());
+          }
+        }
+      }
+
+      const openDrifts = await trx
+        .selectFrom("drift_event")
+        .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
+        .select(["drift_event.id", "entitlement.external_ref"])
+        .where("drift_event.external_account_id", "=", externalAccountId)
+        .where("drift_event.kind", "=", "extra")
+        .where("drift_event.resolved_at", "is", null)
+        .where("entitlement.system_id", "=", task.systemId)
+        .execute();
+
+      const targetDriftIds = openDrifts
+        .filter((row) => {
+          if (remainingObjects.size === 0) return true;
+          const object = readExternalRefObject(row.external_ref);
+          return object !== undefined && remainingObjects.has(object);
+        })
+        .map((row) => row.id);
+
+      if (targetDriftIds.length > 0) {
+        await trx
+          .updateTable("drift_event")
+          .set({ last_error: reasonCode })
+          .where("id", "in", targetDriftIds)
+          .where("resolved_at", "is", null)
+          .execute();
+      }
+    },
   });
 
   return registry;

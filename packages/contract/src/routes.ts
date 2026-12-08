@@ -534,6 +534,12 @@ export const ROUTES = {
     access: "admin",
     caller: "admin (not self)",
   },
+  "drift.removeAccountAccess": {
+    method: "POST",
+    path: "/api/drift/accounts/:id/remove-all-access",
+    access: "admin",
+    caller: "admin (not self)",
+  },
   "externalAccounts.link": {
     method: "POST",
     path: "/api/external-accounts/:id/link",
