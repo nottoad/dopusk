@@ -996,6 +996,14 @@ export async function linkExternalAccount(
     },
     async ({ trx, audit: record, clock: trxClock }) => {
       const now = trxClock.now();
+      // Lock person before external_account to match snapshot, member import, and offboarding.
+      const person = await trx
+        .selectFrom("person")
+        .select(["id", "login", "full_name", "email", "status"])
+        .where("id", "=", targetPersonId)
+        .forNoKeyUpdate()
+        .executeTakeFirst();
+
       const account = await trx
         .selectFrom("external_account")
         .selectAll()
@@ -1016,14 +1024,6 @@ export async function linkExternalAccount(
           reason: "account_linked",
         });
       }
-
-      const person = await trx
-        .selectFrom("person")
-        .select(["id", "login", "full_name", "email", "status"])
-        .where("id", "=", targetPersonId)
-        .forUpdate()
-        .executeTakeFirst();
-
       if (!person) {
         throw new AppError("not_found", "Person not found");
       }

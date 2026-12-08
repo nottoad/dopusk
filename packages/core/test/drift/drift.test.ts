@@ -3,7 +3,7 @@ import { type AppConfig, loadConfig } from "@dopusk/config";
 import { driftListQuerySchema } from "@dopusk/contract";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import { sql } from "kysely";
+import { type KyselyPlugin, type QueryId, sql } from "kysely";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import {
   acceptDrift,
@@ -16,8 +16,10 @@ import {
   listReconcileRuns,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
+import { applyMemberImport, applySystemSnapshot } from "../../src/index";
 import { createOutbox, type OutboxService } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
+import { openNamedDb, waitForLockWait } from "../locks";
 
 const BASE_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
@@ -69,6 +71,51 @@ function makeConfig(overrideCeiling?: "observe" | "off"): AppConfig {
     },
     { profile: "api", yaml: BASE_YAML },
   );
+}
+
+interface LockTarget {
+  table: string;
+  modifiers: readonly string[];
+}
+
+function pauseOnceOnLock(targets: readonly LockTarget[], hook: () => Promise<void>): KyselyPlugin {
+  let triggered = false;
+  const matched = new Set<QueryId>();
+  return {
+    transformQuery({ node, queryId }) {
+      if (!triggered && node.kind === "SelectQueryNode") {
+        const serialized = JSON.stringify(node);
+        const hitsTarget = targets.some(
+          ({ table, modifiers }) =>
+            serialized.includes(`"name":"${table}"`) &&
+            modifiers.some((modifier) => serialized.includes(`"modifier":"${modifier}"`)),
+        );
+        if (hitsTarget) {
+          triggered = true;
+          matched.add(queryId);
+        }
+      }
+      return node;
+    },
+    async transformResult({ result, queryId }) {
+      if (matched.delete(queryId)) {
+        await hook();
+      }
+      return result;
+    },
+  };
+}
+
+function createGate() {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markPaused: () => void = () => {};
+  const paused = new Promise<void>((resolve) => {
+    markPaused = resolve;
+  });
+  return { gate, paused, markPaused, release };
 }
 
 describe("core drift read, accept, and account linking", () => {
@@ -2797,4 +2844,278 @@ describe("core drift read, accept, and account linking", () => {
       await apiBoss.stop();
     }
   });
+
+  it("links an account alongside member import without 40P01", async () => {
+    const db = tdb.ownerDb;
+    const config = makeConfig();
+    const racePersonId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.race",
+          full_name: "Race Link",
+          email: "race.link@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const raceEntId = (
+      await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: "gl-race",
+          name: "GitLab Race",
+          external_ref: JSON.stringify({
+            object: "group:platform/race",
+            level: "developer",
+            maxLevel: "maintainer",
+          }),
+          approval_class: "standard",
+          term_policy: "class",
+          reconcile_mode: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const raceAccountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-race",
+          login: "unlinked.race",
+          person_id: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: glSystemId,
+          kind: "account",
+          external_id: "gl-race",
+          name: "unlinked.race",
+          attrs: JSON.stringify({ email: "RACE.LINK@EXAMPLE.COM" }),
+          seen_at: clock.now(),
+        },
+        {
+          system_id: glSystemId,
+          kind: "group",
+          external_id: "group:platform/race",
+          attrs: "{}",
+          seen_at: clock.now(),
+        },
+        {
+          system_id: glSystemId,
+          kind: "membership",
+          external_id: "gl-race",
+          parent_external_id: "group:platform/race",
+          attrs: JSON.stringify({ level: "developer" }),
+          seen_at: clock.now(),
+        },
+      ])
+      .execute();
+
+    const linkDb = openNamedDb(tdb.appUrl, "drift-link-writer", { lockTimeoutMs: 5_000 });
+    const importDb = openNamedDb(tdb.appUrl, "drift-link-import", { lockTimeoutMs: 5_000 });
+    const pause = createGate();
+    let importSettled = false;
+    let linkPromise: ReturnType<typeof linkExternalAccount> | undefined;
+    let importPromise: ReturnType<typeof applyMemberImport> | undefined;
+
+    try {
+      linkPromise = linkExternalAccount(
+        linkDb.withPlugin(
+          pauseOnceOnLock(
+            [
+              { table: "person", modifiers: ["ForShare", "ForNoKeyUpdate", "ForUpdate"] },
+              { table: "external_account", modifiers: ["ForUpdate"] },
+            ],
+            async () => {
+              pause.markPaused();
+              await pause.gate;
+            },
+          ),
+        ),
+        adminActor(),
+        Number(raceAccountId),
+        { personId: Number(racePersonId) },
+        { clock },
+      );
+      const linkOutcome = Promise.allSettled([linkPromise]);
+      await Promise.race([pause.paused, linkOutcome]);
+
+      importPromise = applyMemberImport(importDb, adminActor(), [Number(raceEntId)], {
+        config,
+        clock,
+      }).finally(() => {
+        importSettled = true;
+      });
+      const importOutcome = Promise.allSettled([importPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "drift-link-import",
+          blocker: "drift-link-writer",
+          settled: () => importSettled,
+        }),
+      ).toBe("waited");
+
+      pause.release();
+      expect(await linkOutcome).toMatchObject([
+        {
+          status: "fulfilled",
+          value: { id: Number(raceAccountId), personId: Number(racePersonId) },
+        },
+      ]);
+      expect(await importOutcome).toMatchObject([{ status: "fulfilled", value: { created: 1 } }]);
+
+      const linked = await db
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", raceAccountId)
+        .executeTakeFirstOrThrow();
+      expect(linked.person_id).toBe(racePersonId);
+    } finally {
+      pause.release();
+      await Promise.allSettled([linkPromise, importPromise]);
+      await Promise.all([linkDb.destroy(), importDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("links an account alongside a non-identity snapshot without 40P01", async () => {
+    const db = tdb.ownerDb;
+    // The snapshot replaces every object of its system, so the race runs on a system of its own.
+    const snapSystemId = (
+      await db
+        .insertInto("target_system")
+        .values({
+          code: "gitlab-snapshot",
+          name: "GitLab Snapshot",
+          connector_type: "gitlab",
+          mark: 0,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const snapPersonId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.snap",
+          full_name: "Snap Link",
+          email: "snap.link@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const snapAccountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: snapSystemId,
+          external_id: "gl-snap",
+          login: "unlinked.snap",
+          person_id: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: snapSystemId,
+        kind: "account",
+        external_id: "gl-snap",
+        name: "unlinked.snap",
+        attrs: JSON.stringify({ email: "SNAP.LINK@EXAMPLE.COM" }),
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const linkDb = openNamedDb(tdb.appUrl, "drift-snapshot-link", { lockTimeoutMs: 5_000 });
+    const snapshotDb = openNamedDb(tdb.appUrl, "drift-snapshot-apply", {
+      lockTimeoutMs: 5_000,
+    });
+    const pause = createGate();
+    let snapshotSettled = false;
+    let linkPromise: ReturnType<typeof linkExternalAccount> | undefined;
+    let snapshotPromise: ReturnType<typeof applySystemSnapshot> | undefined;
+
+    try {
+      linkPromise = linkExternalAccount(
+        linkDb.withPlugin(
+          pauseOnceOnLock(
+            [{ table: "person", modifiers: ["ForShare", "ForNoKeyUpdate", "ForUpdate"] }],
+            async () => {
+              pause.markPaused();
+              await pause.gate;
+            },
+          ),
+        ),
+        adminActor(),
+        Number(snapAccountId),
+        { personId: Number(snapPersonId) },
+        { clock },
+      );
+      const linkOutcome = Promise.allSettled([linkPromise]);
+      await Promise.race([pause.paused, linkOutcome]);
+
+      snapshotPromise = applySystemSnapshot(snapshotDb, {
+        systemId: snapSystemId,
+        systemCode: "gitlab-snapshot",
+        identitySystemCode: "keycloak",
+        clock,
+        objects: [
+          {
+            kind: "account",
+            externalId: "gl-snap",
+            name: "unlinked.snap",
+            attrs: { email: "snap.link@example.com", login: "unlinked.snap" },
+          },
+        ],
+        membersByGroup: new Map(),
+      }).finally(() => {
+        snapshotSettled = true;
+      });
+      const snapshotOutcome = Promise.allSettled([snapshotPromise]);
+
+      // Not asserted: the snapshot settles without waiting, and a wait would surface as 40P01 below.
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "drift-snapshot-apply",
+        blocker: "drift-snapshot-link",
+        settled: () => snapshotSettled,
+      });
+
+      pause.release();
+      expect(await snapshotOutcome).toMatchObject([
+        { status: "fulfilled", value: { counts: { accountsLinked: 1 } } },
+      ]);
+      const [rejectedLink] = await linkOutcome;
+      expect(rejectedLink).toMatchObject({
+        status: "rejected",
+        reason: { code: "conflict", details: { reason: "account_linked" } },
+      });
+
+      const linked = await db
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", snapAccountId)
+        .executeTakeFirstOrThrow();
+      expect(linked.person_id).toBe(snapPersonId);
+    } finally {
+      pause.release();
+      await Promise.allSettled([linkPromise, snapshotPromise]);
+      await Promise.all([linkDb.destroy(), snapshotDb.destroy()]);
+    }
+  }, 30_000);
 });
