@@ -8,6 +8,7 @@ import { formatDate, selectPlural } from "@dopusk/i18n";
 import {
   Button,
   Checkbox,
+  ChevronDownIcon,
   ConfirmDialog,
   EmptyState,
   GroupHeader,
@@ -942,10 +943,15 @@ export function CatalogAdminListView({
               }
             />
           </div>
-          <div className="fld c w-auto">
+          <div className="fld c fld-select w-auto">
             <select
               id="catalog-admin-system-filter"
               aria-label={t("catalogAdmin.filterSystemAria")}
+              title={
+                filters.system
+                  ? (systems.find((sys) => sys.code === filters.system)?.name ?? filters.system)
+                  : t("catalogAdmin.filterAllSystems")
+              }
               value={filters.system ?? ""}
               onChange={(e) => onFiltersChange({ ...filters, system: e.target.value || undefined })}
             >
@@ -956,6 +962,9 @@ export function CatalogAdminListView({
                 </option>
               ))}
             </select>
+            <span className="fld-select-icon" aria-hidden="true">
+              <ChevronDownIcon />
+            </span>
           </div>
           <CatalogTagFilter
             options={tagsQuery.data?.items}
