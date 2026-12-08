@@ -305,17 +305,6 @@ async function evaluate(
     blockers.push({ reason: "merge_identity_link_untrusted", accountId: Number(id) });
   }
 
-  for (const person of [target, source]) {
-    if (person.status === "disabled") {
-      blockers.push({ reason: "merge_person_disabled", personId: Number(person.id) });
-    }
-  }
-  for (const person of [target, source]) {
-    if (actor.personId === Number(person.id)) {
-      blockers.push({ reason: "own_account", personId: actor.personId });
-    }
-  }
-
   const count = async (query: Promise<{ count: string | number | bigint } | undefined>) =>
     Number((await query)?.count ?? 0);
   const [
@@ -393,6 +382,19 @@ async function evaluate(
         .executeTakeFirst(),
     ),
   ]);
+
+  if (target.status === "disabled") {
+    blockers.push({ reason: "merge_person_disabled", personId: Number(targetId) });
+  }
+  // A disabled source must be empty, and a person already merged into another never merges again.
+  if (source.status === "disabled" && (source.merged_into !== null || accounts > 0 || grants > 0)) {
+    blockers.push({ reason: "merge_person_disabled", personId: Number(sourceId) });
+  }
+  for (const person of [target, source]) {
+    if (actor.personId === Number(person.id)) {
+      blockers.push({ reason: "own_account", personId: actor.personId });
+    }
+  }
 
   return {
     blockers,

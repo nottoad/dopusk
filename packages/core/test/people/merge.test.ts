@@ -919,16 +919,99 @@ describe("admin merges one person into another", () => {
     ]);
   });
 
-  it("refuses when either person is disabled", async () => {
+  it("refuses a disabled kept person and a disabled source that still has an account or a grant", async () => {
     const active = await seedPerson("merge.kept.disabled");
     const disabledTarget = await seedPerson("merge.kept.off", { status: "disabled" });
-    const disabledSource = await seedPerson("merge.source.off", { status: "disabled" });
     await expectRefused({ target: disabledTarget, source: active }, [
       { reason: "merge_person_disabled", personId: Number(disabledTarget) },
     ]);
-    await expectRefused({ target: active, source: disabledSource }, [
-      { reason: "merge_person_disabled", personId: Number(disabledSource) },
+
+    const withAccount = await seedPerson("merge.source.off-account", { status: "disabled" });
+    await seedAccount(systems.extA, "ext-a:off-account", withAccount);
+    await expectRefused({ target: active, source: withAccount }, [
+      { reason: "merge_person_disabled", personId: Number(withAccount) },
     ]);
+
+    const withGrant = await seedPerson("merge.source.off-grant", { status: "disabled" });
+    await seedGrant(withGrant, await seedEntitlement(systems.extA, "off-grant"), "active");
+    await expectRefused({ target: active, source: withGrant }, [
+      { reason: "merge_person_disabled", personId: Number(withGrant) },
+    ]);
+  });
+
+  it("merges an empty disabled source into an active kept person and keeps the other rules", async () => {
+    const target = await seedPerson("merge.kept.off-empty", {
+      email: "off-empty.kept@example.com",
+    });
+    const source = await seedPerson("merge.source.off-empty", { status: "disabled" });
+    const third = await seedPerson("merge.third.off-empty");
+    const entitlement = await seedEntitlement(systems.extA, "off-empty");
+    // The source holds no account and no grant, only history.
+    await seedRequest(source, source, entitlement);
+    const foreign = await seedRequest(third, third, entitlement);
+    await seedApproval(foreign.itemId, source, 1);
+
+    const preview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(target),
+      Number(source),
+      options(),
+    );
+
+    expect(preview).toEqual({
+      canMerge: true,
+      blockers: [],
+      moves: { accounts: 0, grants: 0, requests: 1, approvals: 1, owners: 0 },
+    });
+    expect(await mergePersons(tdb.appDb, admin, Number(target), Number(source), options())).toEqual(
+      preview,
+    );
+
+    expect(await referencesTo(source)).toEqual(NO_REFERENCES);
+    expect(await referencesTo(target)).toEqual({
+      ...NO_REFERENCES,
+      requestAuthors: 1,
+      requestBeneficiaries: 1,
+      approvals: 1,
+    });
+    expect(await personRow(source)).toMatchObject({
+      status: "disabled",
+      merged_into: target,
+      disabled_at: clock.now(),
+      email: null,
+    });
+    expect(await personRow(target)).toMatchObject({
+      status: "active",
+      merged_into: null,
+      email: "off-empty.kept@example.com",
+    });
+    const events = await mergeEvents(target);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      object_id: target,
+      details: {
+        mergedPersonId: Number(source),
+        moved: { accounts: 0, grants: 0, requests: 1, approvals: 1, owners: 0 },
+      },
+    });
+
+    // An empty disabled source with a sign-in user is still refused, now for the sign-in alone.
+    const withSignIn = await seedPerson("merge.source.off-sign-in", { status: "disabled" });
+    await seedSignInUser("merge-off-source-user", withSignIn);
+    await expectRefused({ target, source: withSignIn }, [{ reason: "merge_source_has_sign_in" }]);
+  });
+
+  it("never merges a person that was already merged into another", async () => {
+    const first = await seedPerson("merge.kept.merged-twice");
+    const second = await seedPerson("merge.kept.merged-twice-elsewhere");
+    const source = await seedPerson("merge.source.merged-twice");
+    await mergePersons(tdb.appDb, admin, Number(first), Number(source), options());
+
+    await expectRefused({ target: second, source }, [
+      { reason: "merge_person_disabled", personId: Number(source) },
+    ]);
+    expect(await personRow(source)).toMatchObject({ status: "disabled", merged_into: first });
   });
 
   it("refuses the administrator's own person on either side", async () => {
