@@ -22,6 +22,20 @@ export const offboarding = {
   "offboarding.dialog.grantsOther": "{count}\u00a0доступов в\u00a0{systems} будут отозваны",
   "offboarding.dialog.noGrants": "Действующих доступов нет",
   "offboarding.dialog.requestsCancelled": "Ожидающие заявки сотрудника будут отменены",
+  "offboarding.dialog.ownershipTitle": "Передача полномочий",
+  "offboarding.dialog.ownershipHint":
+    "Выберите, кому передать системы и\u00a0позиции каталога, либо оставьте их без владельца.",
+  "offboarding.dialog.ownershipAllLabel": "Передать все полномочия одному сотруднику",
+  "offboarding.dialog.ownershipDoNotTransfer": "Не\u00a0передавать (снять владение)",
+  "offboarding.dialog.ownershipMixed": "Выбрано отдельно по\u00a0позициям",
+  "offboarding.dialog.ownershipSystemsHeading": "Системы",
+  "offboarding.dialog.ownershipEntitlementsHeading": "Прямые позиции каталога",
+  "offboarding.dialog.ownershipRecipientAria": "Новый владелец для {item}",
+  "offboarding.dialog.ownershipLoading": "Загружаем список активных сотрудников…",
+  "offboarding.dialog.ownershipLoadError":
+    "Не\u00a0удалось загрузить список активных сотрудников. Отключить сотрудника можно без передачи полномочий.",
+  "offboarding.dialog.ownershipNoCandidates":
+    "Нет других активных сотрудников для передачи полномочий.",
   "offboarding.dialog.reasonLabel": "Основание",
   "offboarding.dialog.reasonPlaceholder": "Почему отключаете сотрудника",
   "offboarding.dialog.reasonHint": "Обязательно. Администраторы увидят его в\u00a0журнале аудита.",
@@ -92,4 +106,7 @@ export const offboarding = {
   "offboarding.status.inProgress": "Идёт",
   "offboarding.status.completed": "Завершено",
   "offboarding.status.failed": "Ошибка",
+  "offboarding.audit.ownershipTransferred": "Передача полномочий",
+  "offboarding.audit.systemLabel": "Система:",
+  "offboarding.audit.entitlementLabel": "Ресурс:",
 } as const;

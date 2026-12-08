@@ -231,15 +231,18 @@ systems:
 - **已接受的残余风险：** 在 Keycloak 26.8.2 中，针对未受保护账号，权限模型无法将“修改邮箱（并向新地址发送设置密码邮件）”及“重置密码”与“禁用账号”拆分开，因此服务客户端具备这两项能力；完整清单见 ADR 文档。
   缓解措施包括：对受保护账号配置拒绝策略、在 User profile 中将邮箱设为只读、将密钥隔离在 `worker` 中、对所有操作记录审计日志以及为密钥配置到期提醒。Keycloak 后续升级后应重新评估该项。
 
-**应用配置方案。** 容器镜像内置了配置命令 `dopusk keycloak-setup`（源码仓库中为 `bun run keycloak:setup`）。该命令以 Keycloak 管理员身份登录 `master` Realm，写入服务客户端的策略与权限，随后以服务客户端身份登录并探测实际权限边界。若服务账号仍持有除 `view-realm` 之外的 `realm-management` 角色，命令会在写入任何变更前直接拒绝执行。`--dry-run` 仅打印计划而不写入；`--protect-only` 仅重新同步受保护账号与高权限群组，保持允许策略不变。退出码含义：`0` 完成并校验通过，`1` 调用失败，`2` 被拒绝且未写入任何内容，`3` 已写入但探测发现服务客户端权限宽于预期。命令读取一个 YAML 配置文件及三个环境变量：
+**应用配置方案。** 容器镜像内置了配置命令 `dopusk keycloak-setup`（源码仓库中为 `bun run keycloak:setup`）。该命令以 Keycloak 管理员身份或专为配置创建的客户端身份登录 `master` Realm，写入服务客户端的策略与权限，随后以服务客户端身份登录并探测实际权限边界。若服务账号仍持有除 `view-realm` 之外的 `realm-management` 角色，命令会在写入任何变更前直接拒绝执行。`--dry-run` 仅打印计划而不写入；`--protect-only` 仅重新同步受保护账号与高权限群组，保持允许策略不变。退出码含义：`0` 完成并校验通过，`1` 调用失败，`2` 被拒绝且未写入任何内容，`3` 已写入但探测发现服务客户端权限宽于预期。命令读取一个 YAML 配置文件、Keycloak 服务地址以及一组登录环境变量：
 
 | 变量 | 说明 |
 |---|---|
 | `DOPUSK_KC_SETUP_CONFIG` | YAML 配置文件路径：包含 `realm`、`serviceClientId`、`protectedUsernames`（`dopusk` 管理员与应急账号）、`protectedGroups`（可选群组路径）、`forbiddenRealmRoles`、`forbiddenClientRoles` |
 | `DOPUSK_KC_SETUP_BASE_URL` | Keycloak 服务地址，不含 `/realms` |
 | `DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD` | `master` Realm 的管理员凭据 |
+| `DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET` | `master` Realm 中拥有该管理员同等权限的客户端凭据，适用于不保留管理员账号的部署环境 |
 
-Helm chart 不会自动运行该命令。在 Kubernetes 中，请在 Realm 与服务客户端创建完成后，在发布命名空间中将其作为一次性 Job 运行。管理员凭据应放入独立的临时 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret；按[第 4 步](#4-密钥配置)从文件创建并在运行后删除：
+请仅设置其中一组变量：若同时设置两组、仅设置某组中的单个变量，或两组均未设置，命令会在发起第一次调用前直接拒绝执行（退出码 `2`）。配置专用客户端创建在 `master` Realm 中：设为机密客户端（confidential），开启 service accounts，使其服务账号持有 `master` 的 `admin` 角色（或涵盖配置所需调用的细粒度管理员权限），并将内置的 `kc-admin-api` 客户端作用域分配为默认作用域。缺少该作用域时，Keycloak 26.8.2 会对所有 Admin REST API 调用返回 `401 Unauthorized`。客户端密钥与管理员凭据一样，仅存入该 Job 的 Secret 中，绝不会出现在命令输出里。
+
+Helm chart 不会自动运行该命令。在 Kubernetes 中，请在 Realm 与服务客户端创建完成后，在发布命名空间中将其作为一次性 Job 运行。凭据应放入独立的临时 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret；按[第 4 步](#4-密钥配置)从文件创建并在运行后删除：
 
 ```sh
 kubectl -n dopusk create secret generic dopusk-keycloak-setup --from-env-file=keycloak-setup.env
@@ -291,7 +294,7 @@ spec:
               value: https://idp.example.com
           envFrom:
             - secretRef:
-                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD
+                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD, or DOPUSK_KC_SETUP_CLIENT_ID, DOPUSK_KC_SETUP_CLIENT_SECRET
           volumeMounts:
             - name: config
               mountPath: /etc/dopusk
@@ -319,6 +322,7 @@ spec:
 - 每次刷新快照时，连接器会标记 GitLab 识别为机器人（bot）或内部用户（internal user）的账号，权限对账会跳过它们的成员关系。
 - **受保护账号：** 有效的 `dopusk` 管理员以及列在 `systems[].connection.protectedAccounts` 中的账号不会受到账号禁用和密码邮件操作影响；但其普通群组成员关系仍可参与对账和强制执行。GitLab 的 `root` 账号以及连接器自身的服务账号均受保护，不会修改其成员关系。已被禁用或封禁的管理员不再受账号禁用保护，以便完成离职回收。
 - 配置 `connection.oidcProvider`（若需由 `dopusk` 自动创建缺失的 GitLab 账号，还需设置 `connection.createAccounts: true`）。
+- GitLab 在每个关联账号中将身份提供方的标识保存为 `extern_uid`。默认情况下该值为 Keycloak 账号的 subject（`sub`）：`dopusk` 使用该值创建 GitLab 账号，并在快照关联人员时按该值匹配。若提供方配置了其他 `uid_field`（例如 `preferred_username`），请设置 `connection.oidcUidField: login`：`dopusk` 随后会在建号和匹配时改用 Keycloak 账号的登录名。该选项要求同时配置 `connection.oidcProvider`。若 Keycloak 账号缺少登录名，创建 GitLab 账号会失败并报告原因，而绝不会回退使用其 subject。
 
 ```yaml
 systems:
@@ -602,6 +606,32 @@ systems:
 ```
 
 `worker` 会在本地生成有效期为 15 分钟的 SigV4 `rds-db:connect` 令牌，并在过期前自动刷新。请在 AWS IAM 中为 `worker` 主体（`dbuser:<dbi-resource-id>/dopusk_conn`）以及每位人员及其精确小写 PostgreSQL 登录名授予 `rds-db:connect` 权限；`dopusk` 会在创建账号时自动添加 `rds_iam` SQL 角色成员关系。由于 `dopusk` 的自动化测试在无 AWS 网络访问的环境下运行，请在目标部署中使用 **Test connection** 实际验证 RDS 集群连通性与 IAM 策略生效情况。[AWS RDS 数据库认证](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+
+对于 Yandex Managed Service for PostgreSQL，SQL `CREATE ROLE`、`ALTER ROLE` 与持久化的 `GRANT` 语句均由 Yandex Cloud 控制平面管理。请在 `connection.auth` 中配置 `provider: yandex_mdb` 与 `clusterId`，在集群中提前创建 `NOLOGIN` 访问分组角色，在 `dopusk_conn` 的 Managed PostgreSQL 用户 `grants` 中赋予其 `mdb_admin` 角色（该角色在 Yandex Managed PostgreSQL 中提供 `pg_signal_backend` 权限，无需 `CREATEROLE` 或 `ADMIN OPTION`），并在 `secrets.yandexSaKeyJsonEnv` 中提供仅限 `worker` 使用的 Yandex Cloud 服务账号授权密钥 JSON（`{ id, service_account_id, private_key }`，具备集群用户管理权限，如 `managed-postgresql.editor` 或等效权限），同时配合配置 `secrets.urlEnv`：
+
+```yaml
+systems:
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        # 可选自定义 HTTPS API 端点（默认：iam/mdb/operation.api.cloud.yandex.net）：
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+`worker` 会使用 `yandexSaKeyJsonEnv` 在本地签发 PS256 JWT，兑换并缓存 IAM 令牌，通过 Managed PostgreSQL v1 API 与 Operations API 创建采用 IAM 认证的集群用户（`AUTH_METHOD_IAM`）并管理其 `grants` 与 `login` 状态，同时使用 SQL 连接执行目录校验、按账号粒度的咨询锁（advisory lock）及会话终止。若通过连接池端口 `:6432`（Odyssey/PgBouncer）连接，请将 `dopusk_conn` 保持在 `SESSION` 连接池模式，以确保按账号调用的 `pg_advisory_lock` 保持会话级作用域。当 `urlEnv` 未包含密码时，`worker` 会使用同一份缓存的 Yandex IAM 令牌向 PostgreSQL 进行身份认证。请在部署环境的 NetworkPolicy 中同时放行 `worker` 到 PostgreSQL 集群与 Yandex Cloud API 端点的出站流量，并通过 **Test connection** 验证实际集群连通性。
 
 ## 接入 Kubernetes 集群
 
@@ -1071,8 +1101,8 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].code` | — | 系统唯一编码 |
 | `systems[].name` | — | 面板中显示的系统名称 |
 | `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)） |
-| `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；`createAccounts` 为 `true` 时必填）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
-| `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`（当 `connection.auth.provider` 为 `aws_rds_iam` 时另加 `awsAccessKeyIdEnv`、`awsSecretAccessKeyEnv` 及可选 `awsSessionTokenEnv`）、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
+| `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；当 `createAccounts` 为 `true` 或设置了 `oidcUidField` 时必填）、`oidcUidField`（默认为 `sub`，或设为 `login`：GitLab 用作身份 `extern_uid` 的 Keycloak 账号字段）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
+| `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`（当 `connection.auth.provider` 为 `aws_rds_iam` 时另加 `awsAccessKeyIdEnv`、`awsSecretAccessKeyEnv` 及可选 `awsSessionTokenEnv`；当 `connection.auth.provider` 为 `yandex_mdb` 时另加 `yandexSaKeyJsonEnv`）、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | 密钥到期日期；提前 30 天与 7 天发出告警 |
 | `systems[].mark` | — | 系统图形徽标编号（`0` 到 `11`）；省略时自动分配 |
 | `systems[].reconcileCeiling` | `observe` | 系统对账模式上限：`off`、`observe` 或 `enforce` |
@@ -1176,4 +1206,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/README.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 1d63c658e00c227ebb5103e6fabe20e8996cedec4c787e9a917b68fcefe8476c)
+[//]: # (dopusk-en-source: b7e86039644658e423ea92036b44931e5dc847fff855cc4e2f922d1d0ede1fc2)

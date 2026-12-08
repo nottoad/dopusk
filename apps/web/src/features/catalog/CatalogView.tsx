@@ -41,7 +41,11 @@ import { isExpiringSoon } from "../my-access/grantDates";
 import { allowedRequestLevels } from "../request-form/accessLevel";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { CartPanel, resolveCartItemStatus } from "./CartPanel";
-import { CatalogItemSummary, type CatalogRowHeader } from "./CatalogItemSummary";
+import {
+  CatalogItemSummary,
+  type CatalogRowHeader,
+  formatCatalogLocation,
+} from "./CatalogItemSummary";
 import { CatalogTagFilter } from "./CatalogTagChips";
 import { CoverageBadge } from "./CoverageBadge";
 import { selectedCatalogTags, toggleCatalogTag } from "./catalogTags";
@@ -514,7 +518,19 @@ export function CatalogView({
   );
 
   const shouldGroup = filteredItems.length >= CATALOG_GROUP_THRESHOLD;
-  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+  const groupedItems = useMemo(() => {
+    if (!shouldGroup) return [];
+    return groupCatalogRows(filteredItems, (item) => item, { mode: groupMode });
+  }, [shouldGroup, filteredItems, groupMode]);
+  const rowHeaderById = useMemo(() => {
+    const map = new Map<number, CatalogRowHeader>();
+    for (const group of groupedItems) {
+      for (const item of group.rows) {
+        map.set(item.id, group.groupKind);
+      }
+    }
+    return map;
+  }, [groupedItems]);
 
   const columns = [
     columnHelper.display({
@@ -543,7 +559,7 @@ export function CatalogView({
           <div className="cell-cut">
             <CatalogItemSummary
               item={item}
-              header={rowHeader}
+              header={rowHeaderById.get(item.id) ?? "none"}
               selectedTags={selectedTags}
               onToggleTag={handleToggleTag}
               badges={
@@ -625,15 +641,18 @@ export function CatalogView({
   });
 
   const tableRows = table.getCoreRowModel().rows;
-  const otherGroupLabel = t("catalog.groupOther");
 
   const groupedRows = useMemo(() => {
     if (!shouldGroup) return [];
-    return groupCatalogRows(tableRows, (row) => row.original, {
-      mode: groupMode,
-      otherLabel: otherGroupLabel,
-    });
-  }, [shouldGroup, tableRows, groupMode, otherGroupLabel]);
+    const rowById = new Map(tableRows.map((row) => [row.original.id, row]));
+    return groupedItems.map((group) => ({
+      ...group,
+      rows: group.rows.flatMap((item) => {
+        const row = rowById.get(item.id);
+        return row ? [row] : [];
+      }),
+    }));
+  }, [shouldGroup, tableRows, groupedItems]);
 
   const hasActiveFilters = hasServerFilters || Boolean(search.hideOwned);
   const isCatalogEmpty =
@@ -904,6 +923,12 @@ export function CatalogView({
               {filteredItems.map((item) => {
                 const inPicker = picker.selectedIds.has(item.id);
                 const role = item.nameParts?.role;
+                const locationText = formatCatalogLocation(item.location, t);
+                const pickerSubtitle = `${item.system.name} · ${locationText ?? item.code}`;
+                const pickerTitle =
+                  locationText && item.code !== locationText
+                    ? `${pickerSubtitle} · ${item.code}`
+                    : pickerSubtitle;
                 return (
                   <div key={item.id} className="li flex-wrap">
                     <SystemMark
@@ -929,8 +954,8 @@ export function CatalogView({
                           <Tag>{t("common.privileged")}</Tag>
                         ) : null}
                       </div>
-                      <span className="sm mu mono cut" title={`${item.system.name} · ${item.code}`}>
-                        {item.system.name} · {item.code}
+                      <span className="sm mu mono cut" title={pickerTitle}>
+                        {pickerSubtitle}
                       </span>
                       <span className="sm mu">
                         {formatDurationCell(item)}

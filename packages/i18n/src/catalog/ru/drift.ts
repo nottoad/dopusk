@@ -23,13 +23,11 @@ export const drift = {
   "drift.systems.subtitle": "потолок для всех доступов системы",
   "drift.systems.empty": "Системы для сверки не\u00a0настроены.",
   "drift.systems.errorTitle": "Не\u00a0удалось загрузить сводку сверки",
-  "drift.systems.ceilingObserve":
-    "{system}: вся система в\u00a0наблюдении\u00a0— автоматическое приведение выключено",
-  "drift.systems.ceilingOff": "Сверка выключена",
-  "drift.systems.modeObserve":
-    "dopusk фиксирует расхождения. Заявки, отзыв, истечение сроков и\u00a0оффбординг действуют.",
-  "drift.systems.modeEnforce":
-    "Приведение: лишнее снимается, отсутствующее выдаётся заново автоматически",
+  "drift.systems.badgeObserve": "Наблюдение",
+  "drift.systems.badgeEnforce": "Авто",
+  "drift.systems.badgeOff": "Выкл",
+  "drift.systems.footerNote":
+    "Наблюдение\u00a0— только запись расхождений; Авто\u00a0— снятие лишнего и\u00a0повторная выдача; Выкл\u00a0— сверка остановлена.",
   "drift.systems.lastRun": "Последний прогон: {time}",
   "drift.systems.noRuns": "Прогонов ещё не\u00a0было",
   "drift.systems.runFailed": "Прогон с\u00a0ошибкой",

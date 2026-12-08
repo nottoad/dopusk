@@ -1,0 +1,48 @@
+@layer components {
+  .preview-card-trigger {
+    display: inline;
+  }
+
+  .preview-card-positioner {
+    z-index: 65;
+    max-width: calc(var(--viewport-width) - var(--size-32));
+  }
+
+  .preview-card-popup {
+    min-width: var(--size-240);
+    max-width: min(var(--size-380), calc(var(--viewport-width) - var(--size-32)));
+    max-height: var(--available-height);
+    overflow-y: auto;
+    padding: var(--size-12);
+    background: var(--card);
+    border: var(--line-thin) solid var(--line);
+    border-radius: var(--radius-md);
+    box-shadow: var(--sh-pop);
+    color: var(--ink);
+    outline: 0;
+  }
+
+  .preview-card-head {
+    padding-bottom: var(--size-8);
+    margin-bottom: var(--size-8);
+    border-bottom: var(--line-thin) solid var(--line);
+    color: var(--muted);
+  }
+
+  .preview-card-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-8);
+  }
+
+  .preview-card-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--size-8);
+    min-width: 0;
+  }
+}

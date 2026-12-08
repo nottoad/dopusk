@@ -139,10 +139,16 @@ const gitlabImportSchema = z
   })
   .strict();
 
+const GITLAB_OIDC_UID_FIELDS = ["sub", "login"] as const;
+
+export type GitLabOidcUidField = (typeof GITLAB_OIDC_UID_FIELDS)[number];
+
 export const gitlabConnectionSchema = z
   .object({
     baseUrl: httpBaseUrlSchema,
     oidcProvider: z.string().trim().min(1).optional(),
+    // Identity account field GitLab keeps as the identity's extern_uid; "sub" when omitted.
+    oidcUidField: z.enum(GITLAB_OIDC_UID_FIELDS).optional(),
     createAccounts: z.boolean().optional(),
     scope: gitlabScopeSchema.optional(),
     import: gitlabImportSchema.optional(),
@@ -155,6 +161,13 @@ export const gitlabConnectionSchema = z
         code: "custom",
         path: ["oidcProvider"],
         message: "GitLab connection.oidcProvider is required when account creation is enabled",
+      });
+    }
+    if (connection.oidcUidField !== undefined && !connection.oidcProvider) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["oidcUidField"],
+        message: "GitLab connection.oidcProvider is required when oidcUidField is set",
       });
     }
   });

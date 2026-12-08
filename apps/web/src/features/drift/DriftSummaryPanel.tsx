@@ -4,12 +4,14 @@ import {
   Banner,
   Panel,
   PanelBody,
+  PanelFooter,
   PanelHeader,
   SkeletonRows,
   StatusBadge,
   SystemMark,
   Tag,
 } from "@dopusk/ui";
+import type { CSSProperties } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { BlockErrorState } from "../shell/StateScreens";
@@ -70,88 +72,113 @@ export function DriftSummaryPanel({
               <p className="sm mu">{t("drift.systems.empty")}</p>
             </div>
           ) : (
-            systems.map((sys) => {
-              const effectiveCeiling = getEffectiveSystemCeiling(sys.ceiling, globalCeiling);
-              const openText =
-                sys.openDriftCount === 0
-                  ? t("drift.systems.noDrift")
-                  : selectPlural(sys.openDriftCount, locale, {
-                      one: t("drift.systems.openOne", { count: sys.openDriftCount }),
-                      few: t("drift.systems.openFew", { count: sys.openDriftCount }),
-                      other: t("drift.systems.openOther", { count: sys.openDriftCount }),
-                    });
+            <div className="drift-sys-grid">
+              {systems.map((sys) => {
+                const effectiveCeiling = getEffectiveSystemCeiling(sys.ceiling, globalCeiling);
+                const openText =
+                  sys.openDriftCount === 0
+                    ? t("drift.systems.noDrift")
+                    : selectPlural(sys.openDriftCount, locale, {
+                        one: t("drift.systems.openOne", { count: sys.openDriftCount }),
+                        few: t("drift.systems.openFew", { count: sys.openDriftCount }),
+                        other: t("drift.systems.openOther", { count: sys.openDriftCount }),
+                      });
 
-              const ceilingLine =
-                effectiveCeiling === "off"
-                  ? t("drift.systems.ceilingOff")
-                  : sys.ceiling === "observe"
-                    ? t("drift.systems.ceilingObserve", { system: sys.system.name })
+                const modeBadge =
+                  effectiveCeiling === "off"
+                    ? { label: t("drift.systems.badgeOff"), tone: "default" as const }
                     : effectiveCeiling === "observe"
-                      ? t("drift.systems.modeObserve")
-                      : t("drift.systems.modeEnforce");
+                      ? { label: t("drift.systems.badgeObserve"), tone: "warn" as const }
+                      : { label: t("drift.systems.badgeEnforce"), tone: "now" as const };
 
-              const lastRunTime = sys.lastRun
-                ? formatDateTime(sys.lastRun.finishedAt ?? sys.lastRun.startedAt, locale)
-                : null;
+                const lastRunTime = sys.lastRun
+                  ? formatDateTime(sys.lastRun.finishedAt ?? sys.lastRun.startedAt, locale)
+                  : null;
 
-              return (
-                <div key={sys.system.code} className="li justify-between flex-wrap gap-ui-12">
-                  <div className="row gap-ui-12 min-w-0 flex-auto">
-                    <SystemMark
-                      name={sys.system.name}
-                      code={sys.system.code}
-                      mark={sys.system.mark}
-                      iconAt={sys.system.iconAt}
-                      size={32}
-                    />
-                    <div className="col min-w-0 gap-ui-4">
-                      <div className="row gap-ui-8 flex-wrap">
-                        <span className="b">{sys.system.name}</span>
-                        {sys.openDriftCount > 0 ? (
-                          <Tag tone="warn">{openText}</Tag>
-                        ) : (
-                          <span className="sm mu">{openText}</span>
-                        )}
-                        {sys.lastRun?.status === "failed" ? (
-                          <StatusBadge
-                            tone="err"
-                            shape="cross"
-                            label={t("drift.systems.runFailed")}
-                          />
-                        ) : sys.lastRun?.status === "running" ? (
-                          <StatusBadge
-                            tone="now"
-                            shape="progress"
-                            label={t("drift.systems.runRunning")}
-                          />
-                        ) : null}
-                      </div>
-                      <span className="sm mu">{ceilingLine}</span>
-                      {sys.ceiling === "observe" && effectiveCeiling === "observe" ? (
-                        <span className="sm mu">{t("drift.systems.modeObserve")}</span>
-                      ) : null}
-                      {lastRunTime ? (
-                        <span className="sm mu">
-                          {t("drift.systems.lastRun", { time: lastRunTime })}
-                        </span>
-                      ) : (
-                        <span className="sm mu">{t("drift.systems.noRuns")}</span>
-                      )}
+                let barWidthPct = 0;
+                let barTone = "";
+                if (sys.lastRun?.status === "failed") {
+                  barWidthPct = 100;
+                  barTone = "err";
+                } else if (sys.lastRun?.status === "running") {
+                  barWidthPct = 60;
+                  barTone = "now";
+                } else if (effectiveCeiling !== "off" && sys.lastRun) {
+                  if (sys.openDriftCount > 0) {
+                    const total = Math.max(sys.lastRun.entitlementsChecked, sys.openDriftCount);
+                    barWidthPct = Math.min(
+                      100,
+                      Math.max(20, Math.round((sys.openDriftCount / total) * 100)),
+                    );
+                    barTone = "warn";
+                  } else {
+                    barWidthPct = 100;
+                  }
+                }
+
+                return (
+                  <article key={sys.system.code} className="drift-sys-card">
+                    <div className="drift-sys-head">
+                      <SystemMark
+                        name={sys.system.name}
+                        code={sys.system.code}
+                        mark={sys.system.mark}
+                        iconAt={sys.system.iconAt}
+                        size={32}
+                      />
+                      <span className="b cut drift-sys-title" title={sys.system.name}>
+                        {sys.system.name}
+                      </span>
+                      <Tag tone={modeBadge.tone}>{modeBadge.label}</Tag>
                     </div>
-                  </div>
 
-                  <SnapshotData
-                    snapshotAt={toIsoStringOrNull(sys.snapshotAt)}
-                    snapshotMissing={sys.snapshotMissing}
-                    isRefreshing={Boolean(refreshTaskIds[sys.system.code])}
-                    errorCode={refreshErrors[sys.system.code] ?? null}
-                    onRefresh={() => onRefreshSnapshot(sys.system.code)}
-                  />
-                </div>
-              );
-            })
+                    <div className="drift-sys-badges">
+                      <Tag tone={sys.openDriftCount > 0 ? "warn" : "default"}>{openText}</Tag>
+                      {sys.lastRun?.status === "failed" ? (
+                        <StatusBadge
+                          tone="err"
+                          shape="cross"
+                          label={t("drift.systems.runFailed")}
+                        />
+                      ) : sys.lastRun?.status === "running" ? (
+                        <StatusBadge
+                          tone="now"
+                          shape="progress"
+                          label={t("drift.systems.runRunning")}
+                        />
+                      ) : null}
+                    </div>
+
+                    <div className="drift-sys-run">
+                      <div className="drift-sys-bar" aria-hidden="true">
+                        <span
+                          className={
+                            barTone ? `drift-sys-bar-fill ${barTone}` : "drift-sys-bar-fill"
+                          }
+                          style={{ "--drift-bar-width": `${barWidthPct}%` } as CSSProperties}
+                        />
+                      </div>
+                      <span className="sm mu">
+                        {lastRunTime
+                          ? t("drift.systems.lastRun", { time: lastRunTime })
+                          : t("drift.systems.noRuns")}
+                      </span>
+                    </div>
+
+                    <SnapshotData
+                      snapshotAt={toIsoStringOrNull(sys.snapshotAt)}
+                      snapshotMissing={sys.snapshotMissing}
+                      isRefreshing={Boolean(refreshTaskIds[sys.system.code])}
+                      errorCode={refreshErrors[sys.system.code] ?? null}
+                      onRefresh={() => onRefreshSnapshot(sys.system.code)}
+                    />
+                  </article>
+                );
+              })}
+            </div>
           )}
         </PanelBody>
+        {systems.length > 0 ? <PanelFooter note={t("drift.systems.footerNote")} /> : null}
       </Panel>
     </div>
   );

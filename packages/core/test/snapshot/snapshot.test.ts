@@ -655,6 +655,245 @@ describe("core snapshot storage, reconciliation, and queries", () => {
     expect(membershipRow.attrs).toEqual({ level: "maintainer", accessLevelCode: 40 });
   });
 
+  it("matches extern_uid against the login of an identity system account when asked to, and to nothing else", async () => {
+    const person = async (login: string): Promise<string> =>
+      (
+        await tdb.ownerDb
+          .insertInto("person")
+          .values({ login, full_name: login, status: "active" })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    const [byLogin, bySubject, twinOne, twinTwo, ownLogin] = await Promise.all([
+      person("login-matched"),
+      person("subject-matched"),
+      person("twin-one"),
+      person("twin-two"),
+      person("own-login"),
+    ]);
+    const identityAccount = (values: {
+      external_id: string;
+      login: string | null;
+      person_id: string;
+    }) =>
+      tdb.ownerDb
+        .insertInto("external_account")
+        .values({ system_id: idpSystemId, created_by_dopusk: false, ...values })
+        .execute();
+    await Promise.all([
+      identityAccount({
+        external_id: "idp-sub-of-login",
+        login: "idp.login",
+        person_id: byLogin,
+      }),
+      identityAccount({
+        external_id: "idp-sub-of-subject",
+        login: "idp.subject",
+        person_id: bySubject,
+      }),
+      identityAccount({ external_id: "idp-sub-twin-1", login: "shared.login", person_id: twinOne }),
+      identityAccount({ external_id: "idp-sub-twin-2", login: "shared.login", person_id: twinTwo }),
+      identityAccount({ external_id: "idp-sub-own", login: "own-login", person_id: ownLogin }),
+    ]);
+
+    await applySystemSnapshot(tdb.appDb, {
+      systemId: gitlabSystemId,
+      systemCode: "gitlab-main",
+      identitySystemCode: "keycloak-idp",
+      identityAccountField: "login",
+      membersByGroup: new Map(),
+      objects: [
+        {
+          kind: "account",
+          externalId: "9101",
+          name: "gl-one",
+          attrs: { login: "gl-one", externUid: "idp.login" },
+        },
+        // The subject of an identity account names nobody in this mode.
+        {
+          kind: "account",
+          externalId: "9102",
+          name: "gl-two",
+          attrs: { login: "gl-two", externUid: "idp-sub-of-subject" },
+        },
+        {
+          kind: "account",
+          externalId: "9103",
+          name: "gl-three",
+          attrs: { login: "gl-three", externUid: "shared.login" },
+        },
+        // The login of the GitLab account itself names nobody, as in the default mode.
+        { kind: "account", externalId: "9104", name: "own-login", attrs: { login: "own-login" } },
+      ],
+      clock: new ManualClock("2026-08-01T15:00:00.000Z"),
+    });
+
+    const linked = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select(["external_id", "person_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("external_id", "in", ["9101", "9102", "9103", "9104"])
+      .execute();
+    expect(Object.fromEntries(linked.map((row) => [row.external_id, row.person_id]))).toEqual({
+      9101: byLogin,
+      9102: null,
+      9103: null,
+      9104: null,
+    });
+  });
+
+  it("ignores disabled IdP accounts, rejects unlinked-login collisions, and folds case/whitespace when matching extern_uid by login", async () => {
+    const disabledAt = new Date("2026-07-01T00:00:00.000Z");
+    const person = async (
+      login: string,
+      status: "active" | "disabled" = "active",
+    ): Promise<string> =>
+      (
+        await tdb.ownerDb
+          .insertInto("person")
+          .values({
+            login,
+            full_name: login,
+            status,
+            ...(status === "disabled" ? { disabled_at: disabledAt } : {}),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    const [
+      formerSolo,
+      formerReused,
+      newActiveHolder,
+      linkedBeforeUnlinked,
+      mixedCasePerson,
+      caseTwinA,
+      caseTwinB,
+    ] = await Promise.all([
+      person("former-solo", "disabled"),
+      person("former-reused", "disabled"),
+      person("new-active-holder"),
+      person("linked-before-unlinked"),
+      person("mixed-case-person"),
+      person("case-twin-a"),
+      person("case-twin-b"),
+    ]);
+    const identityAccount = (values: {
+      external_id: string;
+      login: string | null;
+      person_id: string | null;
+      disabled_at?: Date | null;
+    }) =>
+      tdb.ownerDb
+        .insertInto("external_account")
+        .values({ system_id: idpSystemId, created_by_dopusk: false, ...values })
+        .execute();
+    await Promise.all([
+      identityAccount({
+        external_id: "idp-former-solo",
+        login: "reused.solo",
+        person_id: formerSolo,
+        disabled_at: disabledAt,
+      }),
+      identityAccount({
+        external_id: "idp-former-reused",
+        login: "reused.taken",
+        person_id: formerReused,
+        disabled_at: disabledAt,
+      }),
+      identityAccount({
+        external_id: "idp-new-active",
+        login: "reused.taken",
+        person_id: newActiveHolder,
+        disabled_at: null,
+      }),
+      identityAccount({
+        external_id: "idp-linked-holder",
+        login: "colliding.login",
+        person_id: linkedBeforeUnlinked,
+        disabled_at: null,
+      }),
+      identityAccount({
+        external_id: "idp-unlinked-twin",
+        login: "colliding.login",
+        person_id: null,
+        disabled_at: null,
+      }),
+      identityAccount({
+        external_id: "idp-mixed-case",
+        login: "  Mixed.User  ",
+        person_id: mixedCasePerson,
+        disabled_at: null,
+      }),
+      identityAccount({
+        external_id: "idp-case-twin-a",
+        login: "Case.Twin",
+        person_id: caseTwinA,
+        disabled_at: null,
+      }),
+      identityAccount({
+        external_id: "idp-case-twin-b",
+        login: "case.twin",
+        person_id: caseTwinB,
+        disabled_at: null,
+      }),
+    ]);
+
+    await applySystemSnapshot(tdb.appDb, {
+      systemId: gitlabSystemId,
+      systemCode: "gitlab-main",
+      identitySystemCode: "keycloak-idp",
+      identityAccountField: "login",
+      membersByGroup: new Map(),
+      objects: [
+        {
+          kind: "account",
+          externalId: "9201",
+          name: "gl-reused-solo",
+          attrs: { login: "gl-reused-solo", externUid: "reused.solo" },
+        },
+        {
+          kind: "account",
+          externalId: "9202",
+          name: "gl-reused-taken",
+          attrs: { login: "gl-reused-taken", externUid: "reused.taken" },
+        },
+        {
+          kind: "account",
+          externalId: "9203",
+          name: "gl-colliding",
+          attrs: { login: "gl-colliding", externUid: "colliding.login" },
+        },
+        {
+          kind: "account",
+          externalId: "9204",
+          name: "gl-mixed",
+          attrs: { login: "gl-mixed", externUid: "mixed.user" },
+        },
+        {
+          kind: "account",
+          externalId: "9205",
+          name: "gl-case-twin",
+          attrs: { login: "gl-case-twin", externUid: "case.twin" },
+        },
+      ],
+      clock: new ManualClock("2026-08-01T15:30:00.000Z"),
+    });
+
+    const linked = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select(["external_id", "person_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("external_id", "in", ["9201", "9202", "9203", "9204", "9205"])
+      .execute();
+    expect(Object.fromEntries(linked.map((row) => [row.external_id, row.person_id]))).toEqual({
+      9201: null,
+      9202: newActiveHolder,
+      9203: null,
+      9204: mixedCasePerson,
+      9205: null,
+    });
+  });
+
   it("saves and retrieves system favicon and exposes admin system summary without secrets", async () => {
     const config = loadConfig(
       {

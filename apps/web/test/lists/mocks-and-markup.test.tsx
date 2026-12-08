@@ -109,7 +109,7 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
 
   it("keeps drift weeks in the default metrics period", async () => {
     renderWithBrowserMocks("/admin/metrics");
-    await screen.findByText("Request to grant");
+    await screen.findAllByText("Request to grant");
     expect(screen.queryByText("Week of 01/03/2027: extra access")).not.toBeNull();
   });
 
@@ -197,7 +197,7 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
     expect(html).not.toMatch(/\bmd:/);
   });
 
-  it("renders SnapshotData in two rows with inline tertiary Refresh button", () => {
+  it("renders SnapshotData in one row with inline tertiary Refresh button", () => {
     const { container } = render(
       <I18nProvider initialLocale="en">
         <ThemeProvider>
@@ -205,8 +205,11 @@ describe("@dopusk/web dev mocks pagination and #45 table markup", () => {
         </ThemeProvider>
       </I18nProvider>,
     );
-    const root = container.querySelector(".col");
-    expect(root?.children.length).toBe(2);
+    const root = container.querySelector(".dk")?.firstElementChild;
+    expect(root?.className).toContain("row");
+    expect(root?.className).toContain("items-center");
+    expect(root?.className).toContain("flex-wrap");
+    expect(screen.getByText(/Data as of/)).toBeDefined();
     const refreshBtn = screen.getByRole("button", { name: "Refresh" });
     expect(refreshBtn.className).toContain("btn");
     expect(refreshBtn.className).toContain("t");

@@ -24,7 +24,7 @@ import {
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useMemo } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
@@ -84,6 +84,24 @@ function pickMergePair(
     canOpenMerge: target.status !== "disabled" && target.id !== myPersonId,
   };
 }
+
+const peopleColumnClass = (columnId: string): string | undefined => {
+  switch (columnId) {
+    case "person":
+      return "col-main";
+    case "login":
+      return "people-col-login";
+    case "kind":
+    case "status":
+      return "col-fit";
+    case "department":
+      return "people-col-department";
+    case "email":
+      return "people-col-email";
+    default:
+      return undefined;
+  }
+};
 
 export function PeopleDirectoryView({
   queryText,
@@ -145,6 +163,15 @@ export function PeopleDirectoryView({
     kindFilter !== "all" ||
     showOffboarded ||
     showMerged;
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const filterResetKey = `${normalizedQuery}|${statusFilter}|${kindFilter}|${showOffboarded}|${showMerged}`;
+  useEffect(() => {
+    void filterResetKey;
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollLeft = 0;
+    }
+  }, [filterResetKey]);
 
   const visiblePeople = useMemo(() => {
     const filtered = loadedPeople.filter((person) => {
@@ -218,7 +245,7 @@ export function PeopleDirectoryView({
         cell: ({ row }) => {
           const person = row.original;
           return (
-            <div className="cell-cut col-main">
+            <div className="cell-cut">
               <PersonLink
                 person={person}
                 viewer={{ me, settings }}
@@ -298,7 +325,7 @@ export function PeopleDirectoryView({
             return <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />;
           }
           return (
-            <div className="row gap-ui-8 flex-wrap">
+            <div className="row gap-ui-8">
               <StatusBadge label={t(badge.labelKey)} tone={badge.tone} shape={badge.shape} />
               <Tag>{t("people.mergedTag")}</Tag>
             </div>
@@ -560,13 +587,13 @@ export function PeopleDirectoryView({
               />
             )
           ) : (
-            <div className="tbl-scroll">
-              <table className="tbl">
+            <div className="tbl-scroll" ref={tableScrollRef}>
+              <table className="tbl people-directory-table">
                 <thead>
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
-                        <th key={header.id}>
+                        <th key={header.id} className={peopleColumnClass(header.column.id)}>
                           {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                         </th>
                       ))}
@@ -595,11 +622,30 @@ export function PeopleDirectoryView({
                           </tr>
                         ) : null}
                         <tr>
-                          {row.getAllCells().map((cell) => (
-                            <td key={cell.id}>
-                              <table.FlexRender cell={cell} />
-                            </td>
-                          ))}
+                          {row.getAllCells().map((cell) => {
+                            const colId = cell.column.id;
+                            const label =
+                              colId === "login"
+                                ? t("people.colLogin")
+                                : colId === "kind"
+                                  ? t("people.colType")
+                                  : colId === "department"
+                                    ? t("people.colDepartment")
+                                    : colId === "email"
+                                      ? t("people.colEmail")
+                                      : colId === "status"
+                                        ? t("people.colStatus")
+                                        : undefined;
+                            return (
+                              <td
+                                key={cell.id}
+                                className={peopleColumnClass(colId)}
+                                data-label={label}
+                              >
+                                <table.FlexRender cell={cell} />
+                              </td>
+                            );
+                          })}
                         </tr>
                       </Fragment>
                     );

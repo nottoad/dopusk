@@ -5,6 +5,7 @@ import {
   connectorErrorReasonSchema,
   type OffboardBody,
   type OffboardingProgress,
+  type OffboardOwnershipTransfer,
   type OffboardRetryResponse,
   type RequestDetail,
   type RequestStatus,
@@ -91,13 +92,227 @@ async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function normalizePersonId(id: number): string {
+function normalizePositiveId(id: number, path: string, label: string): string {
   if (!Number.isSafeInteger(id) || id <= 0 || BigInt(id) > MAX_PG_BIGINT) {
-    throw new AppError("validation", "Invalid person ID", {
-      issues: [{ path: "id", message: "Expected a positive integer" }],
+    throw new AppError("validation", `Invalid ${label}`, {
+      issues: [{ path, message: "Expected a positive integer" }],
     });
   }
   return String(id);
+}
+
+function normalizePersonId(id: number): string {
+  return normalizePositiveId(id, "id", "person ID");
+}
+
+interface NormalizedOwnershipTransfer {
+  readonly defaultToPersonId?: string;
+  readonly systems: ReadonlyMap<string, { toPersonId: string; path: string }>;
+  readonly entitlements: ReadonlyMap<string, { toPersonId: string; path: string }>;
+  readonly uniqueRecipientIds: readonly string[];
+  readonly recipientPaths: ReadonlyMap<string, string>;
+}
+
+interface LockedRecipientRow {
+  readonly id: string;
+  readonly login: string;
+  readonly full_name: string;
+  readonly status: string;
+  readonly merged_into: string | null;
+}
+
+interface TransferredSystemOwnershipAudit {
+  readonly systemId: number;
+  readonly systemCode: string;
+  readonly systemName: string;
+  readonly toPersonId: number;
+  readonly toPersonLogin: string;
+  readonly toPersonName: string;
+}
+
+interface TransferredEntitlementOwnershipAudit {
+  readonly entitlementId: number;
+  readonly entitlementCode: string;
+  readonly entitlementName: string;
+  readonly systemCode: string;
+  readonly toPersonId: number;
+  readonly toPersonLogin: string;
+  readonly toPersonName: string;
+}
+
+function normalizeOwnershipTransfer(
+  raw: OffboardOwnershipTransfer | undefined,
+  targetPersonId: string,
+): NormalizedOwnershipTransfer | undefined {
+  if (!raw) {
+    return undefined;
+  }
+
+  const recipientPaths = new Map<string, string>();
+  const registerRecipient = (rawId: number, path: string): string => {
+    const normalized = normalizePositiveId(rawId, path, "recipient person ID");
+    if (normalized === targetPersonId) {
+      throw new AppError("validation", "Cannot transfer ownership to the offboarded person", {
+        issues: [{ path, message: "Recipient must differ from the offboarded person" }],
+      });
+    }
+    if (!recipientPaths.has(normalized)) {
+      recipientPaths.set(normalized, path);
+    }
+    return normalized;
+  };
+
+  const defaultToPersonId =
+    raw.defaultToPersonId !== undefined
+      ? registerRecipient(raw.defaultToPersonId, "ownershipTransfer.defaultToPersonId")
+      : undefined;
+
+  const systems = new Map<string, { toPersonId: string; path: string }>();
+  if (raw.systems) {
+    for (let i = 0; i < raw.systems.length; i += 1) {
+      const entry = raw.systems[i];
+      if (!entry) continue;
+      const codePath = `ownershipTransfer.systems.${i}.systemCode`;
+      if (entry.systemCode.length === 0 || entry.systemCode.includes("\0")) {
+        throw new AppError("validation", "Invalid systemCode in ownership transfer", {
+          issues: [{ path: codePath, message: "Must be a non-empty string without NUL bytes" }],
+        });
+      }
+      if (systems.has(entry.systemCode)) {
+        throw new AppError("validation", "Duplicate systemCode in ownership transfer", {
+          issues: [{ path: codePath, message: "Duplicate systemCode in ownership transfer" }],
+        });
+      }
+      const toPersonId = registerRecipient(
+        entry.toPersonId,
+        `ownershipTransfer.systems.${i}.toPersonId`,
+      );
+      systems.set(entry.systemCode, { toPersonId, path: codePath });
+    }
+  }
+
+  const entitlements = new Map<string, { toPersonId: string; path: string }>();
+  if (raw.entitlements) {
+    for (let i = 0; i < raw.entitlements.length; i += 1) {
+      const entry = raw.entitlements[i];
+      if (!entry) continue;
+      const entPath = `ownershipTransfer.entitlements.${i}.entitlementId`;
+      const entId = normalizePositiveId(entry.entitlementId, entPath, "entitlement ID");
+      if (entitlements.has(entId)) {
+        throw new AppError("validation", "Duplicate entitlementId in ownership transfer", {
+          issues: [{ path: entPath, message: "Duplicate entitlementId in ownership transfer" }],
+        });
+      }
+      const toPersonId = registerRecipient(
+        entry.toPersonId,
+        `ownershipTransfer.entitlements.${i}.toPersonId`,
+      );
+      entitlements.set(entId, { toPersonId, path: entPath });
+    }
+  }
+
+  const uniqueRecipientIds = [...recipientPaths.keys()].sort((a, b) => {
+    const diff = BigInt(a) - BigInt(b);
+    return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+  });
+
+  if (
+    defaultToPersonId === undefined &&
+    systems.size === 0 &&
+    entitlements.size === 0 &&
+    uniqueRecipientIds.length === 0
+  ) {
+    return undefined;
+  }
+
+  return {
+    defaultToPersonId,
+    systems,
+    entitlements,
+    uniqueRecipientIds,
+    recipientPaths,
+  };
+}
+
+async function lockPersonAndRecipients(
+  trx: Transaction<DB>,
+  targetPersonId: string,
+  uniqueRecipientIds: readonly string[],
+) {
+  const targetBig = BigInt(targetPersonId);
+  const beforeIds = uniqueRecipientIds.filter((id) => BigInt(id) < targetBig);
+  const afterIds = uniqueRecipientIds.filter((id) => BigInt(id) > targetBig);
+
+  const lockedRecipients = new Map<string, LockedRecipientRow>();
+
+  if (beforeIds.length > 0) {
+    const rows = await trx
+      .selectFrom("person")
+      .select(["id", "login", "full_name", "status", "merged_into"])
+      .where("id", "in", beforeIds)
+      .orderBy("id", "asc")
+      .forKeyShare()
+      .execute();
+    for (const row of rows) {
+      lockedRecipients.set(row.id, row);
+    }
+  }
+
+  // FOR UPDATE conflicts with FOR KEY SHARE on recipients, preventing concurrent offboarding
+  // or merging of a recipient during ownership handoff while preserving ascending ID lock order.
+  const person = await trx
+    .selectFrom("person")
+    .selectAll()
+    .where("id", "=", targetPersonId)
+    .forUpdate()
+    .executeTakeFirst();
+
+  if (afterIds.length > 0) {
+    const rows = await trx
+      .selectFrom("person")
+      .select(["id", "login", "full_name", "status", "merged_into"])
+      .where("id", "in", afterIds)
+      .orderBy("id", "asc")
+      .forKeyShare()
+      .execute();
+    for (const row of rows) {
+      lockedRecipients.set(row.id, row);
+    }
+  }
+
+  return { person, lockedRecipients };
+}
+
+function assertValidTransferRecipients(
+  transfer: NormalizedOwnershipTransfer,
+  lockedRecipients: ReadonlyMap<string, LockedRecipientRow>,
+): void {
+  for (const recipientId of transfer.uniqueRecipientIds) {
+    const row = lockedRecipients.get(recipientId);
+    const path = transfer.recipientPaths.get(recipientId) ?? "ownershipTransfer";
+    if (!row) {
+      throw new AppError("validation", "Ownership transfer recipient not found", {
+        issues: [{ path, message: `Person ${recipientId} not found` }],
+      });
+    }
+    if (row.merged_into !== null) {
+      throw new AppError("conflict", "Ownership transfer recipient has been merged", {
+        reason: "person_merged",
+        personId: Number(row.id),
+      });
+    }
+    if (row.status === "disabled") {
+      throw new AppError("conflict", "Ownership transfer recipient is disabled", {
+        reason: "person_disabled",
+        personId: Number(row.id),
+      });
+    }
+    if (row.status !== "active") {
+      throw new AppError("validation", "Ownership transfer recipient must be active", {
+        issues: [{ path, message: `Person ${row.login} is not active` }],
+      });
+    }
+  }
 }
 
 function normalizeJustification(raw: string): string {
@@ -701,6 +916,8 @@ export async function offboardPerson(
     throw new AppError("forbidden", "Cannot offboard yourself", { reason: "own_account" });
   }
 
+  const ownershipTransfer = normalizeOwnershipTransfer(body.ownershipTransfer, targetPersonId);
+
   const clock = options.clock ?? systemClock;
   let unconfiguredAccountSystemCodes: string[] = [];
 
@@ -718,13 +935,11 @@ export async function offboardPerson(
         secretValues: options.secretValues,
       },
       async ({ trx, audit: record }) => {
-        // forNoKeyUpdate serializes offboarding/createRequest without blocking FK checks.
-        const person = await trx
-          .selectFrom("person")
-          .selectAll()
-          .where("id", "=", targetPersonId)
-          .forNoKeyUpdate()
-          .executeTakeFirst();
+        const { person, lockedRecipients } = await lockPersonAndRecipients(
+          trx,
+          targetPersonId,
+          ownershipTransfer?.uniqueRecipientIds ?? [],
+        );
 
         if (!person) {
           throw new AppError("not_found", "Person not found");
@@ -737,6 +952,54 @@ export async function offboardPerson(
         }
 
         const targetAuthUser = await assertPersonNotLastAdmin(trx, person.id, now);
+
+        if (ownershipTransfer) {
+          assertValidTransferRecipients(ownershipTransfer, lockedRecipients);
+
+          if (ownershipTransfer.systems.size > 0) {
+            const ownedSystems = await trx
+              .selectFrom("system_owner")
+              .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+              .select("target_system.code")
+              .where("system_owner.person_id", "=", person.id)
+              .execute();
+            const ownedSystemCodes = new Set(ownedSystems.map((s) => s.code));
+            for (const [systemCode, entry] of ownershipTransfer.systems) {
+              if (!ownedSystemCodes.has(systemCode)) {
+                throw new AppError("validation", "System is not owned by the offboarded person", {
+                  issues: [
+                    { path: entry.path, message: `Person does not own system ${systemCode}` },
+                  ],
+                });
+              }
+            }
+          }
+
+          if (ownershipTransfer.entitlements.size > 0) {
+            const ownedEntitlements = await trx
+              .selectFrom("entitlement_owner")
+              .select("entitlement_id")
+              .where("person_id", "=", person.id)
+              .execute();
+            const ownedEntitlementIds = new Set(ownedEntitlements.map((e) => e.entitlement_id));
+            for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
+              if (!ownedEntitlementIds.has(entitlementId)) {
+                throw new AppError(
+                  "validation",
+                  "Entitlement is not directly owned by the offboarded person",
+                  {
+                    issues: [
+                      {
+                        path: entry.path,
+                        message: `Person does not directly own entitlement ${entitlementId}`,
+                      },
+                    ],
+                  },
+                );
+              }
+            }
+          }
+        }
 
         await trx
           .updateTable("person")
@@ -925,6 +1188,130 @@ export async function offboardPerson(
           .returning("system_id")
           .execute();
 
+        const transferredSystemOwnerships: TransferredSystemOwnershipAudit[] = [];
+        const transferredEntitlementOwnerships: TransferredEntitlementOwnershipAudit[] = [];
+
+        if (ownershipTransfer) {
+          const removedSystemIds = removedSystem.map((r) => r.system_id);
+          const removedSystemRows =
+            removedSystemIds.length > 0
+              ? await trx
+                  .selectFrom("target_system")
+                  .select(["id", "code", "name"])
+                  .where("id", "in", removedSystemIds)
+                  .orderBy("code", "asc")
+                  .orderBy("id", "asc")
+                  .execute()
+              : [];
+
+          const removedSystemCodes = new Set(removedSystemRows.map((s) => s.code));
+          for (const [systemCode, entry] of ownershipTransfer.systems) {
+            if (!removedSystemCodes.has(systemCode)) {
+              throw new AppError("validation", "System is not owned by the offboarded person", {
+                issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
+              });
+            }
+          }
+
+          const systemOwnerInserts: Array<{ system_id: string; person_id: string }> = [];
+          for (const sys of removedSystemRows) {
+            const toPersonId =
+              ownershipTransfer.systems.get(sys.code)?.toPersonId ??
+              ownershipTransfer.defaultToPersonId;
+            if (!toPersonId) {
+              continue;
+            }
+            const recipient = lockedRecipients.get(toPersonId);
+            if (!recipient) {
+              continue;
+            }
+            systemOwnerInserts.push({ system_id: sys.id, person_id: recipient.id });
+            transferredSystemOwnerships.push({
+              systemId: Number(sys.id),
+              systemCode: sys.code,
+              systemName: sys.name,
+              toPersonId: Number(recipient.id),
+              toPersonLogin: recipient.login,
+              toPersonName: recipient.full_name,
+            });
+          }
+
+          if (systemOwnerInserts.length > 0) {
+            await trx
+              .insertInto("system_owner")
+              .values(systemOwnerInserts)
+              .onConflict((oc) => oc.doNothing())
+              .execute();
+          }
+
+          const removedEntIds = removedDirect.map((r) => r.entitlement_id);
+          const removedEntRows =
+            removedEntIds.length > 0
+              ? await trx
+                  .selectFrom("entitlement")
+                  .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+                  .select([
+                    "entitlement.id",
+                    "entitlement.code",
+                    "entitlement.name",
+                    "target_system.code as system_code",
+                  ])
+                  .where("entitlement.id", "in", removedEntIds)
+                  .orderBy("entitlement.id", "asc")
+                  .execute()
+              : [];
+
+          const removedEntIdSet = new Set(removedEntRows.map((e) => e.id));
+          for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
+            if (!removedEntIdSet.has(entitlementId)) {
+              throw new AppError(
+                "validation",
+                "Entitlement is not directly owned by the offboarded person",
+                {
+                  issues: [
+                    {
+                      path: entry.path,
+                      message: `Person does not directly own entitlement ${entitlementId}`,
+                    },
+                  ],
+                },
+              );
+            }
+          }
+
+          const entitlementOwnerInserts: Array<{ entitlement_id: string; person_id: string }> = [];
+          for (const ent of removedEntRows) {
+            const toPersonId =
+              ownershipTransfer.entitlements.get(ent.id)?.toPersonId ??
+              ownershipTransfer.defaultToPersonId;
+            if (!toPersonId) {
+              continue;
+            }
+            const recipient = lockedRecipients.get(toPersonId);
+            if (!recipient) {
+              continue;
+            }
+            entitlementOwnerInserts.push({ entitlement_id: ent.id, person_id: recipient.id });
+            transferredEntitlementOwnerships.push({
+              entitlementId: Number(ent.id),
+              entitlementCode: ent.code,
+              entitlementName: ent.name,
+              systemCode: ent.system_code,
+              toPersonId: Number(recipient.id),
+              toPersonLogin: recipient.login,
+              toPersonName: recipient.full_name,
+            });
+          }
+
+          if (entitlementOwnerInserts.length > 0) {
+            await trx
+              .insertInto("entitlement_owner")
+              .values(entitlementOwnerInserts)
+              .onConflict((oc) => oc.doNothing())
+              .execute();
+          }
+        }
+
         const candidateEntIds = new Set(removedDirect.map((r) => r.entitlement_id));
         if (removedSystem.length > 0) {
           const systemEnts = await trx
@@ -1003,6 +1390,10 @@ export async function offboardPerson(
             removedEntitlementOwnershipIds: removedDirect.map((r) => Number(r.entitlement_id)),
             removedSystemOwnershipIds: removedSystem.map((r) => Number(r.system_id)),
             ownerlessEntitlementIds,
+            ...(transferredSystemOwnerships.length > 0 ? { transferredSystemOwnerships } : {}),
+            ...(transferredEntitlementOwnerships.length > 0
+              ? { transferredEntitlementOwnerships }
+              : {}),
             ...(unconfiguredList.length > 0
               ? { unconfiguredAccountSystemCodes: unconfiguredList }
               : {}),

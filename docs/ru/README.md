@@ -1,4 +1,4 @@
-[English](../README.md) | Русский | [简体中文](../zh/README.md)
+[English](../README.md) | Русский | [简体中文](../zh/README.md) | [日本語](../ja/README.md)
 
 # Документация dopusk
 
@@ -39,7 +39,7 @@
 | [STACK.md](../STACK.md) (англ.) | Зафиксированные версии runtime, базы и библиотек и правило «одна задача — одна библиотека» |
 | [TESTING.md](../TESTING.md) (англ.) | Каноническая политика «Tests — minimum», уровни тестов, локальные команды проверки и нецели |
 | [UI.md](../UI.md) (англ.) | Токены цветов веб-панели, поверхности, типографика, компоненты `@dopusk/ui`, шаблоны страниц, поведение экранов и графика `dopusk-art` |
-| [apps/site/](../../apps/site/README.md) (англ.) | Лендинг `dopusk.dev` на английском, русском и упрощённом китайском: сборка, тексты, стили из `@dopusk/ui` и проверка ссылок |
+| [apps/site/](../../apps/site/README.md) (англ.) | Лендинг `dopusk.dev` на английском, русском, упрощённом китайском и японском: сборка, тексты, стили из `@dopusk/ui` и проверка ссылок |
 | [apps/telemetry/](../../apps/telemetry/README.md) (англ.) | Приёмник отчётов, хранение, локальные тесты и развёртывание |
 | [WRITING.md](../WRITING.md) (англ.) | Принципы текстов интерфейса, шаблоны, системный каталог причин и таблица терминов RU → EN |
 | [design/logo/](../design/logo/README.md) (англ.) | Словесный знак, SVG-логотипы, иконки приложения и PNG-экспорты |
@@ -48,4 +48,4 @@
 
 Сайт документации `https://docs.dopusk.dev` описан в [`docs/docs.json`](../docs.json) (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](../../CONTRIBUTING.md) и [AGENTS.md](../../AGENTS.md) (англ.).
 
-[//]: # (dopusk-en-source: fb0b3137712b50a865d924b134970c0cba07feaaa393476245fbe2b4b89f7d62)
+[//]: # (dopusk-en-source: f7c9402e670df8a10c7f15b93f0d50dc2772c12a49b9f22f68ed9f6809eebf19)

@@ -897,10 +897,11 @@ describe("@dopusk/web Person merge (#269)", () => {
     ).toBeNull();
   });
 
-  it("excludes current person, current admin, and disabled people from search and shows refine hint when nextCursor is present (M1)", async () => {
+  it("excludes current person, current admin, and merged people from search, offers disabled people, and shows refine hint when nextCursor is present (M1)", async () => {
     mockMe(
       createMeResponse({ role: "admin", adminCount: 2, person: createPersonSummary({ id: 1 }) }),
     );
+    const previewSourceIds: string[] = [];
     mockServer.use(
       http.get("*/api/people", ({ request }) => {
         const q = new URL(request.url).searchParams.get("q")?.toLowerCase() ?? "";
@@ -920,11 +921,27 @@ describe("@dopusk/web Person merge (#269)", () => {
                 login: "svetlana.lebedeva",
                 fullName: "Svetlana Lebedeva",
               }),
+              createPersonDirectoryItem({
+                id: 12,
+                login: "timur.akhmetov.duplicate",
+                fullName: "Timur Akhmetov",
+                status: "disabled",
+                mergedInto: createPersonSummary({
+                  id: 6,
+                  login: "timur.akhmetov",
+                  fullName: "Timur Akhmetov",
+                  status: "disabled",
+                }),
+              }),
             ],
             nextCursor: "next-page",
           });
         }
         return undefined;
+      }),
+      http.get("*/api/people/:id/merge-preview", ({ request }) => {
+        previewSourceIds.push(new URL(request.url).searchParams.get("sourceId") ?? "");
+        return HttpResponse.json(createPersonMergePreviewResponse());
       }),
       ...devPeopleHandlers,
     );
@@ -941,17 +958,24 @@ describe("@dopusk/web Person merge (#269)", () => {
       target: { value: "all" },
     });
 
-    await waitFor(() => {
-      expect(within(dialog).getByRole("button", { name: /Svetlana Lebedeva/ })).toBeDefined();
-    });
+    // A disabled person is still a candidate; a record merged into another is not.
+    const disabledCandidate = await within(dialog).findByRole("button", { name: /Timur Akhmetov/ });
+    expect(within(disabledCandidate).getByText("Offboarded")).toBeDefined();
+    expect(within(dialog).getAllByRole("button", { name: /Timur Akhmetov/ })).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: /Svetlana Lebedeva/ })).toBeDefined();
     expect(within(dialog).queryByRole("button", { name: /Elena Sokolova/ })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /Oleg Kuznetsov/ })).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: /Timur Akhmetov/ })).toBeNull();
     expect(
       within(dialog).getByText(
         "More people match this search. Enter a more specific name or login.",
       ),
     ).toBeDefined();
+
+    fireEvent.click(disabledCandidate);
+
+    await waitFor(() => {
+      expect(previewSourceIds).toContain("6");
+    });
   });
 
   it("refetches preview after 409 and on re-selecting the same person (M2)", async () => {

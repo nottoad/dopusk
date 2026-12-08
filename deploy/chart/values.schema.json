@@ -186,7 +186,9 @@
               "postgres",
               "tailscale",
               "headscale",
-              "ssh-ca"
+              "ssh-ca",
+              "vpn",
+              "kubernetes"
             ]
           },
           "connection": {
@@ -490,6 +492,52 @@
                   "additionalProperties": false
                 },
                 "reconcileCeiling": { "const": "off" }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "vpn" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["connection", "secrets"],
+              "properties": {
+                "connection": { "$ref": "#/definitions/vpnConnection" },
+                "secrets": {
+                  "type": "object",
+                  "required": ["agentClientKeyEnv"],
+                  "properties": {
+                    "agentClientKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                    "openvpnCaKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                    "openvpnTlsCryptKeyEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                    "openvpnCaKeyPassphraseEnv": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9_]*$"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "kubernetes" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["connection", "secrets"],
+              "properties": {
+                "connection": { "$ref": "#/definitions/kubernetesConnection" },
+                "secrets": {
+                  "type": "object",
+                  "required": ["tokenEnv"],
+                  "properties": {
+                    "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+                  },
+                  "additionalProperties": false
+                }
               }
             }
           }
@@ -1078,6 +1126,7 @@
       "properties": {
         "baseUrl": { "type": "string", "pattern": "^https?://.+" },
         "oidcProvider": { "type": "string", "minLength": 1 },
+        "oidcUidField": { "type": "string", "enum": ["sub", "login"] },
         "createAccounts": { "type": "boolean" },
         "scope": {
           "type": "object",
@@ -1085,19 +1134,33 @@
           "properties": {
             "groups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "projects": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "groupTrees": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "treeProjects": { "type": "boolean" },
             "usernamePrefix": { "type": "string", "minLength": 1 }
           }
         },
         "import": { "$ref": "#/definitions/connectionImport" },
         "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       },
-      "if": {
-        "properties": { "createAccounts": { "const": true } },
-        "required": ["createAccounts"]
-      },
-      "then": {
-        "required": ["oidcProvider"]
-      }
+      "allOf": [
+        {
+          "if": {
+            "properties": { "createAccounts": { "const": true } },
+            "required": ["createAccounts"]
+          },
+          "then": {
+            "required": ["oidcProvider"]
+          }
+        },
+        {
+          "if": {
+            "required": ["oidcUidField"]
+          },
+          "then": {
+            "required": ["oidcProvider"]
+          }
+        }
+      ]
     },
     "googleWorkspaceConnection": {
       "type": "object",
@@ -1190,6 +1253,194 @@
             }
           ]
         }
+      }
+    },
+    "vpnCertificate": {
+      "type": "string",
+      "pattern": "^\\s*-----BEGIN CERTIFICATE-----\\s[A-Za-z0-9+/=\\s]+-----END CERTIFICATE-----\\s*$"
+    },
+    "vpnCertificateBundle": {
+      "type": "string",
+      "pattern": "^\\s*(?:-----BEGIN CERTIFICATE-----\\s[A-Za-z0-9+/=\\s]+-----END CERTIFICATE-----\\s*)+$"
+    },
+    "vpnPublicAddress": {
+      "type": "string",
+      "pattern": "^(?:[a-zA-Z0-9._-]+|\\[[a-fA-F0-9:.]+\\]):[0-9]{1,5}$"
+    },
+    "vpnMaxDevicesPerPerson": { "type": "integer", "minimum": 1 },
+    "vpnTunnelProtocol": { "type": "string", "enum": ["wireguard", "amneziawg"] },
+    "cidrv4": {
+      "type": "string",
+      "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$"
+    },
+    "cidrv6": {
+      "type": "string",
+      "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$"
+    },
+    "ipv4": {
+      "type": "string",
+      "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
+    },
+    "ipv6": {
+      "type": "string",
+      "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
+    },
+    "cidr": {
+      "anyOf": [{ "$ref": "#/definitions/cidrv4" }, { "$ref": "#/definitions/cidrv6" }]
+    },
+    "ipAddress": {
+      "anyOf": [{ "$ref": "#/definitions/ipv4" }, { "$ref": "#/definitions/ipv6" }]
+    },
+    "vpnTunnelEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol"],
+      "properties": { "protocol": { "$ref": "#/definitions/vpnTunnelProtocol" } }
+    },
+    "vpnTunnelProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "addressPool", "publicAddress", "routes"],
+      "properties": {
+        "protocol": { "$ref": "#/definitions/vpnTunnelProtocol" },
+        "addressPool": { "$ref": "#/definitions/cidrv4" },
+        "publicAddress": { "$ref": "#/definitions/vpnPublicAddress" },
+        "routes": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/cidr" } },
+        "dns": { "type": "array", "items": { "$ref": "#/definitions/ipAddress" } },
+        "keepalive": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "maxDevicesPerPerson": { "$ref": "#/definitions/vpnMaxDevicesPerPerson" }
+      }
+    },
+    "vpnOpenVpnEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "caCertificate"],
+      "properties": {
+        "protocol": { "const": "openvpn" },
+        "caCertificate": { "$ref": "#/definitions/vpnCertificate" }
+      }
+    },
+    "vpnOpenVpnProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "caCertificate", "publicAddress"],
+      "properties": {
+        "protocol": { "const": "openvpn" },
+        "caCertificate": { "$ref": "#/definitions/vpnCertificate" },
+        "publicAddress": { "$ref": "#/definitions/vpnPublicAddress" },
+        "proto": {
+          "type": "string",
+          "enum": [
+            "udp",
+            "udp4",
+            "udp6",
+            "tcp",
+            "tcp4",
+            "tcp6",
+            "tcp-client",
+            "tcp4-client",
+            "tcp6-client"
+          ]
+        },
+        "maxDevicesPerPerson": { "$ref": "#/definitions/vpnMaxDevicesPerPerson" },
+        "certLifetimeDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
+        "serverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\s\\p{Cc}\"'\\\\<>#;]+$"
+        },
+        "clientOptions": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(?: [A-Za-z0-9._:/+-]+)*$" }
+        },
+        "controlChannel": { "type": "string", "enum": ["tls-crypt", "tls-auth"] }
+      }
+    },
+    "vpnEndpoint": {
+      "anyOf": [
+        { "$ref": "#/definitions/vpnTunnelProfile" },
+        { "$ref": "#/definitions/vpnOpenVpnProfile" },
+        { "$ref": "#/definitions/vpnTunnelEndpoint" },
+        { "$ref": "#/definitions/vpnOpenVpnEndpoint" }
+      ]
+    },
+    "vpnConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentUrl", "agentServerCertificates", "agentClientCertificate", "endpoints"],
+      "properties": {
+        "agentUrl": {
+          "type": "string",
+          "pattern": "^\\s*(?i:https)://[^\\s/@?#]+/?\\s*$"
+        },
+        "agentServerCertificates": { "$ref": "#/definitions/vpnCertificateBundle" },
+        "agentClientCertificate": { "$ref": "#/definitions/vpnCertificate" },
+        "endpoints": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$" },
+          "additionalProperties": { "$ref": "#/definitions/vpnEndpoint" }
+        }
+      }
+    },
+    "kubernetesNamespace": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "kubernetesRoleLadder": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "allOf": [{ "$ref": "#/definitions/kubernetesNamespace" }],
+        "not": { "const": "cluster-admin" }
+      }
+    },
+    "kubernetesConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "subject", "scope"],
+      "properties": {
+        "server": {
+          "type": "string",
+          "pattern": "^\\s*(?i:https)://[^\\s/?#@]+(?:/[^?#]*)?[?#]?\\s*$|^\\s*(?i:http)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]|kubernetes-stub)(?::[0-9]+)?(?:/[^?#]*)?[?#]?\\s*$"
+        },
+        "caCert": {
+          "type": "string",
+          "pattern": "^\\s*(?:-----BEGIN CERTIFICATE-----\\r?\\n(?:[A-Za-z0-9+/]+={0,2}\\r?\\n)+-----END CERTIFICATE-----\\s*)+$"
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prefix"],
+          "properties": {
+            "claim": { "type": "string", "enum": ["sub", "email"] },
+            "prefix": { "type": "string", "pattern": "\\S", "not": { "pattern": "^system:" } }
+          }
+        },
+        "levels": { "$ref": "#/definitions/kubernetesRoleLadder" },
+        "clusterLevels": { "$ref": "#/definitions/kubernetesRoleLadder" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["namespaces"],
+          "properties": {
+            "namespaces": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/definitions/kubernetesNamespace" }
+            },
+            "cluster": { "type": "boolean" }
+          }
+        },
+        "denyNamespaces": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/kubernetesNamespace" }
+        },
+        "protectedSubjects": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
     "envVar": {

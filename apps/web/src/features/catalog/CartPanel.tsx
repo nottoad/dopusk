@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { ActionHint } from "../lists/ActionHint";
 import { allowedRequestLevels } from "../request-form/accessLevel";
+import { formatCatalogLocation } from "./CatalogItemSummary";
 import { CatalogSidePanel } from "./CatalogSidePanel";
 import { CoverageBadge } from "./CoverageBadge";
 import type { DraftCatalogItem, DraftPerson, RequestDraft } from "./draftStore";
@@ -273,7 +274,14 @@ export function CartPanel({
         <div className="pnl-rows">
           {itemStatuses.map(({ item, status }) => {
             const isExcluded = status.kind !== "ok";
-            const covered = catalogItemsById.get(item.entitlementId)?.covered;
+            const liveItem = catalogItemsById.get(item.entitlementId);
+            const covered = liveItem?.covered;
+            const locationText = formatCatalogLocation(liveItem?.location ?? item.location, t);
+            const cartSubtitle = `${item.system.name} · ${locationText ?? item.code}`;
+            const cartTitle =
+              locationText && item.code !== locationText
+                ? `${cartSubtitle} · ${item.code}`
+                : cartSubtitle;
             return (
               <div key={item.entitlementId} className="pnl-row">
                 <SystemMark
@@ -295,8 +303,8 @@ export function CartPanel({
                       <Tag>{t("common.privileged")}</Tag>
                     ) : null}
                   </div>
-                  <span className="sm mu mono cut" title={`${item.system.name} · ${item.code}`}>
-                    {item.system.name} · {item.code}
+                  <span className="sm mu mono cut" title={cartTitle}>
+                    {cartSubtitle}
                   </span>
                   {covered && (status.kind === "ok" || status.kind === "inherited") ? (
                     <CoverageBadge covered={covered} />

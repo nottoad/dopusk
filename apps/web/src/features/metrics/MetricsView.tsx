@@ -22,6 +22,7 @@ import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { type MetricsReportParams, metricsReportQueryOptions } from "../../services/metrics";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
+import { MetricsCharts } from "./MetricsCharts";
 import {
   buildMetricsReportCsv,
   buildMetricsReportFileName,
@@ -292,6 +293,12 @@ export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProp
             {isRefreshing ? <span className="sm mu">{t("metrics.refreshing")}</span> : null}
           </div>
         </PanelHeader>
+
+        {report && !showEmpty ? (
+          <PanelBody pad className="mtr-overview">
+            <MetricsCharts report={report} />
+          </PanelBody>
+        ) : null}
 
         <PanelBody>
           {reportQuery.isLoading ? (

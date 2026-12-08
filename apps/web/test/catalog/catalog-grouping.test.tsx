@@ -247,7 +247,8 @@ describe("catalog row metadata", () => {
     expect(within(flatRowEl).getByText(kc.name)).toBeDefined();
     expect(within(flatRowEl).queryByText(`${kc.name} · argocd-insight-admin`)).toBeNull();
 
-    expect(within(vpnRowEl).getByText(`${kc.name} · corp-vpn-full`)).toBeDefined();
+    expect(within(vpnRowEl).getByText("corp-vpn-full")).toBeDefined();
+    expect(within(vpnRowEl).queryByText(kc.name, { exact: false })).toBeNull();
 
     expect(within(sentryRowEl).getByText("maintainer")).toBeDefined();
     expect(within(sentryRowEl).getByText(kc.name)).toBeDefined();
@@ -369,7 +370,8 @@ describe("catalog row metadata", () => {
     expect(within(viewerRowEl).getByText(kc.name)).toBeDefined();
     expect(within(viewerRowEl).queryByText("argocd-insight-viewer", { exact: false })).toBeNull();
 
-    expect(within(vpnRowEl).getByText(`${kc.name} · corp-vpn-full`)).toBeDefined();
+    expect(within(vpnRowEl).getByText("corp-vpn-full")).toBeDefined();
+    expect(within(vpnRowEl).queryByText(kc.name, { exact: false })).toBeNull();
     expect(within(vpnRowEl).getByText("Full corporate VPN")).toBeDefined();
 
     const groupFieldset = screen.getByRole("group", { name: "Group by" });
@@ -390,7 +392,7 @@ describe("catalog row metadata", () => {
 });
 
 describe("@dopusk/web catalog application grouping (#80)", () => {
-  it("groups /catalog by application with ordered roles, role badges, Other last, and persists switch", async () => {
+  it("groups /catalog by application with ordered roles, role badges, system fallback groups last, and persists switch", async () => {
     const kc = createSystemSummaryRef();
     const gl = createGitLabSystemRef();
     const items = [
@@ -447,7 +449,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(getGroupHeaders(container)).toEqual([
       { title: "airflow", count: "3" },
       { title: "grafana", count: "2" },
-      { title: "Other", count: "2" },
+      { title: gl.name, count: "1" },
+      { title: kc.name, count: "1" },
     ]);
     expect(getGroupHeaderNotes(container)).toEqual([]);
 
@@ -564,7 +567,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(getGroupHeaders(container)).toEqual([
       { title: "airflow", count: "2" },
       { title: "grafana", count: "3" },
-      { title: "Другое", count: "2" },
+      { title: gl.name, count: "1" },
+      { title: kc.name, count: "1" },
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
@@ -573,7 +577,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(getGroupHeaders(container)).toEqual([
       { title: "airflow", count: "3" },
       { title: "grafana", count: "3" },
-      { title: "Другое", count: "2" },
+      { title: gl.name, count: "1" },
+      { title: kc.name, count: "1" },
     ]);
     expect(getRowNames(container).slice(0, 3)).toEqual([
       "Read-only Airflow",
@@ -669,7 +674,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(getGroupHeaders(container)).toEqual([
       { title: "airflow", count: "2" },
       { title: "grafana", count: "2" },
-      { title: "Other", count: "3" },
+      { title: gl.name, count: "1" },
+      { title: kc.name, count: "2" },
     ]);
     expect(screen.queryByRole("link", { name: "airflow-viewer" })).toBeNull();
     const showMore = screen.getByRole("button", { name: "Show more" });
@@ -682,7 +688,8 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(getGroupHeaders(container)).toEqual([
       { title: "airflow", count: "3" },
       { title: "grafana", count: "2" },
-      { title: "Other", count: "3" },
+      { title: gl.name, count: "1" },
+      { title: kc.name, count: "2" },
     ]);
     expect(getRowNames(container)).toEqual([
       "airflow-viewer",
@@ -700,5 +707,96 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(requestedCursors).toEqual([null, "p2"]);
     expect(router.state.location.search).toEqual({});
     expect(router.state.location.href).toBe("/catalog");
+  });
+
+  it("groups unmatched GitLab items under GitLab with localized location paths and shows path in cart", async () => {
+    const kc = createSystemSummaryRef();
+    const gl = createGitLabSystemRef();
+    const items = [
+      createCatalogItem({
+        id: 1,
+        system: kc,
+        code: "grafana-viewer",
+        name: "Grafana Viewer",
+        nameParts: { app: "grafana", role: "viewer", rank: 1 },
+      }),
+      createCatalogItem({
+        id: 2,
+        system: kc,
+        code: "grafana-editor",
+        name: "Grafana Editor",
+        nameParts: { app: "grafana", role: "editor", rank: 2 },
+      }),
+      createCatalogItem({
+        id: 3,
+        system: gl,
+        code: "group-data-backend",
+        name: "backend",
+        location: { kind: "group", path: "data / backend" },
+      }),
+      createCatalogItem({
+        id: 4,
+        system: gl,
+        code: "project-devops-images-keycloak",
+        name: "keycloak",
+        location: { kind: "project", path: "devops / images / keycloak" },
+      }),
+      createCatalogItem({
+        id: 5,
+        system: gl,
+        code: "group-platform",
+        name: "platform",
+        location: { kind: "group", path: "platform" },
+      }),
+      createCatalogItem({
+        id: 6,
+        system: kc,
+        code: "vpn-access",
+        name: "VPN",
+      }),
+      createCatalogItem({
+        id: 7,
+        system: kc,
+        code: "billing-ro",
+        name: "Billing",
+      }),
+    ];
+
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", locale: "ru" })),
+      ),
+      http.get("*/api/systems", () => HttpResponse.json({ items: [kc, gl] })),
+      http.get("*/api/catalog", () => HttpResponse.json({ items, nextCursor: null })),
+    );
+
+    const { container } = renderRoute("/catalog", "ru");
+    await screen.findByRole("link", { name: "backend" });
+
+    expect(getGroupHeaders(container)).toEqual([
+      { title: "grafana", count: "2" },
+      { title: gl.name, count: "3" },
+      { title: kc.name, count: "2" },
+    ]);
+
+    const groupRow = screen.getByRole("link", { name: "backend" }).closest("tr") as HTMLElement;
+    const projectRow = screen.getByRole("link", { name: "keycloak" }).closest("tr") as HTMLElement;
+
+    const groupSubtitle = within(groupRow).getByText("Группа · data / backend");
+    expect(groupSubtitle.getAttribute("title")).toContain("group-data-backend");
+    expect(within(groupRow).queryByText("GitLab", { exact: false })).toBeNull();
+
+    const projectSubtitle = within(projectRow).getByText("Проект · devops / images / keycloak");
+    expect(projectSubtitle.getAttribute("title")).toContain("project-devops-images-keycloak");
+    expect(within(projectRow).queryByText("GitLab", { exact: false })).toBeNull();
+
+    fireEvent.click(
+      within(projectRow).getByRole("button", { name: "Добавить в\u00a0заявку: keycloak" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Оформить заявку" }));
+
+    const dialog = within(await screen.findByRole("dialog"));
+    const cartSubtitle = dialog.getByText("GitLab · Проект · devops / images / keycloak");
+    expect(cartSubtitle.getAttribute("title")).toContain("project-devops-images-keycloak");
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { ja } from "../src/messages/ja.ts";
 import { ru } from "../src/messages/ru.ts";
 import { zh } from "../src/messages/zh.ts";
 import { notFoundLangScript } from "../src/not-found.ts";
@@ -47,7 +48,7 @@ function runNotFoundScript(browserLang: string) {
     },
   };
 
-  const script = notFoundLangScript([ru, zh]);
+  const script = notFoundLangScript([ru, zh, ja]);
   const runner = new Function("document", "navigator", script);
   runner(documentMock, { language: browserLang, languages: [browserLang] });
 
@@ -82,6 +83,22 @@ describe("404 language detection script", () => {
       expect(res.heading).toBe(zh.notFound.title);
       expect(res.text).toBe(zh.notFound.text);
       expect(res.homeText).toBe(zh.notFound.home);
+    }
+  });
+
+  it("switches to Japanese (ja) for ja and ja-JP locales", () => {
+    for (const lang of ["ja", "ja-JP", "ja-JP-u-ca-japanese-x-lvariant-JP"]) {
+      const res = runNotFoundScript(lang);
+      expect(res.initialDataset.site404).toBe("ja");
+      expect(res.initialLang).toBe("ja");
+      expect(res.document.documentElement.lang).toBe("ja");
+      expect(res.document.documentElement.dataset.site404).toBe("ready");
+      expect(res.fallbackRemoved).toBe(true);
+      expect(res.brandHref).toBe("/ja/");
+      expect(res.homeHref).toBe("/ja/");
+      expect(res.heading).toBe(ja.notFound.title);
+      expect(res.text).toBe(ja.notFound.text);
+      expect(res.homeText).toBe(ja.notFound.home);
     }
   });
 

@@ -243,7 +243,7 @@ export function MergePersonPanel({
     () =>
       (searchQuery.data?.items ?? []).filter(
         (item) =>
-          item.id !== card.person.id && item.id !== me?.person.id && item.status !== "disabled",
+          item.id !== card.person.id && item.id !== me?.person.id && item.mergedInto === undefined,
       ),
     [searchQuery.data?.items, card.person.id, me?.person.id],
   );

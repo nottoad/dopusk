@@ -114,7 +114,7 @@
           },
           {
             "group": "Release Notes",
-            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6"]
+            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6", "releases/2026.12.7"]
           }
         ]
       },
@@ -173,6 +173,23 @@
           {
             "group": "术语与规范",
             "pages": ["zh/GLOSSARY"]
+          }
+        ]
+      },
+      {
+        "language": "ja",
+        "groups": [
+          {
+            "group": "概要",
+            "pages": ["ja/index"]
+          },
+          {
+            "group": "ユーザーとリソースオーナー",
+            "pages": ["ja/USER"]
+          },
+          {
+            "group": "用語と表記",
+            "pages": ["ja/GLOSSARY"]
           }
         ]
       }

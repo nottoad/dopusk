@@ -1,15 +1,30 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { createSanitizer } from "@dopusk/config";
 import { keycloakSetup } from "../src/keycloak-setup/command";
-import { ADMIN_PASSWORD_ENV, ADMIN_USER_ENV, BASE_URL_ENV } from "../src/keycloak-setup/config";
+import {
+  ADMIN_PASSWORD_ENV,
+  ADMIN_USER_ENV,
+  BASE_URL_ENV,
+  CLIENT_ID_ENV,
+  CLIENT_SECRET_ENV,
+  sensitiveValues,
+} from "../src/keycloak-setup/config";
 import { type FetchLike, readOnlyFetch } from "../src/keycloak-setup/keycloak-http";
 
 const PASSWORD = "test-admin-password-value";
+const CLIENT_SECRET = "test-setup-client-secret-value";
 const BASE_URL = "http://keycloak.example.invalid:8080";
+const TOKEN_PATH = "/protocol/openid-connect/token";
 const ENV = {
   [BASE_URL_ENV]: BASE_URL,
   [ADMIN_USER_ENV]: "setup-admin",
   [ADMIN_PASSWORD_ENV]: PASSWORD,
+};
+const CLIENT_ENV = {
+  [BASE_URL_ENV]: BASE_URL,
+  [CLIENT_ID_ENV]: "setup-client",
+  [CLIENT_SECRET_ENV]: CLIENT_SECRET,
 };
 const YAML = `
 realm: dopusk
@@ -25,6 +40,20 @@ function recorder(): { fetch: FetchLike; calls: string[] } {
     fetch: async (url, init) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
       return new Response("{}", { status: 500 });
+    },
+  };
+}
+
+// Every call that reaches inner, as "<METHOD> <path>"; a token request adds its form.
+function recording(inner: FetchLike): { fetch: FetchLike; calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    fetch: async (url, init) => {
+      const { pathname } = new URL(url);
+      const form = pathname.endsWith(TOKEN_PATH) ? ` ${String(init?.body)}` : "";
+      calls.push(`${init?.method ?? "GET"} ${pathname}${form}`);
+      return inner(url, init);
     },
   };
 }
@@ -136,9 +165,8 @@ function recipeRealm(options: {
 
   return async (url, init) => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname.endsWith("/protocol/openid-connect/token")) {
-      const grant = new URLSearchParams(String(init?.body)).get("grant_type");
-      return json({ access_token: grant === "password" ? "admin" : "service" });
+    if (pathname.endsWith(TOKEN_PATH)) {
+      return json({ access_token: pathname.includes("/realms/master/") ? "admin" : "service" });
     }
     const path = pathname.replace("/admin/realms/dopusk", "");
     return new Headers(init?.headers).get("authorization") === "Bearer service"
@@ -183,14 +211,6 @@ describe("keycloak:setup refusals", () => {
     expect(calls).toEqual([]);
   });
 
-  test("a missing administrator password is refused before any call", async () => {
-    const { outcome, calls } = await refusal(YAML, { ...ENV, [ADMIN_PASSWORD_ENV]: undefined });
-
-    expect(outcome.exitCode).toBe(2);
-    expect(outcome.lines.join("\n")).toContain(ADMIN_PASSWORD_ENV);
-    expect(calls).toEqual([]);
-  });
-
   test("an unknown flag prints the usage and calls nothing", async () => {
     const double = recorder();
 
@@ -199,6 +219,101 @@ describe("keycloak:setup refusals", () => {
     expect(outcome.exitCode).toBe(2);
     expect(outcome.lines.join("\n")).toContain("Usage");
     expect(double.calls).toEqual([]);
+  });
+});
+
+describe("keycloak:setup sign-in", () => {
+  const master = (form: string) => `POST /realms/master${TOKEN_PATH} ${form}`;
+  const asPassword = master(
+    `grant_type=password&client_id=admin-cli&username=setup-admin&password=${PASSWORD}`,
+  );
+  const asClient = master(
+    `grant_type=client_credentials&client_id=setup-client&client_secret=${CLIENT_SECRET}`,
+  );
+  const asService = `POST /realms/dopusk${TOKEN_PATH} grant_type=client_credentials&client_id=dopusk-service&client_secret=fixture-client-secret`;
+
+  const refusals: [string, Record<string, string>, string][] = [
+    [
+      "both ways to sign in",
+      {
+        [ADMIN_USER_ENV]: "setup-admin",
+        [ADMIN_PASSWORD_ENV]: PASSWORD,
+        [CLIENT_ID_ENV]: "setup-client",
+        [CLIENT_SECRET_ENV]: CLIENT_SECRET,
+      },
+      "is set together with",
+    ],
+    [
+      "a client with a leftover password",
+      {
+        [ADMIN_PASSWORD_ENV]: PASSWORD,
+        [CLIENT_ID_ENV]: "setup-client",
+        [CLIENT_SECRET_ENV]: CLIENT_SECRET,
+      },
+      "is set together with",
+    ],
+    [
+      "a half of each way",
+      { [ADMIN_USER_ENV]: "setup-admin", [CLIENT_SECRET_ENV]: CLIENT_SECRET },
+      "is set together with",
+    ],
+    ["a client id without its secret", { [CLIENT_ID_ENV]: "setup-client" }, CLIENT_SECRET_ENV],
+    ["a client secret without its id", { [CLIENT_SECRET_ENV]: CLIENT_SECRET }, CLIENT_ID_ENV],
+    ["a password without its user", { [ADMIN_PASSWORD_ENV]: PASSWORD }, ADMIN_USER_ENV],
+    ["a user without its password", { [ADMIN_USER_ENV]: "setup-admin" }, ADMIN_PASSWORD_ENV],
+    [
+      "no way to sign in",
+      {},
+      `set ${ADMIN_USER_ENV} with ${ADMIN_PASSWORD_ENV}, or ${CLIENT_ID_ENV} with ${CLIENT_SECRET_ENV}`,
+    ],
+  ];
+
+  test.each(refusals)("%s is refused before any call", async (_, values, mentioned) => {
+    const { outcome, calls } = await refusal(YAML, { [BASE_URL_ENV]: BASE_URL, ...values });
+    const output = outcome.lines.join("\n");
+
+    expect(outcome.exitCode).toBe(2);
+    expect(output).toContain(mentioned);
+    expect(output).not.toContain(PASSWORD);
+    expect(output).not.toContain(CLIENT_SECRET);
+    expect(calls).toEqual([]);
+  });
+
+  const ways: [string, Record<string, string>, string][] = [
+    ["an administrator", ENV, asPassword],
+    ["a client of the master realm", CLIENT_ENV, asClient],
+  ];
+
+  test.each(ways)(
+    "signs in as %s, protects the accounts and verifies it",
+    async (_, env, signIn) => {
+      const realm = recording(
+        recipeRealm({ usersAllowScopes: OLD_USER_SCOPES, mayMapRoles: false }),
+      );
+
+      const outcome = await keycloakSetup(["--protect-only"], env, {
+        yaml: YAML,
+        fetch: realm.fetch,
+      });
+
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.lines.join("\n")).toContain(
+        "Verified: the service client can do what dopusk needs",
+      );
+      expect(realm.calls.filter((call) => call.includes(TOKEN_PATH))).toEqual([signIn, asService]);
+    },
+  );
+
+  test("a dry run signs the client in and sends nothing but reads", async () => {
+    const realm = recording(recipeRealm({ usersAllowScopes: OLD_USER_SCOPES, mayMapRoles: false }));
+
+    const outcome = await keycloakSetup(["--dry-run", "--protect-only"], CLIENT_ENV, {
+      yaml: YAML,
+      fetch: realm.fetch,
+    });
+
+    expect(outcome.exitCode).toBe(0);
+    expect(realm.calls.filter((call) => !call.startsWith("GET "))).toEqual([asClient]);
   });
 });
 
@@ -226,18 +341,25 @@ describe("keycloak:setup --protect-only", () => {
 });
 
 describe("keycloak:setup output", () => {
-  test("a failure carries neither the password nor the address", async () => {
+  const secrets: [string, Record<string, string>, string][] = [
+    ["password", ENV, PASSWORD],
+    ["client secret", CLIENT_ENV, CLIENT_SECRET],
+  ];
+
+  test.each(secrets)("a failure carries neither the %s nor the address", async (_, env, secret) => {
     const leaking: FetchLike = async (url) => {
-      throw new Error(`connect failed for ${url} with password ${PASSWORD}`);
+      throw new Error(`connect failed for ${url} with ${secret}`);
     };
 
-    const outcome = await keycloakSetup([], ENV, { yaml: YAML, fetch: leaking });
+    const outcome = await keycloakSetup([], env, { yaml: YAML, fetch: leaking });
 
     const output = outcome.lines.join("\n");
     expect(outcome.exitCode).toBe(1);
     expect(output).toContain("Failed");
-    expect(output).not.toContain(PASSWORD);
+    expect(output).not.toContain(secret);
     expect(output).not.toContain("example.invalid");
+    // An unexpected error leaves through the entry point, redacted by these same values.
+    expect(createSanitizer(sensitiveValues(env))(secret)).toBe("***");
   });
 });
 

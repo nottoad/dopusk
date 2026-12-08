@@ -95,7 +95,7 @@ function CurrentApprovers({ item, viewer }: { item: RequestItemDetail; viewer: E
       <PersonLink
         person={person}
         viewer={viewer}
-        avatarSize={index < 2 ? 32 : undefined}
+        avatarSize={index < 2 ? 24 : undefined}
         variant="inline"
       />
     </Fragment>
