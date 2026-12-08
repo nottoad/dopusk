@@ -356,6 +356,25 @@ function collectAddresses(
   }
 }
 
+function addressIssues(
+  connection: unknown,
+  scope: unknown,
+  allowedHosts: readonly string[],
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const [value, path] of [
+    [connection, "connection"],
+    [scope, "scope"],
+  ] as const) {
+    collectAddresses(value, path, (address, at) => {
+      if (!isHostAllowedByPanelSystems(address, allowedHosts)) {
+        issues.push({ path: at, message: "Address is not an allowed panel system host" });
+      }
+    });
+  }
+  return issues;
+}
+
 function validatePanelFields(
   type: PanelSystemType,
   input: PanelFieldsInput,
@@ -364,6 +383,11 @@ function validatePanelFields(
 ): PanelFields {
   if (!isPlainRecord(input.connection)) {
     throw validationError([{ path: "connection", message: "Expected a connection object" }]);
+  }
+  if (Object.hasOwn(input.connection, "scope")) {
+    throw validationError([
+      { path: "connection.scope", message: "Pass the scope in the scope field" },
+    ]);
   }
   if (input.scope !== undefined && input.scope !== null && !isPlainRecord(input.scope)) {
     throw validationError([{ path: "scope", message: "Expected a scope object or null" }]);
@@ -396,16 +420,7 @@ function validatePanelFields(
   if (panelScope !== null && !isPlainRecord(panelScope)) {
     issues.push({ path: "scope", message: "Expected a scope object" });
   }
-  for (const [value, path] of [
-    [connection, "connection"],
-    [panelScope, "scope"],
-  ] as const) {
-    collectAddresses(value, path, (address, at) => {
-      if (!isHostAllowedByPanelSystems(address, settings.allowedHosts)) {
-        issues.push({ path: at, message: "Address is not an allowed panel system host" });
-      }
-    });
-  }
+  issues.push(...addressIssues(connection, panelScope, settings.allowedHosts));
   const slots = new Set([...(schema.secretKeys ?? []), ...(schema.optionalSecretKeys ?? [])]);
   const secretRefs: Record<string, string> = {};
   for (const [key, name] of Object.entries(input.secretRefs)) {
@@ -589,6 +604,12 @@ export async function updatePanelSystem(
           !sameJson(current.scope, next.scope) ||
           !sameJson(current.credentialRefs, next.secretRefs);
         fields = changed ? next : null;
+      } else {
+        // The allowlist may have narrowed since the system was saved.
+        const issues = addressIssues(current.connection, current.scope, settings.allowedHosts);
+        if (issues.length > 0) {
+          throw validationError(issues);
+        }
       }
       const status: PanelSystemStatus = fields ? "draft" : current.status;
       const next: PanelSystemRecord = {
@@ -651,6 +672,10 @@ export async function enablePanelSystem(
       if (current.status === "enabled") {
         throw new UnchangedPanelSystem();
       }
+      const issues = addressIssues(current.connection, current.scope, settings.allowedHosts);
+      if (issues.length > 0) {
+        throw validationError(issues);
+      }
       if (current.lastCheckOk !== true) {
         throw new AppError("conflict", "Panel system must pass the connection check first", {
           issues: [{ path: "status", message: "Run the connection check before enabling" }],
@@ -712,23 +737,35 @@ export async function disablePanelSystem(
   }
 }
 
-// Called by the worker with the outcome of the connection check.
+// Called by the worker with the outcome of the connection check. The check runs outside the
+// transaction, so the result is tied to the fields it was started with.
 export async function recordPanelSystemCheck(
   db: DopuskDatabase,
   id: number,
+  checked: Readonly<Pick<PanelSystemRecord, "connection" | "scope" | "credentialRefs">>,
   ok: boolean,
   options: PanelSystemOptions = {},
-): Promise<PanelSystemRecord> {
+): Promise<{ record: PanelSystemRecord; recorded: boolean }> {
   const checkedAt = (options.clock ?? systemClock).now();
   return db.transaction().execute(async (trx) => {
     const panel = trx as PanelTrx;
     const current = await lockRecord(panel, id);
+    if (
+      !sameJson(current.connection, checked.connection) ||
+      !sameJson(current.scope, checked.scope) ||
+      !sameJson(current.credentialRefs, checked.credentialRefs)
+    ) {
+      return { record: current, recorded: false };
+    }
     await panel
       .updateTable("target_system")
       .set({ last_checked_at: checkedAt, last_check_ok: ok })
       .where("id", "=", String(id))
       .execute();
-    return { ...current, lastCheckedAt: checkedAt.toISOString(), lastCheckOk: ok };
+    return {
+      record: { ...current, lastCheckedAt: checkedAt.toISOString(), lastCheckOk: ok },
+      recorded: true,
+    };
   });
 }
 

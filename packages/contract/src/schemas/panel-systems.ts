@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isoDatetimeSchema, positiveIdSchema } from "../common";
 
-// Closed lists: docs/WRITING.md, section 4.4.
+// Closed lists and the lifecycle: docs/adr/0016-panel-systems.md.
 export const PANEL_SYSTEM_TYPES = [
   "gitlab",
   "github",
@@ -64,7 +64,7 @@ export const panelSystemSchema = z.strictObject({
   reconcileCeiling: panelSystemCeilingSchema,
   connection: panelConnectionSchema,
   scope: panelScopeSchema.nullable(),
-  credentialKeys: z.array(credentialKeySchema),
+  credentialRefs: panelSecretRefsSchema,
   lastCheckedAt: isoDatetimeSchema.nullable(),
   lastCheckOk: z.boolean().nullable(),
 });

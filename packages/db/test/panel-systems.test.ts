@@ -59,6 +59,29 @@ describe("030_panel_systems migration", () => {
     return row;
   }
 
+  async function insertRow(
+    table: string,
+    values: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const columns = Object.keys(values);
+    const result = await sql<Record<string, unknown>>`
+      INSERT INTO ${sql.ref(table)} (${sql.join(
+        columns.map((column) => sql.ref(column)),
+        sql`, `,
+      )})
+      VALUES (${sql.join(
+        columns.map((column) => sql.val(values[column])),
+        sql`, `,
+      )})
+      RETURNING *
+    `.execute(tdb.appDb);
+    const row = result.rows[0];
+    if (!row) throw new Error(`${table} row was not returned`);
+    return row;
+  }
+
+  const idOf = (row: Record<string, unknown>): string => String(row.id);
+
   const updateSystem = (id: string, values: Record<string, unknown>) =>
     sql`UPDATE target_system SET ${assignments(values)} WHERE id = ${id}`.execute(tdb.appDb);
 
@@ -148,6 +171,11 @@ describe("030_panel_systems migration", () => {
     [{ panel_secret_refs_json: null }, "target_system_panel_shape_check"],
     [{ last_checked_at: new Date(), last_check_ok: null }, "target_system_panel_shape_check"],
     [{ last_checked_at: null, last_check_ok: false }, "target_system_panel_shape_check"],
+    [{ panel_status: "enabled" }, "target_system_panel_shape_check"],
+    [
+      { panel_status: "enabled", last_checked_at: null, last_check_ok: null },
+      "target_system_panel_shape_check",
+    ],
   ])("refuses the panel row %j", async (patch, constraint) => {
     const error = await insertSystem(tdb.ownerDb, { ...panelSystem(), ...patch }).catch(
       (e: unknown) => e,
@@ -162,6 +190,7 @@ describe("030_panel_systems migration", () => {
     [{ source: "config" }, "target_system_panel_shape_check"],
     [{ last_checked_at: new Date() }, "target_system_panel_shape_check"],
     [{ last_check_ok: false }, "target_system_panel_shape_check"],
+    [{ panel_status: "enabled" }, "target_system_panel_shape_check"],
   ])("refuses the direct update %j", async (patch, constraint) => {
     const { id } = await insertSystem(tdb.appDb, panelSystem());
     const error = await updateSystem(id, patch).catch((e: unknown) => e);
@@ -179,6 +208,223 @@ describe("030_panel_systems migration", () => {
       reconcile_ceiling: "observe",
       last_check_ok: false,
     });
+  });
+
+  it("rolls back 030 with everything that belongs to a panel system and keeps configuration data", async () => {
+    const dependentTables = [
+      "system_owner",
+      "entitlement",
+      "entitlement_owner",
+      "entitlement_cover",
+      "request_item",
+      "approval",
+      "access_grant",
+      "external_account",
+      "external_object",
+      "reconcile_run",
+      "drift_event",
+      "outbox_task",
+      "vpn_device",
+      "vpn_profile_pickup",
+      "ssh_certificate",
+      "ssh_certificate_grant",
+    ];
+    const countRows = async (table: string): Promise<number> => {
+      const result = await sql<{ n: number }>`
+        SELECT count(*)::int AS n FROM ${sql.ref(table)}
+      `.execute(tdb.appDb);
+      return Number(result.rows[0]?.n ?? -1);
+    };
+    const entitlementRef = (code: string) => JSON.stringify({ object: `/${code}` });
+
+    // One system of each source gets the same rows, so each table must keep exactly half.
+    async function seedEverything(systemId: string, tag: string, serial: number): Promise<void> {
+      const person = await insertRow("person", {
+        login: `${tag}-holder`,
+        full_name: "Holder",
+        kind: "employee",
+        status: "active",
+      });
+      const devs = await insertRow("entitlement", {
+        system_id: systemId,
+        code: `${tag}-devs`,
+        name: "Devs",
+        external_ref: entitlementRef(`${tag}-devs`),
+      });
+      const qa = await insertRow("entitlement", {
+        system_id: systemId,
+        code: `${tag}-qa`,
+        name: "QA",
+        external_ref: entitlementRef(`${tag}-qa`),
+      });
+      await insertRow("system_owner", { system_id: systemId, person_id: idOf(person) });
+      await insertRow("entitlement_owner", { entitlement_id: idOf(devs), person_id: idOf(person) });
+      await insertRow("entitlement_cover", {
+        entitlement_id: idOf(devs),
+        covered_id: idOf(qa),
+        mode: "add",
+      });
+      const request = await insertRow("request", {
+        kind: "access",
+        author_id: idOf(person),
+        beneficiary_id: idOf(person),
+        justification: `seed ${tag}`,
+      });
+      const item = await insertRow("request_item", {
+        request_id: idOf(request),
+        entitlement_id: idOf(devs),
+        status: "pending",
+      });
+      await insertRow("approval", {
+        request_item_id: idOf(item),
+        approver_id: idOf(person),
+        decision: "approved",
+      });
+      const grant = await insertRow("access_grant", {
+        person_id: idOf(person),
+        entitlement_id: idOf(devs),
+        request_item_id: idOf(item),
+        origin: "request",
+        status: "active",
+      });
+      const extension = await insertRow("request", {
+        kind: "access",
+        author_id: idOf(person),
+        beneficiary_id: idOf(person),
+        justification: `extend ${tag}`,
+      });
+      await insertRow("request_item", {
+        request_id: idOf(extension),
+        entitlement_id: idOf(devs),
+        kind: "extension",
+        grant_id: idOf(grant),
+        status: "pending",
+      });
+      const account = await insertRow("external_account", {
+        system_id: systemId,
+        external_id: `account-${tag}`,
+      });
+      await insertRow("external_object", {
+        system_id: systemId,
+        kind: "group",
+        external_id: `group-${tag}`,
+      });
+      const run = await insertRow("reconcile_run", {
+        system_id: systemId,
+        status: "done",
+        ceiling: "observe",
+      });
+      const missing = await insertRow("drift_event", {
+        run_id: idOf(run),
+        entitlement_id: idOf(devs),
+        kind: "missing",
+        grant_id: idOf(grant),
+      });
+      await insertRow("drift_event", {
+        run_id: idOf(run),
+        entitlement_id: idOf(devs),
+        kind: "extra",
+        external_account_id: idOf(account),
+        resolved_at: new Date(),
+        resolution: "enforced",
+      });
+      const checkTask = await insertRow("outbox_task", {
+        operation: "check_connection",
+        system_id: systemId,
+        idempotency_key: `${tag}-check`,
+        status: "done",
+      });
+      await insertRow("outbox_task", {
+        operation: "sync_grant",
+        grant_id: idOf(grant),
+        idempotency_key: `${tag}-sync`,
+      });
+      await insertRow("outbox_task", {
+        operation: "apply_entitlement",
+        entitlement_id: idOf(qa),
+        idempotency_key: `${tag}-apply`,
+      });
+      await insertRow("outbox_task", {
+        operation: "resolve_drift",
+        drift_event_id: idOf(missing),
+        idempotency_key: `${tag}-drift`,
+      });
+      const device = await insertRow("vpn_device", {
+        grant_id: idOf(grant),
+        person_id: idOf(person),
+        system_id: systemId,
+        endpoint: "office",
+        protocol: "openvpn",
+        name: `laptop-${tag}`,
+        origin: "imported",
+        cert_serial: `${serial}`,
+        cert_not_after: new Date("2027-01-01T00:00:00.000Z"),
+        cert_issuer: "seed-ca",
+      });
+      await insertRow("vpn_profile_pickup", {
+        device_id: idOf(device),
+        person_id: idOf(person),
+        sealed: Buffer.alloc(1150),
+        expires_at: new Date("2027-01-01T00:00:00.000Z"),
+      });
+      await insertRow("ssh_certificate", {
+        serial,
+        system_id: systemId,
+        person_id: idOf(person),
+        task_id: idOf(checkTask),
+        ca_fingerprint: "seed-ca",
+        key_type: "ssh-ed25519",
+        key_fingerprint: `key-${tag}`,
+        public_key: "seed public key",
+        principals: ["dev"],
+        key_id: `seed-${tag}`,
+        valid_after: new Date("2026-06-01T00:00:00.000Z"),
+        valid_before: new Date("2027-01-01T00:00:00.000Z"),
+        certificate: "seed certificate",
+        issued_at: new Date("2026-06-01T00:00:00.000Z"),
+      });
+      await insertRow("ssh_certificate_grant", { serial, grant_id: idOf(grant) });
+    }
+
+    const panel = await insertSystem(tdb.appDb, {
+      ...panelSystem(),
+      code: "panel-graph",
+      panel_status: "enabled",
+      last_checked_at: new Date(),
+      last_check_ok: true,
+    });
+    const config = await insertSystem(tdb.appDb, {
+      code: "config-graph",
+      name: "Config graph",
+      connector_type: "keycloak",
+      mark: 5,
+    });
+    await seedEverything(panel.id, "p", 910_001);
+    await seedEverything(config.id, "c", 910_002);
+
+    const before = new Map<string, number>();
+    for (const table of dependentTables) {
+      before.set(table, await countRows(table));
+    }
+
+    await tdb.ownerDb.transaction().execute((trx) => down(trx));
+    try {
+      for (const table of dependentTables) {
+        const remaining = await countRows(table);
+        expect([table, remaining]).toEqual([table, (before.get(table) ?? -1) / 2]);
+      }
+      const tasks = await sql<{ idempotency_key: string }>`
+        SELECT idempotency_key FROM outbox_task WHERE idempotency_key IN ('p-check', 'c-check')
+      `.execute(tdb.appDb);
+      expect(tasks.rows.map((row) => row.idempotency_key)).toEqual(["c-check"]);
+      const systems = await sql<{ code: string }>`
+        SELECT code FROM target_system WHERE id IN (${panel.id}, ${config.id})
+      `.execute(tdb.appDb);
+      expect(systems.rows.map((row) => row.code)).toEqual(["config-graph"]);
+    } finally {
+      await tdb.ownerDb.transaction().execute((trx) => up(trx));
+    }
+    expect(await selectSystem(config.id)).toMatchObject({ source: "config" });
   });
 
   it("rolls back 030 by dropping panel systems and restores the columns on the next up", async () => {

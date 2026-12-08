@@ -100,6 +100,21 @@ describe("panel system host validator", () => {
     ).toBe(false);
     expect(normalizePanelSystemHost(value)).toBeNull();
   });
+  it.each([
+    "https://0x7f.0.0.1..",
+    "https://0x7f.1..",
+    "0x7f.0.0.1..",
+    "https://gitlab.example.com..",
+    "https://gitlab.1..",
+    "https://@example.com",
+    "https://:@example.com",
+    "https://gitlab.example.com\\@evil.com",
+    "https:///gitlab.example.com",
+    "https://gitlab.example.com\\x",
+  ])("refuses the address %j that the URL parser would normalize away", (value) => {
+    expect(isHostAllowedByPanelSystems(value, ["gitlab.example.com", "example.com"])).toBe(false);
+    expect(normalizePanelSystemHost(value)).toBeNull();
+  });
 });
 
 describe("panel systems", () => {
@@ -129,6 +144,21 @@ describe("panel systems", () => {
     actor: Actor | null = admin,
     settings: PanelSystemsSettings = SETTINGS,
   ) => createPanelSystem(db, actor, settings, input, { clock });
+
+  const checkedFields = (record: PanelSystemRecord) => ({
+    connection: record.connection,
+    scope: record.scope,
+    credentialRefs: record.credentialRefs,
+  });
+
+  // A connection check runs on the fields that were read before it started.
+  const check = async (id: number, ok: boolean, startedFrom?: PanelSystemRecord) => {
+    const record = startedFrom ?? (await getPanelSystem(db, id));
+    if (!record) {
+      throw new Error(`Panel system ${id} not found`);
+    }
+    return recordPanelSystemCheck(db, id, checkedFields(record), ok, { clock });
+  };
 
   const auditRows = async (objectId: number): Promise<AuditRow[]> => {
     const rows = await db
@@ -439,7 +469,7 @@ describe("panel systems", () => {
     expect(early.code).toBe("conflict");
 
     clock.advanceBy(60_000);
-    const failed = await recordPanelSystemCheck(db, system.id, false, { clock });
+    const failed = (await check(system.id, false)).record;
     expect(failed).toMatchObject({
       status: "draft",
       lastCheckOk: false,
@@ -450,7 +480,7 @@ describe("panel systems", () => {
     ).toMatchObject({ code: "conflict" });
 
     clock.advanceBy(60_000);
-    await recordPanelSystemCheck(db, system.id, true, { clock });
+    expect((await check(system.id, true)).recorded).toBe(true);
     const enabled = await enablePanelSystem(db, admin, SETTINGS, system.id, { clock });
     expect(enabled).toMatchObject({
       status: "enabled",
@@ -572,13 +602,14 @@ describe("panel systems", () => {
   });
 
   it("keeps a failed check on an enabled system and disables it on request", async () => {
-    await recordPanelSystemCheck(db, system.id, true, { clock });
+    expect((await check(system.id, true)).recorded).toBe(true);
     const enabled = await enablePanelSystem(db, admin, SETTINGS, system.id, { clock });
     expect(enabled.status).toBe("enabled");
 
     clock.advanceBy(60_000);
-    const failedAgain = await recordPanelSystemCheck(db, system.id, false, { clock });
-    expect(failedAgain).toMatchObject({ status: "enabled", lastCheckOk: false });
+    const failedAgain = await check(system.id, false);
+    expect(failedAgain).toMatchObject({ recorded: true });
+    expect(failedAgain.record).toMatchObject({ status: "enabled", lastCheckOk: false });
 
     const disabled = await disablePanelSystem(db, admin, system.id, { clock });
     expect(disabled).toMatchObject({ status: "disabled", lastCheckOk: false });
@@ -592,7 +623,7 @@ describe("panel systems", () => {
   });
 
   it("lets a system be disabled while panel systems are off and enabled again afterwards", async () => {
-    await recordPanelSystemCheck(db, system.id, true, { clock });
+    expect((await check(system.id, true)).recorded).toBe(true);
     await enablePanelSystem(db, admin, SETTINGS, system.id, { clock });
     const off = { ...SETTINGS, enabled: false };
     expect((await disablePanelSystem(db, admin, system.id, { clock })).status).toBe("disabled");
@@ -612,12 +643,188 @@ describe("panel systems", () => {
       () => enablePanelSystem(db, admin, SETTINGS, configSystemId, { clock }),
       () => updatePanelSystem(db, admin, SETTINGS, configSystemId, { name: "Nope" }, { clock }),
       () => disablePanelSystem(db, admin, configSystemId, { clock }),
-      () => recordPanelSystemCheck(db, configSystemId, true, { clock }),
+      () =>
+        recordPanelSystemCheck(
+          db,
+          configSystemId,
+          { connection: {}, scope: null, credentialRefs: {} },
+          true,
+          { clock },
+        ),
     ]) {
       expect(await refusal(run())).toMatchObject({ code: "not_found" });
     }
     expect((await auditRows(configSystemId)).length).toBe(0);
   });
+
+  it("refuses a scope passed inside the connection", async () => {
+    const error = await refusal(
+      create({
+        ...gitlab,
+        code: "nested-scope",
+        connection: { baseUrl: "https://gitlab.example.com", scope: { groups: ["sneaky"] } },
+      }),
+    );
+    expect(error.code).toBe("validation");
+    expect(error.details?.issues?.[0]?.path).toBe("connection.scope");
+
+    const current = (await getPanelSystem(db, system.id)) as PanelSystemRecord;
+    const nested = await refusal(
+      updatePanelSystem(
+        db,
+        admin,
+        SETTINGS,
+        system.id,
+        {
+          connection: { baseUrl: "https://team.example.com", scope: { groups: ["sneaky"] } },
+          scope: null,
+        },
+        { clock },
+      ),
+    );
+    expect(nested.code).toBe("validation");
+    expect(nested.details?.issues?.[0]?.path).toBe("connection.scope");
+    expect(await getPanelSystem(db, system.id)).toEqual(current);
+  });
+
+  it("re-checks the stored addresses when the allowlist narrowed", async () => {
+    const legacy = { enabled: true, allowedHosts: ["legacy.example.com"] };
+    const created = await create(
+      {
+        ...gitlab,
+        code: "legacy-gitlab",
+        connection: { baseUrl: "https://legacy.example.com" },
+      },
+      admin,
+      legacy,
+    );
+    await check(created.id, true);
+    const saved = await getPanelSystem(db, created.id);
+    const narrowed = { enabled: true, allowedHosts: ["corp.example.net"] };
+    const raised = await refusal(
+      updatePanelSystem(
+        db,
+        admin,
+        narrowed,
+        created.id,
+        { reconcileCeiling: "observe" },
+        { clock },
+      ),
+    );
+    expect(raised.code).toBe("validation");
+    expect(raised.details?.issues?.[0]?.path).toBe("connection.baseUrl");
+    const enabled = await refusal(enablePanelSystem(db, admin, narrowed, created.id, { clock }));
+    expect(enabled.code).toBe("validation");
+    expect(enabled.details?.issues?.[0]?.path).toBe("connection.baseUrl");
+    expect(await getPanelSystem(db, created.id)).toEqual(saved);
+    expect(saved).toMatchObject({ status: "draft", lastCheckOk: true });
+
+    const raisedLater = await updatePanelSystem(
+      db,
+      admin,
+      legacy,
+      created.id,
+      { reconcileCeiling: "observe" },
+      { clock },
+    );
+    expect(raisedLater.reconcileCeiling).toBe("observe");
+    expect((await enablePanelSystem(db, admin, legacy, created.id, { clock })).status).toBe(
+      "enabled",
+    );
+  });
+
+  it("does not let a stale check approve a draft that changed meanwhile", async () => {
+    const created = await create({
+      ...gitlab,
+      code: "raced-gitlab",
+      connection: { baseUrl: "https://gitlab.example.com" },
+    });
+    const startedFrom = (await getPanelSystem(db, created.id)) as PanelSystemRecord;
+
+    await updatePanelSystem(
+      db,
+      admin,
+      SETTINGS,
+      created.id,
+      {
+        connection: { baseUrl: "https://team.example.com" },
+        secretRefs: { tokenEnv: "raced-other.token" },
+      },
+      { clock },
+    );
+    const stale = await check(created.id, true, startedFrom);
+    expect(stale.recorded).toBe(false);
+    expect(stale.record).toMatchObject({
+      status: "draft",
+      lastCheckedAt: null,
+      lastCheckOk: null,
+    });
+    expect(
+      await refusal(enablePanelSystem(db, admin, SETTINGS, created.id, { clock })),
+    ).toMatchObject({ code: "conflict" });
+
+    expect((await check(created.id, true)).recorded).toBe(true);
+    expect((await enablePanelSystem(db, admin, SETTINGS, created.id, { clock })).status).toBe(
+      "enabled",
+    );
+  });
+
+  it.each([
+    [
+      "github",
+      { org: "acme", appId: 123456 },
+      { privateKeyEnv: "panel-github.key" },
+      ["api.github.com"],
+      { baseUrl: "https://api.github.com", org: "acme", appId: 123456 },
+    ],
+    [
+      "google-workspace",
+      { domain: "example.com" },
+      { serviceAccountKeyEnv: "panel-google.key" },
+      [],
+      { domain: "example.com" },
+    ],
+    [
+      "tailscale",
+      { oauthClientId: "client-1" },
+      { oauthClientSecretEnv: "panel-tailscale.key" },
+      [],
+      { oauthClientId: "client-1" },
+    ],
+    [
+      "headscale",
+      { baseUrl: "https://headscale.example.net" },
+      { apiKeyEnv: "panel-headscale.key" },
+      ["headscale.example.net"],
+      { baseUrl: "https://headscale.example.net" },
+    ],
+  ] as const)(
+    "creates a %s system and checks its address, default or fixed, against the allowlist",
+    async (type, connection, secretRefs, extraHosts, expectedConnection) => {
+      const input = {
+        ...gitlab,
+        code: `panel-${type}`,
+        type,
+        connection,
+        scope: undefined,
+        secretRefs,
+      };
+      const withHosts = { ...SETTINGS, allowedHosts: [...SETTINGS.allowedHosts, ...extraHosts] };
+      const created = await create(input, admin, withHosts);
+      expect(created).toMatchObject({
+        type,
+        connection: expectedConnection,
+        credentialRefs: secretRefs,
+      });
+      if (extraHosts.length > 0) {
+        const refused = await refusal(
+          create({ ...input, code: `panel-${type}-again` }, admin, SETTINGS),
+        );
+        expect(refused.code).toBe("validation");
+        expect(refused.details?.issues?.[0]?.path).toBe("connection.baseUrl");
+      }
+    },
+  );
 
   it("keeps the credential file name allowlist strict", () => {
     expect(PANEL_SECRET_FILE_NAME_RE.test("gitlab-main.token")).toBe(true);

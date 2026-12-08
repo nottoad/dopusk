@@ -41,13 +41,88 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
           AND jsonb_typeof(panel_secret_refs_json) = 'object'
           AND (panel_scope_json IS NULL OR jsonb_typeof(panel_scope_json) = 'object')
           AND num_nonnulls(last_checked_at, last_check_ok) IN (0, 2)
+          AND (panel_status <> 'enabled' OR last_checked_at IS NOT NULL)
         )
       ) IS TRUE)
   `.execute(db);
 }
 
 export async function down<T>(db: Kysely<T>): Promise<void> {
-  await sql`DELETE FROM target_system WHERE source = 'panel'`.execute(db);
+  // Panel systems are removed with everything that belongs to them. Foreign keys are checked at
+  // the end of the statement, so the circular references between grants, items, tasks and
+  // certificates can be deleted in one pass.
+  await sql`
+    WITH panel_system AS MATERIALIZED (
+      SELECT id FROM target_system WHERE source = 'panel'
+    ),
+    panel_entitlement AS MATERIALIZED (
+      SELECT id FROM entitlement WHERE system_id IN (SELECT id FROM panel_system)
+    ),
+    panel_account AS MATERIALIZED (
+      SELECT id FROM external_account WHERE system_id IN (SELECT id FROM panel_system)
+    ),
+    panel_run AS MATERIALIZED (
+      SELECT id FROM reconcile_run WHERE system_id IN (SELECT id FROM panel_system)
+    ),
+    panel_grant AS MATERIALIZED (
+      SELECT id FROM access_grant WHERE entitlement_id IN (SELECT id FROM panel_entitlement)
+    ),
+    panel_item AS MATERIALIZED (
+      SELECT id FROM request_item WHERE entitlement_id IN (SELECT id FROM panel_entitlement)
+    ),
+    panel_drift AS MATERIALIZED (
+      SELECT id FROM drift_event
+      WHERE run_id IN (SELECT id FROM panel_run)
+        OR entitlement_id IN (SELECT id FROM panel_entitlement)
+        OR external_account_id IN (SELECT id FROM panel_account)
+        OR grant_id IN (SELECT id FROM panel_grant)
+    ),
+    panel_task AS MATERIALIZED (
+      SELECT id FROM outbox_task
+      WHERE system_id IN (SELECT id FROM panel_system)
+        OR entitlement_id IN (SELECT id FROM panel_entitlement)
+        OR grant_id IN (SELECT id FROM panel_grant)
+        OR drift_event_id IN (SELECT id FROM panel_drift)
+    ),
+    panel_certificate AS MATERIALIZED (
+      SELECT serial FROM ssh_certificate
+      WHERE system_id IN (SELECT id FROM panel_system)
+        OR task_id IN (SELECT id FROM panel_task)
+    ),
+    panel_device AS MATERIALIZED (
+      SELECT id FROM vpn_device
+      WHERE system_id IN (SELECT id FROM panel_system)
+        OR grant_id IN (SELECT id FROM panel_grant)
+    ),
+    drop_pickup AS (
+      DELETE FROM vpn_profile_pickup WHERE device_id IN (SELECT id FROM panel_device)
+    ),
+    drop_certificate_grant AS (
+      DELETE FROM ssh_certificate_grant
+      WHERE serial IN (SELECT serial FROM panel_certificate)
+        OR grant_id IN (SELECT id FROM panel_grant)
+    ),
+    drop_certificate AS (
+      DELETE FROM ssh_certificate WHERE serial IN (SELECT serial FROM panel_certificate)
+    ),
+    drop_device AS (DELETE FROM vpn_device WHERE id IN (SELECT id FROM panel_device)),
+    drop_task AS (DELETE FROM outbox_task WHERE id IN (SELECT id FROM panel_task)),
+    drop_drift AS (DELETE FROM drift_event WHERE id IN (SELECT id FROM panel_drift)),
+    drop_item AS (DELETE FROM request_item WHERE id IN (SELECT id FROM panel_item)),
+    drop_grant AS (DELETE FROM access_grant WHERE id IN (SELECT id FROM panel_grant)),
+    drop_object AS (
+      DELETE FROM external_object WHERE system_id IN (SELECT id FROM panel_system)
+    ),
+    drop_run AS (DELETE FROM reconcile_run WHERE id IN (SELECT id FROM panel_run)),
+    drop_account AS (DELETE FROM external_account WHERE id IN (SELECT id FROM panel_account)),
+    drop_entitlement AS (
+      DELETE FROM entitlement WHERE id IN (SELECT id FROM panel_entitlement)
+    ),
+    drop_system AS (
+      DELETE FROM target_system WHERE id IN (SELECT id FROM panel_system) RETURNING id
+    )
+    SELECT count(*) FROM drop_system
+  `.execute(db);
   await sql`
     ALTER TABLE target_system
       DROP CONSTRAINT target_system_panel_shape_check,

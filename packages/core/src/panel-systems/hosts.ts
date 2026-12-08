@@ -5,12 +5,17 @@
 const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4_LITERAL_RE = /^[0-9.]+$/;
 const BARE_HOST_FORBIDDEN_RE = /[:/\\@?#[\]]/;
+const HTTPS_PREFIX_RE = /^https:\/\//i;
+const AUTHORITY_END_RE = /[/?#]/;
+const AUTHORITY_FORBIDDEN_RE = /[@\\]/;
 
 function normalizeHostLabels(host: string): string | null {
   if (host.startsWith("[")) {
     return null;
   }
-  const name = host.replace(/\.+$/, "").toLowerCase();
+  // Only the single trailing dot of a fully qualified name is dropped; a second one leaves an
+  // empty label, which is also where the URL parser stops recognizing IPv4 notation.
+  const name = host.endsWith(".") ? host.slice(0, -1).toLowerCase() : host.toLowerCase();
   if (name.length === 0 || name.length > 253 || IPV4_LITERAL_RE.test(name)) {
     return null;
   }
@@ -21,6 +26,18 @@ function normalizeHostLabels(host: string): string | null {
   return labels.every((label) => HOST_LABEL_RE.test(label)) ? name : null;
 }
 
+// The raw authority is checked before parsing: the URL parser normalizes away empty user info,
+// extra slashes and backslashes that other HTTP clients and proxies read as a different host.
+function hasPlainHttpsAuthority(url: string): boolean {
+  if (!HTTPS_PREFIX_RE.test(url)) {
+    return false;
+  }
+  const rest = url.slice(url.indexOf("//") + 2);
+  const end = rest.search(AUTHORITY_END_RE);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  return authority !== "" && !AUTHORITY_FORBIDDEN_RE.test(authority);
+}
+
 // Canonical host of an HTTPS URL or of a bare host name; null when the address is not acceptable.
 export function normalizePanelSystemHost(urlOrHost: string): string | null {
   if (urlOrHost.length === 0 || urlOrHost.length > 2048 || /[\s\0]/.test(urlOrHost)) {
@@ -29,11 +46,10 @@ export function normalizePanelSystemHost(urlOrHost: string): string | null {
   let host: string;
   try {
     if (urlOrHost.includes("://")) {
-      const url = new URL(urlOrHost);
-      if (url.protocol !== "https:" || url.username !== "" || url.password !== "") {
+      if (!hasPlainHttpsAuthority(urlOrHost)) {
         return null;
       }
-      host = url.hostname;
+      host = new URL(urlOrHost).hostname;
     } else {
       if (BARE_HOST_FORBIDDEN_RE.test(urlOrHost)) {
         return null;
