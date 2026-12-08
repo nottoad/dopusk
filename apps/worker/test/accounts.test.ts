@@ -4154,4 +4154,110 @@ describe("worker ensure_account and disable_account handlers", () => {
     }
     expect(idpConnector.revokeCalls.length).toBe(revokesBefore);
   }, 25_000);
+
+  it("remove_account_access removes direct roles on Keycloak connector and resolves open direct_role drift", async () => {
+    const kcAcc = idpConnector.seedAccount(
+      "unlinked-disabled-direct-role",
+      "unlinked-disabled-direct-role@example.com",
+    );
+    kcAcc.enabled = false;
+    idpConnector.directRoles.set(kcAcc.externalId, ["realm:app-viewer", "client:app:editor"]);
+
+    const kcExt = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: idpSystemId,
+        external_id: kcAcc.externalId,
+        login: kcAcc.login,
+        person_id: null,
+        disabled_at: null,
+        created_by_dopusk: false,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.appDb
+      .insertInto("external_object")
+      .values({
+        system_id: idpSystemId,
+        kind: "account",
+        external_id: kcAcc.externalId,
+        parent_external_id: "",
+        name: kcAcc.login,
+        attrs: {
+          email: "unlinked-disabled-direct-role@example.com",
+          enabled: false,
+          directRoles: ["realm:app-viewer", "client:app:editor"],
+        },
+        seen_at: clock.now(),
+      })
+      .execute();
+
+    const run = await tdb.appDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: idpSystemId,
+        started_at: clock.now(),
+        finished_at: clock.now(),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const directRoleDrift = await tdb.appDb
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        entitlement_id: null,
+        kind: "direct_role",
+        external_account_id: kcExt.id,
+        detected_at: clock.now(),
+        details: JSON.stringify({
+          directRoles: ["realm:app-viewer", "client:app:editor"],
+          catalogRoles: ["realm:app-viewer", "client:app:editor"],
+        }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const task = await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, apiBoss, {
+        operation: "remove_account_access",
+        systemId: idpSystemId,
+        externalAccountId: kcExt.id,
+      }),
+    );
+    const res = await waitForTaskDoneOrFailed(tdb, task.id);
+    expect(res.status).toBe("done");
+    expect(res.result).toEqual({
+      result: "changed",
+      externalId: kcAcc.externalId,
+      removedDirectRoles: ["client:app:editor", "realm:app-viewer"],
+    });
+    expect(idpConnector.directRoles.get(kcAcc.externalId)).toEqual([]);
+
+    const driftAfter = await tdb.appDb
+      .selectFrom("drift_event")
+      .select(["resolution", "resolved_at", "last_error"])
+      .where("id", "=", directRoleDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(driftAfter.resolution).toBe("enforced");
+    expect(driftAfter.resolved_at).not.toBeNull();
+    expect(driftAfter.last_error).toBeNull();
+
+    const driftAudit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.DRIFT_RESOLVED)
+      .where("object_id", "=", directRoleDrift.id)
+      .executeTakeFirstOrThrow();
+    expect(driftAudit.details).toMatchObject({
+      reason: "reconcile_enforced",
+      operation: "remove_account_access",
+      kind: "direct_role",
+      result: "changed",
+      removedDirectRoles: ["client:app:editor", "realm:app-viewer"],
+    });
+  }, 25_000);
 });

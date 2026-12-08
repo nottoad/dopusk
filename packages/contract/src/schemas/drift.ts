@@ -149,6 +149,7 @@ export const reconcileSummaryResponseSchema = z.object({
       snapshotAt: isoDatetimeSchema.nullable(),
       snapshotMissing: z.boolean(),
       openDriftCount: z.number().int().nonnegative(),
+      defaultRoleCatalogRoles: z.array(z.string().min(1)).optional(),
     }),
   ),
   globalCeiling: reconcileCeilingOverrideSchema.optional(),

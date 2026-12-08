@@ -769,6 +769,9 @@ export function createDriftDevHandlers(): HttpHandler[] {
           snapshotAt: sys.code === "grafana" ? staleSnapshot : freshSnapshot,
           snapshotMissing: false,
           openDriftCount,
+          ...(sys.code === "keycloak"
+            ? { defaultRoleCatalogRoles: ["realm:dashboard-editor"] }
+            : {}),
         };
       });
 
@@ -799,7 +802,9 @@ export function createDriftDevHandlers(): HttpHandler[] {
                   ? "object_not_acceptable"
                   : current.kind === "account"
                     ? "account_not_acceptable"
-                    : "missing_not_acceptable",
+                    : current.kind === "direct_role"
+                      ? "direct_role_not_acceptable"
+                      : "missing_not_acceptable",
             },
           },
           { status: 409 },
@@ -833,10 +838,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
           { status: 403 },
         );
       }
-      if (
-        current.kind === "direct_role" ||
-        (current.kind === "account" && current.accountState && !current.accountState.supported)
-      ) {
+      if (current.kind === "account" && current.accountState && !current.accountState.supported) {
         return HttpResponse.json(
           {
             code: "conflict",
@@ -866,7 +868,10 @@ export function createDriftDevHandlers(): HttpHandler[] {
       if (getMockScenario() !== "default") return undefined;
       const accountId = Number(params.id);
       const openExtra = driftItems.filter(
-        (item) => item.kind === "extra" && !item.resolution && item.account?.id === accountId,
+        (item) =>
+          (item.kind === "extra" || item.kind === "direct_role") &&
+          !item.resolution &&
+          item.account?.id === accountId,
       );
       if (openExtra.some((item) => item.isOwnAccount)) {
         return HttpResponse.json(
@@ -950,7 +955,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
           const matchesAccount =
             entry.operation === "remove_account_access" &&
             entry.accountId !== undefined &&
-            item.kind === "extra" &&
+            (item.kind === "extra" || item.kind === "direct_role") &&
             !item.resolution &&
             item.account?.id === entry.accountId;
           if (!matchesDrift && !matchesAccount) {

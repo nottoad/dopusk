@@ -178,6 +178,7 @@ export const WRITING_REASON_CODES = {
     "missing_not_acceptable",
     "object_not_acceptable",
     "account_not_acceptable",
+    "direct_role_not_acceptable",
     "apply_not_supported",
     "account_action_not_supported",
     "level_not_allowed",

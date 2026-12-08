@@ -4,10 +4,13 @@ import { createGitLabConnector } from "@dopusk/connector-gitlab";
 import { createGitLabStub } from "@dopusk/connector-gitlab/testing";
 import type {
   Connector,
+  ConnectorAccount,
+  DirectRoleRemovalRemaining,
   ExternalMember,
   ExternalRef,
   GrantOptions,
   MutationResult,
+  TargetedDirectRoleRemovalResult,
 } from "@dopusk/connector-kit";
 import { FakeConnector, type FakeConnectorOptions } from "@dopusk/connector-kit/testing";
 import {
@@ -3231,6 +3234,461 @@ describe("worker reconcile enforcement", () => {
           rows.every((row) => row.resolved_at === null && row.last_error === "protected_account")
         );
       });
+    } finally {
+      await worker.stop();
+    }
+  }, 60_000);
+
+  it("resolve_drift enforces kind=direct_role, handles retries and unmanaged_access, skips observe automatic runs, and refuses protected/admin/ignored accounts", async () => {
+    class DirectRoleEnforceStub extends EnforceConnector {
+      readonly directRolesByUser = new Map<string, Set<string>>();
+      readonly removeDirectRoleCalls: Array<{
+        externalId: string;
+        roleKeys: readonly string[];
+      }> = [];
+      nextRemaining: DirectRoleRemovalRemaining[] = [];
+      nextHasRetryable = false;
+
+      async removeDirectRoles(
+        account: ConnectorAccount,
+        roleKeys: readonly string[],
+      ): Promise<TargetedDirectRoleRemovalResult> {
+        this.removeDirectRoleCalls.push({ externalId: account.externalId, roleKeys });
+        if (this.nextRemaining.length > 0) {
+          const remaining = [...this.nextRemaining];
+          const hasRetry = this.nextHasRetryable;
+          this.nextRemaining = [];
+          this.nextHasRetryable = false;
+          return {
+            result: "already",
+            removedDirectRoles: [],
+            remainingDirectRoles: remaining,
+            hasRetryableFailure: hasRetry,
+          };
+        }
+        const current = this.directRolesByUser.get(account.externalId) ?? new Set<string>();
+        const removed: string[] = [];
+        for (const key of roleKeys) {
+          if (current.delete(key)) {
+            removed.push(key);
+          }
+        }
+        return {
+          result: removed.length > 0 ? "changed" : "already",
+          removedDirectRoles: removed.sort(),
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        };
+      }
+    }
+
+    const kcYaml = [
+      "app:",
+      "  baseUrl: https://dopusk.example.com",
+      "auth:",
+      "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+      "  identitySystem: kc-enforce",
+      "systems:",
+      "  - code: kc-enforce",
+      "    name: KC Enforce",
+      "    type: keycloak",
+      "    reconcileCeiling: enforce",
+      "    connection:",
+      "      baseUrl: https://idp.example.com",
+      "      realm: main",
+      "      clientId: dopusk-service",
+      "      protectedAccounts: [kc.cfg.prot]",
+      "      import:",
+      "        excludeAccounts: [kc.excluded]",
+      "    secrets:",
+      "      clientSecret: KC_CLIENT_SECRET",
+      "  - code: kc-observe",
+      "    name: KC Observe",
+      "    type: keycloak",
+      "    reconcileCeiling: observe",
+      "    connection:",
+      "      baseUrl: https://idp.example.com",
+      "      realm: obs",
+      "      clientId: dopusk-service",
+      "    secrets:",
+      "      clientSecret: KC_CLIENT_SECRET",
+      "  - code: kc-ignore",
+      "    name: KC Ignore",
+      "    type: keycloak",
+      "    reconcileCeiling: enforce",
+      "    connection:",
+      "      baseUrl: https://idp.example.com",
+      "      realm: ign",
+      "      clientId: dopusk-service",
+      "      directRoles:",
+      "        mode: ignore",
+      "    secrets:",
+      "      clientSecret: KC_CLIENT_SECRET",
+    ].join("\n");
+
+    const kcConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "kc-enforce",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+        KC_CLIENT_SECRET: "kc-secret",
+      },
+      { profile: "worker", yaml: kcYaml },
+    );
+    await syncTargetSystems(tdb.ownerDb, kcConfig.systems);
+    const sysRows = await tdb.ownerDb
+      .selectFrom("target_system")
+      .select(["id", "code"])
+      .where("code", "in", ["kc-enforce", "kc-observe", "kc-ignore"])
+      .execute();
+    const sysIdByCode = new Map(sysRows.map((row) => [row.code, row.id]));
+    const getSysId = (code: string): string => {
+      const id = sysIdByCode.get(code);
+      if (!id) throw new Error(`Missing system ${code}`);
+      return id;
+    };
+    const kcEnforceId = getSysId("kc-enforce");
+    const kcObserveId = getSysId("kc-observe");
+    const kcIgnoreId = getSysId("kc-ignore");
+
+    const [enforceRun, observeRun, ignoreRun] = await Promise.all([
+      tdb.ownerDb
+        .insertInto("reconcile_run")
+        .values({
+          system_id: kcEnforceId,
+          started_at: clock.now(),
+          status: "done",
+          ceiling: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+      tdb.ownerDb
+        .insertInto("reconcile_run")
+        .values({
+          system_id: kcObserveId,
+          started_at: clock.now(),
+          status: "done",
+          ceiling: "observe",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+      tdb.ownerDb
+        .insertInto("reconcile_run")
+        .values({
+          system_id: kcIgnoreId,
+          started_at: clock.now(),
+          status: "done",
+          ceiling: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+    ]);
+
+    const alice = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "kc.alice",
+        full_name: "KC Alice",
+        email: "kc.alice@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const activeAdminPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "kc.panel.admin",
+        full_name: "KC Panel Admin",
+        email: "admin@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("auth_user")
+      .values({
+        id: "kc-panel-admin-auth",
+        name: "KC Panel Admin",
+        email: "admin@example.com",
+        role: "admin",
+        person_id: activeAdminPerson.id,
+        locale: "en",
+      })
+      .execute();
+
+    const seedDirectRoleDrift = async (input: {
+      systemId: string;
+      runId: string;
+      externalId: string;
+      login: string;
+      personId: string | null;
+      roles: string[];
+      snapshotAttrs?: Record<string, unknown>;
+    }) => {
+      const acc = await tdb.ownerDb
+        .insertInto("external_account")
+        .values({
+          system_id: input.systemId,
+          external_id: input.externalId,
+          login: input.login,
+          person_id: input.personId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      if (input.snapshotAttrs) {
+        await tdb.ownerDb
+          .insertInto("external_object")
+          .values({
+            system_id: input.systemId,
+            kind: "account",
+            parent_external_id: "",
+            external_id: input.externalId,
+            name: input.login,
+            attrs: JSON.stringify(input.snapshotAttrs),
+            seen_at: clock.now(),
+          })
+          .execute();
+      }
+      const drift = await tdb.ownerDb
+        .insertInto("drift_event")
+        .values({
+          run_id: input.runId,
+          entitlement_id: null,
+          kind: "direct_role",
+          external_account_id: acc.id,
+          details: JSON.stringify({
+            directRoles: input.roles,
+            catalogRoles: input.roles,
+          }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { accountId: acc.id, driftId: drift.id };
+    };
+
+    const aliceDrift = await seedDirectRoleDrift({
+      systemId: kcEnforceId,
+      runId: enforceRun.id,
+      externalId: "u-kc-alice",
+      login: "kc.alice",
+      personId: alice.id,
+      roles: ["realm:app-viewer", "realm:ops-bundle"],
+      snapshotAttrs: { email: "kc.alice@example.com", enabled: true },
+    });
+    const permDrift = await seedDirectRoleDrift({
+      systemId: kcEnforceId,
+      runId: enforceRun.id,
+      externalId: "u-kc-perm",
+      login: "kc.perm",
+      personId: null,
+      roles: ["realm:app-viewer"],
+    });
+    const protDrift = await seedDirectRoleDrift({
+      systemId: kcEnforceId,
+      runId: enforceRun.id,
+      externalId: "u-kc-prot",
+      login: "kc.cfg.prot",
+      personId: null,
+      roles: ["realm:app-viewer"],
+    });
+    const exclDrift = await seedDirectRoleDrift({
+      systemId: kcEnforceId,
+      runId: enforceRun.id,
+      externalId: "u-kc-excl",
+      login: "kc.excluded",
+      personId: null,
+      roles: ["realm:app-viewer"],
+    });
+    const adminEmailDrift = await seedDirectRoleDrift({
+      systemId: kcEnforceId,
+      runId: enforceRun.id,
+      externalId: "u-kc-admin-email",
+      login: "kc.admin.alias",
+      personId: null,
+      roles: ["realm:app-viewer"],
+      snapshotAttrs: { email: "ADMIN@EXAMPLE.COM", enabled: true },
+    });
+    const observeDrift = await seedDirectRoleDrift({
+      systemId: kcObserveId,
+      runId: observeRun.id,
+      externalId: "u-kc-obs",
+      login: "kc.obs",
+      personId: null,
+      roles: ["realm:app-viewer"],
+    });
+    const ignoreDrift = await seedDirectRoleDrift({
+      systemId: kcIgnoreId,
+      runId: ignoreRun.id,
+      externalId: "u-kc-ign",
+      login: "kc.ign",
+      personId: null,
+      roles: ["realm:app-viewer"],
+    });
+
+    const kcStub = new DirectRoleEnforceStub({});
+    kcStub.directRolesByUser.set(
+      "u-kc-alice",
+      new Set(["realm:app-viewer", "realm:ops-bundle", "realm:non-catalog"]),
+    );
+    kcStub.directRolesByUser.set("u-kc-obs", new Set(["realm:app-viewer"]));
+
+    // 1. Retryable failure on first attempt, then full removal on retry.
+    kcStub.nextRemaining = [{ role: "realm:app-viewer", reason: "system_unavailable" }];
+    kcStub.nextHasRetryable = true;
+
+    const worker = await startTestWorker(kcConfig, {
+      "kc-enforce": kcStub,
+      "kc-observe": kcStub,
+      "kc-ignore": kcStub,
+    });
+
+    try {
+      const aliceTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: aliceDrift.driftId,
+          requestedBy: null,
+          retryLimit: 3,
+          retryDelaySeconds: 1,
+        }),
+      );
+      const aliceDone = await waitForTask(tdb, Number(aliceTask.id), 25_000);
+      expect(aliceDone.status).toBe("done");
+      expect(aliceDone.attempts).toBeGreaterThanOrEqual(2);
+      expect(kcStub.directRolesByUser.get("u-kc-alice")).toEqual(new Set(["realm:non-catalog"]));
+
+      const aliceDriftRow = await tdb.appDb
+        .selectFrom("drift_event")
+        .select(["resolved_at", "resolution", "last_error"])
+        .where("id", "=", aliceDrift.driftId)
+        .executeTakeFirstOrThrow();
+      expect(aliceDriftRow).toMatchObject({
+        resolution: "enforced",
+        last_error: null,
+      });
+      expect(aliceDriftRow.resolved_at).not.toBeNull();
+
+      const resolvedAudit = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("action", "=", AUDIT_ACTION.DRIFT_RESOLVED)
+        .where("object_id", "=", aliceDrift.driftId)
+        .executeTakeFirstOrThrow();
+      expect(resolvedAudit.details).toMatchObject({
+        reason: "reconcile_enforced",
+        kind: "direct_role",
+        result: "changed",
+        removedDirectRoles: ["realm:app-viewer", "realm:ops-bundle"],
+      });
+
+      const connOpAudit = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+        .where("object_id", "=", aliceDrift.accountId)
+        .executeTakeFirstOrThrow();
+      expect(connOpAudit.details).toMatchObject({
+        operation: "resolve_drift",
+        kind: "direct_role",
+        result: "changed",
+        removedDirectRoles: ["realm:app-viewer", "realm:ops-bundle"],
+      });
+
+      // 2. Permanent unmanaged_access sets last_error without resolving.
+      kcStub.nextRemaining = [{ role: "realm:app-viewer", reason: "unmanaged_access" }];
+      kcStub.nextHasRetryable = false;
+      const permTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: permDrift.driftId,
+          requestedBy: adminActor.personId,
+        }),
+      );
+      const permRes = await waitForTask(tdb, Number(permTask.id));
+      expect(permRes.status).toBe("failed");
+      await waitUntil(async () => {
+        const row = await tdb.appDb
+          .selectFrom("drift_event")
+          .select(["resolved_at", "last_error"])
+          .where("id", "=", permDrift.driftId)
+          .executeTakeFirstOrThrow();
+        return row.resolved_at === null && row.last_error === "unmanaged_access";
+      });
+
+      // 3. Protected / excluded / admin email fail closed without calling connector.
+      const callsBeforeProtected = kcStub.removeDirectRoleCalls.length;
+      const [protTask, exclTask, adminEmailTask] = await tdb.appDb
+        .transaction()
+        .execute(async (trx) => [
+          await enqueueOutboxTask(trx, apiBoss, {
+            operation: "resolve_drift",
+            driftEventId: protDrift.driftId,
+            requestedBy: adminActor.personId,
+          }),
+          await enqueueOutboxTask(trx, apiBoss, {
+            operation: "resolve_drift",
+            driftEventId: exclDrift.driftId,
+            requestedBy: adminActor.personId,
+          }),
+          await enqueueOutboxTask(trx, apiBoss, {
+            operation: "resolve_drift",
+            driftEventId: adminEmailDrift.driftId,
+            requestedBy: adminActor.personId,
+          }),
+        ]);
+      for (const task of [protTask, exclTask, adminEmailTask]) {
+        const res = await waitForTask(tdb, Number(task.id));
+        expect(res.status).toBe("failed");
+        expect(res.last_error).toContain("protected");
+      }
+      expect(kcStub.removeDirectRoleCalls.length).toBe(callsBeforeProtected);
+
+      // 4. Observe system: automatic task skips with DRIFT_ENFORCE_SKIPPED, while manual runs.
+      const autoObsTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: observeDrift.driftId,
+          requestedBy: null,
+        }),
+      );
+      const autoObsRes = await waitForTask(tdb, Number(autoObsTask.id));
+      expect(autoObsRes.status).toBe("done");
+      expect(autoObsRes.result).toMatchObject({ status: "skipped", result: "noop" });
+
+      const manualObsTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: observeDrift.driftId,
+          requestedBy: adminActor.personId,
+        }),
+      );
+      const manualObsRes = await waitForTask(tdb, Number(manualObsTask.id));
+      expect(manualObsRes.status).toBe("done");
+      expect(manualObsRes.result).toMatchObject({
+        status: "enforced",
+        result: "changed",
+        removedDirectRoles: ["realm:app-viewer"],
+      });
+
+      // 5. directRoles.mode = "ignore": automatic task skips cleanly without calling connector.
+      const callsBeforeIgnore = kcStub.removeDirectRoleCalls.length;
+      const ignTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId: ignoreDrift.driftId,
+          requestedBy: null,
+        }),
+      );
+      const ignRes = await waitForTask(tdb, Number(ignTask.id));
+      expect(ignRes.status).toBe("done");
+      expect(ignRes.result).toMatchObject({
+        status: "skipped",
+        reason: "direct_roles_ignored",
+      });
+      expect(kcStub.removeDirectRoleCalls.length).toBe(callsBeforeIgnore);
     } finally {
       await worker.stop();
     }

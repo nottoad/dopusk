@@ -1,5 +1,9 @@
 import { type AppConfig, normalizeEmail, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
+  KEYCLOAK_CONNECTOR_TYPE,
+  keycloakDirectRolesSchema,
+} from "@dopusk/connector-keycloak/schema";
+import {
   CONNECTOR_ERROR_REASONS,
   type Connector,
   type ConnectorAccount,
@@ -1732,12 +1736,12 @@ export function registerAccountHandlers(
         committedTrx = trx;
         const now = ctx.clock.now();
 
-        // Lock open extra drift rows before external_account to match drift lock order.
+        // Lock open extra and direct_role drift rows before external_account to match drift lock order.
         const openDrifts = await trx
           .selectFrom("drift_event")
-          .select(["id", "entitlement_id"])
+          .select(["id", "kind", "entitlement_id"])
           .where("external_account_id", "=", externalAccountId)
-          .where("kind", "=", "extra")
+          .where("kind", "in", ["extra", "direct_role"])
           .where("resolved_at", "is", null)
           .orderBy("id", "asc")
           .forUpdate()
@@ -1819,6 +1823,22 @@ export function registerAccountHandlers(
           ...(account.login !== null ? { login: account.login } : {}),
         };
         const priorRemoved = extractOffboardingMembershipResult(task.result).removedMemberships;
+        const priorRemovedDirectRoles = extractOffboardingDirectRoleResult(
+          task.result,
+        ).removedDirectRoles;
+        const directRoles = await removeAccountDirectRoles({
+          connector,
+          account: connectorAccount,
+          systemCode,
+          secretValues,
+          onSecretRejected: deps.onSecretRejected,
+        });
+        if (directRoles.error?.code === "protected_account") {
+          throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+            code: "protected_account",
+          });
+        }
+
         const cleanup = await cleanupAccountSnapshotMemberships({
           trx,
           systemId,
@@ -1838,16 +1858,25 @@ export function registerAccountHandlers(
         }
 
         const mergedRemoved = mergeRemovedMemberships(priorRemoved, cleanup.removedMemberships);
+        const mergedRemovedDirectRoles = mergeRemovedMemberships(
+          priorRemovedDirectRoles,
+          directRoles.removedDirectRoles,
+        );
+        const hasRetryableFailure =
+          cleanup.hasRetryableFailure ||
+          directRoles.hasRetryableFailure ||
+          (directRoles.error?.retryable ?? false);
         const remainingObjects = new Set(cleanup.remainingMemberships.map((entry) => entry.object));
         const removedThisAttempt = new Set(cleanup.removedMemberships);
         const succeededInScopeObjects = new Set(
           cleanup.inScopeObjects.filter((object) => !remainingObjects.has(object)),
         );
 
-        if (openDrifts.length > 0 && succeededInScopeObjects.size > 0) {
+        const extraDrifts = openDrifts.filter((row) => row.kind === "extra");
+        if (extraDrifts.length > 0 && succeededInScopeObjects.size > 0) {
           const entIds = [
             ...new Set(
-              openDrifts
+              extraDrifts
                 .map((row) => row.entitlement_id)
                 .filter((eid): eid is string => eid !== null),
             ),
@@ -1863,7 +1892,7 @@ export function registerAccountHandlers(
               : [];
           const entById = new Map(entitlements.map((row) => [row.id, row]));
 
-          for (const drift of openDrifts) {
+          for (const drift of extraDrifts) {
             if (drift.entitlement_id === null) continue;
             const ent = entById.get(drift.entitlement_id);
             if (!ent) continue;
@@ -1904,8 +1933,57 @@ export function registerAccountHandlers(
           }
         }
 
+        const directRolesIgnored =
+          systemRow.connector_type === KEYCLOAK_CONNECTOR_TYPE &&
+          keycloakDirectRolesSchema.safeParse(connection?.directRoles).data?.mode === "ignore";
+        const directRoleDrifts = openDrifts.filter((row) => row.kind === "direct_role");
+        if (
+          directRoleDrifts.length > 0 &&
+          supportsDirectRoleRemoval(connector) &&
+          !directRolesIgnored &&
+          directRoles.remainingDirectRoles.length === 0 &&
+          directRoles.error === undefined
+        ) {
+          for (const drift of directRoleDrifts) {
+            await trx
+              .updateTable("drift_event")
+              .set({ resolved_at: now, resolution: "enforced", last_error: null })
+              .where("id", "=", drift.id)
+              .where("resolved_at", "is", null)
+              .execute();
+
+            await audit(
+              trx,
+              SYSTEM_ACTOR,
+              {
+                action: AUDIT_ACTION.DRIFT_RESOLVED,
+                objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+                objectId: Number(drift.id),
+                details: {
+                  reason: "reconcile_enforced",
+                  operation: "remove_account_access",
+                  kind: "direct_role",
+                  result: directRoles.removedDirectRoles.length > 0 ? "changed" : "already",
+                  systemCode,
+                  systemName: systemRow.name,
+                  accountId: Number(account.id),
+                  externalId: account.external_id,
+                  ...(account.login !== null ? { accountLogin: account.login } : {}),
+                  ...(directRoles.removedDirectRoles.length > 0
+                    ? { removedDirectRoles: [...directRoles.removedDirectRoles] }
+                    : {}),
+                  ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+                },
+              },
+              { clock: ctx.clock, secretValues },
+            );
+          }
+        }
+
         const attemptResult: "changed" | "already" =
-          cleanup.removedMemberships.length > 0 ? "changed" : "already";
+          cleanup.removedMemberships.length > 0 || directRoles.removedDirectRoles.length > 0
+            ? "changed"
+            : "already";
         const details: AuditDetails = {
           operation: "remove_account_access",
           result: attemptResult,
@@ -1922,6 +2000,17 @@ export function registerAccountHandlers(
                 remainingMemberships: serializeRemainingMemberships(cleanup.remainingMemberships),
               }
             : {}),
+          ...(directRoles.removedDirectRoles.length > 0
+            ? { removedDirectRoles: [...directRoles.removedDirectRoles] }
+            : {}),
+          ...(directRoles.remainingDirectRoles.length > 0
+            ? {
+                remainingDirectRoles: serializeRemainingDirectRoles(
+                  directRoles.remainingDirectRoles,
+                ),
+              }
+            : {}),
+          ...(directRoles.error !== undefined ? { directRolesError: directRoles.error.code } : {}),
         };
         await audit(
           trx,
@@ -1935,27 +2024,38 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
-        if (cleanup.remainingMemberships.length > 0) {
+        if (
+          cleanup.remainingMemberships.length > 0 ||
+          directRoles.remainingDirectRoles.length > 0 ||
+          directRoles.error !== undefined
+        ) {
           return {
             failure: buildUnmanagedAccessCleanupError(
               accountLabel,
               account.external_id,
               {
                 removedMemberships: mergedRemoved,
-                removedDirectRoles: [],
+                removedDirectRoles: mergedRemovedDirectRoles,
                 remainingMemberships: cleanup.remainingMemberships,
-                remainingDirectRoles: [],
+                remainingDirectRoles: directRoles.remainingDirectRoles,
               },
-              cleanup.hasRetryableFailure,
+              hasRetryableFailure,
+              directRoles.error,
             ),
           };
         }
 
         return {
           taskResult: {
-            result: mergedRemoved.length > 0 ? ("changed" as const) : ("already" as const),
+            result:
+              mergedRemoved.length > 0 || mergedRemovedDirectRoles.length > 0
+                ? ("changed" as const)
+                : ("already" as const),
             externalId: account.external_id,
             ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+            ...(mergedRemovedDirectRoles.length > 0
+              ? { removedDirectRoles: mergedRemovedDirectRoles }
+              : {}),
           },
         };
       });
@@ -1992,6 +2092,13 @@ export function registerAccountHandlers(
       const remainingEntries = Array.isArray(error.details?.remainingMemberships)
         ? error.details.remainingMemberships
         : undefined;
+      const remainingDirectRoleEntries = Array.isArray(error.details?.remainingDirectRoles)
+        ? error.details.remainingDirectRoles
+        : undefined;
+      const directRolesFailed =
+        (remainingDirectRoleEntries !== undefined && remainingDirectRoleEntries.length > 0) ||
+        error.details?.directRolesError !== undefined ||
+        (remainingEntries === undefined && remainingDirectRoleEntries === undefined);
       const remainingObjects = new Set<string>();
       if (remainingEntries) {
         for (const entry of remainingEntries) {
@@ -2001,23 +2108,45 @@ export function registerAccountHandlers(
         }
       }
 
-      const openDrifts = await trx
-        .selectFrom("drift_event")
-        .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
-        .select(["drift_event.id", "entitlement.external_ref"])
-        .where("drift_event.external_account_id", "=", externalAccountId)
-        .where("drift_event.kind", "=", "extra")
-        .where("drift_event.resolved_at", "is", null)
-        .where("entitlement.system_id", "=", task.systemId)
-        .execute();
+      const [openExtraDrifts, openDirectRoleDrifts] = await Promise.all([
+        remainingEntries !== undefined && remainingObjects.size === 0
+          ? Promise.resolve([])
+          : trx
+              .selectFrom("drift_event")
+              .innerJoin("entitlement", "entitlement.id", "drift_event.entitlement_id")
+              .select(["drift_event.id", "entitlement.external_ref"])
+              .where("drift_event.external_account_id", "=", externalAccountId)
+              .where("drift_event.kind", "=", "extra")
+              .where("drift_event.resolved_at", "is", null)
+              .where("entitlement.system_id", "=", task.systemId)
+              .execute(),
+        directRolesFailed
+          ? trx
+              .selectFrom("drift_event")
+              .innerJoin(
+                "external_account",
+                "external_account.id",
+                "drift_event.external_account_id",
+              )
+              .select(["drift_event.id"])
+              .where("drift_event.external_account_id", "=", externalAccountId)
+              .where("drift_event.kind", "=", "direct_role")
+              .where("drift_event.resolved_at", "is", null)
+              .where("external_account.system_id", "=", task.systemId)
+              .execute()
+          : Promise.resolve([]),
+      ]);
 
-      const targetDriftIds = openDrifts
-        .filter((row) => {
-          if (remainingObjects.size === 0) return true;
-          const object = readExternalRefObject(row.external_ref);
-          return object !== undefined && remainingObjects.has(object);
-        })
-        .map((row) => row.id);
+      const targetDriftIds = [
+        ...openExtraDrifts
+          .filter((row) => {
+            if (remainingObjects.size === 0) return true;
+            const object = readExternalRefObject(row.external_ref);
+            return object !== undefined && remainingObjects.has(object);
+          })
+          .map((row) => row.id),
+        ...openDirectRoleDrifts.map((row) => row.id),
+      ];
 
       if (targetDriftIds.length > 0) {
         await trx

@@ -4,6 +4,7 @@ import {
   type ReconcileMode,
   redactSecrets,
 } from "@dopusk/config";
+import { KEYCLOAK_CONNECTOR_TYPE } from "@dopusk/connector-keycloak/schema";
 import type { ConnectorSchema, ExternalRef } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import { type SelectQueryBuilder, sql, type Transaction } from "kysely";
@@ -1076,6 +1077,88 @@ async function enqueueAccountEnforceTasks(
   return enqueuedAudits.length;
 }
 
+async function enqueueDirectRoleEnforceTasks(
+  trx: Trx,
+  input: {
+    outbox: OutboxService;
+    system: { readonly id: string; readonly code: string; readonly name: string };
+    clock: Clock;
+    secretValues: readonly string[];
+  },
+): Promise<number> {
+  const openDrifts = await trx
+    .selectFrom("drift_event")
+    .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+    .select([
+      "drift_event.id",
+      "drift_event.external_account_id",
+      "drift_event.last_error",
+      "external_account.person_id",
+    ])
+    .where("drift_event.resolved_at", "is", null)
+    .where("drift_event.kind", "=", "direct_role")
+    .where("external_account.system_id", "=", input.system.id)
+    .orderBy("drift_event.id", "asc")
+    .execute();
+
+  const candidates = openDrifts.filter(
+    (drift) => drift.last_error === null && drift.external_account_id !== null,
+  );
+  if (candidates.length === 0) {
+    return 0;
+  }
+
+  const inFlightRows = await trx
+    .selectFrom("outbox_task")
+    .select("drift_event_id")
+    .where("operation", "=", "resolve_drift")
+    .where("status", "=", "queued")
+    .where(
+      "drift_event_id",
+      "in",
+      candidates.map((drift) => drift.id),
+    )
+    .execute();
+  const inFlightDriftIds = new Set(
+    inFlightRows.map((row) => row.drift_event_id).filter((id): id is string => id !== null),
+  );
+
+  let enforced = 0;
+  for (const drift of candidates) {
+    if (drift.external_account_id === null || inFlightDriftIds.has(drift.id)) {
+      continue;
+    }
+    const task = await input.outbox.enqueue(trx, {
+      operation: "resolve_drift",
+      driftEventId: drift.id,
+      requestedBy: null,
+    });
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED,
+        objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+        objectId: Number(drift.id),
+        details: {
+          mode: "automatic",
+          kind: "direct_role",
+          operation: "resolve_drift",
+          taskId: Number(task.id),
+          systemCode: input.system.code,
+          systemName: input.system.name,
+          accountId: Number(drift.external_account_id),
+          ...(drift.person_id !== null ? { personId: Number(drift.person_id) } : {}),
+        },
+      },
+      { clock: input.clock, secretValues: input.secretValues },
+    );
+    enforced += 1;
+  }
+
+  return enforced;
+}
+
 const RESTORE_IN_FLIGHT_OPERATIONS: readonly AccountOutboxOperation[] = [
   "ensure_account",
   "enable_account",
@@ -1518,6 +1601,17 @@ export async function runSystemReconcile(
             clock: options.clock,
             secretValues,
           });
+          if (
+            system.connector_type === KEYCLOAK_CONNECTOR_TYPE &&
+            (options.directRoles?.mode ?? "remove") !== "ignore"
+          ) {
+            enforced += await enqueueDirectRoleEnforceTasks(trx, {
+              outbox: options.outbox,
+              system,
+              clock: options.clock,
+              secretValues,
+            });
+          }
         }
       }
 

@@ -7,12 +7,15 @@ export type {
   ConnectorAccount,
   ConnectorPerson,
   ConnectorSchema,
+  DirectRoleRemovalRemaining,
+  DirectRoleRemovalResult,
   ExternalMember,
   ExternalObject,
   ExternalRef,
   GrantOptions,
   MutationResult,
   ObjectDiff,
+  TargetedDirectRoleRemovalResult,
 } from "./connector";
 export type { ConnectorErrorReason } from "./error";
 export {

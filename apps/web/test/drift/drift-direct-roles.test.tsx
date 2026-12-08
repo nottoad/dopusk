@@ -4,6 +4,7 @@ import {
   createPersonSummary,
   createReconcileSummaryResponse,
   createSystemSummaryRef,
+  createTaskResponse,
 } from "@dopusk/contract/testing";
 import { ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -50,7 +51,7 @@ function renderDrift(locale: "en" | "ru", initialEntry = "/drift") {
   );
 }
 
-describe("drift direct_role filter, details, and own-account guard", () => {
+describe("drift direct_role filter, details, enforcement, bulk removal, and default role warning", () => {
   it("computes direct_role breakdown from real listDrift shape without outsideCatalogRoles", () => {
     const keycloak = createSystemSummaryRef({ code: "keycloak", name: "Keycloak", mark: 0 });
     const withComposite = createDriftItem({
@@ -101,6 +102,15 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       enforcedLabel: "enforced",
       closedResolutionText: "direct roles removed",
       searchPlaceholder: "Access, account or person",
+      enforceButtonLabel: "Enforce",
+      ownAccountHint: "another admin decides",
+      nextRunText: "will be removed on the next run",
+      moreActions: "More actions",
+      enforceDialogConfirm: "Remove direct roles",
+      bulkRemoveAllLabel: "Remove all access (2)",
+      bulkDialogConfirm: "Remove all access (2)",
+      warningBannerText:
+        "Keycloak: the realm default role includes catalog roles (realm:dashboard-editor). New users receive them outside dopusk — remove them from the default role in Keycloak.",
     },
     {
       locale: "ru" as const,
@@ -111,9 +121,18 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       enforcedLabel: "приведено",
       closedResolutionText: "прямые роли сняты",
       searchPlaceholder: "Доступ, учётка или сотрудник",
+      enforceButtonLabel: "Привести",
+      ownAccountHint: "решает другой администратор",
+      nextRunText: "будет снято при следующем прогоне",
+      moreActions: "Ещё действия",
+      enforceDialogConfirm: "Снять прямые роли",
+      bulkRemoveAllLabel: "Снять все доступы (2)",
+      bulkDialogConfirm: "Снять все доступы (2)",
+      warningBannerText:
+        "Keycloak: роль по умолчанию в области включает роли каталога (realm:dashboard-editor). Новые пользователи получают их мимо dopusk — уберите эти роли из роли по умолчанию в Keycloak.",
     },
   ])(
-    "filters direct_role drift, renders role breakdown, omits actions on own account, and shows closed resolution in $locale",
+    "filters direct_role drift, enforces manually and in bulk, shows default role warning, and disables own-account enforce in $locale",
     async ({
       locale,
       filterLabel,
@@ -123,21 +142,79 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       enforcedLabel,
       closedResolutionText,
       searchPlaceholder,
+      enforceButtonLabel,
+      ownAccountHint,
+      nextRunText,
+      moreActions,
+      enforceDialogConfirm,
+      bulkRemoveAllLabel,
+      bulkDialogConfirm,
+      warningBannerText,
     }) => {
       const keycloak = createSystemSummaryRef({ code: "keycloak", name: "Keycloak", mark: 0 });
       const requestedKinds: Array<string | null> = [];
+      const enforcedDriftIds: number[] = [];
+      const bulkEnforcedAccountIds: number[] = [];
 
       const openExtra = createDriftItem({
         id: 401,
         kind: "extra",
         system: keycloak,
         entitlement: { id: 10, code: "grafana-editor", name: "Dashboard Editor", system: keycloak },
-        account: { id: 301, externalId: "kc-extra-user", login: "extra.user", personId: 2 },
+        account: {
+          id: 301,
+          externalId: "kc-extra-user",
+          login: "extra.user",
+          personId: 2,
+          openExtraCount: 2,
+        },
         person: createPersonSummary({ id: 2, login: "extra.user", fullName: "Extra User" }),
         isOwnAccount: false,
       });
 
-      const openDirectRole = createDriftItem({
+      const openOtherDirectRole = createDriftItem({
+        id: 412,
+        kind: "direct_role",
+        system: keycloak,
+        entitlement: undefined,
+        effectiveMode: "enforce",
+        account: {
+          id: 301,
+          externalId: "kc-extra-user",
+          login: "extra.user",
+          personId: 2,
+          openExtraCount: 2,
+        },
+        person: createPersonSummary({ id: 2, login: "extra.user", fullName: "Extra User" }),
+        directRoles: {
+          roles: ["realm:dashboard-editor"],
+          catalogRoles: ["realm:dashboard-editor"],
+        },
+        isOwnAccount: false,
+      });
+
+      const openSecondDirectRole = createDriftItem({
+        id: 413,
+        kind: "direct_role",
+        system: keycloak,
+        entitlement: undefined,
+        effectiveMode: "enforce",
+        account: {
+          id: 302,
+          externalId: "kc-bulk-user",
+          login: "bulk.user",
+          personId: 4,
+          openExtraCount: 2,
+        },
+        person: createPersonSummary({ id: 4, login: "bulk.user", fullName: "Bulk User" }),
+        directRoles: {
+          roles: ["realm:dashboard-editor"],
+          catalogRoles: ["realm:dashboard-editor"],
+        },
+        isOwnAccount: false,
+      });
+
+      const openOwnDirectRole = createDriftItem({
         id: 411,
         kind: "direct_role",
         system: keycloak,
@@ -175,7 +252,20 @@ describe("drift direct_role filter, details, and own-account guard", () => {
       mockServer.use(
         http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin", locale }))),
         http.get("*/api/reconcile/summary", () =>
-          HttpResponse.json(createReconcileSummaryResponse()),
+          HttpResponse.json(
+            createReconcileSummaryResponse({
+              systems: [
+                {
+                  system: keycloak,
+                  ceiling: "enforce",
+                  snapshotAt: "2026-11-27T12:00:00Z",
+                  snapshotMissing: false,
+                  openDriftCount: 3,
+                  defaultRoleCatalogRoles: ["realm:dashboard-editor"],
+                },
+              ],
+            }),
+          ),
         ),
         http.get("*/api/drift", ({ request }) => {
           const url = new URL(request.url);
@@ -183,38 +273,99 @@ describe("drift direct_role filter, details, and own-account guard", () => {
           const kind = url.searchParams.get("kind");
           if (open === "true") {
             requestedKinds.push(kind);
-            const openItems = [openExtra, openDirectRole].filter(
-              (item) => !kind || item.kind === kind,
-            );
+            const openItems = [
+              openExtra,
+              openOtherDirectRole,
+              openSecondDirectRole,
+              openOwnDirectRole,
+            ].filter((item) => !kind || item.kind === kind);
             return HttpResponse.json({ items: openItems, nextCursor: null });
           }
           return HttpResponse.json({ items: [closedDirectRole], nextCursor: null });
         }),
+        http.post("*/api/drift/:id/enforce", ({ params }) => {
+          enforcedDriftIds.push(Number(params.id));
+          return HttpResponse.json({ taskId: 6101 }, { status: 202 });
+        }),
+        http.post("*/api/drift/accounts/:id/enforce", ({ params }) => {
+          bulkEnforcedAccountIds.push(Number(params.id));
+          return HttpResponse.json(
+            {
+              tasks: [
+                { driftId: 401, taskId: 6201 },
+                { driftId: 412, taskId: 6202 },
+              ],
+            },
+            { status: 202 },
+          );
+        }),
+        http.get("*/api/tasks/:id", ({ params }) =>
+          HttpResponse.json(
+            createTaskResponse({
+              id: Number(params.id),
+              operation: "resolve_drift",
+              status: "queued",
+            }),
+          ),
+        ),
       );
 
       renderDrift(locale);
 
-      const directRowPerson = await screen.findByRole("link", { name: "Elena Sokolova" });
-      const directRow = directRowPerson.closest("tr");
-      if (!directRow) throw new Error("Expected direct_role row");
+      // Default role catalog nesting warning banner
+      expect(await screen.findByText(warningBannerText)).toBeTruthy();
 
-      // M-3: own-account direct_role row must render no action buttons (no disabled Accept button)
-      const actionsCell = directRow.querySelector("td.act");
-      expect(actionsCell?.querySelector("button")).toBeNull();
-      expect(within(directRow).queryByRole("button")).toBeNull();
+      const ownDirectRowPerson = await screen.findByRole("link", { name: "Elena Sokolova" });
+      const ownDirectRow = ownDirectRowPerson.closest("tr");
+      if (!ownDirectRow) throw new Error("Expected own direct_role row");
+
+      // Own-account direct_role row renders disabled Enforce button + caption
+      const ownEnforceButton = within(ownDirectRow).getByRole("button", {
+        name: enforceButtonLabel,
+      }) as HTMLButtonElement;
+      expect(ownEnforceButton.disabled).toBe(true);
+      expect(within(ownDirectRow).getByLabelText(ownAccountHint)).toBeTruthy();
+      expect(within(ownDirectRow).getByText(nextRunText)).toBeTruthy();
 
       // Breakdown details
-      expect(within(directRow).getByText(catalogLine)).toBeTruthy();
-      expect(within(directRow).queryByText(/Outside catalog|Вне каталога/)).toBeNull();
-      expect(within(directRow).getByText(compositeLine)).toBeTruthy();
+      expect(within(ownDirectRow).getByText(catalogLine)).toBeTruthy();
+      expect(within(ownDirectRow).queryByText(/Outside catalog|Вне каталога/)).toBeNull();
+      expect(within(ownDirectRow).getByText(compositeLine)).toBeTruthy();
 
       // Filter pill
       fireEvent.click(screen.getByRole("button", { name: filterLabel }));
       await waitFor(() => {
         expect(requestedKinds).toContain("direct_role");
       });
-      expect(screen.queryByRole("link", { name: "Extra User" })).toBeNull();
-      expect(screen.getByRole("link", { name: "Elena Sokolova" })).toBeTruthy();
+      expect(screen.queryByText("Dashboard Editor")).toBeNull();
+
+      // Non-own direct_role rows support manual Enforce and bulk Remove all access (2)
+      const otherDirectRowPerson = await screen.findByRole("link", { name: "Extra User" });
+      const otherDirectRow = otherDirectRowPerson.closest("tr");
+      if (!otherDirectRow) throw new Error("Expected other direct_role row");
+
+      fireEvent.click(within(otherDirectRow).getByRole("button", { name: enforceButtonLabel }));
+      const enforceDialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(enforceDialog).getByRole("button", { name: enforceDialogConfirm }));
+      await waitFor(() => {
+        expect(enforcedDriftIds).toEqual([412]);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+
+      // Open popover menu on second direct_role row and trigger bulk Remove all access (2)
+      const bulkDirectRowPerson = await screen.findByRole("link", { name: "Bulk User" });
+      const bulkDirectRow = bulkDirectRowPerson.closest("tr");
+      if (!bulkDirectRow) throw new Error("Expected bulk direct_role row");
+
+      fireEvent.click(within(bulkDirectRow).getByRole("button", { name: moreActions }));
+      const bulkItem = await screen.findByRole("menuitem", { name: bulkRemoveAllLabel });
+      fireEvent.click(bulkItem);
+      const bulkDialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(bulkDialog).getByRole("button", { name: bulkDialogConfirm }));
+      await waitFor(() => {
+        expect(bulkEnforcedAccountIds).toEqual([302]);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
 
       // Search matches directRoles strings
       const searchInput = screen.getByPlaceholderText(searchPlaceholder);

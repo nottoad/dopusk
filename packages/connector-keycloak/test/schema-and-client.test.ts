@@ -2632,5 +2632,145 @@ describe("Keycloak connector client behavior", () => {
       );
       expect(ignoredAlice?.attrs.directRoles).toBeUndefined();
     });
+
+    describe("targeted direct role removal (removeDirectRoles)", () => {
+      it("removes only target roleKeys, preserves unrelated non-catalog roles, handles partial 400/503, and respects ignore and protections", async () => {
+        const state: StubState = {
+          memberships: new Set(),
+          realmMappings: [
+            { id: "r-default-1", name: "default-roles-main-1", composite: true },
+            { id: "r-viewer", name: "app-viewer" },
+            { id: "r-non-catalog", name: "non-catalog-role" },
+          ],
+          clientMappings: {
+            "sample-app": {
+              id: "c-sample",
+              client: "sample-app",
+              mappings: [
+                { id: "cr-reader", name: "sample-reader" },
+                { id: "cr-writer", name: "sample-writer" },
+              ],
+            },
+          },
+        };
+        const { connector } = createRevokeStub(state, {
+          directRoles: { mode: "remove", keep: ["client:sample-app:sample-reader"] },
+        });
+
+        await expect(
+          connector.removeDirectRoles({ externalId: "u-1", login: "alice" }, [
+            "realm:app-viewer",
+            "client:sample-app:sample-reader",
+            "client:sample-app:sample-writer",
+            "realm:default-roles-main-1",
+          ]),
+        ).resolves.toEqual({
+          result: "changed",
+          removedDirectRoles: ["client:sample-app:sample-writer", "realm:app-viewer"],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        });
+
+        // Unrelated non-catalog role, kept role, and default role remain untouched.
+        expect(state.realmMappings.map((r) => r.name).sort()).toEqual([
+          "default-roles-main-1",
+          "non-catalog-role",
+        ]);
+        expect(state.clientMappings["sample-app"]?.mappings.map((r) => r.name)).toEqual([
+          "sample-reader",
+        ]);
+
+        // Repeat returns already.
+        await expect(
+          connector.removeDirectRoles({ externalId: "u-1", login: "alice" }, ["realm:app-viewer"]),
+        ).resolves.toEqual({
+          result: "already",
+          removedDirectRoles: [],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        });
+
+        // directRoles.mode = "ignore" sends zero requests.
+        const ignored = createRevokeStub(state, { directRoles: { mode: "ignore" } });
+        await expect(
+          ignored.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:non-catalog-role"]),
+        ).resolves.toEqual({
+          result: "already",
+          removedDirectRoles: [],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        });
+        expect(ignored.requests).toEqual([]);
+
+        // Missing user (404) returns already idempotently.
+        const missing = createRevokeStub({ ...state, accountMissing: true });
+        await expect(
+          missing.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:app-viewer"]),
+        ).resolves.toEqual({
+          result: "already",
+          removedDirectRoles: [],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        });
+
+        // Token / protected / privileged accounts fail closed before deleting.
+        const tokenStub = createRevokeStub(state);
+        await expect(
+          tokenStub.connector.removeDirectRoles({ externalId: "u-svc" }, ["realm:app-viewer"]),
+        ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+
+        const privilegedStub = createRevokeStub({
+          ...state,
+          privilegedRoles: [{ id: "rm-1", name: "manage-users" }],
+        });
+        await expect(
+          privilegedStub.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:app-viewer"]),
+        ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+
+        // Missing defaultRole fails closed.
+        const noDefaultStub = createRevokeStub(
+          {
+            memberships: new Set(),
+            realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+            clientMappings: {},
+          },
+          { defaultRoleMissing: true },
+        );
+        await expect(
+          noDefaultStub.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:app-viewer"]),
+        ).rejects.toMatchObject({ kind: "permanent", reason: "unknown" });
+
+        // 400 unmanaged_access and 503 retryable failure are reported cleanly.
+        const refusedStub = createRevokeStub({
+          memberships: new Set(),
+          realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+          clientMappings: {},
+          denyDeleteRoleStatus: 400,
+        });
+        await expect(
+          refusedStub.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:app-viewer"]),
+        ).resolves.toEqual({
+          result: "already",
+          removedDirectRoles: [],
+          remainingDirectRoles: [{ role: "realm:app-viewer", reason: "unmanaged_access" }],
+          hasRetryableFailure: false,
+        });
+
+        const retryStub = createRevokeStub({
+          memberships: new Set(),
+          realmMappings: [{ id: "r-viewer", name: "app-viewer" }],
+          clientMappings: {},
+          denyDeleteRoleStatus: 503,
+        });
+        await expect(
+          retryStub.connector.removeDirectRoles({ externalId: "u-1" }, ["realm:app-viewer"]),
+        ).resolves.toEqual({
+          result: "already",
+          removedDirectRoles: [],
+          remainingDirectRoles: [{ role: "realm:app-viewer", reason: "system_unavailable" }],
+          hasRetryableFailure: true,
+        });
+      });
+    });
   });
 });

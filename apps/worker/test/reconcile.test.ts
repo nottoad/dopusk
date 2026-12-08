@@ -1903,4 +1903,158 @@ describe("worker reconcile run after snapshot refresh", () => {
       await tdb.ownerDb.deleteFrom("target_system").where("id", "=", sysRow.id).execute();
     }
   }, 60_000);
+
+  it("enqueues direct_role resolve_drift after snapshot under effective enforce and skips under global DOPUSK_RECONCILE_CEILING=observe", async () => {
+    const kcCode = "kc-reconcile-direct";
+    const makeKcConfig = (globalCeiling?: "observe" | "off"): AppConfig =>
+      loadConfig(
+        {
+          DOPUSK_ENV: "test",
+          DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+          DOPUSK_AUTH_IDENTITY_SYSTEM: "fake-sys",
+          DOPUSK_DATABASE_URL: tdb.appUrl,
+          DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+          KC_SECRET_ONE: "s1",
+          KC_SECRET_TWO: "s2",
+          ...(globalCeiling ? { DOPUSK_RECONCILE_CEILING: globalCeiling } : {}),
+        },
+        {
+          profile: "worker",
+          yaml: [
+            "app:",
+            "  baseUrl: https://dopusk.example.com",
+            "auth:",
+            "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+            "  identitySystem: fake-sys",
+            "systems:",
+            "  - code: fake-sys",
+            "    name: Fake System",
+            "    type: keycloak",
+            "    connection: { baseUrl: https://idp.example.com, realm: fake, clientId: svc }",
+            "    secrets: { clientSecret: KC_SECRET_ONE }",
+            "  - code: kc-reconcile-direct",
+            "    name: KC Reconcile Direct",
+            "    type: keycloak",
+            "    reconcileCeiling: enforce",
+            "    connection: { baseUrl: https://idp.example.com, realm: main, clientId: svc }",
+            "    secrets: { clientSecret: KC_SECRET_TWO }",
+          ].join("\n"),
+        },
+      );
+
+    const effectiveEnforceCfg = makeKcConfig();
+    const globalObserveCfg = makeKcConfig("observe");
+    await syncTargetSystems(tdb.ownerDb, effectiveEnforceCfg.systems);
+    const kcSys = await tdb.ownerDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", kcCode)
+      .executeTakeFirstOrThrow();
+
+    const person = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "kc.worker.reconcile",
+        full_name: "KC Worker Reconcile",
+        email: "kc.worker.reconcile@example.com",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: kcSys.id,
+        code: "kc-rec-viewer",
+        name: "KC Rec Viewer",
+        external_ref: JSON.stringify({ object: "/kc-rec-viewer", realmRoles: ["app-viewer"] }),
+        reconcile_mode: "observe",
+      })
+      .execute();
+
+    const kcStub = new SnapshotConnector({
+      accounts: [{ externalId: "u-rec-1", login: "kc.worker.reconcile" }],
+      groups: { "/kc-rec-viewer": "KC Rec Viewer" },
+      members: {},
+    });
+    const origListObjects = kcStub.listObjects.bind(kcStub);
+    kcStub.listObjects = async () => {
+      const base = await origListObjects();
+      return base.map((obj) =>
+        obj.kind === "account" && obj.externalId === "u-rec-1"
+          ? {
+              ...obj,
+              attrs: {
+                ...obj.attrs,
+                email: "kc.worker.reconcile@example.com",
+                enabled: true,
+                directRoles: ["realm:app-viewer"],
+              },
+            }
+          : obj,
+      );
+    };
+
+    // 1. Global DOPUSK_RECONCILE_CEILING=observe overrides system enforce -> opens drift, 0 resolve_drift tasks.
+    const observeWorker = await startWorker(globalObserveCfg, () => kcStub);
+    try {
+      expect((await refresh(kcCode)).status).toBe("done");
+    } finally {
+      await observeWorker.stop();
+    }
+
+    const driftRow = await tdb.appDb
+      .selectFrom("drift_event")
+      .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+      .select(["drift_event.id", "drift_event.kind"])
+      .where("external_account.system_id", "=", kcSys.id)
+      .where("drift_event.kind", "=", "direct_role")
+      .where("drift_event.resolved_at", "is", null)
+      .executeTakeFirstOrThrow();
+
+    const tasksUnderGlobalObserve = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("drift_event_id", "=", driftRow.id)
+      .execute();
+    expect(tasksUnderGlobalObserve).toEqual([]);
+
+    // 2. Effective enforce -> enqueues resolve_drift task.
+    const enforceWorker = await startWorker(effectiveEnforceCfg, () => kcStub);
+    try {
+      clock.advanceBy(60_000);
+      expect((await refresh(kcCode)).status).toBe("done");
+    } finally {
+      await enforceWorker.stop();
+    }
+
+    const tasksUnderEnforce = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select(["operation", "drift_event_id", "requested_by"])
+      .where("drift_event_id", "=", driftRow.id)
+      .execute();
+    expect(tasksUnderEnforce).toEqual([
+      { operation: "resolve_drift", drift_event_id: driftRow.id, requested_by: null },
+    ]);
+
+    const kcRunIds = (
+      await tdb.ownerDb
+        .selectFrom("reconcile_run")
+        .select("id")
+        .where("system_id", "=", kcSys.id)
+        .execute()
+    ).map((row) => row.id);
+    await tdb.ownerDb.deleteFrom("outbox_task").where("drift_event_id", "=", driftRow.id).execute();
+    await tdb.ownerDb.deleteFrom("outbox_task").where("system_id", "=", kcSys.id).execute();
+    if (kcRunIds.length > 0) {
+      await tdb.ownerDb.deleteFrom("drift_event").where("run_id", "in", kcRunIds).execute();
+    }
+    await tdb.ownerDb.deleteFrom("reconcile_run").where("system_id", "=", kcSys.id).execute();
+    await tdb.ownerDb.deleteFrom("entitlement").where("system_id", "=", kcSys.id).execute();
+    await tdb.ownerDb.deleteFrom("external_object").where("system_id", "=", kcSys.id).execute();
+    await tdb.ownerDb.deleteFrom("external_account").where("system_id", "=", kcSys.id).execute();
+    await tdb.ownerDb.deleteFrom("person").where("id", "=", person.id).execute();
+    await tdb.ownerDb.deleteFrom("target_system").where("id", "=", kcSys.id).execute();
+  }, 60_000);
 });

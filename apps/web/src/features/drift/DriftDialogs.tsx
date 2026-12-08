@@ -104,6 +104,7 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
 
   const isExtra = item?.kind === "extra";
   const isObject = item?.kind === "object";
+  const isDirectRole = item?.kind === "direct_role";
   const accountLabel = item ? getAccountLabel(item) : "";
   const targetLabel = item ? getTargetDisplayName(item) : "";
   const entitlementName = item?.entitlement?.name ?? accountLabel;
@@ -116,12 +117,14 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
           access: entitlementName,
           target: targetLabel,
         })
-      : isObject
-        ? t("drift.enforceObject.title", { access: entitlementName })
-        : t("drift.enforceMissing.title", {
-            access: entitlementName,
-            target: targetLabel,
-          });
+      : isDirectRole
+        ? t("drift.enforceDirectRole.title", { target: targetLabel })
+        : isObject
+          ? t("drift.enforceObject.title", { access: entitlementName })
+          : t("drift.enforceMissing.title", {
+              access: entitlementName,
+              target: targetLabel,
+            });
 
   const description = !item
     ? ""
@@ -130,12 +133,17 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
           system: systemName,
           account: accountLabel,
         })
-      : isObject
-        ? t("drift.enforceObject.description", { system: systemName })
-        : t("drift.enforceMissing.description", {
+      : isDirectRole
+        ? t("drift.enforceDirectRole.description", {
             system: systemName,
             account: accountLabel,
-          });
+          })
+        : isObject
+          ? t("drift.enforceObject.description", { system: systemName })
+          : t("drift.enforceMissing.description", {
+              system: systemName,
+              account: accountLabel,
+            });
 
   const levelText = item?.level ? getDriftLevelText(item, locale, t) : undefined;
   const levelNote =
@@ -148,9 +156,13 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
 
   const confirmLabel = isExtra
     ? t("drift.enforceExtra.confirm")
-    : item?.lastError
-      ? t("common.retry")
-      : t(isObject ? "drift.action.enforce" : "drift.enforceMissing.confirm");
+    : isDirectRole
+      ? item?.lastError
+        ? t("common.retry")
+        : t("drift.enforceDirectRole.confirm")
+      : item?.lastError
+        ? t("common.retry")
+        : t(isObject ? "drift.action.enforce" : "drift.enforceMissing.confirm");
 
   const handleConfirm = () => {
     if (!item) return;
@@ -177,8 +189,8 @@ export function EnforceDriftDialog({ item, onOpenChange, onTaskStarted }: Enforc
       title={title}
       description={description}
       confirmLabel={confirmLabel}
-      cancelLabel={isExtra ? t("common.keep") : t("common.back")}
-      intent={isExtra ? "destructive" : "default"}
+      cancelLabel={isExtra || isDirectRole ? t("common.keep") : t("common.back")}
+      intent={isExtra || isDirectRole ? "destructive" : "default"}
       busy={enforceMutation.isPending}
       busyLabel={t("common.sending")}
       error={error ?? undefined}

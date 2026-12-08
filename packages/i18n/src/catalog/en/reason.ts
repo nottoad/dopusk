@@ -236,6 +236,7 @@ export const reason = {
   "reason.auth.missing_not_acceptable": "Only extra access can be accepted",
   "reason.auth.object_not_acceptable": "Restore group settings or edit them in the catalog.",
   "reason.auth.account_not_acceptable": "Account state drift cannot be accepted.",
+  "reason.auth.direct_role_not_acceptable": "Direct role drift cannot be accepted.",
   "reason.auth.apply_not_supported": "The system does not support applying catalog settings.",
   "reason.auth.account_action_not_supported": "The system does not support this account action.",
   "reason.auth.level_not_allowed": "This access level is outside the allowed range.",

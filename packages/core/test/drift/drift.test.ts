@@ -3481,4 +3481,213 @@ describe("core drift read, accept, and account linking", () => {
       ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
     }
   });
+
+  it("enforces direct_role drift manually, in bulk via enforceAccountDrift, and via removeDisabledUnlinkedAccountAccess, and rejects accept/ignore/protected/own", async () => {
+    const db = tdb.ownerDb;
+    const cfg = makeConfig();
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+
+    try {
+      const outbox = createOutbox({ boss: apiBoss });
+
+      const targetPerson = await db
+        .insertInto("person")
+        .values({
+          login: "kc.core.direct.target",
+          full_name: "KC Core Direct Target",
+          email: "kc.core.direct.target@example.com",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const targetAcc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: kcSystemId,
+          external_id: "kc-core-direct-target",
+          login: "kc.core.direct.target",
+          person_id: targetPerson.id,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const directRoleDrift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: kcRunId,
+          entitlement_id: null,
+          kind: "direct_role",
+          external_account_id: targetAcc.id,
+          details: JSON.stringify({
+            directRoles: ["realm:app-viewer"],
+            catalogRoles: ["realm:app-viewer"],
+          }),
+          last_error: "unmanaged_access",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      // acceptDrift rejects direct_role with 409 direct_role_not_acceptable.
+      await expect(
+        acceptDrift(tdb.appDb, adminActor(), Number(directRoleDrift.id), { config: cfg, clock }),
+      ).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "direct_role_not_acceptable" },
+      });
+
+      // enforceDrift rejects when directRoles.mode === "ignore".
+      const ignoredCfg = loadConfig(BASE_ENV, {
+        profile: "api",
+        yaml: BASE_YAML.replace(
+          "      realm: main",
+          "      realm: main\n      directRoles:\n        mode: ignore",
+        ),
+      });
+      await expect(
+        enforceDrift(tdb.appDb, adminActor(), Number(directRoleDrift.id), {
+          config: ignoredCfg,
+          outbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "account_action_not_supported" },
+      });
+
+      // Own account -> 403 own_account.
+      const ownAcc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: kcSystemId,
+          external_id: "kc-core-direct-own",
+          login: "kc.core.direct.own",
+          person_id: adminPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const ownDrift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: kcRunId,
+          entitlement_id: null,
+          kind: "direct_role",
+          external_account_id: ownAcc.id,
+          details: JSON.stringify({
+            directRoles: ["realm:app-viewer"],
+            catalogRoles: ["realm:app-viewer"],
+          }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await expect(
+        enforceDrift(tdb.appDb, adminActor(), Number(ownDrift.id), {
+          config: cfg,
+          outbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+
+      // Protected account (connection.protectedAccounts) -> 409 protected_account.
+      const protCfg = loadConfig(BASE_ENV, {
+        profile: "api",
+        yaml: BASE_YAML.replace(
+          "      realm: main",
+          "      realm: main\n      protectedAccounts: [kc.core.direct.target]",
+        ),
+      });
+      await expect(
+        enforceDrift(tdb.appDb, adminActor(), Number(directRoleDrift.id), {
+          config: protCfg,
+          outbox,
+          clock,
+        }),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "protected_account" } });
+
+      // enforceDrift succeeds, clears last_error, and enqueues resolve_drift.
+      const enforced = await enforceDrift(tdb.appDb, adminActor(), Number(directRoleDrift.id), {
+        config: cfg,
+        outbox,
+        clock,
+      });
+      expect(enforced.taskId).toBeGreaterThan(0);
+
+      // Extra + direct_role on same account: listDrift openExtraCount matches enforceAccountDrift.
+      const extraDrift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: kcRunId,
+          entitlement_id: kcEntId,
+          kind: "extra",
+          external_account_id: targetAcc.id,
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const listed = await listDrift(
+        tdb.appDb,
+        adminActor(),
+        { limit: 100, open: true },
+        { config: cfg },
+      );
+      const listedDirect = listed.items.find((item) => item.id === Number(directRoleDrift.id));
+      expect(listedDirect?.account?.openExtraCount).toBe(2);
+
+      const bulk = await enforceAccountDrift(tdb.appDb, adminActor(), Number(targetAcc.id), {
+        config: cfg,
+        outbox,
+        clock,
+      });
+      expect(bulk.tasks.map((t) => t.driftId).sort()).toEqual(
+        [Number(directRoleDrift.id), Number(extraDrift.id)].sort(),
+      );
+      expect(bulk.tasks.find((t) => t.driftId === Number(directRoleDrift.id))?.taskId).toBe(
+        enforced.taskId,
+      );
+
+      // Disabled unlinked account with direct_role drift includes it in removeDisabledUnlinkedAccountAccess.
+      const unlinkedDisabledAcc = await db
+        .insertInto("external_account")
+        .values({
+          system_id: kcSystemId,
+          external_id: "kc-core-unlinked-direct",
+          login: "kc.core.unlinked.direct",
+          person_id: null,
+          disabled_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const unlinkedDirectDrift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: kcRunId,
+          entitlement_id: null,
+          kind: "direct_role",
+          external_account_id: unlinkedDisabledAcc.id,
+          details: JSON.stringify({
+            directRoles: ["realm:app-viewer"],
+            catalogRoles: ["realm:app-viewer"],
+          }),
+          last_error: "system_unavailable",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await removeDisabledUnlinkedAccountAccess(
+        tdb.appDb,
+        adminActor(),
+        Number(unlinkedDisabledAcc.id),
+        { config: cfg, outbox, clock },
+      );
+      const clearedRow = await db
+        .selectFrom("drift_event")
+        .select("last_error")
+        .where("id", "=", unlinkedDirectDrift.id)
+        .executeTakeFirstOrThrow();
+      expect(clearedRow.last_error).toBeNull();
+    } finally {
+      await apiBoss.stop();
+    }
+  });
 });
