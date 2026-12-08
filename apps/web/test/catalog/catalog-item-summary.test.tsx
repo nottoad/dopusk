@@ -1,4 +1,8 @@
-import { createCatalogItem, createGitLabSystemRef } from "@dopusk/contract/testing";
+import {
+  createCatalogItem,
+  createGitLabSystemRef,
+  createSystemSummaryRef,
+} from "@dopusk/contract/testing";
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -148,6 +152,67 @@ describe("CatalogItemSummary location display", () => {
 
     const fallbackSubtitle = screen.getByText("corp-vpn-full");
     expect(fallbackSubtitle.getAttribute("title")).toBe("corp-vpn-full");
+  });
+
+  it("names the application of an access item unless its group header already does", async () => {
+    const application = { id: "a-grafana", slug: "grafana", name: "Grafana", mark: null };
+    const summary = (id: number, overrides: Parameters<typeof createCatalogItem>[0]) => (
+      <CatalogItemSummary
+        item={createCatalogItem({ id, system: createSystemSummaryRef(), ...overrides })}
+        header="none"
+        selectedTags={[]}
+        onToggleTag={() => {}}
+      />
+    );
+
+    renderWithRouter(
+      () => (
+        <>
+          {summary(61, {
+            application,
+            code: "grafana-editor",
+            name: "Dashboard editor",
+            location: { kind: "group", path: "observability / editor" },
+          })}
+          {summary(62, {
+            application,
+            code: "grafana-viewer",
+            name: "Viewer",
+            location: undefined,
+          })}
+          {summary(63, {
+            code: "billing-reader",
+            name: "Reader",
+            location: undefined,
+          })}
+          <CatalogItemSummary
+            item={createCatalogItem({
+              id: 64,
+              system: createSystemSummaryRef(),
+              application,
+              code: "grafana-viewer",
+              name: "Viewer",
+              location: undefined,
+            })}
+            header="app"
+            groupApplicationId="a-grafana"
+            selectedTags={[]}
+            onToggleTag={() => {}}
+          />
+        </>
+      ),
+      "en",
+    );
+
+    expect(
+      await screen.findByText("Keycloak · Grafana · Group · observability / editor"),
+    ).toBeTruthy();
+    // The application name is no part of the title, so the code stays visible beside it.
+    expect(screen.getByText("Keycloak · Grafana · grafana-viewer")).toBeTruthy();
+    expect(screen.getByText("Keycloak · billing-reader")).toBeTruthy();
+    // Under its own application header the application and its words in the code are left out.
+    const grouped = screen.getByText("Keycloak");
+    expect(grouped.getAttribute("title")).not.toContain("grafana");
   });
 
   it("shows localized location path with technical code in title inside CatalogView picker", async () => {

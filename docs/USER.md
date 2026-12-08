@@ -73,6 +73,8 @@ The **VPN profile** dialog also lists active devices for that grant. To revoke a
 
 Open **Catalog** (`/catalog`) to browse requestable access items across connected systems. Click an item's name to open its access card (properties, owners, and holders if visibility allows).
 
+Access items can belong to an application. The catalog lists them under the application's name, the **Application** filter shows the access items of one application, and the access card names the application of the item.
+
 Owners and administrators can follow links between access items in **Relationships**. Administrators can add, remove or restore links based on naming patterns or manual rules there. GitLab inheritance follows the GitLab group hierarchy.
 
 ![Access card](screens/12-resource-card.png)

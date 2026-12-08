@@ -1,0 +1,67 @@
+export const applications = {
+  // Applications tab of the catalog and the application directory
+  "applications.title": "Приложения",
+  "applications.lead":
+    "Приложения группируют доступы в каталоге. Привяжите доступы к приложению по одному или массово.",
+  "applications.label": "Приложение",
+  "applications.add": "Добавить приложение",
+  "applications.searchAria": "Поиск по приложениям",
+  "applications.searchPlaceholder": "Название, слаг или описание",
+  "applications.colApplication": "Приложение",
+  "applications.colSlug": "Слаг",
+  "applications.colDescription": "Описание",
+  "applications.colAccessItems": "Доступы",
+  "applications.colActions": "Действия",
+  "applications.accessItemsOne": "{count} доступ",
+  "applications.accessItemsFew": "{count} доступа",
+  "applications.accessItemsOther": "{count} доступов",
+  "applications.accessItemsAria": "Доступы приложения {name}",
+  "applications.summaryUnitOne": "приложение",
+  "applications.summaryUnitFew": "приложения",
+  "applications.summaryUnitOther": "приложений",
+  "applications.footerCountOne": "Показано {count} приложение",
+  "applications.footerCountFew": "Показано {count} приложения",
+  "applications.footerCountOther": "Показано {count} приложений",
+  "applications.footerMore": "Показано {count} приложений",
+  "applications.emptyTitle": "Приложений пока нет",
+  "applications.emptyBody":
+    "Добавьте приложение, чтобы собрать доступы в каталоге под одним названием.",
+  "applications.actionEdit": "Изменить приложение",
+  "applications.actionDelete": "Удалить приложение",
+  "applications.actionAssign": "Назначить приложение",
+  "applications.toast.created": "Приложение добавлено · {name}",
+  "applications.toast.updated": "Приложение изменено · {name}",
+  "applications.toast.deleted": "Приложение удалено · {name}",
+  "applications.toast.assigned": "Приложение назначено",
+  // Application form
+  "applications.form.createTitle": "Добавить приложение",
+  "applications.form.editTitle": "Изменить приложение",
+  "applications.form.name": "Название",
+  "applications.form.namePlaceholder": "Например, Billing",
+  "applications.form.nameHint": "До 120 знаков в одну строку.",
+  "applications.form.slug": "Слаг",
+  "applications.form.slugHint": "1–64 строчные латинские буквы, цифры и дефисы.",
+  "applications.form.mark": "Знак",
+  "applications.form.markAuto": "Автоматически, по названию",
+  "applications.form.markOption": "Знак {number}",
+  "applications.form.markHint": "Один из 12 встроенных знаков.",
+  "applications.form.description": "Описание",
+  "applications.form.descriptionHint": "До 1000 знаков.",
+  // Delete dialog
+  "applications.delete.title": "Удалить приложение «{name}»?",
+  "applications.delete.bodyNone":
+    "Приложение исчезнет из справочника. С ним не связан ни один доступ.",
+  "applications.delete.bodyOne":
+    "Приложение исчезнет из справочника, и {count} доступ потеряет его.",
+  "applications.delete.bodyFew":
+    "Приложение исчезнет из справочника, и {count} доступа потеряют его.",
+  "applications.delete.bodyOther":
+    "Приложение исчезнет из справочника, и {count} доступов потеряют его.",
+  // Assign dialog
+  "applications.assign.title": "Назначить приложение",
+  "applications.assign.body": "Заменит текущее приложение у каждого выбранного доступа.",
+  "applications.assign.bodyOne": "Заменит текущее приложение этого доступа.",
+  "applications.assign.none": "Без приложения",
+  "applications.assign.confirm": "Назначить",
+  "applications.assign.change": "Изменить",
+} as const;

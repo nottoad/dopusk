@@ -158,6 +158,21 @@ When creating (`/admin/catalog/new`) or editing (`/admin/catalog/:id`) a resourc
 - **Owners:** **System owners** are inherited from the system for read and oversight visibility, primary approval when no item-specific owners exist, and fallback approval; **Access-specific owners** can be added or removed per item and override system owners in the primary approval pool so that only eligible item owners decide when configured (any owner can still view and revoke grants for the item).
 - **Reconciliation mode:** `Off`, `Observe`, or `Enforce` (capped by the system ceiling and any global override).
 
+### Applications
+
+An application groups access items under one name in the catalog. It takes no part in approval and has no owners. Open the **Applications** tab of **Catalog** (`/catalog?tab=applications`) to manage the directory:
+
+- **Add application:** a unique **Slug** (lowercase letters, digits, and hyphens), a **Name**, an optional built-in **Mark**, and a **Description**. The number of access items opens the management tab filtered by that application.
+- **Edit application** changes the same fields; access items keep their link.
+- **Delete application** asks for confirmation and names how many access items lose the application. The access items stay.
+
+To link access items to an application:
+
+- **One access item:** on its access card, click **Change** (or **Assign application**) next to **Application** in the properties, or use **Assign application** in the row menu of the management tab.
+- **Several access items:** in the management tab, select the access items and click **Assign application** on the selection bar. Any current access item can be selected; **Open for requests** applies to the selected items that are closed to requests.
+
+The **Application** filter of **Catalog** and of the management tab shows the access items of one application. An import does not link applications on its own; the API can match an imported group to one application by its name and path ([API.md](API.md#applications)).
+
 ### Resource links
 
 The **Link** field in the resource properties controls the address on the resource card and on Home.

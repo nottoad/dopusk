@@ -46,6 +46,8 @@ interface CatalogItemSummaryItem extends CatalogGroupableItem {
 export interface CatalogItemSummaryProps {
   item: CatalogItemSummaryItem;
   header: CatalogRowHeader;
+  // The application named by the group header of this row; the row does not repeat it.
+  groupApplicationId?: string;
   selectedTags: readonly string[];
   onToggleTag: (tag: string) => void;
   badges?: ReactNode;
@@ -63,6 +65,7 @@ function words(value: string): string[] {
 function showCatalogCode(
   item: CatalogGroupableItem & { description?: string },
   header: CatalogRowHeader,
+  headerApplication?: string,
 ): boolean {
   const name = item.name.trim();
   const parts = item.nameParts;
@@ -77,6 +80,7 @@ function showCatalogCode(
     ...(header === "app" && parts
       ? [parts.app, parts.env ?? "", parts.team ?? ""].flatMap(words)
       : []),
+    ...(headerApplication ? words(headerApplication) : []),
   ]);
   return !codeWords.every((word) => seen.has(word));
 }
@@ -88,6 +92,7 @@ function showCatalogSystem(header: CatalogRowHeader): boolean {
 export function CatalogItemSummary({
   item,
   header,
+  groupApplicationId,
   selectedTags,
   onToggleTag,
   badges,
@@ -103,9 +108,21 @@ export function CatalogItemSummary({
   if (showCatalogSystem(header)) {
     subtitleParts.push(item.system.name);
   }
+  // Under its own application header the row leaves the application out.
+  const underApplication =
+    groupApplicationId !== undefined && groupApplicationId === item.application?.id;
+  if (item.application && !underApplication) {
+    subtitleParts.push(item.application.name);
+  }
   if (locationText) {
     subtitleParts.push(locationText);
-  } else if (showCatalogCode(item, header)) {
+  } else if (
+    showCatalogCode(
+      item,
+      underApplication ? "app" : header,
+      underApplication ? item.application?.name : undefined,
+    )
+  ) {
     subtitleParts.push(item.code);
   }
   const subtitle = subtitleParts.join(" · ");

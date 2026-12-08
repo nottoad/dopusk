@@ -228,6 +228,16 @@ export const reason = {
   "reason.auth.invalid_link":
     "Enter an HTTP or HTTPS link without credentials, up to 2048 characters.",
   "reason.auth.link_required": "Enter a link.",
+  "reason.auth.invalid_application_slug":
+    "Use 1–64 lowercase letters, digits, and hyphens. Start and end with a letter or digit.",
+  "reason.auth.invalid_application_name": "Enter a name of 1–120 characters on one line.",
+  "reason.auth.invalid_application_mark": "Use 1–32 lowercase letters, digits, and hyphens.",
+  "reason.auth.invalid_application_description":
+    "Use up to 1000 characters without control characters.",
+  "reason.auth.application_update_empty": "Change at least one field.",
+  "reason.auth.entitlements_required": "Select at least one access item.",
+  "reason.auth.application_slug_taken": "This slug is already taken.",
+  "reason.auth.invalid_application_id": "Choose an application from the list.",
   "reason.auth.confirmation_required": "Confirm removing the group roles: the access has holders",
   "reason.auth.already_retired": "The access is already retired",
   "reason.auth.not_retired": "The access is not retired",
