@@ -8,7 +8,10 @@ const ALLOWED_EMAIL_DOMAINS = new Set([
   "users.noreply.github.com",
 ]);
 
-const TOKEN_RE = /[\p{L}\p{N}-]+/gu;
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+// Exclude CJK characters from token boundaries so Latin/digit org names embedded in CJK text without spaces are still tokenized.
+const NON_CJK_TOKEN_RE =
+  /(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\p{L}\p{N}-])+/gu;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,})/g;
 const IPV4_RE = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g;
 // Dispatch and task variables and labels that carry a prefix other than the project's own.
@@ -84,15 +87,33 @@ export function checkText(
 ): string[] {
   const findings: string[] = [];
   const lines = text.split(/\r?\n/);
+  const nonCjkForbidden = new Set<string>();
+  const cjkForbidden: string[] = [];
+  for (const word of forbiddenWords) {
+    if (CJK_CHAR_RE.test(word)) {
+      cjkForbidden.push(word);
+    } else {
+      nonCjkForbidden.add(word);
+    }
+  }
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx] ?? "";
     const lineNo = idx + 1;
 
-    if (forbiddenWords.size > 0) {
-      for (const match of line.matchAll(TOKEN_RE)) {
+    if (nonCjkForbidden.size > 0) {
+      for (const match of line.matchAll(NON_CJK_TOKEN_RE)) {
         const token = match[0].toLowerCase();
-        if (forbiddenWords.has(token)) {
+        if (nonCjkForbidden.has(token)) {
+          findings.push(`${filePath}:${lineNo}: forbidden word`);
+        }
+      }
+    }
+
+    if (cjkForbidden.length > 0) {
+      const lowerLine = line.toLowerCase();
+      for (const word of cjkForbidden) {
+        if (lowerLine.includes(word)) {
           findings.push(`${filePath}:${lineNo}: forbidden word`);
         }
       }

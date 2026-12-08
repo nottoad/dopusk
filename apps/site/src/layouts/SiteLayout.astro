@@ -3,24 +3,26 @@ import { publicDir } from "astro:config/server";
 import appIcon from "site-brand/app-icon.svg?url";
 import favicon from "site-brand/favicon.ico?url";
 import touchIcon from "site-brand/png/app-icon-180.png?url";
-import { en } from "../messages/en.ts";
-import { ru } from "../messages/ru.ts";
+import { LOCALES } from "../messages/locales.ts";
 import type { Messages } from "../messages/types.ts";
 import { notFoundLangScript } from "../not-found.ts";
 import { buildCsp, pngSize, SITE_URL, structuredData } from "../site.ts";
 import { themeScript } from "../theme.ts";
 import "../site.css";
 
-type Props = { m: Messages } & ({ indexed: true } | { indexed: false; fallback?: Messages });
+type Props = { m: Messages } & (
+  | { indexed: true }
+  | { indexed: false; fallbacks?: readonly Messages[] }
+);
 
 const { m, indexed } = Astro.props;
-const fallback = Astro.props.indexed ? undefined : Astro.props.fallback;
-const scripts = fallback ? [themeScript, notFoundLangScript(fallback)] : [themeScript];
+const fallbacks = Astro.props.indexed ? [] : (Astro.props.fallbacks ?? []);
+const scripts = fallbacks.length > 0 ? [themeScript, notFoundLangScript(fallbacks)] : [themeScript];
 const title = indexed ? m.meta.title : `${m.notFound.title} — dopusk`;
 const canonical = `${SITE_URL}${m.path}`;
 const ogImage = `${SITE_URL}/${m.ogImage}`;
 const ogSize = indexed ? pngSize(new URL(m.ogImage, publicDir)) : undefined;
-const alternate = m.locale === "en" ? ru : en;
+const alternates = LOCALES.filter((locale) => locale.locale !== m.locale);
 ---
 
 <!doctype html>
@@ -36,7 +38,7 @@ const alternate = m.locale === "en" ? ru : en;
       <>
         <meta name="description" content={m.meta.description}>
         <link rel="canonical" href={canonical}>
-        {[en, ru].map((locale) => (
+        {LOCALES.map((locale) => (
           <link rel="alternate" hreflang={locale.locale} href={`${SITE_URL}${locale.path}`}>
         ))}
         <link rel="alternate" hreflang="x-default" href={`${SITE_URL}/`}>
@@ -46,7 +48,9 @@ const alternate = m.locale === "en" ? ru : en;
         <meta property="og:title" content={title}>
         <meta property="og:description" content={m.meta.description}>
         <meta property="og:locale" content={m.ogLocale}>
-        <meta property="og:locale:alternate" content={alternate.ogLocale}>
+        {alternates.map((locale) => (
+          <meta property="og:locale:alternate" content={locale.ogLocale}>
+        ))}
         <meta property="og:image" content={ogImage}>
         <meta property="og:image:type" content="image/png">
         <meta property="og:image:width" content={ogSize.width}>

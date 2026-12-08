@@ -422,7 +422,7 @@ export const en = {
     github: "GitHub",
     security: "Security",
     privacy:
-      "No cookies, visitor identifiers or third-party requests — only anonymous counts of page loads (/, /ru/, /demo/) and opened demo screens",
+      "No cookies, visitor identifiers or third-party requests — only anonymous counts of page loads (/, /ru/, /zh/, /demo/) and opened demo screens",
   },
   notFound: {
     title: "Page not found",

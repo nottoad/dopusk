@@ -37,6 +37,7 @@ describe("site worker page views", () => {
   for (const [pathname, expectedCode] of [
     ["/", "home_en"],
     ["/ru/", "home_ru"],
+    ["/zh/", "home_zh"],
     ["/demo/", "demo"],
   ] as const) {
     it(`counts GET ${pathname} as ${expectedCode} on 200 HTML`, async () => {
@@ -77,6 +78,10 @@ describe("site worker page views", () => {
       {
         url: "https://dopusk.dev/ru",
         response: new Response(null, { status: 308, headers: { location: "/ru/" } }),
+      },
+      {
+        url: "https://dopusk.dev/zh",
+        response: new Response(null, { status: 308, headers: { location: "/zh/" } }),
       },
       {
         url: "https://dopusk.dev/demo",

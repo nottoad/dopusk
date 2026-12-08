@@ -2,7 +2,7 @@
 
 Documentation map by audience: users and resource owners, administrators and operators, and contributors.
 
-English · [Русский](ru/README.md)
+English · [Русский](ru/README.md) · [简体中文](zh/README.md)
 
 ---
 
@@ -39,7 +39,7 @@ English · [Русский](ru/README.md)
 | [STACK.md](STACK.md) | Pinned runtime, database, and library versions and one-job–one-library rules |
 | [TESTING.md](TESTING.md) | Canonical "Tests — minimum" policy, test levels, local check commands, and non-goals |
 | [UI.md](UI.md) | Web panel color tokens, surfaces, typography, `@dopusk/ui` components, page templates, screen behaviour, and `dopusk-art` graphics |
-| [apps/site/](../apps/site/README.md) | Landing page `dopusk.dev` in English and Russian: build, copy, styles from `@dopusk/ui`, and the link check |
+| [apps/site/](../apps/site/README.md) | Landing page `dopusk.dev` in English, Russian, and Simplified Chinese: build, copy, styles from `@dopusk/ui`, and the link check |
 | [apps/telemetry/](../apps/telemetry/README.md) | Usage report receiver, retention, local tests, and deployment |
 | [WRITING.md](WRITING.md) | Interface copy principles, templates, system reason catalog, and RU → EN term table |
 | [design/logo/](design/logo/README.md) | Brand wordmark, sign SVGs, app icons, and PNG exports |
