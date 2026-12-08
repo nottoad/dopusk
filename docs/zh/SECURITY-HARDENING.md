@@ -56,4 +56,13 @@ openssl s_client -connect smtp.example.com:587 -starttls smtp \
 - **OIDC、GitHub App 认证与发布证明：** 混合 TLS 不会改变令牌与制品的签名算法。OIDC 签名取决于身份提供方，GitHub App JWT 使用 RS256，而 GitHub 制品证明（attestation）的算法迁移取决于 GitHub 与 Sigstore 对签名和验签的支持进展。[Keycloak OIDC ML-DSA 进展](https://github.com/keycloak/keycloak/pull/50358) · [GitHub App JWT 说明](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app) · [Sigstore ML-DSA 追踪](https://github.com/sigstore/cosign/issues/5269)
 - **SSH 与 VPN 认证：** 请保持签名算法可配置，并通过 `secretExpiresAt` 跟踪并轮换长期 CA 密钥与证书固定（pin）配置。SSH 混合签名需要客户端与目标主机的 OpenSSH 均提供相应支持。VPN 代理的混合 TLS 仅保护传输层，其 P-384 证书双向认证仍属于传统算法；代理认证向 ML-DSA 的迁移取决于 Bun TLS 客户端对 ML-DSA 证书的支持情况。OpenVPN 的后量子支持则取决于通信双方的 TLS 库能力及客户端对新型证书算法的支持。[SSH 设计文档](../adr/0008-ssh-certificate-authority.md) · [VPN 设计文档](../adr/0009-vpn-module.md#8-post-quantum)
 
-[//]: # (dopusk-en-source: d0a5a0a67b171a25cf94067d66a02e35dbe72d163c4e24172d9370fbd26d481f)
+## 应急管理员登录链接
+
+当唯一配置的 OIDC 登录提供方不可用时，具备服务器或 Pod 访问权限的运维人员无需启用本地密码，即可通过 `dopusk admin login-link <email-or-login>` 签发一次性的应急登录链接：
+
+- **存储与熵值：** 每个链接携带 256 位 CSPRNG 随机熵（`dpsk_ll_...`），在 PostgreSQL（`admin_login_token`）中仅保存其 SHA-256 十六进制摘要。明文令牌绝不会写入数据库、日志或 `audit_event`。
+- **适用范围与有效期：** 仅对在职、未合并且未被封禁的 `admin` 账号签发成功，其他情况均默认拒绝（fail closed）。有效期限制在 `1–60` 分钟（默认 `10` 分钟），并由数据库 `CHECK` 约束强制保障。签发新链接会自动作废该管理员此前所有未使用的旧链接。
+- **安全兑换：** 登录 URL 通过片段（fragment，`/login#login-link=...`）传递令牌，从而避免留存在反向代理访问日志与 `Referer` 请求头中，且浏览器会在页面加载时立即从历史记录中清除该片段。兑换必须通过显式的 `POST /api/auth/login-link` 请求完成（绝不使用 `GET`），防止链接预览或预取器提前消耗令牌。该接口同时强制执行跨源校验、`Cache-Control: no-store` 以及按客户端维度的速率限制。
+- **原子单次使用与审计：** 兑换过程会锁定令牌记录（`FOR UPDATE`），重新校验有效期、单次使用状态、在职人员状态、封禁状态以及 `admin` 角色，标记 `used_at`，创建已签名的 `better-auth` 会话，并在同一事务中追加 `admin.login_link_used` 与 `admin.sign_in` 审计事件。被拒绝的兑换尝试会记录 `admin.login_link_failed`，且不泄露任何令牌内容。请将 `kubectl exec` 或服务器 Shell 访问权限视同面板管理员权限，并在每次应急处置后审查审计日志中的 `admin.login_link_*` 事件。[应急 CLI](ADMIN.md#首位管理员与应急-cli)
+
+[//]: # (dopusk-en-source: bd8a23dc95c923b697cca21062e1bbc5d37accda1c5a5cc8a5ec78a635ac1193)
