@@ -1545,7 +1545,7 @@ CREATE INDEX outbox_task_person_idx ON public.outbox_task USING btree (person_id
 -- Name: person_email_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX person_email_uq ON public.person USING btree (lower(email)) WHERE ((email IS NOT NULL) AND (kind = ANY (ARRAY['employee'::text, 'guest'::text])));
+CREATE UNIQUE INDEX person_email_uq ON public.person USING btree (email) WHERE ((email IS NOT NULL) AND (kind = ANY (ARRAY['employee'::text, 'guest'::text])));
 
 
 --

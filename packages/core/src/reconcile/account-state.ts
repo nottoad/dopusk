@@ -1,3 +1,4 @@
+import { normalizeEmail } from "@dopusk/config";
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import { isUserBanned } from "../auth";
@@ -125,14 +126,14 @@ export async function loadActiveAdminProtection(
       adminPersonIds.add(row.person_id);
     }
     for (const email of [row.auth_email, row.person_email]) {
-      const normalized = email?.trim().toLowerCase();
+      const normalized = email ? normalizeEmail(email) : "";
       if (normalized) {
         adminEmails.add(normalized);
       }
     }
   }
   if (adminRows.length === 0 && options?.bootstrapAdmin) {
-    const bootstrap = options.bootstrapAdmin.trim().toLowerCase();
+    const bootstrap = normalizeEmail(options.bootstrapAdmin);
     if (bootstrap.length > 0) {
       adminEmails.add(bootstrap);
     }

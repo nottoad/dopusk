@@ -1,4 +1,4 @@
-import { type AppConfig, systemClock } from "@dopusk/config";
+import { type AppConfig, normalizeEmail, systemClock } from "@dopusk/config";
 import {
   type CatalogTerm,
   type ConnectorErrorReason,
@@ -215,13 +215,16 @@ async function isEmailTakenInDopusk(
   db: DopuskDatabase | Transaction<DB>,
   email: string,
 ): Promise<boolean> {
-  const lowerEmail = email.toLowerCase();
+  const normalizedEmail = normalizeEmail(email);
+  if (normalizedEmail.length === 0) {
+    return false;
+  }
   const row = await db
     .selectFrom("person")
     .select("id")
     .where("email", "is not", null)
     .where("kind", "in", ["employee", "guest"])
-    .where(sql<boolean>`lower(${sql.ref("email")}) = ${lowerEmail}`)
+    .where("email", "=", normalizedEmail)
     .limit(1)
     .executeTakeFirst();
   return row !== undefined;
@@ -254,13 +257,13 @@ async function isEmailTakenInSnapshot(
   identitySystemId: string,
   email: string,
 ): Promise<boolean> {
-  const lowerEmail = email.toLowerCase();
+  const normalizedEmail = normalizeEmail(email);
   const row = await db
     .selectFrom("external_object")
     .select("id")
     .where("system_id", "=", identitySystemId)
     .where("kind", "=", "account")
-    .where(sql<boolean>`lower(coalesce(${sql.ref("attrs")}->>'email', '')) = ${lowerEmail}`)
+    .where(sql<boolean>`lower(coalesce(${sql.ref("attrs")}->>'email', '')) = ${normalizedEmail}`)
     .limit(1)
     .executeTakeFirst();
   return row !== undefined;
@@ -275,7 +278,8 @@ export async function checkOnboardingAvailability(
   requireAdmin(actor);
 
   const rawLogin = query.login !== undefined ? assertNoNulByte(query.login, "login").trim() : "";
-  const rawEmail = query.email !== undefined ? assertNoNulByte(query.email, "email").trim() : "";
+  const rawEmail =
+    query.email !== undefined ? normalizeEmail(assertNoNulByte(query.email, "email")) : "";
 
   const identitySystem = await db
     .selectFrom("target_system")
@@ -316,7 +320,7 @@ export async function createOnboarding(
 
   const login = assertNoNulByte(input.login, "login").trim();
   const fullName = assertNoNulByte(input.fullName, "fullName").trim();
-  const email = assertNoNulByte(input.email, "email").trim();
+  const email = normalizeEmail(assertNoNulByte(input.email, "email"));
   const justification = assertNoNulByte(input.justification, "justification").trim();
 
   const topIssues: ValidationIssue[] = [];

@@ -1,4 +1,4 @@
-import { type AppConfig, systemClock } from "@dopusk/config";
+import { type AppConfig, normalizeEmail, systemClock } from "@dopusk/config";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import type {
   AdminSettings,
@@ -1055,12 +1055,12 @@ export async function linkExternalAccount(
       ]);
 
       const accountEmail = extractSnapshotEmail(snapshotObj?.attrs);
-      const personEmail = person.email?.trim();
+      const normalizedAccountEmail = accountEmail !== undefined ? normalizeEmail(accountEmail) : "";
+      const normalizedPersonEmail = person.email !== null ? normalizeEmail(person.email) : "";
       if (
-        accountEmail === undefined ||
-        personEmail === undefined ||
-        personEmail.length === 0 ||
-        accountEmail.toLowerCase() !== personEmail.toLowerCase()
+        normalizedAccountEmail.length === 0 ||
+        normalizedPersonEmail.length === 0 ||
+        normalizedAccountEmail !== normalizedPersonEmail
       ) {
         throw new AppError("conflict", "Account email does not match person email", {
           reason: "email_mismatch",

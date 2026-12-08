@@ -1,4 +1,4 @@
-import { type AppConfig, type SystemConfig, systemClock } from "@dopusk/config";
+import { type AppConfig, normalizeEmail, type SystemConfig, systemClock } from "@dopusk/config";
 import type { ConnectorSchema } from "@dopusk/connector-kit";
 import { vpnConnectionSchema } from "@dopusk/connector-vpn/schema";
 import type {
@@ -167,6 +167,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function normalizedEmail(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = normalizeEmail(value);
+  return normalized.length > 0 ? normalized : null;
 }
 
 function normalizeIdentifier(value: string): string {
@@ -570,9 +578,7 @@ async function loadPlans(
         skipped += 1;
         continue;
       }
-      const email = rules.linkedAccountsOnly
-        ? null
-        : (nonEmpty(attrs.email)?.toLowerCase() ?? null);
+      const email = rules.linkedAccountsOnly ? null : normalizedEmail(attrs.email);
       const personId = account?.person_id ?? null;
       const orphan = (reason: ImportMemberOrphan["reason"]): void => {
         orphans.push({
@@ -703,11 +709,7 @@ async function loadPeople(
   const [emailOwners, linkedPersons, linkedAccounts, loginRows] = await Promise.all([
     emails.length === 0
       ? []
-      : db
-          .selectFrom("person")
-          .select(personColumns)
-          .where(sql<boolean>`lower(email) IN (${sql.join(emails.map((email) => sql`${email}`))})`)
-          .execute(),
+      : db.selectFrom("person").select(personColumns).where("email", "in", emails).execute(),
     linkedIds.length === 0
       ? []
       : db.selectFrom("person").select(personColumns).where("id", "in", linkedIds).execute(),
@@ -728,8 +730,10 @@ async function loadPeople(
     const person: PersonRef = { id: row.id, login: row.login, kind: row.kind, status: row.status };
     people.byId.set(person.id, person);
     if (row.email !== null) {
-      const key = row.email.toLowerCase();
-      people.byEmail.set(key, [...(people.byEmail.get(key) ?? []), person]);
+      const key = normalizeEmail(row.email);
+      if (key.length > 0) {
+        people.byEmail.set(key, [...(people.byEmail.get(key) ?? []), person]);
+      }
     }
   }
   for (const row of linkedAccounts) {

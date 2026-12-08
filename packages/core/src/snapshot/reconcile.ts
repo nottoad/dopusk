@@ -1,6 +1,7 @@
+import { normalizeEmail } from "@dopusk/config";
 import type { ExternalMember, ExternalObject } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import { sql, type Transaction } from "kysely";
+import type { Transaction } from "kysely";
 import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -91,8 +92,11 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 function normalizedEmail(value: unknown): string | null {
-  const str = nonEmptyString(value);
-  return str !== null ? str.toLowerCase() : null;
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = normalizeEmail(value);
+  return normalized.length > 0 ? normalized : null;
 }
 
 function parseAccountSnapshot(
@@ -271,15 +275,16 @@ async function resolveEmailToPersonsMap(
 
   const rows = await trx
     .selectFrom("person")
-    .select(["id", sql<string>`lower(email)`.as("normalized_email")])
+    .select(["id", "email"])
     .where("email", "is not", null)
-    .where(sql<boolean>`lower(email) IN (${sql.join(emails.map((email) => sql`${email}`))})`)
+    .where("email", "in", [...emails])
     .execute();
 
   for (const row of rows) {
-    const list = map.get(row.normalized_email) ?? [];
+    if (row.email === null) continue;
+    const list = map.get(row.email) ?? [];
     list.push(row.id);
-    map.set(row.normalized_email, list);
+    map.set(row.email, list);
   }
 
   return map;

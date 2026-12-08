@@ -195,7 +195,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
 
     const p1 = await tdb.ownerDb
       .insertInto("person")
-      .values({ login: "alice", full_name: "Alice Example", email: "Alice@Example.com" })
+      .values({ login: "alice", full_name: "Alice Example", email: "alice@example.com" })
       .returning("id")
       .executeTakeFirstOrThrow();
     const p2 = await tdb.ownerDb
@@ -893,14 +893,14 @@ describe("PostgreSQL schema migrations and constraints", () => {
             .execute(),
       },
       {
-        name: "second employee with same email case-insensitively",
+        name: "second employee with same email",
         run: () =>
           tdb.ownerDb
             .insertInto("person")
             .values({
               login: "alice-2",
               full_name: "Alice Two",
-              email: "ALICE@example.com",
+              email: "alice@example.com",
               kind: "employee",
             })
             .execute(),

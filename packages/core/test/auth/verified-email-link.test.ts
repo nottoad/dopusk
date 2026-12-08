@@ -1041,6 +1041,28 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
         .executeTakeFirstOrThrow();
       expect(stored.email, name).toBe(expected);
       expect((await findEmailIdentity(db, input)).user?.id, name).toBe(userId);
+
+      const personOnlyEmail = `person.${expected}`;
+      const personOnlyInput = ` \tperson.${input.trimStart()}`;
+      const personOnly = await insertPerson(`norm.person.${name}`, personOnlyEmail);
+      expect((await findEmailIdentity(db, personOnlyInput)).person?.id, `${name} person`).toBe(
+        personOnly.id,
+      );
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: `norm-person-sub-${name}`,
+          email: personOnlyInput,
+          emailVerified: true,
+          emailTrust: "claim",
+          clock,
+        }),
+        `${name} sign-in`,
+      ).toEqual({
+        allowed: true,
+        matchedStep: "person_email",
+        personId: personOnly.id,
+      });
     }
   });
 });
