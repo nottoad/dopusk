@@ -1126,6 +1126,7 @@
       "properties": {
         "baseUrl": { "type": "string", "pattern": "^https?://.+" },
         "oidcProvider": { "type": "string", "minLength": 1 },
+        "oidcUidField": { "type": "string", "enum": ["sub", "login"] },
         "createAccounts": { "type": "boolean" },
         "scope": {
           "type": "object",
@@ -1141,13 +1142,25 @@
         "import": { "$ref": "#/definitions/connectionImport" },
         "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       },
-      "if": {
-        "properties": { "createAccounts": { "const": true } },
-        "required": ["createAccounts"]
-      },
-      "then": {
-        "required": ["oidcProvider"]
-      }
+      "allOf": [
+        {
+          "if": {
+            "properties": { "createAccounts": { "const": true } },
+            "required": ["createAccounts"]
+          },
+          "then": {
+            "required": ["oidcProvider"]
+          }
+        },
+        {
+          "if": {
+            "required": ["oidcUidField"]
+          },
+          "then": {
+            "required": ["oidcProvider"]
+          }
+        }
+      ]
     },
     "googleWorkspaceConnection": {
       "type": "object",

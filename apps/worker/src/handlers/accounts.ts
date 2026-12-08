@@ -1,4 +1,5 @@
 import { type AppConfig, normalizeEmail, redactSecrets, type SystemConfig } from "@dopusk/config";
+import { GITLAB_CONNECTOR_TYPE } from "@dopusk/connector-gitlab/schema";
 import {
   KEYCLOAK_CONNECTOR_TYPE,
   keycloakDirectRolesSchema,
@@ -298,6 +299,11 @@ function readConnectionProtectedAccounts(
   return raw.filter(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
   );
+}
+
+// This GitLab keeps the login of an identity account, not its subject, as the identity's extern_uid.
+export function usesIdentityLogin(system: SystemConfig): boolean {
+  return system.type === GITLAB_CONNECTOR_TYPE && system.connection.oidcUidField === "login";
 }
 
 function matchesAnyProtectedEmail(
@@ -675,6 +681,7 @@ export function registerAccountHandlers(
         task.systemId,
         deps,
       );
+      const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
       const resendEmail = isResendEmailTask(task);
 
       let committedTrx: DbTransaction | undefined;
@@ -791,12 +798,26 @@ export function registerAccountHandlers(
           const identityAccount = await trx
             .selectFrom("external_account")
             .innerJoin("target_system", "target_system.id", "external_account.system_id")
-            .select(["external_account.external_id"])
+            .select(["external_account.external_id", "external_account.login"])
             .where("target_system.code", "=", deps.config.auth.identitySystem)
             .where("external_account.person_id", "=", person.id)
             .where("external_account.disabled_at", "is", null)
             .executeTakeFirst();
-          externUid = identityAccount?.external_id;
+          if (systemConfig && usesIdentityLogin(systemConfig)) {
+            // No fallback to the subject: this GitLab keeps the login and would not know the subject.
+            const login = identityAccount?.login?.trim();
+            if (login) {
+              externUid = login;
+            } else if (identityAccount && systemConfig.connection.createAccounts !== false) {
+              throw new TaskError(
+                "permanent",
+                `Identity account of person "${person.login}" in "${deps.config.auth.identitySystem}" has no login to use as GitLab extern_uid`,
+                { code: "unknown" },
+              );
+            }
+          } else {
+            externUid = identityAccount?.external_id;
+          }
         }
 
         let ensured: Awaited<ReturnType<NonNullable<Connector["ensureAccount"]>>>;
