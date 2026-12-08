@@ -225,6 +225,10 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
         .where("drift_event.resolved_at", "is", null)
         .orderBy("drift_event.id")
         .execute();
+    // The connector changes the stub before the worker commits: a wait ends on the database too.
+    const settled = async (changed: () => boolean): Promise<void> => {
+      await waitFor(async () => (changed() && (await openDrift()).length === 0 ? true : undefined));
+    };
     const item = async (code: string) =>
       db
         .selectFrom("entitlement")
@@ -327,7 +331,14 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
     if (!promoted) throw new Error("The promoted member has no drift");
     expect(detailsOf(promoted)).toEqual({ actualLevel: "admin" });
     await enforceDrift(db, admin, Number(promoted.id), options);
-    await waitFor(async () => (bobMember.orgRole === "member" ? bobMember : undefined));
+    await waitFor(async () => {
+      const drift = await db
+        .selectFrom("drift_event")
+        .select("resolved_at")
+        .where("id", "=", promoted.id)
+        .executeTakeFirstOrThrow();
+      return bobMember.orgRole === "member" && drift.resolved_at !== null ? drift : undefined;
+    });
     expect(bobMember.teams).toEqual(["backend-core"]);
     expect(sentryMember("15")?.teams).toEqual(["frontend"]);
 
@@ -345,14 +356,12 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
       );
     }
     await refresh();
-    await waitFor(async () =>
-      aliceMember.teams.includes("backend-core") ? aliceMember : undefined,
-    );
+    await settled(() => aliceMember.teams.includes("backend-core"));
     expect(aliceMember.teams).toEqual(["backend-core"]);
 
     aliceMember.orgRole = "member";
     await refresh();
-    await waitFor(async () => (aliceMember.orgRole === "admin" ? aliceMember : undefined));
+    await settled(() => aliceMember.orgRole === "admin");
     expect(await openDrift()).toEqual([]);
 
     // The expiry of the role keeps the base role that the team still needs.
@@ -392,7 +401,7 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
     expect(aliceMember.orgRole).toBe("member");
 
     await refresh();
-    await waitFor(async () => (sentryMember("12") ? undefined : aliceTeam));
+    await settled(() => !sentryMember("12"));
     expect(await openDrift()).toEqual([]);
 
     // A request for someone outside the organization invites them with the team.
@@ -437,14 +446,22 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
       async () => {},
     );
     const invited = await waitFor(async () => {
-      const account = await db
-        .selectFrom("external_account")
-        .select("external_id")
-        .where("system_id", "=", system.id)
-        .where("person_id", "=", gina)
-        .executeTakeFirst();
+      const [account, grant] = await Promise.all([
+        db
+          .selectFrom("external_account")
+          .select("external_id")
+          .where("system_id", "=", system.id)
+          .where("person_id", "=", gina)
+          .executeTakeFirst(),
+        db
+          .selectFrom("access_grant")
+          .select("status")
+          .where("person_id", "=", gina)
+          .where("entitlement_id", "=", frontend.id)
+          .executeTakeFirst(),
+      ]);
       const member = account && sentryMember(account.external_id);
-      return member?.teams.includes("frontend") ? member : undefined;
+      return grant?.status === "active" && member?.teams.includes("frontend") ? member : undefined;
     });
     expect(invited).toMatchObject({ email: "gina@example.com", orgRole: "member", pending: true });
     expect(await accountOf(gina)).toMatchObject({ external_id: invited.id });
