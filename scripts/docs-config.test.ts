@@ -13,6 +13,7 @@ import {
   validateDocsUrl as validateMintlifyDocsUrl,
 } from "../apps/site/scripts/docs-links";
 import { en } from "../apps/site/src/messages/en";
+import { ja } from "../apps/site/src/messages/ja";
 import { ru } from "../apps/site/src/messages/ru";
 import type { Messages } from "../apps/site/src/messages/types";
 import { zh } from "../apps/site/src/messages/zh";
@@ -141,7 +142,7 @@ describe("docs/docs.json Mintlify configuration and documentation links", () => 
     expect(config.name).toBe("dopusk");
     expect(typeof config.theme).toBe("string");
     expect(config.colors?.primary).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(languages.map((l) => l.language)).toEqual(["en", "ru", "zh"]);
+    expect(languages.map((l) => l.language)).toEqual(["en", "ru", "zh", "ja"]);
     expect(languages.find((l) => l.language === "en")?.default).toBe(true);
 
     if (config.logo && typeof config.logo === "object") {
@@ -194,6 +195,7 @@ describe("docs/docs.json Mintlify configuration and documentation links", () => 
       ...collectSiteDocsUrls(en),
       ...collectSiteDocsUrls(ru),
       ...collectSiteDocsUrls(zh),
+      ...collectSiteDocsUrls(ja),
     ];
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls) {

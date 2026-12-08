@@ -1,7 +1,7 @@
 import type { ConnectorKind, FeatureArtKind } from "@dopusk/ui/art";
 import type { IconName } from "../icons.ts";
 
-export type Locale = "en" | "ru" | "zh-Hans";
+export type Locale = "en" | "ru" | "zh-Hans" | "ja";
 
 /** A file or, with a trailing slash, a directory of the repository. */
 interface RepoLink {
