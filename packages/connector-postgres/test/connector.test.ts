@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { ConnectorSecretRejectedError, type MutationResult } from "@dopusk/connector-kit";
 import { runConnectorContract } from "@dopusk/connector-kit/testing";
-import { startPostgres } from "@dopusk/testing";
+import { ManualClock, startPostgres } from "@dopusk/testing";
 import { Client } from "pg";
 import { createPostgresConnector } from "../src/index";
+import { buildRdsIamAuthToken } from "../src/rds-iam";
 
 const FIXTURE_PASSWORD = "connector-fixture";
 const role = { object: "app_ro" };
@@ -657,3 +658,87 @@ test.each(["LOGIN", "NOLOGIN"])(
     }
   },
 );
+
+test("AWS RDS IAM auth authenticates with SigV4 token, refreshes across clock advance, and validates rds_iam", async () => {
+  const clock = new ManualClock(new Date("2026-12-08T09:00:00.000Z"));
+  const accessKeyId = "AKIAIOSFODNN7EXAMPLE";
+  const secretAccessKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+  const iamRoleName = "dopusk_iam_conn";
+  const targetUrl = new URL(target.url);
+  targetUrl.username = iamRoleName;
+  targetUrl.password = "";
+
+  const tokenAt = (at: Date) =>
+    buildRdsIamAuthToken({
+      hostname: targetUrl.hostname,
+      port: Number(targetUrl.port || "5432"),
+      region: "us-east-1",
+      username: iamRoleName,
+      accessKeyId,
+      secretAccessKey,
+      now: at,
+    });
+
+  await admin.query(`
+    CREATE ROLE ${iamRoleName} LOGIN CREATEROLE PASSWORD '${tokenAt(clock.now())}';
+    GRANT app_ro TO ${iamRoleName} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    GRANT rds_iam TO ${iamRoleName} WITH ADMIN TRUE, INHERIT TRUE, SET FALSE;
+    GRANT pg_signal_backend TO ${iamRoleName} WITH INHERIT TRUE, SET FALSE;
+  `);
+
+  const iamConnector = createPostgresConnector(
+    {
+      connection: {
+        accounts: "jit",
+        roles: [role.object],
+        accountRoles: ["rds_iam"],
+        auth: { provider: "aws_rds_iam", region: "us-east-1" },
+      },
+      secrets: {
+        urlEnv: targetUrl.href,
+        awsAccessKeyIdEnv: accessKeyId,
+        awsSecretAccessKeyEnv: secretAccessKey,
+      },
+    },
+    { clock },
+  );
+
+  try {
+    expect(await iamConnector.check()).toMatchObject({
+      reachable: true,
+      missingPermissions: [],
+      warnings: [],
+    });
+
+    const { account: member } = await iamConnector.ensureAccount(person("rds_iam_user"));
+    expect(await directGrantors("rds_iam", member.externalId)).toEqual([iamRoleName]);
+
+    // Advance past the 14m refresh margin and rotate the database password to the refreshed token.
+    clock.advanceBy(14 * 60_000);
+    await admin.query(`ALTER ROLE ${iamRoleName} PASSWORD '${tokenAt(clock.now())}'`);
+
+    const freshConnector = createPostgresConnector(
+      {
+        connection: {
+          accounts: "jit",
+          roles: [role.object],
+          accountRoles: ["rds_iam"],
+          auth: { provider: "aws_rds_iam", region: "us-east-1" },
+        },
+        secrets: {
+          urlEnv: targetUrl.href,
+          awsAccessKeyIdEnv: accessKeyId,
+          awsSecretAccessKeyEnv: secretAccessKey,
+        },
+      },
+      { clock },
+    );
+    await expect(freshConnector.grant(member, role)).resolves.toEqual({ result: "changed" });
+    await expect(freshConnector.revoke(member, role)).resolves.toEqual({ result: "changed" });
+    expect(await directGrantors("rds_iam", member.externalId)).toEqual([iamRoleName]);
+  } finally {
+    await admin.query("DROP OWNED BY rds_iam_user").catch(() => {});
+    await admin.query("DROP ROLE IF EXISTS rds_iam_user").catch(() => {});
+    await admin.query(`DROP ROLE IF EXISTS ${iamRoleName}`).catch(() => {});
+  }
+});

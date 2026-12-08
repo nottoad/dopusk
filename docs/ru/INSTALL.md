@@ -582,7 +582,33 @@ systems:
 
 Задайте `accounts: jit`, чтобы создавать учётные записи с `NOLOGIN` и включать вход на время выдачи. Включая JIT на существующей цели, сначала переведите существующие персональные роли без управляемого доступа в `NOLOGIN` и завершите их сессии. Чтобы принять существующую персональную роль, включите `adoptExisting`, дайте `dopusk_conn` `ADMIN OPTION` с `INHERIT FALSE, SET FALSE` на этой роли и подготовьте её аутентификацию отдельно. Коннектор должен быть единственным членом этой роли. Принятая роль без выдачи стартует с `NOLOGIN`.
 
-Используйте `accountRoles` для существующих ролей аутентификации без доступа к данным. Эти роли и список запрашиваемых групп `roles` не пересекаются. Дайте коннектору `ADMIN OPTION` на каждую роль аутентификации с `INHERIT FALSE, SET FALSE`, как для групп доступа. Для аутентификации AWS RDS IAM задайте `accountRoles: [rds_iam]` и включите RDS IAM authentication на кластере. В IAM разрешите `rds-db:connect` для каждого человека и его точного логина PostgreSQL. dopusk добавляет членство в SQL при создании учётной записи. [Аутентификация в AWS RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
+Используйте `accountRoles` для существующих ролей аутентификации без доступа к данным. Эти роли и список запрашиваемых групп `roles` не пересекаются. Дайте коннектору `ADMIN OPTION` на каждую роль аутентификации с `INHERIT FALSE, SET FALSE`, как для групп доступа.
+
+Для аутентификации AWS RDS IAM включите RDS IAM authentication на кластере, выдайте `rds_iam` роли `dopusk_conn` с `ADMIN TRUE` (коннектор сохраняет `INHERIT FALSE, SET FALSE` на группах доступа `roles`, а членство в `rds_iam` позволяет `dopusk_conn` входить по IAM и выдавать `rds_iam` управляемым учётным записям), задайте `accountRoles: [rds_iam]` и настройте `connection.auth` с учётными данными AWS только в окружении `worker`:
+
+```yaml
+systems:
+  - code: pg-prod
+    name: Production database
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: [rds_iam]
+      auth:
+        provider: aws_rds_iam
+        region: us-east-1
+        # Необязательно, если urlEnv указывает на туннель или прокси вместо эндпоинта RDS:
+        # endpoint: pg-prod.123456789012.us-east-1.rds.amazonaws.com:5432
+    secrets:
+      urlEnv: DOPUSK_PG_PROD_URL # postgresql://dopusk_conn@<rds-endpoint>:5432/<db>?sslmode=verify-full
+      awsAccessKeyIdEnv: DOPUSK_PG_PROD_AWS_ACCESS_KEY_ID
+      awsSecretAccessKeyEnv: DOPUSK_PG_PROD_AWS_SECRET_ACCESS_KEY
+      awsSessionTokenEnv: DOPUSK_PG_PROD_AWS_SESSION_TOKEN # необязательно, для STS-учётных данных
+    reconcileCeiling: observe
+```
+
+`worker` локально подписывает 15-минутные токены SigV4 `rds-db:connect` и обновляет их до истечения срока. В IAM разрешите `rds-db:connect` для IAM-принципала `worker` (`dbuser:<dbi-resource-id>/dopusk_conn`) и для каждого человека и его точного логина PostgreSQL в нижнем регистре. dopusk добавляет членство `rds_iam` в SQL при создании учётной записи. Поскольку автотесты dopusk выполняются без сетевого доступа к AWS, проверяйте подключение к реальному кластеру RDS и политику IAM в целевой инсталляции через **«Проверить связь»**. [Аутентификация в AWS RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
 
 ## Подключение кластера Kubernetes
 
@@ -1103,7 +1129,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].name` | — | Имя системы в панели |
 | `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)) |
 | `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true`), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv`, Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
+| `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | День истечения секретов; предупреждения за 30 и 7 дней |
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
 | `systems[].reconcileCeiling` | `observe` | Потолок режима сверки системы: `off`, `observe` или `enforce` |

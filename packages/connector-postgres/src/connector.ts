@@ -1,3 +1,4 @@
+import { type ClockLike, redactSecrets, systemClock } from "@dopusk/config";
 import {
   type AccountResult,
   type ConnectionCheck,
@@ -14,7 +15,7 @@ import {
   type ExternalRef,
   type MutationResult,
 } from "@dopusk/connector-kit";
-import { escapeIdentifier, Pool, type PoolClient } from "pg";
+import { Client, escapeIdentifier, Pool, type PoolClient, type PoolConfig } from "pg";
 import {
   type AccountMembership,
   findWritableRoles,
@@ -28,8 +29,14 @@ import {
   type Server,
 } from "./catalog";
 import {
+  createRdsIamTokenProvider,
+  MissingAwsIamCredentialsError,
+  type RdsIamTokenProvider,
+} from "./rds-iam";
+import {
   createPostgresConnectorSchema,
   type PostgresConnectionConfig,
+  parseRdsEndpoint,
   postgresConnectionSchema,
   postgresRoleName,
 } from "./schema";
@@ -63,10 +70,27 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-function postgresError(error: unknown, missing: MissingReason): ConnectorError {
-  if (error instanceof ConnectorError) return error;
+function postgresError(
+  error: unknown,
+  missing: MissingReason,
+  scrub: (text: string) => string,
+  tokenProvider?: RdsIamTokenProvider,
+): ConnectorError {
+  if (error instanceof MissingAwsIamCredentialsError) return error;
+  if (error instanceof ConnectorSecretRejectedError) {
+    return new ConnectorSecretRejectedError(scrub(error.message));
+  }
+  if (error instanceof ConnectorError) {
+    return new ConnectorError(
+      error.kind,
+      error.reason,
+      scrub(error.message),
+      error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : undefined,
+    );
+  }
   const code = errorCode(error);
   if (code === "28P01" || code === "28000") {
+    tokenProvider?.invalidate();
     return new ConnectorSecretRejectedError(
       `PostgreSQL rejected the connection credentials (${code})`,
     );
@@ -100,11 +124,13 @@ function postgresError(error: unknown, missing: MissingReason): ConnectorError {
   return new ConnectorError(
     "permanent",
     "unknown",
-    `PostgreSQL connection or operation failed${detail}`,
+    scrub(`PostgreSQL connection or operation failed${detail}`),
   );
 }
 
-function createPool(connectionString: string | undefined): Pool {
+const DEFAULT_POSTGRES_PORT = 5432;
+
+function parsePostgresUrl(connectionString: string | undefined): URL {
   try {
     const url = new URL(connectionString ?? "");
     if (
@@ -115,6 +141,7 @@ function createPool(connectionString: string | undefined): Pool {
     ) {
       throw new Error();
     }
+    return url;
   } catch {
     throw new ConnectorError(
       "permanent",
@@ -122,8 +149,41 @@ function createPool(connectionString: string | undefined): Pool {
       "Invalid PostgreSQL connection URL in secrets.urlEnv",
     );
   }
-  const pool = new Pool({
-    connectionString,
+}
+
+function collectStaticSecrets(
+  secrets: Readonly<Record<string, string>>,
+  url: URL,
+): readonly string[] {
+  const values = new Set<string>();
+  for (const val of Object.values(secrets)) {
+    if (val.trim() !== "") values.add(val);
+  }
+  if (url.password) {
+    values.add(url.password);
+    try {
+      values.add(decodeURIComponent(url.password));
+    } catch {
+      // Ignore malformed percent sequences when collecting extra redaction candidates.
+    }
+  }
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+function createPool(
+  config: PostgresConnectionConfig,
+  secrets: Readonly<Record<string, string>>,
+  clock: ClockLike,
+): {
+  readonly pool: Pool;
+  readonly tokenProvider?: RdsIamTokenProvider;
+  readonly staticSecrets: readonly string[];
+} {
+  const connectionString = secrets.urlEnv;
+  const url = parsePostgresUrl(connectionString);
+  const staticSecrets = collectStaticSecrets(secrets, url);
+
+  const sharedPoolOptions: PoolConfig = {
     max: 2,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 5_000,
@@ -133,10 +193,75 @@ function createPool(connectionString: string | undefined): Pool {
         "SET search_path = pg_catalog; SET lock_timeout = '5s'; SET statement_timeout = '30s'",
       );
     },
-  });
+  };
+
+  let tokenProvider: RdsIamTokenProvider | undefined;
+  let pool: Pool;
+
+  if (config.auth?.provider === "aws_rds_iam") {
+    let parsedClient: Client;
+    try {
+      parsedClient = new Client({ connectionString });
+    } catch {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "Invalid PostgreSQL connection URL in secrets.urlEnv",
+      );
+    }
+    const endpoint = config.auth.endpoint ? parseRdsEndpoint(config.auth.endpoint) : null;
+    const defaultPort =
+      Number.isInteger(parsedClient.port) && parsedClient.port > 0
+        ? parsedClient.port
+        : DEFAULT_POSTGRES_PORT;
+    const tokenHost = endpoint ? endpoint.hostname : url.hostname.toLowerCase();
+    const tokenPort = endpoint ? (endpoint.port ?? DEFAULT_POSTGRES_PORT) : defaultPort;
+    const username = parsedClient.user || decodeURIComponent(url.username);
+    const applicationName = url.searchParams.get("application_name") ?? undefined;
+    const pgOptions = url.searchParams.get("options") ?? undefined;
+    const clientEncoding = url.searchParams.get("client_encoding") ?? undefined;
+    const sslNegotiationParam = url.searchParams.get("sslnegotiation");
+    const sslnegotiation =
+      sslNegotiationParam === "postgres" || sslNegotiationParam === "direct"
+        ? sslNegotiationParam
+        : undefined;
+
+    tokenProvider = createRdsIamTokenProvider({
+      hostname: tokenHost,
+      port: tokenPort,
+      region: config.auth.region,
+      username,
+      accessKeyId: secrets.awsAccessKeyIdEnv,
+      secretAccessKey: secrets.awsSecretAccessKeyEnv,
+      sessionToken: secrets.awsSessionTokenEnv,
+      clock,
+    });
+
+    const provider = tokenProvider;
+    // Pass parsed connection parameters without `connectionString` so `pg` keeps the async `password` callback.
+    pool = new Pool({
+      ...sharedPoolOptions,
+      host: parsedClient.host,
+      port: defaultPort,
+      user: username,
+      database: parsedClient.database,
+      ssl: parsedClient.ssl,
+      ...(sslnegotiation ? { sslnegotiation } : {}),
+      ...(applicationName ? { application_name: applicationName } : {}),
+      ...(pgOptions ? { options: pgOptions } : {}),
+      ...(clientEncoding ? { client_encoding: clientEncoding } : {}),
+      password: () => provider.getToken(),
+    });
+  } else {
+    pool = new Pool({
+      ...sharedPoolOptions,
+      connectionString,
+    });
+  }
+
   // The pool removes failed idle clients. Operations report errors through the connector contract.
   pool.on("error", () => {});
-  return pool;
+  return { pool, tokenProvider, staticSecrets };
 }
 
 function requireSupportedServer(server: Server): void {
@@ -153,11 +278,15 @@ function unsafeGroup(role: Role): boolean {
   return role.canLogin || role.privileged || role.tokenAccount || role.managed;
 }
 
-function requireAssignableGroup(role: Role | undefined): void {
+function requireAssignableGroup(role: Role | undefined, allowConnectorAccess = false): void {
   if (!role) {
     throw new ConnectorError("permanent", "role_missing", "PostgreSQL group role does not exist");
   }
-  if (unsafeGroup(role) || !role.canAdminister || role.connectorHasAccess) {
+  if (
+    unsafeGroup(role) ||
+    !role.canAdminister ||
+    (!allowConnectorAccess && role.connectorHasAccess)
+  ) {
     throw new ConnectorError(
       "permanent",
       "system_denied",
@@ -234,21 +363,41 @@ function outsideMembershipError(memberships: readonly AccountMembership[]): Conn
   );
 }
 
+export interface PostgresConnectorOptions {
+  readonly clock?: ClockLike;
+}
+
 class PostgresConnector implements Connector {
   private readonly config: PostgresConnectionConfig;
   private readonly pool: Pool;
+  private readonly tokenProvider?: RdsIamTokenProvider;
+  private readonly staticSecrets: readonly string[];
   private readonly groups: ReadonlySet<string>;
   private readonly accountRoles: readonly string[];
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly schema;
 
-  constructor(config: PostgresConnectionConfig, context: ConnectorContext) {
+  constructor(config: PostgresConnectionConfig, context: ConnectorContext, clock: ClockLike) {
     this.config = config;
-    this.pool = createPool(context.secrets.urlEnv);
+    const { pool, tokenProvider, staticSecrets } = createPool(config, context.secrets, clock);
+    this.pool = pool;
+    this.tokenProvider = tokenProvider;
+    this.staticSecrets = staticSecrets;
     this.groups = new Set(config.roles);
     this.accountRoles = [...new Set(config.accountRoles)];
     this.protectedAccounts = new Set(config.protectedAccounts.map((name) => name.toLowerCase()));
     this.schema = createPostgresConnectorSchema(context.connection);
+  }
+
+  private scrub(text: string): string {
+    const dynamicSecrets = this.tokenProvider?.scrubbedSecrets() ?? [];
+    if (dynamicSecrets.length === 0) {
+      return redactSecrets(text, this.staticSecrets);
+    }
+    const all = [...new Set([...this.staticSecrets, ...dynamicSecrets])].sort(
+      (a, b) => b.length - a.length,
+    );
+    return redactSecrets(text, all);
   }
 
   describe() {
@@ -262,11 +411,12 @@ class PostgresConnector implements Connector {
     let client: PoolClient | undefined;
     let failed = false;
     try {
+      await this.tokenProvider?.getToken();
       client = await this.pool.connect();
       return await action(client);
     } catch (error) {
       failed = true;
-      throw postgresError(error, missing);
+      throw postgresError(error, missing, (text) => this.scrub(text), this.tokenProvider);
     } finally {
       client?.release(failed);
     }
@@ -296,13 +446,21 @@ class PostgresConnector implements Connector {
           if (!role.canAdminister) {
             missingPermissions.add("postgres_role_admin_option");
           }
-          if (role.connectorHasAccess) {
+          const allowRdsIamConnectorMembership =
+            this.config.auth?.provider === "aws_rds_iam" &&
+            name === "rds_iam" &&
+            this.accountRoles.includes(name);
+          if (role.connectorHasAccess && !allowRdsIamConnectorMembership) {
             missingPermissions.add("postgres_role_isolation");
           }
         }
         const writable = await findWritableRoles(client, names);
         if (writable.length > 0) warnings.push("postgres_role_writable");
-        const result = { reachable: true as const, version: server.version, warnings };
+        const result = {
+          reachable: true as const,
+          version: this.scrub(server.version),
+          warnings,
+        };
         return server.supported && missingPermissions.size === 0
           ? { ...result, missingPermissions: [] }
           : {
@@ -318,6 +476,18 @@ class PostgresConnector implements Connector {
           missingPermissions: [],
           warnings: ["no_response"],
           error: { code: "system_unavailable" },
+        };
+      }
+      if (
+        this.config.auth?.provider === "aws_rds_iam" &&
+        error instanceof ConnectorSecretRejectedError
+      ) {
+        return {
+          reachable: !(error instanceof MissingAwsIamCredentialsError),
+          missingPermissions: ["authentication"],
+          warnings: ["credentials_rejected"],
+          error: { code: "system_denied" },
+          credentialsRejected: true,
         };
       }
       throw error;
@@ -405,8 +575,11 @@ class PostgresConnector implements Connector {
             return { result: "already", account };
           }
 
-          for (const accountRole of this.accountRoles)
-            requireAssignableGroup(roles.get(accountRole));
+          for (const accountRole of this.accountRoles) {
+            const allowRdsIamConnectorMembership =
+              this.config.auth?.provider === "aws_rds_iam" && accountRole === "rds_iam";
+            requireAssignableGroup(roles.get(accountRole), allowRdsIamConnectorMembership);
+          }
           const identifier = escapeIdentifier(name);
           const login = this.config.accounts === "jit" ? "NOLOGIN" : "LOGIN";
           await client.query(`CREATE ROLE ${identifier} ${login} PASSWORD NULL`);
@@ -605,6 +778,13 @@ class PostgresConnector implements Connector {
   }
 }
 
-export function createPostgresConnector(context: ConnectorContext): PostgresConnector {
-  return new PostgresConnector(postgresConnectionSchema.parse(context.connection), context);
+export function createPostgresConnector(
+  context: ConnectorContext,
+  options?: PostgresConnectorOptions,
+): PostgresConnector {
+  return new PostgresConnector(
+    postgresConnectionSchema.parse(context.connection),
+    context,
+    options?.clock ?? systemClock,
+  );
 }

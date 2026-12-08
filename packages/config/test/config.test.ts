@@ -1212,4 +1212,104 @@ describe("strict config keys and schedule intervals", () => {
       ).toThrow(expectedPath);
     }
   });
+
+  it("loads and redacts PostgreSQL AWS RDS IAM secrets without breaking plain PostgreSQL configs", () => {
+    const awsAccessKeyId = "AKIAIOSFODNN7EXAMPLE";
+    const awsSecretAccessKey = "aws-rds-secret-access-key-value";
+    const awsSessionToken = "aws-rds-session-token-value";
+    const pgUrl = "postgresql://dopusk_conn@example.com:5432/app";
+
+    const yamlWithRdsIam = `${BASE_YAML}
+  - code: pg-prod
+    name: Production PG
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: [rds_iam]
+      auth:
+        provider: aws_rds_iam
+        region: us-east-1
+    secrets:
+      urlEnv: PG_PROD_URL
+      awsAccessKeyIdEnv: PG_PROD_AWS_KEY_ID
+      awsSecretAccessKeyEnv: PG_PROD_AWS_SECRET_KEY
+      awsSessionTokenEnv: PG_PROD_AWS_SESSION_TOKEN`;
+
+    const loaded = loadConfig(
+      {
+        DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+        DOPUSK_AUTH_SECRET: "auth-secret-32-chars-minimum-value",
+        DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+        DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+        GITLAB_ADMIN_TOKEN: "gl-secret",
+        PG_PROD_URL: pgUrl,
+        PG_PROD_AWS_KEY_ID: awsAccessKeyId,
+        PG_PROD_AWS_SECRET_KEY: awsSecretAccessKey,
+        PG_PROD_AWS_SESSION_TOKEN: awsSessionToken,
+      },
+      { profile: "worker", yaml: yamlWithRdsIam },
+    );
+
+    expect(loaded.secrets.connectors["pg-prod"]).toEqual({
+      urlEnv: pgUrl,
+      awsAccessKeyIdEnv: awsAccessKeyId,
+      awsSecretAccessKeyEnv: awsSecretAccessKey,
+      awsSessionTokenEnv: awsSessionToken,
+    });
+    const secretValues = getConfigSecretValues(loaded);
+    expect(secretValues).toContain(awsSecretAccessKey);
+    expect(secretValues).toContain(awsSessionToken);
+    expect(secretValues).toContain(pgUrl);
+
+    const printed = formatConfigForPrint(loaded);
+    expect(printed).not.toContain(awsSecretAccessKey);
+    expect(printed).not.toContain(awsSessionToken);
+    expect(printed).not.toContain(pgUrl);
+
+    const withoutSessionToken = loadConfig(
+      {
+        DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+        DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+        GITLAB_ADMIN_TOKEN: "gl-secret",
+        PG_PROD_URL: pgUrl,
+        PG_PROD_AWS_KEY_ID: awsAccessKeyId,
+        PG_PROD_AWS_SECRET_KEY: awsSecretAccessKey,
+      },
+      {
+        profile: "worker",
+        yaml: yamlWithRdsIam.replace("\n      awsSessionTokenEnv: PG_PROD_AWS_SESSION_TOKEN", ""),
+      },
+    );
+    expect(withoutSessionToken.secrets.connectors["pg-prod"]).toEqual({
+      urlEnv: pgUrl,
+      awsAccessKeyIdEnv: awsAccessKeyId,
+      awsSecretAccessKeyEnv: awsSecretAccessKey,
+    });
+
+    expect(() =>
+      loadConfig(
+        {
+          DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+          DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+          GITLAB_ADMIN_TOKEN: "gl-secret",
+          PG_PROD_URL: pgUrl,
+          PG_PROD_AWS_KEY_ID: awsAccessKeyId,
+        },
+        { profile: "worker", yaml: yamlWithRdsIam },
+      ),
+    ).toThrow(/PG_PROD_AWS_SECRET_KEY/);
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: yamlWithRdsIam.replace(
+            "        region: us-east-1",
+            "        region: us-east-1\n        awsSecretAccessKey: raw-secret",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.2\.connection\.auth\.awsSecretAccessKey/);
+  });
 });
