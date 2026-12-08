@@ -128,6 +128,9 @@ systems:
     {{- if .offboardingUnmanagedAccess }}
     offboardingUnmanagedAccess: {{ .offboardingUnmanagedAccess | quote }}
     {{- end }}
+    {{- if and (hasKey . "reconcileRestoreDeletedAccounts") (not (kindIs "invalid" .reconcileRestoreDeletedAccounts)) }}
+    reconcileRestoreDeletedAccounts: {{ .reconcileRestoreDeletedAccounts }}
+    {{- end }}
   {{- end }}
   {{- else }} []
   {{- end }}

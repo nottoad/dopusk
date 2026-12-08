@@ -75,6 +75,22 @@ const CONNECTOR_SYSTEMS = [
   },
 ];
 
+function keycloakSystem(values: Values = {}, connection: Values = {}): Values {
+  return {
+    code: "keycloak",
+    name: "Keycloak",
+    type: "keycloak",
+    connection: {
+      baseUrl: "https://idp.example.com",
+      realm: "main",
+      clientId: "dopusk",
+      ...connection,
+    },
+    secrets: { clientSecretEnv: "DOPUSK_KEYCLOAK_CLIENT_SECRET" },
+    ...values,
+  };
+}
+
 function helm(values: Values) {
   const res = Bun.spawnSync(["helm", "template", "dopusk", CHART, "-f", "-"], {
     stdin: new TextEncoder().encode(JSON.stringify({ networkPolicy: PEERS, ...values })),
@@ -99,6 +115,13 @@ function podOf(manifests: Manifest[], name: string, kind = "Deployment"): PodSpe
     ?.spec;
   if (!pod) throw new Error(`${kind}/${name} has no pod spec`);
   return pod;
+}
+
+function configYaml(values: Values): string {
+  const config = render(values).find((m) => m.kind === "ConfigMap" && m.metadata.name === "dopusk")
+    ?.data?.["config.yaml"];
+  if (!config) throw new Error("ConfigMap/dopusk has no config.yaml");
+  return config;
 }
 
 describe("chart: values schema config wiring", () => {
@@ -201,6 +224,62 @@ describe("chart: values schema config wiring", () => {
       expect(wrong.stderr).toContain(`missing property '${Object.keys(secrets)[0]}'`);
     },
   );
+
+  it("renders Keycloak connection.directRoles", () => {
+    const directRoles = {
+      mode: "ignore",
+      keep: ["realm:offline_access", "client:account:view-profile"],
+    };
+    const config = configYaml({ systems: [keycloakSystem({}, { directRoles })] });
+    expect(Bun.YAML.parse(config)).toMatchObject({ systems: [{ connection: { directRoles } }] });
+  });
+
+  it("rejects an unknown mode or an unknown field of connection.directRoles", () => {
+    const mode = helm({ systems: [keycloakSystem({}, { directRoles: { mode: "keep" } })] });
+    expect(mode.code).not.toBe(0);
+    expect(mode.stderr).toContain("/connection/directRoles/mode");
+
+    const field = helm({
+      systems: [keycloakSystem({}, { directRoles: { mode: "ignore", extraField: true } })],
+    });
+    expect(field.code).not.toBe(0);
+    expect(field.stderr).toContain("/connection/directRoles");
+    expect(field.stderr).toContain("extraField");
+  });
+
+  it.each(["plain-role", "realm: ", "client::role", "client:app:"])(
+    "rejects the connection.directRoles.keep identifier %j",
+    (identifier) => {
+      const res = helm({ systems: [keycloakSystem({}, { directRoles: { keep: [identifier] } })] });
+      expect(res.code).not.toBe(0);
+      expect(res.stderr).toContain("/connection/directRoles/keep/0");
+    },
+  );
+
+  it.each([false, true])(
+    "renders systems[].reconcileRestoreDeletedAccounts: %j as written",
+    (reconcileRestoreDeletedAccounts) => {
+      const config = configYaml({ systems: [keycloakSystem({ reconcileRestoreDeletedAccounts })] });
+      expect(config).toContain(
+        `reconcileRestoreDeletedAccounts: ${reconcileRestoreDeletedAccounts}`,
+      );
+      expect(Bun.YAML.parse(config)).toMatchObject({
+        systems: [{ reconcileRestoreDeletedAccounts }],
+      });
+    },
+  );
+
+  it("leaves systems[].reconcileRestoreDeletedAccounts unset when omitted", () => {
+    expect(configYaml({ systems: [keycloakSystem()] })).not.toContain(
+      "reconcileRestoreDeletedAccounts",
+    );
+  });
+
+  it("rejects a non-boolean systems[].reconcileRestoreDeletedAccounts", () => {
+    const res = helm({ systems: [keycloakSystem({ reconcileRestoreDeletedAccounts: "false" })] });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain("/reconcileRestoreDeletedAccounts");
+  });
 });
 
 describe("chart: worker workload identity", () => {
