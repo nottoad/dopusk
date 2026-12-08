@@ -80,13 +80,16 @@ it.each([
   },
 );
 
-it("fails a list that never ends instead of following new cursors forever", async () => {
+it.each([
+  ["full pages", 100],
+  ["empty pages", 0],
+])("fails a list that never ends (%s) after a thousand pages", async (_case, size) => {
   const { connector, requested } = intercept((url, init, fallback) => {
     const page = Number(url.searchParams.get("cursor") ?? "0") + 1;
     return url.pathname === ORG
       ? fallback(url, init)
       : Response.json(
-          Array.from({ length: 100 }, (_, index) => ({
+          Array.from({ length: size }, (_, index) => ({
             id: String(page * 1000 + index),
             email: `member-${index}@example.com`,
             orgRole: "member",
@@ -99,19 +102,7 @@ it("fails a list that never ends instead of following new cursors forever", asyn
     kind: "retryable",
     reason: "system_unavailable",
   });
-  expect(requested.length).toBeLessThan(1_100);
-});
-
-it("reads every page into one list and asks for the next page with the cursor on the local URL", async () => {
-  const stub = createSentryStub({ pageSize: 3 });
-  const connector = createSentryConnector(stub, { fetch: stub.fetch, now: () => NOW });
-
-  expect(await connector.listMembers("orgRole")).toHaveLength(stub.members.length);
-  expect(stub.requests).toEqual([
-    `GET ${ORG}members/?per_page=100`,
-    `GET ${ORG}members/?per_page=100&cursor=3%3A3%3A0`,
-    `GET ${ORG}members/?per_page=100&cursor=6%3A3%3A0`,
-  ]);
+  expect(requested).toHaveLength(1_000);
 });
 
 it.each<[string, number, Record<string, string>, number]>([

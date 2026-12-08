@@ -19,8 +19,8 @@ export interface SentryRequest {
   readonly allowStatuses?: readonly number[];
 }
 
-// No organization of the managed size lists more; a remote cursor must not loop the worker.
-const MAX_LIST_ITEMS = 100_000;
+// No list of an organization of the managed size is longer; a remote cursor must not loop the worker.
+const MAX_LIST_PAGES = 1_000;
 
 function invalidResponse(): ConnectorError {
   return new ConnectorError("retryable", "system_unavailable", "Invalid Sentry response");
@@ -153,10 +153,10 @@ export class SentryHttp {
     const schema = z.union([z.array(item), z.object({ data: z.array(item) })]);
     const result: T[] = [];
     const usedCursors = new Set<string>();
-    for (;;) {
+    for (let page = 1; ; page += 1) {
+      if (page > MAX_LIST_PAGES) throw invalidPagination();
       const { data, link } = await this.request(url, schema, { notFound });
       result.push(...(Array.isArray(data) ? data : data.data));
-      if (result.length > MAX_LIST_ITEMS) throw invalidPagination();
       const next = nextCursor(link, url);
       if (next === undefined) return result;
       if (usedCursors.has(next)) throw invalidPagination();

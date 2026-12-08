@@ -1,4 +1,4 @@
-import { httpBaseUrlSchema } from "@dopusk/config";
+import { httpBaseUrlSchema, normalizeEmail } from "@dopusk/config";
 import type { ConnectorSchema, ExternalRef } from "@dopusk/connector-kit";
 import { z } from "zod";
 
@@ -94,7 +94,10 @@ const caCert = z
     /^(?:-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/]+={0,2}\r?\n)+-----END CERTIFICATE-----\s*)+$/,
     "Expected PEM certificate blocks",
   );
-const accountKey = z.string().trim().min(1).toLowerCase();
+const accountKey = z
+  .string()
+  .transform(normalizeEmail)
+  .refine((value) => value.length > 0, "Expected an account");
 const importName = z.string().trim().min(1);
 
 export const sentryConnectionSchema = z.strictObject({

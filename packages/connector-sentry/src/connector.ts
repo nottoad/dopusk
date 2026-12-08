@@ -13,6 +13,7 @@ import {
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { SentryClient, type SentryMember } from "./client";
+import { isEmail } from "./email";
 import { type SentryConnectorOptions, SentryHttp } from "./http";
 import {
   createSentryConnectorSchema,
@@ -26,7 +27,6 @@ import {
 } from "./schema";
 
 const BASE_ROLE = "member";
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CHECK_PERMISSIONS = {
   organization: "api",
   teams: "groups_view",
@@ -84,9 +84,9 @@ export function createSentryConnector(
     }
   }
 
-  // The organization must keep an owner who accepted the invitation.
+  // The organization must keep an owner who accepted the invitation under an active user.
   async function assertKeepsOwner(member: SentryMember): Promise<void> {
-    if (member.orgRole !== "owner") return;
+    if (member.orgRole !== "owner" || member.pending || !member.active) return;
     const another = member.onlyOwner
       ? false
       : (await client.members()).some(
@@ -114,7 +114,7 @@ export function createSentryConnector(
       (await client.member(account.externalId)) ?? (await client.memberByEmail(account.login));
     if (existing) return { member: existing, created: false };
     const email = normalizeEmail(account.login ?? "");
-    if (!createAccounts || !EMAIL.test(email)) {
+    if (!createAccounts || !isEmail(email)) {
       throw new ConnectorError("permanent", "account_missing", "Sentry member was not found");
     }
     return { member: await client.invite(email, orgRole), created: true };
@@ -263,7 +263,7 @@ export function createSentryConnector(
       const { member, created } = await memberFor(account, level);
       assertUnprotected(account, member);
       assertManagedRole(member);
-      if (!created && member.orgRole === level) return { result: "already" };
+      if (member.orgRole === level) return created ? invitation(member) : { result: "already" };
       await assertKeepsOwner(member);
       const applied = await client.setOrgRole(member.id, level);
       if (applied.orgRole !== level) {
@@ -304,7 +304,7 @@ export function createSentryConnector(
       ? {
           async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
             const email = normalizeEmail(person.email ?? "");
-            if (!EMAIL.test(email)) {
+            if (!isEmail(email)) {
               throw new ConnectorError("permanent", "email_missing", "Person has no email address");
             }
             const existing = await client.memberByEmail(email);

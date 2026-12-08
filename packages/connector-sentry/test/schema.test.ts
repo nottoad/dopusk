@@ -80,3 +80,15 @@ it("describes what the connection allows", () => {
   expect(schema.groupImportExcluded?.("team:frontend")).toBe(true);
   expect(createSentryConnectorSchema({ baseUrl: "nope" })).toBe(SENTRY_CONNECTOR_SCHEMA);
 });
+
+it("normalizes protected accounts like the addresses of members", () => {
+  const decomposed = "  Dáve@Example.com ".normalize("NFD");
+
+  expect(
+    sentryConnectionSchema.parse({ ...connection, protectedAccounts: [decomposed] })
+      .protectedAccounts,
+  ).toEqual(["dáve@example.com"]);
+  expect(
+    sentryConnectionSchema.safeParse({ ...connection, protectedAccounts: ["   "] }).success,
+  ).toBe(false);
+});

@@ -77,6 +77,36 @@ it("snapshots the organization role, the teams and the members", async () => {
   });
 });
 
+it("takes the address of a member from the user when the member carries an empty one", async () => {
+  const { connector } = fixture({}, async (url, init, fallback) => {
+    const response = await fallback(url, init);
+    if (url.pathname !== `${ORG}/members/`) return response;
+    const members = (await response.json()) as Array<{
+      id: string;
+      email: string;
+      user: { email?: string } | null;
+    }>;
+    return Response.json(
+      members.map((entry) =>
+        entry.id === "15"
+          ? {
+              ...entry,
+              email: "",
+              user: { id: "u15", isActive: true, email: " Dave@Example.com " },
+            }
+          : entry,
+      ),
+      { headers: response.headers },
+    );
+  });
+
+  const objects = await connector.listObjects();
+  expect(account(objects, "15")).toMatchObject({
+    login: "dave@example.com",
+    email: "dave@example.com",
+  });
+});
+
 it("lists the holders of the organization role and the members of a team with their pending state", async () => {
   const { connector } = fixture();
 

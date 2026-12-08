@@ -90,6 +90,25 @@ it("removes a member without teams from the organization when the organization r
   expect(await connector.revoke(DAVE, { object: "team:frontend" })).toEqual({ result: "already" });
 });
 
+it("invites a member with the granted role in one request", async () => {
+  const { stub, connector } = fixture({ createAccounts: true });
+
+  expect(
+    await connector.grant(
+      { externalId: "997", login: "second-owner@example.com" },
+      { object: "orgRole", level: "owner" },
+    ),
+  ).toEqual({ result: "changed", details: { invitation: true } });
+  expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([
+    "POST /api/0/organizations/example-org/members/",
+  ]);
+  expect(stub.members.at(-1)).toMatchObject({
+    email: "second-owner@example.com",
+    orgRole: "owner",
+    pending: true,
+  });
+});
+
 it("applies the granted organization role inside the allowed range", async () => {
   const { stub, connector } = fixture();
 
@@ -253,4 +272,31 @@ it("refuses a protected address before inviting an unknown member", async () => 
   ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
   expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
   expect(stub.members.some((entry) => entry.email === "absent@example.com")).toBe(false);
+});
+
+it("releases an owner who is suspended or still invited without another owner", async () => {
+  const { stub, connector } = fixture();
+  // Ollie is the only owner left: suspended first, then invited again.
+  stub.members.splice(
+    stub.members.findIndex((entry) => entry.id === "10"),
+    1,
+  );
+  const ollie = member(stub, "11");
+  if (!ollie) throw new Error("The stub has no owner");
+  ollie.suspended = true;
+  const ollieAccount: ConnectorAccount = { externalId: "11", login: "ollie@example.com" };
+
+  expect(await connector.disableAccount?.(ollieAccount)).toEqual({ result: "changed" });
+  stub.members.push({
+    id: "19",
+    email: "ollie@example.com",
+    name: "Ollie Owner",
+    orgRole: "owner",
+    pending: true,
+    teams: [],
+  });
+  expect(
+    await connector.revoke({ externalId: "19", login: "ollie@example.com" }, ORG_ROLE),
+  ).toEqual({ result: "changed" });
+  expect(stub.members.some((entry) => entry.orgRole === "owner")).toBe(false);
 });

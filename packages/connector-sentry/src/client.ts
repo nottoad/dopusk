@@ -1,10 +1,10 @@
 import { normalizeEmail } from "@dopusk/config";
 import { ConnectorError, type ConnectorErrorReason } from "@dopusk/connector-kit";
 import { z } from "zod";
+import { isEmail } from "./email";
 import type { SentryHttp } from "./http";
 
 const id = z.union([z.string().regex(/^[1-9]\d{0,18}$/), z.number().int().positive()]);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface SentryMember {
   readonly id: string;
@@ -41,12 +41,13 @@ const memberResponse = z.object({
 });
 
 function toMember(member: z.output<typeof memberResponse>): SentryMember {
-  const email = normalizeEmail(member.email ?? member.user?.email ?? "");
+  const address = member.email?.trim() || member.user?.email?.trim() || "";
+  const email = normalizeEmail(address);
   const teams = member.teams?.map((team) => (typeof team === "string" ? team : team.slug)) ?? [];
   const roles = member.teamRoles?.flatMap((role) => (role.teamSlug ? [role.teamSlug] : [])) ?? [];
   return {
     id: String(member.id),
-    email: EMAIL.test(email) ? email : null,
+    email: isEmail(email) ? email : null,
     name: member.name?.trim() || null,
     orgRole: member.orgRole ?? member.role ?? "",
     pending: member.pending === true,
