@@ -918,6 +918,20 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
         authMethod: "AUTH_METHOD_IAM",
       },
       {
+        name: "mdb_write_all_user",
+        login: true,
+        grants: ["mdb_write_all_data"],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
+        name: "mdb_repl_user",
+        login: true,
+        grants: ["mdb_replication"],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_IAM",
+      },
+      {
         name: "yandex_session_user",
         login: true,
         grants: [],
@@ -1036,6 +1050,27 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     await expect(personalConnector.disableAccount(account("mdb_admin_user"))).rejects.toMatchObject(
       permanent("protected_account"),
     );
+    await expect(
+      personalConnector.grant(account("mdb_write_all_user"), role),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(personalConnector.disableAccount(account("mdb_repl_user"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(
+      personalConnector.enableAccount?.(account("protected_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(
+      personalConnector.enableAccount?.(account("mdb_admin_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(
+      personalConnector.enableAccount?.(account("mdb_write_all_user")),
+    ).rejects.toMatchObject(permanent("protected_account"));
+    await expect(personalConnector.enableAccount?.(account("mdb_repl_user"))).rejects.toMatchObject(
+      permanent("protected_account"),
+    );
+    await expect(
+      personalConnector.enableAccount?.(account("missing_mdb_user")),
+    ).rejects.toMatchObject(permanent("account_missing"));
     await expect(
       personalConnector.grant(created.account, { object: "outside_role" }),
     ).rejects.toMatchObject(permanent("role_missing"));

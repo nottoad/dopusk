@@ -21,8 +21,22 @@ const DEFAULT_MAX_POLL_ATTEMPTS = 60;
 const DEFAULT_OPERATION_TIMEOUT_MS = 120_000;
 const MAX_LIST_PAGES = 200;
 const MAX_TRACKED_DYNAMIC_SECRETS = 40;
-const PEM_BLOCK_RE =
-  /-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA )?PRIVATE KEY-----/;
+const PEM_PRIVATE_KEY_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY"] as const;
+
+export function extractPemPrivateKeyBlock(input: string): string | undefined {
+  for (const label of PEM_PRIVATE_KEY_LABELS) {
+    const begin = `-----BEGIN ${label}-----`;
+    const end = `-----END ${label}-----`;
+    const start = input.indexOf(begin);
+    if (start === -1) continue;
+    const bodyStart = start + begin.length;
+    const endStart = input.indexOf(end, bodyStart);
+    if (endStart === -1) continue;
+    if (input.slice(bodyStart, endStart).trim().length === 0) continue;
+    return input.slice(start, endStart + end.length);
+  }
+  return undefined;
+}
 
 export class InvalidYandexMdbCredentialsError extends ConnectorSecretRejectedError {
   constructor(message = "Invalid or missing Yandex Cloud service account key JSON") {
@@ -189,11 +203,11 @@ function extractKeySecrets(raw: string | undefined): readonly string[] {
       parsed.private_key.trim() !== ""
     ) {
       secrets.add(parsed.private_key);
-      const pem = PEM_BLOCK_RE.exec(parsed.private_key)?.[0];
+      const pem = extractPemPrivateKeyBlock(parsed.private_key);
       if (pem) secrets.add(pem);
     }
   } catch {
-    const pem = PEM_BLOCK_RE.exec(raw)?.[0];
+    const pem = extractPemPrivateKeyBlock(raw);
     if (pem) secrets.add(pem);
   }
   return [...secrets];
@@ -217,11 +231,10 @@ export function parseYandexServiceAccountKey(raw: string | undefined): ParsedYan
     throw new InvalidYandexMdbCredentialsError();
   }
   const rawPrivateKey = validated.data.private_key;
-  const pemMatch = PEM_BLOCK_RE.exec(rawPrivateKey);
-  if (!pemMatch) {
+  const privateKeyPem = extractPemPrivateKeyBlock(rawPrivateKey);
+  if (!privateKeyPem) {
     throw new InvalidYandexMdbCredentialsError();
   }
-  const privateKeyPem = pemMatch[0];
   let keyObject: KeyObject;
   try {
     keyObject = createPrivateKey({ key: privateKeyPem, format: "pem" });

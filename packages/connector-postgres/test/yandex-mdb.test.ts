@@ -3,6 +3,7 @@ import { constants, generateKeyPairSync, verify } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { type ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
 import { ManualClock } from "@dopusk/testing";
+import { PRIVILEGED_ROLE_SET, PRIVILEGED_ROLES } from "../src/catalog";
 import { createPostgresConnector } from "../src/index";
 import {
   createPostgresConnectorSchema,
@@ -16,6 +17,7 @@ import {
   buildYandexIamJwt,
   createYandexIamTokenProvider,
   createYandexMdbClient,
+  extractPemPrivateKeyBlock,
   InvalidYandexMdbCredentialsError,
   parseYandexServiceAccountKey,
   YANDEX_JWT_TTL_SECONDS,
@@ -196,6 +198,49 @@ describe("parseYandexServiceAccountKey and buildYandexIamJwt", () => {
     for (const input of invalidInputs) {
       expect(() => parseYandexServiceAccountKey(input)).toThrow(InvalidYandexMdbCredentialsError);
     }
+  });
+
+  test("extracts PEM blocks in linear time without backtracking and rejects mismatched headers/footers", () => {
+    const repeatedPrefix = "-----BEGIN PRIVATE KEY-----".repeat(5_000);
+    const mismatchedPkcs8ToPkcs1 = `${repeatedPrefix}\nAAAA\n-----END RSA PRIVATE KEY-----`;
+    const mismatchedPkcs1ToPkcs8 =
+      "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----";
+    const emptyBody = "-----BEGIN PRIVATE KEY-----\n   \n-----END PRIVATE KEY-----";
+    const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
+
+    const startedAt = performance.now();
+    expect(extractPemPrivateKeyBlock(repeatedPrefix)).toBeUndefined();
+    expect(extractPemPrivateKeyBlock(mismatchedPkcs8ToPkcs1)).toBeUndefined();
+    expect(extractPemPrivateKeyBlock(mismatchedPkcs1ToPkcs8)).toBeUndefined();
+    expect(extractPemPrivateKeyBlock(emptyBody)).toBeUndefined();
+
+    expect(() =>
+      parseYandexServiceAccountKey(makeSaKeyJson({ private_key: repeatedPrefix })),
+    ).toThrow(InvalidYandexMdbCredentialsError);
+    expect(() =>
+      parseYandexServiceAccountKey(makeSaKeyJson({ private_key: mismatchedPkcs8ToPkcs1 })),
+    ).toThrow(InvalidYandexMdbCredentialsError);
+    expect(() =>
+      parseYandexServiceAccountKey(makeSaKeyJson({ private_key: mismatchedPkcs1ToPkcs8 })),
+    ).toThrow(InvalidYandexMdbCredentialsError);
+
+    // Exercise extractKeySecrets on both JSON-wrapped private_key and raw malformed input paths.
+    const jsonSecrets = createYandexIamTokenProvider({
+      saKeyJson: makeSaKeyJson({ private_key: repeatedPrefix }),
+      clock,
+    }).scrubbedSecrets();
+    expect(jsonSecrets).toContain(repeatedPrefix);
+
+    const rawSecrets = createYandexIamTokenProvider({
+      saKeyJson: repeatedPrefix,
+      clock,
+    }).scrubbedSecrets();
+    expect(rawSecrets).toEqual([repeatedPrefix]);
+
+    expect(performance.now() - startedAt).toBeLessThan(50);
+
+    const pkcs1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----";
+    expect(extractPemPrivateKeyBlock(`prefix\n${pkcs1}\ntrailer`)).toBe(pkcs1);
   });
 });
 
@@ -569,6 +614,7 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
     );
 
     const metadataIpv4 = [169, 254, 169, 254].join(".");
+    const cgnatMetadataIpv4 = [100, 100, 100, 200].join(".");
     const metadataHost = ["metadata", "google", "internal"].join(".");
     const unsafeEndpoints = [
       "http://mdb.api.cloud.yandex.net",
@@ -580,11 +626,28 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
       "https://api.localhost",
       "https://127.0.0.1",
       `https://${metadataIpv4}`,
+      `https://${cgnatMetadataIpv4}`,
       "https://0.0.0.0",
+      "https://[::]",
       "https://[::1]",
+      "https://[0:0:0:0:0:0:0:1]",
+      "https://[fd00:ec2::254]",
+      "https://[fd00:0ec2:0:0:0:0:0:0254]",
       "https://[::ffff:127.0.0.1]",
       `https://[::ffff:${metadataIpv4}]`,
+      `https://[::ffff:${cgnatMetadataIpv4}]`,
+      "https://[::127.0.0.1]",
+      `https://[::${metadataIpv4}]`,
+      `https://[::${cgnatMetadataIpv4}]`,
+      "https://[::ffff:0:127.0.0.1]",
+      `https://[::ffff:0:${metadataIpv4}]`,
+      `https://[::ffff:0:${cgnatMetadataIpv4}]`,
+      "https://[64:ff9b::127.0.0.1]",
+      `https://[64:ff9b::${metadataIpv4}]`,
+      `https://[64:ff9b::${cgnatMetadataIpv4}]`,
+      `https://[64:ff9b:1::${metadataIpv4}]`,
       "https://[fe80::1]",
+      "https://[febf::1]",
       `https://${metadataHost}`,
     ];
     for (const bad of unsafeEndpoints) {
@@ -596,6 +659,17 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
         }).success,
       ).toBe(false);
     }
+
+    expect(parseYandexEndpoint("https://[2001:db8::1]")).toBe("https://[2001:db8::1]");
+    expect(parseYandexEndpoint("https://203.0.113.10")).toBe("https://203.0.113.10");
+    expect(parseYandexEndpoint("https://[64:ff9b::203.0.113.10]")).toBe(
+      "https://[64:ff9b::cb00:710a]",
+    );
+
+    expect(PRIVILEGED_ROLES).toContain("mdb_write_all_data");
+    expect(PRIVILEGED_ROLES).toContain("mdb_replication");
+    expect(PRIVILEGED_ROLE_SET.has("mdb_write_all_data")).toBe(true);
+    expect(PRIVILEGED_ROLE_SET.has("mdb_replication")).toBe(true);
 
     const invalidAuths = [
       { roles: ["app_ro"], auth: { provider: "yandex_mdb" } },

@@ -13,6 +13,8 @@ export const PRIVILEGED_ROLES = [
   "rds_superuser",
   "mdb_admin",
   "mdb_superuser",
+  "mdb_write_all_data",
+  "mdb_replication",
 ] as const;
 
 export const PRIVILEGED_ROLE_SET: ReadonlySet<string> = new Set(PRIVILEGED_ROLES);
