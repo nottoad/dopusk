@@ -178,7 +178,7 @@ function normalizedEmail(value: unknown): string | null {
 }
 
 function normalizeIdentifier(value: string): string {
-  return value.trim().toLowerCase();
+  return normalizeEmail(value);
 }
 
 function auditOptions(

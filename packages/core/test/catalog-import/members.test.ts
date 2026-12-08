@@ -1292,4 +1292,220 @@ describe("core member import: people resolution", () => {
       ).toEqual([{ person_id: carolId, origin: "import", status: "active" }]);
     },
   );
+
+  it("matches NFD and NFC account identifiers across import lists and protected accounts", async () => {
+    const nfdExcl = "Jose\u0301.Excluded";
+    const nfdSvc = "Jose\u0301.Service";
+    const nfdLegacy = "Jose\u0301.Legacy";
+    const nfdExternal = "Jose\u0301.External";
+    const nfcSvc = nfdSvc.normalize("NFC");
+    const nfcExternal = nfdExternal.normalize("NFC");
+    const nfcProtected = "jos\u00e9.protected@example.com";
+    const nfdProtected = "Jose\u0301.Protected@Example.COM";
+
+    const unicodeConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        DOPUSK_AUTH_SECRET: "members-import-session-secret-32-bytes",
+        DOPUSK_OIDC_CLIENT_SECRET: "members-import-oidc-secret-value",
+      },
+      {
+        profile: "api",
+        yaml: `
+app:
+  baseUrl: https://dopusk.example.com
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  identitySystem: keycloak
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+      import:
+        excludeAccounts:
+          - ${nfdExcl}
+        serviceAccounts:
+          - ${nfcSvc}
+        legacyAccounts:
+          - ${nfdLegacy}
+        externalAccounts:
+          - ${nfcExternal}
+  - code: tailscale
+    name: Tailscale
+    type: tailscale
+    connection:
+      oauthClientId: example-client
+      protectedAccounts:
+        - ${nfcProtected}
+      scope:
+        groups: [unicode-protected]
+`,
+      },
+    );
+    const unicodeOptions = { config: unicodeConfig, clock };
+
+    const group = "/import/unicode-lists";
+    const keycloakAccessId = await insertAccess(keycloakSystemId, "unicode-lists", group);
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: group, name: "Unicode Lists", attrs: {} },
+        {
+          kind: "account",
+          externalId: "u-nfd-excl",
+          name: nfdExcl,
+          attrs: {
+            login: nfdExcl,
+            enabled: true,
+            emailVerified: true,
+            email: "unicode.excl@example.com",
+          },
+        },
+        {
+          kind: "account",
+          externalId: "u-nfd-svc",
+          name: nfdSvc,
+          attrs: {
+            login: nfdSvc,
+            enabled: true,
+            emailVerified: true,
+            email: "unicode.svc@example.com",
+          },
+        },
+        {
+          kind: "account",
+          externalId: "u-nfd-legacy",
+          name: nfdLegacy,
+          attrs: {
+            login: nfdLegacy,
+            enabled: true,
+            emailVerified: true,
+            email: "unicode.legacy@example.com",
+          },
+        },
+        {
+          kind: "account",
+          externalId: "u-nfd-ext",
+          name: nfdExternal,
+          attrs: {
+            login: nfdExternal,
+            enabled: true,
+            emailVerified: true,
+            email: "unicode.ext@example.com",
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [
+          group,
+          [
+            { account: { externalId: "u-nfd-excl", login: nfdExcl }, attrs: {} },
+            { account: { externalId: "u-nfd-svc", login: nfdSvc }, attrs: {} },
+            { account: { externalId: "u-nfd-legacy", login: nfdLegacy }, attrs: {} },
+            { account: { externalId: "u-nfd-ext", login: nfdExternal }, attrs: {} },
+          ],
+        ],
+      ]),
+      clock,
+    });
+
+    const previewedKeycloak = await previewMemberImport(
+      db,
+      ADMIN,
+      [keycloakAccessId],
+      unicodeOptions,
+    );
+    expect(previewedKeycloak.grants).toMatchObject([{ entitlementId: keycloakAccessId, count: 3 }]);
+    expect(previewedKeycloak.newPeople).toBe(3);
+
+    const appliedKeycloak = await applyMemberImport(db, ADMIN, [keycloakAccessId], unicodeOptions);
+    expect(appliedKeycloak).toMatchObject({ created: 3, skipped: 1, orphans: [] });
+
+    const createdPeople = await db
+      .selectFrom("person")
+      .select(["login", "kind", "email"])
+      .where("email", "in", [
+        "unicode.excl@example.com",
+        "unicode.svc@example.com",
+        "unicode.legacy@example.com",
+        "unicode.ext@example.com",
+      ])
+      .execute();
+    const kindByEmail = new Map(createdPeople.map((p) => [p.email, p.kind]));
+    expect(kindByEmail.get("unicode.excl@example.com")).toBeUndefined();
+    expect(kindByEmail.get("unicode.svc@example.com")).toBe("service");
+    expect(kindByEmail.get("unicode.legacy@example.com")).toBe("legacy");
+    expect(kindByEmail.get("unicode.ext@example.com")).toBe("guest");
+
+    const { id: tailscaleSystemId } = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "tailscale")
+      .executeTakeFirstOrThrow();
+    const tailscaleGroup = "group:unicode-protected";
+    const tailscaleAccessId = await insertAccess(
+      tailscaleSystemId,
+      "unicode-protected",
+      tailscaleGroup,
+    );
+    const tailscaleProtectedPersonId = (await insertPerson("unicode-protected", nfcProtected)).id;
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: tailscaleSystemId,
+        external_id: nfdProtected,
+        person_id: tailscaleProtectedPersonId,
+      })
+      .execute();
+    await applySystemSnapshot(db, {
+      systemId: tailscaleSystemId,
+      systemCode: "tailscale",
+      identitySystemCode: unicodeConfig.auth.identitySystem,
+      objects: [
+        { kind: "group", externalId: tailscaleGroup, name: "unicode-protected", attrs: {} },
+        {
+          kind: "account",
+          externalId: nfdProtected,
+          name: nfdProtected,
+          attrs: { login: nfdProtected },
+        },
+      ],
+      membersByGroup: new Map([
+        [tailscaleGroup, [{ account: { externalId: nfdProtected }, attrs: { level: "member" } }]],
+      ]),
+      clock,
+    });
+
+    const previewedTailscale = await previewMemberImport(
+      db,
+      ADMIN,
+      [tailscaleAccessId],
+      unicodeOptions,
+    );
+    expect(previewedTailscale.grants).toMatchObject([
+      { entitlementId: tailscaleAccessId, count: 0 },
+    ]);
+    expect(previewedTailscale.orphans).toEqual([]);
+    const appliedTailscale = await applyMemberImport(
+      db,
+      ADMIN,
+      [tailscaleAccessId],
+      unicodeOptions,
+    );
+    expect(appliedTailscale).toMatchObject({ created: 0, skipped: 1, orphans: [] });
+  });
 });
