@@ -1,5 +1,5 @@
 export const WRITING_REASON_CODES = {
-  approval: ["no_other_owner"],
+  approval: ["no_other_owner", "owner_request_auto_approved"],
   cancel: [
     "author_cancelled",
     "retired",
@@ -106,6 +106,9 @@ export const WRITING_REASON_CODES = {
     "vpn_key_in_use",
     "vpn_account_unsupported",
     "system_unavailable",
+    "ssh_grant_inactive",
+    "ssh_key_unsupported",
+    "ssh_ca_algorithm_unavailable",
     "unknown",
   ],
   drift: [
@@ -166,6 +169,8 @@ export const WRITING_REASON_CODES = {
     "leads_management_in_use",
     "invalid_catalog_tag",
     "too_many_catalog_tags",
+    "invalid_link",
+    "link_required",
     "nested_groups",
     "external_object_taken",
     "external_object_locked",

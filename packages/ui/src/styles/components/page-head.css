@@ -258,11 +258,6 @@
     vertical-align: middle;
   }
 
-  .sleg .warn-tx {
-    color: var(--warn);
-    font-weight: 500;
-  }
-
   .ph-tabs {
     flex: none;
     padding: 0 var(--size-16);

@@ -32,10 +32,6 @@
     .tbl.tbl-catalog-admin:has(.tbl-meta) .catalog-admin-ext-line {
       display: block;
     }
-
-    .tbl td:has(.tbl-meta-inline[data-priority="low"]) .catalog-admin-ext-line {
-      display: none;
-    }
   }
 
   @variant app-mobile {

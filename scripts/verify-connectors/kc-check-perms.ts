@@ -19,7 +19,7 @@ export interface CheckPermsConfig {
   probeUnprotectedResetPassword?: boolean;
 }
 
-export interface ProbeResult {
+interface ProbeResult {
   name: string;
   expectedStatus: number;
   actualStatus: number;

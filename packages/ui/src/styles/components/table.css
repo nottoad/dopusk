@@ -49,26 +49,6 @@
     padding-bottom: var(--size-8);
   }
 
-  .tbl.tbl-fixed {
-    table-layout: fixed;
-  }
-
-  .tbl.tbl-fixed .col-anchor {
-    width: var(--size-56);
-  }
-
-  .tbl.tbl-fixed .col-owners {
-    width: var(--size-124);
-  }
-
-  .tbl.tbl-fixed .col-dur {
-    width: var(--size-104);
-  }
-
-  .tbl.tbl-fixed .col-act {
-    width: var(--size-136);
-  }
-
   .tbl .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -94,7 +74,6 @@
     width: var(--size-48);
   }
 
-  .tbl tr.hov td,
   .tbl tbody tr:hover td {
     background: var(--sunken);
   }
@@ -127,10 +106,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
-  }
-
-  .tbl-meta-inline {
-    display: none;
   }
 
   .tbl th.col-fit,
@@ -171,18 +146,6 @@
     text-overflow: ellipsis;
   }
 
-  .avs.overlap {
-    gap: 0;
-  }
-
-  .avs.overlap > * + * {
-    margin-inline-start: calc(-1 * var(--size-4));
-  }
-
-  .avs.overlap .av {
-    box-shadow: 0 0 0 var(--size-2) var(--card);
-  }
-
   @variant table-hide-secondary {
     .tbl:has(.tbl-meta):not(.people-card-accounts) th.col-p-low,
     .tbl:has(.tbl-meta):not(.people-card-accounts) td.col-p-low,
@@ -221,10 +184,6 @@
       display: none;
     }
 
-    .tbl-meta-inline[data-priority="low"] {
-      display: block;
-    }
-
     .tbl:not(:has(.tbl-meta)) {
       --table-cell-padding: var(--size-8);
     }
@@ -234,10 +193,6 @@
     .tbl:not(:has(.tbl-meta)) th.col-p-med,
     .tbl:not(:has(.tbl-meta)) td.col-p-med {
       display: none;
-    }
-
-    .tbl-meta-inline[data-priority="med"] {
-      display: block;
     }
   }
 
@@ -326,11 +281,6 @@
     .tbl td.col-p-low[data-label]:not(:empty),
     .tbl td.col-p-med[data-label]:not(:empty) {
       display: flex;
-    }
-
-    .tbl-meta-inline[data-priority],
-    .tbl td:empty {
-      display: none;
     }
 
     .tbl:has(.tbl-meta):not(.people-card-table) tbody td.col-p-low,

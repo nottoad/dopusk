@@ -6,7 +6,7 @@ import { unwrapEden } from "../lib/errors";
 // The API reads `baseline.<metric>` keys from the raw query string; they are not in the zod query schema.
 export type MetricsReportParams = MetricsReportQuery & Record<`baseline.${string}`, number>;
 
-export const metricsKeys = {
+const metricsKeys = {
   report: (params: MetricsReportParams) => ["metrics", "report", params] as const,
 };
 

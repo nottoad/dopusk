@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@dopusk/config": "workspace:*",
-    "@dopusk/connector-gitlab": "workspace:*",
     "@dopusk/connector-keycloak": "workspace:*",
     "@dopusk/connector-kit": "workspace:*",
     "@dopusk/contract": "workspace:*",
@@ -28,6 +27,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@dopusk/connector-gitlab": "workspace:*",
     "@dopusk/testing": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"

@@ -15,6 +15,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const LOCALES: readonly Locale[] = ["en", "ru"];
 export const THEMES = ["light", "dark"] as const;
+const STAND_SSO_PROVIDER = "Keycloak";
 const STAND_USER_PASSWORD = "test-user-password";
 const ALICE_JUSTIFICATION = "Access to develop and maintain the team's services";
 const BOB_JUSTIFICATION = "Access to the test environment to verify the release";
@@ -101,7 +102,9 @@ export async function openSignIn(page: Page, view: StandView): Promise<void> {
   );
 
   await page.goto("/login");
-  await expect(page.getByRole("button", { name: t("auth.signInSso") })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: t("auth.signInProvider", { provider: STAND_SSO_PROVIDER }) }),
+  ).toBeVisible();
 }
 
 export async function signInInBrowser(
@@ -111,7 +114,9 @@ export async function signInInBrowser(
 ): Promise<void> {
   const t = createTranslator(view.locale);
   await openSignIn(page, view);
-  const ssoButton = page.getByRole("button", { name: t("auth.signInSso") });
+  const ssoButton = page.getByRole("button", {
+    name: t("auth.signInProvider", { provider: STAND_SSO_PROVIDER }),
+  });
 
   for (let attempt = 0; attempt <= 6; attempt += 1) {
     const [response] = await Promise.all([

@@ -10,7 +10,7 @@ const BASELINE_PREFIX = "baseline.";
 const BASELINE_METRIC_RE = /^[a-zA-Z0-9._-]+$/;
 const MS_PER_DAY = 86_400_000;
 
-export const METRICS_PERIODS = ["7d", "30d", "90d", "custom"] as const;
+const METRICS_PERIODS = ["7d", "30d", "90d", "custom"] as const;
 export type MetricsPeriod = (typeof METRICS_PERIODS)[number];
 export const DEFAULT_METRICS_PERIOD: MetricsPeriod = "30d";
 const PERIOD_DAYS: Record<Exclude<MetricsPeriod, "custom">, number> = {
@@ -155,7 +155,7 @@ export function buildMetricsReportFileName(params: MetricsReportParams): string 
   return `metrics-report${bounds ? `-${bounds.from}-${bounds.to}` : ""}.csv`;
 }
 
-export type MetricUnit = "ms" | "count";
+type MetricUnit = "ms" | "count";
 
 export const METRIC_GROUPS = [
   "requestToGrant",

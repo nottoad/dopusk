@@ -17,7 +17,6 @@ export const vpn = {
   "vpn.devices.origin.imported": "импорт",
   "vpn.devices.psk": "PSK",
   "vpn.devices.created": "Создано {date}",
-  "vpn.devices.delivered": "Получено {date}",
   "vpn.devices.lastSeen": "Последняя активность {date}",
   "vpn.devices.certUntil": "Сертификат до\u00a0{date}",
   "vpn.revoke.title": "Отозвать «{device}»?",

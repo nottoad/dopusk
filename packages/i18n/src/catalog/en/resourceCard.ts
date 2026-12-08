@@ -27,7 +27,6 @@ export const resourceCard = {
   "resourceCard.holders.hiddenOwnersAdmins": "Holders are visible to owners and admins",
   "resourceCard.holders.hiddenAdmins": "Holders are visible only to admins",
   "resourceCard.holders.hiddenHint": "This is set in Settings.",
-  "resourceCard.holders.colPerson": "Person",
   "resourceCard.holders.colOrigin": "Origin",
   "resourceCard.holders.colGranted": "Granted",
   "resourceCard.holders.colExpires": "Expires",

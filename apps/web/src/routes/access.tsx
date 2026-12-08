@@ -19,7 +19,7 @@ function AccessRoute() {
   return <MyAccessRouteView from="/access" />;
 }
 
-export function MyAccessRouteView({ from }: { from: "/" | "/access" }) {
+function MyAccessRouteView({ from }: { from: "/" | "/access" }) {
   const search = useSearch({ from });
   const navigate = useNavigate({ from });
 

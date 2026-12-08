@@ -33,7 +33,6 @@ export const approvals = {
   "approvals.colActions": "Действия",
   "approvals.colRecipient": "Получатель",
   "approvals.colDecision": "Решение",
-  "approvals.colComment": "Комментарий",
   "approvals.colTime": "Время",
   "approvals.colRequester": "Кто подал",
   "approvals.colReason": "Почему без согласующего",

@@ -58,8 +58,8 @@ import {
 import { SshCertificateDialog } from "./SshCertificateDialog";
 import { VpnProfileDialog } from "./VpnProfileDialog";
 
-export type MyAccessTab = "active" | "history";
-export type MyAccessFilter = "all" | "expiring" | "privileged";
+type MyAccessTab = "active" | "history";
+type MyAccessFilter = "all" | "expiring" | "privileged";
 
 export interface MyAccessViewProps {
   tab: MyAccessTab;

@@ -62,7 +62,7 @@ const DYNAMIC_ROUTES: ReadonlyArray<readonly [RegExp, DemoScreenCode]> = [
 
 let lastReportedScreen: DemoScreenCode | null = null;
 
-export function isDemoMode(): boolean {
+function isDemoMode(): boolean {
   return import.meta.env.MODE === "demo";
 }
 

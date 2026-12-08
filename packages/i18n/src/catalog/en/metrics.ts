@@ -1,6 +1,5 @@
 export const metrics = {
   // Metrics report (/admin/metrics)
-  "metrics.menuLabel": "Metrics report",
   "metrics.title": "Metrics report",
   "metrics.lead": "Before: baseline values you enter. After: metrics of the selected period.",
   "metrics.periodResolved": "Period: {from}–{to}",

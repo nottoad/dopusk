@@ -111,10 +111,6 @@
     max-width: var(--size-320);
   }
 
-  .ph {
-    color: var(--faint);
-  }
-
   @variant app-mobile {
     .fld {
       font-size: var(--size-16);

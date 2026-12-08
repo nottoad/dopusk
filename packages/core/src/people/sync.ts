@@ -7,16 +7,16 @@ import type { Clock } from "../clock";
 
 export type PersonNameFormat = "lastFirst" | "firstLast";
 
-export const PERSON_PROFILE_SYNC_SOURCE = "identity_account";
+const PERSON_PROFILE_SYNC_SOURCE = "identity_account";
 export const PERSON_PROFILE_SIGN_IN_SYNC_SOURCE = "oidc_sign_in";
 
-export type PersonProfileSyncSource =
+type PersonProfileSyncSource =
   | typeof PERSON_PROFILE_SYNC_SOURCE
   | typeof PERSON_PROFILE_SIGN_IN_SYNC_SOURCE;
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
-export interface IdentityProfile {
+interface IdentityProfile {
   // Only an address the identity provider confirmed; unverified or missing stays null.
   readonly email: string | null;
   readonly fullName: string | null;

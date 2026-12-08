@@ -249,7 +249,7 @@ function hasGrants(trx: Transaction<DB>, entitlementId: string): Promise<boolean
     .then((row) => row !== undefined);
 }
 
-export async function countActiveGrants(db: CatalogDb, entitlementId: string): Promise<number> {
+async function countActiveGrants(db: CatalogDb, entitlementId: string): Promise<number> {
   const row = await db
     .selectFrom("access_grant")
     .select((eb) => eb.fn.countAll<string>().as("cnt"))

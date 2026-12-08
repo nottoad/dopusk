@@ -76,7 +76,7 @@ interface BrowserProfileOptions {
   ) => Promise<void>;
 }
 
-export interface OpenVpnIssuedCredentials {
+interface OpenVpnIssuedCredentials {
   readonly publicKey: string;
   readonly privateKey: string;
   readonly certificate: string;
@@ -87,7 +87,7 @@ export interface OpenVpnIssuedCredentials {
   readonly fingerprint: string;
 }
 
-export interface OpenVpnProfileOptions {
+interface OpenVpnProfileOptions {
   issueCertificate: (input: {
     systemCode: string;
     endpoint: string;

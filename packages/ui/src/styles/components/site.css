@@ -103,10 +103,6 @@
     border-bottom: var(--line-thin) solid var(--line);
   }
 
-  .site-band.divider {
-    border-top: var(--line-thin) solid var(--line);
-  }
-
   .site-stack {
     display: flex;
     flex-direction: column;
@@ -1364,14 +1360,6 @@
     display: block;
   }
 
-  .site-404-grid {
-    width: 100%;
-    max-width: var(--size-720);
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--size-24);
-  }
-
   .site-404-block {
     padding: var(--size-24);
     background: var(--card);
@@ -1519,8 +1507,7 @@
     .site-conns,
     .site-facts,
     .site-steps,
-    .site-docs-grid,
-    .site-404-grid {
+    .site-docs-grid {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--size-16);
     }

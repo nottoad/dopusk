@@ -10,16 +10,16 @@ import {
   setupKeycloakPermissions,
 } from "../../apps/cli/src/keycloak-setup/setup-permissions";
 
-export const KEYCLOAK_IMAGE =
+const KEYCLOAK_IMAGE =
   "quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3";
 
 export const FIXTURE_REALM = "dopusk-test";
 export const FIXTURE_SERVICE_CLIENT_ID = "dopusk-connector";
-export const FIXTURE_SERVICE_CLIENT_SECRET = "test-dopusk-connector-secret";
-export const FIXTURE_SIGNIN_CLIENT_ID = "dopusk-web";
-export const FIXTURE_SIGNIN_CLIENT_SECRET = "test-dopusk-web-secret";
+const FIXTURE_SERVICE_CLIENT_SECRET = "test-dopusk-connector-secret";
+const FIXTURE_SIGNIN_CLIENT_ID = "dopusk-web";
+const FIXTURE_SIGNIN_CLIENT_SECRET = "test-dopusk-web-secret";
 export const FIXTURE_PROTECTED_USERS = ["dopusk-admin", "break-glass"] as const;
-export const FIXTURE_UNPROTECTED_USERS = ["alice", "bob", "carol"] as const;
+const FIXTURE_UNPROTECTED_USERS = ["alice", "bob", "carol"] as const;
 const FIXTURE_FORBIDDEN_REALM_ROLES = ["realm-admin-custom"] as const;
 
 export interface StartKeycloakFixtureOptions {

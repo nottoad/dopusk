@@ -87,13 +87,6 @@
     min-width: 0;
   }
 
-  .blk {
-    display: flex;
-    flex-direction: column;
-    gap: var(--size-12);
-    min-width: 0;
-  }
-
   .crumbs {
     height: var(--size-16);
     display: flex;

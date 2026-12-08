@@ -163,7 +163,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 
 Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](../packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](../packages/i18n/src/catalog/ru/reason.ts).
 
-Approval escalation: `no_other_owner` — no other resource owner can decide; the request is escalated to admins.
+Approval reasons (`reason.approval.<code>`): `no_other_owner` — no other resource owner can decide; the request is escalated to admins. `owner_request_auto_approved` — approved automatically: owner request (`request_item.decided` audit `details.reason` when `settings.approvals.autoApproveOwnerRequests` approves step 1).
 
 ### 4.1. Request Item Cancellation
 

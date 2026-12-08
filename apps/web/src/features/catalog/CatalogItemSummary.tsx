@@ -6,7 +6,7 @@ import type { CatalogGroupableItem } from "./grouping";
 
 export type CatalogRowHeader = "app" | "system" | "none";
 
-export interface CatalogItemSummaryItem extends CatalogGroupableItem {
+interface CatalogItemSummaryItem extends CatalogGroupableItem {
   id: number;
   description?: string;
   tags: string[];
@@ -29,7 +29,7 @@ function words(value: string): string[] {
   return value.toLowerCase().split(WORD_SPLIT_RE).filter(Boolean);
 }
 
-export function showCatalogCode(
+function showCatalogCode(
   item: CatalogGroupableItem & { description?: string },
   header: CatalogRowHeader,
 ): boolean {
@@ -50,7 +50,7 @@ export function showCatalogCode(
   return !codeWords.every((word) => seen.has(word));
 }
 
-export function showCatalogSystem(header: CatalogRowHeader): boolean {
+function showCatalogSystem(header: CatalogRowHeader): boolean {
   return header !== "system";
 }
 

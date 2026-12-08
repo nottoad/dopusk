@@ -33,8 +33,6 @@ export const common = {
   "common.sending": "Sending…",
   "common.moreActions": "More actions",
   "common.open": "Open",
-  "common.previousPage": "Previous page",
-  "common.nextPage": "Next page",
   "common.showMore": "Show more",
   "common.loadingMore": "Loading…",
   "common.checkingAvailability": "Checking access availability…",
