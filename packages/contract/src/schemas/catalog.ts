@@ -111,6 +111,23 @@ const catalogNamePartsSchema = z.object({
 });
 export type CatalogNameParts = z.infer<typeof catalogNamePartsSchema>;
 
+export const catalogLocationKindSchema = z.enum([
+  "group",
+  "project",
+  "team",
+  "repo",
+  "role",
+  "database",
+  "other",
+]);
+export type CatalogLocationKind = z.infer<typeof catalogLocationKindSchema>;
+
+export const catalogLocationSchema = z.object({
+  kind: catalogLocationKindSchema.optional(),
+  path: z.string().min(1),
+});
+export type CatalogLocation = z.infer<typeof catalogLocationSchema>;
+
 const catalogItemSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
@@ -137,6 +154,7 @@ const catalogItemSchema = z.object({
   pendingRequestId: positiveIdSchema.optional(),
   covered: coverageSchema.optional(),
   nameParts: catalogNamePartsSchema.optional(),
+  location: catalogLocationSchema.optional(),
 });
 export type CatalogItem = z.infer<typeof catalogItemSchema>;
 
@@ -227,6 +245,7 @@ const adminCatalogItemSchema = z.object({
   retired: z.boolean(),
   retiredAt: isoDatetimeSchema.optional(),
   nameParts: catalogNamePartsSchema.optional(),
+  location: catalogLocationSchema.optional(),
   covered: coverageSchema.optional(),
 });
 export type AdminCatalogItem = z.infer<typeof adminCatalogItemSchema>;
