@@ -233,7 +233,7 @@ export const catalogAdmin = {
   "catalogAdmin.toast.deleted": "资源“{name}”已删除",
   "catalogAdmin.toast.snapshotRefreshed": "{system}：快照已更新",
   "catalogAdmin.filterNotRequestable": "未开放申请",
-  "catalogAdmin.bulk.selectAllAria": "选择所有未开放申请的权限项",
+  "catalogAdmin.bulk.selectAllAria": "选择所有当前权限项",
   "catalogAdmin.bulk.selectRowAria": "选择：{name}",
   "catalogAdmin.bulk.barAria": "已选权限项",
   "catalogAdmin.bulk.selected": "已选：{count}",

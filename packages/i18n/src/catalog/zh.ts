@@ -1,6 +1,7 @@
 import type { TranslationKey } from "./en";
 
 import { app } from "./zh/app";
+import { applications } from "./zh/applications";
 import { approvals } from "./zh/approvals";
 import { audit } from "./zh/audit";
 import { auth } from "./zh/auth";
@@ -41,6 +42,7 @@ import { vpn } from "./zh/vpn";
 
 export const zh = {
   ...app,
+  ...applications,
   ...approvals,
   ...audit,
   ...auth,
