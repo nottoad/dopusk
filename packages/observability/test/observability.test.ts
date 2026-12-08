@@ -6,6 +6,7 @@ import {
   type PgPoolLike,
   resolveOtlpTracesUrl,
   type SpanProcessorLike,
+  scrubString,
   traceConnectorCall,
   traceHttpRequest,
 } from "../src/index";
@@ -272,6 +273,26 @@ describe("@dopusk/observability", () => {
       expect(receivedPayloads.length).toBeGreaterThan(0);
     } finally {
       collector.stop(true);
+    }
+  });
+
+  it("scrubs dynamic dopusk login-link and agent tokens regardless of boundary characters", () => {
+    const loginTokenHyphen = `dpsk_ll_${"A".repeat(42)}-`;
+    const loginTokenUnderscore = `dpsk_ll_${"B".repeat(42)}_`;
+    const agentTokenHyphen = `dpsk_ag_${"C".repeat(42)}-`;
+    const agentTokenUnderscore = `dpsk_ag_${"D".repeat(42)}_`;
+
+    for (const token of [
+      loginTokenHyphen,
+      loginTokenUnderscore,
+      agentTokenHyphen,
+      agentTokenUnderscore,
+    ]) {
+      expect(scrubString(token, [])).toBe("***");
+      expect(scrubString(`https://dopusk.example.com/login#login-link=${token}`, [])).toBe(
+        "https://dopusk.example.com/login#login-link=***",
+      );
+      expect(scrubString(`tok_${token}suffix`, [])).toBe("tok_***suffix");
     }
   });
 

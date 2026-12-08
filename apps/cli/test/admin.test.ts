@@ -324,5 +324,62 @@ describe("dopusk admin CLI and migrate bootstrap", () => {
     expect(actions.has("role.granted")).toBe(true);
     expect(actions.has("person.reactivated")).toBe(true);
     expect(actions.has("cli.command")).toBe(true);
+
+    // 6. dopusk admin login-link issues a single-use hashed URL for active admins only
+    const linkByEmail = runCli(testDb.appUrl, [
+      "admin",
+      "login-link",
+      "alex.cli@example.com",
+      "--ttl",
+      "15",
+      "--origin",
+      "https://panel.example.test",
+    ]);
+    expect(linkByEmail.exitCode).toBe(0);
+    expect(linkByEmail.stdout).toContain("https://panel.example.test/login#login-link=dpsk_ll_");
+    expect(linkByEmail.stdout).toContain("15 min, single-use");
+    expect(linkByEmail.stdout).toContain("Keep this link secret");
+
+    const tokenMatch = linkByEmail.stdout.match(/login-link=(dpsk_ll_[A-Za-z0-9_-]{43})/);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const emittedToken = tokenMatch?.[1] ?? "";
+
+    // Plaintext token is never stored in admin_login_token or audit_event
+    const tokenRows = await db.selectFrom("admin_login_token").selectAll().execute();
+    expect(tokenRows).toHaveLength(1);
+    expect(tokenRows[0]?.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(tokenRows[0]?.token_hash).not.toBe(emittedToken);
+
+    const linkAudits = await db
+      .selectFrom("audit_event")
+      .select(["action", "details"])
+      .where("action", "=", "admin.login_link_issued")
+      .execute();
+    expect(linkAudits).toHaveLength(1);
+    expect(JSON.stringify(linkAudits)).not.toContain(emittedToken);
+
+    // Also works by person login
+    const linkByLogin = runCli(testDb.appUrl, ["admin", "login-link", "alex.cli"]);
+    expect(linkByLogin.exitCode).toBe(0);
+    expect(linkByLogin.stdout).toContain("/login#login-link=dpsk_ll_");
+
+    // Fails closed for non-admin, unknown target, bad TTL, and bad origin
+    const nonAdminLink = runCli(testDb.appUrl, ["admin", "login-link", "offboarded.cli"]);
+    expect(nonAdminLink.exitCode).toBe(1);
+
+    const missingLink = runCli(testDb.appUrl, ["admin", "login-link", "nobody@example.com"]);
+    expect(missingLink.exitCode).toBe(1);
+
+    const badTtl = runCli(testDb.appUrl, ["admin", "login-link", "alex.cli", "--ttl", "99"]);
+    expect(badTtl.exitCode).toBe(1);
+
+    const badOrigin = runCli(testDb.appUrl, [
+      "admin",
+      "login-link",
+      "alex.cli",
+      "--origin",
+      "javascript:alert(1)",
+    ]);
+    expect(badOrigin.exitCode).toBe(1);
   }, 60_000);
 });

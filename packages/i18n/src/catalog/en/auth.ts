@@ -8,4 +8,8 @@ export const auth = {
   "auth.deniedTitle": "Sign-in denied",
   "auth.errorTitle": "Couldn’t sign in",
   "auth.errorBody": "The sign-in service did not respond. Try again.",
+  "auth.loginLinkTitle": "One-time admin sign-in",
+  "auth.loginLinkBody": "This link opens one administrator session and cannot be reused.",
+  "auth.loginLinkSubmit": "Sign in",
+  "auth.loginLinkBackToSso": "Use regular sign-in",
 } as const;

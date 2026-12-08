@@ -22,7 +22,7 @@ English is the source of truth for documentation, READMEs and landing-page copy.
 - **Supported languages and naming:**
   - **Russian:** `README.ru.md`, `docs/ru/`, and `/ru/` on `dopusk.dev` (`lang="ru"`).
   - **Simplified Chinese:** `README.zh.md`, `docs/zh/`, and `/zh/` on `dopusk.dev` (`lang="zh-Hans"`). Traditional Chinese is out of scope.
-- **Tracking English revisions:** Translated documents record the English revision they follow so that the release checklist can report translations that have fallen behind their English source.
+- **Tracking English revisions:** Translated documents record the English revision they follow on a trailing Markdown comment line `[//]: # (dopusk-en-source: <git-blob-sha>)`, where `<git-blob-sha>` is the 64-character Git SHA-256 blob hash of the English source file (`git hash-object <english-file>`). Using a Markdown link reference definition rather than an HTML comment keeps the marker invisible on GitHub while remaining valid MDX for Mintlify. Run `bun run docs:translations` before cutting a release to report translations that have fallen behind their English source.
 - **Glossaries and conventions:** Simplified Chinese translations follow the canonical terms in [docs/zh/GLOSSARY.md](docs/zh/GLOSSARY.md). Russian and English UI/doc terms follow [docs/WRITING.md](docs/WRITING.md). All translated files must pass `bun run neutral:check`.
 
 ## Local setup

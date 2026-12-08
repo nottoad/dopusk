@@ -15,6 +15,8 @@ const BEARER_OR_BASIC_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/i;
 const URL_CREDENTIALS_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:[^@\s/]+@/i;
 const PRIVATE_KEY_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const GITLAB_PAT_RE = /\bglpat-[A-Za-z0-9_-]{12,}/;
+const ADMIN_LOGIN_TOKEN_RE = /dpsk_ll_[A-Za-z0-9_-]{43}/;
+const AGENT_TOKEN_RE = /dpsk_ag_[A-Za-z0-9_-]{43}/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -39,6 +41,8 @@ function findSecretStringViolation(
     URL_CREDENTIALS_RE.test(value) ||
     PRIVATE_KEY_PEM_RE.test(value) ||
     GITLAB_PAT_RE.test(value) ||
+    ADMIN_LOGIN_TOKEN_RE.test(value) ||
+    AGENT_TOKEN_RE.test(value) ||
     JWT_RE.test(value)
   ) {
     return "Audit details must not contain credentials or tokens";

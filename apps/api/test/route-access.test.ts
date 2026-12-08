@@ -13,7 +13,7 @@ import {
   sshCertificateListResponseSchema,
 } from "@dopusk/contract";
 import { parseApiMarkdownRoutes } from "@dopusk/contract/testing";
-import { getSettingsState } from "@dopusk/core";
+import { getSettingsState, issueAdminLoginLink } from "@dopusk/core";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -976,6 +976,13 @@ describe("Route access matrix over the contract", () => {
       },
       "ssh.list": any(SSH_CERTIFICATES),
       "auth.providers": any("/api/auth/providers"),
+      "auth.redeemLoginLink": any("/api/auth/login-link", async () => {
+        const issued = await issueAdminLoginLink(db, {
+          target: "routes.admin",
+          clock,
+        });
+        return { token: issued.token };
+      }),
       "auth.handler": any("/api/auth/get-session"),
       "me.get": any("/api/me"),
       "me.update": any("/api/me", { locale: "en" }),

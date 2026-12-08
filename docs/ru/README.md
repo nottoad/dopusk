@@ -47,3 +47,5 @@
 | [RELEASING.md](../RELEASING.md) (англ.) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта, настройка Mintlify (`docs.dopusk.dev`) и проверка выпущенных образа и чарта. [Заметки к выпуску, Cloudflare и Mintlify](RELEASING.md) описаны по-русски |
 
 Сайт документации `https://docs.dopusk.dev` описан в [`docs/docs.json`](../docs.json) (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](../../CONTRIBUTING.md) и [AGENTS.md](../../AGENTS.md) (англ.).
+
+[//]: # (dopusk-en-source: fb0b3137712b50a865d924b134970c0cba07feaaa393476245fbe2b4b89f7d62)

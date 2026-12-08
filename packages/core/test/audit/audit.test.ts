@@ -61,6 +61,11 @@ describe("core audit log", () => {
       after: { role: "admin" },
     });
 
+    const loginTokenHyphen = `dpsk_ll_${"A".repeat(42)}-`;
+    const loginTokenUnderscore = `dpsk_ll_${"B".repeat(42)}_`;
+    const agentTokenHyphen = `dpsk_ag_${"C".repeat(42)}-`;
+    const agentTokenUnderscore = `dpsk_ag_${"D".repeat(42)}_`;
+
     const forbiddenPayloads: unknown[] = [
       { password: "not-allowed-password" },
       { nested: { accessToken: "tok" } },
@@ -69,6 +74,12 @@ describe("core audit log", () => {
       { note: "Bearer raw-bearer-token-1234" },
       { note: "glpat-abcdef1234567890" },
       { note: "postgres://user:secretpass@example.com/app" },
+      { note: loginTokenHyphen },
+      { note: loginTokenUnderscore },
+      { note: `prefix${loginTokenHyphen}suffix` },
+      { note: agentTokenHyphen },
+      { note: agentTokenUnderscore },
+      { note: `tok_${agentTokenUnderscore}99` },
       { reason: "not_in_writing_catalog" },
       { comment: 123 },
     ];
