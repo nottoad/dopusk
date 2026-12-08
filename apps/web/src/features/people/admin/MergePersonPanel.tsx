@@ -45,6 +45,7 @@ export interface MergePersonPanelProps {
   card: PersonCard;
   me: MeResponse | undefined;
   settings: EffectiveSettingsResponse | undefined;
+  initialSourceId?: number;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -179,6 +180,7 @@ export function MergePersonPanel({
   card,
   me,
   settings,
+  initialSourceId,
   onOpenChange,
 }: MergePersonPanelProps) {
   const { t, locale } = useI18n();
@@ -187,9 +189,15 @@ export function MergePersonPanel({
   const searchInputId = useId();
   const viewer: EntityLinkViewer = { me, settings };
 
+  const validInitialSourceId =
+    initialSourceId !== undefined && initialSourceId !== card.person.id ? initialSourceId : null;
+
   const [searchText, setSearchText] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [sourcePerson, setSourcePerson] = useState<PersonDirectoryItem | null>(null);
+  const [prefilledSourceId, setPrefilledSourceId] = useState<number | null>(
+    open ? validInitialSourceId : null,
+  );
   const [raceBlockers, setRaceBlockers] = useState<readonly PersonMergeBlocker[] | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [completed, setCompleted] = useState(false);
@@ -197,20 +205,22 @@ export function MergePersonPanel({
   const mergeMutation = useMutation(mergePersonMutationOptions());
   const { reset: resetMergeMutation } = mergeMutation;
 
-  const wasOpenRef = useRef(false);
+  const openSessionKey = open ? `${card.person.id}:${validInitialSourceId ?? ""}` : null;
+  const lastOpenSessionRef = useRef<string | null>(openSessionKey);
   useEffect(() => {
-    const justOpened = open && !wasOpenRef.current;
-    wasOpenRef.current = open;
-    if (justOpened) {
+    const previousKey = lastOpenSessionRef.current;
+    lastOpenSessionRef.current = openSessionKey;
+    if (openSessionKey !== null && openSessionKey !== previousKey) {
       setSearchText("");
       setDebouncedQuery("");
       setSourcePerson(null);
+      setPrefilledSourceId(validInitialSourceId);
       setRaceBlockers(null);
       setSubmitError(null);
       setCompleted(false);
       resetMergeMutation();
     }
-  }, [open, resetMergeMutation]);
+  }, [openSessionKey, validInitialSourceId, resetMergeMutation]);
 
   useEffect(() => {
     const trimmed = searchText.trim();
@@ -220,8 +230,9 @@ export function MergePersonPanel({
     return () => window.clearTimeout(timer);
   }, [searchText]);
 
+  const activeSourceId = sourcePerson?.id ?? prefilledSourceId;
   const trimmedSearch = searchText.trim();
-  const searchEnabled = open && !completed && sourcePerson === null && debouncedQuery.length >= 2;
+  const searchEnabled = open && !completed && activeSourceId === null && debouncedQuery.length >= 2;
 
   const searchQuery = useQuery({
     ...peopleListQueryOptions({ q: debouncedQuery, limit: 20 }),
@@ -239,14 +250,17 @@ export function MergePersonPanel({
   const hasMoreSearchResults = Boolean(searchQuery.data?.nextCursor);
 
   const previewQuery = useQuery({
-    ...personMergePreviewQueryOptions(card.person.id, sourcePerson?.id ?? 1),
-    enabled: open && !completed && sourcePerson !== null,
+    ...personMergePreviewQueryOptions(card.person.id, activeSourceId ?? 1),
+    enabled: open && !completed && activeSourceId !== null,
   });
 
   const sourceDetailQuery = useQuery({
-    ...personDetailQueryOptions(sourcePerson?.id ?? 1),
-    enabled: open && !completed && sourcePerson !== null,
+    ...personDetailQueryOptions(activeSourceId ?? 1),
+    enabled: open && !completed && activeSourceId !== null,
   });
+
+  const selectedSource: PersonDirectoryItem | null =
+    sourcePerson ?? sourceDetailQuery.data?.person ?? null;
 
   const systemsQuery = useQuery({
     ...adminSystemsQueryOptions(),
@@ -275,18 +289,20 @@ export function MergePersonPanel({
 
   const handleSelectSource = (candidate: PersonDirectoryItem) => {
     setSourcePerson(candidate);
+    setPrefilledSourceId(null);
     setRaceBlockers(null);
     setSubmitError(null);
     mergeMutation.reset();
   };
 
   const handleClearSource = () => {
-    if (sourcePerson) {
+    if (activeSourceId !== null) {
       queryClient.removeQueries({
-        queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+        queryKey: peopleKeys.mergePreview(card.person.id, activeSourceId),
       });
     }
     setSourcePerson(null);
+    setPrefilledSourceId(null);
     setRaceBlockers(null);
     setSubmitError(null);
     mergeMutation.reset();
@@ -298,7 +314,7 @@ export function MergePersonPanel({
     activeBlockers.length > 0 || (previewQuery.data !== undefined && !previewQuery.data.canMerge);
 
   const canConfirm =
-    sourcePerson !== null &&
+    selectedSource !== null &&
     !completed &&
     previewQuery.isSuccess &&
     previewQuery.data.canMerge &&
@@ -306,18 +322,18 @@ export function MergePersonPanel({
     !mergeMutation.isPending;
 
   const handleConfirm = async () => {
-    if (!sourcePerson || !canConfirm) return;
+    if (!selectedSource || !canConfirm) return;
     setSubmitError(null);
     setRaceBlockers(null);
 
     try {
       const result = await mergeMutation.mutateAsync({
         targetId: card.person.id,
-        body: { sourceId: sourcePerson.id },
+        body: { sourceId: selectedSource.id },
       });
       setCompleted(true);
       queryClient.removeQueries({
-        queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+        queryKey: peopleKeys.mergePreview(card.person.id, selectedSource.id),
       });
       onOpenChange(false);
       const movedCount =
@@ -336,7 +352,7 @@ export function MergePersonPanel({
         if (parsed.success && parsed.data.length > 0) {
           setRaceBlockers(parsed.data);
           void queryClient.invalidateQueries({
-            queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+            queryKey: peopleKeys.mergePreview(card.person.id, selectedSource.id),
           });
           return;
         }
@@ -346,7 +362,7 @@ export function MergePersonPanel({
   };
 
   const keptBadge = getPersonStatusBadge(card.person.status);
-  const sourceBadge = sourcePerson ? getPersonStatusBadge(sourcePerson.status) : null;
+  const sourceBadge = selectedSource ? getPersonStatusBadge(selectedSource.status) : null;
 
   const isBusy = mergeMutation.isPending || completed;
 
@@ -355,9 +371,9 @@ export function MergePersonPanel({
       open={open}
       onOpenChange={(next) => {
         if (!isBusy) {
-          if (!next && sourcePerson) {
+          if (!next && activeSourceId !== null) {
             queryClient.removeQueries({
-              queryKey: peopleKeys.mergePreview(card.person.id, sourcePerson.id),
+              queryKey: peopleKeys.mergePreview(card.person.id, activeSourceId),
             });
           }
           onOpenChange(next);
@@ -426,7 +442,7 @@ export function MergePersonPanel({
           <span className="hint">{t("people.admin.merge.keepNote")}</span>
         </div>
 
-        {sourcePerson === null ? (
+        {activeSourceId === null ? (
           <div className="col gap-ui-8">
             <label className="lab" htmlFor={searchInputId}>
               {t("people.admin.merge.sourceLabel")}
@@ -498,12 +514,28 @@ export function MergePersonPanel({
               </div>
             )}
           </div>
+        ) : selectedSource === null ? (
+          sourceDetailQuery.isError ? (
+            <div className="col gap-ui-8">
+              <BlockErrorState
+                description={getErrorDisplay(sourceDetailQuery.error, locale).description}
+                onRetry={() => void sourceDetailQuery.refetch()}
+              />
+              <div className="row justify-end">
+                <Button variant="tertiary" size="sm" onClick={handleClearSource}>
+                  {t("people.admin.merge.changeSource")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <SkeletonRows rows={3} />
+          )
         ) : (
           <div className="sunk col gap-ui-8 p-ui-12">
             <div className="row justify-between gap-ui-8">
               <div className="row gap-ui-8">
                 <Tag>{t("people.admin.merge.mergeTag")}</Tag>
-                {sourceBadge && sourcePerson.status !== "active" ? (
+                {sourceBadge && selectedSource.status !== "active" ? (
                   <StatusBadge
                     label={t(sourceBadge.labelKey)}
                     tone={sourceBadge.tone}
@@ -522,16 +554,16 @@ export function MergePersonPanel({
             </div>
             <div className="row gap-ui-12 min-w-0">
               <Avatar
-                seed={sourcePerson.login}
-                kind={mapPersonAvatarKind(sourcePerson.kind)}
+                seed={selectedSource.login}
+                kind={mapPersonAvatarKind(selectedSource.kind)}
                 size={32}
               />
               <div className="col min-w-0 flex-1">
-                <span className="b cut" title={sourcePerson.fullName}>
-                  {sourcePerson.fullName}
+                <span className="b cut" title={selectedSource.fullName}>
+                  {selectedSource.fullName}
                 </span>
-                <span className="sm mu mono cut" title={sourcePerson.login}>
-                  {sourcePerson.login}
+                <span className="sm mu mono cut" title={selectedSource.login}>
+                  {selectedSource.login}
                 </span>
               </div>
             </div>
@@ -539,7 +571,7 @@ export function MergePersonPanel({
           </div>
         )}
 
-        {sourcePerson !== null ? (
+        {selectedSource !== null ? (
           previewQuery.isLoading ? (
             <SkeletonRows rows={4} />
           ) : previewQuery.isError ? (
@@ -552,7 +584,7 @@ export function MergePersonPanel({
               <div className="sunk col gap-ui-8 p-ui-12">
                 <span className="b">
                   {t("people.admin.merge.previewHeading", {
-                    source: sourcePerson.fullName,
+                    source: selectedSource.fullName,
                     target: card.person.fullName,
                   })}
                 </span>
@@ -595,7 +627,7 @@ export function MergePersonPanel({
                             blocker={blocker}
                             card={card}
                             sourceCard={sourceDetailQuery.data}
-                            sourcePerson={sourcePerson}
+                            sourcePerson={selectedSource}
                             me={me}
                             viewer={viewer}
                             systemNames={systemNames}

@@ -1,3 +1,4 @@
+export { listDuplicatePersonSuggestions } from "./duplicates";
 export { type MergePersonOptions, mergePersons, previewPersonMerge } from "./merge";
 export {
   getPersonCard,

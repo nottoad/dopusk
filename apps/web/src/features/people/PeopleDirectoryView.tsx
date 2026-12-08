@@ -1,7 +1,13 @@
-import type { PersonDirectoryItem, PersonKind, PersonStatus } from "@dopusk/contract";
+import type {
+  PersonDirectoryItem,
+  PersonDuplicateSuggestion,
+  PersonKind,
+  PersonStatus,
+} from "@dopusk/contract";
 import {
   Button,
   Checkbox,
+  CountBadge,
   EmptyState,
   FilterSelect,
   GroupHeader,
@@ -21,9 +27,11 @@ import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-tab
 import { Fragment, useCallback, useMemo } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
+import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
   effectiveSettingsQueryOptions,
   meQueryOptions,
+  peopleDuplicatesQueryOptions,
   peopleListQueryOptions,
 } from "../../services";
 import { PersonLink } from "../links";
@@ -58,6 +66,25 @@ const STATUS_ORDER: Record<PersonStatus, number> = {
   disabled: 2,
 };
 
+function pickMergePair(
+  suggestion: PersonDuplicateSuggestion,
+  myPersonId: number | undefined,
+): { target: PersonDirectoryItem; source: PersonDirectoryItem; canOpenMerge: boolean } {
+  const { leftPerson, rightPerson } = suggestion;
+  const canKeepLeft = leftPerson.status !== "disabled" && leftPerson.id !== myPersonId;
+  const canKeepRight = rightPerson.status !== "disabled" && rightPerson.id !== myPersonId;
+  const preferRight =
+    (!canKeepLeft && canKeepRight) ||
+    (canKeepLeft && canKeepRight && leftPerson.kind === "legacy" && rightPerson.kind !== "legacy");
+  const target = preferRight ? rightPerson : leftPerson;
+  const source = preferRight ? leftPerson : rightPerson;
+  return {
+    target,
+    source,
+    canOpenMerge: target.status !== "disabled" && target.id !== myPersonId,
+  };
+}
+
 export function PeopleDirectoryView({
   queryText,
   statusFilter,
@@ -78,6 +105,11 @@ export function PeopleDirectoryView({
   const isAdmin = me?.role === "admin";
   const settingsQuery = useQuery(effectiveSettingsQueryOptions());
   const settings = settingsQuery.data;
+  const duplicatesQuery = useQuery({
+    ...peopleDuplicatesQueryOptions(),
+    enabled: isAdmin,
+  });
+  const duplicateSuggestions = isAdmin ? (duplicatesQuery.data?.items ?? []) : [];
 
   const normalizedQuery = queryText.trim();
   const apiStatus = statusFilter === "all" ? undefined : statusFilter;
@@ -339,6 +371,107 @@ export function PeopleDirectoryView({
               : peopleQuery.refetch())
           }
         />
+      ) : null}
+
+      {isAdmin && duplicateSuggestions.length > 0 ? (
+        <Panel>
+          <PanelHeader
+            title={
+              <span className="row gap-ui-8">
+                <span>{t("people.duplicates.title")}</span>
+                <CountBadge count={duplicateSuggestions.length} tone="warn" />
+              </span>
+            }
+            subtitle={t("people.duplicates.subtitle")}
+          />
+          <PanelBody>
+            <div className="tbl-scroll">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>{t("people.duplicates.colPeople")}</th>
+                    <th>{t("people.duplicates.colReason")}</th>
+                    <th className="act col-fit">{t("people.colActions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {duplicateSuggestions.map((suggestion) => {
+                    const { target, source, canOpenMerge } = pickMergePair(
+                      suggestion,
+                      me?.person.id,
+                    );
+                    const peoplePair = [suggestion.leftPerson, suggestion.rightPerson];
+                    return (
+                      <tr key={`${suggestion.leftPerson.id}-${suggestion.rightPerson.id}`}>
+                        <td>
+                          <div className="col gap-ui-8">
+                            {peoplePair.map((person) => {
+                              const badge = getPersonStatusBadge(person.status);
+                              return (
+                                <div key={person.id} className="row gap-ui-8 flex-wrap min-w-0">
+                                  <PersonLink
+                                    person={person}
+                                    viewer={{ me, settings }}
+                                    avatarSize={24}
+                                    className="b"
+                                  />
+                                  <span className="sm mu mono">{person.login}</span>
+                                  {person.email ? (
+                                    <span className="sm mu mono">{person.email}</span>
+                                  ) : null}
+                                  <StatusBadge
+                                    label={t(badge.labelKey)}
+                                    tone={badge.tone}
+                                    shape={badge.shape}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="col gap-ui-4">
+                            <div className="row gap-ui-4 flex-wrap">
+                              {suggestion.reasons.map((reason) => (
+                                <Tag
+                                  key={reason}
+                                  tone={reason === "shared_email" ? "warn" : "default"}
+                                >
+                                  {reason === "shared_email"
+                                    ? t("people.duplicates.reasonSharedEmail")
+                                    : t("people.duplicates.reasonSameFullName")}
+                                </Tag>
+                              ))}
+                            </div>
+                            {suggestion.matchedEmails.length > 0 ? (
+                              <span className="sm mu mono">
+                                {suggestion.matchedEmails.join(", ")}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="act col-fit">
+                          {canOpenMerge ? (
+                            <SpaHrefLink
+                              href={`/people/${target.id}?panel=merge&mergeWith=${source.id}`}
+                              className="btn s"
+                            >
+                              {t("people.duplicates.mergeAction")}
+                            </SpaHrefLink>
+                          ) : (
+                            <Button variant="secondary" size="sm" disabled>
+                              {t("people.duplicates.mergeAction")}
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </PanelBody>
+        </Panel>
       ) : null}
 
       <Panel>

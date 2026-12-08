@@ -28,6 +28,7 @@ import {
   mySessionsResponseSchema,
   onboardingCheckResponseSchema,
   type PersonSummary,
+  peopleDuplicatesResponseSchema,
   peopleListResponseSchema,
   personCardSchema,
   personMergePreviewResponseSchema,
@@ -88,6 +89,7 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "vpn.grantDevices": vpnGrantDevicesResponseSchema,
   "vpn.personDevices": vpnDevicesResponseSchema,
   "people.list": peopleListResponseSchema,
+  "people.duplicates": peopleDuplicatesResponseSchema,
   "people.get": personCardSchema,
   "people.mergePreview": personMergePreviewResponseSchema,
   "onboarding.check": onboardingCheckResponseSchema,
@@ -188,7 +190,8 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "adminCatalog.tags" ||
       key === "systems.sshCa" ||
       key === "vpn.personDevices" ||
-      key === "adminExternalAccounts.lookup";
+      key === "adminExternalAccounts.lookup" ||
+      key === "people.duplicates";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {
       violations.push(`${key} ${paths[key]}: status ${status}`);

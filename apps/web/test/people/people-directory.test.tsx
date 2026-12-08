@@ -1,6 +1,9 @@
 import {
   createMeResponse,
+  createPersonCard,
   createPersonDirectoryItem,
+  createPersonDuplicateSuggestion,
+  createPersonMergePreviewResponse,
   createSecondPersonSummary,
 } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -209,5 +212,135 @@ describe("@dopusk/web people directory", () => {
       expect(screen.queryByText("Merged Person")).toBeNull();
       expect(screen.queryByText("Offboarded Person")).toBeNull();
     });
+  });
+
+  it("shows possible duplicate suggestions for admin and opens the merge panel pre-filled for the pair", async () => {
+    const left = createPersonDirectoryItem({
+      id: 2,
+      login: "oleg.kuznetsov",
+      fullName: "Oleg Kuznetsov",
+      kind: "employee",
+      status: "active",
+      email: "oleg.kuznetsov@example.com",
+    });
+    const right = createPersonDirectoryItem({
+      id: 9,
+      login: "oleg.legacy",
+      fullName: "Oleg Kuznetsov",
+      kind: "legacy",
+      status: "pending",
+      email: "oleg.kuznetsov@example.com",
+    });
+    const previewRequests: Array<{ targetId: string; sourceId: string | null }> = [];
+
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+      ),
+      http.get("*/api/people", () => HttpResponse.json({ items: [left, right], nextCursor: null })),
+      http.get("*/api/people/duplicates", () =>
+        HttpResponse.json({
+          items: [
+            createPersonDuplicateSuggestion({
+              leftPerson: left,
+              rightPerson: right,
+              reasons: ["shared_email", "same_full_name"],
+              matchedEmails: ["oleg.kuznetsov@example.com"],
+            }),
+          ],
+        }),
+      ),
+      http.get("*/api/people/:id", ({ params }) => {
+        const person = Number(params.id) === right.id ? right : left;
+        return HttpResponse.json(
+          createPersonCard({
+            person: { ...person, createdAt: "2026-09-15T08:00:00Z" },
+            owns: [],
+            grants: [],
+            history: [],
+            accounts: [],
+          }),
+        );
+      }),
+      http.get("*/api/people/:id/merge-preview", ({ params, request }) => {
+        previewRequests.push({
+          targetId: String(params.id),
+          sourceId: new URL(request.url).searchParams.get("sourceId"),
+        });
+        return HttpResponse.json(
+          createPersonMergePreviewResponse({
+            canMerge: true,
+            blockers: [],
+            moves: { accounts: 1, grants: 2, requests: 0, approvals: 0, owners: 0 },
+          }),
+        );
+      }),
+    );
+
+    const { router } = renderRoute("/people");
+    await screen.findByText("Possible duplicates");
+    expect(screen.getByText("Shared email")).toBeDefined();
+    expect(screen.getByText("Same full name")).toBeDefined();
+    expect(screen.getAllByText("oleg.kuznetsov@example.com").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("link", { name: "Merge" }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/people/2");
+      expect(router.state.location.searchStr).toContain("panel=merge");
+      expect(router.state.location.searchStr).toContain("mergeWith=9");
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "Merge people" });
+    await within(dialog).findByText("Merging: Oleg Kuznetsov · Keeping: Oleg Kuznetsov");
+    expect(previewRequests).toContainEqual({ targetId: "2", sourceId: "9" });
+    expect(within(dialog).getByRole("button", { name: "Merge people" })).toBeDefined();
+  });
+
+  it("hides possible duplicates and does not fetch them for non-admin users", async () => {
+    let duplicatesFetched = false;
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "user", adminCount: undefined })),
+      ),
+      http.get("*/api/people", () =>
+        HttpResponse.json({
+          items: [
+            createPersonDirectoryItem({ id: 1, login: "person.one", fullName: "Person One" }),
+          ],
+          nextCursor: null,
+        }),
+      ),
+      http.get("*/api/people/duplicates", () => {
+        duplicatesFetched = true;
+        return HttpResponse.json({ items: [createPersonDuplicateSuggestion()] });
+      }),
+    );
+
+    renderRoute("/people");
+    await screen.findByText("Person One");
+    expect(screen.queryByText("Possible duplicates")).toBeNull();
+    expect(duplicatesFetched).toBe(false);
+  });
+
+  it("omits the possible duplicates panel for admin when there are no suggestions", async () => {
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+      ),
+      http.get("*/api/people", () =>
+        HttpResponse.json({
+          items: [
+            createPersonDirectoryItem({ id: 1, login: "person.one", fullName: "Person One" }),
+          ],
+          nextCursor: null,
+        }),
+      ),
+      http.get("*/api/people/duplicates", () => HttpResponse.json({ items: [] })),
+    );
+
+    renderRoute("/people");
+    await screen.findByText("Person One");
+    expect(screen.queryByText("Possible duplicates")).toBeNull();
   });
 });

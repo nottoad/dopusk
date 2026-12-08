@@ -49,6 +49,14 @@ export const people = {
   "people.searchEmptyBody": "По\u00a0текущему поиску и\u00a0фильтрам никого не\u00a0нашлось.",
   "people.footerCount": "Показано людей: {count}",
   "people.footerNote": "Отключённые и\u00a0объединённые сотрудники скрыты по\u00a0умолчанию.",
+  "people.duplicates.title": "Возможные дубли",
+  "people.duplicates.subtitle":
+    "Записи с\u00a0общей почтой или одинаковым ФИО. Проверьте перед объединением.",
+  "people.duplicates.colPeople": "Записи",
+  "people.duplicates.colReason": "Причина",
+  "people.duplicates.reasonSharedEmail": "Общая почта",
+  "people.duplicates.reasonSameFullName": "Одинаковое ФИО",
+  "people.duplicates.mergeAction": "Объединить",
 
   "people.requestAccessFor": "Запросить доступ для {name}",
   "people.requestAccess": "Запросить доступ",

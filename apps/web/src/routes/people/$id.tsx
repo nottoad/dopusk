@@ -8,6 +8,7 @@ const personCardSearchSchema = z.object({
     .optional()
     .catch(undefined),
   panel: z.enum(["merge", "sessions"]).optional().catch(undefined),
+  mergeWith: z.coerce.number().int().positive().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/people/$id")({
@@ -28,11 +29,13 @@ function PersonCardRoute() {
       personId={parsedId}
       tab={activeTab}
       mergeOpen={search.panel === "merge"}
+      initialMergeSourceId={search.mergeWith}
       onMergeOpenChange={(open) =>
         void navigate({
           search: (prev) => ({
             ...prev,
             panel: open ? "merge" : prev.panel === "merge" ? undefined : prev.panel,
+            mergeWith: open ? prev.mergeWith : undefined,
           }),
         })
       }

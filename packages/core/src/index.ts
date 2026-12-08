@@ -213,6 +213,7 @@ export {
 } from "./outbox";
 export {
   getPersonCard,
+  listDuplicatePersonSuggestions,
   listEntitlementHolders,
   listPeople,
   type MergePersonOptions,

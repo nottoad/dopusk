@@ -211,6 +211,7 @@ When one employee or guest has two person records in dopusk (for example, an imp
 
 - A person who has a sign-in cannot be the merged one: keep that person and merge the other record into it.
 - **Merge** is hidden on your own card, on disabled people, on people during active offboarding, and on a record already merged into another person.
+- On **People** (`/people`), administrators also see a **Possible duplicates** panel whenever non-merged, non-service person records share a normalized email (across person profiles and linked system accounts) or the same normalized full name. Each pair shows why it was suggested and a **Merge** link that opens the merge panel pre-filled for that pair.
 
 ## Initial population by import
 

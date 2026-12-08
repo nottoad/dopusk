@@ -45,6 +45,7 @@ import {
   createMetricsReport,
   createOffboardRetryResponse,
   createOnboardingCheckResponse,
+  createPeopleDuplicatesResponse,
   createPersonCard,
   createPersonDirectoryItem,
   createReconcileRun,
@@ -837,6 +838,15 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         items: [createPersonDirectoryItem()],
         nextCursor: null,
       });
+    }),
+
+    "people.duplicates": http.get(url("people.duplicates"), () => {
+      const err = maybeScenarioError("people.duplicates");
+      if (err) return err;
+      if (getScenario() === "empty") {
+        return HttpResponse.json({ items: [] });
+      }
+      return HttpResponse.json(createPeopleDuplicatesResponse());
     }),
 
     "adminPeople.update": http.patch(url("adminPeople.update"), async ({ params, request }) => {

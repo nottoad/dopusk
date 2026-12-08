@@ -14,6 +14,7 @@ import { unwrapEden } from "../lib/errors";
 export const peopleKeys = {
   all: ["people"] as const,
   list: (query?: PeopleListQuery) => ["people", "list", query ?? {}] as const,
+  duplicates: () => ["people", "duplicates"] as const,
   detail: (id: number) => ["people", "detail", id] as const,
   mergePreview: (targetId: number, sourceId: number) =>
     ["people-merge-preview", targetId, sourceId] as const,
@@ -24,6 +25,13 @@ export function peopleListQueryOptions(query?: PeopleListQuery) {
   return queryOptions({
     queryKey: peopleKeys.list(query),
     queryFn: async () => unwrapEden(await api.api.people.get({ query: query ?? {} })),
+  });
+}
+
+export function peopleDuplicatesQueryOptions() {
+  return queryOptions({
+    queryKey: peopleKeys.duplicates(),
+    queryFn: async () => unwrapEden(await api.api.people.duplicates.get()),
   });
 }
 
