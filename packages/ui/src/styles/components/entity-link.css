@@ -20,6 +20,36 @@
     min-width: 0;
   }
 
+  .entity-link.entity-link-inline {
+    display: inline;
+    vertical-align: baseline;
+  }
+
+  .entity-link.entity-link-inline .entity-link-text {
+    display: inline;
+  }
+
+  .entity-link-inline .entity-link-label {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .entity-link.entity-link-inline .av,
+  .entity-link.entity-link-inline .sys {
+    width: var(--size-20);
+    height: var(--size-20);
+    display: inline-flex;
+    vertical-align: middle;
+    margin-inline-end: var(--size-6);
+  }
+
+  .entity-link.entity-link-inline .av > svg,
+  .entity-link.entity-link-inline .sys > svg {
+    width: 100%;
+    height: 100%;
+  }
+
   a.entity-link {
     text-decoration: none;
   }

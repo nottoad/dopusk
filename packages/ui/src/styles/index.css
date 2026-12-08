@@ -22,9 +22,11 @@
 @import "./components/setting-row.css";
 @import "./components/side-panel.css";
 @import "./components/menu.css";
+@import "./components/preview-card.css";
 @import "./components/select.css";
 @import "./components/setup.css";
 @import "./components/table.css";
+@import "./components/audit-table.css";
 @import "./components/catalog-admin-table.css";
 @import "./components/catalog-groups.css";
 @import "./components/hierarchy-links.css";
@@ -37,6 +39,7 @@
 @import "./components/action-hint.css";
 @import "./components/owners.css";
 @import "./components/resource-tiles.css";
+@import "./components/drift-summary.css";
 @import "./components/entity-link.css";
 @import "./components/row-link.css";
 @import "./components/site.css";

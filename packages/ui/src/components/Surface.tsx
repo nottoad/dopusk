@@ -181,13 +181,16 @@ export function PanelFooter({
     return <div className="panel-f">{children}</div>;
   }
   if (count !== undefined || actions !== undefined) {
+    const hasText = count !== undefined || Boolean(note);
     return (
       <div className="panel-f ctl">
-        <div className="pf-txt">
-          {count !== undefined ? <span>{count}</span> : null}
-          {note ? <span>{note}</span> : null}
-        </div>
-        {actions ?? null}
+        {hasText ? (
+          <div className="pf-txt">
+            {count !== undefined ? <span>{count}</span> : null}
+            {note ? <span>{note}</span> : null}
+          </div>
+        ) : null}
+        {actions ? <div className="row gap-ui-8 flex-wrap">{actions}</div> : null}
       </div>
     );
   }

@@ -505,6 +505,13 @@ export function MyAccessView({
             onSelect: () => openExtendDialog([grant]),
           });
         }
+        if (grant.canChangeLevel) {
+          menuItems.push({
+            id: "change-level",
+            label: t("myAccess.level.action"),
+            onSelect: () => setLevelTarget(grant),
+          });
+        }
         menuItems.push({
           id: "give-up",
           label: t("myAccess.action.giveUp"),
@@ -517,11 +524,6 @@ export function MyAccessView({
             {isGrantEligibleForExtendButton(grant, serverTimeMs) ? (
               <Button variant="secondary" size="sm" onClick={() => openExtendDialog([grant])}>
                 {t("common.extend")}
-              </Button>
-            ) : null}
-            {grant.canChangeLevel ? (
-              <Button variant="secondary" size="sm" onClick={() => setLevelTarget(grant)}>
-                {t("myAccess.level.action")}
               </Button>
             ) : null}
             <PopoverMenu
