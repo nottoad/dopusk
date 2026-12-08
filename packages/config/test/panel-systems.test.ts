@@ -84,6 +84,8 @@ describe("isHostAllowedByPanelSystems", () => {
   it("matches an exact host ignoring case, trailing dot, port and path", () => {
     const allowed = ["gitlab.example.com"];
     expect(isHostAllowedByPanelSystems("https://gitlab.example.com", allowed)).toBe(true);
+    expect(isHostAllowedByPanelSystems("HTTPS://GitLab.Example.COM/x", allowed)).toBe(true);
+    expect(isHostAllowedByPanelSystems("https://gitlab.example.com/a?b#c", allowed)).toBe(true);
     expect(isHostAllowedByPanelSystems("https://GitLab.Example.COM.", allowed)).toBe(true);
     expect(isHostAllowedByPanelSystems("https://gitlab.example.com:8443/api/v4", allowed)).toBe(
       true,
@@ -172,5 +174,30 @@ describe("isHostAllowedByPanelSystems", () => {
   ])("refuses the malformed address %j", (value) => {
     expect(isHostAllowedByPanelSystems(value, ["gitlab.example.com", "*.example.com"])).toBe(false);
     expect(normalizePanelSystemHost(value)).toBeNull();
+  });
+
+  it.each([
+    "https://0x7f.0.0.1..",
+    "https://0x7f.1..",
+    "0x7f.0.0.1..",
+    "https://gitlab.example.com..",
+    "gitlab.example.com..",
+    "https://gitlab.1..",
+    "https://@example.com",
+    "https://:@example.com",
+    "https://gitlab.example.com\\@evil.com",
+    "https:///gitlab.example.com",
+    "https://gitlab.example.com\\x",
+  ])("refuses the address %j that the URL parser would normalize away", (value) => {
+    const allowed = ["gitlab.example.com", "example.com"];
+    expect(isHostAllowedByPanelSystems(value, allowed)).toBe(false);
+    expect(normalizePanelSystemHost(value)).toBeNull();
+  });
+
+  it("refuses allowed host patterns that hide an IP literal or an empty label behind two dots", () => {
+    for (const pattern of ["0x7f.0.0.1..", "*.0.0.1..", "gitlab.example.com.."]) {
+      expect(parsePanelSystemHostPattern(pattern)).toBeNull();
+    }
+    expect(parsePanelSystemHostPattern("gitlab.example.com.")).toBe("gitlab.example.com");
   });
 });
