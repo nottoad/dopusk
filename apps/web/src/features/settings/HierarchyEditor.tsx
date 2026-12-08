@@ -126,6 +126,7 @@ export function HierarchyEditor<Draft>({
   return (
     <form
       noValidate
+      className="min-w-0"
       onSubmit={(event) => {
         event.preventDefault();
         check();
