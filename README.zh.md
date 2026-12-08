@@ -143,9 +143,9 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 4. 回到 `carol` 的窗口，打开 **My access**：当 `worker` 完成授予后，*Dev Team* 会显示为生效状态。可在 <http://localhost:8025> 的 Mailpit 中查看 dopusk 在流程中发送的所有邮件。
 5. 打开 Keycloak 控制台 <http://localhost:8080/admin/master/console/#/dopusk-test/groups>，使用 `admin` 和密码 `test-bootstrap-admin-password` 登录（这是测试环境的 Keycloak 管理员，而非 dopusk 账号）。此时 **dev-team** → **Members** 中已经包含 `carol`（初始时她仅属于 `/qa-team`）。
 
-使用 `bun run stand:down` 停止本地体验环境；`bun run stand:reset` 可从初始配置重建环境。端口、账号、Mailpit 与时间快进说明见 [deploy/compose/README.md](deploy/compose/README.md)。面板使用说明见 [用户指南](docs/USER.md)。
+使用 `bun run stand:down` 停止本地体验环境；`bun run stand:reset` 可从初始配置重建环境。端口、账号、Mailpit 与时间快进说明见 [deploy/compose/README.md](deploy/compose/README.md)。面板使用说明见 [用户指南](docs/zh/USER.md)。
 
-运行依赖：Bun 与 Docker。部署文档请参考 [docs/INSTALL.md](docs/INSTALL.md)（Kubernetes、Helm chart）、[deploy/compose/minimal/README.md](deploy/compose/minimal/README.md)（单机 Docker Compose）或 [deploy/compose/full/README.md](deploy/compose/full/README.md)（单机完整演示栈，包含 Keycloak、Mailpit、Prometheus 与 Grafana，仅用于演示，不用于生产）。
+运行依赖：Bun 与 Docker。部署文档请参考 [docs/zh/INSTALL.md](docs/zh/INSTALL.md)（Kubernetes、Helm chart）、[deploy/compose/minimal/README.md](deploy/compose/minimal/README.md)（单机 Docker Compose）或 [deploy/compose/full/README.md](deploy/compose/full/README.md)（单机完整演示栈，包含 Keycloak、Mailpit、Prometheus 与 Grafana，仅用于演示，不用于生产）。
 
 ## 文档
 
@@ -155,10 +155,10 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 
 | 文档 | 适用内容 |
 |---|---|
-| [用户指南](docs/USER.md)（英文） | 申请、延期与审批权限；我的权限；人员列表 |
-| [管理员指南](docs/ADMIN.md)（英文） | 角色、设置、权限目录、导入、权限漂移、密钥轮换 |
+| [用户指南](docs/zh/USER.md) | 申请、延期与审批权限；我的权限；人员列表 |
+| [管理员指南](docs/zh/ADMIN.md) | 角色、设置、权限目录、导入、权限漂移、密钥轮换 |
 | [接入迁移](docs/ADOPTION.md)（英文） | Terraform `removed` 代码块、导入以及从 `observe` 到 `enforce` 的渐进上线 |
-| [安装指南](docs/INSTALL.md)（英文） | Kubernetes、Helm values、密钥、连接器校验；[单机 Docker Compose](deploy/compose/minimal/README.md)；[单机完整演示栈](deploy/compose/full/README.md) |
+| [安装指南](docs/zh/INSTALL.md) | Kubernetes、Helm values、密钥、连接器校验；[单机 Docker Compose](deploy/compose/minimal/README.md)；[单机完整演示栈](deploy/compose/full/README.md) |
 | [运维手册](docs/runbooks/)（英文） | 服务故障、连接器异常、凭据泄露与恢复流程 |
 | [本地体验环境](deploy/compose/README.md)（英文） | Docker Compose 体验环境、测试账号、时间快进 |
 

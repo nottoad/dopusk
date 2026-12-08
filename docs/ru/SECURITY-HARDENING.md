@@ -1,6 +1,6 @@
 # Усиление защиты
 
-[English](../SECURITY-HARDENING.md) | [Русский](SECURITY-HARDENING.md)
+[English](../SECURITY-HARDENING.md) | [Русский](SECURITY-HARDENING.md) | [简体中文](../zh/SECURITY-HARDENING.md)
 
 ## Гибридный TLS 1.3
 
