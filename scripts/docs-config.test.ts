@@ -141,7 +141,7 @@ describe("docs/docs.json Mintlify configuration and documentation links", () => 
     expect(config.name).toBe("dopusk");
     expect(typeof config.theme).toBe("string");
     expect(config.colors?.primary).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(languages.map((l) => l.language)).toEqual(["en", "ru", "zh"]);
+    expect(languages.map((l) => l.language)).toEqual(["en", "ru", "zh", "ja"]);
     expect(languages.find((l) => l.language === "en")?.default).toBe(true);
 
     if (config.logo && typeof config.logo === "object") {

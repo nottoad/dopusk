@@ -11,7 +11,7 @@ request → approval → automatic grant → expiry or extension → revocation 
 <img alt="The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, reconciliation" src="docs/screens/readme/dial-en-light.svg#gh-light-mode-only" width="560">
 <img alt="The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, reconciliation" src="docs/screens/readme/dial-en-dark.svg#gh-dark-mode-only" width="560">
 
-English · [Русский](README.ru.md) · [简体中文](README.zh.md)
+English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [日本語](README.ja.md)
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
@@ -173,7 +173,7 @@ Full documentation index by audience: [docs/README.md](docs/README.md).
 | [STACK.md](docs/STACK.md) | stack and pinned versions |
 | [TESTING.md](docs/TESTING.md) | test policy and minimum automated test scope |
 | [UI.md](docs/UI.md) | web panel tokens, surfaces, components, page templates, screen behavior, graphics |
-| [apps/site/](apps/site/README.md) | landing page `dopusk.dev`: static English, Russian and Simplified Chinese pages on the panel styles |
+| [apps/site/](apps/site/README.md) | landing page `dopusk.dev`: static English, Russian, Simplified Chinese and Japanese pages on the panel styles |
 | [apps/telemetry/](apps/telemetry/README.md) | usage report receiver, retention, local tests and deployment |
 | [WRITING.md](docs/WRITING.md) | interface copy rules, templates, reason catalog, and RU → EN term table |
 | [design/logo/](docs/design/logo/README.md) | dopusk wordmark and sign assets |

@@ -118,6 +118,29 @@ describe("neutral check: CJK text handling", () => {
     expect(checkText("README.zh.md", sample, words)).toEqual([]);
   });
 
+  it("allows neutral Japanese documentation and site copy without false positives", () => {
+    const words = new Set(["contosoword", "示例組織"]);
+    const sample = [
+      "アクセスは、時間通りに付与し、時間通りに取り上げる。",
+      "`dopusk audit verify`でハッシュチェーンを検証します（alice@example.com、127.0.0.1）。",
+      "`observe`（観察）モードと`enforce`（強制適用）モードでリコンサイルします。",
+    ].join("\n");
+    expect(checkText("README.ja.md", sample, words)).toEqual([]);
+  });
+
+  it("catches Latin and CJK forbidden words embedded in Japanese text without spaces", () => {
+    const words = new Set(["contosoword", "示例組織", "acme科技"]);
+    expect(checkText("docs/ja/test.md", "ContosoWordプラットフォームを接続", words)).toEqual([
+      "docs/ja/test.md:1: forbidden word",
+    ]);
+    expect(checkText("docs/ja/test.md", "示例組織の内部チーム向け", words)).toEqual([
+      "docs/ja/test.md:1: forbidden word",
+    ]);
+    expect(checkText("docs/ja/test.md", "ACME科技が管理する環境", words)).toEqual([
+      "docs/ja/test.md:1: forbidden word",
+    ]);
+  });
+
   it("catches Latin and CJK forbidden words embedded in Chinese text without spaces", () => {
     const words = new Set(["contosoword", "示例组织", "acme科技"]);
     expect(checkText("docs/zh/test.md", "接入ContosoWord平台后自动同步", words)).toEqual([

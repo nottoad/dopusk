@@ -1,4 +1,4 @@
-[English](../README.md) · [Русский](../ru/README.md) · 简体中文
+[English](../README.md) · [Русский](../ru/README.md) · 简体中文 · [日本語](../ja/README.md)
 
 # dopusk 文档索引
 
@@ -40,7 +40,7 @@
 | [STACK.md](../STACK.md)（英文） | 锁定的运行时、数据库与依赖库版本，以及“一项任务一个库”原则 |
 | [TESTING.md](../TESTING.md)（英文） | 规范的“Tests — minimum”测试策略、测试分层、本地检查命令与非目标说明 |
 | [UI.md](../UI.md)（英文） | Web 面板颜色令牌、界面层级、排版、`@dopusk/ui` 组件、页面模板、交互规则与 `dopusk-art` 图形规范 |
-| [apps/site/](../../apps/site/README.md)（英文） | 官网 `dopusk.dev`（英文、俄文与简体中文）：构建、文案、`@dopusk/ui` 样式及链接校验 |
+| [apps/site/](../../apps/site/README.md)（英文） | 官网 `dopusk.dev`（英文、俄文、简体中文与日文）：构建、文案、`@dopusk/ui` 样式及链接校验 |
 | [apps/telemetry/](../../apps/telemetry/README.md)（英文） | 使用统计接收器、数据保留、本地测试与部署 |
 | [WRITING.md](../WRITING.md)（英文） | 界面文案原则、模板、系统原因目录与 RU → EN 术语表 |
 | [design/logo/](../design/logo/README.md)（英文） | 品牌字标、图形徽标 SVG、应用图标与 PNG 导出 |
@@ -49,4 +49,4 @@
 
 文档站点 `https://docs.dopusk.dev` 通过 [`docs/docs.json`](../docs.json) 配置（以 `docs/` 为 Mintlify 根目录，直接从 `main` 分支发布，不保留带版本号的 Markdown 副本；连接 Mintlify GitHub App 与配置 `docs` DNS 记录属于 `maintainer-only`，详见 [RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)）。仓库的贡献流程与智能体规范位于仓库根目录的 [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [AGENTS.md](../../AGENTS.md)（英文）。
 
-[//]: # (dopusk-en-source: fb0b3137712b50a865d924b134970c0cba07feaaa393476245fbe2b4b89f7d62)
+[//]: # (dopusk-en-source: f7c9402e670df8a10c7f15b93f0d50dc2772c12a49b9f22f68ed9f6809eebf19)

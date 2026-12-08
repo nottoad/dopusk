@@ -175,6 +175,23 @@
             "pages": ["zh/GLOSSARY"]
           }
         ]
+      },
+      {
+        "language": "ja",
+        "groups": [
+          {
+            "group": "概要",
+            "pages": ["ja/index"]
+          },
+          {
+            "group": "ユーザーとリソースオーナー",
+            "pages": ["ja/USER"]
+          },
+          {
+            "group": "用語と表記",
+            "pages": ["ja/GLOSSARY"]
+          }
+        ]
       }
     ]
   }

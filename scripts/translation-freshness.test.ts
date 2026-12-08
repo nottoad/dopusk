@@ -241,5 +241,10 @@ describe("translation-freshness", () => {
     expect(files.has("docs/zh/USER.md")).toBe(true);
     expect(files.has("docs/zh/GLOSSARY.md")).toBe(true);
     expect(files.has("docs/zh/index.md")).toBe(false);
+    expect(files.has("README.ja.md")).toBe(true);
+    expect(files.has("docs/ja/README.md")).toBe(true);
+    expect(files.has("docs/ja/USER.md")).toBe(true);
+    expect(files.has("docs/ja/GLOSSARY.md")).toBe(true);
+    expect(files.has("docs/ja/index.md")).toBe(false);
   });
 });
