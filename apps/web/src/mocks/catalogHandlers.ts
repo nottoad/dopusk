@@ -266,19 +266,30 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   }),
 ];
 
-const GRANTS_BY_PERSON: Record<number, Record<number, { grantId: number; expiresAt?: string }>> = {
+const MS_PER_DAY = 86_400_000;
+
+// Grant terms are whole UTC days from today, read on each request, so the demo does not age.
+function isoInDays(days: number): string {
+  const today = Math.floor(Date.now() / MS_PER_DAY) * MS_PER_DAY;
+  return new Date(today + days * MS_PER_DAY).toISOString();
+}
+
+const GRANTS_BY_PERSON: Record<
+  number,
+  Record<number, { grantId: number; expiresInDays?: number }>
+> = {
   1: {
     12: { grantId: 101 },
-    15: { grantId: 102, expiresAt: new Date(Date.now() + 8 * 86_400_000).toISOString() },
+    15: { grantId: 102, expiresInDays: 8 },
     16: { grantId: 103 },
   },
   2: {
-    10: { grantId: 201, expiresAt: "2027-01-20T00:00:00Z" },
+    10: { grantId: 201, expiresInDays: 54 },
     12: { grantId: 202 },
   },
   3: {
-    10: { grantId: 301, expiresAt: "2027-03-12T00:00:00Z" },
-    13: { grantId: 302, expiresAt: "2027-04-01T00:00:00Z" },
+    10: { grantId: 301, expiresInDays: 105 },
+    13: { grantId: 302, expiresInDays: 125 },
   },
   5: {
     12: { grantId: 501 },
@@ -301,7 +312,12 @@ function catalogGrantForPerson(
     const grant = getKubernetesGrant();
     return grant ? { grantId: grant.id, expiresAt: grant.expiresAt } : undefined;
   }
-  return GRANTS_BY_PERSON[personId]?.[entitlementId];
+  const mine = GRANTS_BY_PERSON[personId]?.[entitlementId];
+  if (!mine) return undefined;
+  return {
+    grantId: mine.grantId,
+    ...(mine.expiresInDays !== undefined && { expiresAt: isoInDays(mine.expiresInDays) }),
+  };
 }
 
 function enrichCatalogForPerson(
@@ -501,17 +517,20 @@ export const createCatalogMockHandlers = (
         : [];
       return HttpResponse.json({ items, nextCursor: null });
     }
+    const validFrom = isoInDays(-26);
     const items: EntitlementHolder[] = [
       createEntitlementHolder({
         person: createPersonSummary(),
         grantId: 101,
         origin: "request",
-        expiresAt: "2027-02-25T00:00:00Z",
+        validFrom,
+        expiresAt: isoInDays(90),
       }),
       createEntitlementHolder({
         person: createSecondPersonSummary(),
         grantId: 102,
         origin: "import",
+        validFrom,
         expiresAt: undefined,
       }),
       createEntitlementHolder({
@@ -524,7 +543,8 @@ export const createCatalogMockHandlers = (
         }),
         grantId: 103,
         origin: "request",
-        expiresAt: "2027-03-12T00:00:00Z",
+        validFrom,
+        expiresAt: isoInDays(105),
         ...(id === 11 && { status: "revoking", lastRevokeError: "system_denied" }),
       }),
       ...Array.from({ length: 53 }, (_, index) => {
@@ -539,7 +559,8 @@ export const createCatalogMockHandlers = (
           }),
           grantId,
           origin: index % 2 === 0 ? "request" : "import",
-          expiresAt: index % 3 === 0 ? undefined : "2027-03-12T00:00:00Z",
+          validFrom,
+          expiresAt: index % 3 === 0 ? undefined : isoInDays(105),
         });
       }),
     ];
