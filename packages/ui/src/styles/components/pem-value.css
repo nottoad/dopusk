@@ -3,14 +3,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--size-8);
-    min-width: 0;
   }
 
   .pem-cert {
     display: flex;
     flex-direction: column;
     gap: var(--size-4);
-    min-width: 0;
   }
 
   .pem-cert + .pem-cert {
@@ -31,7 +29,6 @@
     display: flex;
     align-items: baseline;
     gap: var(--size-8);
-    min-width: 0;
     font-size: var(--size-12);
     line-height: var(--size-16);
   }
@@ -62,10 +59,6 @@
     cursor: pointer;
   }
 
-  .pem-text[open] summary {
-    color: var(--ink2);
-  }
-
   .pem-text pre {
     margin: var(--size-4) 0 0;
     padding: var(--size-12);
@@ -76,5 +69,27 @@
     line-height: var(--size-16);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  @variant app-mobile {
+    /* 8 + 16 + 20 = 44: from the button row to the next row, with the line where it was. */
+    .pem-text summary {
+      position: relative;
+      margin-block: calc(-1 * var(--size-8)) calc(-1 * var(--size-20));
+      padding-block: var(--size-8) var(--size-20);
+    }
+
+    /* The ring stays inside the target, clear of the buttons above and the next row below. */
+    .pem-text summary:focus-visible {
+      outline-offset: calc(-1 * var(--size-4));
+    }
+
+    .pem-text pre {
+      margin-top: var(--size-24);
+    }
+  }
+
+  .pem-text[open] summary {
+    color: var(--ink2);
   }
 }

@@ -4,7 +4,6 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 
 const ARMOR_RE = /-----BEGIN ([^-]+)-----/g;
-const CERTIFICATE_RE = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
 const BEGIN_CERTIFICATE = "-----BEGIN CERTIFICATE-----";
 const END_CERTIFICATE = "-----END CERTIFICATE-----";
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -119,12 +118,18 @@ function readTime(value: DerValue | undefined): number | null {
   const [years = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = match
     .slice(1)
     .map(Number);
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
-    return null;
-  }
   const year = value.tag === 0x18 ? years : years + (years < 50 ? 2000 : 1900);
   const time = Date.UTC(year, month - 1, day, hour, minute, second);
-  return Number.isFinite(time) ? time : null;
+  const date = new Date(time);
+  // Date.UTC carries an impossible date over into the next month instead of rejecting it.
+  const exact =
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day &&
+    date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute &&
+    date.getUTCSeconds() === second;
+  return exact ? time : null;
 }
 
 function parseCertificate(block: string): PemCertificate | null {
@@ -156,15 +161,20 @@ function parseCertificate(block: string): PemCertificate | null {
 }
 
 function parseCertificates(value: string): PemCertificate[] | null {
-  const blocks = value.match(CERTIFICATE_RE);
-  if (!blocks || value.replace(CERTIFICATE_RE, "").includes("-----")) return null;
   const certificates: PemCertificate[] = [];
-  for (const block of blocks) {
-    const certificate = parseCertificate(block);
+  let offset = 0;
+  let start = value.indexOf(BEGIN_CERTIFICATE);
+  while (start !== -1) {
+    const end = value.indexOf(END_CERTIFICATE, start);
+    // Armor outside the blocks or a block without its end leaves nothing to summarize.
+    if (end === -1 || value.slice(offset, start).includes("-----")) return null;
+    const certificate = parseCertificate(value.slice(start, end + END_CERTIFICATE.length));
     if (!certificate) return null;
     certificates.push(certificate);
+    offset = end + END_CERTIFICATE.length;
+    start = value.indexOf(BEGIN_CERTIFICATE, offset);
   }
-  return certificates;
+  return certificates.length > 0 && !value.slice(offset).includes("-----") ? certificates : null;
 }
 
 async function readFingerprints(certificates: PemCertificate[]): Promise<string[]> {

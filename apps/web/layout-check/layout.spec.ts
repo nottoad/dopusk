@@ -293,9 +293,37 @@ for (const width of [360, 1280, 1440]) {
     await expect(card.getByText("dopusk-worker.example.com")).toBeVisible();
     await expect(card.getByText(workerCertificateFingerprint)).toBeVisible();
 
+    // Each subject of the four certificates wraps inside a narrower box instead of leaving the card.
+    const wraps = await card.locator(".pem-subject").evaluateAll((subjects) =>
+      subjects.map((subject) => {
+        const element = subject as HTMLElement;
+        element.style.width = "var(--size-80)";
+        const fits = element.scrollWidth <= element.clientWidth + 1;
+        element.style.width = "";
+        return fits;
+      }),
+    );
+    expect(wraps).toEqual([true, true, true, true]);
+
     // The certificate text stays collapsed until requested.
     expect(await card.locator("pre:visible").count()).toBe(0);
     expect(await measureLayout(page)).toEqual([]);
+
+    if (width < 768) {
+      // A touch target of at least 44px, all of it the disclosure itself.
+      const summaries = card.locator("summary");
+      expect(await summaries.count()).toBe(3);
+      for (const summary of await summaries.all()) {
+        await summary.scrollIntoViewIfNeeded();
+        const target = await summary.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const bottom = document.elementFromPoint(box.left + box.width / 2, box.bottom - 1);
+          return { height: box.height, whole: bottom === node };
+        });
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.whole).toBe(true);
+      }
+    }
 
     for (const summary of await card.locator("summary").all()) await summary.click();
     expect(await card.locator("pre:visible").count()).toBe(3);
