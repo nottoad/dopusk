@@ -1,0 +1,20 @@
+export const status = {
+  // Status labels
+  "status.pending": "承認待ち",
+  "status.approved": "承認済み",
+  "status.rejected": "却下",
+  "status.granting": "付与中",
+  "status.closing": "クローズ中",
+  "status.granted": "付与済み",
+  "status.revoking": "取り上げ中",
+  "status.revoked": "取り上げ済み",
+  "status.autoRevokeOn": "{date}に自動で取り上げ",
+  "status.notRevokedLabel": "未取り上げ",
+  "status.cancelled": "キャンセル済み",
+  "status.active": "有効",
+  "status.notGranted": "未付与",
+  "status.extensionPending": "延長承認待ち",
+  "status.levelChangePending": "レベル変更承認待ち",
+  "status.awaitsYourDecision": "あなたの決定を待っています",
+  "status.approvalStep": "承認：{total}回中{step}回目",
+} as const;

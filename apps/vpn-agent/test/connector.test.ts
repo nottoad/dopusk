@@ -16,7 +16,7 @@ import { vpnConnectorContext } from "@dopusk/connector-vpn/testing";
 import { createAgent } from "../src/agent";
 import { createAgentServer } from "../src/server";
 import { createStateStore } from "../src/state";
-import { certificate, fixture, listen, peer, stop } from "./fixture";
+import { certificate, fixture, legacyPeer, listen, peer, stop } from "./fixture";
 
 const gateway = certificate("gateway");
 const client = certificate("client");
@@ -148,6 +148,41 @@ test("keeps installed PSKs, exposes only public attributes, and rejects revoked 
     kind: "permanent",
     reason: "system_denied",
   });
+});
+
+test("keeps a legacy peer without a PSK and refuses a new device without one", async () => {
+  const { f, url } = await setup();
+  const connector = createVpnConnector(vpnConnectorContext(url, gateway.cert, client));
+  const protocol = "wireguard" as const;
+  const legacy = { ...legacyPeer(f, "192.0.2.10"), id: "legacy", protocol };
+  await f.agent.importTunnelPeers("wg", {
+    peersContent: `${account.externalId},${legacy.publicKey}\n`,
+  });
+
+  expect(await connector.grant(account, ref, { devices: [legacy] })).toEqual({
+    result: "already",
+  });
+  expect(f.peers.get(legacy.publicKey)?.presharedKey).toBeUndefined();
+  const members = await connector.listMembers(ref.object);
+  expect(members).toEqual([
+    {
+      account: { ...account, login: account.externalId },
+      attrs: { devices: [{ publicKey: legacy.publicKey, address: legacy.address, hasPsk: false }] },
+    },
+  ]);
+
+  const withoutPsk = { ...peer("192.0.2.11"), id: "new", protocol, presharedKey: undefined };
+  await expect(
+    connector.grant(account, ref, { devices: [legacy, withoutPsk] }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+  expect(f.peers.has(withoutPsk.publicKey)).toBe(false);
+
+  const issued = { ...peer("192.0.2.11"), id: "issued", protocol };
+  expect(await connector.grant(account, ref, { devices: [legacy, issued] })).toEqual({
+    result: "changed",
+  });
+  expect(f.peers.get(issued.publicKey)?.presharedKey === issued.presharedKey).toBe(true);
+  expect(f.peers.get(legacy.publicKey)?.presharedKey).toBeUndefined();
 });
 
 test("preserves reserved installed peers while skipping reservations without a peer", async () => {

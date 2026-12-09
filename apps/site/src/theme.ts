@@ -22,14 +22,16 @@ export const themeScript = `(() => {
   document.addEventListener("DOMContentLoaded", () => {
     const lang = document.getElementById("site-lang");
     if (lang) {
-      const selected = lang.querySelector("option[selected]");
-      const current = selected ? selected.getAttribute("value") || "" : lang.value;
-      if (current) lang.value = current;
+      const current = () => {
+        const selected = lang.querySelector("option[selected]");
+        return selected ? selected.getAttribute("value") || "" : "";
+      };
+      if (current()) lang.value = current();
       window.addEventListener("pageshow", () => {
-        if (current) lang.value = current;
+        if (current()) lang.value = current();
       });
       lang.addEventListener("change", () => {
-        if (lang.value && lang.value !== current) {
+        if (lang.value && lang.value !== current()) {
           window.location.assign(lang.value);
         }
       });

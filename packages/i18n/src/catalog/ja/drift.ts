@@ -1,0 +1,216 @@
+export const drift = {
+  // Reconciliation & drift (/drift)
+  "drift.title": "リコンサイル",
+  "drift.lead": "dopuskと対象システムの間のドリフトと、リコンサイルの実行履歴です。",
+  "drift.summary.unit": "件の未解決ドリフト",
+  "drift.summary.aria": "未解決ドリフトの概要",
+  "drift.summary.extra": "過剰",
+  "drift.summary.missing": "不足",
+  "drift.summary.object": "グループ設定",
+  "drift.summary.account": "アカウント状態",
+  "drift.summary.directRole": "直接ロール",
+  "drift.tabs.aria": "リコンサイルのビュー",
+  "drift.tabs.drift": "ドリフト",
+  "drift.tabs.closed": "クローズ済み",
+  "drift.tabs.runs": "実行履歴",
+
+  "drift.banner.globalObserve":
+    "リコンサイルが制限されています：すべてのシステムがobserveモードです。ドリフトは記録されますが、自動での強制適用は行われません。この制限はインストール構成でのみ解除できます。",
+  "drift.banner.globalOff":
+    "すべてのシステムでリコンサイルがoffです。ドリフトは記録されません。この設定はインストール構成でのみ解除できます。",
+
+  "drift.systems.title": "システム別のモード",
+  "drift.systems.subtitle": "システム内の全アクセスの上限",
+  "drift.systems.empty": "リコンサイルの対象となるシステムが設定されていません。",
+  "drift.systems.errorTitle": "リコンサイルの概要を読み込めませんでした",
+  "drift.systems.badgeObserve": "observe",
+  "drift.systems.badgeEnforce": "自動",
+  "drift.systems.badgeOff": "off",
+  "drift.systems.footerNote":
+    "observeはドリフトを記録するだけで、自動では強制適用しません。自動は過剰なアクセスを削除し、不足しているアクセスを復元します。offはリコンサイルを無効にします。",
+  "drift.systems.lastRun": "前回の実行：{time}",
+  "drift.systems.noRuns": "実行履歴はまだありません",
+  "drift.systems.runFailed": "実行失敗",
+  "drift.systems.runRunning": "実行中",
+  "drift.systems.noDrift": "ドリフトなし",
+  "drift.systems.openOne": "ドリフト項目{count}件",
+  "drift.systems.openFew": "ドリフト項目{count}件",
+  "drift.systems.openOther": "ドリフト項目{count}件",
+  "drift.systems.defaultRoleCatalogWarning":
+    "{system}：realmのデフォルトロールにカタログのロール（{roles}）が含まれています。新しいユーザーはdopuskの外でそれらを受け取ります。{system}のデフォルトロールから削除してください。",
+
+  "drift.searchPlaceholder": "アクセス、アカウント、またはメンバー",
+  "drift.searchAria": "ドリフト項目と実行履歴を検索",
+  "drift.filterSystemAria": "システムで絞り込み",
+  "drift.filterAllSystems": "すべてのシステム",
+  "drift.filterKindAria": "ドリフトの種類で絞り込み",
+  "drift.filterAllManagement": "すべての管理形態",
+  "drift.filterAllKinds": "すべて",
+  "drift.filterExtra": "過剰",
+  "drift.filterMissing": "不足",
+  "drift.filterObject": "グループ設定",
+  "drift.filterAccount": "アカウント状態",
+  "drift.filterDirectRole": "直接ロール",
+
+  "drift.col.access": "アクセス",
+  "drift.col.mode": "実効モード",
+  "drift.col.account": "アカウントとメンバー",
+  "drift.col.kind": "種類",
+  "drift.col.detected": "検出日時",
+  "drift.col.resolution": "解決",
+  "drift.col.actions": "操作",
+
+  "drift.kind.extra": "過剰",
+  "drift.kind.missing": "不足",
+  "drift.kind.object": "グループ設定",
+  "drift.kind.account": "アカウント状態",
+  "drift.kind.direct_role": "直接ロール",
+  "drift.kind.differentLevel": "レベル不一致",
+  "drift.directRoles.catalog": "カタログのロール：{roles}",
+  "drift.directRoles.viaComposite": "複合ロール{role}経由：{catalogRoles}",
+  "drift.note.noSuchAccess": "dopuskにこのアクセスはありません",
+  "drift.note.accountDisabledInSystem": "アカウントは{system}で無効です",
+  "drift.note.accountEnabledOutside": "アカウントはdopuskの外で有効化されています",
+  "drift.note.accountActionUnsupported": "{system}でアカウント状態を手動で変更してください",
+  "drift.nextRun.enableAccount": "次回の実行で有効化されます",
+  "drift.nextRun.disableAccount": "次回の実行で無効化されます",
+  "drift.nextRun.account": "次回の実行で適用されます",
+  "drift.unlinkedAccount": "未紐付けアカウント",
+  "drift.unlinkedHint": "先にメンバーに紐付けてください",
+  "drift.accountState.disabledInSource": "{system}で無効",
+  "drift.accountState.disabledByDopusk": "dopuskにより無効化",
+  "drift.accountState.notInSystem": "システムに存在しません",
+  "drift.observeNoAutoRemove": "observeモードでは、dopuskはアクセスを自動で削除しません",
+  "drift.ownAccountCaption": "別の管理者が決定します",
+  "drift.status.inProgress": "進行中",
+  "drift.status.notEnforced": "未適用",
+  "drift.fixInCatalog": "カタログで開く",
+  "drift.resolvedAt": "クローズ：{time}",
+
+  "drift.resolution.enforced": "強制適用済み",
+  "drift.resolution.accepted": "受け入れ済み",
+  "drift.resolution.disappeared": "自然解消",
+  "drift.resolution.accountEnabled": "アカウントを有効化",
+  "drift.resolution.accountDisabled": "アカウントを無効化",
+  "drift.resolution.accountEnforced": "アカウント状態を適用",
+  "drift.resolution.directRoleRemoved": "直接ロールを削除",
+
+  "drift.action.accept": "受け入れ",
+  "drift.action.enforce": "強制適用",
+  "drift.action.removeAllAccess": "すべてのアクセスを削除（{count}）",
+  "drift.action.removeAllAccountAccess": "すべてのアクセスを削除",
+  "drift.action.grantAgain": "再付与",
+  "drift.action.enableAccount": "アカウントを有効化",
+  "drift.action.disableAccount": "アカウントを無効化",
+  "drift.action.link": "メンバーに紐付け",
+
+  "drift.accept.title": "{person}の{access}を受け入れますか？",
+  "drift.accept.description":
+    "アクセス{code}は{system}に{account}のものとして残ります。dopuskに、デフォルトの期間でインポート済みの付与記録が作成されます。このドリフト項目はクローズされます。",
+  "drift.accept.confirm": "受け入れてアクセスを作成",
+  "drift.accept.toast": "受け入れました：インポート済みの付与記録を作成しました",
+  "drift.acceptLevel.title": "{person}の{access}の{actual}レベルを受け入れますか？",
+  "drift.acceptLevel.description":
+    "dopuskの付与レベルを{expected}から{actual}に変更し、{system}の{account}に合わせます。このドリフト項目はクローズされます。",
+  "drift.acceptLevel.confirm": "レベルを受け入れ",
+  "drift.acceptLevel.toast": "受け入れました：付与レベルを{actual}に設定しました",
+
+  "drift.enforceExtra.title": "{target}から{access}を削除しますか？",
+  "drift.enforceExtra.description":
+    "{system}で{account}のアクセスを削除します。dopuskにはこのアクセスの記録がありません。必要な場合は、メンバーが申請を送信できます。",
+  "drift.enforceExtra.confirm": "アクセスを削除",
+  "drift.enforceExtra.toast": "強制適用しました：{resource}",
+
+  "drift.enforceDirectRole.title": "{target}から直接ロールを削除しますか？",
+  "drift.enforceDirectRole.description":
+    "{system}で、{account}に直接割り当てられたカタログのロールを削除します。保持対象のロールとデフォルトロールは残ります。",
+  "drift.enforceDirectRole.confirm": "直接ロールを削除",
+  "drift.enforceDirectRole.toast": "強制適用しました：{target}",
+
+  "drift.enforceAccount.title": "{account}の過剰なアクセスをすべて削除しますか？",
+  "drift.enforceAccount.descriptionOne":
+    "{system}における{account}の未解決の過剰なアクセス{count}件を削除します。メンバーへの紐付けは不要です。",
+  "drift.enforceAccount.descriptionFew":
+    "{system}における{account}の未解決の過剰なアクセス{count}件すべてを削除します。メンバーへの紐付けは不要です。",
+  "drift.enforceAccount.descriptionOther":
+    "{system}における{account}の未解決の過剰なアクセス{count}件すべてを削除します。メンバーへの紐付けは不要です。",
+  "drift.enforceAccount.toast": "{account}の削除をキューに投入しました（{count}件）",
+
+  "drift.removeAccountAccess.title": "{account}のすべてのアクセスを削除しますか？",
+  "drift.removeAccountAccess.description":
+    "スナップショットの範囲内で、{system}における{account}のすべてのメンバーシップを削除します。カタログ外のアクセスも含まれます。メンバーへの紐付けは不要です。",
+  "drift.removeAccountAccess.confirm": "すべてのアクセスを削除",
+  "drift.removeAccountAccess.queuedToast":
+    "{account}のすべてのアクセスの削除をキューに投入しました",
+  "drift.removeAccountAccess.toast": "{account}のすべてのアクセスを削除しました",
+
+  "drift.enforceMissing.title": "{target}に{access}を再付与しますか？",
+  "drift.enforceMissing.description": "{system}で{account}にアクセスを再付与します。",
+  "drift.enforceMissing.levelNote":
+    "{levelText}。レベルを復元すると、{system}の現在のアクセスが引き下げられる場合があります。",
+  "drift.enforceMissing.confirm": "再付与",
+  "drift.enforceMissing.toast": "再付与しました：{resource}",
+  "drift.enforceObject.title": "{access}のグループ設定を復元しますか？",
+  "drift.enforceObject.description":
+    "dopuskは{system}にカタログのロールを適用し、余分なロールを削除します。グループが存在しない場合は、dopuskが作成します。",
+  "drift.enforceObject.toast": "{resource}のグループ設定を適用しました",
+
+  "drift.enforceAccountState.enableTitle": "{target}のアカウントを有効化しますか？",
+  "drift.enforceAccountState.enableDescription": "アカウント{account}を{system}で有効化します。",
+  "drift.enforceAccountState.enableToast": "アカウントを有効化しました：{account}",
+  "drift.enforceAccountState.disableTitle": "{target}のアカウントを無効化しますか？",
+  "drift.enforceAccountState.disableDescription":
+    "アカウント{account}を{system}で無効化します。メンバーはdopuskでは既に無効化されています。",
+  "drift.enforceAccountState.disableToast": "アカウントを無効化しました：{account}",
+
+  "drift.link.title": "アカウント{account}をメンバーに紐付け",
+  "drift.link.description":
+    "同じメールアドレス（{email}）を持つメンバーだけが、このアカウントに紐付けられます。",
+  "drift.link.noEmailDescription":
+    "このアカウントにはスナップショットにメールアドレスがないため、メールアドレスでは紐付けられません。",
+  "drift.link.fieldLabel": "同じメールアドレスのメンバー",
+  "drift.link.noMatchesTitle": "紐付け先がいません",
+  "drift.link.noMatchesBody":
+    "dopuskにメールアドレス{email}のメンバーがいません。オンボーディングを行うか、{system}でアカウントのメールアドレスを修正してください。",
+  "drift.link.noEmailBody":
+    "{system}でアカウントのメールアドレスを追加・修正してスナップショットを再取得するか、メンバーのオンボーディングを行ってください。",
+  "drift.link.openOnboarding": "オンボーディングを開く",
+  "drift.link.selectError": "紐付けるメンバーを選択してください",
+  "drift.link.confirm": "紐付け",
+  "drift.link.toast": "アカウントを{person}に紐付けました",
+
+  "drift.runs.colSystem": "システム",
+  "drift.runs.colCeiling": "システムの上限",
+  "drift.runs.colChecked": "確認済み",
+  "drift.runs.colExtra": "過剰",
+  "drift.runs.colMissing": "不足",
+  "drift.runs.colObject": "グループ設定",
+  "drift.runs.colEnforced": "強制適用済み",
+  "drift.runs.colStatus": "状態",
+  "drift.runs.statusDone": "完了",
+  "drift.runs.statusRunning": "実行中",
+  "drift.runs.statusFailed": "失敗",
+
+  "drift.empty.title": "ドリフトはありません",
+  "drift.empty.lastRun": "前回の実行：{time}、確認したシステム：{count}件。",
+  "drift.empty.noRuns": "完了したリコンサイルの実行はまだありません。",
+  "drift.closedEmpty.title": "クローズ済みのドリフト項目はありません",
+  "drift.closedEmpty.body": "受け入れ、強制適用、自然解消されたドリフト項目がここに表示されます。",
+  "drift.runsEmpty.title": "実行履歴はまだありません",
+  "drift.runsEmpty.body": "スケジュール実行と手動実行のリコンサイルがここに表示されます。",
+  "drift.errorTitle": "ドリフト項目を読み込めませんでした",
+  "drift.runsErrorTitle": "リコンサイルの実行履歴を読み込めませんでした",
+
+  "drift.footerCountOne": "{count}件",
+  "drift.footerCountFew": "{count}件",
+  "drift.footerCountOther": "{count}件",
+  "drift.footerCountMore": "{count}件",
+  "drift.footerNotePrefix":
+    "過剰なアクセス：「受け入れ」ではアクセスを残し、インポート済みの付与記録を作成します。「強制適用」ではアクセスを削除します。不足しているアクセス：「再付与」で復元します。不要になったアクセスは、",
+  "drift.footerPersonLink": "メンバー",
+  "drift.footerOr": "または",
+  "drift.footerCatalogLink": "カタログ",
+  "drift.footerNoteMiddle": "のページで取り上げてください。リコンサイルのモードは",
+  "drift.footerCatalogAdminLink": "カタログ管理",
+  "drift.footerNoteSuffix": "で設定します。",
+} as const;

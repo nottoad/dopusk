@@ -7,7 +7,6 @@ import {
   openVpnCredentialSchema,
   openVpnSerialSchema,
   tunnelCredentialSchema,
-  tunnelPresharedKeySchema,
   tunnelProtocolSchema,
   tunnelPublicKeySchema,
   vpnAccountSchema,
@@ -16,15 +15,12 @@ import {
 import { z } from "zod";
 import { interfaceNameSchema } from "./config";
 
-const privateCredentialSchema = tunnelCredentialSchema.extend({
-  presharedKey: tunnelPresharedKeySchema,
-});
 const tunnelStateSchema = z
   .strictObject({
     interface: interfaceNameSchema,
     protocol: tunnelProtocolSchema,
     members: z.array(
-      z.strictObject({ account: vpnAccountSchema, credentials: z.array(privateCredentialSchema) }),
+      z.strictObject({ account: vpnAccountSchema, credentials: z.array(tunnelCredentialSchema) }),
     ),
     revoked: z.array(tunnelPublicKeySchema),
     lastAppliedAt: z.iso.datetime().optional(),
@@ -81,7 +77,7 @@ const stateSchema = z.strictObject({
 
 export type TunnelState = z.output<typeof tunnelStateSchema>;
 export type OpenVpnState = z.output<typeof openVpnStateSchema>;
-export type PrivateCredential = z.output<typeof privateCredentialSchema>;
+export type PrivateCredential = z.output<typeof tunnelCredentialSchema>;
 type AgentState = z.output<typeof stateSchema>;
 
 function endpointStateKey(endpoint: z.output<typeof endpointStateSchema>) {
