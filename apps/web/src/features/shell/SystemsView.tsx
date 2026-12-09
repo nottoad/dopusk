@@ -1,4 +1,5 @@
-import type { AdminSystemSummary, ReconcileMode } from "@dopusk/contract";
+import type { AdminSystemSummary, PanelSystem, ReconcileMode } from "@dopusk/contract";
+import { formatDateTime } from "@dopusk/i18n";
 import {
   Button,
   EmptyState,
@@ -12,6 +13,7 @@ import {
   SkeletonRows,
   StatusBadge,
   SystemMark,
+  Tag,
   useToast,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +27,7 @@ import {
   adminSystemsQueryOptions,
   checkSystemConnectionMutationOptions,
   meQueryOptions,
+  panelSystemsQueryOptions,
   refreshSystemSnapshotMutationOptions,
   systemKeys,
 } from "../../services";
@@ -37,11 +40,32 @@ import {
 } from "../snapshot/ConnectionCheckStatus";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { getConnectorError } from "../systems/connectionCheck";
+import { PanelSystemWizard } from "../systems/PanelSystemWizard";
 import { type JobFailure, toJobFailure, useJobFailureText } from "../tasks/jobFailure";
 import { useJobPoll } from "../tasks/useJobPoll";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "./StateScreens";
 
 const SECRET_KEY_RE = /secret|token|password|credential|private|apikey|api_key/i;
+
+// A configuration system comes from the installation configuration, a panel system from the
+// panel; the list shows both, each with its own actions.
+type SystemRow =
+  | {
+      source: "config";
+      key: string;
+      code: string;
+      name: string;
+      type: string;
+      system: AdminSystemSummary;
+    }
+  | {
+      source: "panel";
+      key: string;
+      code: string;
+      name: string;
+      type: string;
+      system: PanelSystem;
+    };
 
 function formatSafeConnection(connection: Record<string, unknown>): string {
   const parts: string[] = [];
@@ -85,8 +109,28 @@ function SystemTaskPollers({
   return null;
 }
 
+function PanelSystemCheck({ system }: { system: PanelSystem }) {
+  const { t, locale } = useI18n();
+  if (system.lastCheckOk === null) {
+    return <StatusBadge label={t("panelSystems.check.notChecked")} tone="muted" />;
+  }
+  const checkedAt = formatDateTime(system.lastCheckedAt ?? "", locale);
+  return (
+    <div className="col gap-1 max-w-52">
+      <div className="row flex-wrap gap-2">
+        <StatusBadge
+          label={t(system.lastCheckOk ? "panelSystems.check.ok" : "panelSystems.check.failed")}
+          tone={system.lastCheckOk ? "default" : "err"}
+          shape={system.lastCheckOk ? "check" : "cross"}
+        />
+        {system.lastCheckOk ? <span className="sm mu mono">{checkedAt}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 const systemsTableFeatures = tableFeatures({});
-const columnHelper = createColumnHelper<typeof systemsTableFeatures, AdminSystemSummary>();
+const columnHelper = createColumnHelper<typeof systemsTableFeatures, SystemRow>();
 
 export interface SystemsViewProps {
   queryText?: string;
@@ -105,6 +149,12 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
     ...adminSystemsQueryOptions(),
     enabled: isAdmin,
   });
+  const panelSystemsQuery = useQuery({
+    ...panelSystemsQueryOptions(),
+    enabled: isAdmin,
+  });
+  // null closes the wizard; a system without an id opens it for a new connection.
+  const [wizard, setWizard] = useState<{ system?: PanelSystem } | null>(null);
 
   const checkMutation = useMutation(checkSystemConnectionMutationOptions());
   const refreshMutation = useMutation(refreshSystemSnapshotMutationOptions());
@@ -122,17 +172,43 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
   const isRefreshing = (code: string) =>
     Boolean(refreshRequests[code]) || Boolean(refreshTaskIds[code]);
 
-  const allSystems = systemsQuery.data?.items ?? [];
+  const configSystems = systemsQuery.data?.items ?? [];
   const normalizedFilter = queryText.trim().toLowerCase();
+  // Configuration systems keep the order of the configuration; panel systems follow by code.
+  const rows = useMemo<SystemRow[]>(
+    () => [
+      ...(systemsQuery.data?.items ?? []).map(
+        (system): SystemRow => ({
+          source: "config",
+          key: `config:${system.code}`,
+          code: system.code,
+          name: system.name,
+          type: system.type,
+          system,
+        }),
+      ),
+      ...(panelSystemsQuery.data?.items ?? []).map(
+        (system): SystemRow => ({
+          source: "panel",
+          key: `panel:${system.id}`,
+          code: system.code,
+          name: system.name,
+          type: system.type,
+          system,
+        }),
+      ),
+    ],
+    [systemsQuery.data, panelSystemsQuery.data],
+  );
   const filteredSystems = useMemo(() => {
-    if (!normalizedFilter) return allSystems;
-    return allSystems.filter(
-      (sys) =>
-        sys.name.toLowerCase().includes(normalizedFilter) ||
-        sys.code.toLowerCase().includes(normalizedFilter) ||
-        sys.type.toLowerCase().includes(normalizedFilter),
+    if (!normalizedFilter) return rows;
+    return rows.filter(
+      (row) =>
+        row.name.toLowerCase().includes(normalizedFilter) ||
+        row.code.toLowerCase().includes(normalizedFilter) ||
+        row.type.toLowerCase().includes(normalizedFilter),
     );
-  }, [allSystems, normalizedFilter]);
+  }, [rows, normalizedFilter]);
 
   const modeLabel = (mode: ReconcileMode): string => {
     switch (mode) {
@@ -184,29 +260,51 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
       id: "system",
       header: () => t("systems.colSystem"),
       cell: ({ row }) => {
-        const sys = row.original;
-        const conn = formatSafeConnection(sys.connection);
+        const { source, code, name, type } = row.original;
+        const panel = source === "panel" ? row.original.system : undefined;
+        const conn = formatSafeConnection(row.original.system.connection);
+        const nameLink =
+          source === "panel" ? (
+            <button
+              type="button"
+              className="b cut row-link"
+              title={name}
+              onClick={() => setWizard({ system: panel })}
+            >
+              {name}
+            </button>
+          ) : (
+            <Link to="/systems/$code" params={{ code }} className="b cut row-link" title={name}>
+              {name}
+            </Link>
+          );
         return (
           <div className="cell-cut">
             <div className="row gap-ui-12 min-w-0">
-              <SystemMark
-                name={sys.name}
-                code={sys.code}
-                mark={sys.mark}
-                iconAt={sys.iconAt}
-                size={32}
-              />
+              {source === "panel" ? (
+                <SystemMark name={name} code={code} size={32} />
+              ) : (
+                <SystemMark
+                  name={name}
+                  code={code}
+                  mark={row.original.system.mark}
+                  iconAt={row.original.system.iconAt}
+                  size={32}
+                />
+              )}
               <div className="col flex-1 min-w-0">
-                <Link
-                  to="/systems/$code"
-                  params={{ code: sys.code }}
-                  className="b cut row-link"
-                  title={sys.name}
-                >
-                  {sys.name}
-                </Link>
-                <span className="sm mu mono cut" title={conn || sys.type}>
-                  {conn || sys.type}
+                {nameLink}
+                <span className="row gap-ui-8 sm mu">
+                  <Tag>
+                    {t(
+                      source === "panel"
+                        ? "panelSystems.source.panel"
+                        : "panelSystems.source.config",
+                    )}
+                  </Tag>
+                  <span className="mono cut" title={conn || type}>
+                    {conn || type}
+                  </span>
                 </span>
               </div>
             </div>
@@ -218,7 +316,24 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
       id: "ceiling",
       header: () => t("systems.colCeiling"),
       cell: ({ row }) => {
-        const sys = row.original;
+        if (row.original.source === "panel") {
+          const panel = row.original.system;
+          return (
+            <div className="col">
+              <span>{modeLabel(panel.reconcileCeiling)}</span>
+              <span className="sm mu">
+                {t(
+                  panel.status === "draft"
+                    ? "panelSystems.status.draft"
+                    : panel.status === "enabled"
+                      ? "panelSystems.status.enabled"
+                      : "panelSystems.status.disabled",
+                )}
+              </span>
+            </div>
+          );
+        }
+        const sys = row.original.system;
         return (
           <div className="col">
             <span>{modeLabel(sys.reconcileCeiling)}</span>
@@ -235,7 +350,11 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
       id: "snapshot",
       header: () => t("systems.colSnapshot"),
       cell: ({ row }) => {
-        const sys = row.original;
+        // A panel system has no snapshot until its catalog is connected.
+        if (row.original.source === "panel") {
+          return <span className="mu">—</span>;
+        }
+        const sys = row.original.system;
         const refreshFailure = refreshErrors[sys.code];
         return (
           <SnapshotData
@@ -253,7 +372,10 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
       id: "check",
       header: () => t("systems.colCheck"),
       cell: ({ row }) => {
-        const sys = row.original;
+        if (row.original.source === "panel") {
+          return <PanelSystemCheck system={row.original.system} />;
+        }
+        const sys = row.original.system;
         if (isChecking(sys.code)) {
           return <StatusBadge label={t("systems.checking")} tone="now" shape="progress" />;
         }
@@ -265,7 +387,15 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
       id: "actions",
       header: () => t("systems.colActions"),
       cell: ({ row }) => {
-        const sys = row.original;
+        const panel = row.original.source === "panel" ? row.original.system : undefined;
+        if (row.original.source === "panel") {
+          return (
+            <Button variant="secondary" size="sm" onClick={() => setWizard({ system: panel })}>
+              {t("panelSystems.btn.edit")}
+            </Button>
+          );
+        }
+        const sys = row.original.system;
         return (
           <span>
             <Button
@@ -296,6 +426,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
     features: systemsTableFeatures,
     columns,
     data: filteredSystems,
+    getRowId: (row) => row.key,
   });
 
   if (meQuery.data && !isAdmin) {
@@ -311,12 +442,25 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
     );
   }
 
-  return (
-    <div className="stack">
-      <PageHead
-        title={t("systems.title")}
-        lead={t("systems.lead")}
-        actions={
+  if (wizard !== null) {
+    return (
+      <PanelSystemWizard
+        key={wizard.system?.id ?? "new"}
+        system={wizard.system}
+        onClose={() => setWizard(null)}
+      />
+    );
+  }
+
+  const pageHead = (
+    <PageHead
+      title={t("systems.title")}
+      lead={t("systems.lead")}
+      actions={
+        <>
+          <Button variant="primary" onClick={() => setWizard({})}>
+            {t("panelSystems.connect")}
+          </Button>
           <a
             href={systemDocsUrl(locale)}
             target="_blank"
@@ -326,8 +470,14 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
             <span>{t("systems.docsLink")}</span>
             <ExternalLinkIcon size={14} />
           </a>
-        }
-      />
+        </>
+      }
+    />
+  );
+
+  return (
+    <div className="stack">
+      {pageHead}
 
       {systemsQuery.isError && systemsQuery.data ? (
         <LostConnectionBanner
@@ -336,7 +486,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
         />
       ) : null}
 
-      {allSystems.map((sys) => (
+      {configSystems.map((sys) => (
         <SystemTaskPollers
           key={sys.code}
           system={sys}
@@ -399,7 +549,13 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
               description={getErrorDisplay(systemsQuery.error, locale).description}
               onRetry={() => void systemsQuery.refetch()}
             />
-          ) : allSystems.length === 0 ? (
+          ) : // Configuration systems stay usable when the panel systems cannot be read.
+          panelSystemsQuery.isError && !panelSystemsQuery.data && configSystems.length === 0 ? (
+            <BlockErrorState
+              description={getErrorDisplay(panelSystemsQuery.error, locale).description}
+              onRetry={() => void panelSystemsQuery.refetch()}
+            />
+          ) : rows.length === 0 ? (
             <EmptyState
               art="empty"
               title={t("systems.emptyTitle")}
@@ -467,7 +623,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
                               <TableMeta
                                 med={[
                                   t("common.reconciliationMode", {
-                                    mode: modeLabel(row.original.reconcileCeiling),
+                                    mode: modeLabel(row.original.system.reconcileCeiling),
                                   }),
                                 ]}
                               />
@@ -483,7 +639,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
           )}
         </PanelBody>
 
-        {allSystems.length > 0 ? (
+        {rows.length > 0 ? (
           <PanelFooter
             count={t("systems.footerCount", { count: filteredSystems.length })}
             note={t("systems.footerNote")}

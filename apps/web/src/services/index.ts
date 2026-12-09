@@ -4,6 +4,7 @@ export * from "./catalog";
 export * from "./drift";
 export * from "./grants";
 export * from "./me";
+export * from "./panelSystems";
 export * from "./people";
 export * from "./requests";
 export * from "./settings";

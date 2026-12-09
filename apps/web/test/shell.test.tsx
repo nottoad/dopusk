@@ -283,6 +283,15 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
         }
         return HttpResponse.json({ items: [] });
       }),
+      http.get("*/api/admin/panel-systems", () => {
+        if (!sessionValid) {
+          return HttpResponse.json(
+            { code: "unauthenticated", message: "Session expired" },
+            { status: 401 },
+          );
+        }
+        return HttpResponse.json({ items: [] });
+      }),
       http.get("*/api/auth/providers", () =>
         HttpResponse.json({ providers: [{ id: "google", name: "Google" }] }),
       ),

@@ -233,6 +233,36 @@ for (const width of [360, 768, 1280]) {
   }
 }
 
+// The setup wizard of a panel system lives inside /admin/systems and has no route of its own.
+for (const width of [360, 768, 1280]) {
+  test(`${width}px /admin/systems panel system wizard keeps every step inside its panel`, async ({
+    page,
+  }) => {
+    await openDemoPage(page, "/admin/systems", width);
+    await page.getByRole("button", { name: en["panelSystems.connect"], exact: true }).click();
+    const stepTitle = (step: "type" | "connection" | "scope" | "check" | "enable") =>
+      page.getByRole("heading", { name: en[`panelSystems.step.${step}`], exact: true });
+    const next = page.getByRole("button", { name: en["panelSystems.btn.next"], exact: true });
+    await expect(stepTitle("type")).toBeVisible();
+    expect(await measureLayout(page)).toEqual([]);
+    for (const step of ["connection", "scope"] as const) {
+      await next.click();
+      await expect(stepTitle(step)).toBeVisible();
+      expect(await measureLayout(page)).toEqual([]);
+    }
+    await page.getByRole("button", { name: en["panelSystems.btn.check"], exact: true }).click();
+    await expect(stepTitle("check")).toBeVisible();
+    await expect(next).toBeEnabled({ timeout: 15_000 });
+    expect(await measureLayout(page)).toEqual([]);
+    await next.click();
+    await expect(stepTitle("enable")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: en["panelSystems.btn.enable"], exact: true }),
+    ).toBeEnabled();
+    expect(await measureLayout(page)).toEqual([]);
+  });
+}
+
 for (const [width, titleLength] of [
   [768, 4032],
   [1024, 4032],
