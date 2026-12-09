@@ -180,6 +180,13 @@ describe("planRelease", () => {
         message,
       ] as const,
   );
+  const frontmatter = '---\ntitle: "dopusk 2026.12.1"\n---\n\n';
+  const framedNotes = commit("docs: add the page frontmatter", notesPath, `${frontmatter}${notes}`);
+  const openFrontmatter = commit(
+    "docs: leave the frontmatter open",
+    notesPath,
+    `---\ntitle: "dopusk 2026.12.1"\n\n${notes}`,
+  );
   commit(
     "docs: write both sections",
     notesPath,
@@ -200,11 +207,17 @@ describe("planRelease", () => {
       "missing the ## Release notes heading",
     ],
     ["Upgrade notes is only in a list", listedUpgradeNotes, "missing the ## Upgrade notes heading"],
+    ["the frontmatter is not closed", openFrontmatter, "never closes it"],
     ...malformedNotes,
   ] as const)("refuses a release when %s", (_reason, sha, message) => {
     const plan = () => planRelease(repo, "refs/heads/main", sha, DEC);
     expect(plan).toThrow(message);
     expect(plan).toThrow(ReleaseRefused);
+  });
+
+  it("keeps the page frontmatter out of the published notes", () => {
+    const planned = planRelease(repo, "refs/heads/main", framedNotes, DEC);
+    expect(planned.notes).toBe(notes);
   });
 
   it("plans the next release of the commit on origin/main", () => {
