@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DB_APP_ROLE } from "@dopusk/config";
-import { createApiBoss, createKysely, createServicePool, OUTBOX_OPERATIONS } from "@dopusk/db";
+import { createApiBoss, createKysely, createServicePool, PGBOSS_QUEUES } from "@dopusk/db";
 import { type StartedPostgres, startPostgres } from "@dopusk/testing";
 import { sql } from "kysely";
 
@@ -158,7 +158,7 @@ describe("dopusk migrate CLI", () => {
       const queues = await sql<{ name: string }>`
         SELECT name FROM pgboss.queue ORDER BY name
       `.execute(ownerDb);
-      expect(queues.rows.map((row) => row.name)).toEqual([...OUTBOX_OPERATIONS].sort());
+      expect(queues.rows.map((row) => row.name)).toEqual([...PGBOSS_QUEUES].sort());
     } finally {
       await ownerDb.destroy();
     }

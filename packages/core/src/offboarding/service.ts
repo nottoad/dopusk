@@ -10,11 +10,18 @@ import {
   type RequestDetail,
   type RequestStatus,
 } from "@dopusk/contract";
-import type { DB, DopuskDatabase, Json } from "@dopusk/db";
+import type { DB, DopuskDatabase, Json, Person, Request } from "@dopusk/db";
 import { getAppLogger, getMeter } from "@dopusk/observability";
-import type { Transaction } from "kysely";
+import type { Selectable, Transaction } from "kysely";
 import type { Actor } from "../actor";
-import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
+import {
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
+  type AuditedTransactionContext,
+  type AuditLogger,
+  type AuditReceipt,
+  auditedTransaction,
+} from "../audit";
 import { isUserBanned, requireAdmin } from "../auth";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
@@ -26,6 +33,8 @@ import { extractOffboardingDirectRoleResult } from "./direct-roles";
 import { extractOffboardingMembershipResult, mergeRemovedMemberships } from "./memberships";
 
 export const DISABLE_ACCOUNT_PRIORITY = 100;
+
+export type AuditRecorder = AuditedTransactionContext["audit"];
 
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 const MAX_DEADLOCK_ATTEMPTS = 5;
@@ -79,7 +88,7 @@ function isDeadlockError(error: unknown): boolean {
   return false;
 }
 
-async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
+export async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await fn();
@@ -101,11 +110,11 @@ function normalizePositiveId(id: number, path: string, label: string): string {
   return String(id);
 }
 
-function normalizePersonId(id: number): string {
+export function normalizePersonId(id: number): string {
   return normalizePositiveId(id, "id", "person ID");
 }
 
-interface NormalizedOwnershipTransfer {
+export interface NormalizedOwnershipTransfer {
   readonly defaultToPersonId?: string;
   readonly systems: ReadonlyMap<string, { toPersonId: string; path: string }>;
   readonly entitlements: ReadonlyMap<string, { toPersonId: string; path: string }>;
@@ -113,7 +122,7 @@ interface NormalizedOwnershipTransfer {
   readonly recipientPaths: ReadonlyMap<string, string>;
 }
 
-interface LockedRecipientRow {
+export interface LockedRecipientRow {
   readonly id: string;
   readonly login: string;
   readonly full_name: string;
@@ -140,7 +149,7 @@ interface TransferredEntitlementOwnershipAudit {
   readonly toPersonName: string;
 }
 
-function normalizeOwnershipTransfer(
+export function normalizeOwnershipTransfer(
   raw: OffboardOwnershipTransfer | undefined,
   targetPersonId: string,
 ): NormalizedOwnershipTransfer | undefined {
@@ -315,7 +324,7 @@ function assertValidTransferRecipients(
   }
 }
 
-function normalizeJustification(raw: string): string {
+export function normalizeJustification(raw: string): string {
   if (raw.includes("\0")) {
     throw new AppError("validation", "Justification contains invalid characters", {
       issues: [{ path: "justification", message: "Must not contain NUL bytes" }],
@@ -901,6 +910,568 @@ async function revokeOpenGrantsInTrx(
   return revokingGrantIds;
 }
 
+export interface OffboardingTarget {
+  readonly person: Selectable<Person>;
+  readonly lockedRecipients: ReadonlyMap<string, LockedRecipientRow>;
+  readonly targetAuthUser:
+    | { authUserId: string; banned: boolean; banReason: string | null }
+    | undefined;
+}
+
+// Locks the person and the handoff recipients in id order and checks everything that must hold
+// for the offboarding to run: the person is active and not the last admin, every successor is an
+// active person, and the person owns what the handoff names.
+export async function lockAndValidateOffboardingTarget(
+  trx: Transaction<DB>,
+  targetPersonId: string,
+  ownershipTransfer: NormalizedOwnershipTransfer | undefined,
+  now: Date,
+): Promise<OffboardingTarget> {
+  const { person, lockedRecipients } = await lockPersonAndRecipients(
+    trx,
+    targetPersonId,
+    ownershipTransfer?.uniqueRecipientIds ?? [],
+  );
+
+  if (!person) {
+    throw new AppError("not_found", "Person not found");
+  }
+
+  if (person.status === "disabled") {
+    throw new AppError("conflict", "Person is already offboarded", {
+      reason: "person_disabled",
+    });
+  }
+
+  const targetAuthUser = await assertPersonNotLastAdmin(trx, person.id, now);
+
+  if (ownershipTransfer) {
+    assertValidTransferRecipients(ownershipTransfer, lockedRecipients);
+
+    if (ownershipTransfer.systems.size > 0) {
+      const ownedSystems = await trx
+        .selectFrom("system_owner")
+        .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+        .select("target_system.code")
+        .where("system_owner.person_id", "=", person.id)
+        .execute();
+      const ownedSystemCodes = new Set(ownedSystems.map((s) => s.code));
+      for (const [systemCode, entry] of ownershipTransfer.systems) {
+        if (!ownedSystemCodes.has(systemCode)) {
+          throw new AppError("validation", "System is not owned by the offboarded person", {
+            issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
+          });
+        }
+      }
+    }
+
+    if (ownershipTransfer.entitlements.size > 0) {
+      const ownedEntitlements = await trx
+        .selectFrom("entitlement_owner")
+        .select("entitlement_id")
+        .where("person_id", "=", person.id)
+        .execute();
+      const ownedEntitlementIds = new Set(ownedEntitlements.map((e) => e.entitlement_id));
+      for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
+        if (!ownedEntitlementIds.has(entitlementId)) {
+          throw new AppError(
+            "validation",
+            "Entitlement is not directly owned by the offboarded person",
+            {
+              issues: [
+                {
+                  path: entry.path,
+                  message: `Person does not directly own entitlement ${entitlementId}`,
+                },
+              ],
+            },
+          );
+        }
+      }
+    }
+  }
+
+  return { person, lockedRecipients, targetAuthUser };
+}
+
+export async function findOpenOffboardingPlanId(
+  trx: Transaction<DB>,
+  personId: string,
+): Promise<string | undefined> {
+  const open = await trx
+    .selectFrom("offboarding_plan")
+    .select("id")
+    .where("person_id", "=", personId)
+    .where("status", "in", ["pending_approval", "scheduled"])
+    .executeTakeFirst();
+  return open?.id;
+}
+
+export interface OffboardingRun {
+  readonly request: Selectable<Request>;
+  readonly receipt: AuditReceipt;
+  readonly unconfiguredAccountSystemCodes: readonly string[];
+}
+
+// The offboarding itself, in the caller's transaction: disables the person, closes their open
+// access, queues the account steps and hands ownership over. `planId` marks a run that completes
+// an offboarding plan, which the caller updates in the same transaction.
+export async function runOffboarding(
+  trx: Transaction<DB>,
+  record: AuditRecorder,
+  input: {
+    target: OffboardingTarget;
+    authorPersonId: number;
+    justification: string;
+    ownershipTransfer: NormalizedOwnershipTransfer | undefined;
+    now: Date;
+    planId?: string;
+  },
+  options: OffboardOptions,
+): Promise<OffboardingRun> {
+  const { person, lockedRecipients, targetAuthUser } = input.target;
+  const { ownershipTransfer, justification, now } = input;
+  const admin = { personId: input.authorPersonId };
+  const attemptUnconfigured = new Set<string>();
+
+  await trx
+    .updateTable("person")
+    .set({ status: "disabled", disabled_at: now })
+    .where("id", "=", person.id)
+    .execute();
+
+  let sessionsRevoked = 0;
+  if (targetAuthUser) {
+    await trx
+      .updateTable("auth_user")
+      .set({
+        banned: true,
+        ban_reason: "Offboarded",
+        ban_expires: null,
+        updated_at: now,
+      })
+      .where("id", "=", targetAuthUser.authUserId)
+      .execute();
+
+    const deletedSessions = await trx
+      .deleteFrom("auth_session")
+      .where("user_id", "=", targetAuthUser.authUserId)
+      .returning("id")
+      .execute();
+    sessionsRevoked = deletedSessions.length;
+  }
+
+  const offboardingRequest = await trx
+    .insertInto("request")
+    .values({
+      kind: "offboarding",
+      author_id: String(admin.personId),
+      beneficiary_id: person.id,
+      justification,
+      status: "in_progress",
+      created_at: now,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+
+  // Lock open grants before locking requests so in-flight sync_grant can finish recalculateRequestStatuses without deadlocking.
+  const initialRevokingGrantIds = await revokeOpenGrantsInTrx(
+    trx,
+    person.id,
+    admin.personId,
+    options.outbox,
+    "first",
+  );
+
+  const personRequests = await trx
+    .selectFrom("request")
+    .select(["id"])
+    .where("beneficiary_id", "=", person.id)
+    .where("id", "!=", offboardingRequest.id)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+
+  const cancelledItems: Array<{ id: string; requestId: string; entitlementName: string }> = [];
+  if (personRequests.length > 0) {
+    const pendingItems = await trx
+      .selectFrom("request_item")
+      .select(["id", "request_id", "entitlement_id"])
+      .where(
+        "request_id",
+        "in",
+        personRequests.map((r) => r.id),
+      )
+      .where("status", "=", "pending")
+      .orderBy("id", "asc")
+      .forUpdate()
+      .execute();
+
+    if (pendingItems.length > 0) {
+      const entRows = await trx
+        .selectFrom("entitlement")
+        .select(["id", "name"])
+        .where("id", "in", [...new Set(pendingItems.map((i) => i.entitlement_id))])
+        .execute();
+      const nameByEntId = new Map(entRows.map((e) => [e.id, e.name]));
+
+      await trx
+        .updateTable("request_item")
+        .set({ status: "cancelled", cancel_reason: "offboarding" })
+        .where(
+          "id",
+          "in",
+          pendingItems.map((i) => i.id),
+        )
+        .execute();
+
+      await recalculateRequestStatuses(
+        trx,
+        pendingItems.map((i) => i.request_id),
+        now,
+      );
+
+      for (const item of pendingItems) {
+        const entitlementName = nameByEntId.get(item.entitlement_id) ?? "";
+        cancelledItems.push({
+          id: item.id,
+          requestId: item.request_id,
+          entitlementName,
+        });
+        await record({
+          action: AUDIT_ACTION.REQUEST_ITEM_CANCELLED,
+          objectType: AUDIT_OBJECT_TYPE.REQUEST_ITEM,
+          objectId: Number(item.id),
+          details: {
+            requestId: Number(item.request_id),
+            entitlementName,
+            reason: "offboarding",
+          },
+        });
+      }
+    }
+  }
+
+  // Re-check after locking requests to catch grants created by a concurrent approval between steps.
+  const racedRevokingGrantIds = await revokeOpenGrantsInTrx(
+    trx,
+    person.id,
+    admin.personId,
+    options.outbox,
+    "recheck",
+  );
+  const revokingGrantIds = [...initialRevokingGrantIds, ...racedRevokingGrantIds];
+  await cancelUndeliveredItems(trx, revokingGrantIds.map(String), "offboarding", {
+    now,
+    record,
+  });
+
+  const accounts = await trx
+    .selectFrom("external_account")
+    .select(["id", "system_id", "external_id", "disabled_at"])
+    .where("person_id", "=", person.id)
+    .where("disabled_at", "is", null)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+
+  const disableAccountTaskIds: number[] = [];
+  if (accounts.length > 0) {
+    const systems = await trx
+      .selectFrom("target_system")
+      .select(["id", "code"])
+      .where("id", "in", [...new Set(accounts.map((a) => a.system_id))])
+      .execute();
+    const systemById = new Map(systems.map((s) => [s.id, s]));
+
+    for (const account of accounts) {
+      const system = systemById.get(account.system_id);
+      if (!system) {
+        continue;
+      }
+      const management = resolveAccountManagement(system.code, options.connectorSchemas);
+      if (management === "missing_schema") {
+        attemptUnconfigured.add(system.code);
+        continue;
+      }
+      if (management === "unmanaged") {
+        continue;
+      }
+      const task = await options.outbox.enqueue(trx, {
+        operation: "disable_account",
+        personId: person.id,
+        systemId: account.system_id,
+        priority: DISABLE_ACCOUNT_PRIORITY,
+        payload: { requestId: Number(offboardingRequest.id) },
+        requestedBy: admin.personId,
+      });
+      disableAccountTaskIds.push(Number(task.id));
+    }
+  }
+
+  const removedDirect = await trx
+    .deleteFrom("entitlement_owner")
+    .where("person_id", "=", person.id)
+    .returning("entitlement_id")
+    .execute();
+  const removedSystem = await trx
+    .deleteFrom("system_owner")
+    .where("person_id", "=", person.id)
+    .returning("system_id")
+    .execute();
+
+  const transferredSystemOwnerships: TransferredSystemOwnershipAudit[] = [];
+  const transferredEntitlementOwnerships: TransferredEntitlementOwnershipAudit[] = [];
+
+  if (ownershipTransfer) {
+    const removedSystemIds = removedSystem.map((r) => r.system_id);
+    const removedSystemRows =
+      removedSystemIds.length > 0
+        ? await trx
+            .selectFrom("target_system")
+            .select(["id", "code", "name"])
+            .where("id", "in", removedSystemIds)
+            .orderBy("code", "asc")
+            .orderBy("id", "asc")
+            .execute()
+        : [];
+
+    const removedSystemCodes = new Set(removedSystemRows.map((s) => s.code));
+    for (const [systemCode, entry] of ownershipTransfer.systems) {
+      if (!removedSystemCodes.has(systemCode)) {
+        throw new AppError("validation", "System is not owned by the offboarded person", {
+          issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
+        });
+      }
+    }
+
+    const systemOwnerInserts: Array<{ system_id: string; person_id: string }> = [];
+    for (const sys of removedSystemRows) {
+      const toPersonId =
+        ownershipTransfer.systems.get(sys.code)?.toPersonId ?? ownershipTransfer.defaultToPersonId;
+      if (!toPersonId) {
+        continue;
+      }
+      const recipient = lockedRecipients.get(toPersonId);
+      if (!recipient) {
+        continue;
+      }
+      systemOwnerInserts.push({ system_id: sys.id, person_id: recipient.id });
+      transferredSystemOwnerships.push({
+        systemId: Number(sys.id),
+        systemCode: sys.code,
+        systemName: sys.name,
+        toPersonId: Number(recipient.id),
+        toPersonLogin: recipient.login,
+        toPersonName: recipient.full_name,
+      });
+    }
+
+    if (systemOwnerInserts.length > 0) {
+      await trx
+        .insertInto("system_owner")
+        .values(systemOwnerInserts)
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+    }
+
+    const removedEntIds = removedDirect.map((r) => r.entitlement_id);
+    const removedEntRows =
+      removedEntIds.length > 0
+        ? await trx
+            .selectFrom("entitlement")
+            .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+            .select([
+              "entitlement.id",
+              "entitlement.code",
+              "entitlement.name",
+              "target_system.code as system_code",
+            ])
+            .where("entitlement.id", "in", removedEntIds)
+            .orderBy("entitlement.id", "asc")
+            .execute()
+        : [];
+
+    const removedEntIdSet = new Set(removedEntRows.map((e) => e.id));
+    for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
+      if (!removedEntIdSet.has(entitlementId)) {
+        throw new AppError(
+          "validation",
+          "Entitlement is not directly owned by the offboarded person",
+          {
+            issues: [
+              {
+                path: entry.path,
+                message: `Person does not directly own entitlement ${entitlementId}`,
+              },
+            ],
+          },
+        );
+      }
+    }
+
+    const entitlementOwnerInserts: Array<{ entitlement_id: string; person_id: string }> = [];
+    for (const ent of removedEntRows) {
+      const toPersonId =
+        ownershipTransfer.entitlements.get(ent.id)?.toPersonId ??
+        ownershipTransfer.defaultToPersonId;
+      if (!toPersonId) {
+        continue;
+      }
+      const recipient = lockedRecipients.get(toPersonId);
+      if (!recipient) {
+        continue;
+      }
+      entitlementOwnerInserts.push({ entitlement_id: ent.id, person_id: recipient.id });
+      transferredEntitlementOwnerships.push({
+        entitlementId: Number(ent.id),
+        entitlementCode: ent.code,
+        entitlementName: ent.name,
+        systemCode: ent.system_code,
+        toPersonId: Number(recipient.id),
+        toPersonLogin: recipient.login,
+        toPersonName: recipient.full_name,
+      });
+    }
+
+    if (entitlementOwnerInserts.length > 0) {
+      await trx
+        .insertInto("entitlement_owner")
+        .values(entitlementOwnerInserts)
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+    }
+  }
+
+  const candidateEntIds = new Set(removedDirect.map((r) => r.entitlement_id));
+  if (removedSystem.length > 0) {
+    const systemEnts = await trx
+      .selectFrom("entitlement")
+      .select("id")
+      .where(
+        "system_id",
+        "in",
+        removedSystem.map((r) => r.system_id),
+      )
+      .execute();
+    for (const ent of systemEnts) {
+      candidateEntIds.add(ent.id);
+    }
+  }
+
+  let ownerlessEntitlementIds: number[] = [];
+  if (candidateEntIds.size > 0) {
+    const ownerlessRows = await trx
+      .selectFrom("entitlement")
+      .select("id")
+      .where("id", "in", [...candidateEntIds])
+      .where((eb) =>
+        eb.and([
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom("entitlement_owner")
+                .select("entitlement_owner.person_id")
+                .whereRef("entitlement_owner.entitlement_id", "=", "entitlement.id"),
+            ),
+          ),
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom("system_owner")
+                .select("system_owner.person_id")
+                .whereRef("system_owner.system_id", "=", "entitlement.system_id"),
+            ),
+          ),
+        ]),
+      )
+      .orderBy("id", "asc")
+      .execute();
+    ownerlessEntitlementIds = ownerlessRows.map((r) => Number(r.id));
+  }
+
+  // A direct item ownership removed without a successor makes the item follow its system owners;
+  // the audit event names those items so the fallback is explicit.
+  let systemOwnerFallbackEntitlementIds: number[] = [];
+  if (removedDirect.length > 0) {
+    const fallbackRows = await trx
+      .selectFrom("entitlement")
+      .select("id")
+      .where(
+        "id",
+        "in",
+        removedDirect.map((r) => r.entitlement_id),
+      )
+      .where((eb) =>
+        eb.and([
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom("entitlement_owner")
+                .select("entitlement_owner.person_id")
+                .whereRef("entitlement_owner.entitlement_id", "=", "entitlement.id"),
+            ),
+          ),
+          eb.exists(
+            eb
+              .selectFrom("system_owner")
+              .select("system_owner.person_id")
+              .whereRef("system_owner.system_id", "=", "entitlement.system_id"),
+          ),
+        ]),
+      )
+      .orderBy("id", "asc")
+      .execute();
+    systemOwnerFallbackEntitlementIds = fallbackRows.map((r) => Number(r.id));
+  }
+
+  let finalStatus: RequestStatus = "in_progress";
+  let finalClosedAt: Date | null = null;
+  if (disableAccountTaskIds.length === 0 && revokingGrantIds.length === 0) {
+    finalStatus =
+      (await recalculateOffboardingStatus(trx, person.id, now, {
+        notify: options.notify,
+        onOffboardingDuration: options.onOffboardingDuration,
+      })) ?? "completed";
+    finalClosedAt = finalStatus === "completed" ? now : null;
+  }
+
+  const unconfiguredList = [...attemptUnconfigured].sort();
+  const receipt = await record({
+    action: AUDIT_ACTION.PERSON_OFFBOARDED,
+    objectType: AUDIT_OBJECT_TYPE.PERSON,
+    objectId: Number(person.id),
+    details: {
+      personId: Number(person.id),
+      personLogin: person.login,
+      personName: person.full_name,
+      requestId: Number(offboardingRequest.id),
+      ...(input.planId !== undefined ? { planId: Number(input.planId) } : {}),
+      reason: "offboarding",
+      comment: justification,
+      userBlocked: targetAuthUser !== undefined,
+      sessionsRevoked,
+      cancelledItemIds: cancelledItems.map((i) => Number(i.id)),
+      revokedGrantIds: revokingGrantIds,
+      disableAccountTaskIds,
+      removedEntitlementOwnershipIds: removedDirect.map((r) => Number(r.entitlement_id)),
+      removedSystemOwnershipIds: removedSystem.map((r) => Number(r.system_id)),
+      ownerlessEntitlementIds,
+      ...(systemOwnerFallbackEntitlementIds.length > 0
+        ? { systemOwnerFallbackEntitlementIds }
+        : {}),
+      ...(transferredSystemOwnerships.length > 0 ? { transferredSystemOwnerships } : {}),
+      ...(transferredEntitlementOwnerships.length > 0 ? { transferredEntitlementOwnerships } : {}),
+      ...(unconfiguredList.length > 0 ? { unconfiguredAccountSystemCodes: unconfiguredList } : {}),
+    },
+  });
+  return {
+    request: { ...offboardingRequest, status: finalStatus, closed_at: finalClosedAt },
+    receipt,
+    unconfiguredAccountSystemCodes: [...attemptUnconfigured].sort(),
+  };
+}
+
 export async function offboardPerson(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -919,11 +1490,10 @@ export async function offboardPerson(
   const ownershipTransfer = normalizeOwnershipTransfer(body.ownershipTransfer, targetPersonId);
 
   const clock = options.clock ?? systemClock;
-  let unconfiguredAccountSystemCodes: string[] = [];
+  let unconfiguredAccountSystemCodes: readonly string[] = [];
 
   const detail = await withDeadlockRetry(async () => {
     const now = clock.now();
-    const attemptUnconfigured = new Set<string>();
 
     const out = await auditedTransaction(
       db,
@@ -935,525 +1505,38 @@ export async function offboardPerson(
         secretValues: options.secretValues,
       },
       async ({ trx, audit: record }) => {
-        const { person, lockedRecipients } = await lockPersonAndRecipients(
+        const target = await lockAndValidateOffboardingTarget(
           trx,
           targetPersonId,
-          ownershipTransfer?.uniqueRecipientIds ?? [],
+          ownershipTransfer,
+          now,
         );
-
-        if (!person) {
-          throw new AppError("not_found", "Person not found");
-        }
-
-        if (person.status === "disabled") {
-          throw new AppError("conflict", "Person is already offboarded", {
-            reason: "person_disabled",
+        if ((await findOpenOffboardingPlanId(trx, target.person.id)) !== undefined) {
+          throw new AppError("conflict", "An offboarding of this person is already open", {
+            reason: "offboarding_already_open",
           });
         }
 
-        const targetAuthUser = await assertPersonNotLastAdmin(trx, person.id, now);
-
-        if (ownershipTransfer) {
-          assertValidTransferRecipients(ownershipTransfer, lockedRecipients);
-
-          if (ownershipTransfer.systems.size > 0) {
-            const ownedSystems = await trx
-              .selectFrom("system_owner")
-              .innerJoin("target_system", "target_system.id", "system_owner.system_id")
-              .select("target_system.code")
-              .where("system_owner.person_id", "=", person.id)
-              .execute();
-            const ownedSystemCodes = new Set(ownedSystems.map((s) => s.code));
-            for (const [systemCode, entry] of ownershipTransfer.systems) {
-              if (!ownedSystemCodes.has(systemCode)) {
-                throw new AppError("validation", "System is not owned by the offboarded person", {
-                  issues: [
-                    { path: entry.path, message: `Person does not own system ${systemCode}` },
-                  ],
-                });
-              }
-            }
-          }
-
-          if (ownershipTransfer.entitlements.size > 0) {
-            const ownedEntitlements = await trx
-              .selectFrom("entitlement_owner")
-              .select("entitlement_id")
-              .where("person_id", "=", person.id)
-              .execute();
-            const ownedEntitlementIds = new Set(ownedEntitlements.map((e) => e.entitlement_id));
-            for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
-              if (!ownedEntitlementIds.has(entitlementId)) {
-                throw new AppError(
-                  "validation",
-                  "Entitlement is not directly owned by the offboarded person",
-                  {
-                    issues: [
-                      {
-                        path: entry.path,
-                        message: `Person does not directly own entitlement ${entitlementId}`,
-                      },
-                    ],
-                  },
-                );
-              }
-            }
-          }
-        }
-
-        await trx
-          .updateTable("person")
-          .set({ status: "disabled", disabled_at: now })
-          .where("id", "=", person.id)
-          .execute();
-
-        let sessionsRevoked = 0;
-        if (targetAuthUser) {
-          await trx
-            .updateTable("auth_user")
-            .set({
-              banned: true,
-              ban_reason: "Offboarded",
-              ban_expires: null,
-              updated_at: now,
-            })
-            .where("id", "=", targetAuthUser.authUserId)
-            .execute();
-
-          const deletedSessions = await trx
-            .deleteFrom("auth_session")
-            .where("user_id", "=", targetAuthUser.authUserId)
-            .returning("id")
-            .execute();
-          sessionsRevoked = deletedSessions.length;
-        }
-
-        const offboardingRequest = await trx
-          .insertInto("request")
-          .values({
-            kind: "offboarding",
-            author_id: String(admin.personId),
-            beneficiary_id: person.id,
-            justification,
-            status: "in_progress",
-            created_at: now,
-          })
-          .returningAll()
-          .executeTakeFirstOrThrow();
-
-        // Lock open grants before locking requests so in-flight sync_grant can finish recalculateRequestStatuses without deadlocking.
-        const initialRevokingGrantIds = await revokeOpenGrantsInTrx(
+        const run = await runOffboarding(
           trx,
-          person.id,
-          admin.personId,
-          options.outbox,
-          "first",
-        );
-
-        const personRequests = await trx
-          .selectFrom("request")
-          .select(["id"])
-          .where("beneficiary_id", "=", person.id)
-          .where("id", "!=", offboardingRequest.id)
-          .orderBy("id", "asc")
-          .forUpdate()
-          .execute();
-
-        const cancelledItems: Array<{ id: string; requestId: string; entitlementName: string }> =
-          [];
-        if (personRequests.length > 0) {
-          const pendingItems = await trx
-            .selectFrom("request_item")
-            .select(["id", "request_id", "entitlement_id"])
-            .where(
-              "request_id",
-              "in",
-              personRequests.map((r) => r.id),
-            )
-            .where("status", "=", "pending")
-            .orderBy("id", "asc")
-            .forUpdate()
-            .execute();
-
-          if (pendingItems.length > 0) {
-            const entRows = await trx
-              .selectFrom("entitlement")
-              .select(["id", "name"])
-              .where("id", "in", [...new Set(pendingItems.map((i) => i.entitlement_id))])
-              .execute();
-            const nameByEntId = new Map(entRows.map((e) => [e.id, e.name]));
-
-            await trx
-              .updateTable("request_item")
-              .set({ status: "cancelled", cancel_reason: "offboarding" })
-              .where(
-                "id",
-                "in",
-                pendingItems.map((i) => i.id),
-              )
-              .execute();
-
-            await recalculateRequestStatuses(
-              trx,
-              pendingItems.map((i) => i.request_id),
-              now,
-            );
-
-            for (const item of pendingItems) {
-              const entitlementName = nameByEntId.get(item.entitlement_id) ?? "";
-              cancelledItems.push({
-                id: item.id,
-                requestId: item.request_id,
-                entitlementName,
-              });
-              await record({
-                action: AUDIT_ACTION.REQUEST_ITEM_CANCELLED,
-                objectType: AUDIT_OBJECT_TYPE.REQUEST_ITEM,
-                objectId: Number(item.id),
-                details: {
-                  requestId: Number(item.request_id),
-                  entitlementName,
-                  reason: "offboarding",
-                },
-              });
-            }
-          }
-        }
-
-        // Re-check after locking requests to catch grants created by a concurrent approval between steps.
-        const racedRevokingGrantIds = await revokeOpenGrantsInTrx(
-          trx,
-          person.id,
-          admin.personId,
-          options.outbox,
-          "recheck",
-        );
-        const revokingGrantIds = [...initialRevokingGrantIds, ...racedRevokingGrantIds];
-        await cancelUndeliveredItems(trx, revokingGrantIds.map(String), "offboarding", {
-          now,
           record,
-        });
-
-        const accounts = await trx
-          .selectFrom("external_account")
-          .select(["id", "system_id", "external_id", "disabled_at"])
-          .where("person_id", "=", person.id)
-          .where("disabled_at", "is", null)
-          .orderBy("id", "asc")
-          .forUpdate()
-          .execute();
-
-        const disableAccountTaskIds: number[] = [];
-        if (accounts.length > 0) {
-          const systems = await trx
-            .selectFrom("target_system")
-            .select(["id", "code"])
-            .where("id", "in", [...new Set(accounts.map((a) => a.system_id))])
-            .execute();
-          const systemById = new Map(systems.map((s) => [s.id, s]));
-
-          for (const account of accounts) {
-            const system = systemById.get(account.system_id);
-            if (!system) {
-              continue;
-            }
-            const management = resolveAccountManagement(system.code, options.connectorSchemas);
-            if (management === "missing_schema") {
-              attemptUnconfigured.add(system.code);
-              continue;
-            }
-            if (management === "unmanaged") {
-              continue;
-            }
-            const task = await options.outbox.enqueue(trx, {
-              operation: "disable_account",
-              personId: person.id,
-              systemId: account.system_id,
-              priority: DISABLE_ACCOUNT_PRIORITY,
-              payload: { requestId: Number(offboardingRequest.id) },
-              requestedBy: admin.personId,
-            });
-            disableAccountTaskIds.push(Number(task.id));
-          }
-        }
-
-        const removedDirect = await trx
-          .deleteFrom("entitlement_owner")
-          .where("person_id", "=", person.id)
-          .returning("entitlement_id")
-          .execute();
-        const removedSystem = await trx
-          .deleteFrom("system_owner")
-          .where("person_id", "=", person.id)
-          .returning("system_id")
-          .execute();
-
-        const transferredSystemOwnerships: TransferredSystemOwnershipAudit[] = [];
-        const transferredEntitlementOwnerships: TransferredEntitlementOwnershipAudit[] = [];
-
-        if (ownershipTransfer) {
-          const removedSystemIds = removedSystem.map((r) => r.system_id);
-          const removedSystemRows =
-            removedSystemIds.length > 0
-              ? await trx
-                  .selectFrom("target_system")
-                  .select(["id", "code", "name"])
-                  .where("id", "in", removedSystemIds)
-                  .orderBy("code", "asc")
-                  .orderBy("id", "asc")
-                  .execute()
-              : [];
-
-          const removedSystemCodes = new Set(removedSystemRows.map((s) => s.code));
-          for (const [systemCode, entry] of ownershipTransfer.systems) {
-            if (!removedSystemCodes.has(systemCode)) {
-              throw new AppError("validation", "System is not owned by the offboarded person", {
-                issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
-              });
-            }
-          }
-
-          const systemOwnerInserts: Array<{ system_id: string; person_id: string }> = [];
-          for (const sys of removedSystemRows) {
-            const toPersonId =
-              ownershipTransfer.systems.get(sys.code)?.toPersonId ??
-              ownershipTransfer.defaultToPersonId;
-            if (!toPersonId) {
-              continue;
-            }
-            const recipient = lockedRecipients.get(toPersonId);
-            if (!recipient) {
-              continue;
-            }
-            systemOwnerInserts.push({ system_id: sys.id, person_id: recipient.id });
-            transferredSystemOwnerships.push({
-              systemId: Number(sys.id),
-              systemCode: sys.code,
-              systemName: sys.name,
-              toPersonId: Number(recipient.id),
-              toPersonLogin: recipient.login,
-              toPersonName: recipient.full_name,
-            });
-          }
-
-          if (systemOwnerInserts.length > 0) {
-            await trx
-              .insertInto("system_owner")
-              .values(systemOwnerInserts)
-              .onConflict((oc) => oc.doNothing())
-              .execute();
-          }
-
-          const removedEntIds = removedDirect.map((r) => r.entitlement_id);
-          const removedEntRows =
-            removedEntIds.length > 0
-              ? await trx
-                  .selectFrom("entitlement")
-                  .innerJoin("target_system", "target_system.id", "entitlement.system_id")
-                  .select([
-                    "entitlement.id",
-                    "entitlement.code",
-                    "entitlement.name",
-                    "target_system.code as system_code",
-                  ])
-                  .where("entitlement.id", "in", removedEntIds)
-                  .orderBy("entitlement.id", "asc")
-                  .execute()
-              : [];
-
-          const removedEntIdSet = new Set(removedEntRows.map((e) => e.id));
-          for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
-            if (!removedEntIdSet.has(entitlementId)) {
-              throw new AppError(
-                "validation",
-                "Entitlement is not directly owned by the offboarded person",
-                {
-                  issues: [
-                    {
-                      path: entry.path,
-                      message: `Person does not directly own entitlement ${entitlementId}`,
-                    },
-                  ],
-                },
-              );
-            }
-          }
-
-          const entitlementOwnerInserts: Array<{ entitlement_id: string; person_id: string }> = [];
-          for (const ent of removedEntRows) {
-            const toPersonId =
-              ownershipTransfer.entitlements.get(ent.id)?.toPersonId ??
-              ownershipTransfer.defaultToPersonId;
-            if (!toPersonId) {
-              continue;
-            }
-            const recipient = lockedRecipients.get(toPersonId);
-            if (!recipient) {
-              continue;
-            }
-            entitlementOwnerInserts.push({ entitlement_id: ent.id, person_id: recipient.id });
-            transferredEntitlementOwnerships.push({
-              entitlementId: Number(ent.id),
-              entitlementCode: ent.code,
-              entitlementName: ent.name,
-              systemCode: ent.system_code,
-              toPersonId: Number(recipient.id),
-              toPersonLogin: recipient.login,
-              toPersonName: recipient.full_name,
-            });
-          }
-
-          if (entitlementOwnerInserts.length > 0) {
-            await trx
-              .insertInto("entitlement_owner")
-              .values(entitlementOwnerInserts)
-              .onConflict((oc) => oc.doNothing())
-              .execute();
-          }
-        }
-
-        const candidateEntIds = new Set(removedDirect.map((r) => r.entitlement_id));
-        if (removedSystem.length > 0) {
-          const systemEnts = await trx
-            .selectFrom("entitlement")
-            .select("id")
-            .where(
-              "system_id",
-              "in",
-              removedSystem.map((r) => r.system_id),
-            )
-            .execute();
-          for (const ent of systemEnts) {
-            candidateEntIds.add(ent.id);
-          }
-        }
-
-        let ownerlessEntitlementIds: number[] = [];
-        if (candidateEntIds.size > 0) {
-          const ownerlessRows = await trx
-            .selectFrom("entitlement")
-            .select("id")
-            .where("id", "in", [...candidateEntIds])
-            .where((eb) =>
-              eb.and([
-                eb.not(
-                  eb.exists(
-                    eb
-                      .selectFrom("entitlement_owner")
-                      .select("entitlement_owner.person_id")
-                      .whereRef("entitlement_owner.entitlement_id", "=", "entitlement.id"),
-                  ),
-                ),
-                eb.not(
-                  eb.exists(
-                    eb
-                      .selectFrom("system_owner")
-                      .select("system_owner.person_id")
-                      .whereRef("system_owner.system_id", "=", "entitlement.system_id"),
-                  ),
-                ),
-              ]),
-            )
-            .orderBy("id", "asc")
-            .execute();
-          ownerlessEntitlementIds = ownerlessRows.map((r) => Number(r.id));
-        }
-
-        // A direct item ownership removed without a successor makes the item follow its system owners;
-        // the audit event names those items so the fallback is explicit.
-        let systemOwnerFallbackEntitlementIds: number[] = [];
-        if (removedDirect.length > 0) {
-          const fallbackRows = await trx
-            .selectFrom("entitlement")
-            .select("id")
-            .where(
-              "id",
-              "in",
-              removedDirect.map((r) => r.entitlement_id),
-            )
-            .where((eb) =>
-              eb.and([
-                eb.not(
-                  eb.exists(
-                    eb
-                      .selectFrom("entitlement_owner")
-                      .select("entitlement_owner.person_id")
-                      .whereRef("entitlement_owner.entitlement_id", "=", "entitlement.id"),
-                  ),
-                ),
-                eb.exists(
-                  eb
-                    .selectFrom("system_owner")
-                    .select("system_owner.person_id")
-                    .whereRef("system_owner.system_id", "=", "entitlement.system_id"),
-                ),
-              ]),
-            )
-            .orderBy("id", "asc")
-            .execute();
-          systemOwnerFallbackEntitlementIds = fallbackRows.map((r) => Number(r.id));
-        }
-
-        let finalStatus: RequestStatus = "in_progress";
-        let finalClosedAt: Date | null = null;
-        if (disableAccountTaskIds.length === 0 && revokingGrantIds.length === 0) {
-          finalStatus =
-            (await recalculateOffboardingStatus(trx, person.id, now, {
-              notify: options.notify,
-              onOffboardingDuration: options.onOffboardingDuration,
-            })) ?? "completed";
-          finalClosedAt = finalStatus === "completed" ? now : null;
-        }
-
-        const unconfiguredList = [...attemptUnconfigured].sort();
-        const receipt = await record({
-          action: AUDIT_ACTION.PERSON_OFFBOARDED,
-          objectType: AUDIT_OBJECT_TYPE.PERSON,
-          objectId: Number(person.id),
-          details: {
-            personId: Number(person.id),
-            personLogin: person.login,
-            personName: person.full_name,
-            requestId: Number(offboardingRequest.id),
-            reason: "offboarding",
-            comment: justification,
-            userBlocked: targetAuthUser !== undefined,
-            sessionsRevoked,
-            cancelledItemIds: cancelledItems.map((i) => Number(i.id)),
-            revokedGrantIds: revokingGrantIds,
-            disableAccountTaskIds,
-            removedEntitlementOwnershipIds: removedDirect.map((r) => Number(r.entitlement_id)),
-            removedSystemOwnershipIds: removedSystem.map((r) => Number(r.system_id)),
-            ownerlessEntitlementIds,
-            ...(systemOwnerFallbackEntitlementIds.length > 0
-              ? { systemOwnerFallbackEntitlementIds }
-              : {}),
-            ...(transferredSystemOwnerships.length > 0 ? { transferredSystemOwnerships } : {}),
-            ...(transferredEntitlementOwnerships.length > 0
-              ? { transferredEntitlementOwnerships }
-              : {}),
-            ...(unconfiguredList.length > 0
-              ? { unconfiguredAccountSystemCodes: unconfiguredList }
-              : {}),
-          },
-        });
-
-        const built = await buildRequestDetail(
-          trx,
-          {
-            ...offboardingRequest,
-            status: finalStatus,
-            closed_at: finalClosedAt,
-          },
-          { personId: admin.personId, isAdmin: true },
+          { target, authorPersonId: admin.personId, justification, ownershipTransfer, now },
+          options,
         );
+        const built = await buildRequestDetail(trx, run.request, {
+          personId: admin.personId,
+          isAdmin: true,
+        });
 
-        return { result: built, audit: receipt };
+        return {
+          result: { built, unconfigured: run.unconfiguredAccountSystemCodes },
+          audit: run.receipt,
+        };
       },
     );
 
-    unconfiguredAccountSystemCodes = [...attemptUnconfigured].sort();
-    return out;
+    unconfiguredAccountSystemCodes = out.unconfigured;
+    return out.built;
   });
 
   if (unconfiguredAccountSystemCodes.length > 0) {

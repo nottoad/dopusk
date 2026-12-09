@@ -1,0 +1,865 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
+import { FAKE_CONNECTOR_SCHEMA } from "@dopusk/connector-kit/testing";
+import {
+  createApiBoss,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
+import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
+import type { PgBoss } from "pg-boss";
+import {
+  type Actor,
+  AUDIT_ACTION,
+  approveOffboarding,
+  cancelOffboarding,
+  createOutbox,
+  executeScheduledOffboarding,
+  getPersonCard,
+  type OffboardPlanOptions,
+  type OutboxService,
+  rejectOffboarding,
+  requestOffboarding,
+  rescheduleOffboarding,
+  runOffboardingSweep,
+} from "../../src/index";
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+describe("offboarding approval and scheduled effective date", () => {
+  let tdb: TestDatabase;
+  let db: DopuskDatabase;
+  let boss: PgBoss;
+  let outbox: OutboxService;
+  const clock = new ManualClock("2026-12-01T09:00:00.000Z");
+
+  let adminOne: Actor;
+  let adminTwo: Actor;
+  let adminOneId: string;
+  let adminTwoId: string;
+  let options: OffboardPlanOptions;
+  let seq = 0;
+
+  const connectorSchemas: ConnectorSchemaMap = {
+    keycloak: {
+      ...FAKE_CONNECTOR_SCHEMA,
+      type: "keycloak",
+      capabilities: ["ensureAccount", "disableAccount"],
+    },
+  };
+
+  async function createPerson(
+    login: string,
+    role: "admin" | "user" = "user",
+  ): Promise<{ personId: string; userId: string }> {
+    const person = await db
+      .insertInto("person")
+      .values({
+        login,
+        full_name: login,
+        email: `${login}@example.com`,
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const userId = `u-${login}`;
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: userId,
+        name: login,
+        email: `${login}@example.com`,
+        email_verified: true,
+        role,
+        banned: false,
+        person_id: person.id,
+        locale: "en",
+      })
+      .execute();
+    return { personId: person.id, userId };
+  }
+
+  async function newLeaver(): Promise<string> {
+    seq += 1;
+    return (await createPerson(`plan.leaver.${seq}`)).personId;
+  }
+
+  async function setApproval(enabled: boolean): Promise<void> {
+    const value = JSON.stringify(enabled);
+    await db
+      .insertInto("setting")
+      .values({ key: "offboardingRequiresApproval", value, revision: 1, updated_at: clock.now() })
+      .onConflict((oc) => oc.column("key").doUpdateSet({ value }))
+      .execute();
+  }
+
+  const request = (actor: Actor, personId: string, body: Record<string, unknown> = {}) =>
+    requestOffboarding(
+      db,
+      actor,
+      Number(personId),
+      { justification: "Leaves the team", ...body },
+      options,
+    );
+
+  const statusOf = async (personId: string) =>
+    (
+      await db
+        .selectFrom("person")
+        .select("status")
+        .where("id", "=", personId)
+        .executeTakeFirstOrThrow()
+    ).status;
+
+  const planOf = (personId: string) =>
+    db.selectFrom("offboarding_plan").selectAll().where("person_id", "=", personId).execute();
+
+  const auditActions = async (personId: string) =>
+    (
+      await db
+        .selectFrom("audit_event")
+        .select("action")
+        .where("object_type", "=", "person")
+        .where("object_id", "=", personId)
+        .orderBy("id")
+        .execute()
+    ).map((row) => row.action);
+
+  const offboardingRequests = async (personId: string) =>
+    db
+      .selectFrom("request")
+      .select("id")
+      .where("beneficiary_id", "=", personId)
+      .where("kind", "=", "offboarding")
+      .execute();
+
+  async function executionJobs(planId: number): Promise<Array<{ effectiveAt: string }>> {
+    const rows = await sql<{ data: { planId: number; effectiveAt: string } }>`
+      SELECT data FROM pgboss.job
+      WHERE name = 'offboarding.execute' AND (data->>'planId')::int = ${planId}
+      ORDER BY created_on
+    `.execute(db);
+    return rows.rows.map((row) => ({ effectiveAt: row.data.effectiveAt }));
+  }
+
+  const at = (offsetMs: number) => new Date(clock.now().getTime() + offsetMs).toISOString();
+
+  async function systemWithEntitlement(
+    ownerId: string,
+  ): Promise<{ code: string; entitlementId: string }> {
+    seq += 1;
+    const system = await db
+      .insertInto("target_system")
+      .values({
+        code: `plan-held-sys-${seq}`,
+        name: `Plan Held System ${seq}`,
+        connector_type: "keycloak",
+        mark: 0,
+      })
+      .returning(["id", "code"])
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: system.id, person_id: ownerId })
+      .execute();
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: `plan-held-ent-${seq}`,
+        name: `Plan Held Entitlement ${seq}`,
+        external_ref: { object: "/team" },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { code: system.code, entitlementId: entitlement.id };
+  }
+
+  beforeAll(async () => {
+    tdb = await createTestDatabase();
+    db = tdb.appDb;
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
+    boss = createApiBoss(tdb.url);
+    await boss.start();
+    outbox = createOutbox({ boss });
+
+    const one = await createPerson("plan.admin1", "admin");
+    const two = await createPerson("plan.admin2", "admin");
+    const actorOf = (login: string, ids: { personId: string; userId: string }): Actor => ({
+      kind: "user",
+      userId: ids.userId,
+      personId: Number(ids.personId),
+      login,
+      role: "admin",
+      locale: "en",
+    });
+    adminOneId = one.personId;
+    adminTwoId = two.personId;
+    adminOne = actorOf("plan.admin1", one);
+    adminTwo = actorOf("plan.admin2", two);
+    options = { clock, outbox, connectorSchemas, boss };
+  }, 120_000);
+
+  afterAll(async () => {
+    await boss.stop().catch(() => {});
+    await tdb.stop();
+  });
+
+  describe("approval gate", () => {
+    it("offboards at once while the setting is off and the date is omitted or not in the future", async () => {
+      await setApproval(false);
+      const immediate = await newLeaver();
+      const result = await request(adminOne, immediate);
+      expect("kind" in result && result.kind).toBe("offboarding");
+      expect(await statusOf(immediate)).toBe("disabled");
+
+      const pastDate = await newLeaver();
+      const pastResult = await request(adminOne, pastDate, { effectiveAt: at(-MINUTE) });
+      expect("kind" in pastResult).toBe(true);
+      expect(await statusOf(pastDate)).toBe("disabled");
+      expect(await planOf(pastDate)).toEqual([]);
+    });
+
+    it("keeps the person active behind a pending plan and lets only a second admin approve", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+
+      const plan = await request(adminOne, leaver);
+      expect("kind" in plan).toBe(false);
+      expect(plan).toMatchObject({ status: "pending_approval", personId: Number(leaver) });
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      expect(await auditActions(leaver)).toEqual([AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED]);
+
+      const card = await getPersonCard(db, adminOne, Number(leaver), { clock });
+      expect(card.offboardingPlan).toMatchObject({ status: "pending_approval" });
+
+      await expect(approveOffboarding(db, adminOne, Number(leaver), options)).rejects.toMatchObject(
+        { code: "forbidden", details: { reason: "own_request" } },
+      );
+      expect(await statusOf(leaver)).toBe("active");
+
+      const approved = await approveOffboarding(db, adminTwo, Number(leaver), options);
+      expect(approved).toMatchObject({ status: "completed" });
+      expect(approved.requestId).toBeGreaterThan(0);
+      expect(await statusOf(leaver)).toBe("disabled");
+      expect((await offboardingRequests(leaver)).length).toBe(1);
+      expect(await auditActions(leaver)).toEqual([
+        AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_APPROVED,
+        AUDIT_ACTION.PERSON_OFFBOARDED,
+      ]);
+    });
+
+    it("forbids acting on one's own offboarding and refuses a duplicate open plan", async () => {
+      await setApproval(true);
+      await expect(request(adminOne, adminOneId)).rejects.toMatchObject({
+        code: "forbidden",
+        details: { reason: "own_account" },
+      });
+      await expect(
+        approveOffboarding(db, adminTwo, Number(adminTwoId), options),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+
+      const leaver = await newLeaver();
+      await request(adminOne, leaver);
+      await expect(request(adminTwo, leaver)).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "offboarding_already_open" },
+      });
+      expect((await planOf(leaver)).length).toBe(1);
+    });
+
+    it("refuses the last active admin and an already disabled person", async () => {
+      await setApproval(true);
+      await db
+        .updateTable("auth_user")
+        .set({ banned: true })
+        .where("id", "=", "u-plan.admin1")
+        .execute();
+      try {
+        await expect(request(adminOne, adminTwoId)).rejects.toMatchObject({
+          code: "conflict",
+          details: { reason: "last_admin" },
+        });
+      } finally {
+        await db
+          .updateTable("auth_user")
+          .set({ banned: false })
+          .where("id", "=", "u-plan.admin1")
+          .execute();
+      }
+
+      const leaver = await newLeaver();
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", leaver)
+        .execute();
+      await expect(request(adminOne, leaver)).rejects.toMatchObject({ code: "conflict" });
+      expect(await planOf(leaver)).toEqual([]);
+    });
+  });
+
+  describe("reject and cancel", () => {
+    it("rejects a pending plan once, leaves the person active and allows a new request", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      await request(adminOne, leaver);
+
+      await expect(
+        rejectOffboarding(db, adminOne, Number(leaver), {}, options),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_request" } });
+
+      const rejected = await rejectOffboarding(
+        db,
+        adminTwo,
+        Number(leaver),
+        { note: "Still needed" },
+        options,
+      );
+      expect(rejected).toMatchObject({ status: "rejected" });
+      expect(await statusOf(leaver)).toBe("active");
+
+      await expect(
+        rejectOffboarding(db, adminTwo, Number(leaver), {}, options),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "offboarding_not_open" } });
+      await expect(approveOffboarding(db, adminTwo, Number(leaver), options)).rejects.toMatchObject(
+        { code: "conflict", details: { reason: "offboarding_not_open" } },
+      );
+      expect(await auditActions(leaver)).toEqual([
+        AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_REJECTED,
+      ]);
+
+      const again = await request(adminOne, leaver);
+      expect(again).toMatchObject({ status: "pending_approval" });
+      expect((await planOf(leaver)).map((plan) => plan.status).sort()).toEqual([
+        "pending_approval",
+        "rejected",
+      ]);
+    });
+
+    it("cancels a scheduled plan once and its delayed job then does nothing", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const plan = await request(adminOne, leaver, { effectiveAt: at(DAY) });
+      if ("kind" in plan) throw new Error("expected a plan");
+      expect(plan.status).toBe("scheduled");
+
+      const cancelled = await cancelOffboarding(db, adminTwo, Number(leaver), {}, options);
+      expect(cancelled).toMatchObject({ status: "cancelled" });
+      await expect(
+        cancelOffboarding(db, adminTwo, Number(leaver), {}, options),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "offboarding_not_open" } });
+
+      clock.advanceBy(2 * DAY);
+      try {
+        expect(
+          await executeScheduledOffboarding(db, plan.id, options, new Date(plan.effectiveAt ?? 0)),
+        ).toBe("skipped");
+        expect(await runOffboardingSweep(db, options)).toMatchObject({ executed: 0 });
+      } finally {
+        clock.advanceBy(-2 * DAY);
+      }
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      expect(await auditActions(leaver)).toEqual([
+        AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_CANCELLED,
+      ]);
+    });
+  });
+
+  describe("scheduled execution", () => {
+    it("queues a delayed job with the plan and runs the offboarding exactly once at the date", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const effectiveAt = at(3 * DAY);
+      const plan = await request(adminOne, leaver, { effectiveAt });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      expect(plan).toMatchObject({ status: "scheduled", effectiveAt });
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await executionJobs(plan.id)).toEqual([{ effectiveAt }]);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+        "skipped",
+      );
+      expect(await statusOf(leaver)).toBe("active");
+
+      clock.advanceBy(3 * DAY);
+      const outcomes = await Promise.all([
+        executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt)),
+        executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt)),
+        executeScheduledOffboarding(db, plan.id, options),
+      ]);
+      expect(outcomes.filter((outcome) => outcome === "executed")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome === "skipped")).toHaveLength(2);
+
+      expect(await statusOf(leaver)).toBe("disabled");
+      expect((await offboardingRequests(leaver)).length).toBe(1);
+      expect((await planOf(leaver))[0]).toMatchObject({ status: "completed" });
+      expect(
+        (await auditActions(leaver)).filter((action) => action === AUDIT_ACTION.PERSON_OFFBOARDED),
+      ).toHaveLength(1);
+      expect(await runOffboardingSweep(db, options)).toEqual({
+        executed: 0,
+        blocked: 0,
+        cancelled: 0,
+      });
+    });
+
+    it("runs a plan the delayed job missed when the sweep finds it due", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const plan = await request(adminOne, leaver, { effectiveAt: at(DAY) });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      clock.advanceBy(DAY + MINUTE);
+      const swept = await runOffboardingSweep(db, options);
+      expect(swept.executed).toBe(1);
+      expect(await statusOf(leaver)).toBe("disabled");
+      expect((await offboardingRequests(leaver)).length).toBe(1);
+    });
+
+    it("schedules at approval and executes it at the date when approval is required", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const effectiveAt = at(5 * DAY);
+      const pending = await request(adminOne, leaver, { effectiveAt });
+      if ("kind" in pending) throw new Error("expected a plan");
+      expect(await executionJobs(pending.id)).toEqual([]);
+
+      const approved = await approveOffboarding(db, adminTwo, Number(leaver), options);
+      expect(approved).toMatchObject({ status: "scheduled", effectiveAt });
+      expect(await executionJobs(pending.id)).toEqual([{ effectiveAt }]);
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await auditActions(leaver)).toEqual([
+        AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_APPROVED,
+        AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
+      ]);
+
+      clock.advanceBy(5 * DAY);
+      expect(
+        await executeScheduledOffboarding(db, pending.id, options, new Date(effectiveAt)),
+      ).toBe("executed");
+      expect(await statusOf(leaver)).toBe("disabled");
+    });
+
+    it("queues the delayed job in the approving transaction, so a failure after it leaves no job", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const pending = await request(adminOne, leaver, { effectiveAt: at(DAY) });
+      if ("kind" in pending) throw new Error("expected a plan");
+
+      const failingBoss = Object.assign(Object.create(boss), {
+        send: async (
+          name: string,
+          data: object,
+          sendOptions: Parameters<PgBoss["send"]>[2],
+        ): Promise<string | null> => {
+          await boss.send(name, data, sendOptions);
+          throw new Error("failed after the job was queued");
+        },
+      });
+      await expect(
+        approveOffboarding(db, adminTwo, Number(leaver), { ...options, boss: failingBoss }),
+      ).rejects.toThrow("failed after the job was queued");
+      expect(await executionJobs(pending.id)).toEqual([]);
+      expect((await planOf(leaver))[0]).toMatchObject({ status: "pending_approval" });
+      expect(await auditActions(leaver)).toEqual([AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED]);
+
+      const approved = await approveOffboarding(db, adminTwo, Number(leaver), options);
+      expect(approved).toMatchObject({ status: "scheduled" });
+      expect((await executionJobs(pending.id)).length).toBe(1);
+      await cancelOffboarding(db, adminTwo, Number(leaver), {}, options);
+    });
+
+    it("turns the job of an earlier date into a no-op after a reschedule", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const first = at(DAY);
+      const second = at(3 * DAY);
+      const plan = await request(adminOne, leaver, { effectiveAt: first });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      const moved = await rescheduleOffboarding(
+        db,
+        adminTwo,
+        Number(leaver),
+        { effectiveAt: second },
+        options,
+      );
+      expect(moved).toMatchObject({ status: "scheduled", effectiveAt: second });
+      expect((await executionJobs(plan.id)).map((job) => job.effectiveAt)).toEqual([first, second]);
+
+      clock.advanceBy(DAY + MINUTE);
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(first))).toBe(
+        "skipped",
+      );
+      expect(await runOffboardingSweep(db, options)).toMatchObject({ executed: 0 });
+      expect(await statusOf(leaver)).toBe("active");
+
+      clock.advanceBy(2 * DAY);
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(second))).toBe(
+        "executed",
+      );
+      expect(await statusOf(leaver)).toBe("disabled");
+    });
+
+    it("ignores a job of the old date even when the new, earlier date has already come", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const first = at(3 * DAY);
+      const second = at(DAY);
+      const plan = await request(adminOne, leaver, { effectiveAt: first });
+      if ("kind" in plan) throw new Error("expected a plan");
+      await rescheduleOffboarding(db, adminTwo, Number(leaver), { effectiveAt: second }, options);
+
+      clock.advanceBy(DAY + MINUTE);
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(first))).toBe(
+        "skipped",
+      );
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(second))).toBe(
+        "executed",
+      );
+      expect(await statusOf(leaver)).toBe("disabled");
+    });
+  });
+
+  describe("the run at the date", () => {
+    for (const trigger of ["delayed job", "sweep"] as const) {
+      it(`hands ownership to the chosen successors and closes the access when the ${trigger} runs it`, async () => {
+        await setApproval(false);
+        const leaver = await newLeaver();
+        const systemSuccessor = await newLeaver();
+        const itemSuccessor = await newLeaver();
+        const system = await systemWithEntitlement(leaver);
+        const direct = await systemWithEntitlement(adminOneId);
+        await db
+          .insertInto("entitlement_owner")
+          .values({ entitlement_id: direct.entitlementId, person_id: leaver })
+          .execute();
+        const grant = await db
+          .insertInto("access_grant")
+          .values({
+            person_id: leaver,
+            entitlement_id: system.entitlementId,
+            origin: "import",
+            status: "active",
+            valid_from: clock.now(),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        const effectiveAt = at(DAY);
+
+        const plan = await request(adminOne, leaver, {
+          effectiveAt,
+          ownershipTransfer: {
+            systems: [{ systemCode: system.code, toPersonId: Number(systemSuccessor) }],
+            entitlements: [
+              { entitlementId: Number(direct.entitlementId), toPersonId: Number(itemSuccessor) },
+            ],
+          },
+        });
+        if ("kind" in plan) throw new Error("expected a plan");
+        const grantStatus = async () =>
+          db
+            .selectFrom("access_grant")
+            .select(["status", "revoke_reason"])
+            .where("id", "=", grant.id)
+            .executeTakeFirstOrThrow();
+        expect(await grantStatus()).toEqual({ status: "active", revoke_reason: null });
+
+        clock.advanceBy(DAY + MINUTE);
+        if (trigger === "delayed job") {
+          expect(
+            await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt)),
+          ).toBe("executed");
+        } else {
+          expect((await runOffboardingSweep(db, options)).executed).toBeGreaterThanOrEqual(1);
+        }
+
+        expect(await statusOf(leaver)).toBe("disabled");
+        expect(await grantStatus()).toEqual({ status: "revoking", revoke_reason: "offboarding" });
+        const systemOwners = await db
+          .selectFrom("system_owner")
+          .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+          .select("system_owner.person_id")
+          .where("target_system.code", "=", system.code)
+          .execute();
+        expect(systemOwners.map((row) => row.person_id)).toEqual([systemSuccessor]);
+        const itemOwners = await db
+          .selectFrom("entitlement_owner")
+          .select("person_id")
+          .where("entitlement_id", "=", direct.entitlementId)
+          .execute();
+        expect(itemOwners.map((row) => row.person_id)).toEqual([itemSuccessor]);
+        expect((await planOf(leaver))[0]).toMatchObject({ status: "completed" });
+        expect((await offboardingRequests(leaver)).length).toBe(1);
+        expect(
+          (await auditActions(leaver)).filter(
+            (action) => action === AUDIT_ACTION.PERSON_OFFBOARDED,
+          ),
+        ).toHaveLength(1);
+      });
+    }
+  });
+
+  describe("checks right before the scheduled run", () => {
+    async function ownedSystem(ownerId: string): Promise<string> {
+      seq += 1;
+      const system = await db
+        .insertInto("target_system")
+        .values({
+          code: `plan-sys-${seq}`,
+          name: `Plan System ${seq}`,
+          connector_type: "keycloak",
+          mark: 0,
+        })
+        .returning(["id", "code"])
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("system_owner")
+        .values({ system_id: system.id, person_id: ownerId })
+        .execute();
+      return system.code;
+    }
+
+    it("blocks the run when the successor was disabled, then runs it after a new owner is chosen", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const successor = await newLeaver();
+      const replacement = await newLeaver();
+      const systemCode = await ownedSystem(leaver);
+      const effectiveAt = at(DAY);
+
+      const plan = await request(adminOne, leaver, {
+        effectiveAt,
+        ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(successor) }] },
+      });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", successor)
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+        "blocked",
+      );
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      const blocked = (await getPersonCard(db, adminOne, Number(leaver), { clock }))
+        .offboardingPlan;
+      expect(blocked).toMatchObject({
+        status: "scheduled",
+        blockedReason: "successor_disabled",
+        blockedPerson: { id: Number(successor) },
+      });
+      expect(await runOffboardingSweep(db, options)).toMatchObject({ executed: 0, blocked: 0 });
+      expect(await auditActions(leaver)).toContain(AUDIT_ACTION.PERSON_OFFBOARDING_BLOCKED);
+
+      await expect(
+        rescheduleOffboarding(
+          db,
+          adminTwo,
+          Number(leaver),
+          {
+            effectiveAt: at(-MINUTE),
+            ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(successor) }] },
+          },
+          options,
+        ),
+      ).rejects.toMatchObject({ code: "conflict", details: { reason: "person_disabled" } });
+      expect(await statusOf(leaver)).toBe("active");
+
+      const retried = await rescheduleOffboarding(
+        db,
+        adminTwo,
+        Number(leaver),
+        {
+          effectiveAt: at(-MINUTE),
+          ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(replacement) }] },
+        },
+        options,
+      );
+      expect(retried).toMatchObject({ status: "completed" });
+      expect(await statusOf(leaver)).toBe("disabled");
+      const owners = await db
+        .selectFrom("system_owner")
+        .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+        .select("system_owner.person_id")
+        .where("target_system.code", "=", systemCode)
+        .execute();
+      expect(owners.map((row) => row.person_id)).toEqual([replacement]);
+    });
+
+    it("blocks the run when the successor was merged into someone else", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const successor = await newLeaver();
+      const target = await newLeaver();
+      const systemCode = await ownedSystem(leaver);
+      const effectiveAt = at(DAY);
+
+      const plan = await request(adminOne, leaver, {
+        effectiveAt,
+        ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(successor) }] },
+      });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now(), merged_into: target })
+        .where("id", "=", successor)
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+        "blocked",
+      );
+      expect((await planOf(leaver))[0]).toMatchObject({
+        blocked_reason: "successor_merged",
+        blocked_person_id: successor,
+      });
+      expect(await statusOf(leaver)).toBe("active");
+    });
+
+    it("blocks the run when the person became the last active admin", async () => {
+      await setApproval(false);
+      const departing = await createPerson("plan.admin3", "admin");
+      const effectiveAt = at(DAY);
+      const plan = await request(adminOne, departing.personId, { effectiveAt });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      await db
+        .updateTable("auth_user")
+        .set({ banned: true })
+        .where("id", "in", ["u-plan.admin1", "u-plan.admin2"])
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+      try {
+        expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+          "blocked",
+        );
+        expect((await planOf(departing.personId))[0]).toMatchObject({
+          blocked_reason: "last_admin",
+        });
+        expect(await statusOf(departing.personId)).toBe("active");
+      } finally {
+        await db
+          .updateTable("auth_user")
+          .set({ banned: false })
+          .where("id", "in", ["u-plan.admin1", "u-plan.admin2"])
+          .execute();
+      }
+
+      const retried = await rescheduleOffboarding(
+        db,
+        adminTwo,
+        Number(departing.personId),
+        { effectiveAt: at(-MINUTE) },
+        options,
+      );
+      expect(retried).toMatchObject({ status: "completed" });
+      expect(await statusOf(departing.personId)).toBe("disabled");
+    });
+
+    for (const cause of ["person_disabled", "person_merged"] as const) {
+      it(`ends the plan with the cause ${cause} when the person is gone by the date`, async () => {
+        await setApproval(false);
+        const leaver = await newLeaver();
+        const keeper = await newLeaver();
+        const effectiveAt = at(DAY);
+        const plan = await request(adminOne, leaver, { effectiveAt });
+        if ("kind" in plan) throw new Error("expected a plan");
+
+        await db
+          .updateTable("person")
+          .set({
+            status: "disabled",
+            disabled_at: clock.now(),
+            ...(cause === "person_merged" ? { merged_into: keeper } : {}),
+          })
+          .where("id", "=", leaver)
+          .execute();
+        clock.advanceBy(DAY + MINUTE);
+
+        expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+          "cancelled",
+        );
+        expect((await planOf(leaver))[0]).toMatchObject({ status: "cancelled" });
+        const cancelled = await db
+          .selectFrom("audit_event")
+          .select("details")
+          .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDING_CANCELLED)
+          .where("object_id", "=", leaver)
+          .executeTakeFirstOrThrow();
+        expect(cancelled.details).toMatchObject({ reason: cause });
+      });
+    }
+
+    it("holds the run when the stored handoff cannot be read, instead of offboarding without it", async () => {
+      await setApproval(false);
+      const leaver = await newLeaver();
+      const successor = await newLeaver();
+      const systemCode = await ownedSystem(leaver);
+      const effectiveAt = at(DAY);
+      const plan = await request(adminOne, leaver, {
+        effectiveAt,
+        ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(successor) }] },
+      });
+      if ("kind" in plan) throw new Error("expected a plan");
+
+      await db
+        .updateTable("offboarding_plan")
+        .set({ ownership_transfer: JSON.stringify({ systems: "not a list" }) })
+        .where("id", "=", String(plan.id))
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(effectiveAt))).toBe(
+        "blocked",
+      );
+      expect((await planOf(leaver))[0]).toMatchObject({
+        status: "scheduled",
+        blocked_reason: "transfer_invalid",
+      });
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+
+      await expect(
+        rescheduleOffboarding(db, adminTwo, Number(leaver), { effectiveAt: at(-MINUTE) }, options),
+      ).rejects.toMatchObject({ code: "validation" });
+      expect(await statusOf(leaver)).toBe("active");
+
+      const retried = await rescheduleOffboarding(
+        db,
+        adminTwo,
+        Number(leaver),
+        {
+          effectiveAt: at(-MINUTE),
+          ownershipTransfer: { systems: [{ systemCode, toPersonId: Number(successor) }] },
+        },
+        options,
+      );
+      expect(retried).toMatchObject({ status: "completed" });
+      expect(await statusOf(leaver)).toBe("disabled");
+    });
+  });
+});

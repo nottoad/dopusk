@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
   errorEnvelopeSchema,
+  offboardingPlanSchema,
   offboardRetryResponseSchema,
   personCardSchema,
   requestDetailSchema,
@@ -609,5 +610,128 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         toPersonLogin: "off.successor",
       }),
     ]);
+  });
+
+  describe("approval and scheduled date", () => {
+    let leaverSeq = 0;
+
+    async function newLeaver(): Promise<number> {
+      leaverSeq += 1;
+      const person = await db
+        .insertInto("person")
+        .values({
+          login: `off.plan.${leaverSeq}`,
+          full_name: `Plan Leaver ${leaverSeq}`,
+          email: `off.plan.${leaverSeq}@example.com`,
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(person.id);
+    }
+
+    async function setApproval(enabled: boolean): Promise<void> {
+      const value = JSON.stringify(enabled);
+      await db
+        .insertInto("setting")
+        .values({ key: "offboardingRequiresApproval", value, revision: 1, updated_at: clock.now() })
+        .onConflict((oc) => oc.column("key").doUpdateSet({ value }))
+        .execute();
+    }
+
+    const statusOf = async (id: number) =>
+      (
+        await db
+          .selectFrom("person")
+          .select("status")
+          .where("id", "=", String(id))
+          .executeTakeFirstOrThrow()
+      ).status;
+
+    it("answers 202 with a plan, shows it on the card and needs a second admin to approve", async () => {
+      await setApproval(true);
+      const id = await newLeaver();
+
+      const created = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+        justification: "Contract ended",
+      });
+      expect(created.status).toBe(202);
+      expect(offboardingPlanSchema.parse(await created.json())).toMatchObject({
+        status: "pending_approval",
+        personId: id,
+        initiatedBy: { id: personIds.admin },
+      });
+      expect(await statusOf(id)).toBe("active");
+
+      const card = personCardSchema.parse(
+        await (await callApi("GET", `/api/people/${id}`, "secondAdmin")).json(),
+      );
+      expect(card.offboardingPlan).toMatchObject({ status: "pending_approval" });
+
+      const self = await callApi("POST", `/api/people/${id}/offboard/approve`, "admin");
+      expect(self.status).toBe(403);
+      expect(errorEnvelopeSchema.parse(await self.json())).toMatchObject({
+        code: "forbidden",
+        details: { reason: "own_request" },
+      });
+      const regular = await callApi("POST", `/api/people/${id}/offboard/approve`, "regular");
+      expect(regular.status).toBe(403);
+
+      const approved = await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin");
+      expect(approved.status).toBe(200);
+      expect(offboardingPlanSchema.parse(await approved.json())).toMatchObject({
+        status: "completed",
+        approvedBy: { id: personIds.secondAdmin },
+      });
+      expect(await statusOf(id)).toBe("disabled");
+    });
+
+    it("rejects and cancels once and reports a second attempt as a conflict", async () => {
+      await setApproval(false);
+      const id = await newLeaver();
+      const effectiveAt = new Date(clock.now().getTime() + 3 * 24 * 60 * 60_000).toISOString();
+
+      const scheduled = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+        justification: "Contract ends",
+        effectiveAt,
+      });
+      expect(scheduled.status).toBe(202);
+      expect(offboardingPlanSchema.parse(await scheduled.json())).toMatchObject({
+        status: "scheduled",
+        effectiveAt,
+      });
+
+      const notPending = await callApi(
+        "POST",
+        `/api/people/${id}/offboard/reject`,
+        "secondAdmin",
+        {},
+      );
+      expect(notPending.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await notPending.json())).toMatchObject({
+        details: { reason: "offboarding_not_pending" },
+      });
+
+      const later = new Date(clock.now().getTime() + 5 * 24 * 60 * 60_000).toISOString();
+      const moved = await callApi("POST", `/api/people/${id}/offboard/reschedule`, "secondAdmin", {
+        effectiveAt: later,
+      });
+      expect(moved.status).toBe(200);
+      expect(offboardingPlanSchema.parse(await moved.json()).effectiveAt).toBe(later);
+
+      const cancelled = await callApi("POST", `/api/people/${id}/offboard/cancel`, "secondAdmin", {
+        note: "Stays on",
+      });
+      expect(cancelled.status).toBe(200);
+      expect(offboardingPlanSchema.parse(await cancelled.json()).status).toBe("cancelled");
+      expect(await statusOf(id)).toBe("active");
+
+      const again = await callApi("POST", `/api/people/${id}/offboard/cancel`, "secondAdmin", {});
+      expect(again.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await again.json())).toMatchObject({
+        details: { reason: "offboarding_not_open" },
+      });
+    });
   });
 });

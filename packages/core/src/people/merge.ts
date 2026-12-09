@@ -183,6 +183,19 @@ async function evaluate(
     blockers.push({ reason: "merge_open_request", requestId: Number(id) });
   }
 
+  // A plan waiting for approval or its date belongs to one person; merging either side would
+  // turn the offboarding into another person's, or leave two open ones for the kept person.
+  const openPlans = await db
+    .selectFrom("offboarding_plan")
+    .select("id")
+    .where("person_id", "in", [targetId, sourceId])
+    .where("status", "in", ["pending_approval", "scheduled"])
+    .orderBy("id")
+    .execute();
+  for (const { id } of openPlans) {
+    blockers.push({ reason: "merge_open_offboarding", planId: Number(id) });
+  }
+
   const sharedItems = await db
     .selectFrom("approval as kept_decision")
     .innerJoin(
@@ -756,6 +769,33 @@ async function moveRows(
     .updateTable("recertification_item")
     .set({ decided_by_person_id: targetId })
     .where("decided_by_person_id", "=", sourceId)
+    .execute();
+  // An open plan of either person blocks the merge, so these rows only name the source as the
+  // subject of a closed plan or as initiator, decider or blocking successor.
+  await trx
+    .updateTable("offboarding_plan")
+    .set({ person_id: targetId })
+    .where("person_id", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("offboarding_plan")
+    .set({ initiated_by: targetId })
+    .where("initiated_by", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("offboarding_plan")
+    .set({ approved_by: targetId })
+    .where("approved_by", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("offboarding_plan")
+    .set({ closed_by: targetId })
+    .where("closed_by", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("offboarding_plan")
+    .set({ blocked_person_id: targetId })
+    .where("blocked_person_id", "=", sourceId)
     .execute();
 
   // The address goes first, so the kept person can take it under person_email_uq.

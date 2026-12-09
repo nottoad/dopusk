@@ -316,7 +316,7 @@ describe("@dopusk/web data layer", () => {
     );
     expect(forbidden.title).toBe("No access");
     expect(forbidden.description).toBe(
-      "You cannot approve your own request: another approver decides",
+      "You cannot approve or reject your own request: another approver decides",
     );
 
     const conflict = getErrorDisplay(

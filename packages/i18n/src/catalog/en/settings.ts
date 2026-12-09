@@ -154,6 +154,13 @@ export const settings = {
   "settings.leadsManagement.enable": "Allow leads to manage access",
   "settings.leadsManagement.on": "On",
   "settings.leadsManagement.off": "Off",
+  "settings.section.offboarding": "Offboarding",
+  "settings.offboardingApproval.label": "Second-admin approval",
+  "settings.offboardingApproval.desc":
+    "When on, an offboarding waits until a second admin approves it. The person stays active until then.",
+  "settings.offboardingApproval.enable": "Require a second admin to approve offboarding",
+  "settings.offboardingApproval.on": "On",
+  "settings.offboardingApproval.off": "Off",
   "settings.section.language": "Language",
   "settings.language.label": "Default language",
   "settings.language.desc":

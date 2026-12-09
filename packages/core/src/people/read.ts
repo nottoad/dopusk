@@ -35,7 +35,7 @@ import {
   systemHasAccountSnapshot,
 } from "../external-accounts/snapshot-presence";
 import { lastRevokeErrors } from "../grants/revoke-errors";
-import { loadOffboardingProgress } from "../offboarding";
+import { loadOffboardingProgress, loadOpenOffboardingPlan } from "../offboarding";
 import { extractCatalogRoleKeys } from "../reconcile/direct-roles";
 import { isDelegatedAgent, toCaller } from "../requests/common";
 import { canReadRequest } from "../requests/read";
@@ -920,25 +920,35 @@ export async function getPersonCard(
   const historyInFull = isSelf || isAdmin || settings.requestVisibility === "all";
   const ownerScopePersonId = !isSelf && !isAdmin && callerIsOwner ? caller.personId : null;
 
-  const [owns, ownedSystems, grants, history, authUser, accounts, offboarding, mergedTargets] =
-    await Promise.all([
-      loadOwnedResources(db, person.id),
-      loadOwnedSystems(db, person.id),
-      accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
-      historyInFull
-        ? loadPersonHistory(db, person)
-        : caller.personId !== null
-          ? loadPersonHistory(db, person, caller.personId)
-          : Promise.resolve([]),
-      isAdmin
-        ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
-        : Promise.resolve(undefined),
-      isAdmin ? loadAdminAccounts(db, person.id, options) : Promise.resolve(undefined),
-      isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
-      person.merged_into !== null
-        ? loadMergedTargets(db, [person.merged_into])
-        : Promise.resolve(new Map<string, PersonSummary>()),
-    ]);
+  const [
+    owns,
+    ownedSystems,
+    grants,
+    history,
+    authUser,
+    accounts,
+    offboarding,
+    offboardingPlan,
+    mergedTargets,
+  ] = await Promise.all([
+    loadOwnedResources(db, person.id),
+    loadOwnedSystems(db, person.id),
+    accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
+    historyInFull
+      ? loadPersonHistory(db, person)
+      : caller.personId !== null
+        ? loadPersonHistory(db, person, caller.personId)
+        : Promise.resolve([]),
+    isAdmin
+      ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
+      : Promise.resolve(undefined),
+    isAdmin ? loadAdminAccounts(db, person.id, options) : Promise.resolve(undefined),
+    isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
+    isAdmin ? loadOpenOffboardingPlan(db, person.id) : Promise.resolve(undefined),
+    person.merged_into !== null
+      ? loadMergedTargets(db, [person.merged_into])
+      : Promise.resolve(new Map<string, PersonSummary>()),
+  ]);
 
   // Under "participants" a person who takes part in none of these requests sees the history as hidden.
   const historyVisible = historyInFull || history.length > 0;
@@ -960,6 +970,7 @@ export async function getPersonCard(
     ...(isAdmin && authUser !== undefined ? { authUser } : {}),
     ...(isAdmin && accounts !== undefined ? { accounts } : {}),
     ...(isAdmin && offboarding !== undefined ? { offboarding } : {}),
+    ...(isAdmin && offboardingPlan !== undefined ? { offboardingPlan } : {}),
   };
 }
 

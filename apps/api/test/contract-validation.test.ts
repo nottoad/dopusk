@@ -108,6 +108,11 @@ function defaultBodyFor(method: string, path: string): unknown {
       };
     case "/api/people/:id/offboard":
       return { justification: "Contract ended" };
+    case "/api/people/:id/offboard/reject":
+    case "/api/people/:id/offboard/cancel":
+      return {};
+    case "/api/people/:id/offboard/reschedule":
+      return { effectiveAt: "2027-03-01T09:00:00Z" };
     case "/api/admin/users/:id/ban":
       return { reason: "Suspended" };
     case "/api/admin/users/:id/unban":
@@ -317,6 +322,26 @@ describe("API contract authentication and validation", () => {
       expect(errorEnvelopeSchema.parse(await badRecertificationScope.json()).code).toBe(
         "validation",
       );
+
+      const badOffboardDate = await app.handle(
+        new Request("http://localhost/api/people/2/offboard", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ justification: "Contract ended", effectiveAt: "next friday" }),
+        }),
+      );
+      expect(badOffboardDate.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await badOffboardDate.json()).code).toBe("validation");
+
+      const missingRescheduleDate = await app.handle(
+        new Request("http://localhost/api/people/2/offboard/reschedule", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      );
+      expect(missingRescheduleDate.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await missingRescheduleDate.json()).code).toBe("validation");
 
       const missingPreviewSystem = await app.handle(
         new Request("http://localhost/api/admin/catalog/import/preview"),

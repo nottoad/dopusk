@@ -120,6 +120,7 @@ export const adminSettingsSchema = z.object({
   recertificationEnabled: recertificationEnabledSchema,
   recertificationPeriodDays: recertificationPeriodDaysSchema,
   recertificationDueDays: recertificationDueDaysSchema,
+  offboardingRequiresApproval: z.boolean(),
 });
 export type AdminSettings = z.infer<typeof adminSettingsSchema>;
 
@@ -203,6 +204,7 @@ export const updateAdminSettingsBodySchema = z.object({
     recertificationEnabled: recertificationEnabledSchema.optional(),
     recertificationPeriodDays: recertificationPeriodDaysSchema.optional(),
     recertificationDueDays: recertificationDueDaysSchema.optional(),
+    offboardingRequiresApproval: z.boolean().optional(),
   }),
   revision: z.number().int().positive(),
 });

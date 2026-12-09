@@ -683,6 +683,55 @@ ALTER TABLE public.notification ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY
 
 
 --
+-- Name: offboarding_plan; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.offboarding_plan (
+    id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    status text NOT NULL,
+    justification text NOT NULL,
+    effective_at timestamp with time zone,
+    ownership_transfer jsonb,
+    initiated_by bigint NOT NULL,
+    approved_by bigint,
+    approved_at timestamp with time zone,
+    closed_by bigint,
+    closed_at timestamp with time zone,
+    closing_note text,
+    blocked_reason text,
+    blocked_person_id bigint,
+    blocked_at timestamp with time zone,
+    request_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT offboarding_plan_approval_check CHECK ((((approved_by IS NULL) = (approved_at IS NULL)) AND ((status <> ALL (ARRAY['pending_approval'::text, 'rejected'::text])) OR (approved_at IS NULL)))),
+    CONSTRAINT offboarding_plan_blocked_check CHECK ((((blocked_reason IS NULL) = (blocked_at IS NULL)) AND ((blocked_reason IS NULL) OR (status = 'scheduled'::text)) AND ((blocked_person_id IS NULL) OR (blocked_reason = ANY (ARRAY['successor_disabled'::text, 'successor_merged'::text]))))),
+    CONSTRAINT offboarding_plan_blocked_reason_check CHECK ((blocked_reason = ANY (ARRAY['last_admin'::text, 'successor_disabled'::text, 'successor_merged'::text, 'transfer_invalid'::text]))),
+    CONSTRAINT offboarding_plan_closing_check CHECK ((((status = ANY (ARRAY['pending_approval'::text, 'scheduled'::text])) = (closed_at IS NULL)) AND ((closed_by IS NULL) OR (status = ANY (ARRAY['rejected'::text, 'cancelled'::text]))) AND ((closing_note IS NULL) OR (status = ANY (ARRAY['rejected'::text, 'cancelled'::text]))))),
+    CONSTRAINT offboarding_plan_effective_check CHECK (((status <> 'scheduled'::text) OR (effective_at IS NOT NULL))),
+    CONSTRAINT offboarding_plan_justification_check CHECK ((btrim(justification) <> ''::text)),
+    CONSTRAINT offboarding_plan_ownership_transfer_check CHECK ((jsonb_typeof(ownership_transfer) = 'object'::text)),
+    CONSTRAINT offboarding_plan_request_check CHECK (((status = 'completed'::text) = (request_id IS NOT NULL))),
+    CONSTRAINT offboarding_plan_status_check CHECK ((status = ANY (ARRAY['pending_approval'::text, 'scheduled'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: offboarding_plan_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.offboarding_plan ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.offboarding_plan_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: outbox_task; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1416,6 +1465,14 @@ ALTER TABLE ONLY public.notification
 
 
 --
+-- Name: offboarding_plan offboarding_plan_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: outbox_task outbox_task_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1726,6 +1783,27 @@ CREATE INDEX entitlement_tags_gin_idx ON public.entitlement USING gin (tags);
 --
 
 CREATE UNIQUE INDEX external_account_person_uq ON public.external_account USING btree (system_id, person_id) WHERE (person_id IS NOT NULL);
+
+
+--
+-- Name: offboarding_plan_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX offboarding_plan_due_idx ON public.offboarding_plan USING btree (effective_at) WHERE ((status = 'scheduled'::text) AND (blocked_reason IS NULL));
+
+
+--
+-- Name: offboarding_plan_open_person_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX offboarding_plan_open_person_uq ON public.offboarding_plan USING btree (person_id) WHERE (status = ANY (ARRAY['pending_approval'::text, 'scheduled'::text]));
+
+
+--
+-- Name: offboarding_plan_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX offboarding_plan_person_idx ON public.offboarding_plan USING btree (person_id, created_at DESC);
 
 
 --
@@ -2116,6 +2194,54 @@ ALTER TABLE ONLY public.external_object
 
 ALTER TABLE ONLY public.notification
     ADD CONSTRAINT notification_recipient_id_fkey FOREIGN KEY (recipient_id) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_approved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_approved_by_fkey FOREIGN KEY (approved_by) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_blocked_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_blocked_person_id_fkey FOREIGN KEY (blocked_person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_initiated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_initiated_by_fkey FOREIGN KEY (initiated_by) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: offboarding_plan offboarding_plan_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offboarding_plan
+    ADD CONSTRAINT offboarding_plan_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.request(id);
 
 
 --
@@ -2592,6 +2718,20 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.notification TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.notification_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE offboarding_plan; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.offboarding_plan TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE offboarding_plan_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.offboarding_plan_id_seq TO dopusk_app;
 
 
 --

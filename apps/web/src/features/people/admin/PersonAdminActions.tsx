@@ -71,6 +71,10 @@ export function PersonAdminActions({
     return editButton;
   }
 
+  if (card.offboardingPlan) {
+    return editButton;
+  }
+
   if (isLastAdminTarget(card, me)) {
     return (
       <>

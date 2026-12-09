@@ -36,6 +36,7 @@ export interface SettingsFormValues {
   privilegedTerm: ClassTermFormValues;
   requestForOthers: RequestForOthersPolicy;
   leadsManagementEnabled: boolean;
+  offboardingRequiresApproval: boolean;
   autoCancelDays: string;
   registrationMode: RegistrationMode;
   allowedDomains: string[];
@@ -79,6 +80,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   recertificationEnabled: false,
   recertificationPeriodDays: 90,
   recertificationDueDays: 14,
+  offboardingRequiresApproval: false,
 };
 
 const positiveIntStringSchema = z
@@ -209,6 +211,7 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     privilegedTerm: classTermToFormValues(settings.terms.privileged),
     requestForOthers: settings.requestForOthers,
     leadsManagementEnabled: settings.leadsManagementEnabled,
+    offboardingRequiresApproval: settings.offboardingRequiresApproval,
     autoCancelDays: String(settings.autoCancelDays),
     registrationMode: settings.registration.mode,
     allowedDomains: [...settings.registration.allowedDomains],
@@ -235,6 +238,7 @@ export type SettingsFieldId =
   | "privilegedTerm.reminderDays"
   | "requestForOthers"
   | "leadsManagementEnabled"
+  | "offboardingRequiresApproval"
   | "autoCancelDays"
   | "registrationMode"
   | "allowedDomains"
@@ -343,6 +347,9 @@ export function getModifiedFieldSet(
   }
   if (values.leadsManagementEnabled !== baseline.leadsManagementEnabled) {
     modified.add("leadsManagementEnabled");
+  }
+  if (values.offboardingRequiresApproval !== baseline.offboardingRequiresApproval) {
+    modified.add("offboardingRequiresApproval");
   }
 
   const nextAutoCancel = parseNonNegativeInt(values.autoCancelDays);
@@ -490,6 +497,9 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("leadsManagementEnabled")) {
     settings.leadsManagementEnabled = values.leadsManagementEnabled;
+  }
+  if (modified.has("offboardingRequiresApproval")) {
+    settings.offboardingRequiresApproval = values.offboardingRequiresApproval;
   }
   if (modified.has("autoCancelDays")) {
     const val = parseNonNegativeInt(values.autoCancelDays);

@@ -185,7 +185,8 @@ export const reason = {
   "reason.auth.login_link_invalid":
     "This sign-in link expired or was already used. Issue a new link from the server CLI.",
   "reason.auth.rate_limited": "Too many attempts. Wait a minute and try again.",
-  "reason.auth.own_request": "You cannot approve your own request: another approver decides",
+  "reason.auth.own_request":
+    "You cannot approve or reject your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",
   "reason.auth.own_account": "Your own account: another admin decides",
@@ -281,6 +282,12 @@ export const reason = {
   "reason.auth.not_retryable": "Only access that failed to be granted or revoked can be retried",
   "reason.auth.not_failed": "Only access that failed to be granted can be closed",
   "reason.auth.not_offboarded": "The person is not offboarded",
+  "reason.auth.offboarding_already_open":
+    "An offboarding of this person already waits for approval or its date",
+  "reason.auth.offboarding_not_open":
+    "No offboarding of this person waits for approval or its date",
+  "reason.auth.offboarding_not_pending": "The offboarding is already approved",
+  "reason.auth.offboarding_not_scheduled": "The offboarding is not approved yet",
   "reason.auth.account_exists": "The person already has an account",
   "reason.auth.no_approved_item": "No item is approved yet",
   "reason.auth.account_not_failed": "Account creation can be retried only after it fails",
@@ -302,6 +309,8 @@ export const reason = {
   "reason.auth.merge_in_progress":
     "Access changes of the person being merged are still running. Retry later.",
   "reason.auth.merge_open_request": "The person being merged has an open request",
+  "reason.auth.merge_open_offboarding":
+    "One of the two people has an offboarding that waits for approval or its date",
   "reason.auth.merge_same_item_decision": "Both people decided the same request item",
   "reason.auth.merge_derived_account_grant":
     "The person being merged has access named after the person rather than an account",

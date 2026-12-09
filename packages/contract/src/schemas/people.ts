@@ -31,7 +31,7 @@ import {
   systemSummaryRefSchema,
   userRoleSchema,
 } from "../common";
-import { createRequestItemInputSchema } from "./requests";
+import { createRequestItemInputSchema, type RequestDetail } from "./requests";
 
 export const peopleListQuerySchema = createListQuerySchema({
   filters: {
@@ -217,6 +217,102 @@ const offboardingProgressSchema = z.object({
 });
 export type OffboardingProgress = z.infer<typeof offboardingProgressSchema>;
 
+export const offboardSystemTransferSchema = z.object({
+  systemCode: z.string().min(1),
+  toPersonId: positiveIdSchema,
+});
+export type OffboardSystemTransfer = z.infer<typeof offboardSystemTransferSchema>;
+
+export const offboardEntitlementTransferSchema = z.object({
+  entitlementId: positiveIdSchema,
+  toPersonId: positiveIdSchema,
+});
+export type OffboardEntitlementTransfer = z.infer<typeof offboardEntitlementTransferSchema>;
+
+export const offboardOwnershipTransferSchema = z
+  .object({
+    defaultToPersonId: positiveIdSchema.optional(),
+    systems: z.array(offboardSystemTransferSchema).optional(),
+    entitlements: z.array(offboardEntitlementTransferSchema).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.systems) {
+      const seenSystems = new Set<string>();
+      for (let i = 0; i < value.systems.length; i += 1) {
+        const entry = value.systems[i];
+        if (!entry) continue;
+        if (seenSystems.has(entry.systemCode)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["systems", i, "systemCode"],
+            message: "Duplicate systemCode in ownership transfer",
+          });
+        } else {
+          seenSystems.add(entry.systemCode);
+        }
+      }
+    }
+    if (value.entitlements) {
+      const seenEntitlements = new Set<number>();
+      for (let i = 0; i < value.entitlements.length; i += 1) {
+        const entry = value.entitlements[i];
+        if (!entry) continue;
+        if (seenEntitlements.has(entry.entitlementId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["entitlements", i, "entitlementId"],
+            message: "Duplicate entitlementId in ownership transfer",
+          });
+        } else {
+          seenEntitlements.add(entry.entitlementId);
+        }
+      }
+    }
+  });
+export type OffboardOwnershipTransfer = z.infer<typeof offboardOwnershipTransferSchema>;
+
+export const offboardingPlanStatusSchema = z.enum([
+  "pending_approval",
+  "scheduled",
+  "completed",
+  "rejected",
+  "cancelled",
+]);
+export type OffboardingPlanStatus = z.infer<typeof offboardingPlanStatusSchema>;
+
+export const offboardingPlanBlockedReasonSchema = z.enum([
+  "last_admin",
+  "successor_disabled",
+  "successor_merged",
+  "transfer_invalid",
+]);
+export type OffboardingPlanBlockedReason = z.infer<typeof offboardingPlanBlockedReasonSchema>;
+
+const offboardingPlanPersonRefSchema = personSummarySchema.pick({
+  id: true,
+  login: true,
+  fullName: true,
+});
+
+// An offboarding that waits for a second admin or for its effective date; the person stays
+// active and keeps access until it completes.
+export const offboardingPlanSchema = z.object({
+  id: positiveIdSchema,
+  personId: positiveIdSchema,
+  status: offboardingPlanStatusSchema,
+  justification: z.string().min(1),
+  effectiveAt: isoDatetimeSchema.optional(),
+  ownershipTransfer: offboardOwnershipTransferSchema.optional(),
+  initiatedBy: offboardingPlanPersonRefSchema,
+  approvedBy: offboardingPlanPersonRefSchema.optional(),
+  approvedAt: isoDatetimeSchema.optional(),
+  createdAt: isoDatetimeSchema,
+  blockedReason: offboardingPlanBlockedReasonSchema.optional(),
+  blockedPerson: offboardingPlanPersonRefSchema.optional(),
+  requestId: positiveIdSchema.optional(),
+});
+export type OffboardingPlan = z.infer<typeof offboardingPlanSchema>;
+
 export const personCardSchema = z.object({
   person: personDirectoryItemSchema.extend({
     createdAt: isoDatetimeSchema,
@@ -246,6 +342,7 @@ export const personCardSchema = z.object({
     .optional(),
   accounts: z.array(externalAccountSchema).optional(),
   offboarding: offboardingProgressSchema.optional(),
+  offboardingPlan: offboardingPlanSchema.optional(),
 });
 export type PersonCard = z.infer<typeof personCardSchema>;
 
@@ -260,6 +357,7 @@ export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
     taskId: positiveIdSchema.optional(),
   }),
   z.object({ reason: z.literal("merge_open_request"), requestId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_open_offboarding"), planId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_same_item_decision"), requestItemId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_derived_account_grant"), grantId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_derived_account_row"), accountId: positiveIdSchema }),
@@ -324,65 +422,26 @@ export const onboardingRetryParamsSchema = z.object({
   requestId: paramIdSchema,
 });
 
-export const offboardSystemTransferSchema = z.object({
-  systemCode: z.string().min(1),
-  toPersonId: positiveIdSchema,
-});
-export type OffboardSystemTransfer = z.infer<typeof offboardSystemTransferSchema>;
-
-export const offboardEntitlementTransferSchema = z.object({
-  entitlementId: positiveIdSchema,
-  toPersonId: positiveIdSchema,
-});
-export type OffboardEntitlementTransfer = z.infer<typeof offboardEntitlementTransferSchema>;
-
-export const offboardOwnershipTransferSchema = z
-  .object({
-    defaultToPersonId: positiveIdSchema.optional(),
-    systems: z.array(offboardSystemTransferSchema).optional(),
-    entitlements: z.array(offboardEntitlementTransferSchema).optional(),
-  })
-  .superRefine((value, ctx) => {
-    if (value.systems) {
-      const seenSystems = new Set<string>();
-      for (let i = 0; i < value.systems.length; i += 1) {
-        const entry = value.systems[i];
-        if (!entry) continue;
-        if (seenSystems.has(entry.systemCode)) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["systems", i, "systemCode"],
-            message: "Duplicate systemCode in ownership transfer",
-          });
-        } else {
-          seenSystems.add(entry.systemCode);
-        }
-      }
-    }
-    if (value.entitlements) {
-      const seenEntitlements = new Set<number>();
-      for (let i = 0; i < value.entitlements.length; i += 1) {
-        const entry = value.entitlements[i];
-        if (!entry) continue;
-        if (seenEntitlements.has(entry.entitlementId)) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["entitlements", i, "entitlementId"],
-            message: "Duplicate entitlementId in ownership transfer",
-          });
-        } else {
-          seenEntitlements.add(entry.entitlementId);
-        }
-      }
-    }
-  });
-export type OffboardOwnershipTransfer = z.infer<typeof offboardOwnershipTransferSchema>;
-
 export const offboardBodySchema = z.object({
   justification: z.string().min(1),
   ownershipTransfer: offboardOwnershipTransferSchema.optional(),
+  effectiveAt: isoDatetimeSchema.optional(),
 });
 export type OffboardBody = z.infer<typeof offboardBodySchema>;
+
+// 201 with the offboarding request when it runs at once, 202 with the plan when it waits.
+export type OffboardResponse = RequestDetail | OffboardingPlan;
+
+export const offboardDecisionBodySchema = z.object({
+  note: z.string().min(1).optional(),
+});
+export type OffboardDecisionBody = z.infer<typeof offboardDecisionBodySchema>;
+
+export const offboardRescheduleBodySchema = z.object({
+  effectiveAt: isoDatetimeSchema,
+  ownershipTransfer: offboardOwnershipTransferSchema.optional(),
+});
+export type OffboardRescheduleBody = z.infer<typeof offboardRescheduleBodySchema>;
 
 export const offboardRetryResponseSchema = z.object({
   tasks: z.array(positiveIdSchema),

@@ -510,6 +510,37 @@ describe("admin merges one person into another", () => {
     };
   }
 
+  async function seedOffboardingPlan(row: {
+    personId: string;
+    initiatedBy: string;
+    status: "pending_approval" | "scheduled" | "cancelled";
+    effectiveAt?: Date;
+    approvedBy?: string;
+    closedBy?: string;
+    blockedPersonId?: string;
+  }): Promise<string> {
+    const closed = row.status === "cancelled";
+    const plan = await db
+      .insertInto("offboarding_plan")
+      .values({
+        person_id: row.personId,
+        status: row.status,
+        justification: "Leaves the team",
+        effective_at: row.effectiveAt ?? null,
+        initiated_by: row.initiatedBy,
+        approved_by: row.approvedBy ?? null,
+        approved_at: row.approvedBy ? clock.now() : null,
+        closed_by: row.closedBy ?? null,
+        closed_at: closed ? clock.now() : null,
+        blocked_reason: row.blockedPersonId ? "successor_disabled" : null,
+        blocked_person_id: row.blockedPersonId ?? null,
+        blocked_at: row.blockedPersonId ? clock.now() : null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return plan.id;
+  }
+
   async function expectRefused(
     pair: { target: string; source: string },
     blockers: PersonMergeBlocker[],
@@ -1009,6 +1040,73 @@ describe("admin merges one person into another", () => {
       .execute();
     await expectRefused({ target: active, source: systemOwner }, [
       { reason: "merge_person_disabled", personId: Number(systemOwner) },
+    ]);
+  });
+
+  it("refuses while either person has an offboarding waiting for approval or its date", async () => {
+    const target = await seedPerson("merge.kept.open-plan");
+    const source = await seedPerson("merge.source.open-plan");
+    const keptPlan = await seedOffboardingPlan({
+      personId: target,
+      initiatedBy: String(adminPersonId),
+      status: "scheduled",
+      effectiveAt: new Date("2026-12-31T00:00:00.000Z"),
+    });
+    const sourcePlan = await seedOffboardingPlan({
+      personId: source,
+      initiatedBy: String(adminPersonId),
+      status: "pending_approval",
+    });
+    await expectRefused({ target, source }, [
+      { reason: "merge_open_offboarding", planId: Number(keptPlan) },
+      { reason: "merge_open_offboarding", planId: Number(sourcePlan) },
+    ]);
+  });
+
+  it("moves the people named in offboarding plans to the kept person", async () => {
+    const target = await seedPerson("merge.kept.plan-rows");
+    const source = await seedPerson("merge.source.plan-rows", { status: "disabled" });
+    const third = await seedPerson("merge.third.plan-rows");
+    const closed = await seedOffboardingPlan({
+      personId: source,
+      initiatedBy: source,
+      status: "cancelled",
+      approvedBy: source,
+      closedBy: source,
+    });
+    const held = await seedOffboardingPlan({
+      personId: third,
+      initiatedBy: source,
+      status: "scheduled",
+      effectiveAt: new Date("2026-12-31T00:00:00.000Z"),
+      blockedPersonId: source,
+    });
+
+    await mergePersons(tdb.appDb, admin, Number(target), Number(source), options());
+
+    const rows = await db
+      .selectFrom("offboarding_plan")
+      .select(["id", "person_id", "initiated_by", "approved_by", "closed_by", "blocked_person_id"])
+      .where("id", "in", [closed, held])
+      .orderBy("id")
+      .execute();
+    expect(rows).toEqual([
+      {
+        id: closed,
+        person_id: target,
+        initiated_by: target,
+        approved_by: target,
+        closed_by: target,
+        blocked_person_id: null,
+      },
+      {
+        id: held,
+        person_id: third,
+        initiated_by: target,
+        approved_by: null,
+        closed_by: null,
+        blocked_person_id: target,
+      },
     ]);
   });
 

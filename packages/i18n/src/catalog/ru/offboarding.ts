@@ -50,6 +50,56 @@ export const offboarding = {
   "offboarding.dialog.discardKeep": "Продолжить ввод",
   "offboarding.dialog.discardConfirm": "Закрыть без сохранения",
   "offboarding.toastStarted": "Отключение начато\u00a0· {person}",
+  "offboarding.toastRequested": "Отключение отправлено на\u00a0согласование\u00a0· {person}",
+  "offboarding.toastScheduled": "Отключение назначено\u00a0· {person}",
+  "offboarding.dialog.timingLabel": "Когда",
+  "offboarding.dialog.timingNow": "Сразу",
+  "offboarding.dialog.timingScheduled": "Назначить дату и\u00a0время",
+  "offboarding.dialog.scheduleLabel": "Дата и\u00a0время отключения",
+  "offboarding.dialog.scheduleHint":
+    "В\u00a0вашем часовом поясе. До\u00a0этого момента доступ сохраняется.",
+  "offboarding.dialog.scheduleRequired": "Выберите дату и\u00a0время в\u00a0будущем",
+  "offboarding.dialog.approvalNote":
+    "Нужно согласие второго администратора. Пока его нет, ничего не\u00a0отключится, сотрудник остаётся активным.",
+  "offboarding.dialog.confirmRequest": "Запросить отключение: {person}",
+  "offboarding.dialog.confirmSchedule": "Назначить отключение: {person}",
+  "offboarding.dialog.busyRequest": "Сохраняем…",
+  "offboarding.plan.statusPending": "Ждёт согласования",
+  "offboarding.plan.statusScheduled": "Назначено",
+  "offboarding.plan.statusBlocked": "Приостановлено",
+  "offboarding.plan.pendingBody":
+    "{status}: запросил {by}. Нужно согласие другого администратора, до\u00a0тех пор ничего не\u00a0меняется.",
+  "offboarding.plan.pendingDate": "Назначено на\u00a0{date}.",
+  "offboarding.plan.scheduledBody":
+    "{status}: отключение выполнится {date}. До\u00a0этого сотрудник остаётся активным.",
+  "offboarding.plan.blocked.last_admin":
+    "{status}: это последний активный администратор. Добавьте другого администратора и\u00a0назначьте время заново.",
+  "offboarding.plan.blocked.successor_disabled":
+    "{status}: сотрудник {person} отключён и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
+  "offboarding.plan.blocked.successor_merged":
+    "{status}: сотрудник {person} объединён с\u00a0другим и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
+  "offboarding.plan.blocked.transfer_invalid":
+    "{status}: сотрудник больше не\u00a0владеет тем, что планировали передать. Выберите одного нового владельца всего, чем он\u00a0владеет, и\u00a0назначьте время заново.",
+  "offboarding.plan.approve": "Согласовать",
+  "offboarding.plan.reject": "Отклонить",
+  "offboarding.plan.cancel": "Отменить отключение",
+  "offboarding.plan.reschedule": "Перенести",
+  "offboarding.plan.noteLabel": "Причина (необязательно)",
+  "offboarding.plan.rejectDialog.title": "Отклонить отключение: {person}?",
+  "offboarding.plan.rejectDialog.description":
+    "Сотрудник остаётся активным, ничего не\u00a0отключается.",
+  "offboarding.plan.cancelDialog.title": "Отменить отключение: {person}?",
+  "offboarding.plan.cancelDialog.description":
+    "Сотрудник остаётся активным. Назначенный запуск не\u00a0состоится.",
+  "offboarding.plan.rescheduleDialog.title": "Перенести отключение: {person}",
+  "offboarding.plan.rescheduleDialog.description":
+    "Укажите новые дату и\u00a0время. Время в\u00a0прошлом запустит отключение сразу.",
+  "offboarding.plan.rescheduleDialog.owner": "Новый владелец передаваемых объектов",
+  "offboarding.plan.rescheduleDialog.ownerAll": "Новый владелец всего, чем владеет сотрудник",
+  "offboarding.plan.toastApproved": "Отключение согласовано\u00a0· {person}",
+  "offboarding.plan.toastRejected": "Отключение отклонено\u00a0· {person}",
+  "offboarding.plan.toastCancelled": "Отключение отменено\u00a0· {person}",
+  "offboarding.plan.toastRescheduled": "Отключение перенесено\u00a0· {person}",
   "offboarding.toastRetryStarted": "Повтор поставлен в\u00a0очередь\u00a0· {count}",
   "offboarding.nowTitle": "Что сейчас",
   "offboarding.now.progressSubtitle": "выполнено {done}\u00a0из\u00a0{total}",

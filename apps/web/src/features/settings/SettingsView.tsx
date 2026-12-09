@@ -188,6 +188,9 @@ export function SettingsView() {
   const leadsManagementLabel = (enabled: boolean): string =>
     t(enabled ? "settings.leadsManagement.on" : "settings.leadsManagement.off");
 
+  const offboardingApprovalLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.offboardingApproval.on" : "settings.offboardingApproval.off");
+
   const requestForOthersLabel = (value: RequestForOthersPolicy): string => {
     switch (value) {
       case "all":
@@ -345,6 +348,13 @@ export function SettingsView() {
         willBe: leadsManagementLabel(values.leadsManagementEnabled),
       });
     }
+    if (modifiedFields.has("offboardingRequiresApproval")) {
+      entries.push({
+        field: "offboardingRequiresApproval",
+        was: offboardingApprovalLabel(serverSettings.offboardingRequiresApproval),
+        willBe: offboardingApprovalLabel(values.offboardingRequiresApproval),
+      });
+    }
     if (modifiedFields.has("autoCancelDays")) {
       const parsed = parseNonNegativeInt(values.autoCancelDays);
       entries.push({
@@ -437,6 +447,8 @@ export function SettingsView() {
         return t("settings.requestForOthers.label");
       case "leadsManagementEnabled":
         return t("settings.leadsManagement.label");
+      case "offboardingRequiresApproval":
+        return t("settings.offboardingApproval.label");
       case "autoCancelDays":
         return t("settings.autoCancel.label");
       case "registrationMode":
@@ -1281,6 +1293,36 @@ export function SettingsView() {
                   >
                     <Checkbox
                       label={t("settings.leadsManagement.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={t("settings.section.offboarding")} />
+            <PanelBody pad>
+              <form.Field name="offboardingRequiresApproval">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.offboardingApproval.label")}
+                    description={t("settings.offboardingApproval.desc")}
+                    modified={modifiedFields.has("offboardingRequiresApproval")}
+                    meta={renderFieldMeta(
+                      "offboardingRequiresApproval",
+                      offboardingApprovalLabel(serverSettings.offboardingRequiresApproval),
+                      previousServerSettings
+                        ? offboardingApprovalLabel(
+                            previousServerSettings.offboardingRequiresApproval,
+                          )
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.offboardingApproval.enable")}
                       checked={field.state.value}
                       onCheckedChange={(checked) => field.handleChange(checked)}
                     />

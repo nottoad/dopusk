@@ -246,6 +246,27 @@ export interface Notification {
   status: Generated<string>;
 }
 
+export interface OffboardingPlan {
+  approved_at: Timestamp | null;
+  approved_by: Int8 | null;
+  blocked_at: Timestamp | null;
+  blocked_person_id: Int8 | null;
+  blocked_reason: string | null;
+  closed_at: Timestamp | null;
+  closed_by: Int8 | null;
+  closing_note: string | null;
+  created_at: Generated<Timestamp>;
+  effective_at: Timestamp | null;
+  id: Generated<Int8>;
+  initiated_by: Int8;
+  justification: string;
+  ownership_transfer: Json | null;
+  person_id: Int8;
+  request_id: Int8 | null;
+  status: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface OutboxTask {
   attempts: Generated<number>;
   created_at: Generated<Timestamp>;
@@ -449,6 +470,7 @@ export interface DB {
   external_account: ExternalAccount;
   external_object: ExternalObject;
   notification: Notification;
+  offboarding_plan: OffboardingPlan;
   outbox_task: OutboxTask;
   person: Person;
   recertification_campaign: RecertificationCampaign;

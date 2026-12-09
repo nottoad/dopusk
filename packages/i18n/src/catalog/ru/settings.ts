@@ -155,6 +155,14 @@ export const settings = {
   "settings.leadsManagement.enable": "Разрешить руководителям вести доступы",
   "settings.leadsManagement.on": "Включено",
   "settings.leadsManagement.off": "Выключено",
+  "settings.section.offboarding": "Отключение сотрудников",
+  "settings.offboardingApproval.label": "Согласование вторым администратором",
+  "settings.offboardingApproval.desc":
+    "Когда настройка включена, отключение ждёт согласия второго администратора. До\u00a0этого сотрудник остаётся активным.",
+  "settings.offboardingApproval.enable":
+    "Требовать согласия второго администратора на\u00a0отключение",
+  "settings.offboardingApproval.on": "Включено",
+  "settings.offboardingApproval.off": "Выключено",
   "settings.section.language": "Язык",
   "settings.language.label": "Язык по\u00a0умолчанию",
   "settings.language.desc":

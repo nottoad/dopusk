@@ -536,6 +536,30 @@ export const ROUTES = {
     access: "admin",
     caller: "admin (not self, not last admin)",
   },
+  "people.offboardApprove": {
+    method: "POST",
+    path: "/api/people/:id/offboard/approve",
+    access: "admin",
+    caller: "admin (not the initiator, not the person)",
+  },
+  "people.offboardReject": {
+    method: "POST",
+    path: "/api/people/:id/offboard/reject",
+    access: "admin",
+    caller: "admin (not the initiator, not the person)",
+  },
+  "people.offboardCancel": {
+    method: "POST",
+    path: "/api/people/:id/offboard/cancel",
+    access: "admin",
+    caller: "admin (not the person)",
+  },
+  "people.offboardReschedule": {
+    method: "POST",
+    path: "/api/people/:id/offboard/reschedule",
+    access: "admin",
+    caller: "admin (not the person)",
+  },
   "people.offboardRetry": {
     method: "POST",
     path: "/api/people/:id/offboard/retry",

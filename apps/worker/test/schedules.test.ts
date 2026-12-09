@@ -7,6 +7,7 @@ import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/test
 import {
   createWorker,
   EXPIRY_SCHEDULE,
+  OFFBOARDING_EXECUTE_SCHEDULE,
   RECERTIFICATION_SCHEDULE,
   REMINDERS_SCHEDULE,
   SECRET_EXPIRY_SCHEDULE,
@@ -93,6 +94,7 @@ describe("worker stale schedule cleanup", () => {
       expect(names).toContain(REMINDERS_SCHEDULE);
       expect(names).toContain(SECRET_EXPIRY_SCHEDULE);
       expect(names).toContain(RECERTIFICATION_SCHEDULE);
+      expect(names).toContain(OFFBOARDING_EXECUTE_SCHEDULE);
       expect(names).toContain("requests.auto_cancel");
     } finally {
       await workerWithSystems.stop();
@@ -118,6 +120,7 @@ describe("worker stale schedule cleanup", () => {
         [
           "requests.auto_cancel",
           EXPIRY_SCHEDULE,
+          OFFBOARDING_EXECUTE_SCHEDULE,
           RECERTIFICATION_SCHEDULE,
           REMINDERS_SCHEDULE,
           SECRET_EXPIRY_SCHEDULE,

@@ -66,6 +66,7 @@ const AUDIT_REASON_CODES = [
   "level_accepted",
   "disappeared",
   "person_disabled",
+  "person_merged",
   "sign_in_blocked",
   "registration_closed",
   "domain_not_allowed",

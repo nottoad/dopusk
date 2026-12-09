@@ -603,6 +603,25 @@ describe("Route access matrix over the contract", () => {
     await addPerson("banTarget", { role: "user" });
     await addPerson("banned", { role: "user", banned: true });
     await addPerson("leaver", { role: "user" });
+    // Each decision route needs its own open plan, started by someone other than the admin caller.
+    for (const [key, status] of [
+      ["planApprove", "pending_approval"],
+      ["planReject", "pending_approval"],
+      ["planCancel", "pending_approval"],
+      ["planReschedule", "scheduled"],
+    ] as const) {
+      await addPerson(key, { role: "user" });
+      await db
+        .insertInto("offboarding_plan")
+        .values({
+          person_id: ids[key] ?? "",
+          status,
+          justification: "Contract ended",
+          effective_at: status === "scheduled" ? new Date(now.getTime() + 7 * DAY_MS) : null,
+          initiated_by: ids.other ?? "",
+        })
+        .execute();
+    }
     await addPerson("left", { role: "user", status: "disabled" });
     await addPerson("drifter", {});
     await addPerson("linkable", {});
@@ -1482,6 +1501,12 @@ describe("Route access matrix over the contract", () => {
       "people.resendInvite": any(`/api/people/${id("other")}/resend-invite`),
       "people.offboard": any(`/api/people/${id("leaver")}/offboard`, {
         justification: "Contract ended",
+      }),
+      "people.offboardApprove": any(`/api/people/${id("planApprove")}/offboard/approve`),
+      "people.offboardReject": any(`/api/people/${id("planReject")}/offboard/reject`, {}),
+      "people.offboardCancel": any(`/api/people/${id("planCancel")}/offboard/cancel`, {}),
+      "people.offboardReschedule": any(`/api/people/${id("planReschedule")}/offboard/reschedule`, {
+        effectiveAt: "2027-03-01T09:00:00.000Z",
       }),
       "people.offboardRetry": any(`/api/people/${id("left")}/offboard/retry`),
 

@@ -42,6 +42,7 @@ import type {
   MeResponse,
   MetricsReportResponse,
   MyGrant,
+  OffboardingPlan,
   OffboardingProgress,
   OffboardRetryResponse,
   OnboardingCheckResponse,
@@ -717,6 +718,18 @@ export function createOnboardingCheckResponse(
   };
 }
 
+export function createOffboardingPlan(overrides: Partial<OffboardingPlan> = {}): OffboardingPlan {
+  return {
+    id: 71,
+    personId: 5,
+    status: "pending_approval",
+    justification: "Contract ended",
+    initiatedBy: { id: 1, login: "ada.admin", fullName: "Ada Admin" },
+    createdAt: "2026-12-01T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
 export function createOffboardRetryResponse(
   overrides: Partial<OffboardRetryResponse> = {},
 ): OffboardRetryResponse {
@@ -1190,6 +1203,7 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     recertificationEnabled: false,
     recertificationPeriodDays: 90,
     recertificationDueDays: 14,
+    offboardingRequiresApproval: false,
     ...overrides,
   };
 }

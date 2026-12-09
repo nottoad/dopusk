@@ -88,6 +88,16 @@ export function readLeadsManagementEnabled(db: SettingsReader) {
   );
 }
 
+// Fails closed: an unreadable value keeps the second-admin gate on.
+export function readOffboardingRequiresApproval(db: SettingsReader) {
+  return readSettingKey(
+    db,
+    "offboardingRequiresApproval",
+    adminSettingsSchema.shape.offboardingRequiresApproval,
+    true,
+  );
+}
+
 // Fails closed: an unreadable value keeps agent access off.
 export function readAgentsEnabled(db: SettingsReader) {
   return readSettingKey(db, "agentsEnabled", adminSettingsSchema.shape.agentsEnabled, false);

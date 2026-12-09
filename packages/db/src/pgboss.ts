@@ -17,6 +17,11 @@ export const OUTBOX_OPERATIONS = [
 
 export type OutboxOperation = (typeof OUTBOX_OPERATIONS)[number];
 
+// Delayed wake-ups of scheduled offboarding; the worker also runs a cron sweep on this queue.
+export const OFFBOARDING_EXECUTE_QUEUE = "offboarding.execute";
+
+export const PGBOSS_QUEUES: readonly string[] = [...OUTBOX_OPERATIONS, OFFBOARDING_EXECUTE_QUEUE];
+
 export type ApiBossOptions = Omit<
   ConstructorOptions,
   "connectionString" | "migrate" | "createSchema" | "supervise" | "schedule" | "registerInstance"
@@ -66,7 +71,7 @@ export function createWorkerBoss(
 
 export async function migratePgBoss(
   connectionString: string,
-  queues: readonly string[] = OUTBOX_OPERATIONS,
+  queues: readonly string[] = PGBOSS_QUEUES,
 ): Promise<void> {
   const boss = createMigratorBoss(connectionString);
   boss.on("error", (error) => {

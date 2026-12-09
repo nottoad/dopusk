@@ -4,6 +4,7 @@ import {
   Button,
   FilterSelect,
   FormDialog,
+  RadioGroup,
   SelectField,
   type SelectOption,
   SystemMark,
@@ -17,6 +18,7 @@ import { z } from "zod";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
+  adminSettingsQueryOptions,
   catalogKeys,
   grantKeys,
   offboardPersonMutationOptions,
@@ -34,6 +36,22 @@ import {
   OWNERSHIP_MIXED_VALUE,
   OWNERSHIP_NONE_VALUE,
 } from "./offboardingHelpers";
+
+type OffboardTiming = "now" | "scheduled";
+
+const EMPTY_FORM = {
+  justification: "",
+  confirmLogin: "",
+  timing: "now" as OffboardTiming,
+  scheduleAt: "",
+};
+
+// A datetime-local value carries no zone; the browser reads it in the viewer's local time.
+function parseScheduleAt(value: string): Date | null {
+  if (value === "") return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 export interface OffboardPersonDialogProps {
   open: boolean;
@@ -61,6 +79,9 @@ export function OffboardPersonDialog({
   const { person } = card;
   const consequences = useMemo(() => computeOffboardingConsequences(card), [card]);
   const ownership = useMemo(() => getOffboardingOwnedItems(card), [card]);
+
+  const settingsQuery = useQuery({ ...adminSettingsQueryOptions(), enabled: open });
+  const requiresApproval = settingsQuery.data?.settings.offboardingRequiresApproval === true;
 
   const peopleQuery = useQuery({
     ...peopleListQueryOptions({ status: "active", limit: 100 }),
@@ -125,30 +146,45 @@ export function OffboardPersonDialog({
 
   const formSchema = useMemo(
     () =>
-      z.object({
-        justification: z.string().refine((val) => val.trim().length > 0, {
-          message: t("offboarding.dialog.reasonRequired"),
+      z
+        .object({
+          justification: z.string().refine((val) => val.trim().length > 0, {
+            message: t("offboarding.dialog.reasonRequired"),
+          }),
+          confirmLogin: z.string().refine((val) => val === person.login, {
+            message: t("offboarding.dialog.loginMismatch", { login: person.login }),
+          }),
+          timing: z.enum(["now", "scheduled"]),
+          scheduleAt: z.string(),
+        })
+        .superRefine((value, ctx) => {
+          if (value.timing !== "scheduled") return;
+          const at = parseScheduleAt(value.scheduleAt);
+          if (!at || at.getTime() <= Date.now()) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["scheduleAt"],
+              message: t("offboarding.dialog.scheduleRequired"),
+            });
+          }
         }),
-        confirmLogin: z.string().refine((val) => val === person.login, {
-          message: t("offboarding.dialog.loginMismatch", { login: person.login }),
-        }),
-      }),
     [person.login, t],
   );
 
   const form = useForm({
-    defaultValues: {
-      justification: "",
-      confirmLogin: "",
-    },
+    defaultValues: EMPTY_FORM,
     validators: {
       onSubmit: ({ value }) => {
         const parsed = formSchema.safeParse(value);
         if (parsed.success) return undefined;
-        const fieldMap: Partial<Record<"justification" | "confirmLogin", string>> = {};
+        const fieldMap: Partial<Record<"justification" | "confirmLogin" | "scheduleAt", string>> =
+          {};
         for (const issue of parsed.error.issues) {
           const path = issue.path[0];
-          if ((path === "justification" || path === "confirmLogin") && !fieldMap[path]) {
+          if (
+            (path === "justification" || path === "confirmLogin" || path === "scheduleAt") &&
+            !fieldMap[path]
+          ) {
             fieldMap[path] = issue.message;
           }
         }
@@ -165,11 +201,13 @@ export function OffboardPersonDialog({
           systemRecipients,
           entitlementRecipients,
         );
-        await offboardMutation.mutateAsync({
+        const scheduledAt = value.timing === "scheduled" ? parseScheduleAt(value.scheduleAt) : null;
+        const result = await offboardMutation.mutateAsync({
           id: person.id,
           body: {
             justification: value.justification.trim(),
             ...(ownershipTransfer ? { ownershipTransfer } : {}),
+            ...(scheduledAt ? { effectiveAt: scheduledAt.toISOString() } : {}),
           },
         });
         await Promise.all([
@@ -180,8 +218,19 @@ export function OffboardPersonDialog({
           queryClient.invalidateQueries({ queryKey: systemKeys.all }),
         ]);
         onOpenChange(false);
-        toast.showSuccess(t("offboarding.toastStarted", { person: person.fullName }));
-        onStarted();
+        if ("kind" in result) {
+          toast.showSuccess(t("offboarding.toastStarted", { person: person.fullName }));
+          onStarted();
+        } else {
+          toast.showSuccess(
+            t(
+              result.status === "pending_approval"
+                ? "offboarding.toastRequested"
+                : "offboarding.toastScheduled",
+              { person: person.fullName },
+            ),
+          );
+        }
       } catch (err) {
         setServerError(getErrorDisplay(err, locale).description);
       }
@@ -193,7 +242,7 @@ export function OffboardPersonDialog({
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (justOpened) {
-      form.reset({ justification: "", confirmLogin: "" });
+      form.reset(EMPTY_FORM);
       setSystemRecipients({});
       setEntitlementRecipients({});
       setServerError(null);
@@ -207,6 +256,7 @@ export function OffboardPersonDialog({
     const isDirty =
       values.justification.trim().length > 0 ||
       values.confirmLogin.length > 0 ||
+      values.scheduleAt.length > 0 ||
       hasOwnershipTransferSelections(systemRecipients, entitlementRecipients);
     if (isDirty) {
       setDiscardPromptOpen(true);
@@ -217,7 +267,7 @@ export function OffboardPersonDialog({
 
   const confirmForceClose = () => {
     setDiscardPromptOpen(false);
-    form.reset({ justification: "", confirmLogin: "" });
+    form.reset(EMPTY_FORM);
     setSystemRecipients({});
     setEntitlementRecipients({});
     setServerError(null);
@@ -394,6 +444,55 @@ export function OffboardPersonDialog({
           </div>
         ) : null}
 
+        <form.Field name="timing">
+          {(field) => (
+            <RadioGroup
+              label={t("offboarding.dialog.timingLabel")}
+              options={[
+                { value: "now", label: t("offboarding.dialog.timingNow") },
+                { value: "scheduled", label: t("offboarding.dialog.timingScheduled") },
+              ]}
+              value={field.state.value}
+              onValueChange={(next) => {
+                setDiscardPromptOpen(false);
+                field.handleChange(next);
+              }}
+            />
+          )}
+        </form.Field>
+
+        <form.Subscribe selector={(state) => state.values.timing}>
+          {(timing) =>
+            timing === "scheduled" ? (
+              <form.Field name="scheduleAt">
+                {(field) => {
+                  const fieldErr =
+                    field.state.meta.errors.length > 0
+                      ? String(field.state.meta.errors[0])
+                      : undefined;
+                  return (
+                    <TextField
+                      id="offboard-schedule-at"
+                      type="datetime-local"
+                      label={t("offboarding.dialog.scheduleLabel")}
+                      hint={t("offboarding.dialog.scheduleHint")}
+                      error={fieldErr}
+                      value={field.state.value}
+                      onBlur={field.handleBlur}
+                      onChange={(e) => {
+                        setDiscardPromptOpen(false);
+                        field.handleChange(e.target.value);
+                      }}
+                    />
+                  );
+                }}
+              </form.Field>
+            ) : null
+          }
+        </form.Subscribe>
+
+        {requiresApproval ? <p className="sm mu">{t("offboarding.dialog.approvalNote")}</p> : null}
+
         <form.Field name="justification">
           {(field) => {
             const fieldErr =
@@ -463,10 +562,21 @@ export function OffboardPersonDialog({
           selector={(state) => ({
             justification: state.values.justification,
             confirmLogin: state.values.confirmLogin,
+            timing: state.values.timing,
+            scheduleAt: state.values.scheduleAt,
           })}
         >
-          {({ justification, confirmLogin }) => {
-            const canConfirm = justification.trim().length > 0 && confirmLogin === person.login;
+          {({ justification, confirmLogin, timing, scheduleAt }) => {
+            const scheduleReady = timing !== "scheduled" || parseScheduleAt(scheduleAt) !== null;
+            const canConfirm =
+              justification.trim().length > 0 && confirmLogin === person.login && scheduleReady;
+            const deferred = timing === "scheduled" || requiresApproval;
+            const confirmLabel =
+              timing === "scheduled"
+                ? t("offboarding.dialog.confirmSchedule", { person: person.fullName })
+                : requiresApproval
+                  ? t("offboarding.dialog.confirmRequest", { person: person.fullName })
+                  : t("offboarding.dialog.confirm", { person: person.fullName });
 
             return (
               <div className="dialog-actions">
@@ -480,13 +590,15 @@ export function OffboardPersonDialog({
                 </Button>
                 <Button
                   type="submit"
-                  variant="dangerFilled"
+                  variant={deferred ? "primary" : "dangerFilled"}
                   size="md"
                   disabled={!canConfirm}
                   busy={offboardMutation.isPending}
-                  busyLabel={t("offboarding.dialog.busy")}
+                  busyLabel={t(
+                    deferred ? "offboarding.dialog.busyRequest" : "offboarding.dialog.busy",
+                  )}
                 >
-                  {t("offboarding.dialog.confirm", { person: person.fullName })}
+                  {confirmLabel}
                 </Button>
               </div>
             );

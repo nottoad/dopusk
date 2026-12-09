@@ -442,6 +442,8 @@ export function createApp(deps: ApiDeps): ApiApp {
     config: deps.config,
     clock,
     outbox,
+    boss,
+    ensureQueue: ensureBossReady,
     notify: offboardingNotify,
     resolveRequestActor,
     secretValues,
