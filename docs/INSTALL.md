@@ -910,7 +910,7 @@ In the panel, run **Check connection**: it names a missing scope. Refresh the sn
 
 Administrators can connect a second GitLab, a GitHub App, a Google Workspace domain, a tailnet or a Headscale server from the panel without a redeploy. Keycloak, the SSH CA, the VPN gateway, Kubernetes, PostgreSQL and Sentry stay in `systems[]`. When both use one `code`, the configuration wins. See [ADR-0016](./adr/0016-panel-systems.md).
 
-1. **Switch the panel path on.** Add `panelSystems` to the configuration of `api` and `worker` and restart both:
+1. **Switch the panel path on.** With the chart, set `panelSystems` in the values and upgrade the release. The chart writes the block into the configuration that `api`, `worker` and `migrate` read, and both Deployments roll. Without the chart, add the same block to the configuration of `api` and `worker` and restart both:
 
 ```yaml
 panelSystems:
@@ -921,8 +921,27 @@ panelSystems:
     - "*.example.com"
 ```
 
+   The chart writes the block only while `enabled` is `true` (the default is `false`). It refuses `enabled: true` without a `secretsDir` or without a host, a relative `secretsDir`, and a host that has a scheme, a port, a path, one label or an IP address.
+
    `allowedHosts` is the trust boundary for panel credentials: host names or `*.` suffixes with at least two labels. The API refuses to save a system with an address outside the list, and the worker sends a credential only to a listed host. Only HTTPS addresses without user information count; IP addresses and single-label names are refused. The port is not checked: any port of a listed host is accepted. The worker does not follow a redirect from a listed host to another one. An empty list allows no host. List the fixed API hosts of the connectors that have no address of their own: `*.googleapis.com` for Google Workspace and `api.tailscale.com` for Tailscale. A GitHub App connection that leaves `baseUrl` out uses `https://api.github.com`, so list `api.github.com` for it.
-2. **Mount the credential directory into `worker`.** `secretsDir` is an absolute path inside the container of `worker`; `api` does not mount it. With the chart, use `worker.extraVolumes` and `worker.extraVolumeMounts` ([Extra environment and volumes](#extra-environment-and-volumes)). Put one file per credential: the file name uses lowercase letters, digits, `.`, `_` or `-` and up to 64 characters; the content is the credential without trailing line breaks. The worker reads a file at the moment a job needs it and answers a file name only with `found` or `missing`.
+2. **Mount the credential directory into `worker`.** `secretsDir` is an absolute path inside the container of `worker`; `api` does not mount it. Put one file per credential: the file name uses lowercase letters, digits, `.`, `_` or `-` and up to 64 characters; the content is the credential without trailing line breaks. The worker reads a file at the moment a job needs it and answers a file name only with `found` or `missing`.
+
+   With the chart, keep the credentials in a Secret of the release namespace, one key per file, and mount each key as its own file through `worker.extraVolumes` and `worker.extraVolumeMounts` ([Extra environment and volumes](#extra-environment-and-volumes)). The key is the file name:
+
+```yaml
+worker:
+  extraVolumes:
+    - name: panel-secrets
+      secret:
+        secretName: dopusk-panel-secrets
+  extraVolumeMounts:
+    - name: panel-secrets
+      mountPath: /run/dopusk/panel-secrets/gitlab-admin-token
+      subPath: gitlab-admin-token
+      readOnly: true
+```
+
+   Mount every file with `subPath`; do not mount the whole Secret on `secretsDir`. Kubernetes exposes the files of a mounted Secret as symbolic links, and `worker` refuses a symbolic link as a credential file. A credential added later is one more entry in `worker.extraVolumeMounts` and a rollout of `worker`. A file mounted with `subPath` does not follow a later change of the Secret: restart `worker` after rotating a credential.
 
 | System type | The credential file holds |
 |---|---|
@@ -1288,6 +1307,10 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](https://github
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |
 | `systems[].offboardingUnmanagedAccess` | `remove` | Whether offboarding also removes unmanaged access after disabling an account: snapshot memberships within system scope and, in Keycloak, direct roles except the realm default role and `connection.directRoles.keep`: `remove` or `keep` |
 | `systems[].reconcileRestoreDeletedAccounts` | `true` | Under effective `enforce` on non-identity systems whose connector supports account creation (`createAccounts` not `false`), automatically unlink deleted accounts of active non-merged people with active `enforce` grants and recreate them via `sync_grant` → `ensure_account`; set to `false` to opt out per system |
+| `panelSystems.enabled` | `false` | Lets administrators connect systems from the panel; see [Connecting systems from the panel](#connecting-systems-from-the-panel). Off renders nothing |
+| `panelSystems.secretsDir` | empty | Absolute path of the credential directory inside the container of `worker`; required when enabled. Mount it into `worker` only |
+| `panelSystems.allowedHosts` | `[]` | Host names or `*.` suffixes with at least two labels that panel credentials may be sent to; at least one when enabled |
+| `mcp.allowedOrigins` | `[]` | Exact origins (scheme, host and optional port, no path) that may send an `Origin` header to the MCP endpoint `POST /mcp`. Agents send none: a request that carries an `Origin` outside the list is refused, and the origin of the panel is not implied. Empty renders nothing. See [MCP endpoint](./MCP.md#connect-an-agent) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked; must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `snapshot.interval` | `15m` | How often the snapshot of the external systems refreshes; reconciliation runs after it. Must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `outbox.retryLimit` | `10` | Maximum number of attempts |

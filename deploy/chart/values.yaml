@@ -43,6 +43,21 @@ auth:
 # subgroups, and treeProjects: true adds the projects of those groups.
 systems: []
 
+# Systems an administrator connects from the panel (docs/INSTALL.md, "Connecting systems from the panel").
+# Off renders nothing. When enabled, api and worker get the same panelSystems block in their configuration;
+# mount the credential directory into worker only, with worker.extraVolumes and worker.extraVolumeMounts.
+panelSystems:
+  enabled: false
+  # Absolute path of the credential directory inside the worker container. Required when enabled.
+  secretsDir: ""
+  # Host names or "*." suffixes with at least two labels that credentials may be sent to. Required when enabled.
+  allowedHosts: []
+
+# MCP endpoint of api (POST /mcp). Agents send no Origin header; a request that carries one is refused unless its
+# exact origin is listed here.
+mcp:
+  allowedOrigins: []
+
 lifecycle:
   expiryEvery: "5m"
 

@@ -48,6 +48,17 @@ async function loadConnectorSchemas(): Promise<ConnectorSchema[]> {
 const zod: typeof z = await import(Bun.resolveSync("zod", join(PACKAGES, "connector-kit")));
 const connectors = await loadConnectorSchemas();
 
+interface AppConfigLoader {
+  loadConfig(
+    env: Record<string, string | undefined>,
+    options: { yaml: string; profile: "none" },
+  ): { panelSystems?: Values; mcp: { allowedOrigins: string[] } };
+}
+
+const { loadConfig }: AppConfigLoader = await import(
+  Bun.resolveSync("@dopusk/config", join(PACKAGES, "db"))
+);
+
 function connector(type: string): ConnectorSchema {
   const found = connectors.find((schema) => schema.type === type);
   if (!found) throw new Error(`No connector schema for ${type}`);
@@ -1448,5 +1459,92 @@ describe("chart: sign-in providers", () => {
     const res = helm(auth([provider]));
     expect(res.code).not.toBe(0);
     expect(res.stderr).toContain(error);
+  });
+});
+
+describe("chart: panelSystems and mcp", () => {
+  const panelSystems = {
+    enabled: true,
+    secretsDir: "/run/dopusk/panel-secrets",
+    allowedHosts: ["gitlab.example.com", "*.example.com"],
+  };
+  const mcp = { allowedOrigins: ["https://agent.example.com"] };
+
+  // A configuration the chart renders without either block, to put a candidate block into.
+  const baseConfig = (): Values => Bun.YAML.parse(configYaml({})) as Values;
+  const chartAccepts = (values: Values): boolean => helm(values).code === 0;
+  const configAccepts = (values: Values): boolean => {
+    try {
+      loadConfig({}, { yaml: JSON.stringify({ ...baseConfig(), ...values }), profile: "none" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("renders neither block by default", () => {
+    const config = baseConfig();
+    expect(config).not.toHaveProperty("panelSystems");
+    expect(config).not.toHaveProperty("mcp");
+  });
+
+  it("renders both blocks into the configuration that api and worker load", () => {
+    const config = loadConfig({}, { yaml: configYaml({ panelSystems, mcp }), profile: "none" });
+    expect(config.panelSystems).toEqual(panelSystems);
+    expect(config.mcp).toEqual(mcp);
+  });
+
+  it("requires a directory and a host once panelSystems is enabled", () => {
+    for (const missing of ["secretsDir", "allowedHosts"]) {
+      const values = {
+        panelSystems: { ...panelSystems, [missing]: missing === "secretsDir" ? "" : [] },
+      };
+      expect(chartAccepts(values)).toBe(false);
+      expect(configAccepts(values)).toBe(false);
+    }
+  });
+
+  it("rejects a relative secretsDir and an unknown key", () => {
+    expect(chartAccepts({ panelSystems: { ...panelSystems, secretsDir: "panel-secrets" } })).toBe(
+      false,
+    );
+    expect(chartAccepts({ panelSystems: { ...panelSystems, extra: true } })).toBe(false);
+    expect(chartAccepts({ mcp: { extra: true } })).toBe(false);
+  });
+
+  it.each([
+    ["gitlab.example.com", true],
+    ["*.example.com", true],
+    ["Gitlab.Example.com.", true],
+    ["https://gitlab.example.com", false],
+    ["gitlab.example.com:8443", false],
+    ["gitlab.example.com/path", false],
+    ["intranet", false],
+    ["*.com", false],
+    ["198.51.100.10", false],
+    ["gitlab.localhost", false],
+    ["-gitlab.example.com", false],
+  ])("judges the allowed host %p like the configuration (accepted: %p)", (host, accepted) => {
+    const values = { panelSystems: { ...panelSystems, allowedHosts: [host] } };
+    expect(chartAccepts(values)).toBe(accepted);
+    expect(configAccepts(values)).toBe(accepted);
+  });
+
+  it.each([
+    ["https://agent.example.com", true],
+    ["https://agent.example.com:8443", true],
+    ["http://localhost:8080", true],
+    ["http://[::1]:3000", true],
+    ["https://agent.example.com/", false],
+    ["https://agent.example.com/mcp", false],
+    ["https://agent.example.com:443", false],
+    ["http://agent.example.com:80", false],
+    ["https://AGENT.example.com", false],
+    ["ftp://agent.example.com", false],
+    ["agent.example.com", false],
+  ])("judges the allowed origin %p like the configuration (accepted: %p)", (origin, accepted) => {
+    const values = { mcp: { allowedOrigins: [origin] } };
+    expect(chartAccepts(values)).toBe(accepted);
+    expect(configAccepts(values)).toBe(accepted);
   });
 });

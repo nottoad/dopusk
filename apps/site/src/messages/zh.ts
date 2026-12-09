@@ -168,8 +168,8 @@ export const zh = {
       },
       {
         icon: "terminal",
-        title: "MCP 适配器",
-        text: "可选的 stdio 与 HTTP 服务，通过限定作用域凭据供智能体在相同规则与审计约束下读取授权、提交申请、审批标准权限项及处理漂移。",
+        title: "MCP 端点",
+        text: "`api` 在 `https://<panel>/mcp` 提供服务，通过限定作用域凭据供智能体在相同规则与审计约束下读取授权、提交申请、审批标准权限项及处理漂移。无需单独进程。",
       },
       {
         art: "isolated",
@@ -409,7 +409,7 @@ export const zh = {
         links: [
           { label: "架构说明", docs: "ARCHITECTURE" },
           { label: "API", docs: "API" },
-          { label: "MCP 适配器", docs: "MCP" },
+          { label: "MCP 端点", docs: "MCP" },
           { label: "参与贡献", path: "CONTRIBUTING.md" },
         ],
       },

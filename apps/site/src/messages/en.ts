@@ -172,8 +172,8 @@ export const en = {
       },
       {
         icon: "terminal",
-        title: "MCP adapter",
-        text: "Optional stdio and HTTP server with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit.",
+        title: "MCP endpoint",
+        text: "`api` serves `https://<panel>/mcp` with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit. No separate process.",
       },
       {
         art: "isolated",

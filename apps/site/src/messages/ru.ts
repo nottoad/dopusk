@@ -173,8 +173,8 @@ export const ru = {
       },
       {
         icon: "terminal",
-        title: "MCP-адаптер",
-        text: "Опциональный сервер по\u00a0stdio и\u00a0HTTP со\u00a0scoped-токенами для агентов: чтение доступов, заявки, согласование обычных позиций и\u00a0разбор расхождений с\u00a0теми\u00a0же правилами и\u00a0аудитом.",
+        title: "MCP-эндпоинт",
+        text: "`api` отдаёт `https://<panel>/mcp` со\u00a0scoped-токенами для агентов: чтение доступов, заявки, согласование обычных позиций и\u00a0разбор расхождений с\u00a0теми\u00a0же правилами и\u00a0аудитом. Отдельного процесса нет.",
       },
       {
         art: "isolated",
@@ -422,7 +422,7 @@ export const ru = {
         links: [
           { label: "Архитектура", docs: "ARCHITECTURE" },
           { label: "API", docs: "API" },
-          { label: "MCP-адаптер", docs: "MCP" },
+          { label: "MCP-эндпоинт", docs: "MCP" },
           { label: "Как участвовать", path: "CONTRIBUTING.md" },
         ],
       },
