@@ -783,6 +783,27 @@ To revoke a single legacy certificate that `dopusk` does not manage, use `dopusk
 [OpenVPN CA adoption](adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)
 · [Profile delivery](adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)
 
+## Connecting a system from the panel
+
+**Systems** lists every target system with its source: **Configuration** for a system of the installation configuration and **Panel** for a system an administrator connected here. GitLab, GitHub App, Google Workspace, Tailscale and Headscale can be connected from the panel. The other types stay in the configuration and keep their guide link on the screen. The operator switches the path on and mounts the credential directory first ([INSTALL.md](INSTALL.md#connecting-systems-from-the-panel)).
+
+**Connect a system** opens five steps:
+
+1. **Type.** Pick the system type.
+2. **Connection.** Choose a `code` (lowercase letters, digits, `-` or `_`) and a name. A code that another system uses is refused. Enter the address and the settings of the system and, for the credential, the **name of its file** in the credential directory of the worker. The credential value has no field in the panel and never reaches the database.
+3. **Scope.** Limit the system to groups, projects or teams, one per line; an empty field takes the whole system. Choose the mode ceiling, `Observe` or `Off`. Automatic enforcement stays in the configuration.
+4. **Connection check.** **Check connection** saves the system as a draft and runs the check in the worker. The screen shows each credential file as **Found** or **Missing** and the result of the check. For a missing file, create it in the directory on the worker host and check again.
+5. **Enable.** **Enable system** turns the draft on once its check passed. A failed check keeps the system a draft.
+
+- A panel system is a **Draft**, **Enabled** or **Disabled**. Changing the connection, the scope or a credential file name returns it to a draft and discards the check result: check again before enabling.
+- **Edit** returns to step 2 with the stored values. To roll back a change, enter the previous values again.
+- To disconnect a system, open it and choose **Disable**. The system keeps its row and its history and can be enabled again later; systems are never deleted from the panel.
+- A check that started before the system changed is discarded: run it again.
+- While `panelSystems.enabled` is `false` in the configuration, the panel refuses to connect, change or enable a system; reading and disabling stay available.
+- Connecting, changing, enabling and disabling write `panel_system.created`, `panel_system.changed`, `panel_system.enabled` and `panel_system.disabled` to the audit log with the values before and after, without credentials.
+
+A panel system that later appears in `systems[]` of the configuration under the same code becomes a configuration system at the next `dopusk migrate`. In this release a panel system is connected, checked, enabled and disabled from the panel; its snapshot, catalog and grants are not wired yet.
+
 ## Rotating connector secrets
 
 Connector secrets live in the installation's secret store and are injected **only** into `worker` (`api` and PostgreSQL never hold connector secrets). Configure `systems[].secretExpiresAt` (`YYYY-MM-DD`) so dopusk emits warnings 30 and 7 days before expiry.

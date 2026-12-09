@@ -903,6 +903,36 @@ Secret key in `dopusk-worker-secrets` (`secrets.worker.existingSecret`, passed t
 
 In the panel, run **Check connection**: it names a missing scope. Refresh the snapshot and open **Import**. The group import lists the teams and the organization role; an imported `orgRole` item starts with the role `member`. Set `level` and `maxLevel` through the admin API (`PATCH /api/admin/entitlements/:id`) before the membership import: the import stores the role of a member only when it lies within that range and lists the others as orphans. The catalog form does not offer the roles of Sentry yet. See [ADOPTION.md §5 (Sentry)](ADOPTION.md#sentry) for the access paths outside dopusk to review before enabling `enforce`.
 
+## Connecting systems from the panel
+
+Administrators can connect a second GitLab, a GitHub App, a Google Workspace domain, a tailnet or a Headscale server from the panel without a redeploy. Keycloak, the SSH CA, the VPN gateway, Kubernetes, PostgreSQL and Sentry stay in `systems[]`. When both use one `code`, the configuration wins. See [ADR-0016](adr/0016-panel-systems.md).
+
+1. **Switch the panel path on.** Add `panelSystems` to the configuration of `api` and `worker` and restart both:
+
+```yaml
+panelSystems:
+  enabled: true
+  secretsDir: /run/dopusk/panel-secrets
+  allowedHosts:
+    - gitlab.example.com
+    - "*.example.com"
+```
+
+   `allowedHosts` is the trust boundary for panel credentials: host names or `*.` suffixes with at least two labels. The API refuses to save a system with an address outside the list, and the worker sends a credential only to a listed host. Only HTTPS addresses without user information count; IP addresses and single-label names are refused. An empty list allows no host. List the fixed API hosts of the connectors that have no address of their own: `*.googleapis.com` for Google Workspace and `api.tailscale.com` for Tailscale.
+2. **Mount the credential directory into `worker`.** `secretsDir` is an absolute path inside the container of `worker`; `api` does not mount it. With the chart, use `worker.extraVolumes` and `worker.extraVolumeMounts` ([Extra environment and volumes](#extra-environment-and-volumes)). Put one file per credential: the file name uses lowercase letters, digits, `.`, `_` or `-` and up to 64 characters; the content is the credential without trailing line breaks. The worker reads a file at the moment a job needs it and answers a file name only with `found` or `missing`.
+
+| System type | The credential file holds |
+|---|---|
+| `gitlab` | Admin token |
+| `github` | Private key of the GitHub App (PEM) |
+| `google-workspace` | Service account key (JSON) with domain-wide delegation |
+| `tailscale` | OAuth client secret |
+| `headscale` | API key |
+
+3. **Connect the system in the panel.** Open **Systems → Connect a system** and follow [Connecting a system from the panel](ADMIN.md#connecting-a-system-from-the-panel): type, connection, scope, connection check, then enabling with `observe` or `off`. The panel asks for the file names only; a credential value has no field.
+
+With `enabled: false` the panel refuses to connect, change or enable a system; reading and disabling stay available. A system that later appears in `systems[]` under the code of a panel system becomes a configuration system at the next `dopusk migrate`.
+
 ## Connecting a VPN gateway (Compose)
 
 The Helm chart does not include VPN support: `systems[].type` in [`deploy/chart/values.schema.json`](../deploy/chart/values.schema.json) still rejects `vpn`. Install VPN gateways (WireGuard, AmneziaWG, and OpenVPN) with Docker Compose using [`deploy/compose/minimal/compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`deploy/compose/minimal/config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml), or another deployment that passes `config.yaml` and `worker` environment variables directly.
