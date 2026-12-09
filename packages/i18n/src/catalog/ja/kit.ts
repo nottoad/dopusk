@@ -131,7 +131,7 @@ export const kit = {
   "kit.dialog.adminBody": "ロールに有効期限はありません。この変更は監査ログに記録されます。",
   "kit.dialog.adminConfirm": "管理者にする",
 
-  "kit.toast.requestSent": "申請 #214を送信しました",
+  "kit.toast.requestSent": "申請#214を送信しました",
   "kit.toast.alreadyDecided": "Oleg Kuznetsovが決定済み",
 
   "kit.state.emptyTitle": "アクセスはまだありません",
@@ -144,13 +144,13 @@ export const kit = {
   "kit.state.forbiddenBody": "ユーザーとロールは管理者のみ利用できます。",
   "kit.state.forbiddenAction": "マイアクセスへ",
   "kit.state.notfoundTitle": "見つかりません",
-  "kit.state.notfoundBody": "申請 #0999は存在しないか、閲覧できません。",
+  "kit.state.notfoundBody": "申請#0999は存在しないか、閲覧できません。",
   "kit.state.notfoundAction": "申請を開く",
   "kit.state.doneTitle": "インポート完了",
   "kit.state.doneBody": "下書き4件とアクセス項目41件を作成しました。レポートは下をご覧ください。",
   "kit.state.doneAction": "下書きを開く",
   "kit.state.clearTitle": "ドリフトなし",
-  "kit.state.clearBody": "前回の実行：2026/11/27 03:00、確認したシステム：3件",
+  "kit.state.clearBody": "前回の実行：2026/11/27 03:00、確認したシステム：3件。",
   "kit.state.inlineTitle": "このパネルに結果がありません",
   "kit.state.inlineBody": "コンパクトなパネル向けの、イラストなしのインライン空状態です。",
 

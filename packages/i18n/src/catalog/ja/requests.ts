@@ -74,7 +74,7 @@ export const requests = {
   "requests.requestAccess": "アクセスを申請",
   "requests.noAccessAll": "すべての申請は、その関係者と管理者のみ閲覧できます。",
   "requests.noAccessDetail": "アクセスできません：申請はその関係者と管理者のみ閲覧できます。",
-  "requests.notFoundById": "申請 #{id}は存在しないか、閲覧できません。",
+  "requests.notFoundById": "申請#{id}は存在しないか、閲覧できません。",
   "requests.openRequests": "申請を開く",
   "requests.detailTitleAccessOne": "{count}件のアクセス項目の申請",
   "requests.detailTitleAccessFew": "{count}件のアクセス項目の申請",
@@ -184,7 +184,7 @@ export const requests = {
   "requests.activityFailed": "未付与",
   "requests.activityCancelled": "項目をキャンセル",
   "requests.activityAutomatically": "自動",
-  "requests.dialogCancelRequestTitle": "申請 #{id}をキャンセルしますか？",
+  "requests.dialogCancelRequestTitle": "申請#{id}をキャンセルしますか？",
   "requests.dialogCancelRequestBody":
     "申請は承認者のキューから外れ、承認者に通知されます。申請は復元できません。新しい申請を送信することはできます。",
   "requests.dialogCancelItemTitle": "「{resource}」をキャンセルしますか？",
@@ -214,7 +214,7 @@ export const requests = {
   "requests.dialogCloseTitle": "「{resource}」をクローズしますか？",
   "requests.dialogCloseBody":
     "アクセスは付与されず、申請者に通知されます。システムにアクセスが作成されていた場合は削除されます。",
-  "requests.toastRequestCancelled": "申請 #{id}をキャンセルしました",
+  "requests.toastRequestCancelled": "申請#{id}をキャンセルしました",
   "requests.toastItemCancelled": "項目をキャンセルしました：{resource}",
   "requests.toastApproved": "承認しました：{person}の{resource}",
   "requests.toastRejected": "却下しました：{resource}",

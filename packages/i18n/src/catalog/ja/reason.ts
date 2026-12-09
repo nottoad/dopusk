@@ -4,10 +4,10 @@ export const reason = {
   // Section 4 reason catalog (docs/WRITING.md)
   "reason.cancel.author_cancelled": "申請者によるキャンセル",
   "reason.cancel.retired": "アクセスの廃止",
-  "reason.cancel.auto_cancel_timeout": "{days}間決定がなかった",
+  "reason.cancel.auto_cancel_timeout": "{days}間決定がありませんでした",
   "reason.cancel.auto_cancel_timeout.action": "申請をもう一度送信してください",
   "reason.cancel.offboarding": "メンバーのオフボーディング",
-  "reason.cancel.term_passed": "申請された有効期限が過ぎた",
+  "reason.cancel.term_passed": "申請された有効期限が過ぎました",
   "reason.cancel.term_passed.action": "新しい有効期限で申請を送信してください",
   "reason.cancel.already_granted": "アクセスが既に付与済み",
   "reason.cancel.grant_revoked": "アクセスが既に取り上げ済み",

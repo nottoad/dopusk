@@ -118,7 +118,7 @@ export const drift = {
 
   "drift.enforceDirectRole.title": "{target}から直接ロールを削除しますか？",
   "drift.enforceDirectRole.description":
-    "{system}で{account}の、カタログに直接割り当てられたロールを削除します。保持対象のロールとデフォルトロールは残ります。",
+    "{system}で、{account}に直接割り当てられたカタログのロールを削除します。保持対象のロールとデフォルトロールは残ります。",
   "drift.enforceDirectRole.confirm": "直接ロールを削除",
   "drift.enforceDirectRole.toast": "強制適用しました：{target}",
 

@@ -267,7 +267,8 @@ export const catalogAdmin = {
   "catalogAdmin.bulk.clear": "選択を解除",
   "catalogAdmin.bulk.open": "申請を受付にする（{count}）",
   "catalogAdmin.bulk.title": "{count}件を申請受付にしますか？",
-  "catalogAdmin.bulk.body": "従業員はこれらの項目をカタログに表示し、申請できるようになります。",
+  "catalogAdmin.bulk.body":
+    "従業員にはカタログでこれらの項目が表示され、申請できるようになります。",
   "catalogAdmin.bulk.noOwners":
     "オーナーのいない項目：{count}件。それらへの申請は管理者宛てになります。",
   "catalogAdmin.bulk.confirm": "申請を受付にする",

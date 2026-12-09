@@ -65,7 +65,7 @@ export const myAccess = {
   "myAccess.action.extendEarly": "早期延長",
   "myAccess.action.giveUp": "アクセスを返却",
   "myAccess.action.requestAgain": "再申請",
-  "myAccess.pendingRequestLink": "申請 #{id}",
+  "myAccess.pendingRequestLink": "申請#{id}",
   "myAccess.rowMoreAria": "その他の操作：{resource}",
   "myAccess.emptyTitle": "アクセスはまだありません",
   "myAccess.emptyBody": "カタログでアクセスを選んで申請を送信すると、承認者に届きます。",

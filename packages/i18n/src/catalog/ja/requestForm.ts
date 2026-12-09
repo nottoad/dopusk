@@ -58,7 +58,7 @@ export const requestForm = {
     "各項目は個別に承認・付与されます。最初の決定が行われるまで、申請全体をキャンセルできます。",
   "requestForm.sendRequest": "申請を送信",
   "requestForm.removeItem": "項目を削除",
-  "requestForm.toastSent": "申請 #{id}を送信しました",
+  "requestForm.toastSent": "申請#{id}を送信しました",
   "requestForm.submitErrorTitle": "申請を送信できませんでした",
   "requestForm.submitErrorNetwork": "申請を送信できませんでした。入力内容は保持されています。",
   "requestForm.submitItemErrorsNote":
