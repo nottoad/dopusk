@@ -792,6 +792,8 @@ interface ScheduleHandlerContext {
   db: DopuskDatabase;
   clock: Clock;
   signal: AbortSignal;
+  // Payload of the job: empty for a cron run, set for a job queued on the schedule's queue.
+  data?: unknown;
 }
 
 export type ScheduledTaskHandler = (ctx: ScheduleHandlerContext) => Promise<void>;
@@ -1442,6 +1444,7 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
             db: deps.db,
             clock: deps.clock,
             signal: job.signal,
+            data: job.data,
           });
         }
       },

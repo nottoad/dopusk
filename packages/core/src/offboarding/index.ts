@@ -23,6 +23,19 @@ export {
   type SnapshotAccountMembership,
 } from "./memberships";
 export {
+  approveOffboarding,
+  cancelOffboarding,
+  executeScheduledOffboarding,
+  loadOpenOffboardingPlan,
+  type OffboardingSweepResult,
+  type OffboardPlanOptions,
+  rejectOffboarding,
+  requestOffboarding,
+  rescheduleOffboarding,
+  runOffboardingSweep,
+  type ScheduledOffboardingOutcome,
+} from "./plan";
+export {
   DISABLE_ACCOUNT_PRIORITY,
   loadOffboardingProgress,
   type OffboardingNotifier,
