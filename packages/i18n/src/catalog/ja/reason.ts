@@ -341,4 +341,6 @@ export const reason = {
   "reason.auth.recertification_campaign_not_open": "キャンペーンは既にクローズされています",
   "reason.auth.recertification_peer_approval_required":
     "共同オーナーのアクセスは、別のオーナーまたは管理者への申請を通じて取り上げられます",
+  "reason.auth.agents_disabled": "エージェントによるアクセスは設定でオフになっています",
+  "reason.auth.scope_beyond_role": "スコープが自分のロールの範囲を超えています",
 } as const;

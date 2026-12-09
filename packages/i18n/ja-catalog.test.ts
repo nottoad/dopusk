@@ -55,6 +55,7 @@ const KEPT_AS_EN = new Set<Key>([
   "systemDetail.connection.connectorGoogleWorkspace",
   "systemDetail.connection.connectorKeycloak",
   "systemDetail.connection.connectorKubernetes",
+  "systemDetail.connection.pem.fingerprint",
   "vpn.devices.protocol.amneziawg",
   "vpn.devices.protocol.openvpn",
   "vpn.devices.protocol.wireguard",
