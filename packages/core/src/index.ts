@@ -3,17 +3,19 @@ export type {
   UserRole,
 } from "./actor";
 export {
-  AGENT_SCOPES,
   type AgentCredentialStore,
   type AgentIdentity,
-  type AgentScope,
   type AgentTokenLookup,
   type AgentTokenRecord,
+  agentScopeAllowedForRole,
   createAgentAuthenticator,
   digestAgentToken,
+  issueAgentCredential,
+  listAdminAgentCredentials,
+  listMyAgentCredentials,
   redactAgentTokens,
-  registerAgentCredential,
-  revokeAgentCredential,
+  revokeAgentCredentialAsAdmin,
+  revokeMyAgentCredential,
 } from "./agent-tokens";
 export {
   type ApplicationOptions,
@@ -334,6 +336,7 @@ export {
   getHierarchySettings,
   getSettings,
   getSettingsState,
+  readAgentsEnabled,
   readDefaultLanguage,
   type SettingsChangedNotifier,
   updateAdminSettings,

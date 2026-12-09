@@ -40,6 +40,7 @@
 @import "./components/owners.css";
 @import "./components/resource-tiles.css";
 @import "./components/drift-summary.css";
+@import "./components/pem-value.css";
 @import "./components/entity-link.css";
 @import "./components/row-link.css";
 @import "./components/site.css";

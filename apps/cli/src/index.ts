@@ -3,7 +3,6 @@ import { formatConfigForPrint } from "@dopusk/config";
 import { validateConfiguredConnections } from "./connections";
 
 export { executeAdminCommand } from "./admin";
-export { executeAgentTokenCommand } from "./agent-token";
 export { validateConfiguredConnections } from "./connections";
 
 export interface CliDeps {
@@ -11,7 +10,6 @@ export interface CliDeps {
   runMigrate?: () => Promise<void>;
   runApi?: (args: readonly string[]) => Promise<number>;
   runAdmin?: (args: readonly string[]) => Promise<number>;
-  runAgentToken?: (args: readonly string[]) => Promise<number>;
   runAuditVerify?: () => Promise<number>;
   runWorker?: (args: readonly string[]) => Promise<number>;
 }
@@ -21,7 +19,7 @@ export interface CliApp {
 }
 
 const CLI_USAGE =
-  "Usage: dopusk <config print | migrate | api | admin | agent-token | audit verify | worker | keycloak-setup | vpn-ca init>";
+  "Usage: dopusk <config print | migrate | api | admin | audit verify | worker | keycloak-setup | vpn-ca init>";
 
 export function createCli(deps: CliDeps): CliApp {
   return {
@@ -54,13 +52,6 @@ export function createCli(deps: CliDeps): CliApp {
           return 1;
         }
         return deps.runAdmin(argv.slice(1));
-      }
-      if (argv[0] === "agent-token") {
-        if (!deps.runAgentToken) {
-          console.error("agent-token handler is not configured");
-          return 1;
-        }
-        return deps.runAgentToken(argv.slice(1));
       }
       if (argv[0] === "audit") {
         if (argv.length !== 2 || argv[1] !== "verify") {

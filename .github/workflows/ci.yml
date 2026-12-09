@@ -167,10 +167,45 @@ jobs:
       - name: Run web tests
         run: bun run test:web
 
+  docs:
+    name: Documentation site checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MINT_VERSION: "4.3.121"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The changed-files list is diffed against the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+
+      - name: Validate the documentation site
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(git -c core.quotePath=false diff --name-only "origin/${BASE_REF}...HEAD")
+          if ! grep -qxE 'docs/.*|\.github/workflows/ci\.yml' <<< "$CHANGED"; then
+            echo "No changes under docs/ or in ci.yml."
+            exit 0
+          fi
+          grep -xE 'docs/.*|\.github/workflows/ci\.yml' <<< "$CHANGED"
+          cd docs
+          npx --yes "mint@${MINT_VERSION}" validate
+
   ci:
     name: Check, typecheck, and test
     if: always()
-    needs: [checks, backend, backend-keycloak, web]
+    needs: [checks, backend, backend-keycloak, web, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -182,9 +217,11 @@ jobs:
           BACKEND_RESULT: ${{ needs.backend.result }}
           KEYCLOAK_RESULT: ${{ needs.backend-keycloak.result }}
           WEB_RESULT: ${{ needs.web.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
         run: |
-          printf 'checks=%s backend=%s backend-keycloak=%s web=%s\n' "$CHECKS_RESULT" "$BACKEND_RESULT" "$KEYCLOAK_RESULT" "$WEB_RESULT"
-          [[ "$CHECKS_RESULT" == success && "$BACKEND_RESULT" == success && "$KEYCLOAK_RESULT" == success && "$WEB_RESULT" == success ]]
+          printf 'checks=%s backend=%s backend-keycloak=%s web=%s docs=%s\n' "$CHECKS_RESULT" "$BACKEND_RESULT" "$KEYCLOAK_RESULT" "$WEB_RESULT" "$DOCS_RESULT"
+          # The documentation job runs on pull requests only.
+          [[ "$CHECKS_RESULT" == success && "$BACKEND_RESULT" == success && "$KEYCLOAK_RESULT" == success && "$WEB_RESULT" == success && ( "$DOCS_RESULT" == success || "$DOCS_RESULT" == skipped ) ]]
 
   dco:
     name: Verify DCO sign-off

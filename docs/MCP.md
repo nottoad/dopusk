@@ -4,7 +4,7 @@ The MCP endpoint lets an agent submit access requests, read grants, decide reque
 
 ## Connect an agent
 
-Apply the dopusk migrations, run `api` and `worker`, and give the agent a credential (see [Register and revoke credentials](#register-and-revoke-credentials)). The worker processes the jobs that MCP tools enqueue.
+Apply the dopusk migrations, run `api` and `worker`, and turn agents on and give the agent a credential (see [Issue and revoke credentials](#issue-and-revoke-credentials)). The worker processes the jobs that MCP tools enqueue.
 
 Configure the MCP client for Streamable HTTP with the address `https://<panel>/mcp` and the header `Authorization: Bearer <credential>`. Each request is `POST /mcp` with `Content-Type: application/json` and `Accept: application/json, text/event-stream`.
 
@@ -26,22 +26,26 @@ Each limit below applies to one `api` replica and resets when the replica restar
 - A credential makes up to 60 read calls and 10 mutation calls per minute.
 - A client address with 10 failed Bearer attempts in a minute (a missing, malformed, unknown, expired or revoked credential) receives `429` with `Retry-After` for every request, valid credentials included, until the oldest failure leaves the minute. The address is the connection address; `X-Forwarded-For` and `X-Real-IP` are read only when the connection comes from a loopback or private address.
 
-## Register and revoke credentials
+## Issue and revoke credentials
 
-The panel does not issue agent credentials yet, so a signed-in person registers one from the command line with the image entry point:
+Agent access is off by default. An administrator turns it on with the setting `agentsEnabled` (`PUT /api/admin/settings`, see [Admin settings](ADMIN.md#admin-settings)). While it is off, `/mcp` answers `404` to every request, issuing is refused with `403` and the reason `agents_disabled`, and existing credentials do not work. Listing and revoking stay available, and turning the setting back on restores the credentials that are neither revoked nor expired.
 
-```sh
-dopusk agent-token register [<comma-separated-scopes>] [<ttl-days>]
-dopusk agent-token revoke <credential-id>
-```
+A signed-in person issues a credential for themselves from the panel session. The screen for it follows in the profile; until then call the routes with a signed-in client (the sign-in session cookie, with the usual same-origin rules of the panel):
 
-Both commands connect to the database with the application-role URL of the installation (`DOPUSK_DATABASE_URL`, with the same configuration as `api`). Obtain `session.token` from `GET /api/auth/get-session` using your signed-in dopusk client and pass that field through the process secret environment as `DOPUSK_MCP_SESSION_TOKEN`. A signed-in person, including an administrator, can register a credential only for themselves. Only a signed-in administrator can revoke a credential.
+| Request | What it does |
+|---|---|
+| `POST /api/me/agent-credentials` with `{ "scopes": ["mcp:read"], "ttlDays": 30 }` | Issues a credential and returns `{ credential: { id, scopes, createdAt, expiresAt }, token }` with `Cache-Control: no-store`. |
+| `GET /api/me/agent-credentials` | Lists your credentials, revoked and expired ones included, without the secret. |
+| `DELETE /api/me/agent-credentials/:id` | Revokes one of your credentials. |
+| `GET /api/admin/agent-credentials` and `DELETE /api/admin/agent-credentials/:id` | An administrator lists and revokes the credentials of anyone. |
 
-For registration, generate 32 cryptographically random bytes, encode them as unpadded base64url and prepend `dpsk_ag_`. Keep the credential in a secret store and inject it into the command as `DOPUSK_MCP_TOKEN`. Use the same credential in the MCP client.
+The server generates the token (`dpsk_ag_` and 32 random bytes as unpadded base64url) and returns it in this one response. Copy it into the secret store of the agent right away: PostgreSQL keeps only its SHA-256 digest, so nobody can show it again, and a lost token is revoked and issued anew. Use it as the `Bearer` value in the MCP client.
 
-Registration returns the credential ID and expiration timestamp. It defaults to `mcp:read` for 30 days and accepts a lifetime from 1 to 90 days. PostgreSQL stores the SHA-256 digest and lifecycle metadata. The endpoint checks expiration, revocation, current role, active status and sign-in ban on every call. A sign-in ban or deactivation revokes existing credentials permanently.
+The lifetime is 1 to 90 days and the scopes are those of the [tools table](#tools-and-scopes). A scope beyond your current role is refused with `403` and the reason `scope_beyond_role` and is never trimmed silently: `mcp:drift` needs the administrator role. The endpoint still checks expiration, revocation, current role, active status and sign-in ban on every call, and takes the intersection of the scopes and the current role. A sign-in ban or deactivation revokes existing credentials permanently.
 
-The commands record registration and revocation as `cli.command` events with the authenticated person's identity and credential metadata. The storage change and its audit event commit together.
+Another person's credential answers `404` on the routes under `/api/me`, as an unknown or already revoked one does, so its existence stays hidden. A credential holds no label and no last-use time yet; tell your credentials apart by creation and expiration time and by scopes.
+
+Issuing and revoking write an `agent_credential.issued` or `agent_credential.revoked` event to the audit log with the person's identity and the credential ID, scopes and expiration, and the storage change and the event commit together. The event holds neither the token nor its digest. The former `dopusk agent-token` commands are gone; events they recorded earlier stay in the log as `cli.command`.
 
 ## Tools and scopes
 

@@ -12,6 +12,7 @@ export {
   type RouteAccess,
   type RouteKey,
 } from "./routes";
+export * from "./schemas/agent-credentials";
 export * from "./schemas/applications";
 export * from "./schemas/audit";
 export * from "./schemas/auth";
