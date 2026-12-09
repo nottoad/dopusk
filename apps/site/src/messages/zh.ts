@@ -21,6 +21,7 @@ export const zh = {
     runs: "架构",
     install: "安装",
     setup: "初始化",
+    docs: "文档",
     star: "GitHub Star",
   },
   hero: {

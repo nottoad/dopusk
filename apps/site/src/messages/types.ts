@@ -102,6 +102,7 @@ export interface Messages {
     runs: string;
     install: string;
     setup: string;
+    docs: string;
     star: string;
   };
   hero: {

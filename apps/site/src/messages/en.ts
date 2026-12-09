@@ -21,6 +21,7 @@ export const en = {
     runs: "Architecture",
     install: "Install",
     setup: "Setup",
+    docs: "Docs",
     star: "Star on GitHub",
   },
   hero: {

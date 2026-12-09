@@ -1,7 +1,7 @@
 ---
 import { LOCALES } from "../messages/locales.ts";
 import type { Messages } from "../messages/types.ts";
-import { REPO_URL } from "../site.ts";
+import { DOCS_URL, REPO_URL } from "../site.ts";
 import Icon from "./Icon.astro";
 import Wordmark from "./Wordmark.astro";
 
@@ -42,6 +42,7 @@ const themes = ["system", "light", "dark"] as const;
       <select id="site-theme" class="site-theme" aria-label={m.theme.label} autocomplete="off" hidden>
         {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
       </select>
+      <a class="btn s" href={DOCS_URL}>{m.nav.docs}</a>
       <a class="btn s" href={REPO_URL}><Icon name="star" size={14} />{" "}{m.nav.star}</a>
     </div>
   </div>

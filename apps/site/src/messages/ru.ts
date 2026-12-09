@@ -21,6 +21,7 @@ export const ru = {
     runs: "Архитектура",
     install: "Установка",
     setup: "Настройка",
+    docs: "Документация",
     star: "Поставить звезду на\u00a0GitHub",
   },
   hero: {

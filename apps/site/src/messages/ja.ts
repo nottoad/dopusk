@@ -21,6 +21,7 @@ export const ja = {
     runs: "アーキテクチャ",
     install: "インストール",
     setup: "初期設定",
+    docs: "ドキュメント",
     star: "GitHubでスターを付ける",
   },
   hero: {
