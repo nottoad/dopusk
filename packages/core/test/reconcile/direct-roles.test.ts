@@ -417,11 +417,6 @@ describe("Keycloak direct role drift reconciliation", () => {
       personId,
       directRoles: ["realm:ops-bundle"],
     });
-    await seedRole("realm:viewer-bundle", {
-      role: "viewer-bundle",
-      composite: true,
-      compositeRoles: ["realm:app-viewer"],
-    });
     await seedRole("realm:ops-bundle", {
       scope: "realm",
       role: "ops-bundle",
@@ -772,6 +767,11 @@ describe("Keycloak direct role drift reconciliation", () => {
       role: "nested-bundle",
       composite: true,
       compositeRoles: ["client:sample-app:reader"],
+    });
+    await seedRole("realm:viewer-bundle", {
+      role: "viewer-bundle",
+      composite: true,
+      compositeRoles: ["realm:app-viewer"],
     });
     await seedRole("realm:ops-bundle", {
       role: "ops-bundle",

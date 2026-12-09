@@ -202,8 +202,8 @@ export async function loadCatalogRoleCarriers(
     .filter((carrier) => carrier.roles.length > 0);
 }
 
-// A removal takes every given catalog role away, so each entitlement carrying any of them
-// must be effectively `enforce`; no carrier at all is not a licence to remove.
+// A removal takes every given catalog role away, so each of them must still be carried by an
+// entitlement outside `off`, and every such entitlement must be effectively `enforce`.
 export function resolveDirectRoleEffectiveMode(
   carriers: readonly CatalogRoleCarrier[],
   catalogRoles: readonly string[],
@@ -213,21 +213,28 @@ export function resolveDirectRoleEffectiveMode(
   },
 ): EffectiveReconcileMode {
   const wanted = new Set(catalogRoles);
-  let matched = false;
+  const covered = new Set<string>();
+  let limited: EffectiveReconcileMode | undefined;
   for (const carrier of carriers) {
-    if (!carrier.roles.some((role) => wanted.has(role))) {
+    const carried = carrier.roles.filter((role) => wanted.has(role));
+    if (carried.length === 0) {
       continue;
     }
-    matched = true;
+    for (const role of carried) {
+      covered.add(role);
+    }
     const effective = resolveEffectiveReconcileMode({
       entitlementMode: carrier.mode,
       ...ceilings,
     });
-    if (effective.mode !== "enforce") {
-      return effective;
+    if (effective.mode !== "enforce" && (limited === undefined || effective.mode === "off")) {
+      limited = limited?.mode === "off" ? limited : effective;
     }
   }
-  return matched ? { mode: "enforce", reason: null } : { mode: "off", reason: "entitlement_mode" };
+  if (wanted.size === 0 || covered.size < wanted.size) {
+    return { mode: "off", reason: "entitlement_mode" };
+  }
+  return limited ?? { mode: "enforce", reason: null };
 }
 
 export async function detectDefaultRoleCatalogRolesBySystem(

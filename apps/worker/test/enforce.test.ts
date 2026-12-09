@@ -3782,6 +3782,7 @@ describe("worker reconcile enforcement", () => {
       code: string,
       role: string,
       reconcileMode: "off" | "observe" | "enforce",
+      retiredAt: Date | null = null,
     ) =>
       tdb.ownerDb
         .insertInto("entitlement")
@@ -3791,9 +3792,10 @@ describe("worker reconcile enforcement", () => {
           name: code,
           external_ref: JSON.stringify({ object: `/${code}`, realmRoles: [role] }),
           reconcile_mode: reconcileMode,
+          retired_at: retiredAt,
         })
         .execute();
-    const seedDrift = async (externalId: string, role: string) => {
+    const seedDrift = async (externalId: string, ...roles: string[]) => {
       const account = await tdb.ownerDb
         .insertInto("external_account")
         .values({
@@ -3813,8 +3815,8 @@ describe("worker reconcile enforcement", () => {
             kind: "direct_role",
             external_account_id: account.id,
             details: JSON.stringify({
-              directRoles: [`realm:${role}`],
-              catalogRoles: [`realm:${role}`],
+              directRoles: roles.map((role) => `realm:${role}`),
+              catalogRoles: roles.map((role) => `realm:${role}`),
             }),
           })
           .returning("id")
@@ -3828,9 +3830,17 @@ describe("worker reconcile enforcement", () => {
     await seedEntitlement("ent-mixed-observe", "mixed-role", "observe");
     await seedEntitlement("ent-enforce", "enf-role", "enforce");
     await seedEntitlement("ent-enforce-off", "enf-role", "off");
+    // One drift item, two roles: the position of the second one is turned off or retired
+    // after detection, so the item no longer rests on an enforce position alone.
+    await seedEntitlement("ent-part-a", "part-a", "enforce");
+    await seedEntitlement("ent-part-a-off", "part-a-off", "off");
+    await seedEntitlement("ent-part-b", "part-b", "enforce");
+    await seedEntitlement("ent-part-b-retired", "part-b-retired", "enforce", clock.now());
     const observeDriftId = await seedDrift("u-mode-obs", "obs-role");
     const offDriftId = await seedDrift("u-mode-off", "off-role");
     const mixedDriftId = await seedDrift("u-mode-mixed", "mixed-role");
+    const partialOffDriftId = await seedDrift("u-mode-part-off", "part-a", "part-a-off");
+    const partialRetiredDriftId = await seedDrift("u-mode-part-ret", "part-b", "part-b-retired");
     const enforceDriftId = await seedDrift("u-mode-enf", "enf-role");
 
     const stub = new RecordingStub({});
@@ -3851,6 +3861,8 @@ describe("worker reconcile enforcement", () => {
         [observeDriftId, "observe"],
         [offDriftId, "off"],
         [mixedDriftId, "observe"],
+        [partialOffDriftId, "off"],
+        [partialRetiredDriftId, "off"],
       ] as const) {
         const skipped = await runTask(driftId, null);
         expect(skipped.status).toBe("done");

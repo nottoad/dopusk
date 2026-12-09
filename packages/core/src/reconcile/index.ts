@@ -5,6 +5,7 @@ export {
   normalizeAccountIdentifiers,
 } from "./account-state";
 export {
+  type CatalogRoleCarrier,
   detectDefaultRoleCatalogRolesBySystem,
   loadCatalogRoleCarriers,
   resolveDirectRoleEffectiveMode,
