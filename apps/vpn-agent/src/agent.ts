@@ -18,7 +18,14 @@ import {
   type RunTunnelCommand,
   type TunnelDriver,
 } from "./drivers/tunnel";
-import { parseAccountsCsv, parseCaIssuer, parseIndexTxt, parseRevokedSerials } from "./import";
+import {
+  parseAccountsCsv,
+  parseCaIssuer,
+  parseIndexTxt,
+  parsePeersCsv,
+  parseRevokedSerials,
+  peerIpv4Address,
+} from "./import";
 import {
   type OpenVpnState,
   type PrivateCredential,
@@ -30,6 +37,16 @@ import {
 type EndpointDriver =
   | { protocol: "openvpn"; endpoint: OpenVpnEndpoint; driver: OpenVpnDriver }
   | { protocol: TunnelEndpoint["protocol"]; endpoint: TunnelEndpoint; driver: TunnelDriver };
+
+export interface TunnelPeersImport {
+  readonly managed: number;
+  readonly unmanaged: number;
+  readonly rejected: number;
+  readonly rejectedPeers: readonly {
+    readonly publicKey: string;
+    readonly reason: string;
+  }[];
+}
 
 export class AgentError extends Error {
   readonly code: AgentErrorCode;
@@ -546,6 +563,137 @@ export function createAgent(
     });
   }
 
+  async function importTunnelPeers(
+    id: string,
+    input: { peersContent: string },
+  ): Promise<TunnelPeersImport> {
+    const entry = findEndpoint(id);
+    if (entry.protocol === "openvpn") {
+      throw new Error(`Endpoint "${id}" is not a WireGuard or AmneziaWG endpoint`);
+    }
+    const accounts = parsePeersCsv(input.peersContent);
+    const { endpoint, driver } = entry;
+    return store.use(async (state, persist) => {
+      const saved = tunnelState(state.endpoints, endpoint);
+      const live = await driver.peers();
+      const liveByKey = new Map(live.map((peer) => [peer.publicKey, peer]));
+      const membersByAccount = new Map<string, Map<string, PrivateCredential>>(
+        saved.members.map((member) => [
+          member.account,
+          new Map(member.credentials.map((credential) => [credential.publicKey, credential])),
+        ]),
+      );
+      const ownerByKey = new Map<string, string>();
+      for (const [account, credentials] of membersByAccount) {
+        for (const publicKey of credentials.keys()) ownerByKey.set(publicKey, account);
+      }
+
+      const rejectedPeers: { publicKey: string; reason: string }[] = [];
+      const adopted: (PrivateCredential & { account: string })[] = [];
+      for (const [publicKey, account] of accounts) {
+        const peer = liveByKey.get(publicKey);
+        const owner = ownerByKey.get(publicKey);
+        const address = peer && peerIpv4Address(peer.allowedIps);
+        if (owner !== undefined && owner !== account) {
+          rejectedPeers.push({ publicKey, reason: `already assigned to account "${owner}"` });
+        } else if (saved.revoked.includes(publicKey)) {
+          rejectedPeers.push({ publicKey, reason: "its public key is revoked" });
+        } else if (!peer) {
+          rejectedPeers.push({
+            publicKey,
+            reason: `not present on interface "${endpoint.interface}"`,
+          });
+        } else if (!peer.presharedKey) {
+          rejectedPeers.push({ publicKey, reason: "has no preshared key on the interface" });
+        } else if (!address) {
+          rejectedPeers.push({
+            publicKey,
+            reason: `allowed-ips must be exactly one IPv4 /32 (got ${
+              peer.allowedIps.join(", ") || "none"
+            })`,
+          });
+        } else {
+          adopted.push({ publicKey, address, presharedKey: peer.presharedKey, account });
+        }
+      }
+
+      // ADR-0009: one PSK belongs to one peer among those adopted now and imported earlier.
+      const imported = saved.members
+        .flatMap(({ credentials }) => credentials)
+        .filter(({ publicKey }) => !accounts.has(publicKey));
+      const sharing = (
+        peers: readonly PrivateCredential[],
+        field: "presharedKey" | "address",
+        peer: PrivateCredential,
+      ) =>
+        peers
+          .filter((other) => other.publicKey !== peer.publicKey && other[field] === peer[field])
+          .map(({ publicKey }) => publicKey);
+      const uniquePsk: typeof adopted = [];
+      for (const peer of adopted) {
+        const others = sharing([...imported, ...adopted], "presharedKey", peer);
+        if (others.length > 0) {
+          rejectedPeers.push({
+            publicKey: peer.publicKey,
+            reason: `preshared key is shared with peer ${others.join(", ")}`,
+          });
+        } else {
+          uniquePsk.push(peer);
+        }
+      }
+      for (const peer of uniquePsk) {
+        const others = sharing([...imported, ...uniquePsk], "address", peer);
+        if (others.length > 0) {
+          rejectedPeers.push({
+            publicKey: peer.publicKey,
+            reason: `address ${peer.address} is already used by peer ${others.join(", ")}`,
+          });
+        }
+      }
+
+      let changed = false;
+      if (rejectedPeers.length === 0) {
+        for (const { account, ...credential } of adopted) {
+          let credentials = membersByAccount.get(account);
+          if (!credentials) {
+            credentials = new Map();
+            membersByAccount.set(account, credentials);
+          }
+          const known = credentials.get(credential.publicKey);
+          if (
+            !known ||
+            known.address !== credential.address ||
+            known.presharedKey !== credential.presharedKey
+          ) {
+            changed = true;
+          }
+          credentials.set(credential.publicKey, credential);
+        }
+        if (changed) {
+          await persist(
+            withEndpointState(state, {
+              ...saved,
+              members: [...membersByAccount].map(([account, credentials]) => ({
+                account,
+                credentials: [...credentials.values()],
+              })),
+            }),
+          );
+        }
+      }
+      const managed = new Set(
+        [...membersByAccount.values()].flatMap((credentials) => [...credentials.keys()]),
+      );
+      const managedCount = live.filter(({ publicKey }) => managed.has(publicKey)).length;
+      return {
+        managed: managedCount,
+        unmanaged: live.length - managedCount,
+        rejected: rejectedPeers.length,
+        rejectedPeers,
+      };
+    });
+  }
+
   async function revokeSerial(
     id: string,
     rawSerial: string,
@@ -634,6 +782,7 @@ export function createAgent(
     members,
     replace,
     importOpenVpn,
+    importTunnelPeers,
     revokeSerial,
     async info(): Promise<AgentInfo> {
       const state = await store.use(async (saved) => saved);

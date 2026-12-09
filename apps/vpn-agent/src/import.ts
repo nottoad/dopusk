@@ -3,8 +3,10 @@ import {
   openVpnCommonNameSchema,
   openVpnSerialSchema,
   publicCertificateBundleSchema,
+  tunnelPublicKeySchema,
   vpnAccountSchema,
 } from "@dopusk/connector-vpn/schema";
+import { z } from "zod";
 
 interface ParsedIndexCert {
   readonly serial: string;
@@ -240,6 +242,47 @@ export function parseAccountsCsv(content: string): Map<string, string> {
     mapping.set(serial, account.data);
   }
   return mapping;
+}
+
+export function parsePeersCsv(content: string): Map<string, string> {
+  const mapping = new Map<string, string>();
+  const lines = content.split("\n");
+  let sawRow = false;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = (lines[idx] ?? "").replace(/\r$/, "").trim();
+    if (line === "") continue;
+    const parts = line.split(",");
+    if (parts.length !== 2) {
+      throw new Error(`Invalid peers CSV line ${idx + 1}: expected "account,publicKey"`);
+    }
+    const rawAccount = (parts[0] ?? "").trim();
+    const rawKey = (parts[1] ?? "").trim();
+    if (!sawRow && rawAccount.toLowerCase() === "account" && rawKey.toLowerCase() === "publickey") {
+      sawRow = true;
+      continue;
+    }
+    sawRow = true;
+    const account = vpnAccountSchema.safeParse(rawAccount);
+    if (!account.success || account.data !== rawAccount) {
+      throw new Error(`Invalid account name on peers CSV line ${idx + 1}`);
+    }
+    const publicKey = tunnelPublicKeySchema.safeParse(rawKey);
+    if (!publicKey.success) {
+      throw new Error(`Invalid tunnel public key on peers CSV line ${idx + 1}`);
+    }
+    if (mapping.has(publicKey.data)) {
+      throw new Error(`Duplicate public key "${publicKey.data}" in peers CSV line ${idx + 1}`);
+    }
+    mapping.set(publicKey.data, account.data);
+  }
+  return mapping;
+}
+
+export function peerIpv4Address(allowedIps: readonly string[]): string | undefined {
+  const [only] = allowedIps;
+  if (allowedIps.length !== 1 || !only?.endsWith("/32")) return undefined;
+  const address = only.slice(0, -3);
+  return z.ipv4().safeParse(address).success ? address : undefined;
 }
 
 export function parseRevokedSerials(content: string): string[] {

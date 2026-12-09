@@ -21,7 +21,7 @@ async function readTlsKey(path: string) {
 }
 
 const USAGE =
-  "Usage: dopusk-vpn-agent {serve|restore <interface>|status [--json]|import --endpoint <id> --index <file> --ca <file> [--accounts <csv>] [--revoked <file>] [--json]|revoke --endpoint <id> --serial <hex> [--json]|--version} [--config <file>]";
+  "Usage: dopusk-vpn-agent {serve|restore <interface>|status [--json]|import --endpoint <id> --index <file> --ca <file> [--accounts <csv>] [--revoked <file>] [--json]|import --endpoint <id> --peers <csv> [--json]|revoke --endpoint <id> --serial <hex> [--json]|--version} [--config <file>]";
 
 export async function runCli(
   args: string[],
@@ -41,6 +41,7 @@ export async function runCli(
       accounts: { type: "string" },
       revoked: { type: "string" },
       ca: { type: "string" },
+      peers: { type: "string" },
       serial: { type: "string" },
     },
   });
@@ -49,6 +50,7 @@ export async function runCli(
     values.accounts !== undefined ||
     values.revoked !== undefined ||
     values.ca !== undefined;
+  const hasPeersOption = values.peers !== undefined;
   const hasRevokeOptions = values.serial !== undefined;
   const hasEndpointOption = values.endpoint !== undefined;
 
@@ -58,6 +60,7 @@ export async function runCli(
       values.config !== undefined ||
       values.json ||
       hasImportOptions ||
+      hasPeersOption ||
       hasRevokeOptions ||
       hasEndpointOption
     ) {
@@ -79,9 +82,11 @@ export async function runCli(
     (command !== "status" && command !== "import" && command !== "revoke" && values.json) ||
     (command === "restore" ? !interfaceNameSchema.safeParse(name).success : name !== undefined) ||
     (command !== "import" && hasImportOptions) ||
+    (command !== "import" && hasPeersOption) ||
     (command !== "revoke" && hasRevokeOptions) ||
     (command !== "import" && command !== "revoke" && hasEndpointOption) ||
-    (command === "import" && (!values.endpoint || !values.index || !values.ca)) ||
+    (command === "import" &&
+      (!values.endpoint || (hasPeersOption ? hasImportOptions : !values.index || !values.ca))) ||
     (command === "revoke" && (!values.endpoint || !values.serial))
   ) {
     throw new Error(USAGE);
@@ -99,6 +104,26 @@ export async function runCli(
 
   if (command === "restore" && name !== undefined) {
     await agent.restore(name);
+    return;
+  }
+  if (command === "import" && values.endpoint && values.peers) {
+    const summary = await agent.importTunnelPeers(values.endpoint, {
+      peersContent: await readFile(values.peers, "utf8"),
+    });
+    if (values.json) io.write(JSON.stringify(summary));
+    else {
+      io.write(
+        `${values.endpoint}: managed=${summary.managed} unmanaged=${summary.unmanaged} rejected=${summary.rejected}`,
+      );
+      for (const { publicKey, reason } of summary.rejectedPeers) {
+        io.write(`  ${publicKey}: ${reason}`);
+      }
+    }
+    if (summary.rejected > 0) {
+      throw new Error(
+        `Cannot import peers for endpoint "${values.endpoint}": ${summary.rejected} rejected: ${summary.rejectedPeers.map(({ publicKey, reason }) => `${publicKey}: ${reason}`).join("; ")}`,
+      );
+    }
     return;
   }
   if (command === "import" && values.endpoint && values.index && values.ca) {
