@@ -52,6 +52,7 @@ import {
   createItemDecisionResponse,
   createMeResponse,
   createMetricsReport,
+  createOffboardingPlan,
   createOffboardRetryResponse,
   createOnboardingCheckResponse,
   createPanelSystem,
@@ -1374,9 +1375,15 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
     }),
 
-    "people.offboard": http.post(url("people.offboard"), () => {
+    "people.offboard": http.post(url("people.offboard"), async ({ request }) => {
       const err = maybeScenarioError("people.offboard");
       if (err) return err;
+      const { effectiveAt } = await readJsonRecord(request);
+      if (typeof effectiveAt === "string" && Date.parse(effectiveAt) > Date.now()) {
+        return HttpResponse.json(createOffboardingPlan({ status: "scheduled", effectiveAt }), {
+          status: 202,
+        });
+      }
       return HttpResponse.json(
         createRequestDetail({
           id: 299,
@@ -1386,6 +1393,46 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         { status: 201 },
       );
     }),
+
+    "people.offboardApprove": http.post(url("people.offboardApprove"), () => {
+      const err = maybeScenarioError("people.offboardApprove");
+      if (err) return err;
+      return HttpResponse.json(
+        createOffboardingPlan({
+          status: "scheduled",
+          effectiveAt: "2027-01-15T09:00:00.000Z",
+          approvedBy: { id: 2, login: "bob.admin", fullName: "Bob Admin" },
+          approvedAt: "2026-12-02T09:00:00.000Z",
+        }),
+      );
+    }),
+
+    "people.offboardReject": http.post(url("people.offboardReject"), () => {
+      const err = maybeScenarioError("people.offboardReject");
+      if (err) return err;
+      return HttpResponse.json(createOffboardingPlan({ status: "rejected" }));
+    }),
+
+    "people.offboardCancel": http.post(url("people.offboardCancel"), () => {
+      const err = maybeScenarioError("people.offboardCancel");
+      if (err) return err;
+      return HttpResponse.json(createOffboardingPlan({ status: "cancelled" }));
+    }),
+
+    "people.offboardReschedule": http.post(
+      url("people.offboardReschedule"),
+      async ({ request }) => {
+        const err = maybeScenarioError("people.offboardReschedule");
+        if (err) return err;
+        const { effectiveAt } = await readJsonRecord(request);
+        return HttpResponse.json(
+          createOffboardingPlan({
+            status: "scheduled",
+            ...(typeof effectiveAt === "string" ? { effectiveAt } : {}),
+          }),
+        );
+      },
+    ),
 
     "people.offboardRetry": http.post(url("people.offboardRetry"), () => {
       const err = maybeScenarioError("people.offboardRetry");

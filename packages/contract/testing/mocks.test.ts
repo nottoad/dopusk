@@ -51,6 +51,7 @@ import {
   metricsReportResponseSchema,
   myAgentCredentialsResponseSchema,
   mySessionsResponseSchema,
+  offboardingPlanSchema,
   offboardRetryResponseSchema,
   onboardingCheckResponseSchema,
   panelSystemSchema,
@@ -190,6 +191,10 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "onboarding.retryAccount": { status: 202, schema: taskAcceptedSchema },
   "people.resendInvite": { status: 202, schema: taskAcceptedSchema },
   "people.offboard": { status: 201, schema: requestDetailSchema },
+  "people.offboardApprove": { status: 200, schema: offboardingPlanSchema },
+  "people.offboardReject": { status: 200, schema: offboardingPlanSchema },
+  "people.offboardCancel": { status: 200, schema: offboardingPlanSchema },
+  "people.offboardReschedule": { status: 200, schema: offboardingPlanSchema },
   "people.offboardRetry": { status: 202, schema: offboardRetryResponseSchema },
   "adminAgentCredentials.list": {
     status: 200,

@@ -212,11 +212,18 @@ import {
   externalAccountLookupResponseSchema,
   externalAccountSchema,
   type OffboardBody,
+  type OffboardDecisionBody,
+  type OffboardingPlan,
+  type OffboardRescheduleBody,
+  type OffboardResponse,
   type OffboardRetryResponse,
   type OnboardingCheckQuery,
   type OnboardingCheckResponse,
   type OnboardingCreateBody,
   offboardBodySchema,
+  offboardDecisionBodySchema,
+  offboardingPlanSchema,
+  offboardRescheduleBodySchema,
   offboardRetryResponseSchema,
   onboardingCheckQuerySchema,
   onboardingCheckResponseSchema,
@@ -636,7 +643,23 @@ export interface ContractHandlers {
   >;
   "people.offboard": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: OffboardBody },
-    RequestDetail
+    OffboardResponse
+  >;
+  "people.offboardApprove": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    OffboardingPlan
+  >;
+  "people.offboardReject": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: OffboardDecisionBody },
+    OffboardingPlan
+  >;
+  "people.offboardCancel": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: OffboardDecisionBody },
+    OffboardingPlan
+  >;
+  "people.offboardReschedule": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: OffboardRescheduleBody },
+    OffboardingPlan
   >;
   "people.offboardRetry": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
@@ -1514,12 +1537,57 @@ function registerRoutes(
     )
     .post(
       "/people/:id/offboard",
-      async ({ request, headers, params, body, status }) =>
-        status(201, await getHandler("people.offboard")({ request, headers, params, body })),
+      async ({ request, headers, params, body, status }) => {
+        const result = await getHandler("people.offboard")({ request, headers, params, body });
+        return "kind" in result ? status(201, result) : status(202, result);
+      },
       {
         params: personIdParamsSchema,
         body: offboardBodySchema,
-        response: withErrors(201, requestDetailSchema),
+        response: {
+          ...errorOnlyResponses,
+          201: requestDetailSchema,
+          202: offboardingPlanSchema,
+        },
+      },
+    )
+    .post(
+      "/people/:id/offboard/approve",
+      ({ request, headers, params }) =>
+        getHandler("people.offboardApprove")({ request, headers, params }),
+      {
+        params: personIdParamsSchema,
+        response: withErrors(200, offboardingPlanSchema),
+      },
+    )
+    .post(
+      "/people/:id/offboard/reject",
+      ({ request, headers, params, body }) =>
+        getHandler("people.offboardReject")({ request, headers, params, body }),
+      {
+        params: personIdParamsSchema,
+        body: offboardDecisionBodySchema,
+        response: withErrors(200, offboardingPlanSchema),
+      },
+    )
+    .post(
+      "/people/:id/offboard/cancel",
+      ({ request, headers, params, body }) =>
+        getHandler("people.offboardCancel")({ request, headers, params, body }),
+      {
+        params: personIdParamsSchema,
+        body: offboardDecisionBodySchema,
+        response: withErrors(200, offboardingPlanSchema),
+      },
+    )
+    .post(
+      "/people/:id/offboard/reschedule",
+      ({ request, headers, params, body }) =>
+        getHandler("people.offboardReschedule")({ request, headers, params, body }),
+      {
+        params: personIdParamsSchema,
+        body: offboardRescheduleBodySchema,
+        response: withErrors(200, offboardingPlanSchema),
       },
     )
     .post(

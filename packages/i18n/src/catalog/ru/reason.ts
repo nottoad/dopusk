@@ -301,6 +301,12 @@ export const reason = {
     "Повторить можно только доступ, который не\u00a0удалось выдать или отозвать",
   "reason.auth.not_failed": "Закрыть можно только доступ, который не\u00a0удалось выдать",
   "reason.auth.not_offboarded": "Сотрудник не\u00a0отключён",
+  "reason.auth.offboarding_already_open":
+    "Отключение сотрудника уже ждёт согласования или назначенной даты",
+  "reason.auth.offboarding_not_open":
+    "Нет отключения сотрудника, которое ждёт согласования или назначенной даты",
+  "reason.auth.offboarding_not_pending": "Отключение уже согласовано",
+  "reason.auth.offboarding_not_scheduled": "Отключение ещё не\u00a0согласовано",
   "reason.auth.account_exists": "У\u00a0сотрудника уже есть учётная запись",
   "reason.auth.no_approved_item": "Ни\u00a0одна позиция ещё не\u00a0согласована",
   "reason.auth.account_not_failed": "Повторить создание учётной записи можно только после неудачи",
@@ -324,6 +330,8 @@ export const reason = {
   "reason.auth.merge_in_progress":
     "Изменения доступа объединяемого сотрудника ещё выполняются. Повторите позже.",
   "reason.auth.merge_open_request": "У\u00a0объединяемого сотрудника есть открытая заявка",
+  "reason.auth.merge_open_offboarding":
+    "У\u00a0одного из\u00a0двух сотрудников есть отключение, которое ждёт согласования или назначенной даты",
   "reason.auth.merge_same_item_decision": "Оба сотрудника решили одну и\u00a0ту же позицию заявки",
   "reason.auth.merge_derived_account_grant":
     "У\u00a0объединяемого сотрудника есть доступ, привязанный к\u00a0человеку, а\u00a0не\u00a0к\u00a0учётной записи",
