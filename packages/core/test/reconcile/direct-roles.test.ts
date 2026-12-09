@@ -316,7 +316,7 @@ describe("Keycloak direct role drift reconciliation", () => {
       role: "default-roles-main",
       isDefaultRole: true,
       composite: true,
-      compositeRoles: ["realm:app-viewer"],
+      compositeRoles: ["realm:offline_access"],
     });
 
     const regularPerson = await seedPerson("regular");
@@ -416,6 +416,11 @@ describe("Keycloak direct role drift reconciliation", () => {
       login: "carol",
       personId,
       directRoles: ["realm:ops-bundle"],
+    });
+    await seedRole("realm:viewer-bundle", {
+      role: "viewer-bundle",
+      composite: true,
+      compositeRoles: ["realm:app-viewer"],
     });
     await seedRole("realm:ops-bundle", {
       scope: "realm",
@@ -544,7 +549,7 @@ describe("Keycloak direct role drift reconciliation", () => {
       code: "viewer",
       object: "/viewer",
       realmRoles: ["app-viewer"],
-      reconcileMode: "observe",
+      reconcileMode: "enforce",
     });
 
     // Under observe ceiling -> opens drift, enqueues 0 tasks.
@@ -623,6 +628,215 @@ describe("Keycloak direct role drift reconciliation", () => {
       .where("drift_event_id", "=", openRow.id)
       .execute();
     expect(afterIgnoreTasks).toEqual([]);
+  });
+
+  async function resolveDriftTasks() {
+    return tdb.appDb
+      .selectFrom("outbox_task")
+      .innerJoin("drift_event", "drift_event.id", "outbox_task.drift_event_id")
+      .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+      .select(["outbox_task.drift_event_id", "outbox_task.status", "outbox_task.requested_by"])
+      .where("external_account.system_id", "=", systemId)
+      .where("outbox_task.operation", "=", "resolve_drift")
+      .execute();
+  }
+
+  it("does not detect or remove direct roles carried only by off entitlements", async () => {
+    const personId = await seedPerson("gina");
+    await seedAccount({
+      externalId: "kc-gina",
+      login: "gina",
+      personId,
+      directRoles: ["realm:app-viewer"],
+    });
+    await seedEntitlement({
+      code: "viewer-off",
+      object: "/viewer-off",
+      realmRoles: ["app-viewer"],
+      reconcileMode: "off",
+    });
+
+    const offOnly = await run({ ceiling: "enforce" });
+    expect({ ...offOnly }).toMatchObject({
+      status: "done",
+      directRoleFound: 0,
+      newDirectRoleFound: 0,
+      enforced: 0,
+    });
+    expect(await directRoleDriftRows()).toEqual([]);
+    expect(await resolveDriftTasks()).toEqual([]);
+
+    // An off entitlement next to an enforce one does not hold the role back.
+    await seedEntitlement({
+      code: "viewer-enforce",
+      object: "/viewer-enforce",
+      realmRoles: ["app-viewer"],
+      reconcileMode: "enforce",
+    });
+    const withEnforce = await run({ ceiling: "enforce" });
+    expect({ ...withEnforce }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      newDirectRoleFound: 1,
+      enforced: 1,
+    });
+    expect(await resolveDriftTasks()).toHaveLength(1);
+
+    // Turning the last non-off entitlement off closes the item.
+    await tdb.ownerDb
+      .updateTable("entitlement")
+      .set({ reconcile_mode: "off" })
+      .where("system_id", "=", systemId)
+      .where("code", "=", "viewer-enforce")
+      .execute();
+    const turnedOff = await run({ ceiling: "enforce" });
+    expect({ ...turnedOff }).toMatchObject({ status: "done", directRoleFound: 0, enforced: 0 });
+    const [closedRow] = await directRoleDriftRows();
+    expect(closedRow).toMatchObject({ resolution: "disappeared" });
+  });
+
+  it("detects direct roles of observe entitlements and queues removal only when every carrying entitlement is effectively enforce", async () => {
+    const personId = await seedPerson("hugo");
+    await seedAccount({
+      externalId: "kc-hugo",
+      login: "hugo",
+      personId,
+      directRoles: ["realm:app-viewer"],
+    });
+    const observeId = await seedEntitlement({
+      code: "viewer-observe",
+      object: "/viewer-observe",
+      realmRoles: ["app-viewer"],
+      reconcileMode: "observe",
+    });
+
+    const observeOnly = await run({ ceiling: "enforce" });
+    expect({ ...observeOnly }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      newDirectRoleFound: 1,
+      enforced: 0,
+    });
+    expect(await resolveDriftTasks()).toEqual([]);
+
+    // Off positions are ignored, an enforce position beside an observe one does not lift it.
+    await seedEntitlement({
+      code: "viewer-off",
+      object: "/viewer-off",
+      realmRoles: ["app-viewer"],
+      reconcileMode: "off",
+    });
+    await seedEntitlement({
+      code: "viewer-enforce",
+      object: "/viewer-enforce",
+      realmRoles: ["app-viewer"],
+      reconcileMode: "enforce",
+    });
+    const mixed = await run({ ceiling: "enforce" });
+    expect({ ...mixed }).toMatchObject({ status: "done", directRoleFound: 1, enforced: 0 });
+    expect(await resolveDriftTasks()).toEqual([]);
+
+    // Under an effective observe ceiling nothing is queued even when every position is enforce.
+    await tdb.ownerDb
+      .updateTable("entitlement")
+      .set({ reconcile_mode: "enforce" })
+      .where("id", "=", observeId)
+      .execute();
+    const ceilingObserve = await run({ ceiling: "observe" });
+    expect({ ...ceilingObserve }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      enforced: 0,
+    });
+    expect(await resolveDriftTasks()).toEqual([]);
+
+    const allEnforce = await run({ ceiling: "enforce" });
+    expect({ ...allEnforce }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      newDirectRoleFound: 0,
+      enforced: 1,
+    });
+    const [task] = await resolveDriftTasks();
+    expect(task).toMatchObject({ status: "queued", requested_by: null });
+  });
+
+  it("opens no direct_role drift for roles reachable from the default role, directly or as composite children, across consecutive runs", async () => {
+    await seedRole("realm:default-roles-main", {
+      role: "default-roles-main",
+      isDefaultRole: true,
+      composite: true,
+      compositeRoles: ["realm:app-viewer", "realm:nested-bundle"],
+    });
+    await seedRole("realm:nested-bundle", {
+      role: "nested-bundle",
+      composite: true,
+      compositeRoles: ["client:sample-app:reader"],
+    });
+    await seedRole("realm:ops-bundle", {
+      role: "ops-bundle",
+      composite: true,
+      compositeRoles: ["realm:app-viewer", "realm:ops"],
+    });
+    await seedEntitlement({
+      code: "viewer",
+      object: "/viewer",
+      realmRoles: ["app-viewer", "ops"],
+      clientRoles: [{ client: "sample-app", role: "reader" }],
+      reconcileMode: "enforce",
+    });
+    await seedAccount({
+      externalId: "kc-ida",
+      login: "ida",
+      personId: await seedPerson("ida"),
+      directRoles: ["realm:app-viewer", "client:sample-app:reader"],
+    });
+    await seedAccount({
+      externalId: "kc-jon",
+      login: "jon",
+      personId: await seedPerson("jon"),
+      directRoles: ["realm:nested-bundle"],
+    });
+    await seedAccount({
+      externalId: "kc-lee",
+      login: "lee",
+      personId: await seedPerson("lee"),
+      directRoles: ["realm:viewer-bundle"],
+    });
+    const kayAccountId = await seedAccount({
+      externalId: "kc-kay",
+      login: "kay",
+      personId: await seedPerson("kay"),
+      directRoles: ["realm:ops-bundle"],
+    });
+
+    const first = await run({ ceiling: "enforce" });
+    expect({ ...first }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      newDirectRoleFound: 1,
+      enforced: 1,
+    });
+    const second = await run({ ceiling: "enforce" });
+    expect({ ...second }).toMatchObject({
+      status: "done",
+      directRoleFound: 1,
+      newDirectRoleFound: 0,
+      enforced: 0,
+    });
+
+    const rows = await directRoleDriftRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      external_account_id: kayAccountId,
+      resolved_at: null,
+      details: {
+        directRoles: ["realm:ops-bundle"],
+        catalogRoles: ["realm:ops"],
+        viaComposite: [{ directRole: "realm:ops-bundle", catalogRoles: ["realm:ops"] }],
+      },
+    });
+    expect(await resolveDriftTasks()).toHaveLength(1);
   });
 
   it("detects active catalog roles identical to or nested inside default-roles-<realm>", async () => {

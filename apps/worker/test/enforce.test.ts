@@ -3469,6 +3469,20 @@ describe("worker reconcile enforcement", () => {
       return { accountId: acc.id, driftId: drift.id };
     };
 
+    await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: kcEnforceId,
+        code: "kc-enforce-roles",
+        name: "KC Enforce Roles",
+        external_ref: JSON.stringify({
+          object: "/kc-enforce-roles",
+          realmRoles: ["app-viewer", "ops-bundle"],
+        }),
+        reconcile_mode: "enforce",
+      })
+      .execute();
+
     const aliceDrift = await seedDirectRoleDrift({
       systemId: kcEnforceId,
       runId: enforceRun.id,
@@ -3689,6 +3703,198 @@ describe("worker reconcile enforcement", () => {
         reason: "direct_roles_ignored",
       });
       expect(kcStub.removeDirectRoleCalls.length).toBe(callsBeforeIgnore);
+    } finally {
+      await worker.stop();
+    }
+  }, 60_000);
+
+  it("resolve_drift re-checks the mode of every entitlement carrying the roles before automatic direct_role removal and leaves manual enforce alone", async () => {
+    class RecordingStub extends EnforceConnector {
+      readonly removeCalls: Array<{ externalId: string; roleKeys: readonly string[] }> = [];
+
+      async removeDirectRoles(
+        account: ConnectorAccount,
+        roleKeys: readonly string[],
+      ): Promise<TargetedDirectRoleRemovalResult> {
+        this.removeCalls.push({ externalId: account.externalId, roleKeys });
+        return {
+          result: "changed",
+          removedDirectRoles: [...roleKeys],
+          remainingDirectRoles: [],
+          hasRetryableFailure: false,
+        };
+      }
+    }
+
+    const modeConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "kc-mode",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+        KC_CLIENT_SECRET: "kc-secret",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: kc-mode",
+          "systems:",
+          "  - code: kc-mode",
+          "    name: KC Mode",
+          "    type: keycloak",
+          "    reconcileCeiling: enforce",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      clientId: dopusk-service",
+          "    secrets:",
+          "      clientSecret: KC_CLIENT_SECRET",
+        ].join("\n"),
+      },
+    );
+    await syncTargetSystems(tdb.ownerDb, modeConfig.systems);
+    const systemId = (
+      await tdb.ownerDb
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "kc-mode")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const runId = (
+      await tdb.ownerDb
+        .insertInto("reconcile_run")
+        .values({
+          system_id: systemId,
+          started_at: clock.now(),
+          status: "done",
+          ceiling: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const seedEntitlement = (
+      code: string,
+      role: string,
+      reconcileMode: "off" | "observe" | "enforce",
+    ) =>
+      tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: systemId,
+          code,
+          name: code,
+          external_ref: JSON.stringify({ object: `/${code}`, realmRoles: [role] }),
+          reconcile_mode: reconcileMode,
+        })
+        .execute();
+    const seedDrift = async (externalId: string, role: string) => {
+      const account = await tdb.ownerDb
+        .insertInto("external_account")
+        .values({
+          system_id: systemId,
+          external_id: externalId,
+          login: externalId,
+          person_id: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return (
+        await tdb.ownerDb
+          .insertInto("drift_event")
+          .values({
+            run_id: runId,
+            entitlement_id: null,
+            kind: "direct_role",
+            external_account_id: account.id,
+            details: JSON.stringify({
+              directRoles: [`realm:${role}`],
+              catalogRoles: [`realm:${role}`],
+            }),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    };
+
+    await seedEntitlement("ent-observe", "obs-role", "observe");
+    await seedEntitlement("ent-off", "off-role", "off");
+    await seedEntitlement("ent-mixed-enforce", "mixed-role", "enforce");
+    await seedEntitlement("ent-mixed-observe", "mixed-role", "observe");
+    await seedEntitlement("ent-enforce", "enf-role", "enforce");
+    await seedEntitlement("ent-enforce-off", "enf-role", "off");
+    const observeDriftId = await seedDrift("u-mode-obs", "obs-role");
+    const offDriftId = await seedDrift("u-mode-off", "off-role");
+    const mixedDriftId = await seedDrift("u-mode-mixed", "mixed-role");
+    const enforceDriftId = await seedDrift("u-mode-enf", "enf-role");
+
+    const stub = new RecordingStub({});
+    const worker = await startTestWorker(modeConfig, { "kc-mode": stub });
+    const runTask = async (driftEventId: string, requestedBy: number | null) => {
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "resolve_drift",
+          driftEventId,
+          requestedBy,
+        }),
+      );
+      return waitForTask(tdb, Number(task.id));
+    };
+
+    try {
+      for (const [driftId, effectiveMode] of [
+        [observeDriftId, "observe"],
+        [offDriftId, "off"],
+        [mixedDriftId, "observe"],
+      ] as const) {
+        const skipped = await runTask(driftId, null);
+        expect(skipped.status).toBe("done");
+        expect(skipped.result).toMatchObject({
+          status: "skipped",
+          result: "noop",
+          reason: "entitlement_mode",
+        });
+        const skipAudit = await tdb.appDb
+          .selectFrom("audit_event")
+          .select("details")
+          .where("action", "=", AUDIT_ACTION.DRIFT_ENFORCE_SKIPPED)
+          .where("object_id", "=", driftId)
+          .executeTakeFirstOrThrow();
+        expect(skipAudit.details).toMatchObject({
+          kind: "direct_role",
+          skipReason: "entitlement_mode",
+          effectiveMode,
+        });
+        const row = await tdb.appDb
+          .selectFrom("drift_event")
+          .select("resolved_at")
+          .where("id", "=", driftId)
+          .executeTakeFirstOrThrow();
+        expect(row.resolved_at).toBeNull();
+      }
+      expect(stub.removeCalls).toEqual([]);
+
+      const manual = await runTask(observeDriftId, adminActor.personId);
+      expect(manual.status).toBe("done");
+      expect(manual.result).toMatchObject({
+        status: "enforced",
+        result: "changed",
+        removedDirectRoles: ["realm:obs-role"],
+      });
+
+      const automatic = await runTask(enforceDriftId, null);
+      expect(automatic.status).toBe("done");
+      expect(automatic.result).toMatchObject({
+        status: "enforced",
+        result: "changed",
+        removedDirectRoles: ["realm:enf-role"],
+      });
+      expect(stub.removeCalls.map((call) => call.externalId)).toEqual(["u-mode-obs", "u-mode-enf"]);
     } finally {
       await worker.stop();
     }

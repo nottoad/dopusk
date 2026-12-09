@@ -1,3 +1,4 @@
+import type { ReconcileMode, ReconcileOverride } from "@dopusk/config";
 import {
   canonicalRoleName,
   KEYCLOAK_CONNECTOR_TYPE,
@@ -12,6 +13,11 @@ import {
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
 } from "./account-state";
+import {
+  type EffectiveReconcileMode,
+  normalizeReconcileMode,
+  resolveEffectiveReconcileMode,
+} from "./mode";
 
 export interface DirectRoleCompositeSource {
   readonly directRole: string;
@@ -128,6 +134,7 @@ function buildSnapshotRoleLookup(
   snapshotRoleRows: ReadonlyArray<{ external_id: string; attrs: Json }>,
 ): {
   defaultRoleKeys: Set<string>;
+  defaultReachableKeys: Set<string>;
   compositeRolesByKey: Map<string, readonly string[]>;
 } {
   const defaultRoleKeys = new Set<string>();
@@ -153,7 +160,74 @@ function buildSnapshotRoleLookup(
       }
     }
   }
-  return { defaultRoleKeys, compositeRolesByKey };
+  const defaultReachableKeys = new Set<string>(defaultRoleKeys);
+  const queue = [...defaultRoleKeys];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) {
+      continue;
+    }
+    for (const child of compositeRolesByKey.get(current) ?? []) {
+      if (!defaultReachableKeys.has(child)) {
+        defaultReachableKeys.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return { defaultRoleKeys, defaultReachableKeys, compositeRolesByKey };
+}
+
+export interface CatalogRoleCarrier {
+  readonly mode: ReconcileMode;
+  readonly roles: readonly string[];
+}
+
+// Entitlements in `off` are left out: their roles are not under reconciliation at all.
+export async function loadCatalogRoleCarriers(
+  db: DopuskDatabase | Transaction<DB>,
+  systemId: string,
+): Promise<CatalogRoleCarrier[]> {
+  const rows = await db
+    .selectFrom("entitlement")
+    .select(["reconcile_mode", "external_ref"])
+    .where("system_id", "=", systemId)
+    .where("retired_at", "is", null)
+    .where("reconcile_mode", "!=", "off")
+    .execute();
+  return rows
+    .map((row) => ({
+      mode: normalizeReconcileMode(row.reconcile_mode),
+      roles: extractCatalogRoleKeys(row.external_ref),
+    }))
+    .filter((carrier) => carrier.roles.length > 0);
+}
+
+// A removal takes every given catalog role away, so each entitlement carrying any of them
+// must be effectively `enforce`; no carrier at all is not a licence to remove.
+export function resolveDirectRoleEffectiveMode(
+  carriers: readonly CatalogRoleCarrier[],
+  catalogRoles: readonly string[],
+  ceilings: {
+    readonly systemCeiling?: ReconcileMode;
+    readonly globalCeiling?: ReconcileOverride;
+  },
+): EffectiveReconcileMode {
+  const wanted = new Set(catalogRoles);
+  let matched = false;
+  for (const carrier of carriers) {
+    if (!carrier.roles.some((role) => wanted.has(role))) {
+      continue;
+    }
+    matched = true;
+    const effective = resolveEffectiveReconcileMode({
+      entitlementMode: carrier.mode,
+      ...ceilings,
+    });
+    if (effective.mode !== "enforce") {
+      return effective;
+    }
+  }
+  return matched ? { mode: "enforce", reason: null } : { mode: "off", reason: "entitlement_mode" };
 }
 
 export async function detectDefaultRoleCatalogRolesBySystem(
@@ -204,27 +278,14 @@ export async function detectDefaultRoleCatalogRolesBySystem(
     if (!systemRoles || systemRoles.length === 0) {
       continue;
     }
-    const { defaultRoleKeys, compositeRolesByKey } = buildSnapshotRoleLookup(systemRoles);
+    const { defaultRoleKeys, defaultReachableKeys } = buildSnapshotRoleLookup(systemRoles);
     if (defaultRoleKeys.size === 0) {
       continue;
     }
 
-    const reachable = new Set<string>(defaultRoleKeys);
-    const queue = [...defaultRoleKeys];
-    while (queue.length > 0) {
-      const current = queue.shift();
-      if (!current) {
-        continue;
-      }
-      for (const child of compositeRolesByKey.get(current) ?? []) {
-        if (!reachable.has(child)) {
-          reachable.add(child);
-          queue.push(child);
-        }
-      }
-    }
-
-    const nestedCatalogRoles = [...reachable].filter((role) => catalogRoles.has(role)).sort();
+    const nestedCatalogRoles = [...defaultReachableKeys]
+      .filter((role) => catalogRoles.has(role))
+      .sort();
     if (nestedCatalogRoles.length > 0) {
       result.set(systemId, nestedCatalogRoles);
     }
@@ -256,18 +317,8 @@ export async function observeDirectRoleDrift(
     return new Map();
   }
 
-  const entitlements = await trx
-    .selectFrom("entitlement")
-    .select(["external_ref"])
-    .where("system_id", "=", input.systemId)
-    .where("retired_at", "is", null)
-    .execute();
-  const catalogRoles = new Set<string>();
-  for (const entitlement of entitlements) {
-    for (const key of extractCatalogRoleKeys(entitlement.external_ref)) {
-      catalogRoles.add(key);
-    }
-  }
+  const carriers = await loadCatalogRoleCarriers(trx, input.systemId);
+  const catalogRoles = new Set(carriers.flatMap((carrier) => carrier.roles));
   if (catalogRoles.size === 0) {
     return new Map();
   }
@@ -301,7 +352,7 @@ export async function observeDirectRoleDrift(
     loadActiveAdminProtection(trx, input.now),
   ]);
 
-  const { defaultRoleKeys, compositeRolesByKey } = buildSnapshotRoleLookup(snapshotRoleRows);
+  const { defaultReachableKeys, compositeRolesByKey } = buildSnapshotRoleLookup(snapshotRoleRows);
 
   const parsedKeep = keycloakDirectRolesSchema.shape.keep.safeParse(input.directRoles?.keep ?? []);
   const keepSet = new Set<string>(
@@ -363,12 +414,13 @@ export async function observeDirectRoleDrift(
     const viaComposite: DirectRoleCompositeSource[] = [];
 
     for (const directRole of accountDirectRoles) {
-      if (defaultRoleKeys.has(directRole) || keepSet.has(directRole)) {
+      if (defaultReachableKeys.has(directRole) || keepSet.has(directRole)) {
         continue;
       }
       const isDirectCatalog = catalogRoles.has(directRole);
       const compositeChildren = (compositeRolesByKey.get(directRole) ?? []).filter(
-        (child) => catalogRoles.has(child) && !defaultRoleKeys.has(child) && !keepSet.has(child),
+        (child) =>
+          catalogRoles.has(child) && !defaultReachableKeys.has(child) && !keepSet.has(child),
       );
       if (!isDirectCatalog && compositeChildren.length === 0) {
         continue;

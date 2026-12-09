@@ -21,11 +21,13 @@ import {
   getConnectorSchema,
   isDriftAccountProtected,
   loadActiveAdminProtection,
+  loadCatalogRoleCarriers,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   type OutboxFailureInfo,
   type OutboxRegistry,
   parseDriftDetails,
+  resolveDirectRoleEffectiveMode,
   resolveEffectiveReconcileMode,
   snapshotGroupEnforceBlock,
   supportsTargetedDirectRoleRemoval,
@@ -217,11 +219,11 @@ export function registerResolveDriftHandler(
 
           if (requestedBy === null) {
             const systemCeiling = systemConfig?.reconcileCeiling ?? "observe";
-            const effective = resolveEffectiveReconcileMode({
-              entitlementMode: "enforce",
-              systemCeiling,
-              globalCeiling: deps.config.reconcileCeiling,
-            });
+            const effective = resolveDirectRoleEffectiveMode(
+              await loadCatalogRoleCarriers(trx, system.id),
+              parseDriftDetails(drift.details).catalogRoles ?? [],
+              { systemCeiling, globalCeiling: deps.config.reconcileCeiling },
+            );
             if (effective.mode !== "enforce") {
               await audit(
                 trx,

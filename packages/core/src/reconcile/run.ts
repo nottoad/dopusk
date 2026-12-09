@@ -29,7 +29,9 @@ import {
   type DirectRoleCompositeSource,
   type DirectRoleDriftDetails,
   type DirectRoleObservation,
+  loadCatalogRoleCarriers,
   observeDirectRoleDrift,
+  resolveDirectRoleEffectiveMode,
 } from "./direct-roles";
 import { groupEnforceBlock } from "./group-membership";
 import { normalizeReconcileMode, resolveEffectiveReconcileMode } from "./mode";
@@ -1082,6 +1084,7 @@ async function enqueueDirectRoleEnforceTasks(
   input: {
     outbox: OutboxService;
     system: { readonly id: string; readonly code: string; readonly name: string };
+    ceiling: ReconcileMode;
     clock: Clock;
     secretValues: readonly string[];
   },
@@ -1093,6 +1096,7 @@ async function enqueueDirectRoleEnforceTasks(
       "drift_event.id",
       "drift_event.external_account_id",
       "drift_event.last_error",
+      "drift_event.details",
       "external_account.person_id",
     ])
     .where("drift_event.resolved_at", "is", null)
@@ -1101,8 +1105,20 @@ async function enqueueDirectRoleEnforceTasks(
     .orderBy("drift_event.id", "asc")
     .execute();
 
-  const candidates = openDrifts.filter(
+  const withoutError = openDrifts.filter(
     (drift) => drift.last_error === null && drift.external_account_id !== null,
+  );
+  if (withoutError.length === 0) {
+    return 0;
+  }
+  const carriers = await loadCatalogRoleCarriers(trx, input.system.id);
+  const candidates = withoutError.filter(
+    (drift) =>
+      resolveDirectRoleEffectiveMode(
+        carriers,
+        parseDriftDetails(drift.details).catalogRoles ?? [],
+        { systemCeiling: input.ceiling },
+      ).mode === "enforce",
   );
   if (candidates.length === 0) {
     return 0;
@@ -1608,6 +1624,7 @@ export async function runSystemReconcile(
             enforced += await enqueueDirectRoleEnforceTasks(trx, {
               outbox: options.outbox,
               system,
+              ceiling: options.ceiling,
               clock: options.clock,
               secretValues,
             });

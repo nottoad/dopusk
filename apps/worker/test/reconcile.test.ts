@@ -1969,7 +1969,7 @@ describe("worker reconcile run after snapshot refresh", () => {
         code: "kc-rec-viewer",
         name: "KC Rec Viewer",
         external_ref: JSON.stringify({ object: "/kc-rec-viewer", realmRoles: ["app-viewer"] }),
-        reconcile_mode: "observe",
+        reconcile_mode: "enforce",
       })
       .execute();
 
