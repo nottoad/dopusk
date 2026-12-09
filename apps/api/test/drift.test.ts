@@ -1878,7 +1878,7 @@ describe("Drift & Reconcile HTTP API", () => {
         name: "KC Viewer Direct API",
         external_ref: JSON.stringify({
           object: "/kc-viewer-direct-api",
-          realmRoles: ["app-viewer", "default-roles-main"],
+          realmRoles: ["app-viewer", "default-roles-main", "ops-extra"],
           clientRoles: [{ client: "sample-app", role: "reader" }],
         }),
         reconcile_mode: "observe",
@@ -1912,7 +1912,7 @@ describe("Drift & Reconcile HTTP API", () => {
             scope: "realm",
             role: "ops-bundle",
             composite: true,
-            compositeRoles: ["client:sample-app:reader"],
+            compositeRoles: ["client:sample-app:reader", "realm:ops-extra"],
           }),
           seen_at: clock.now(),
         },
@@ -1966,11 +1966,11 @@ describe("Drift & Reconcile HTTP API", () => {
       account: { openExtraCount: 2 },
       directRoles: {
         roles: ["realm:app-viewer", "realm:ops-bundle"],
-        catalogRoles: ["client:sample-app:reader", "realm:app-viewer"],
+        catalogRoles: ["realm:app-viewer", "realm:ops-extra"],
         viaComposite: [
           {
             directRole: "realm:ops-bundle",
-            catalogRoles: ["client:sample-app:reader"],
+            catalogRoles: ["realm:ops-extra"],
           },
         ],
       },

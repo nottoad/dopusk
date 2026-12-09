@@ -262,10 +262,12 @@ export {
 export {
   type ActiveAdminProtection,
   loadActiveAdminProtection,
+  loadCatalogRoleCarriers,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   parseDriftDetails,
   recordStartupReconcileCeilings,
+  resolveDirectRoleEffectiveMode,
   resolveEffectiveReconcileMode,
   runSystemReconcile,
 } from "./reconcile";

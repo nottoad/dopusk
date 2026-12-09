@@ -4080,4 +4080,134 @@ describe("core drift read, accept, and account linking", () => {
       await Promise.all([enforceDb.destroy(), grantWorkerDb.destroy(), apiBoss.stop()]);
     }
   }, 30_000);
+
+  it("listDrift derives direct_role effectiveMode from the entitlements carrying the roles, not from the system ceiling alone", async () => {
+    const db = tdb.ownerDb;
+    const yaml = `${BASE_YAML}
+  - code: kc-direct-mode
+    name: KC Direct Mode
+    type: keycloak
+    connection:
+      baseUrl: https://idp-mode.example.com
+      realm: mode
+    secrets:
+      clientSecret: KC_DIRECT_MODE_SECRET
+    reconcileCeiling: enforce
+`;
+    const enforceConfig = loadConfig(BASE_ENV, { profile: "api", yaml });
+    const globalObserveConfig = loadConfig(
+      { ...BASE_ENV, DOPUSK_RECONCILE_CEILING: "observe" },
+      { profile: "api", yaml },
+    );
+
+    const system = await db
+      .insertInto("target_system")
+      .values({
+        code: "kc-direct-mode",
+        name: "KC Direct Mode",
+        connector_type: "keycloak",
+        mark: 0,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const run = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: system.id,
+        ceiling: "enforce",
+        status: "done",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const seedEntitlement = (input: {
+      code: string;
+      role: string;
+      reconcileMode: "off" | "observe" | "enforce";
+      managedBy?: "dopusk" | "leads";
+      retiredAt?: Date;
+    }) =>
+      db
+        .insertInto("entitlement")
+        .values({
+          system_id: system.id,
+          code: input.code,
+          name: input.code,
+          external_ref: JSON.stringify({ object: `/${input.code}`, realmRoles: [input.role] }),
+          reconcile_mode: input.reconcileMode,
+          managed_by: input.managedBy ?? "dopusk",
+          retired_at: input.retiredAt ?? null,
+        })
+        .execute();
+    const seedDirectRoleDrift = async (externalId: string, roles: readonly string[]) => {
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: system.id,
+          external_id: externalId,
+          login: externalId,
+          person_id: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const drift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: run.id,
+          entitlement_id: null,
+          kind: "direct_role",
+          external_account_id: account.id,
+          details: JSON.stringify({
+            directRoles: roles.map((role) => `realm:${role}`),
+            catalogRoles: roles.map((role) => `realm:${role}`),
+          }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(drift.id);
+    };
+
+    await seedEntitlement({ code: "ent-obs", role: "r-obs", reconcileMode: "observe" });
+    await seedEntitlement({
+      code: "ent-leads",
+      role: "r-leads",
+      reconcileMode: "observe",
+      managedBy: "leads",
+    });
+    await seedEntitlement({ code: "ent-enf", role: "r-enf", reconcileMode: "enforce" });
+    await seedEntitlement({ code: "ent-enf2", role: "r-enf2", reconcileMode: "enforce" });
+    await seedEntitlement({ code: "ent-off", role: "r-off", reconcileMode: "off" });
+    await seedEntitlement({
+      code: "ent-ret",
+      role: "r-ret",
+      reconcileMode: "enforce",
+      retiredAt: clock.now(),
+    });
+    const observeId = await seedDirectRoleDrift("u-dm-obs", ["r-obs"]);
+    const leadsId = await seedDirectRoleDrift("u-dm-leads", ["r-leads"]);
+    const enforceId = await seedDirectRoleDrift("u-dm-enf", ["r-enf"]);
+    const partialId = await seedDirectRoleDrift("u-dm-part", ["r-enf2", "r-off"]);
+    const retiredId = await seedDirectRoleDrift("u-dm-ret", ["r-ret"]);
+
+    const modes = async (config: AppConfig) => {
+      const listed = await listDrift(
+        tdb.appDb,
+        adminActor(),
+        { limit: 100, open: true, system: "kc-direct-mode" },
+        { config },
+      );
+      return new Map(listed.items.map((item) => [item.id, item.effectiveMode]));
+    };
+
+    const underEnforce = await modes(enforceConfig);
+    expect(underEnforce.get(observeId)).toBe("observe");
+    expect(underEnforce.get(leadsId)).toBe("observe");
+    expect(underEnforce.get(enforceId)).toBe("enforce");
+    expect(underEnforce.get(partialId)).toBe("off");
+    expect(underEnforce.get(retiredId)).toBe("off");
+
+    const underGlobalObserve = await modes(globalObserveConfig);
+    expect(underGlobalObserve.get(enforceId)).toBe("observe");
+  });
 });
