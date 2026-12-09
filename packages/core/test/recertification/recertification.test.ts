@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import type {
+  CreateRecertificationCampaignBody,
+  DecideRecertificationItemBody,
+} from "@dopusk/contract";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
@@ -6,15 +10,11 @@ import type { PgBoss } from "pg-boss";
 import type { UserActor } from "../../src/auth";
 import { createOutbox, type OutboxService } from "../../src/index";
 import {
-  type CreateRecertificationCampaignBody,
   cancelRecertificationCampaign,
   createRecertificationCampaign,
-  type DecideRecertificationItemBody,
   decideRecertificationItem,
   listRecertificationCampaigns,
   listRecertificationTasks,
-  RECERTIFICATION_SETTING_KEYS,
-  readRecertificationSettings,
   runRecertificationCheck,
 } from "../../src/recertification";
 
@@ -27,6 +27,8 @@ interface AuditEventRow {
   action: string;
   object_id: string | null;
   actor_id: string | null;
+  actor_kind: string;
+  actor_login: string;
   details: Record<string, unknown>;
 }
 
@@ -67,9 +69,9 @@ describe("owner recertification", () => {
     dueDays?: number;
   }): Promise<void> {
     const values = {
-      [RECERTIFICATION_SETTING_KEYS.enabled]: settings.enabled,
-      [RECERTIFICATION_SETTING_KEYS.periodDays]: settings.periodDays,
-      [RECERTIFICATION_SETTING_KEYS.dueDays]: settings.dueDays,
+      recertificationEnabled: settings.enabled,
+      recertificationPeriodDays: settings.periodDays,
+      recertificationDueDays: settings.dueDays,
     };
     for (const [key, value] of Object.entries(values)) {
       if (value === undefined) continue;
@@ -176,18 +178,25 @@ describe("owner recertification", () => {
       .where("grant_id", "=", grantId)
       .execute();
 
-  async function auditEvents(grantId: string): Promise<AuditEventRow[]> {
+  const auditEvents = (grantId: string) => objectEvents("access_grant", grantId);
+
+  async function objectEvents(
+    objectType: string,
+    objectId: string | number,
+  ): Promise<AuditEventRow[]> {
     const rows = await tdb.appDb
       .selectFrom("audit_event")
-      .select(["action", "object_id", "actor_id", "details"])
-      .where("object_type", "=", "access_grant")
-      .where("object_id", "=", grantId)
+      .select(["action", "object_id", "actor_id", "actor_kind", "actor_login", "details"])
+      .where("object_type", "=", objectType)
+      .where("object_id", "=", String(objectId))
       .orderBy("id")
       .execute();
     return rows.map((row) => ({
       action: row.action,
       object_id: row.object_id,
       actor_id: row.actor_id,
+      actor_kind: row.actor_kind,
+      actor_login: row.actor_login,
       details: isPlainRecord(row.details) ? row.details : {},
     }));
   }
@@ -292,7 +301,10 @@ describe("owner recertification", () => {
   });
 
   it("creates no campaign while recertification is disabled", async () => {
-    await expect(createCampaign("Q4", { kind: "all" })).rejects.toMatchObject({ code: "conflict" });
+    await expect(createCampaign("Q4", { kind: "all" })).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "recertification_disabled" },
+    });
     expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual({
       enabled: false,
       createdCampaignId: null,
@@ -300,6 +312,13 @@ describe("owner recertification", () => {
     expect(
       (await sql`SELECT count(*)::int AS count FROM recertification_campaign`.execute(tdb.appDb))
         .rows,
+    ).toEqual([{ count: 0 }]);
+    expect(
+      (
+        await sql`SELECT count(*)::int AS count FROM audit_event WHERE action LIKE 'recertification.%'`.execute(
+          tdb.appDb,
+        )
+      ).rows,
     ).toEqual([{ count: 0 }]);
   });
 
@@ -319,6 +338,22 @@ describe("owner recertification", () => {
     expect(await campaignGrantIds(firstId)).toEqual(
       [grantA, grantB, grantCoOwner, grantAdmin, grantX].sort(),
     );
+    expect(await objectEvents("recertification_campaign", firstId)).toEqual([
+      {
+        action: "recertification.campaign_created",
+        object_id: String(firstId),
+        actor_id: null,
+        actor_kind: "system",
+        actor_login: "system",
+        details: {
+          title: "2026-12-08",
+          scopeKind: "all",
+          dueAt: "2026-12-22T10:00:00.000Z",
+          itemCount: 5,
+          source: "periodic",
+        },
+      },
+    ]);
 
     const notCreated = { enabled: true, createdCampaignId: null };
     expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
@@ -340,18 +375,13 @@ describe("owner recertification", () => {
     expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
     clock.set(NOW);
 
-    await setSettings({ periodDays: 0 });
-    const defaults = { enabled: true, periodDays: 90, dueDays: 14 };
-    expect(await readRecertificationSettings(tdb.appDb)).toEqual(defaults);
-    // A value outside the contract limits falls back like an unreadable one.
-    await setSettings({ periodDays: 3651, dueDays: 366 });
-    expect(await readRecertificationSettings(tdb.appDb)).toEqual(defaults);
-    await setSettings({ periodDays: 3650, dueDays: 365 });
-    expect(await readRecertificationSettings(tdb.appDb)).toEqual({
-      enabled: true,
-      periodDays: 3650,
-      dueDays: 365,
+    // A stored value outside the contract limits fails the check instead of running on a default.
+    await setSettings({ periodDays: 3651 });
+    await expect(runRecertificationCheck(tdb.appDb, { clock })).rejects.toMatchObject({
+      code: "validation",
     });
+    await setSettings({ periodDays: 3650, dueDays: 365 });
+    expect(await runRecertificationCheck(tdb.appDb, { clock })).toEqual(notCreated);
     await setSettings({ periodDays: 90, dueDays: 14 });
   });
 
@@ -494,7 +524,7 @@ describe("owner recertification", () => {
     const adminOwn = await itemIdOf(campaign.id, grantAdmin);
     const itemA = await itemIdOf(campaign.id, grantA);
 
-    const ownAccess = { code: "forbidden", details: { reason: "own_account" } };
+    const ownAccess = { code: "forbidden", details: { reason: "recertification_own_access" } };
     await expect(decide(coOwner, own, { action: "confirm" })).rejects.toMatchObject(ownAccess);
     await expect(decide(admin, adminOwn, { action: "revoke" })).rejects.toMatchObject(ownAccess);
     const ownerRequired = { code: "forbidden", details: { reason: "owner_required" } };
@@ -543,16 +573,26 @@ describe("owner recertification", () => {
       createdAt: NOW,
     });
     expect(await grantRow(grantA)).toEqual({ status: "active", revoke_reason: null });
-    expect(await auditEvents(grantA)).toEqual([
+    expect(await auditEvents(grantA)).toEqual([]);
+    expect(await objectEvents("recertification_item", itemA)).toEqual([
       {
-        action: "request_item.decided",
-        object_id: grantA,
+        action: "recertification.item_decided",
+        object_id: String(itemA),
         actor_id: String(itemOwner.personId),
+        actor_kind: "user",
+        actor_login: "recert.item-owner",
         details: {
-          source: "recertification",
-          decision: "approved",
+          decision: "confirmed",
           campaignId: campaign.id,
-          recertificationItemId: itemA,
+          grantId: Number(grantA),
+          systemCode: "recert-sys",
+          systemName: "recert-sys",
+          entitlementId: Number(e1),
+          entitlementCode: "recert-e1",
+          entitlementName: "Access recert-e1",
+          personId: holderA.personId,
+          personLogin: "recert.holder.a",
+          personName: "Holder A",
           comment: "Still on the project",
         },
       },
@@ -622,21 +662,19 @@ describe("owner recertification", () => {
           recertificationItemId: itemB,
         }),
       ],
-      [
-        "request_item.decided",
-        {
-          source: "recertification",
-          decision: "rejected",
-          campaignId: campaign.id,
-          recertificationItemId: itemB,
-          comment: "Left the team",
-        },
-      ],
     ]);
-    expect((await auditEvents(grantB)).map((event) => event.actor_id)).toEqual([
-      String(sysOwner.personId),
-      String(sysOwner.personId),
-    ]);
+    expect(
+      (await objectEvents("recertification_item", itemB)).map((event) => [
+        event.action,
+        event.details.decision,
+        event.details.comment,
+      ]),
+    ).toEqual([["recertification.item_decided", "revoked", "Left the team"]]);
+    expect(
+      [...(await auditEvents(grantB)), ...(await objectEvents("recertification_item", itemB))].map(
+        (event) => event.actor_id,
+      ),
+    ).toEqual([String(sysOwner.personId), String(sysOwner.personId)]);
     clock.set(NOW);
   });
 
@@ -697,6 +735,7 @@ describe("owner recertification", () => {
 
     await expect(decide(itemOwner, item, { action: "revoke" })).rejects.toMatchObject({
       code: "conflict",
+      details: { reason: "recertification_peer_approval_required" },
     });
     expect(await grantRow(grantCoOwner)).toEqual({ status: "active", revoke_reason: null });
     expect(await outboxTasks(grantCoOwner)).toEqual([]);
@@ -785,7 +824,10 @@ describe("owner recertification", () => {
 
     await expect(
       cancelRecertificationCampaign(tdb.appDb, admin, campaign.id, { clock }),
-    ).rejects.toMatchObject({ code: "conflict", details: { reason: "already_resolved" } });
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "recertification_campaign_not_open" },
+    });
     await expect(
       cancelRecertificationCampaign(tdb.appDb, outsider, campaign.id, { clock }),
     ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
@@ -806,7 +848,7 @@ describe("owner recertification", () => {
     await cancelRecertificationCampaign(tdb.appDb, admin, skipped.id, { clock });
 
     const ownerRequired = { code: "forbidden", details: { reason: "owner_required" } };
-    const ownAccess = { code: "forbidden", details: { reason: "own_account" } };
+    const ownAccess = { code: "forbidden", details: { reason: "recertification_own_access" } };
     for (const campaignId of [decided.id, skipped.id]) {
       const itemA = await itemIdOf(campaignId, grantA);
       await expect(decide(outsider, itemA, { action: "confirm" })).rejects.toMatchObject(
@@ -911,5 +953,91 @@ describe("owner recertification", () => {
         })
       ).items.length,
     ).toBe(all.items.length);
+  });
+
+  it("records campaign events with the actor who caused them", async () => {
+    const entitlementId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: sysId,
+          code: "recert-events",
+          name: "Events access",
+          external_ref: JSON.stringify({ object: "group:recert-events" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const holder = await createPerson("recert.events.holder", "Events Holder");
+    const grant = await createGrant(holder.id, entitlementId);
+    const scope = { kind: "entitlement", entitlementId: Number(entitlementId) } as const;
+    const dueAt = "2026-12-22T10:00:00.000Z";
+
+    const first = await createCampaign("Events", scope);
+    const firstItem = await itemIdOf(first.id, grant);
+    expect(await objectEvents("recertification_campaign", first.id)).toEqual([
+      expect.objectContaining({
+        action: "recertification.campaign_created",
+        actor_id: String(admin.personId),
+        actor_kind: "user",
+        details: {
+          title: "Events",
+          scopeKind: "entitlement",
+          entitlementId: Number(entitlementId),
+          dueAt,
+          itemCount: 1,
+          source: "manual",
+        },
+      }),
+    ]);
+
+    // The last decision closes the campaign: the decider is the actor of the completion.
+    await decide(sysOwner, firstItem, { action: "confirm" });
+    expect(
+      (await objectEvents("recertification_campaign", first.id)).map((event) => [
+        event.action,
+        event.actor_id,
+        event.details,
+      ]),
+    ).toEqual([
+      ["recertification.campaign_created", String(admin.personId), expect.any(Object)],
+      [
+        "recertification.campaign_completed",
+        String(sysOwner.personId),
+        { title: "Events", total: 1, confirmed: 1, revoked: 0, skipped: 0 },
+      ],
+    ]);
+
+    const second = await createCampaign("Events cancelled", scope);
+    await cancelRecertificationCampaign(tdb.appDb, admin, second.id, { clock });
+    expect(
+      (await objectEvents("recertification_campaign", second.id)).map((event) => [
+        event.action,
+        event.actor_id,
+        event.details,
+      ]),
+    ).toEqual([
+      ["recertification.campaign_created", String(admin.personId), expect.any(Object)],
+      [
+        "recertification.campaign_cancelled",
+        String(admin.personId),
+        { title: "Events cancelled", skippedItems: 1 },
+      ],
+    ]);
+
+    // A campaign without access to review is closed at once and says so.
+    const empty = await createCampaign("Nothing to review", {
+      kind: "entitlement",
+      entitlementId: Number(emptyEntitlementId),
+    });
+    expect(
+      (await objectEvents("recertification_campaign", empty.id)).map((event) => [
+        event.action,
+        event.details.itemCount ?? event.details.total,
+      ]),
+    ).toEqual([
+      ["recertification.campaign_created", 0],
+      ["recertification.campaign_completed", 0],
+    ]);
   });
 });

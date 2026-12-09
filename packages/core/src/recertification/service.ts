@@ -1,21 +1,31 @@
 import { systemClock } from "@dopusk/config";
-import type { GrantStatus, PersonSummary, SystemSummaryRef } from "@dopusk/contract";
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@dopusk/contract";
-import type { DB, DopuskDatabase, Person } from "@dopusk/db";
 import {
-  type ExpressionBuilder,
-  type Generated,
-  type Kysely,
-  type Nullable,
-  sql,
-  type Transaction,
-} from "kysely";
+  type CreateRecertificationCampaignBody,
+  DEFAULT_LIST_LIMIT,
+  type DecideRecertificationItemBody,
+  grantStatusSchema,
+  MAX_LIST_LIMIT,
+  MAX_RECERTIFICATION_NOTE_LENGTH,
+  MAX_RECERTIFICATION_TITLE_LENGTH,
+  type RecertificationCampaign,
+  type RecertificationCampaignsQuery,
+  type RecertificationDecision,
+  type RecertificationItem,
+  type RecertificationItemStatus,
+  type RecertificationTasksQuery,
+  recertificationCampaignStatusSchema,
+  recertificationItemStatusSchema,
+} from "@dopusk/contract";
+import type { DB, DopuskDatabase, Person } from "@dopusk/db";
+import { type ExpressionBuilder, type Nullable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
   type AuditLogger,
+  type AuditReceipt,
   audit,
+  auditedTransaction,
   discardTransactionAuditLogs,
   flushTransactionAuditLogs,
   type RecordAuditInput,
@@ -34,178 +44,16 @@ import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { ListPage } from "../list";
 import type { OutboxService } from "../outbox";
 import { requireUser, toPersonSummary } from "../requests/common";
-
-// TEMP(Part 2: wire @dopusk/contract before merge to main, #19): the contract entry does not re-export
-// schemas/recertification yet, so the wire types are declared here with the same shape. Replace this
-// block with imports of the contract types.
-export type RecertificationScopeKind = "all" | "system" | "entitlement";
-export type RecertificationCampaignStatus = "open" | "completed" | "cancelled";
-export type RecertificationItemStatus = "pending" | "confirmed" | "revoked" | "skipped";
-export type RecertificationDecision = "confirm" | "revoke";
-
-export type RecertificationCampaignScopeSubject =
-  | { kind: "all" }
-  | { kind: "system"; systemId: number }
-  | { kind: "entitlement"; entitlementId: number };
-
-export type RecertificationCampaignScope =
-  | { kind: "all" }
-  | { kind: "system"; systemId: number; systemCode: string; systemName: string }
-  | {
-      kind: "entitlement";
-      entitlementId: number;
-      entitlementCode: string;
-      entitlementName: string;
-      systemId: number;
-      systemCode: string;
-      systemName: string;
-    };
-
-export interface RecertificationPersonRef {
-  id: number;
-  login: string;
-  fullName: string;
-}
-
-export interface RecertificationCampaignCounts {
-  total: number;
-  pending: number;
-  confirmed: number;
-  revoked: number;
-  skipped: number;
-}
-
-export interface RecertificationCampaign {
-  id: number;
-  title: string;
-  scope: RecertificationCampaignScope;
-  status: RecertificationCampaignStatus;
-  dueAt: string;
-  createdBy?: RecertificationPersonRef;
-  createdAt: string;
-  completedAt?: string;
-  cancelledAt?: string;
-  counts: RecertificationCampaignCounts;
-}
-
-export interface RecertificationItem {
-  id: number;
-  campaignId: number;
-  campaignTitle: string;
-  campaignDueAt: string;
-  status: RecertificationItemStatus;
-  grant: {
-    id: number;
-    status: GrantStatus;
-    level?: string;
-    validFrom: string;
-    expiresAt?: string;
-  };
-  person: PersonSummary;
-  entitlement: { id: number; code: string; name: string };
-  system: SystemSummaryRef & { id: number };
-  decidedBy?: RecertificationPersonRef;
-  decidedAt?: string;
-  decisionNote?: string;
-  createdAt: string;
-}
-
-export interface CreateRecertificationCampaignBody {
-  title: string;
-  scope: RecertificationCampaignScopeSubject;
-  dueAt?: string;
-}
-
-export interface DecideRecertificationItemBody {
-  action: RecertificationDecision;
-  note?: string;
-}
-
-export interface RecertificationCampaignsQuery {
-  limit?: number;
-  cursor?: string;
-  status?: RecertificationCampaignStatus;
-  scopeKind?: RecertificationScopeKind;
-  systemId?: number;
-  entitlementId?: number;
-}
-
-export interface RecertificationTasksQuery {
-  limit?: number;
-  cursor?: string;
-  status?: RecertificationItemStatus;
-  campaignId?: number;
-}
-// End of the TEMP block: contract types.
-
-// TEMP(Part 2: wire @dopusk/contract before merge to main, #19): the limits are copies of
-// MAX_RECERTIFICATION_TITLE_LENGTH, MAX_RECERTIFICATION_NOTE_LENGTH, MAX_RECERTIFICATION_PERIOD_DAYS
-// and MAX_RECERTIFICATION_DUE_DAYS.
-const MAX_TITLE_LENGTH = 200;
-const MAX_NOTE_LENGTH = 1000;
-const MAX_PERIOD_DAYS = 3650;
-const MAX_DUE_DAYS = 365;
+import { getSettings } from "../settings";
 
 const DAY_MS = 86_400_000;
-const MAX_EXTENSION_BUSY_ATTEMPTS = 3;
+const MAX_EXTENSION_BUSY_TRIES = 3;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
-export const RECERTIFICATION_SETTING_KEYS = {
-  enabled: "recertificationEnabled",
-  periodDays: "recertificationPeriodDays",
-  dueDays: "recertificationDueDays",
-} as const;
-
-export const DEFAULT_RECERTIFICATION_SETTINGS = {
-  enabled: false,
-  periodDays: 90,
-  dueDays: 14,
-} as const;
-
-export interface RecertificationSettings {
-  enabled: boolean;
-  periodDays: number;
-  dueDays: number;
-}
-
-// TEMP(Part 2: regenerate packages/db/src/generated.ts before merge to main, #19): the two tables of
-// migration 031 are declared here until the generated DB interface knows them.
-interface RecertificationCampaignTable {
-  id: Generated<string>;
-  title: string;
-  scope_kind: RecertificationScopeKind;
-  system_id: string | null;
-  entitlement_id: string | null;
-  status: RecertificationCampaignStatus;
-  due_at: Date;
-  created_by_person_id: string | null;
-  created_at: Generated<Date>;
-  completed_at: Date | null;
-  cancelled_at: Date | null;
-}
-
-interface RecertificationItemTable {
-  id: Generated<string>;
-  campaign_id: string;
-  grant_id: string;
-  person_id: string;
-  entitlement_id: string;
-  status: RecertificationItemStatus;
-  decided_by_person_id: string | null;
-  decided_at: Date | null;
-  decision_note: string | null;
-  created_at: Generated<Date>;
-}
-
-interface RecertificationDatabase extends DB {
-  recertification_campaign: RecertificationCampaignTable;
-  recertification_item: RecertificationItemTable;
-}
-
-type RecertTrx = Transaction<RecertificationDatabase>;
-type RecertDb = Kysely<RecertificationDatabase> | RecertTrx;
+type RecertDb = DopuskDatabase | Transaction<DB>;
 type ItemEb = ExpressionBuilder<
-  RecertificationDatabase & { holder: Person } & { decider: Nullable<Person> },
+  DB & { holder: Person } & { decider: Nullable<Person> },
   | "recertification_item"
   | "access_grant"
   | "entitlement"
@@ -214,10 +62,6 @@ type ItemEb = ExpressionBuilder<
   | "recertification_campaign"
   | "decider"
 >;
-
-function recertificationDb(db: DopuskDatabase): Kysely<RecertificationDatabase> {
-  return db as Kysely<RecertificationDatabase>;
-}
 
 export interface RecertificationOptions {
   clock?: Clock;
@@ -236,46 +80,14 @@ export interface RecertificationRunResult {
   createdCampaignId: number | null;
 }
 
-// TEMP(Part 2: wire @dopusk/contract before merge to main, #19): parse each key with
-// recertificationEnabledSchema, recertificationPeriodDaysSchema and recertificationDueDaysSchema.
-export async function readRecertificationSettings(
-  db: DopuskDatabase | Transaction<DB>,
-): Promise<RecertificationSettings> {
-  const rows = await db
-    .selectFrom("setting")
-    .select(["key", "value"])
-    .where("key", "in", Object.values(RECERTIFICATION_SETTING_KEYS))
-    .execute();
-  const values = new Map(rows.map((row) => [row.key, row.value]));
-  return {
-    enabled: values.get(RECERTIFICATION_SETTING_KEYS.enabled) === true,
-    periodDays: positiveDays(
-      values.get(RECERTIFICATION_SETTING_KEYS.periodDays),
-      DEFAULT_RECERTIFICATION_SETTINGS.periodDays,
-      MAX_PERIOD_DAYS,
-    ),
-    dueDays: positiveDays(
-      values.get(RECERTIFICATION_SETTING_KEYS.dueDays),
-      DEFAULT_RECERTIFICATION_SETTINGS.dueDays,
-      MAX_DUE_DAYS,
-    ),
-  };
-}
-
-function positiveDays(value: unknown, fallback: number, max: number): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max
-    ? value
-    : fallback;
-}
-
-// A transaction that flushes its audit events after commit, as auditedTransaction does. Campaign
-// events have no catalog action yet, so an audit receipt is not required here.
+// A transaction that flushes its audit events after commit, as auditedTransaction does. A skipped
+// decision and a check that finds nothing to do record no event, which auditedTransaction refuses.
 async function inTransaction<T>(
-  db: RecertDb,
+  db: DopuskDatabase,
   logger: AuditLogger | undefined,
-  fn: (trx: RecertTrx) => Promise<T>,
+  fn: (trx: Transaction<DB>) => Promise<T>,
 ): Promise<T> {
-  let used: RecertTrx | undefined;
+  let used: Transaction<DB> | undefined;
   try {
     const result = await db.transaction().execute(async (trx) => {
       used = trx;
@@ -304,9 +116,11 @@ function normalizeId(id: number, subject: string): string {
 
 function normalizeTitle(raw: string): string {
   const title = raw.trim();
-  if (title.length === 0 || title.length > MAX_TITLE_LENGTH) {
+  if (title.length === 0 || title.length > MAX_RECERTIFICATION_TITLE_LENGTH) {
     throw new AppError("validation", "Invalid campaign title", {
-      issues: [{ path: "title", message: `Expected 1 to ${MAX_TITLE_LENGTH} characters` }],
+      issues: [
+        { path: "title", message: `Expected 1 to ${MAX_RECERTIFICATION_TITLE_LENGTH} characters` },
+      ],
     });
   }
   return title;
@@ -314,9 +128,11 @@ function normalizeTitle(raw: string): string {
 
 function normalizeNote(raw: string | undefined): string | undefined {
   const note = raw?.trim();
-  if (note !== undefined && note.length > MAX_NOTE_LENGTH) {
+  if (note !== undefined && note.length > MAX_RECERTIFICATION_NOTE_LENGTH) {
     throw new AppError("validation", "Invalid decision note", {
-      issues: [{ path: "note", message: `Expected at most ${MAX_NOTE_LENGTH} characters` }],
+      issues: [
+        { path: "note", message: `Expected at most ${MAX_RECERTIFICATION_NOTE_LENGTH} characters` },
+      ],
     });
   }
   return note ? note : undefined;
@@ -362,7 +178,11 @@ interface CampaignDraft {
   createdByPersonId: string | null;
 }
 
-async function insertCampaign(trx: RecertTrx, draft: CampaignDraft, now: Date): Promise<string> {
+async function insertCampaign(
+  trx: Transaction<DB>,
+  draft: CampaignDraft,
+  now: Date,
+): Promise<{ id: string; itemCount: number }> {
   const campaign = await trx
     .insertInto("recertification_campaign")
     .values({
@@ -379,7 +199,7 @@ async function insertCampaign(trx: RecertTrx, draft: CampaignDraft, now: Date): 
     .executeTakeFirstOrThrow();
   const campaignId = campaign.id;
 
-  await trx
+  const inserted = await trx
     .insertInto("recertification_item")
     .columns(["campaign_id", "grant_id", "person_id", "entitlement_id", "created_at"])
     .expression((eb) => {
@@ -401,7 +221,30 @@ async function insertCampaign(trx: RecertTrx, draft: CampaignDraft, now: Date): 
       ]);
     })
     .execute();
-  return campaignId;
+  return { id: campaignId, itemCount: Number(inserted[0]?.numInsertedOrUpdatedRows ?? 0) };
+}
+
+function recordCampaignCreated(
+  record: (input: RecordAuditInput) => Promise<AuditReceipt>,
+  campaign: { id: string; itemCount: number },
+  draft: CampaignDraft,
+): Promise<AuditReceipt> {
+  return record({
+    action: AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CREATED,
+    objectType: AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
+    objectId: Number(campaign.id),
+    details: {
+      title: draft.title,
+      scopeKind: draft.scope.kind,
+      ...(draft.scope.kind === "system" ? { systemId: Number(draft.scope.systemId) } : {}),
+      ...(draft.scope.kind === "entitlement"
+        ? { entitlementId: Number(draft.scope.entitlementId) }
+        : {}),
+      dueAt: draft.dueAt.toISOString(),
+      itemCount: campaign.itemCount,
+      source: draft.createdByPersonId === null ? "periodic" : "manual",
+    },
+  });
 }
 
 const CAMPAIGN_COLUMNS = [
@@ -452,8 +295,8 @@ type CampaignRow = Awaited<ReturnType<typeof fetchCampaign>>;
 async function loadCounts(
   db: RecertDb,
   campaignIds: readonly string[],
-): Promise<Map<string, RecertificationCampaignCounts>> {
-  const counts = new Map<string, RecertificationCampaignCounts>();
+): Promise<Map<string, RecertificationCampaign["counts"]>> {
+  const counts = new Map<string, RecertificationCampaign["counts"]>();
   for (const campaignId of campaignIds) {
     counts.set(campaignId, { total: 0, pending: 0, confirmed: 0, revoked: 0, skipped: 0 });
   }
@@ -468,26 +311,22 @@ async function loadCounts(
     .execute();
   for (const row of rows) {
     const entry = counts.get(row.campaign_id);
-    if (entry && isItemStatus(row.status)) {
+    if (entry) {
       entry.total += Number(row.count);
-      entry[row.status] = Number(row.count);
+      entry[recertificationItemStatusSchema.parse(row.status)] = Number(row.count);
     }
   }
   return counts;
 }
 
-function isItemStatus(value: string): value is RecertificationItemStatus {
-  return value === "pending" || value === "confirmed" || value === "revoked" || value === "skipped";
-}
-
 function toCampaign(
   row: CampaignRow,
-  counts: RecertificationCampaignCounts | undefined,
+  counts: RecertificationCampaign["counts"] | undefined,
 ): RecertificationCampaign {
   const base = {
     id: Number(row.id),
     title: row.title,
-    status: row.status,
+    status: recertificationCampaignStatusSchema.parse(row.status),
     dueAt: row.due_at.toISOString(),
     createdAt: row.created_at.toISOString(),
     ...(row.completed_at !== null ? { completedAt: row.completed_at.toISOString() } : {}),
@@ -536,8 +375,13 @@ async function loadCampaign(db: RecertDb, campaignId: string): Promise<Recertifi
   return toCampaign(row, (await loadCounts(db, [campaignId])).get(campaignId));
 }
 
-async function completeIfDecided(trx: RecertTrx, campaignId: string, now: Date): Promise<void> {
-  await trx
+async function completeIfDecided(
+  trx: Transaction<DB>,
+  campaignId: string,
+  now: Date,
+  record: (input: RecordAuditInput) => Promise<AuditReceipt>,
+): Promise<AuditReceipt | undefined> {
+  const completed = await trx
     .updateTable("recertification_campaign")
     .set({ status: "completed", completed_at: now })
     .where("id", "=", campaignId)
@@ -553,10 +397,24 @@ async function completeIfDecided(trx: RecertTrx, campaignId: string, now: Date):
         ),
       ),
     )
-    .execute();
-  // TEMP(Part 2: AUDIT_ACTION before merge to main, #19): the audit catalog has no campaign action
-  // yet. Record `recertification.campaign_completed` on `recertification_campaign` with the counts
-  // here once schemas/audit.ts exports it.
+    .returning("title")
+    .executeTakeFirst();
+  if (!completed) {
+    return undefined;
+  }
+  const counts = (await loadCounts(trx, [campaignId])).get(campaignId);
+  return record({
+    action: AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_COMPLETED,
+    objectType: AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
+    objectId: Number(campaignId),
+    details: {
+      title: completed.title,
+      total: counts?.total ?? 0,
+      confirmed: counts?.confirmed ?? 0,
+      revoked: counts?.revoked ?? 0,
+      skipped: counts?.skipped ?? 0,
+    },
+  });
 }
 
 const ITEM_COLUMNS = [
@@ -623,10 +481,10 @@ function toItem(row: ItemRow): RecertificationItem {
     campaignId: Number(row.campaign_id),
     campaignTitle: row.campaign_title,
     campaignDueAt: row.campaign_due_at.toISOString(),
-    status: row.status,
+    status: recertificationItemStatusSchema.parse(row.status),
     grant: {
       id: Number(row.grant_id),
-      status: row.grant_status as GrantStatus,
+      status: grantStatusSchema.parse(row.grant_status),
       ...(row.grant_level !== null ? { level: row.grant_level } : {}),
       validFrom: row.grant_valid_from.toISOString(),
       ...(row.grant_expires_at !== null ? { expiresAt: row.grant_expires_at.toISOString() } : {}),
@@ -708,66 +566,73 @@ export async function createRecertificationCampaign(
   const admin = requireAdmin(actor);
   const title = normalizeTitle(body.title);
   const clock = options.clock ?? systemClock;
-  const recert = recertificationDb(db);
 
-  return inTransaction(recert, options.logger, async (trx) => {
-    const now = clock.now();
-    const settings = await readRecertificationSettings(trx);
-    if (!settings.enabled) {
-      // TEMP(Part 2: REJECTION_REASONS before merge to main, #19): report the dedicated
-      // `recertification_disabled` reason once common.ts lists it.
-      throw new AppError("conflict", "Recertification is disabled in the settings");
-    }
-    const dueAt =
-      body.dueAt === undefined
-        ? new Date(now.getTime() + settings.dueDays * DAY_MS)
-        : new Date(body.dueAt);
-    if (Number.isNaN(dueAt.getTime()) || dueAt.getTime() <= now.getTime()) {
-      throw new AppError("validation", "Invalid campaign due date", {
-        issues: [{ path: "dueAt", message: "Expected a future moment" }],
-      });
-    }
-
-    let scope: CampaignScope;
-    if (body.scope?.kind === "system") {
-      const system = await trx
-        .selectFrom("target_system")
-        .select("id")
-        .where("id", "=", normalizeId(body.scope.systemId, "system"))
-        .executeTakeFirst();
-      if (!system) {
-        throw new AppError("not_found", "Target system not found");
+  return auditedTransaction(
+    db,
+    {
+      actor: admin,
+      clock,
+      correlationId: options.correlationId,
+      logger: options.logger,
+      secretValues: options.secretValues,
+    },
+    async ({ trx, audit: record }) => {
+      const now = clock.now();
+      const settings = await getSettings(trx);
+      if (!settings.recertificationEnabled) {
+        throw new AppError("conflict", "Recertification is disabled in the settings", {
+          reason: "recertification_disabled",
+        });
       }
-      scope = { kind: "system", systemId: system.id };
-    } else if (body.scope?.kind === "entitlement") {
-      const entitlement = await trx
-        .selectFrom("entitlement")
-        .select("id")
-        .where("id", "=", normalizeId(body.scope.entitlementId, "entitlement"))
-        .executeTakeFirst();
-      if (!entitlement) {
-        throw new AppError("not_found", "Entitlement not found");
+      const dueAt =
+        body.dueAt === undefined
+          ? new Date(now.getTime() + settings.recertificationDueDays * DAY_MS)
+          : new Date(body.dueAt);
+      if (Number.isNaN(dueAt.getTime()) || dueAt.getTime() <= now.getTime()) {
+        throw new AppError("validation", "Invalid campaign due date", {
+          issues: [{ path: "dueAt", message: "Expected a future moment" }],
+        });
       }
-      scope = { kind: "entitlement", entitlementId: entitlement.id };
-    } else if (body.scope?.kind === "all") {
-      scope = { kind: "all" };
-    } else {
-      throw new AppError("validation", "Invalid campaign scope", {
-        issues: [{ path: "scope.kind", message: "Expected all, system or entitlement" }],
-      });
-    }
 
-    const campaignId = await insertCampaign(
-      trx,
-      { title, scope, dueAt, createdByPersonId: String(admin.personId) },
-      now,
-    );
-    // TEMP(Part 2: AUDIT_ACTION before merge to main, #19): the audit catalog has no campaign action
-    // yet. Record `recertification.campaign_created` on `recertification_campaign` with the scope,
-    // due date and item count here once schemas/audit.ts exports it.
-    await completeIfDecided(trx, campaignId, now);
-    return loadCampaign(trx, campaignId);
-  });
+      let scope: CampaignScope;
+      if (body.scope?.kind === "system") {
+        const system = await trx
+          .selectFrom("target_system")
+          .select("id")
+          .where("id", "=", normalizeId(body.scope.systemId, "system"))
+          .executeTakeFirst();
+        if (!system) {
+          throw new AppError("not_found", "Target system not found");
+        }
+        scope = { kind: "system", systemId: system.id };
+      } else if (body.scope?.kind === "entitlement") {
+        const entitlement = await trx
+          .selectFrom("entitlement")
+          .select("id")
+          .where("id", "=", normalizeId(body.scope.entitlementId, "entitlement"))
+          .executeTakeFirst();
+        if (!entitlement) {
+          throw new AppError("not_found", "Entitlement not found");
+        }
+        scope = { kind: "entitlement", entitlementId: entitlement.id };
+      } else if (body.scope?.kind === "all") {
+        scope = { kind: "all" };
+      } else {
+        throw new AppError("validation", "Invalid campaign scope", {
+          issues: [{ path: "scope.kind", message: "Expected all, system or entitlement" }],
+        });
+      }
+
+      const draft = { title, scope, dueAt, createdByPersonId: String(admin.personId) };
+      const campaign = await insertCampaign(trx, draft, now);
+      const created = await recordCampaignCreated(record, campaign, draft);
+      const completed = await completeIfDecided(trx, campaign.id, now, record);
+      return {
+        result: await loadCampaign(trx, campaign.id),
+        audits: completed ? [created, completed] : [created],
+      };
+    },
+  );
 }
 
 export async function listRecertificationCampaigns(
@@ -778,9 +643,8 @@ export async function listRecertificationCampaigns(
   requireAdmin(actor);
   const limit = pageLimit(query.limit);
   const afterId = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  const recert = recertificationDb(db);
 
-  let rows = campaignSource(recert).select(CAMPAIGN_COLUMNS);
+  let rows = campaignSource(db).select(CAMPAIGN_COLUMNS);
   if (query.status !== undefined) {
     rows = rows.where("recertification_campaign.status", "=", query.status);
   }
@@ -803,7 +667,7 @@ export async function listRecertificationCampaigns(
   const hasMore = page.length > limit;
   const items = hasMore ? page.slice(0, limit) : page;
   const counts = await loadCounts(
-    recert,
+    db,
     items.map((row) => row.id),
   );
   const last = items.at(-1);
@@ -822,9 +686,8 @@ export async function listRecertificationTasks(
   const user = requireUser(actor);
   const limit = pageLimit(query.limit);
   const afterId = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  const recert = recertificationDb(db);
 
-  let rows = itemSource(recert)
+  let rows = itemSource(db)
     .select(ITEM_COLUMNS)
     .where((eb) =>
       deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }),
@@ -863,7 +726,9 @@ function itemNotFound(): AppError {
 }
 
 function ownAccess(): AppError {
-  return new AppError("forbidden", "Nobody decides their own access", { reason: "own_account" });
+  return new AppError("forbidden", "Nobody decides their own access", {
+    reason: "recertification_own_access",
+  });
 }
 
 function ownerRequired(): AppError {
@@ -873,15 +738,13 @@ function ownerRequired(): AppError {
 }
 
 function campaignClosed(): AppError {
-  // TEMP(Part 2: REJECTION_REASONS before merge to main, #19): report the dedicated
-  // `recertification_campaign_not_open` reason once common.ts lists it.
   return new AppError("conflict", "Recertification campaign is already closed", {
-    reason: "already_resolved",
+    reason: "recertification_campaign_not_open",
   });
 }
 
 async function decideOnce(
-  db: Kysely<RecertificationDatabase>,
+  db: DopuskDatabase,
   user: UserActor,
   itemId: string,
   action: RecertificationDecision,
@@ -957,11 +820,10 @@ async function decideOnce(
           )
         ).peerApproval
       ) {
-        // TEMP(Part 2: REJECTION_REASONS before merge to main, #19): report the dedicated
-        // `recertification_peer_approval_required` reason once common.ts lists it.
         throw new AppError(
           "conflict",
           "A co-owner's access is revoked through a peer revocation request",
+          { reason: "recertification_peer_approval_required" },
         );
       }
       await trx
@@ -1029,23 +891,27 @@ async function decideOnce(
       .where("id", "=", itemId)
       .execute();
     if (decided) {
-      // TEMP(Part 2: AUDIT_ACTION before merge to main, #19): the audit catalog has no recertification
-      // action yet, so the decision is recorded with the existing decision action. Record
-      // `recertification.item_decided` on `recertification_item` once schemas/audit.ts exports it.
       await record({
-        action: AUDIT_ACTION.DECISION_RECORDED,
-        objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-        objectId: Number(row.grant_id),
+        action: AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED,
+        objectType: AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM,
+        objectId: Number(itemId),
         details: {
-          source: "recertification",
-          decision: status === "confirmed" ? "approved" : "rejected",
+          decision: status,
           campaignId: Number(campaign.id),
-          recertificationItemId: Number(itemId),
+          grantId: Number(row.grant_id),
+          systemCode: row.system_code,
+          systemName: row.system_name,
+          entitlementId: Number(row.entitlement_id),
+          entitlementCode: row.entitlement_code,
+          entitlementName: row.entitlement_name,
+          personId: Number(row.holder_id),
+          personLogin: row.holder_login,
+          personName: row.holder_full_name,
           ...(note !== undefined ? { comment: note } : {}),
         },
       });
     }
-    await completeIfDecided(trx, campaign.id, now);
+    await completeIfDecided(trx, campaign.id, now, record);
     return toItem(await fetchItem(trx, itemId));
   });
 }
@@ -1066,20 +932,19 @@ export async function decideRecertificationItem(
     });
   }
   const note = normalizeNote(body.note);
-  const recert = recertificationDb(db);
 
   // A pending extension held by a concurrent decision rolls the decision back, like a revocation.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await decideOnce(recert, user, id, body.action, note, options);
+      return await decideOnce(db, user, id, body.action, note, options);
     } catch (error) {
       if (!(error instanceof ExtensionBusyError)) {
         throw error;
       }
-      if (attempt >= MAX_EXTENSION_BUSY_ATTEMPTS) {
+      if (attempt >= MAX_EXTENSION_BUSY_TRIES) {
         throw new AppError("conflict", "A pending extension of the grant is being decided");
       }
-      await waitForExtensionHolders(recert, error);
+      await waitForExtensionHolders(db, error);
     }
   }
 }
@@ -1090,41 +955,54 @@ export async function cancelRecertificationCampaign(
   campaignId: number,
   options: RecertificationOptions = {},
 ): Promise<RecertificationCampaign> {
-  requireAdmin(actor);
+  const admin = requireAdmin(actor);
   const id = normalizeId(campaignId, "recertification campaign");
   const clock = options.clock ?? systemClock;
-  const recert = recertificationDb(db);
 
-  return inTransaction(recert, options.logger, async (trx) => {
-    const campaign = await trx
-      .selectFrom("recertification_campaign")
-      .select("status")
-      .where("id", "=", id)
-      .forUpdate()
-      .executeTakeFirst();
-    if (!campaign) {
-      throw new AppError("not_found", "Recertification campaign not found");
-    }
-    if (campaign.status !== "open") {
-      throw campaignClosed();
-    }
-    const now = clock.now();
-    await trx
-      .updateTable("recertification_campaign")
-      .set({ status: "cancelled", cancelled_at: now })
-      .where("id", "=", id)
-      .execute();
-    await trx
-      .updateTable("recertification_item")
-      .set({ status: "skipped", decided_at: now })
-      .where("campaign_id", "=", id)
-      .where("status", "=", "pending")
-      .execute();
-    // TEMP(Part 2: AUDIT_ACTION before merge to main, #19): the audit catalog has no campaign action
-    // yet. Record `recertification.campaign_cancelled` on `recertification_campaign` with the number
-    // of skipped items here once schemas/audit.ts exports it.
-    return loadCampaign(trx, id);
-  });
+  return auditedTransaction(
+    db,
+    {
+      actor: admin,
+      clock,
+      correlationId: options.correlationId,
+      logger: options.logger,
+      secretValues: options.secretValues,
+    },
+    async ({ trx, audit: record }) => {
+      const campaign = await trx
+        .selectFrom("recertification_campaign")
+        .select(["status", "title"])
+        .where("id", "=", id)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!campaign) {
+        throw new AppError("not_found", "Recertification campaign not found");
+      }
+      if (campaign.status !== "open") {
+        throw campaignClosed();
+      }
+      const now = clock.now();
+      await trx
+        .updateTable("recertification_campaign")
+        .set({ status: "cancelled", cancelled_at: now })
+        .where("id", "=", id)
+        .execute();
+      const skipped = await trx
+        .updateTable("recertification_item")
+        .set({ status: "skipped", decided_at: now })
+        .where("campaign_id", "=", id)
+        .where("status", "=", "pending")
+        .returning("id")
+        .execute();
+      const cancelled = await record({
+        action: AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CANCELLED,
+        objectType: AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
+        objectId: Number(id),
+        details: { title: campaign.title, skippedItems: skipped.length },
+      });
+      return { result: await loadCampaign(trx, id), audit: cancelled };
+    },
+  );
 }
 
 export async function runRecertificationCheck(
@@ -1132,14 +1010,14 @@ export async function runRecertificationCheck(
   options: RecertificationOptions = {},
 ): Promise<RecertificationRunResult> {
   const clock = options.clock ?? systemClock;
-  const recert = recertificationDb(db);
+  const correlationId = options.correlationId ?? crypto.randomUUID();
 
-  return inTransaction(recert, options.logger, async (trx) => {
+  return inTransaction(db, options.logger, async (trx) => {
     // One campaign per period, also when two workers run the check together.
     await sql`SELECT pg_advisory_xact_lock(hashtext('dopusk.recertification'))`.execute(trx);
     const now = clock.now();
-    const settings = await readRecertificationSettings(trx);
-    if (!settings.enabled) {
+    const settings = await getSettings(trx);
+    if (!settings.recertificationEnabled) {
       return { enabled: false, createdCampaignId: null };
     }
     const last = await trx
@@ -1149,7 +1027,11 @@ export async function runRecertificationCheck(
       .where((eb) =>
         eb.or([
           eb("status", "=", "open"),
-          eb("created_at", ">", new Date(now.getTime() - settings.periodDays * DAY_MS)),
+          eb(
+            "created_at",
+            ">",
+            new Date(now.getTime() - settings.recertificationPeriodDays * DAY_MS),
+          ),
         ]),
       )
       .limit(1)
@@ -1157,20 +1039,17 @@ export async function runRecertificationCheck(
     if (last) {
       return { enabled: true, createdCampaignId: null };
     }
-    const campaignId = await insertCampaign(
-      trx,
-      {
-        title: now.toISOString().slice(0, 10),
-        scope: { kind: "all" },
-        dueAt: new Date(now.getTime() + settings.dueDays * DAY_MS),
-        createdByPersonId: null,
-      },
-      now,
-    );
-    // TEMP(Part 2: AUDIT_ACTION before merge to main, #19): the audit catalog has no campaign action
-    // yet. Record `recertification.campaign_created` by the system actor on
-    // `recertification_campaign` with the due date and item count here once schemas/audit.ts exports it.
-    await completeIfDecided(trx, campaignId, now);
-    return { enabled: true, createdCampaignId: Number(campaignId) };
+    const record = (input: RecordAuditInput) =>
+      audit(trx, SYSTEM_ACTOR, input, { clock, correlationId, secretValues: options.secretValues });
+    const draft = {
+      title: now.toISOString().slice(0, 10),
+      scope: { kind: "all" },
+      dueAt: new Date(now.getTime() + settings.recertificationDueDays * DAY_MS),
+      createdByPersonId: null,
+    } satisfies CampaignDraft;
+    const campaign = await insertCampaign(trx, draft, now);
+    await recordCampaignCreated(record, campaign, draft);
+    await completeIfDecided(trx, campaign.id, now, record);
+    return { enabled: true, createdCampaignId: Number(campaign.id) };
   });
 }
