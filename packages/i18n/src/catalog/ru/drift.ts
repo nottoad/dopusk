@@ -110,6 +110,11 @@ export const drift = {
     "Право {code} останется в\u00a0{system} для {account}. В\u00a0dopusk появится доступ: происхождение «импорт», срок\u00a0— по\u00a0умолчанию. Расхождение закроется.",
   "drift.accept.confirm": "Принять и\u00a0создать доступ",
   "drift.accept.toast": "Принято: доступ создан",
+  "drift.acceptLevel.title": "Принять уровень «{actual}» в\u00a0{access} у\u00a0{person}?",
+  "drift.acceptLevel.description":
+    "Уровень доступа в\u00a0dopusk изменится с\u00a0«{expected}» на\u00a0«{actual}», как у\u00a0{account} в\u00a0{system}. Расхождение закроется.",
+  "drift.acceptLevel.confirm": "Принять уровень",
+  "drift.acceptLevel.toast": "Принято: уровень доступа\u00a0— {actual}",
 
   "drift.enforceExtra.title": "Снять {access} у\u00a0{target}?",
   "drift.enforceExtra.description":

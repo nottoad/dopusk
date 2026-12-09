@@ -156,6 +156,16 @@ export function getAccountDriftActionKey(item: DriftItem): TranslationKey {
     : "drift.action.enableAccount";
 }
 
+export function canAcceptLevelMismatch(item: DriftItem): boolean {
+  return (
+    item.kind === "missing" &&
+    item.level !== undefined &&
+    item.grantId !== undefined &&
+    item.person !== undefined &&
+    item.person.status !== "disabled"
+  );
+}
+
 export function getOwnAccountActionKey(item: DriftItem): TranslationKey {
   if (item.kind === "missing") return "drift.action.grantAgain";
   if (item.kind === "account") return getAccountDriftActionKey(item);
@@ -264,6 +274,11 @@ export function getClosedResolutionText(
   t: ReturnType<typeof useI18n>["t"],
 ): string {
   if (resolution === "accepted") {
+    if (item.kind === "missing" && item.level) {
+      return getReasonText(locale, "drift", "level_accepted", {
+        actual: accessLevelLabel(item.level.actual, t),
+      });
+    }
     return getReasonText(locale, "drift", "accepted");
   }
   if (item.kind === "extra") {

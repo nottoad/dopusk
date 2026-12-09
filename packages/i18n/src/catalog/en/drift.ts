@@ -109,6 +109,11 @@ export const drift = {
     "Access {code} stays in {system} for {account}. An imported access record is created in dopusk with default duration. The drift item will be closed.",
   "drift.accept.confirm": "Accept and create access",
   "drift.accept.toast": "Accepted: imported access record created",
+  "drift.acceptLevel.title": "Accept the {actual} level in {access} for {person}?",
+  "drift.acceptLevel.description":
+    "The grant level in dopusk changes from {expected} to {actual}, matching {account} in {system}. The drift item will be closed.",
+  "drift.acceptLevel.confirm": "Accept level",
+  "drift.acceptLevel.toast": "Accepted: grant level set to {actual}",
 
   "drift.enforceExtra.title": "Remove {access} from {target}?",
   "drift.enforceExtra.description":

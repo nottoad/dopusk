@@ -25,6 +25,7 @@ import { PersonLink } from "../links";
 import { ActionHint } from "../lists/ActionHint";
 import { TableMeta } from "../lists/TableMeta";
 import {
+  canAcceptLevelMismatch,
   getAccountDriftActionKey,
   getAccountLabel,
   getAccountNextRunKey,
@@ -421,6 +422,20 @@ export function DriftItemsTable({
                   <Button variant="secondary" size="sm" onClick={() => onEnforce(item)}>
                     {t(hasError ? "common.retry" : action)}
                   </Button>
+                  {canAcceptLevelMismatch(item) ? (
+                    <PopoverMenu
+                      triggerVariant="icon"
+                      trigger={<MoreHorizontalIcon />}
+                      triggerLabel={t("common.moreActions")}
+                      items={[
+                        {
+                          id: "accept",
+                          label: t("drift.action.accept"),
+                          onSelect: () => onAccept(item),
+                        },
+                      ]}
+                    />
+                  ) : null}
                 </span>
               );
             }

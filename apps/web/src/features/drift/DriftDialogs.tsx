@@ -18,6 +18,7 @@ import {
   peopleListQueryOptions,
   removeAccountAccessMutationOptions,
 } from "../../services";
+import { accessLevelLabel } from "../request-form/accessLevel";
 import {
   getAccountDriftActionKey,
   getAccountLabel,
@@ -47,6 +48,13 @@ export function AcceptDriftDialog({ item, onOpenChange }: AcceptDriftDialogProps
   const accessName = item?.entitlement?.name ?? "";
   const accessCode = item?.entitlement?.code ?? "";
   const systemName = item?.system.name ?? "";
+  const levelChange =
+    item?.kind === "missing" && item.level
+      ? {
+          actual: accessLevelLabel(item.level.actual, t),
+          expected: accessLevelLabel(item.level.expected, t),
+        }
+      : undefined;
 
   const handleConfirm = () => {
     if (!item) return;
@@ -54,7 +62,11 @@ export function AcceptDriftDialog({ item, onOpenChange }: AcceptDriftDialogProps
     acceptMutation.mutate(item.id, {
       onSuccess: () => {
         void queryClient.invalidateQueries({ queryKey: driftKeys.all });
-        toast.showSuccess(t("drift.accept.toast"));
+        toast.showSuccess(
+          levelChange
+            ? t("drift.acceptLevel.toast", { actual: levelChange.actual })
+            : t("drift.accept.toast"),
+        );
         onOpenChange(false);
       },
       onError: (err) => {
@@ -71,13 +83,30 @@ export function AcceptDriftDialog({ item, onOpenChange }: AcceptDriftDialogProps
           onOpenChange(next);
         }
       }}
-      title={t("drift.accept.title", { access: accessName, person: personLabel })}
-      description={t("drift.accept.description", {
-        code: accessCode,
-        system: systemName,
-        account: accountLabel,
-      })}
-      confirmLabel={t("drift.accept.confirm")}
+      title={
+        levelChange
+          ? t("drift.acceptLevel.title", {
+              actual: levelChange.actual,
+              access: accessName,
+              person: personLabel,
+            })
+          : t("drift.accept.title", { access: accessName, person: personLabel })
+      }
+      description={
+        levelChange
+          ? t("drift.acceptLevel.description", {
+              expected: levelChange.expected,
+              actual: levelChange.actual,
+              system: systemName,
+              account: accountLabel,
+            })
+          : t("drift.accept.description", {
+              code: accessCode,
+              system: systemName,
+              account: accountLabel,
+            })
+      }
+      confirmLabel={t(levelChange ? "drift.acceptLevel.confirm" : "drift.accept.confirm")}
       cancelLabel={t("common.back")}
       busy={acceptMutation.isPending}
       busyLabel={t("common.sending")}
