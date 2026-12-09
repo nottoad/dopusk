@@ -479,7 +479,7 @@ describe("Drift & Reconcile HTTP API", () => {
     expect(cappedSummary.systems.every((s) => s.ceiling === "observe")).toBe(true);
   });
 
-  it("accepts extra access within the GitLab cap and refuses out-of-range, missing and own drift", async () => {
+  it("accepts extra access within the GitLab cap and refuses out-of-range and own drift", async () => {
     currentActor = actors.admin;
 
     const openRes = await app.handle(new Request("http://localhost/api/drift?open=true"));
@@ -487,9 +487,8 @@ describe("Drift & Reconcile HTTP API", () => {
 
     const empDrift = openList.items.find((d) => d.account?.id === Number(extraBobAccountId));
     const ownDrift = openList.items.find((d) => d.account?.id === Number(ownAdminAccountId));
-    const missingDrift = openList.items.find((d) => d.kind === "missing");
     const unlinkedDrift = openList.items.find((d) => d.account?.id === Number(unlinkedAccountId));
-    if (!empDrift || !ownDrift || !missingDrift || !unlinkedDrift) {
+    if (!empDrift || !ownDrift || !unlinkedDrift) {
       throw new Error("Missing expected drift items");
     }
     expect(ownDrift.isOwnAccount).toBe(true);
@@ -512,21 +511,6 @@ describe("Drift & Reconcile HTTP API", () => {
     );
     expect(ownLinkRes.status).toBe(403);
     expect(errorEnvelopeSchema.parse(await ownLinkRes.json()).details?.reason).toBe("own_account");
-
-    // Missing access cannot be accepted -> 409 conflict; grant stays active.
-    const missingAcceptRes = await app.handle(
-      new Request(`http://localhost/api/drift/${missingDrift.id}/accept`, { method: "POST" }),
-    );
-    expect(missingAcceptRes.status).toBe(409);
-    expect(errorEnvelopeSchema.parse(await missingAcceptRes.json()).message).toContain(
-      "Missing access",
-    );
-    const missingGrantAfter = await db
-      .selectFrom("access_grant")
-      .select("status")
-      .where("id", "=", missingGrantId)
-      .executeTakeFirstOrThrow();
-    expect(missingGrantAfter.status).toBe("active");
 
     // Accepting extra access creates import grant without request_item_id and closes drift.
     const acceptRes = await app.handle(
@@ -2040,5 +2024,159 @@ describe("Drift & Reconcile HTTP API", () => {
       [Number(extraDriftRow.id), item.id].sort(),
     );
     expect(bulkBody.tasks.find((t) => t.driftId === item.id)?.taskId).toBe(enforceBody.taskId);
+  });
+
+  it("POST /api/drift/:id/accept aligns the grant with an external level and keeps refusing other missing items", async () => {
+    currentActor = actors.admin;
+    const seedGlHolder = async (
+      login: string,
+      personId: string,
+      membership: string | null,
+    ): Promise<{ accountExternalId: string; grantId: string }> => {
+      // One account per person and system: an earlier test may already have linked this person.
+      const existing = await db
+        .selectFrom("external_account")
+        .select("external_id")
+        .where("system_id", "=", glSystemId)
+        .where("person_id", "=", personId)
+        .executeTakeFirst();
+      const externalId = existing?.external_id ?? `gl-${login}`;
+      if (existing === undefined) {
+        await db
+          .insertInto("external_account")
+          .values({ system_id: glSystemId, external_id: externalId, login, person_id: personId })
+          .execute();
+      }
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "account",
+          external_id: externalId,
+          name: login,
+          attrs: "{}",
+          seen_at: clock.now(),
+        })
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+      if (membership !== null) {
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: glSystemId,
+            kind: "membership",
+            external_id: externalId,
+            parent_external_id: "group:eng/backend",
+            attrs: JSON.stringify({ level: membership }),
+            seen_at: clock.now(),
+          })
+          .execute();
+      }
+      const grant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: glEntId,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+          level: "developer",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { accountExternalId: externalId, grantId: grant.id };
+    };
+    const insertHolder = async (login: string) =>
+      (
+        await db
+          .insertInto("person")
+          .values({ login, full_name: `Holder ${login}`, email: `${login}@example.com` })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+    const levelHolder = await seedGlHolder(
+      "level.holder",
+      await insertHolder("level.holder"),
+      "maintainer",
+    );
+    const changedHolder = await seedGlHolder(
+      "level.changed",
+      await insertHolder("level.changed"),
+      "maintainer",
+    );
+    const bareHolder = await seedGlHolder("level.bare", await insertHolder("level.bare"), null);
+    const ownHolder = await seedGlHolder("level.own", adminId, "maintainer");
+    clock.advanceBy(2_000);
+    await runSystemReconcile(db, glSystemId, { clock, ceiling: "observe" });
+
+    const openDrift = async (grantId: string) => {
+      const row = await db
+        .selectFrom("drift_event")
+        .select("id")
+        .where("grant_id", "=", grantId)
+        .where("resolved_at", "is", null)
+        .executeTakeFirstOrThrow();
+      return row.id;
+    };
+    const accept = (driftId: string) =>
+      app.handle(new Request(`http://localhost/api/drift/${driftId}/accept`, { method: "POST" }));
+    const grantLevel = async (grantId: string) =>
+      (
+        await db
+          .selectFrom("access_grant")
+          .select("level")
+          .where("id", "=", grantId)
+          .executeTakeFirstOrThrow()
+      ).level;
+
+    // Own account: refused for the administrator, nothing changes.
+    const ownRes = await accept(await openDrift(ownHolder.grantId));
+    expect(ownRes.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(await ownRes.json()).details?.reason).toBe("own_account");
+    expect(await grantLevel(ownHolder.grantId)).toBe("developer");
+
+    // A true missing item (no membership in the system) is still refused.
+    const bareRes = await accept(await openDrift(bareHolder.grantId));
+    expect(bareRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await bareRes.json()).details?.reason).toBe(
+      "missing_not_acceptable",
+    );
+
+    // The membership changed after the item was detected: fail closed.
+    const changedDriftId = await openDrift(changedHolder.grantId);
+    await db
+      .updateTable("external_object")
+      .set({ attrs: JSON.stringify({ level: "reporter" }) })
+      .where("system_id", "=", glSystemId)
+      .where("kind", "=", "membership")
+      .where("external_id", "=", changedHolder.accountExternalId)
+      .execute();
+    const changedRes = await accept(changedDriftId);
+    expect(changedRes.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(await changedRes.json()).details?.reason).toBe(
+      "level_changed",
+    );
+    expect(await grantLevel(changedHolder.grantId)).toBe("developer");
+
+    // Another administrator accepts the external level.
+    const levelDriftId = await openDrift(levelHolder.grantId);
+    const okRes = await accept(levelDriftId);
+    expect(okRes.status).toBe(200);
+    const accepted = driftAcceptResponseSchema.parse(await okRes.json());
+    expect(accepted.grantId).toBe(Number(levelHolder.grantId));
+    expect(accepted.drift).toMatchObject({
+      kind: "missing",
+      resolution: "accepted",
+      level: { actual: "maintainer", expected: "developer" },
+    });
+    expect(await grantLevel(levelHolder.grantId)).toBe("maintainer");
+    const audit = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.DRIFT_RESOLVED)
+      .where("object_id", "=", levelDriftId)
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({ previousLevel: "developer", level: "maintainer" });
   });
 });
