@@ -50,6 +50,36 @@ the gateway to reconstruct the peer list without reaching the worker.
   peers. A peer with no recorded owner is visible as an unmanaged member.
   Its address is reserved while it remains present on the interface.
   Endpoints in `readOnly` serve snapshots, reject writes and skip restoration.
+- **Live peer import.** `import --endpoint <id> --peers <csv>` adopts the
+  existing WireGuard and AmneziaWG peers of one endpoint. The CSV maps
+  `account,publicKey`. The agent reads the live peers with `wg show` or
+  `awg show` (`allowed-ips`, `latest-handshakes`, `preshared-keys`; never
+  `dump`) and records each mapped peer as a managed member with its public
+  key, IPv4 address and PSK taken from the interface. It runs no `set` and
+  no `remove`, so the interface is unchanged and the command works while
+  the endpoint is in `readOnly`. Repeating the import with the same file
+  against an unchanged interface changes nothing; a listed peer is read
+  from the interface again, so an address or PSK changed there replaces
+  the recorded value. Unmapped peers stay unmanaged and surface as `extra`
+  drift.
+- **Peer import refusals.** The import refuses the whole file and leaves
+  `state.json` unchanged when a listed key is revoked, already assigned to
+  another account, absent from the interface, without a PSK, sharing a PSK
+  with another peer listed in the file or recorded on any tunnel endpoint
+  of the agent ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without
+  exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of
+  the endpoint uses. A peer is identified by its public key: the same key
+  recorded on another endpoint is the same peer, not a collision. It
+  prints the numbers of managed, unmanaged and refused peers and one line
+  per refused peer with its public key and the reason, then exits with an
+  error. The output never contains a PSK.
+- **A peer without a PSK is refused, not adopted with a marker.** Agent
+  state requires a PSK to restore a peer, and an adopted peer without one
+  would be weaker than every peer `dopusk` issues, each of which gets a
+  fresh PSK. The trade-off is accepted: such a profile needs a PSK added
+  on the gateway and in the profile before adoption, which costs one
+  profile update for those holders. The agent cannot do this itself,
+  because the peer's profile must carry the same PSK.
 
 ## Consequences
 
@@ -71,6 +101,7 @@ continue accepting clients while the agent is down.
 Build the agent from the checkout with `bun run --cwd apps/vpn-agent build`.
 OpenVPN endpoints also support `import` for easy-rsa `index.txt` adoption and
 `revoke --endpoint <id> --serial <hex>` for local revocation of an unmanaged serial,
-which is refused in `readOnly`. Live peer import for WireGuard and AmneziaWG and
-packaging the service unit remain planned.
+which is refused in `readOnly`. Tunnel endpoints also support
+`import --peers <csv>` for live peer adoption. Packaging the service unit
+remains planned.
 [OpenVPN adoption design](0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration)

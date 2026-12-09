@@ -34,17 +34,22 @@ export async function stop(server: Server) {
   });
 }
 
+// Like a real gateway, each interface lists its own peers: `interfaces` limits where a peer is live.
+export type FixturePeer = LivePeer & { interfaces?: readonly string[] };
+
 export async function fixture(mode: TunnelEndpoint["mode"] = "enforce") {
   const directory = await mkdtemp(join(tmpdir(), "vpn-agent-test-"));
   const stateFile = join(directory, "state.json");
-  const peers = new Map<string, LivePeer>();
+  const peers = new Map<string, FixturePeer>();
   const calls: string[][] = [];
   const interfaceKey = key();
   let setStatus = 0;
   const command: RunTunnelCommand = async (args, psks = []) => {
     calls.push(args);
-    const [, action, , field] = args;
-    const values = [...peers.values()];
+    const [, action, name, field] = args;
+    const values = [...peers.values()].filter(
+      (peer) => peer.interfaces === undefined || peer.interfaces.includes(name ?? ""),
+    );
     if (action === "set") {
       if (setStatus !== 0) return { status: setStatus, output: "" };
       const peerArgs = args.slice(3);
@@ -59,7 +64,13 @@ export async function fixture(mode: TunnelEndpoint["mode"] = "enforce") {
         }
         if (operation !== "allowed-ips" || !address || !fd) throw new Error("Invalid peer update");
         const presharedKey = psks[Number(fd.split("/").at(-1)) - 3];
-        peers.set(publicKey, { publicKey, allowedIps: [address], presharedKey });
+        const { interfaces } = peers.get(publicKey) ?? { interfaces: undefined };
+        peers.set(publicKey, {
+          publicKey,
+          allowedIps: [address],
+          presharedKey,
+          ...(interfaces ? { interfaces } : {}),
+        });
         index += 6;
       }
       return { status: 0, output: "" };

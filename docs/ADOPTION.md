@@ -153,7 +153,23 @@ The command refuses to revoke serials managed by `dopusk`. You cannot revoke a s
 
 ### WireGuard and AmneziaWG
 
-Catalog member import already adopts WireGuard and AmneziaWG snapshot devices (`public_key` and IPv4 `address`) as `origin: 'imported'` records in the same transaction as the grant, and address allocation skips imported addresses. Keep WireGuard and AmneziaWG endpoints in `readOnly` until drift is zero; live peer import (`dopusk-vpn-agent import --peers`) is planned separately.
+Adopting an existing WireGuard or AmneziaWG interface keeps every holder's current profile. Adopt one endpoint at a time and keep it in `readOnly` until drift is zero.
+
+1. **Start in `readOnly` and `observe`.** Add the endpoint to `/etc/dopusk-vpn-agent/config.json` with `mode: "readOnly"`, keep `reconcileCeiling: observe` in `dopusk`, import the endpoint into the catalog, and run **Test connection** (a `vpn_endpoint_read_only` warning is expected).
+2. **Import the live peers on the gateway host:**
+
+    ```sh
+    dopusk-vpn-agent import --endpoint wg --peers /root/peers.csv
+    ```
+
+    - `peers.csv` contains `account,publicKey` pairs, with an optional header line, mapping the public key of a peer to its `dopusk` VPN account, which is the person's login. The agent reads each mapped peer from the interface and records it as a managed member of that account in `state.json` with its public key, IPv4 address and PSK. It runs no `wg set` or `awg set`: nothing on the interface is added, changed or removed, and the output contains no PSK.
+    - The command refuses the whole file and leaves `state.json` unchanged when a listed key is revoked, already assigned to another account, absent from the interface, without a PSK, sharing a PSK with another peer listed in the file or with a peer already recorded on any tunnel endpoint of the agent (the same public key on another endpoint is the same peer, not a collision), or without exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of the endpoint uses. It prints the numbers of managed, unmanaged and refused peers and one line per refused peer with its public key and the reason, then exits with an error. Fix the cause on the gateway or in the file and run it again.
+    - A peer without a PSK is refused on purpose (ADR-0011): add a PSK on the gateway and in the peer's profile through your existing management process, then import it.
+    - Peers missing from `peers.csv` stay unmanaged, and `dopusk-vpn-agent status` lists them as `(unmanaged)`. Running the import again with an unchanged file leaves `state.json` unchanged as long as the interface is unchanged too: a listed peer is read from the interface again, so a PSK or address changed there replaces the recorded value.
+3. **Refresh the VPN snapshot** so `dopusk` reads the managed peers.
+4. **Import the members.** Run catalog member import for the endpoint. It creates `origin: import` grants and `origin: 'imported'` devices (public key and tunnel IPv4 address) in the same transaction as the grant, and address allocation skips imported addresses, so the holder keeps the current profile.
+5. **Reach zero drift in `observe`.** Review **Reconciliation** (`/drift`). Peers left out of `peers.csv` appear as `extra` drift. To keep such access, add the peer to `peers.csv`, run the agent import again, refresh the snapshot and run catalog member import again: the device is added to the person's existing `origin: import` grant, while a grant issued through a request rather than import does not receive it. To remove the access, delete the peer on the gateway through your existing management process. Resolve every `missing` item as well.
+6. **Switch to `enforce`.** Once drift is zero, switch the endpoint from `readOnly` to `enforce` in `/etc/dopusk-vpn-agent/config.json`, restart the agent (`systemctl restart dopusk-vpn-agent`), verify **Test connection** reports **Connected** without `vpn_endpoint_read_only`, and raise the entitlement and system `reconcileCeiling` to `enforce`. From then on `dopusk` is the only writer of peers: stop generating `[Peer]` blocks and `syncconf` calls in your IaC and add `PostUp = /usr/local/bin/dopusk-vpn-agent restore %i` to the `[Interface]` section ([ADR-0009](adr/0009-vpn-module.md#6-wireguard-and-amneziawg-adoption-full-import-single-writer-thereafter)).
 
 ## 5. Close Access Paths Outside dopusk
 
