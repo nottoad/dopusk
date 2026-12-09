@@ -57,7 +57,7 @@ Release runs are serialized; cancelling a run that waits for approval is safe.
 
 ## Release notes
 
-In the pull request that prepares the release, add `docs/releases/<version>.md` with `## Release notes` and `## Upgrade notes`. Use `###` for subsections. Cover what changed for users, any steps operators need to take, and how to roll back. For an example, see [the notes for 2026.12.4](./releases/2026.12.4.md).
+In the pull request that prepares the release, add `docs/releases/<version>.md` with `## Release notes` and `## Upgrade notes`. Use `###` for subsections. Cover what changed for users, any steps operators need to take, and how to roll back. Start the file with the frontmatter `---`, `title: "dopusk <version>"`, `---`: it gives the page its title on the documentation site, and the **Release** workflow drops it before it publishes the notes. For an example, see [the notes for 2026.12.4](./releases/2026.12.4.md).
 
 The plan job reads the file at the release commit. It reports the file path and stops before approval or publication if the file or a required top-level heading is missing, a Markdown or HTML block remains open at the end, or `<details>` tags are unbalanced.
 
@@ -127,8 +127,6 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 - A failed deploy does not touch the release: **Re-run failed jobs** of the Site run.
 
 ### One-time Cloudflare setup
-
-[Русская версия](./ru/RELEASING.md)
 
 1. In the Cloudflare account with the active `dopusk.dev` zone, go to **Manage account → Account API tokens → Create Token**. Create a dedicated site token with **Account → Workers Scripts → Edit** for that account. See [Account API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/).
 2. Before merging the site workflow, open **GitHub → Settings → Environments → cloudflare**. Under **Deployment branches and tags**, choose **Selected branches and tags** and add a branch rule for `main` and a tag rule for `v*`. Save the site token as the environment secret `CLOUDFLARE_SITE_API_TOKEN` and keep `CLOUDFLARE_ACCOUNT_ID` for the same account. Telemetry uses a separate token in this environment.

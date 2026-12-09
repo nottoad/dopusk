@@ -715,7 +715,7 @@ Rules for the Markdown files that `docs/docs.json` lists. GitHub and the Mintlif
 
 - Every page starts with frontmatter holding `title` and `description` (one sentence, plain text, no Markdown). Add `sidebarTitle` only when the title is too long for the sidebar.
 - The body has no `# H1`: Mintlify draws the title from `title`. Sections start at `##`.
-- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` only (the **Release** workflow also publishes the file as the GitHub Release body).
+- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` only (the **Release** workflow drops the frontmatter before it publishes the file as the GitHub Release body).
 - Do not add a language selector line (`English | Русский | …`) to a page: the language switcher of the site replaces it.
 
 ```md

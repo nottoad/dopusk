@@ -1,6 +1,6 @@
 ---
 title: "安全加固"
-description: "为 PostgreSQL、入口、Keycloak 与 SMTP 中继启用混合 TLS 1.3 密钥交换，并逐个端点验证。"
+description: "为 PostgreSQL、Ingress、Keycloak 与 SMTP 中继启用混合 TLS 1.3 密钥交换，并逐个端点验证。"
 ---
 
 ## 混合 TLS 1.3

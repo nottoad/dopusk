@@ -7,7 +7,7 @@ description: "Заметки к выпуску, разовая настройк�
 
 ## Заметки к выпуску
 
-Добавьте в pull request, который готовит выпуск, файл `docs/releases/<version>.md` с разделами `## Release notes` и `## Upgrade notes`. Для подразделов используйте `###`. См. [пример для 2026.12.4](../releases/2026.12.4.md).
+Добавьте в pull request, который готовит выпуск, файл `docs/releases/<version>.md` с разделами `## Release notes` и `## Upgrade notes`. Для подразделов используйте `###`. Файл начинается с frontmatter из строк `---`, `title: "dopusk <version>"`, `---`: он задаёт заголовок страницы на сайте документации, а workflow **Release** убирает его перед публикацией заметок. См. [пример для 2026.12.4](../releases/2026.12.4.md).
 
 Задача **Plan the release** читает файл из коммита выпуска. Она указывает путь к файлу в сообщении об ошибке и останавливается до одобрения и публикации, если отсутствует файл или обязательный заголовок верхнего уровня, в конце открыт блок Markdown или HTML либо теги `<details>` несбалансированы.
 
@@ -35,4 +35,4 @@ description: "Заметки к выпуску, разовая настройк�
 3. **Настройте домен `docs.dopusk.dev`.** В Mintlify Dashboard → **Settings → Custom Domain** добавьте `docs.dopusk.dev`. В Cloudflare → **DNS → Records** для зоны `dopusk.dev` добавьте проверочные `TXT`-записи из Mintlify (`_acme-challenge` / `_cf-custom-hostname`), а после их подтверждения создайте запись `CNAME` с именем `docs` на `cname.mintlify.builders` в режиме **DNS only** (без Cloudflare Proxy), чтобы проксирование и `Always Use HTTPS` не блокировали выпуск TLS-сертификата.
 4. **Версионирование по релизным тегам.** Не копируйте Markdown в отдельные каталоги версий внутри `docs/` и не привязывайте ветки `release/YYYY.M` в **Git Settings** Mintlify (репозиторий `Nottoad/dopusk` подключается только один раз к ветке `main`, а ветки `release/YYYY.M` создаются исключительно для бэкпортов в прошлые серии и не создаются при обычных выпусках `vYYYY.M.MICRO`). Если позже понадобится переключатель версий по релизным тегам `vYYYY.M.MICRO`, в Mintlify он настраивается через `navigation.versions` в `docs.json` (или отдельным автоматическим контуром публикации из релизных тегов без дублирования Markdown в исходном дереве `docs/`).
 
-[//]: # (dopusk-en-source: a548a1cb2e29becdfecdeee35936831a68a633a79541972cde6d8e8ab9fb3722)
+[//]: # (dopusk-en-source: 1bae5fe632f2d688c2b2cdbca22673c8c7fb65a68adfe33cba2ad7c56e2c9f16)
