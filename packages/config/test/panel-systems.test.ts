@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { loadConfig } from "../src/index";
 import {
   isHostAllowedByPanelSystems,
   normalizePanelSystemHost,
@@ -199,5 +200,67 @@ describe("isHostAllowedByPanelSystems", () => {
       expect(parsePanelSystemHostPattern(pattern)).toBeNull();
     }
     expect(parsePanelSystemHostPattern("gitlab.example.com.")).toBe("gitlab.example.com");
+  });
+});
+
+describe("panelSystems in the installation configuration", () => {
+  const YAML = `
+app:
+  baseUrl: https://dopusk.example.com
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  identitySystem: keycloak
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+    secrets:
+      clientSecretEnv: KC_PANEL_CONFIG_SECRET
+`;
+  const PANEL_YAML = `${YAML}
+panelSystems:
+  enabled: true
+  secretsDir: /run/dopusk/panel-secrets
+  allowedHosts:
+    - GitLab.Example.com.
+    - "*.example.com"
+`;
+
+  // Dummy values: loading only checks that the variables are present.
+  const ENV = {
+    DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
+    DOPUSK_AUTH_SECRET: "panel-config-test-session-secret-0123456789abcdef",
+    DOPUSK_OIDC_CLIENT_SECRET: "panel-config-test-oidc-secret-0123456789abcdef",
+    KC_PANEL_CONFIG_SECRET: "panel-config-test-connector-secret-0123456789abcdef",
+  };
+
+  it("is optional and loads its canonical form for the api and the worker", () => {
+    const expected = {
+      enabled: true,
+      secretsDir: "/run/dopusk/panel-secrets",
+      allowedHosts: ["gitlab.example.com", "*.example.com"],
+    };
+    for (const profile of ["api", "worker"] as const) {
+      expect(loadConfig(ENV, { yaml: PANEL_YAML, profile }).panelSystems).toEqual(expected);
+    }
+    expect(loadConfig(ENV, { yaml: YAML, profile: "worker" }).panelSystems).toBeUndefined();
+  });
+
+  it("refuses an unusable allowlist entry with its field path", () => {
+    expect(() =>
+      loadConfig(ENV, {
+        yaml: PANEL_YAML.replace('- "*.example.com"', "- https://gitlab.example.com"),
+        profile: "worker",
+      }),
+    ).toThrow(/panelSystems\.allowedHosts\.1/);
   });
 });
