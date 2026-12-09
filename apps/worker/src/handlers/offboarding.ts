@@ -1,12 +1,19 @@
-import type { AppConfig } from "@dopusk/config";
+import type { AppConfig, SystemConfig } from "@dopusk/config";
+import type { ConnectorSchema, ConnectorSchemaMap } from "@dopusk/connector-kit";
 import {
+  createOutbox,
+  executeScheduledOffboarding,
+  getConnectorSchema,
   type OutboxOperation,
   type OutboxOperationRegistration,
   type OutboxRegistry,
   type OutboxTaskFor,
   recalculateOffboardingStatus,
+  runOffboardingSweep,
+  type WorkerLogger,
+  type WorkerScheduleRegistration,
 } from "@dopusk/core";
-import type { JsonValue } from "@dopusk/db";
+import { type JsonValue, OFFBOARDING_EXECUTE_QUEUE } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import type { PgBoss } from "pg-boss";
 
@@ -121,4 +128,88 @@ export function wrapRegistryWithOffboardingHooks(
   };
 
   return wrapped;
+}
+
+export const OFFBOARDING_EXECUTE_SCHEDULE = OFFBOARDING_EXECUTE_QUEUE;
+export const OFFBOARDING_EXECUTE_CRON = "* * * * *";
+
+interface ExecuteJob {
+  planId: number;
+  effectiveAt: Date;
+}
+
+function parseExecuteJob(data: unknown): ExecuteJob | undefined {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("planId" in data) ||
+    !("effectiveAt" in data)
+  ) {
+    return undefined;
+  }
+  const { planId, effectiveAt } = data;
+  if (typeof planId !== "number" || !Number.isSafeInteger(planId) || planId <= 0) {
+    return undefined;
+  }
+  if (typeof effectiveAt !== "string") {
+    return undefined;
+  }
+  const at = new Date(effectiveAt);
+  return Number.isNaN(at.getTime()) ? undefined : { planId, effectiveAt: at };
+}
+
+export interface OffboardingExecuteScheduleDeps {
+  config: AppConfig;
+  boss: PgBoss;
+  secretValues?: readonly string[];
+  logger?: WorkerLogger;
+}
+
+function buildConnectorSchemaMap(systems: readonly SystemConfig[]): ConnectorSchemaMap {
+  const entries: [string, ConnectorSchema][] = [];
+  for (const system of systems) {
+    const schema = getConnectorSchema(system.type, system.connection);
+    if (schema) {
+      entries.push([system.code, schema]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+// Both the cron run and a delayed job queued at an effective date land here. A job names its plan
+// and the date it was queued for, so one left over from an earlier date does nothing; the cron
+// run is the safety net that executes whatever came due while the worker was down.
+export function createOffboardingExecuteSchedule(
+  deps: OffboardingExecuteScheduleDeps,
+): WorkerScheduleRegistration {
+  const outbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
+  const connectorSchemas = buildConnectorSchemaMap(deps.config.systems);
+  return {
+    name: OFFBOARDING_EXECUTE_SCHEDULE,
+    cron: OFFBOARDING_EXECUTE_CRON,
+    handler: async (ctx) => {
+      const options = {
+        clock: ctx.clock,
+        outbox,
+        connectorSchemas,
+        logger: deps.logger,
+        secretValues: deps.secretValues,
+        notify: (
+          trx: Parameters<typeof notifier.notify>[0],
+          event: Parameters<typeof notifier.notify>[1],
+        ) => notifier.notify(trx, event),
+      };
+      const job = parseExecuteJob(ctx.data);
+      if (job) {
+        await executeScheduledOffboarding(ctx.db, job.planId, options, job.effectiveAt);
+        return;
+      }
+      await runOffboardingSweep(ctx.db, options);
+    },
+  };
 }

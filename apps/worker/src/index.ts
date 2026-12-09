@@ -41,7 +41,10 @@ import { registerApplyHandler } from "./handlers/apply";
 import { createExpirySchedule } from "./handlers/expiry";
 import type { FaviconFetchFn } from "./handlers/favicon";
 import { registerGrantHandlers } from "./handlers/grants";
-import { wrapRegistryWithOffboardingHooks } from "./handlers/offboarding";
+import {
+  createOffboardingExecuteSchedule,
+  wrapRegistryWithOffboardingHooks,
+} from "./handlers/offboarding";
 import { registerOnboardingAccountHandlers } from "./handlers/onboarding";
 import { createRecertificationSchedule } from "./handlers/recertification";
 import { withReconcileAfterSnapshot } from "./handlers/reconcile";
@@ -78,6 +81,7 @@ export {
   fetchSystemFavicon,
 } from "./handlers/favicon";
 
+export { OFFBOARDING_EXECUTE_SCHEDULE } from "./handlers/offboarding";
 export { RECERTIFICATION_SCHEDULE } from "./handlers/recertification";
 export { REMINDERS_SCHEDULE } from "./handlers/reminders";
 
@@ -403,6 +407,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
       : []),
     createSecretExpirySchedule({ ...secretAlerts, resolveConnector }),
     createRecertificationSchedule({ logger, secretValues }),
+    createOffboardingExecuteSchedule({ config: deps.config, boss, secretValues, logger }),
   ];
 
   const telemetrySchedule =
