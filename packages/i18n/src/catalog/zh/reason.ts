@@ -169,7 +169,7 @@ export const reason = {
   "reason.auth.membership_required": "您的登录账号不具备所需的成员资格。联系管理员。",
   "reason.auth.login_link_invalid": "此登录链接已过期或已被使用。通过服务器 CLI 签发新链接。",
   "reason.auth.rate_limited": "尝试次数过多。等待一分钟后重试。",
-  "reason.auth.own_request": "您不能审批自己的申请，由另一位审批人决定",
+  "reason.auth.own_request": "您不能审批或驳回自己的申请，由另一位审批人决定",
   "reason.auth.own_role": "您不能更改自己的角色",
   "reason.auth.last_admin": "当前只有一位管理员：再添加一位",
   "reason.auth.own_account": "这是您自己的账号：由另一位管理员处理",

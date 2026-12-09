@@ -195,7 +195,11 @@ describe("OffboardingPlanBanner", () => {
   it("lets a second admin approve or reject a pending request", () => {
     renderBanner(createOffboardingPlan({ personId: 20, initiatedBy: initiator }));
 
-    expect(screen.getByText(/Requested by Oleg Kuznetsov/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        new RegExp(`^${t("offboarding.plan.statusPending")}: requested by Oleg Kuznetsov`),
+      ),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: t("offboarding.plan.approve") })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("offboarding.plan.reject") })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("offboarding.plan.cancel") })).toBeTruthy();
@@ -268,7 +272,10 @@ describe("OffboardingPlanBanner", () => {
 
     expect(
       screen.getByText(
-        t("offboarding.plan.blocked.successor_disabled", { person: "Timur Akhmetov" }),
+        t("offboarding.plan.blocked.successor_disabled", {
+          status: t("offboarding.plan.statusBlocked"),
+          person: "Timur Akhmetov",
+        }),
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
@@ -296,6 +303,68 @@ describe("OffboardingPlanBanner", () => {
       defaultToPersonId: 7,
       systems: [{ systemCode: "gitlab", toPersonId: 7 }],
     });
+  });
+
+  it("names the status of a scheduled plan at the start of the banner text", () => {
+    renderBanner(
+      createOffboardingPlan({
+        personId: 20,
+        status: "scheduled",
+        effectiveAt: "2099-01-15T10:30:00.000Z",
+      }),
+    );
+
+    expect(
+      screen.getByText(
+        new RegExp(`^${t("offboarding.plan.statusScheduled")}: offboarding runs on`),
+      ),
+    ).toBeTruthy();
+  });
+
+  it("asks for one new owner of everything when the planned handoff no longer holds", async () => {
+    let body: { effectiveAt?: string; ownershipTransfer?: unknown } | undefined;
+    mockServer.use(
+      http.get("*/api/people", () =>
+        HttpResponse.json({
+          items: [
+            createPersonDirectoryItem({ id: 7, login: "maria.orlova", fullName: "Maria Orlova" }),
+          ],
+          nextCursor: null,
+        }),
+      ),
+      http.post("*/api/people/20/offboard/reschedule", async ({ request }) => {
+        body = (await request.json()) as typeof body;
+        return HttpResponse.json(createOffboardPlan({ status: "scheduled" }));
+      }),
+    );
+    renderBanner(
+      createOffboardingPlan({
+        personId: 20,
+        status: "scheduled",
+        effectiveAt: "2099-01-15T10:30:00.000Z",
+        ownershipTransfer: { systems: [{ systemCode: "gitlab", toPersonId: 9 }] },
+        blockedReason: "transfer_invalid",
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
+    fireEvent.change(await screen.findByLabelText(t("offboarding.dialog.scheduleLabel")), {
+      target: { value: "2099-02-01T09:00" },
+    });
+    const buttons = () => screen.getAllByRole("button", { name: t("offboarding.plan.reschedule") });
+    expect((buttons()[buttons().length - 1] as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(
+      screen.getByRole("combobox", { name: t("offboarding.plan.rescheduleDialog.ownerAll") }),
+    );
+    const option = await screen.findByRole("option", { name: /Maria Orlova/ });
+    fireEvent.pointerDown(option);
+    fireEvent.mouseDown(option);
+    fireEvent.click(option);
+    fireEvent.click(buttons()[buttons().length - 1] as HTMLElement);
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.ownershipTransfer).toEqual({ defaultToPersonId: 7 });
   });
 });
 

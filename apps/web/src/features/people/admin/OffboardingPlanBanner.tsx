@@ -59,11 +59,13 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
   const pending = plan.status === "pending_approval";
   const blockedBySuccessor =
     plan.blockedReason === "successor_disabled" || plan.blockedReason === "successor_merged";
+  const transferInvalid = plan.blockedReason === "transfer_invalid";
+  const needsOwner = blockedBySuccessor || transferInvalid;
   const canDecide = pending && me?.person.id !== plan.initiatedBy.id;
 
   const peopleQuery = useQuery({
     ...peopleListQueryOptions({ status: "active", limit: 100 }),
-    enabled: dialog === "reschedule" && blockedBySuccessor,
+    enabled: dialog === "reschedule" && needsOwner,
   });
   const ownerOptions = useMemo<SelectOption[]>(
     () =>
@@ -108,7 +110,7 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
   const decisionBody = note.trim() === "" ? {} : { note: note.trim() };
   const scheduleValue = scheduleAt === "" ? null : new Date(scheduleAt);
   const scheduleValid = scheduleValue !== null && !Number.isNaN(scheduleValue.getTime());
-  const ownerRequired = blockedBySuccessor && newOwnerId === "";
+  const ownerRequired = needsOwner && newOwnerId === "";
 
   const noteField = (
     <TextField
@@ -212,6 +214,7 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
         error={serverError ?? undefined}
         onConfirm={() => {
           if (!scheduleValue || !scheduleValid) return;
+          // A handoff that no longer holds is replaced by one owner for everything the person owns.
           const ownershipTransfer =
             blockedBySuccessor && plan.blockedPerson
               ? replaceTransferRecipient(
@@ -219,7 +222,9 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
                   plan.blockedPerson.id,
                   Number(newOwnerId),
                 )
-              : undefined;
+              : transferInvalid
+                ? { defaultToPersonId: Number(newOwnerId) }
+                : undefined;
           void run(
             () =>
               rescheduleMutation.mutateAsync({
@@ -242,10 +247,14 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
             value={scheduleAt}
             onChange={(e) => setScheduleAt(e.target.value)}
           />
-          {blockedBySuccessor ? (
+          {needsOwner ? (
             <SelectField
               id="offboard-plan-new-owner"
-              label={t("offboarding.plan.rescheduleDialog.owner")}
+              label={t(
+                transferInvalid
+                  ? "offboarding.plan.rescheduleDialog.ownerAll"
+                  : "offboarding.plan.rescheduleDialog.owner",
+              )}
               options={ownerOptions}
               value={newOwnerId}
               onValueChange={setNewOwnerId}
@@ -275,15 +284,24 @@ function PlanText({
   const { t, locale } = useI18n();
   const date = plan.effectiveAt ? formatDateTime(plan.effectiveAt, locale) : null;
   const body = plan.blockedReason
-    ? t(BLOCKED_KEYS[plan.blockedReason], { person: plan.blockedPerson?.fullName ?? "" })
+    ? t(BLOCKED_KEYS[plan.blockedReason], {
+        status: t("offboarding.plan.statusBlocked"),
+        person: plan.blockedPerson?.fullName ?? "",
+      })
     : plan.status === "pending_approval"
       ? [
-          t("offboarding.plan.pendingBody", { by: plan.initiatedBy.fullName }),
+          t("offboarding.plan.pendingBody", {
+            status: t("offboarding.plan.statusPending"),
+            by: plan.initiatedBy.fullName,
+          }),
           date ? t("offboarding.plan.pendingDate", { date }) : null,
         ]
           .filter(Boolean)
           .join(" ")
-      : t("offboarding.plan.scheduledBody", { date: date ?? "" });
+      : t("offboarding.plan.scheduledBody", {
+          status: t("offboarding.plan.statusScheduled"),
+          date: date ?? "",
+        });
 
   return (
     <Banner tone={tone} action={action}>

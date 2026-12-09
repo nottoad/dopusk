@@ -68,18 +68,18 @@ export const offboarding = {
   "offboarding.plan.statusScheduled": "Назначено",
   "offboarding.plan.statusBlocked": "Приостановлено",
   "offboarding.plan.pendingBody":
-    "Запросил {by}. Нужно согласие другого администратора, до\u00a0тех пор ничего не\u00a0меняется.",
+    "{status}: запросил {by}. Нужно согласие другого администратора, до\u00a0тех пор ничего не\u00a0меняется.",
   "offboarding.plan.pendingDate": "Назначено на\u00a0{date}.",
   "offboarding.plan.scheduledBody":
-    "Отключение выполнится {date}. До\u00a0этого сотрудник остаётся активным.",
+    "{status}: отключение выполнится {date}. До\u00a0этого сотрудник остаётся активным.",
   "offboarding.plan.blocked.last_admin":
-    "Приостановлено: это последний активный администратор. Добавьте другого администратора и\u00a0назначьте время заново.",
+    "{status}: это последний активный администратор. Добавьте другого администратора и\u00a0назначьте время заново.",
   "offboarding.plan.blocked.successor_disabled":
-    "Приостановлено: сотрудник {person} отключён и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
+    "{status}: сотрудник {person} отключён и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
   "offboarding.plan.blocked.successor_merged":
-    "Приостановлено: сотрудник {person} объединён с\u00a0другим и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
+    "{status}: сотрудник {person} объединён с\u00a0другим и\u00a0не\u00a0может принять владение. Выберите другого владельца и\u00a0назначьте время заново.",
   "offboarding.plan.blocked.transfer_invalid":
-    "Приостановлено: сотрудник больше не\u00a0владеет тем, что планировали передать. Выберите владельцев заново и\u00a0назначьте время.",
+    "{status}: сотрудник больше не\u00a0владеет тем, что планировали передать. Выберите одного нового владельца всего, чем он\u00a0владеет, и\u00a0назначьте время заново.",
   "offboarding.plan.approve": "Согласовать",
   "offboarding.plan.reject": "Отклонить",
   "offboarding.plan.cancel": "Отменить отключение",
@@ -95,6 +95,7 @@ export const offboarding = {
   "offboarding.plan.rescheduleDialog.description":
     "Укажите новые дату и\u00a0время. Время в\u00a0прошлом запустит отключение сразу.",
   "offboarding.plan.rescheduleDialog.owner": "Новый владелец передаваемых объектов",
+  "offboarding.plan.rescheduleDialog.ownerAll": "Новый владелец всего, чем владеет сотрудник",
   "offboarding.plan.toastApproved": "Отключение согласовано\u00a0· {person}",
   "offboarding.plan.toastRejected": "Отключение отклонено\u00a0· {person}",
   "offboarding.plan.toastCancelled": "Отключение отменено\u00a0· {person}",

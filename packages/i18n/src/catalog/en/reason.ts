@@ -185,7 +185,8 @@ export const reason = {
   "reason.auth.login_link_invalid":
     "This sign-in link expired or was already used. Issue a new link from the server CLI.",
   "reason.auth.rate_limited": "Too many attempts. Wait a minute and try again.",
-  "reason.auth.own_request": "You cannot approve your own request: another approver decides",
+  "reason.auth.own_request":
+    "You cannot approve or reject your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",
   "reason.auth.own_account": "Your own account: another admin decides",

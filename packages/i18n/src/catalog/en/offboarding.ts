@@ -63,18 +63,18 @@ export const offboarding = {
   "offboarding.plan.statusScheduled": "Scheduled",
   "offboarding.plan.statusBlocked": "On hold",
   "offboarding.plan.pendingBody":
-    "Requested by {by}. Another admin must approve it; until then nothing changes.",
+    "{status}: requested by {by}. Another admin must approve it; until then nothing changes.",
   "offboarding.plan.pendingDate": "Planned for {date}.",
   "offboarding.plan.scheduledBody":
-    "Offboarding runs on {date}. The person stays active until then.",
+    "{status}: offboarding runs on {date}. The person stays active until then.",
   "offboarding.plan.blocked.last_admin":
-    "On hold: this is the last active admin. Add another admin, then reschedule.",
+    "{status}: this is the last active admin. Add another admin, then reschedule.",
   "offboarding.plan.blocked.successor_disabled":
-    "On hold: {person} is disabled and cannot take over ownership. Choose another owner and reschedule.",
+    "{status}: {person} is disabled and cannot take over ownership. Choose another owner and reschedule.",
   "offboarding.plan.blocked.successor_merged":
-    "On hold: {person} was merged into another person and cannot take over ownership. Choose another owner and reschedule.",
+    "{status}: {person} was merged into another person and cannot take over ownership. Choose another owner and reschedule.",
   "offboarding.plan.blocked.transfer_invalid":
-    "On hold: the person no longer owns what was planned to hand over. Choose the owners again and reschedule.",
+    "{status}: the person no longer owns what was planned to hand over. Choose one new owner for everything they own and reschedule.",
   "offboarding.plan.approve": "Approve",
   "offboarding.plan.reject": "Reject",
   "offboarding.plan.cancel": "Cancel offboarding",
@@ -89,6 +89,7 @@ export const offboarding = {
   "offboarding.plan.rescheduleDialog.description":
     "Pick a new date and time. A time in the past runs the offboarding at once.",
   "offboarding.plan.rescheduleDialog.owner": "New owner of the handed-over items",
+  "offboarding.plan.rescheduleDialog.ownerAll": "New owner of everything the person owns",
   "offboarding.plan.toastApproved": "Offboarding approved · {person}",
   "offboarding.plan.toastRejected": "Offboarding rejected · {person}",
   "offboarding.plan.toastCancelled": "Offboarding cancelled · {person}",

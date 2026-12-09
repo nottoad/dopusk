@@ -61,17 +61,19 @@ export const offboarding = {
   "offboarding.plan.statusPending": "等待批准",
   "offboarding.plan.statusScheduled": "已预约",
   "offboarding.plan.statusBlocked": "已暂停",
-  "offboarding.plan.pendingBody": "由 {by} 提出。需要另一位管理员批准，在此之前不会有任何变化。",
+  "offboarding.plan.pendingBody":
+    "{status}：由 {by} 提出。需要另一位管理员批准，在此之前不会有任何变化。",
   "offboarding.plan.pendingDate": "计划于 {date} 执行。",
-  "offboarding.plan.scheduledBody": "离职回收将于 {date} 执行，在此之前该人员保持在职状态。",
+  "offboarding.plan.scheduledBody":
+    "{status}：离职回收将于 {date} 执行，在此之前该人员保持在职状态。",
   "offboarding.plan.blocked.last_admin":
-    "已暂停：这是最后一位在职管理员。请先添加其他管理员，再重新预约。",
+    "{status}：这是最后一位在职管理员。请先添加其他管理员，再重新预约。",
   "offboarding.plan.blocked.successor_disabled":
-    "已暂停：{person} 已被停用，无法接手所有权。请选择其他接手人并重新预约。",
+    "{status}：{person} 已被停用，无法接手所有权。请选择其他接手人并重新预约。",
   "offboarding.plan.blocked.successor_merged":
-    "已暂停：{person} 已合并到其他人员，无法接手所有权。请选择其他接手人并重新预约。",
+    "{status}：{person} 已合并到其他人员，无法接手所有权。请选择其他接手人并重新预约。",
   "offboarding.plan.blocked.transfer_invalid":
-    "已暂停：该人员已不再拥有计划移交的对象。请重新选择接手人并重新预约。",
+    "{status}：该人员已不再拥有计划移交的对象。请为其全部对象选择一位新的接手人并重新预约。",
   "offboarding.plan.approve": "批准",
   "offboarding.plan.reject": "驳回",
   "offboarding.plan.cancel": "取消离职回收",
@@ -85,6 +87,7 @@ export const offboarding = {
   "offboarding.plan.rescheduleDialog.description":
     "选择新的日期和时间。选择过去的时间会立即执行离职回收。",
   "offboarding.plan.rescheduleDialog.owner": "移交对象的新所有者",
+  "offboarding.plan.rescheduleDialog.ownerAll": "该人员全部对象的新所有者",
   "offboarding.plan.toastApproved": "离职回收已批准 · {person}",
   "offboarding.plan.toastRejected": "离职回收已驳回 · {person}",
   "offboarding.plan.toastCancelled": "离职回收已取消 · {person}",
