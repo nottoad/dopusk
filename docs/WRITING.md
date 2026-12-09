@@ -435,6 +435,10 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `not_retryable` | Only access that failed to be granted or revoked can be retried | Request progress (retry) |
 | `not_failed` | Only access that failed to be granted can be closed | Request progress (close item) |
 | `not_offboarded` | The person is not offboarded | Person card (retry offboarding) |
+| `offboarding_already_open` | An offboarding of this person already waits for approval or its date | Offboard dialog |
+| `offboarding_not_open` | No offboarding of this person waits for approval or its date | Person card (offboarding banner) |
+| `offboarding_not_pending` | The offboarding is already approved | Person card (offboarding banner) |
+| `offboarding_not_scheduled` | The offboarding is not approved yet | Person card (offboarding banner) |
 | `account_exists` | The person already has an account | Onboarding (retry account creation) |
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |
@@ -457,6 +461,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_source_has_sign_in` | The person being merged has a sign-in. Keep that person instead | Same |
 | `merge_in_progress` | Access changes of the person being merged are still running. Retry later. | Same |
 | `merge_open_request` | The person being merged has an open request | Same |
+| `merge_open_offboarding` | One of the two people has an offboarding that waits for approval or its date | Same |
 | `merge_same_item_decision` | Both people decided the same request item | Same |
 | `merge_derived_account_grant` | The person being merged has access named after the person rather than an account | Same |
 | `merge_derived_account_row` | The person being merged has an account in a system named after the person | Same |
@@ -581,6 +586,9 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | привязать к сотруднику | Link to person | Drift | |
 | онбординг | onboarding | Onboarding | Button: `"Onboard"` |
 | оффбординг | offboarding | Offboarding | Button: `"Offboard person"`; field: `"reason"` |
+| ждёт согласования | Awaiting approval | Person card (offboarding banner) | Offboarding that a second admin must approve; actions `"Approve"`, `"Reject"` |
+| назначено | Scheduled | Person card (offboarding banner), audit | Offboarding with a date that has not come; actions `"Reschedule"`, `"Cancel offboarding"`; never `"Planned"` |
+| приостановлено | On hold | Person card (offboarding banner), audit | Scheduled offboarding that failed its last check; the banner names the cause; never `"Blocked"`, which belongs to sign-in |
 | администратор | admin | Users and roles | `"Make admin"`, `"Remove role"` |
 | заблокировать вход | Block sign-in | Users and roles, API `ban` | Reverse: `"Unblock sign-in"`; status: `"Blocked"` |
 | сессия | session | Users and roles | `"End sessions"` |
