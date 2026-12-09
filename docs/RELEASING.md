@@ -137,11 +137,25 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 
 ## Documentation site (docs.dopusk.dev)
 
-The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json) (English at root paths, Russian under `/ru/`, and Simplified Chinese under `/zh/`, with search and sidebar navigation, and no copies of the Markdown files).
+The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json): English at root paths, Russian under `/ru/`, Simplified Chinese under `/zh/`, and Japanese under `/ja/`, with search and sidebar navigation, and no copies of the Markdown files.
+
+### Checks on a pull request
+
+The current Mintlify plan has no preview deployment for a pull request, so the **Mintlify Deployment** status of a pull request stays **skipped**. In its place, the **docs** job of the **CI** workflow runs `mint validate` in `docs/` with the pinned Mintlify CLI ([docs/STACK.md](./STACK.md)) when a pull request changes `docs/` or `ci.yml`. The required check **Check, typecheck, and test** fails when the command fails, so a page that does not build is found before the merge. The command checks the content, the navigation and the configuration, not the links: links are checked after the deployment.
+
+### Deployment
+
+A push to `main` that changes `docs/` publishes the site from `main`, so `docs.dopusk.dev` shows the branch, including changes that are not released yet. The Mintlify GitHub App makes this deployment and names its GitHub environment `staging - docs`. The name is set by the app, and the word "staging" does not make the deployment one: it is the production deployment of the documentation, with no approval step. GitHub shows the deployment with the status **success** once the site is published.
+
+After a deployment, check the site:
+
+- The start pages of the four languages answer HTTP 200: `/`, `/ru`, `/zh` and `/ja`.
+- Search finds a page, for example one that the deployment changed.
+- The links of the changed pages open.
 
 ### One-time Mintlify and DNS setup (maintainer-only)
 
-1. **Connect the Mintlify GitHub App.** Install and authorize the Mintlify GitHub App once on `Nottoad/dopusk` with read/write access as required by Mintlify for deployments and PR previews.
+1. **Connect the Mintlify GitHub App.** Install and authorize the Mintlify GitHub App once on `Nottoad/dopusk` with read/write access as required by Mintlify for deployments.
 2. **Set the monorepo subdirectory.** In the Mintlify Dashboard under **Git Settings**, enable the custom subdirectory option (`docs.json` is in a subdirectory) and set the root path to `/docs` (no trailing slash), with `main` as the single production deployment branch (Mintlify binds one repository once per project and tracks a single branch).
 3. **Configure the custom domain `docs.dopusk.dev`.** In Mintlify Dashboard → **Settings → Custom Domain**, add `docs.dopusk.dev`. In Cloudflare **DNS → Records** for the `dopusk.dev` zone, add the verification `TXT` records Mintlify displays (`_acme-challenge` / `_cf-custom-hostname`), and only after TXT verification create a **DNS only** (unproxied, grey-cloud) `CNAME` record for `docs` pointing to `cname.mintlify.builders` so Cloudflare Proxy and `Always Use HTTPS` do not block Let's Encrypt TLS certificate issuance.
 4. **Release tag versioning.** Do not copy Markdown into versioned folders under `docs/`, and do not configure `release/YYYY.M` branches in Mintlify Git Settings (`Nottoad/dopusk` can only be connected once on `main`, and `release/YYYY.M` branches exist only for backporting fixes to past series, never for regular `vYYYY.M.MICRO` releases). If multi-version switching is needed later for `vYYYY.M.MICRO` release tags, configure `navigation.versions` in `docs.json` (or an automated publishing workflow from release tags) without duplicating Markdown in the source `docs/` directory.
