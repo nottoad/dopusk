@@ -149,7 +149,7 @@ Requirements: Bun and Docker. For deployment, see [docs/INSTALL.md](docs/INSTALL
 
 ## Documentation
 
-Full documentation index by audience: [docs/README.md](docs/README.md).
+Full documentation index by audience: [docs/index.md](docs/index.md).
 
 **Use and operate**
 
@@ -176,7 +176,7 @@ Full documentation index by audience: [docs/README.md](docs/README.md).
 | [apps/site/](apps/site/README.md) | landing page `dopusk.dev`: static English, Russian, Simplified Chinese and Japanese pages on the panel styles |
 | [apps/telemetry/](apps/telemetry/README.md) | usage report receiver, retention, local tests and deployment |
 | [WRITING.md](docs/WRITING.md) | interface copy rules, templates, reason catalog, and RU → EN term table |
-| [design/logo/](docs/design/logo/README.md) | dopusk wordmark and sign assets |
+| [design/logo/](docs/design/logo/index.md) | dopusk wordmark and sign assets |
 
 **Run the stand:** [Quick start](#quick-start) · **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 

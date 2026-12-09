@@ -1306,7 +1306,7 @@ The keys of the image, the ServiceAccounts, the workloads (replicas, ports, prob
 
 For 2026.12.3 → 2026.12.4, follow the [maintenance procedure](#upgrade-from-2026123-to-2026124). Check the target release notes for upgrade and rollback requirements on every version change.
 
-1. **Back up the database first.** Take a PostgreSQL backup before every upgrade; daily backups and a verified restore are required ([runbooks](runbooks/README.md#requirements)).
+1. **Back up the database first.** Take a PostgreSQL backup before every upgrade; daily backups and a verified restore are required ([runbooks](runbooks/index.md#requirements)).
 2. **Validate the values.** Check the release notes for removed or renamed keys (step 8) and render locally with the target chart version (`helm template ... -f values.yaml`, step 5).
 3. **Upgrade the chart.** Raise the chart version (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`, or update `targetRevision` in Argo CD and sync). The `migrate` Job runs first as a `pre-upgrade` hook; new `api` and `worker` pods roll out only after `migrate` succeeds. Check the release-specific instructions before leaving old pods running during that hook. A `worker` pod started against a schema older than its migrations exits before serving probes, and `api` `/readyz` returns `503`. On a running `worker`, `/healthz` returns `503` if the `pg-boss` queue stops.
 4. **Verify.** Confirm the `migrate` Job completed, `kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` succeeds, and `GET /readyz` returns `200`.
@@ -1350,5 +1350,5 @@ Run the PostgreSQL checks in this procedure as the schema owner, using the datab
 ### Routine maintenance
 
 - **Rotate a secret**: change the value in the secret store and restart `api` and `worker`, for example through a change in `podAnnotations`: running pods keep the environment they started with. With `secrets.create` a changed `stringData` restarts them by itself on the upgrade. Put the new expiry day into `secretExpiresAt`.
-- **Backups**: daily database backups and a verified restore are required; see [runbooks](runbooks/README.md#requirements).
+- **Backups**: daily database backups and a verified restore are required; see [runbooks](runbooks/index.md#requirements).
 - **Restore from a backup**: follow [database-restore.md](runbooks/database-restore.md).

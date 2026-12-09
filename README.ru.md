@@ -153,7 +153,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 
 ## Документация
 
-Полный указатель документации по аудиториям: [docs/README.md](docs/README.md) (англ.) и его карта русских документов [docs/ru/README.md](docs/ru/README.md). Документы без русского перевода ниже помечены «англ.».
+Полный указатель документации по аудиториям: [docs/index.md](docs/index.md) (англ.) и его карта русских документов [docs/ru/index.md](docs/ru/index.md). Документы без русского перевода ниже помечены «англ.».
 
 **Использование и эксплуатация**
 
@@ -180,7 +180,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 | [apps/site/](apps/site/README.md) (англ.) | лендинг `dopusk.dev`: статичные страницы на английском, русском, упрощённом китайском и японском в стилях панели |
 | [apps/telemetry/](apps/telemetry/README.md) (англ.) | приёмник отчётов об использовании, хранение данных, локальные тесты и развёртывание |
 | [WRITING.md](docs/WRITING.md) (англ.) | правила текстов интерфейса, шаблоны, каталог причин и таблица терминов RU → EN |
-| [design/logo/](docs/design/logo/README.md) (англ.) | словесный знак и логотипы dopusk |
+| [design/logo/](docs/design/logo/index.md) (англ.) | словесный знак и логотипы dopusk |
 
 **Стенд:** [Быстрый старт](#быстрый-старт) · **Участие:** [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 
@@ -199,4 +199,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 5117f18b4db7b09174c273828c32d65aad9563c363b6764e49ad9cd464c40012)
+[//]: # (dopusk-en-source: fe9794b2ce4d8600658cd8e76990ba18fa40ede9fd40bf23a4e8a5fa2e212a5d)

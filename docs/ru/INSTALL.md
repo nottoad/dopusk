@@ -1288,7 +1288,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 Для перехода с 2026.12.3 на 2026.12.4 следуйте [порядку обновления](#обновление-с-2026123-до-2026124). При каждой смене версии проверяйте требования к обновлению и откату в примечаниях к целевому релизу.
 
-1. **Сначала сделайте резервную копию базы.** Перед каждым обновлением снимайте копию PostgreSQL; ежедневные копии и проверенное восстановление обязательны ([runbooks](../runbooks/README.md#requirements)).
+1. **Сначала сделайте резервную копию базы.** Перед каждым обновлением снимайте копию PostgreSQL; ежедневные копии и проверенное восстановление обязательны ([runbooks](../runbooks/index.md#requirements)).
 2. **Валидируйте values.** Проверьте в примечаниях к релизу удалённые и переименованные ключи (шаг 8) и отрендерите локально с целевой версией chart (`helm template ... -f values.yaml`, шаг 5).
 3. **Обновите chart.** Поднимите версию chart (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml` или обновите `targetRevision` в Argo CD и синхронизируйте). Job `migrate` выполняется первым как хук `pre-upgrade`. Новые поды `api` и `worker` раскатываются только после завершения `migrate`. Возможность оставить прежние поды на время миграции уточняйте в инструкции к релизу. Если `worker` запущен со схемой, в которой ещё отсутствуют нужные миграции, он завершает работу до обслуживания проб, а `/readyz` у `api` возвращает `503`. На работающем `worker` `/healthz` возвращает `503`, если очередь `pg-boss` остановилась.
 4. **Проверьте.** Убедитесь, что Job `migrate` завершён, `kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` выполняется успешно и `GET /readyz` возвращает `200`.
@@ -1332,7 +1332,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ### Регулярное обслуживание
 
 - **Ротация секрета**: измените значение в хранилище секретов и перезапустите `api` и `worker`, например через изменение `podAnnotations`: работающие поды сохраняют окружение, с которым стартовали. С `secrets.create` изменённый `stringData` перезапускает их сам при обновлении. Запишите новый день истечения в `secretExpiresAt`.
-- **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/README.md#requirements).
+- **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 7e1b0d8ce9792baa2f626a09403893d7b2a84b0aa068385c7834408fce8fdcdc)
+[//]: # (dopusk-en-source: 80d507fb1a574bdcfe992a8b01fc9452f7cc12e968c0d20bbc4e4070073d0189)

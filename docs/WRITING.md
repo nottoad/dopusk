@@ -6,6 +6,8 @@ Related docs: [UI.md](UI.md) (tokens, layout, screen behaviour), [API.md](API.md
 
 For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](../CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](zh/GLOSSARY.md).
 
+Directory landing pages under `docs/` live in regular `index.md` files, with `README.md` kept as a relative symlink to `index.md`: Mintlify ignores `README.md`, while GitHub renders the symlinked `README.md` when opening a directory (link to `index.md` directly so both Mintlify and GitHub file links work).
+
 ---
 
 ## 1. Principles
