@@ -1,10 +1,12 @@
 import { createMeResponse } from "@dopusk/contract/testing";
+import { SUPPORTED_LOCALES, translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { I18nProvider } from "../../src/lib/i18n";
+import { LANGUAGE_NAME_KEY } from "../../src/lib/language";
 import { createQueryClient } from "../../src/lib/query";
 import { resetMockState } from "../../src/mocks/controller";
 import { mockServer } from "../../src/mocks/server";
@@ -25,6 +27,10 @@ afterEach(() => {
 afterAll(() => {
   mockServer.close();
 });
+
+const LANGUAGE_NAMES = SUPPORTED_LOCALES.map((locale) =>
+  translate(locale, LANGUAGE_NAME_KEY[locale]),
+);
 
 function renderShell() {
   mockServer.use(
@@ -51,7 +57,7 @@ function renderShell() {
 }
 
 describe("shell footer controls (#55) and SlideDrawer trigger (#45)", () => {
-  it("renders .side-foot with .side-foot-btn language and theme controls inside .app-side and keeps search + user menu in topbar", async () => {
+  it("renders .side-foot with a language menu and a theme control inside .app-side and keeps search + user menu in topbar", async () => {
     const { container } = renderShell();
 
     const nav = await screen.findByRole("navigation", { name: "Primary navigation" });
@@ -73,13 +79,13 @@ describe("shell footer controls (#55) and SlideDrawer trigger (#45)", () => {
 
     if (!sideFoot || !desktopRight || !searchWrap) return;
 
-    const langBtn = within(sideFoot as HTMLElement).getByRole("button", {
+    const langMenu = within(sideFoot as HTMLElement).getByRole("button", {
       name: "Language: English",
     });
     const themeBtn = within(sideFoot as HTMLElement).getByRole("button", { name: /Switch theme:/ });
-    expect(langBtn.classList.contains("side-foot-btn")).toBe(true);
+    expect(langMenu.classList.contains("side-foot-btn")).toBe(true);
     expect(themeBtn.classList.contains("side-foot-btn")).toBe(true);
-    expect(within(langBtn).getByText("EN")).toBeDefined();
+    expect(within(langMenu).getByText("English")).toBeDefined();
     expect(within(themeBtn).getByText("Light")).toBeDefined();
 
     // Topbar keeps only user menu in .tb-d and search in .tb-search-wrap.
@@ -98,6 +104,19 @@ describe("shell footer controls (#55) and SlideDrawer trigger (#45)", () => {
     fireEvent.click(themeBtn);
     expect(within(themeBtn).getByText("Dark")).toBeDefined();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    // Every language is listed in its own words, whatever the interface language is.
+    fireEvent.click(langMenu);
+    for (const name of LANGUAGE_NAMES) {
+      expect(await screen.findByRole("menuitem", { name })).toBeDefined();
+    }
+    expect(screen.getAllByRole("menuitem")).toHaveLength(SUPPORTED_LOCALES.length);
+    fireEvent.click(screen.getByRole("menuitem", { name: translate("ru", LANGUAGE_NAME_KEY.ru) }));
+    await waitFor(() =>
+      expect(
+        within(nav).getByRole("link", { name: translate("ru", "nav.myAccess") }),
+      ).toBeDefined(),
+    );
   });
 
   it("always renders .app-menu-btn in topbar and opens SlideDrawer with .side-foot controls on click", async () => {
@@ -121,11 +140,14 @@ describe("shell footer controls (#55) and SlideDrawer trigger (#45)", () => {
     expect(drawerSideFoot).not.toBeNull();
     if (!drawerSideFoot) return;
 
-    const drawerLangBtn = within(drawerSideFoot).getByRole("button", {
-      name: "Language: English",
-    });
+    // The drawer lists the languages in place of the menu.
+    for (const name of LANGUAGE_NAMES) {
+      expect(within(drawerSideFoot).getByRole("button", { name })).toBeDefined();
+    }
+    expect(
+      within(drawerSideFoot).getByRole("button", { name: "English" }).getAttribute("aria-pressed"),
+    ).toBe("true");
     const drawerThemeBtn = within(drawerSideFoot).getByRole("button", { name: /Switch theme:/ });
-    expect(drawerLangBtn.classList.contains("side-foot-btn")).toBe(true);
     expect(drawerThemeBtn.classList.contains("side-foot-btn")).toBe(true);
     expect(within(dialog).getByRole("button", { name: "Sign out" })).toBeDefined();
   });

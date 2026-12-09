@@ -406,10 +406,7 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
                 label={t("settings.language.label")}
                 value={values.defaultLanguage}
                 onValueChange={(next) => form.setFieldValue("defaultLanguage", next)}
-                options={[
-                  { value: "ru", label: t("settings.language.ru") },
-                  { value: "en", label: t("settings.language.en") },
-                ]}
+                options={labels.languageOptions}
               />
             </SettingRow>
           </PanelBody>

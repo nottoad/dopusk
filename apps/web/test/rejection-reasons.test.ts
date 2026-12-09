@@ -1,17 +1,16 @@
 import { REJECTION_REASONS } from "@dopusk/contract";
-import { getCatalog, type Locale, translate, WRITING_REASON_CODES } from "@dopusk/i18n";
+import { getCatalog, SUPPORTED_LOCALES, translate, WRITING_REASON_CODES } from "@dopusk/i18n";
 import { describe, expect, it } from "vitest";
 import { getErrorDisplay, parseApiError } from "../src/lib/errors";
 
 // Same groups, in the same order, as the panel uses to resolve `details.reason` (lib/errors.ts).
 const PANEL_REASON_GROUPS = ["auth", "cancel", "connector"] as const;
-const LOCALES: readonly Locale[] = ["ru", "en"];
 
 describe("rejection reasons", () => {
-  it("have a RU and an EN text for every code the API can send in details.reason", () => {
+  it("have a text in every supported language for each code the API can send in details.reason", () => {
     const missing: string[] = [];
     for (const reason of REJECTION_REASONS) {
-      for (const locale of LOCALES) {
+      for (const locale of SUPPORTED_LOCALES) {
         const catalog: Readonly<Record<string, string>> = getCatalog(locale);
         const found = PANEL_REASON_GROUPS.some((group) => {
           const codes: readonly string[] = WRITING_REASON_CODES[group];
@@ -33,7 +32,7 @@ describe("rejection reasons", () => {
       },
       409,
     );
-    for (const locale of LOCALES) {
+    for (const locale of SUPPORTED_LOCALES) {
       const display = getErrorDisplay(hidden, locale);
       expect(display.description).toBe(translate(locale, "reason.auth.request_unavailable"));
       expect(display.fieldErrors).toEqual({});
@@ -51,7 +50,7 @@ describe("rejection reasons", () => {
       },
       403,
     );
-    for (const locale of LOCALES) {
+    for (const locale of SUPPORTED_LOCALES) {
       const display = getErrorDisplay(refused, locale);
       expect(display.code).toBe("forbidden");
       expect(display.description).toBe(translate(locale, "reason.auth.cross_origin_request"));

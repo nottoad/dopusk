@@ -202,7 +202,8 @@ export function SettingsView() {
     }
   };
 
-  const { registrationModeLabel, languageLabel, formatDomains } = useSignInLabels();
+  const { formatDomains, languageLabel, languageOptions, registrationModeLabel } =
+    useSignInLabels();
 
   const modeLabel = (mode: ReconcileMode): string => {
     switch (mode) {
@@ -1357,10 +1358,7 @@ export function SettingsView() {
                       className="w-full"
                       value={field.state.value}
                       onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "ru", label: t("settings.language.ru") },
-                        { value: "en", label: t("settings.language.en") },
-                      ]}
+                      options={languageOptions}
                     />
                   </SettingRow>
                 )}

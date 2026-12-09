@@ -61,6 +61,7 @@ import {
   vpnGrantDevicesResponseSchema,
   vpnProfilePickupResponseSchema,
 } from "@dopusk/contract";
+import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import { getResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
@@ -264,7 +265,7 @@ afterEach(() => {
 
 describe("browser mocks shipped in the demo", () => {
   const localizedPersonas = DEMO_PERSONAS.flatMap((persona) =>
-    (["en", "ru"] as const).map((locale) => [persona, locale] as const),
+    SUPPORTED_LOCALES.map((locale) => [persona, locale] as const),
   );
 
   it.each(localizedPersonas)(
@@ -273,7 +274,23 @@ describe("browser mocks shipped in the demo", () => {
       await signInAs(persona, locale);
       const me = meResponseSchema.parse((await call("/api/me")).body);
       expect({ role: me.role, owner: me.owns.length > 0 }).toEqual(EXPECTED_PROFILE[persona]);
+      expect(me.locale).toBe(locale);
       expect(await contractViolations(me.role)).toEqual([]);
+    },
+  );
+
+  it.each(SUPPORTED_LOCALES)(
+    "keeps the %s language chosen in the panel in the mocked profile",
+    async (locale) => {
+      await signInAs("employee", "en");
+      const patch = await call("/api/me", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ locale }),
+      });
+      expect(patch.status).toBe(200);
+      expect(meResponseSchema.parse(patch.body).locale).toBe(locale);
+      expect(meResponseSchema.parse((await call("/api/me")).body).locale).toBe(locale);
     },
   );
 

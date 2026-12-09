@@ -1,4 +1,4 @@
-import type { Locale } from "@dopusk/i18n";
+import { type Locale, parseLocale } from "@dopusk/i18n";
 
 // Demo code is guarded by `import.meta.env.MODE === "demo"` at each use site: Vite replaces the mode
 // per module, so regular builds drop the branch and everything it imports.
@@ -36,8 +36,7 @@ export function readDemoPersona(): DemoPersona | undefined {
 
 export function readMockLocale(): Locale | undefined {
   try {
-    const locale = window.sessionStorage.getItem(MOCK_LOCALE_KEY);
-    return locale === "ru" || locale === "en" ? locale : undefined;
+    return parseLocale(window.sessionStorage.getItem(MOCK_LOCALE_KEY));
   } catch {
     return undefined;
   }
@@ -45,5 +44,5 @@ export function readMockLocale(): Locale | undefined {
 
 /** The install section of the landing page the demo is published under. */
 export function demoInstallUrl(locale: Locale): string {
-  return locale === "ru" ? "/ru/#install" : "/#install";
+  return locale === "en" ? "/#install" : `/${locale}/#install`;
 }

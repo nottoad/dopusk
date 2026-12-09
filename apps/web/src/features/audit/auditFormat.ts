@@ -15,9 +15,11 @@ import {
   formatDateTime,
   getCatalog,
   type Locale,
+  SUPPORTED_LOCALES,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
+import { LANGUAGE_LABEL_KEY } from "../../lib/language";
 
 export const AUDIT_PAGE_LIMIT = 50;
 
@@ -141,7 +143,7 @@ export function findMissingAuditLabels(
   objectTypeKeys: Readonly<Record<string, TranslationKey>> = AUDIT_OBJECT_TYPE_KEYS,
 ): string[] {
   const missing: string[] = [];
-  const locales: readonly Locale[] = ["ru", "en"];
+  const locales = SUPPORTED_LOCALES;
 
   for (const action of actions) {
     const key = actionKeys[action];
@@ -591,7 +593,7 @@ function detailText(
       owner_only: "settings.approvals.mode.ownerOnly",
       owner_then_admin: "settings.approvals.mode.ownerThenAdmin",
     },
-    defaultLanguage: { en: "settings.language.en", ru: "settings.language.ru" },
+    defaultLanguage: LANGUAGE_LABEL_KEY,
   };
   const enumKey = typeof value === "string" ? enumKeys[path.join(".")]?.[value] : undefined;
   if (enumKey) return t(enumKey);

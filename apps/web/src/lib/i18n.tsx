@@ -18,6 +18,14 @@ import {
 
 const LOCALE_STORAGE_KEY = "dopusk.locale";
 
+// The page language selects the CJK glyphs and the line breaking, so Chinese names its script (docs/UI.md).
+const DOCUMENT_LANGUAGE: Record<Locale, string> = {
+  en: "en",
+  ru: "ru",
+  zh: "zh-Hans",
+  ja: "ja",
+};
+
 function readStoredLocale(): Locale | undefined {
   if (typeof window === "undefined") {
     return undefined;
@@ -43,7 +51,6 @@ function writeStoredLocale(locale: Locale): void {
 interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  toggleLocale: () => void;
   t: (key: TranslationKey, params?: TranslationParams) => string;
 }
 
@@ -71,21 +78,13 @@ export function I18nProvider({ defaultLocale = "en", initialLocale, children }: 
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.documentElement.lang = locale;
+      document.documentElement.lang = DOCUMENT_LANGUAGE[locale];
     }
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
     writeStoredLocale(next);
     setLocaleState(next);
-  }, []);
-
-  const toggleLocale = useCallback(() => {
-    setLocaleState((prev) => {
-      const next = prev === "ru" ? "en" : "ru";
-      writeStoredLocale(next);
-      return next;
-    });
   }, []);
 
   const translator = useMemo(() => createTranslator(locale), [locale]);
@@ -95,10 +94,7 @@ export function I18nProvider({ defaultLocale = "en", initialLocale, children }: 
     [translator],
   );
 
-  const value = useMemo(
-    () => ({ locale, setLocale, toggleLocale, t }),
-    [locale, setLocale, toggleLocale, t],
-  );
+  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
