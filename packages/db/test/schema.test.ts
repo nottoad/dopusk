@@ -27,6 +27,8 @@ const EXPECTED_TABLES = [
   "notification",
   "outbox_task",
   "person",
+  "recertification_campaign",
+  "recertification_item",
   "reconcile_run",
   "request",
   "request_item",
