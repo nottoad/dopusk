@@ -850,7 +850,7 @@ systems:
 
 管理员无需重新部署，即可在面板中接入第二个 GitLab、GitHub App、Google Workspace 域、tailnet 或 Headscale 服务器。Keycloak、SSH CA、VPN 网关、Kubernetes、PostgreSQL 与 Sentry 仍保留在 `systems[]` 中。当两处使用同一个 `code` 时，以配置为准。详见 [ADR-0016](../adr/0016-panel-systems.md)。
 
-1. **开启面板接入路径。** 在 `api` 与 `worker` 的配置中添加 `panelSystems`，并重启两者：
+1. **开启面板接入路径。** 使用 chart 时，在 values 中设置 `panelSystems` 并升级 release。chart 会把该配置块写入 `api`、`worker` 与 `migrate` 读取的配置，两个 Deployment 随之滚动更新。不使用 chart 时，将同样的配置块添加到 `api` 与 `worker` 的配置中，并重启两者：
 
 ```yaml
 panelSystems:
@@ -861,8 +861,27 @@ panelSystems:
     - "*.example.com"
 ```
 
+   仅当 `enabled` 为 `true`（默认为 `false`）时，chart 才会写入该配置块。缺少 `secretsDir` 或未配置任何主机时，chart 拒绝 `enabled: true`；相对路径的 `secretsDir`，以及带协议、端口或路径、仅为单标签名称或为 IP 地址的主机，同样会被拒绝。
+
    `allowedHosts` 是面板凭据的信任边界：主机名，或至少含两级标签的 `*.` 后缀。API 会拒绝保存地址不在该列表中的系统，`worker` 只会向列表中的主机发送凭据。仅接受不含用户信息的 HTTPS 地址；IP 地址与单标签名称会被拒绝。端口不做检查：列表中主机的任意端口均被接受。`worker` 不会跟随从列表中的主机到其他主机的重定向。列表为空则不允许任何主机。请列出没有自带地址的连接器所用的固定 API 主机：Google Workspace 为 `*.googleapis.com`，Tailscale 为 `api.tailscale.com`。未设置 `baseUrl` 的 GitHub App 连接使用 `https://api.github.com`，请为其添加 `api.github.com`。
-2. **将凭据目录挂载到 `worker`。** `secretsDir` 是 `worker` 容器内的绝对路径；`api` 不挂载该目录。使用 chart 时，请用 `worker.extraVolumes` 与 `worker.extraVolumeMounts`（见[额外环境变量与卷挂载](#额外环境变量与卷挂载)）。每个凭据放一个文件：文件名使用小写字母、数字、`.`、`_` 或 `-`，最长 64 个字符；文件内容为不含结尾换行的凭据。`worker` 仅在作业需要时才读取文件，对外只用 `found` 或 `missing` 回答文件名是否存在。
+2. **将凭据目录挂载到 `worker`。** `secretsDir` 是 `worker` 容器内的绝对路径；`api` 不挂载该目录。每个凭据放一个文件：文件名使用小写字母、数字、`.`、`_` 或 `-`，最长 64 个字符；文件内容为不含结尾换行的凭据。`worker` 仅在作业需要时才读取文件，对外只用 `found` 或 `missing` 回答文件名是否存在。
+
+   使用 chart 时，请将凭据存放在发布命名空间的一个 Secret 中，每个文件对应一个键，并通过 `worker.extraVolumes` 与 `worker.extraVolumeMounts` 把每个键挂载为独立文件（见[额外环境变量与卷挂载](#额外环境变量与卷挂载)）。键名即文件名：
+
+```yaml
+worker:
+  extraVolumes:
+    - name: panel-secrets
+      secret:
+        secretName: dopusk-panel-secrets
+  extraVolumeMounts:
+    - name: panel-secrets
+      mountPath: /run/dopusk/panel-secrets/gitlab-admin-token
+      subPath: gitlab-admin-token
+      readOnly: true
+```
+
+   每个文件都必须通过 `subPath` 挂载；不要把整个 Secret 挂载到 `secretsDir` 上。Kubernetes 会把挂载的 Secret 中的文件以符号链接的形式提供，而 `worker` 拒绝把符号链接当作凭据文件。之后新增凭据时，需要在 `worker.extraVolumeMounts` 中再加一条并滚动更新 `worker`。通过 `subPath` 挂载的文件不会跟随 Secret 的后续变更：轮换凭据后请重启 `worker`。
 
 | 系统类型 | 凭据文件的内容 |
 |---|---|
@@ -1211,6 +1230,10 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `systems[].reconcileCeiling` | `observe` | 系统对账模式上限：`off`、`observe` 或 `enforce` |
 | `systems[].offboardingUnmanagedAccess` | `remove` | 离职回收禁用账号后是否同时移除系统作用域内的未纳管权限（快照中的成员关系，以及 Keycloak 中除默认角色和 `connection.directRoles.keep` 外的直接角色）：`remove` 或 `keep` |
 | `systems[].reconcileRestoreDeletedAccounts` | `true` | 在非身份系统且连接器支持创建账号（`createAccounts` 不为 `false`）的有效 `enforce` 模式下，当未合并的在职人员仍持有 `enforce` 授权但其关联账号已被外部删除时，自动解除该失效账号关联并通过 `sync_grant` → `ensure_account` 重建账号与成员关系；设为 `false` 可按系统关闭 |
+| `panelSystems.enabled` | `false` | 允许管理员从面板接入系统；见[从面板接入系统](#从面板接入系统)。关闭时不渲染任何内容 |
+| `panelSystems.secretsDir` | 空 | `worker` 容器内凭据目录的绝对路径；启用时必填。仅挂载到 `worker` |
+| `panelSystems.allowedHosts` | `[]` | 允许向其发送面板凭据的主机名，或至少含两级标签的 `*.` 后缀；启用时至少填写一个 |
+| `mcp.allowedOrigins` | `[]` | 允许向 MCP 端点 `POST /mcp` 发送 `Origin` 请求头的精确 origin 列表（协议、主机与可选端口，不含路径）。智能体不发送该请求头：携带列表之外 `Origin` 的请求会被拒绝，且不会默认放行面板自身的 origin。为空时不渲染任何内容。见 [MCP 端点](../MCP.md#connect-an-agent) |
 | `lifecycle.expiryEvery` | `5m` | 到期授权回收任务的执行周期；必须能整除一分钟、一小时或一天（`1s`–`30s`、`1m`–`30m`、`1h`–`12h`、`1d`） |
 | `snapshot.interval` | `15m` | 外部系统快照刷新周期（刷新后随即运行对账）；必须能整除一分钟、一小时或一天（`1s`–`30s`、`1m`–`30m`、`1h`–`12h`、`1d`） |
 | `outbox.retryLimit` | `10` | 发件箱任务最大重试次数 |
@@ -1309,4 +1332,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 154a47f67430bda577c5832cf147d94d40d91dbe40781365438d34cd8db11623)
+[//]: # (dopusk-en-source: 216f057143b04645e93fc32817f8fd74f737df8dd6ecac7ba13b925d16153409)
