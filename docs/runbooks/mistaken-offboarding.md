@@ -45,7 +45,7 @@ Revoked grants and the direct roles removed by offboarding are not restored: acc
    WHERE t.operation = 'enable_account' AND t.person_id = <person id>;
    ```
 
-2. If a task failed, read its `last_error` (the queue is described in [Connector failure and job queue growth](connector-failure-queue-backlog.md)). A protected account is never changed by dopusk: handle it in the system. A GitLab user blocked by LDAP (`account_ldap_blocked`) or banned (`account_banned`) is not unblocked by dopusk: fix it in GitLab. After fixing, run `dopusk admin reactivate <login>` again. It queues the tasks for the accounts that are still marked as disabled.
+2. If a task failed, read its `last_error` (the queue is described in [Connector failure and job queue growth](./connector-failure-queue-backlog.md)). A protected account is never changed by dopusk: handle it in the system. A GitLab user blocked by LDAP (`account_ldap_blocked`) or banned (`account_banned`) is not unblocked by dopusk: fix it in GitLab. After fixing, run `dopusk admin reactivate <login>` again. It queues the tasks for the accounts that are still marked as disabled.
 3. **Tailscale**. dopusk cannot restore the user: on the admin console's **Users** page, find the suspended
    account and choose **Restore user**. Check the person's existing devices
    and credentials. Restoration can reactivate unexpired API tokens and auth

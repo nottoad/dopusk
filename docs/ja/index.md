@@ -14,7 +14,7 @@ title: "dopuskドキュメント"
 
 | ドキュメント | 内容 |
 |---|---|
-| [USER.md](USER.md) | サインイン、UIの言語とテーマ、**My access**（有効期限、延長、アクセスの返却）、アクセスの申請、申請の確認とキャンセル、**People**、リソースオーナーとしての承認 |
+| [USER.md](./USER.md) | サインイン、UIの言語とテーマ、**My access**（有効期限、延長、アクセスの返却）、アクセスの申請、申請の確認とキャンセル、**People**、リソースオーナーとしての承認 |
 
 ---
 
@@ -37,7 +37,7 @@ title: "dopuskドキュメント"
 
 | ドキュメント | 内容 |
 |---|---|
-| [GLOSSARY.md](GLOSSARY.md) | 日本語の規定用語集と表記規則 |
+| [GLOSSARY.md](./GLOSSARY.md) | 日本語の規定用語集と表記規則 |
 | [ARCHITECTURE.md](../ARCHITECTURE.md)（英語） | プロセス、信頼境界、パッケージの階層、データモデル、ステートマシン、信頼性の保証、コネクタ、サイジングの既定値、残存リスク |
 | [adr/](../adr/)（英語） | [認証とトランザクショナルアウトボックス](../adr/0001-better-auth-and-pg-boss.md)、[Keycloakのサービスクライアント](../adr/0002-keycloak-service-client.md)、[GitLabの管理者トークン](../adr/0003-gitlab-admin-token.md)、[PostgreSQLの対象データベース](../adr/0004-database-access.md)、[Google Workspace](../adr/0005-google-workspace-service-account.md)、[GitHub App](../adr/0006-github-app.md)、[KubernetesのRBAC](../adr/0007-kubernetes-rbac.md)、[SSH認証局](../adr/0008-ssh-certificate-authority.md)、[VPNモジュールとプロファイルの配布](../adr/0009-vpn-module.md)、[TailscaleとHeadscale](../adr/0010-tailscale-connector.md)、[VPNゲートウェイのエージェント](../adr/0011-vpn-agent-on-gateway.md)、[静的なAstroランディングページ](../adr/0012-static-landing-page.md)、[OIDCプロバイダー一覧](../adr/0013-oidc-provider-list.md)、[OIDCメールの信頼とアカウントの紐付け](../adr/0014-oidc-email-trust-and-linking.md) |
 | [API.md](../API.md)（英語） | 正規のHTTPルート一覧、アクセス制御のルール、クロスオリジンリクエストの検証、エラーレスポンスの形式 |

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (amends [ADR-0001](0001-better-auth-and-pg-boss.md) item 2 and [ADR-0013](0013-oidc-provider-list.md)).
+Accepted (amends [ADR-0001](./0001-better-auth-and-pg-boss.md) item 2 and [ADR-0013](./0013-oidc-provider-list.md)).
 
 Amended by [#275](https://github.com/nottoad/dopusk/issues/275): decision 6 adds linking from the profile by the live session and decision 7 adds dopusk's own unlinking. Decisions 1 to 5 are unchanged for linking at sign-in.
 

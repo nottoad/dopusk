@@ -18,17 +18,17 @@ WireGuard 与 AmneziaWG 的浏览器端配置文件下载 API 在应用层采用
 ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
 ```
 
-请保持证书与主机名校验处于启用状态。若连接池（pooler）端终止 TLS，请分别独立配置并校验“客户端到连接池”和“连接池到数据库”的两段连接。[数据库 TLS 配置](INSTALL.md#1-数据库)
+请保持证书与主机名校验处于启用状态。若连接池（pooler）端终止 TLS，请分别独立配置并校验“客户端到连接池”和“连接池到数据库”的两段连接。[数据库 TLS 配置](./INSTALL.md#1-数据库)
 
 ### Ingress、Gateway 与 Keycloak
 
 在终止 HTTPS 连接的监听器上启用 TLS 1.3 并允许 `X25519MLKEM768`。对于使用 OpenSSL 3.5 及以上版本构建的 NGINX TLS 终结器，如果库默认配置已协商该组，建议直接保留默认设置；如需显式指定组列表，可在对应 `server` 块中配置 `ssl_conf_command Groups X25519MLKEM768:X25519:prime256v1;`。在兼容的 Envoy Gateway 上，应在监听器的 `ClientTrafficPolicy` 中将 `spec.tls.ecdhCurves` 设置为 `X25519MLKEM768`、`X25519` 和 `P-256`。应用策略后，请检查实际部署的代理构建版本和监听器状态。[NGINX 指令文档](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_conf_command) · [Envoy TLS 密钥交换组](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/security/ssl.html#post-quantum-cryptography-pqc) · [Envoy Gateway TLS 策略](https://gateway.envoyproxy.io/docs/tasks/security/secure-gateways/#customize-gateway-tls-parameters)
 
-当 Keycloak 的运行时不支持混合 TLS（例如使用原生的 JDK 21 TLS 提供程序）时，可在其前置 HTTPS 监听器上采用相同配置。将浏览器与 `dopusk` 指向支持混合 TLS 的监听器，并确认签发方 URL 仍与 OIDC discovery 文档中的 `issuer` 一致。代理仅保护其自身终止的那一段 TLS 连接；代理到 Keycloak 的后端连接仍需单独保护，且 Keycloak 仍使用配置的 Realm 密钥签发 OIDC 令牌。[OpenJDK 混合 TLS](https://openjdk.org/jeps/527) · [公开面板](INSTALL.md#公开面板)
+当 Keycloak 的运行时不支持混合 TLS（例如使用原生的 JDK 21 TLS 提供程序）时，可在其前置 HTTPS 监听器上采用相同配置。将浏览器与 `dopusk` 指向支持混合 TLS 的监听器，并确认签发方 URL 仍与 OIDC discovery 文档中的 `issuer` 一致。代理仅保护其自身终止的那一段 TLS 连接；代理到 Keycloak 的后端连接仍需单独保护，且 Keycloak 仍使用配置的 Realm 密钥签发 OIDC 令牌。[OpenJDK 混合 TLS](https://openjdk.org/jeps/527) · [公开面板](./INSTALL.md#公开面板)
 
 ### SMTP 中继
 
-请使用 587 端口的 STARTTLS 或 465 端口的隐式 TLS，并配置受信任的中继证书。在负责接收投递请求的中继监听器上启用 TLS 1.3 与混合密钥交换组。例如，搭配 OpenSSL 3.5 或更高版本的 Postfix 3.10 可将 `tls_eecdh_auto_curves` 与 `tls_ffdhe_auto_groups` 均留空，以使用 OpenSSL 的密钥交换组配置。请核实 `worker` 实际使用的传输模式与端口。该配置仅保护 `dopusk` 到中继服务器之间的连接；后续每一跳邮件服务器都有各自独立的 TLS 策略，且已投递存储的邮件保留明文消息内容。[邮件配置](INSTALL.md#邮件通知) · [Postfix 3.10 TLS 变更](https://www.postfix.org/announcements/postfix-3.10.0.html) · [OpenSSL 密钥交换组默认值](https://docs.openssl.org/3.5/man3/SSL_CONF_cmd/)
+请使用 587 端口的 STARTTLS 或 465 端口的隐式 TLS，并配置受信任的中继证书。在负责接收投递请求的中继监听器上启用 TLS 1.3 与混合密钥交换组。例如，搭配 OpenSSL 3.5 或更高版本的 Postfix 3.10 可将 `tls_eecdh_auto_curves` 与 `tls_ffdhe_auto_groups` 均留空，以使用 OpenSSL 的密钥交换组配置。请核实 `worker` 实际使用的传输模式与端口。该配置仅保护 `dopusk` 到中继服务器之间的连接；后续每一跳邮件服务器都有各自独立的 TLS 策略，且已投递存储的邮件保留明文消息内容。[邮件配置](./INSTALL.md#邮件通知) · [Postfix 3.10 TLS 变更](https://www.postfix.org/announcements/postfix-3.10.0.html) · [OpenSSL 密钥交换组默认值](https://docs.openssl.org/3.5/man3/SSL_CONF_cmd/)
 
 ### 逐端点校验
 
@@ -63,6 +63,6 @@ openssl s_client -connect smtp.example.com:587 -starttls smtp \
 - **存储与熵值：** 每个链接携带 256 位 CSPRNG 随机熵（`dpsk_ll_...`），在 PostgreSQL（`admin_login_token`）中仅保存其 SHA-256 十六进制摘要。明文令牌绝不会写入数据库、日志或 `audit_event`。
 - **适用范围与有效期：** 仅对在职、未合并且未被封禁的 `admin` 账号签发成功，其他情况均默认拒绝（fail closed）。有效期限制在 `1–60` 分钟（默认 `10` 分钟），并由数据库 `CHECK` 约束强制保障。签发新链接会自动作废该管理员此前所有未使用的旧链接。
 - **安全兑换：** 登录 URL 通过片段（fragment，`/login#login-link=...`）传递令牌，从而避免留存在反向代理访问日志与 `Referer` 请求头中，且浏览器会在页面加载时立即从历史记录中清除该片段。兑换必须通过显式的 `POST /api/auth/login-link` 请求完成（绝不使用 `GET`），防止链接预览或预取器提前消耗令牌。该接口同时强制执行跨源校验、`Cache-Control: no-store` 以及按客户端维度的速率限制。
-- **原子单次使用与审计：** 兑换过程会锁定令牌记录（`FOR UPDATE`），重新校验有效期、单次使用状态、在职人员状态、封禁状态以及 `admin` 角色，标记 `used_at`，创建已签名的 `better-auth` 会话，并在同一事务中追加 `admin.login_link_used` 与 `admin.sign_in` 审计事件。被拒绝的兑换尝试会记录 `admin.login_link_failed`，且不泄露任何令牌内容。请将 `kubectl exec` 或服务器 Shell 访问权限视同面板管理员权限，并在每次应急处置后审查审计日志中的 `admin.login_link_*` 事件。[应急 CLI](ADMIN.md#首位管理员与应急-cli)
+- **原子单次使用与审计：** 兑换过程会锁定令牌记录（`FOR UPDATE`），重新校验有效期、单次使用状态、在职人员状态、封禁状态以及 `admin` 角色，标记 `used_at`，创建已签名的 `better-auth` 会话，并在同一事务中追加 `admin.login_link_used` 与 `admin.sign_in` 审计事件。被拒绝的兑换尝试会记录 `admin.login_link_failed`，且不泄露任何令牌内容。请将 `kubectl exec` 或服务器 Shell 访问权限视同面板管理员权限，并在每次应急处置后审查审计日志中的 `admin.login_link_*` 事件。[应急 CLI](./ADMIN.md#首位管理员与应急-cli)
 
 [//]: # (dopusk-en-source: bd8a23dc95c923b697cca21062e1bbc5d37accda1c5a5cc8a5ec78a635ac1193)

@@ -2,7 +2,7 @@
 
 # 管理 dopusk
 
-面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](INSTALL.md)。
+面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](./INSTALL.md)。
 
 ## 角色与访问控制
 
@@ -175,13 +175,13 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
   - 一旦资源拥有有效授权，其群组路径将被锁定，但仍可编辑角色。从拥有有效成员的群组中移除角色需要二次确认，并会提示受影响人数。
   - 如需提供自动应用链接，请在 Keycloak Realm 中打开 **Clients**，选择该群组所分配角色对应的客户端，并在 **Settings** 下设置其 **Home URL**（填写完整的 HTTP(S) URL 如 `https://tools.example.com/dashboard`，或搭配完整 **Root URL** 填写以 `/` 开头的路径）。`dopusk` 会在下一次刷新快照时采集变更。若群组本身未直接关联客户端角色，则沿用最近的上级群组；若群组及上级均无客户端角色，或最佳候选指向了多个不同地址，请手动配置链接。
 - **GitLab：** 指定已存在的目标对象（`group:<path>` 或 `project:<path>`）与 **Access level**（`guest`、`reporter`、`developer`、`maintainer`、`owner`）。一个群组或项目对应一个目录项。可通过管理员 API 设置 `externalRef.maxLevel`，以允许申请人从最低支持级别到该上限之间自由选择；否则只能申请目录项设定的固定级别。
-- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](INSTALL.md#接入-postgresql-目标库)。
+- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](./INSTALL.md#接入-postgresql-目标库)。
 
 对于处于 `jit` 模式的 PostgreSQL 目标库，请设置固定的有效天数。首次授权会启用登录；当回收访问角色列表中的最后一条直接成员关系时，连接器会禁用登录并终止活动会话，而个人角色本身及其 `accountRoles` 认证角色成员关系会保留供下次授权复用。
 
 ### SSH 权限项
 
-每个 `ssh-ca` 系统代表一个信任域。在 **Catalog management** 中为希望成员申请的每个主机组与本地账号组合创建权限项：选择对应的 SSH 系统，并将目标对象设为精确的 principal（例如 `web-prod.deploy`），同时在主机上 `deploy` 账号的 `AuthorizedPrincipalsFile` 中配置相同的 principal。本地账号、主机组与 `sudo` 规则通过基础设施配置工具管理。详见 [SSH CA 安装指南](INSTALL.md#接入-ssh-证书颁发机构)。
+每个 `ssh-ca` 系统代表一个信任域。在 **Catalog management** 中为希望成员申请的每个主机组与本地账号组合创建权限项：选择对应的 SSH 系统，并将目标对象设为精确的 principal（例如 `web-prod.deploy`），同时在主机上 `deploy` 账号的 `AuthorizedPrincipalsFile` 中配置相同的 principal。本地账号、主机组与 `sudo` 规则通过基础设施配置工具管理。详见 [SSH CA 安装指南](./INSTALL.md#接入-ssh-证书颁发机构)。
 
 按常规权限项配置负责人、审批流程与有效期。对于特权本地账号，请使用 `privileged` 审批类别。`forbiddenLogins` 默认为 `[root]`。手动回收或离职回收会立即停止签发新证书；已签发的证书在其有效期内仍可继续使用。
 
@@ -266,7 +266,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 ## Tailscale 与 Headscale
 
-1. 将目标系统添加至 `dopusk` 并提供 `worker` 凭据。对于 Tailscale，创建一个专用 OAuth 客户端，授予 `policy_file`（用于更新策略）与 `users`（用于停用用户），并一并勾选 [Tailscale 权限范围文档](https://tailscale.com/docs/reference/trust-credentials)中列出的 `policy_file` 前置权限 `devices:core:read` 与 `devices:posture_attributes`。对于 Headscale，请使用 0.29.5 或更高版本，设置 `policy.mode: database`，并使用 `headscale apikeys create --expiration 90d` 创建带有过期时间的专用 API 密钥（该密钥拥有服务端全局管理权限）。配置示例参见 [INSTALL.md](INSTALL.md#接入-tailscale-与-headscale)。
+1. 将目标系统添加至 `dopusk` 并提供 `worker` 凭据。对于 Tailscale，创建一个专用 OAuth 客户端，授予 `policy_file`（用于更新策略）与 `users`（用于停用用户），并一并勾选 [Tailscale 权限范围文档](https://tailscale.com/docs/reference/trust-credentials)中列出的 `policy_file` 前置权限 `devices:core:read` 与 `devices:posture_attributes`。对于 Headscale，请使用 0.29.5 或更高版本，设置 `policy.mode: database`，并使用 `headscale apikeys create --expiration 90d` 创建带有过期时间的专用 API 密钥（该密钥拥有服务端全局管理权限）。配置示例参见 [INSTALL.md](./INSTALL.md#接入-tailscale-与-headscale)。
 2. 在 HuJSON 策略文件中声明每个受管群组（例如 `"groups": {"group:staff": []}`），并在管理员维护的 `grants` 或 `acls` 中引用 `group:staff`。配置 `connection.scope.groups: [staff]`，在权限目录中使用 `externalRef: { object: "group:staff", level: "member" }`。连接器仅会修改所列群组的成员关系。请使用 `protectedAccounts` 保护服务账号或应急账号免遭离职回收。
 3. 保留用于验证预期连通性与拒绝非预期访问的策略测试。若控制面拒绝某次策略更新，请检查失败任务日志与策略测试，修正策略或申请的权限后重试；被拒绝的更新会保留原有策略不变。
 4. 在 **Systems** 中点击 **Test connection**、检查告警并刷新快照。在 **Import** 中核对群组及其直接成员，并在导入成员前检查 **Unlinked accounts**。可通过 `connection.import.excludeAccounts` 跳过指定地址的导入与对账。Tailscale 使用标准化登录邮箱地址，Headscale 同时支持本地用户的 `<name>@` 形式。自动推导账号需要人员档案中存在邮箱。
@@ -382,7 +382,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 ## Kubernetes 访问权限
 
-每个 Kubernetes 权限目录项对应一个命名空间（`externalRef.object: ns:team-a`）或整个集群（`externalRef.object: cluster`，需启用 `connection.scope.cluster: true` 时可选 **Entire cluster**）。Kubernetes 使用与 `dopusk` 登录相同的 OIDC 签发方验证用户身份，`dopusk` 则通过命名空间 RoleBinding 或集群 ClusterRoleBinding 将权限授予映射后的用户名。ServiceAccount 与准入策略的配置见 [INSTALL.md](INSTALL.md#接入-kubernetes-集群)。
+每个 Kubernetes 权限目录项对应一个命名空间（`externalRef.object: ns:team-a`）或整个集群（`externalRef.object: cluster`，需启用 `connection.scope.cluster: true` 时可选 **Entire cluster**）。Kubernetes 使用与 `dopusk` 登录相同的 OIDC 签发方验证用户身份，`dopusk` 则通过命名空间 RoleBinding 或集群 ClusterRoleBinding 将权限授予映射后的用户名。ServiceAccount 与准入策略的配置见 [INSTALL.md](./INSTALL.md#接入-kubernetes-集群)。
 
 命名空间级别的 `level` 与可选 `maxLevel` 取自 `connection.levels`（默认 `[view, edit, admin]`），全集群级别的则取自 `connection.clusterLevels`（默认 `[view]`）。该顺序由集群运维人员定义并负责：请审查包含聚合规则在内的实际权限，确保每个更高级别的 ClusterRole 都包含低级别的角色权限，`dopusk` 严格按声明顺序使用。在内置命名空间阶梯中，建议将普通申请上限设为 `maxLevel: edit`，并将 `admin` 放入需要高权限（`privileged`）审批的独立目录项中。在全集群作用域下，内置的 `edit`、`admin` 以及任何可读取 Secret 或创建 Pod 的角色均等效于集群管理员，务必将可授予这些角色的目录项全部设为高权限审批类别。在从任一阶梯移除级别或关闭集群作用域前，请先回收或迁移现有有效授权。
 
@@ -416,7 +416,7 @@ jwt:
 
 ## 接入 VPN 网关
 
-`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
+`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
 
 ### 从发行版源码构建 `dopusk-vpn-agent`
 
@@ -623,7 +623,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### 配置 Compose 并运行首次同步
 
-对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](../../deploy/compose/minimal/) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
+对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](https://github.com/nottoad/dopusk/tree/main/deploy/compose/minimal) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
 
 1. 进入 `deploy/compose/minimal` 并从 VPN 示例复制生成 `config.yaml`：
 
@@ -689,7 +689,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### `keycloak-setup` 配置凭据
 
-`dopusk keycloak-setup` 使用管理员账号（`DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD`）或为其创建的专用客户端（`DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET`）登录 `master` Realm，二者不可同时设置；该客户端及其权限要求见[安装 dopusk 第 2 步](INSTALL.md#2-keycloak-realm)。这些凭据仅放入配置 Job 的 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret。轮换配置客户端密钥的步骤如下：
+`dopusk keycloak-setup` 使用管理员账号（`DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD`）或为其创建的专用客户端（`DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET`）登录 `master` Realm，二者不可同时设置；该客户端及其权限要求见[安装 dopusk 第 2 步](./INSTALL.md#2-keycloak-realm)。这些凭据仅放入配置 Job 的 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret。轮换配置客户端密钥的步骤如下：
 
 1. 在 Keycloak 的 `master` Realm 中打开配置客户端 -> **Credentials**，重新生成（或新增）客户端密钥。该客户端需保持其服务账号上的 `admin` 角色以及 `kc-admin-api` 客户端作用域；新建客户端必须同时配置这两项。
 2. 将新密钥存入映射至 `DOPUSK_KC_SETUP_CLIENT_SECRET` 的键下，并更新 Job 的 Secret。
@@ -751,7 +751,7 @@ curl -fsS -X PATCH -b cookies.txt \
 
 任何生产或试点部署**必须**配置每日自动 **PostgreSQL 备份**，并在上线前完成**至少一次经过验证的恢复演练**。
 
-从备份恢复时，请严格遵循 [INSTALL.md](INSTALL.md#运维操作) 中的安全恢复流程：先设置 `DOPUSK_RECONCILE_CEILING=observe` 与 `worker.replicas: 0`，在仅运行 `api` 的状态下检查排队中的 `outbox_task` 任务与已到期的授权，随后启动 `worker`、审查权限漂移，并在全部漂移处理完毕后再移除全局限制。
+从备份恢复时，请严格遵循 [INSTALL.md](./INSTALL.md#运维操作) 中的安全恢复流程：先设置 `DOPUSK_RECONCILE_CEILING=observe` 与 `worker.replicas: 0`，在仅运行 `api` 的状态下检查排队中的 `outbox_task` 任务与已到期的授权，随后启动 `worker`、审查权限漂移，并在全部漂移处理完毕后再移除全局限制。
 
 ## 校验审计日志
 

@@ -49,7 +49,7 @@ the policy, including the rules that reference its groups.
 
 ## Consequences
 
-The [native VPN module](0009-vpn-module.md) covers installations that need
+The [native VPN module](./0009-vpn-module.md) covers installations that need
 dopusk to manage gateway peers and profiles. This connector covers existing
 control planes. Tailscale and Headscale distribute access policy, handle
 device authentication and keep the data path independent of dopusk. The

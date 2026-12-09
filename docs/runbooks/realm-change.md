@@ -32,7 +32,7 @@ Choose **Option A (Seamless overlap without deleting `auth_*` rows)** when movin
    kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker
    curl -fsS https://dopusk.example.com/readyz
    ```
-4. Sign in via SSO with the `bootstrapAdmin` email to receive the first `admin` role, assign a second admin in **Users and roles**, and add both admins to `dopusk-users-deny-protected` (see [admin-role-change.md](admin-role-change.md) and [ADR-0002](../adr/0002-keycloak-service-client.md#4-fgap-v2-scope-permissions-admin-permissions-decisionstrategy-unanimous)).
+4. Sign in via SSO with the `bootstrapAdmin` email to receive the first `admin` role, assign a second admin in **Users and roles**, and add both admins to `dopusk-users-deny-protected` (see [admin-role-change.md](./admin-role-change.md) and [ADR-0002](../adr/0002-keycloak-service-client.md#4-fgap-v2-scope-permissions-admin-permissions-decisionstrategy-unanimous)).
 
 ### Option C: Keep the database and clear `auth_*` tables
 
@@ -66,7 +66,7 @@ Choose **Option A (Seamless overlap without deleting `auth_*` rows)** when movin
    curl -fsS https://dopusk.example.com/readyz
    ```
 5. Sign in via SSO as `bootstrapAdmin` (`DOPUSK_BOOTSTRAP_ADMIN`) — while zero `admin` rows exist in `auth_user`, this email is admitted regardless of the registration mode and receives `admin`.
-6. Assign a second admin in **Users and roles**, add both admins to `dopusk-users-deny-protected` in the new realm ([admin-role-change.md](admin-role-change.md)), and run **Systems -> Test connection** and **Refresh snapshot**.
+6. Assign a second admin in **Users and roles**, add both admins to `dopusk-users-deny-protected` in the new realm ([admin-role-change.md](./admin-role-change.md)), and run **Systems -> Test connection** and **Refresh snapshot**.
 
 ## Expected result
 

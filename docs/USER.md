@@ -1,8 +1,8 @@
 # Using dopusk
 
-Short guide for employees and resource owners. For administration and catalog setup, see [ADMIN.md](ADMIN.md).
+Short guide for employees and resource owners. For administration and catalog setup, see [ADMIN.md](./ADMIN.md).
 
-English · [Русский](ru/USER.md) · [简体中文](zh/USER.md) · [日本語](ja/USER.md)
+English · [Русский](./ru/USER.md) · [简体中文](./zh/USER.md) · [日本語](./ja/USER.md)
 
 ---
 

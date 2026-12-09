@@ -2,9 +2,9 @@
 
 Rules, templates, system reason catalog, and RU → EN term table for all system-generated copy: cancellation/rejection/revocation/failure reasons, notifications, emails, toasts, banners, status lines, audit entries, confirmation dialogs, field hints, and validation errors. User-authored text (justifications, comments, entitlement names and descriptions) is displayed verbatim and never translated.
 
-Related docs: [UI.md](UI.md) (tokens, layout, screen behaviour), [API.md](API.md) (routes and error envelopes), [ARCHITECTURE.md](ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](../packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
+Related docs: [UI.md](./UI.md) (tokens, layout, screen behaviour), [API.md](./API.md) (routes and error envelopes), [ARCHITECTURE.md](./ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
 
-For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](../CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](zh/GLOSSARY.md).
+For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](./zh/GLOSSARY.md).
 
 The landing page of a directory under `docs/` is a regular `index.md` and nothing else: no `README.md` and no symlinks, because Mintlify ignores both. Link to `index.md` directly; opening a `docs/` subdirectory on GitHub shows the file list, not a rendered page.
 
@@ -29,9 +29,9 @@ One event uses the same wording across toasts, notifications, request timelines,
 
 ## 2. Verification and Stop-Words
 
-- Run `bun run i18n:check` ([`packages/i18n/scripts/check.ts`](../packages/i18n/scripts/check.ts)): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
+- Run `bun run i18n:check` ([`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts)): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
 - **EN stop-words:** `"please"`, `"sorry"`, `"oops"`, `"successfully"`, `"invalid"`, `"an error occurred"`, `"has been"`, `"in order to"`, `"kindly"`.
-- **RU stop-words and RU typography checks:** enforced in [`packages/i18n/scripts/check.ts`](../packages/i18n/scripts/check.ts) (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
+- **RU stop-words and RU typography checks:** enforced in [`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts) (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
 - **Review checklist:** copy follows §3 templates, words match §5, and every error states an action or makes clear none exists.
 
 ---
@@ -85,7 +85,7 @@ Titles are a single line without a trailing period, always `{Event}: {object}` (
 Sent automatically: you take part in a request or hold access in dopusk. No reply is needed.
 ```
 
-`request.submitted` is email-only (sent to the requester, never to channels). See [ARCHITECTURE.md](ARCHITECTURE.md) §4 for recipient rules per event.
+`request.submitted` is email-only (sent to the requester, never to channels). See [ARCHITECTURE.md](./ARCHITECTURE.md) §4 for recipient rules per event.
 
 The access-granted email for GitHub includes a reminder for the holder to accept any pending invitation in GitHub. The active grant in **My access** includes the same instruction.
 
@@ -150,7 +150,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 ### 3.9. Buttons, Menu Items, and Tabs
 
 - **No ellipsis on resting labels.** Never add `…` to buttons, menus, tabs, or pills even when they open a dialog (`Extend`, `Reject`, `Remove role`). The only button ellipsis is an in-flight busy label (`Sending…`, `Sending 1 of 3…`).
-- **Complete, single-line labels.** Never abbreviate or truncate UI labels (`Extend both access items`, `End all 3 sessions`, `Max: 180 days`). Omit the object only when the row or dialog title already names it (`Extend` in a grant row, `Remove` in an owner row). Keep buttons `<= 4` words (`<= 28` chars in RU); if a label does not fit, adapt layout ([UI.md](UI.md) §3).
+- **Complete, single-line labels.** Never abbreviate or truncate UI labels (`Extend both access items`, `End all 3 sessions`, `Max: 180 days`). Omit the object only when the row or dialog title already names it (`Extend` in a grant row, `Remove` in an owner row). Keep buttons `<= 4` words (`<= 28` chars in RU); if a label does not fit, adapt layout ([UI.md](./UI.md) §3).
 - **Sentence case.** Capitalize only the first word and proper nouns / GitLab role names (`Request access`, `Audit log`, `My access`).
 - **Data truncation only.** Only data values (resource names, person names, logins, paths) may truncate with `…` via `.cut` and a full `title`.
 
@@ -165,7 +165,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 
 ## 4. System Reason Catalog
 
-Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](../packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](../packages/i18n/src/catalog/ru/reason.ts).
+Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/catalog/ru/reason.ts).
 
 Approval reasons (`reason.approval.<code>`): `no_other_owner` — no other resource owner can decide; the request is escalated to admins. `owner_request_auto_approved` — approved automatically: owner request (`request_item.decided` audit `details.reason` when `settings.approvals.autoApproveOwnerRequests` approves step 1).
 
@@ -328,7 +328,7 @@ Mode status lines: `Observe: drift is recorded, actions are manual`; `Enforce: e
 
 ### 4.6. Sign-in Denial and Action Rejection
 
-Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses, or `details.issues[].message` for coded `validation` issues ([API.md](API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](ARCHITECTURE.md) §1).
+Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses, or `details.issues[].message` for coded `validation` issues ([API.md](./API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](./ARCHITECTURE.md) §1).
 
 | Code | EN text | Where shown |
 |---|---|---|

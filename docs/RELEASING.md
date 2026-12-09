@@ -54,7 +54,7 @@ Release runs are serialized; cancelling a run that waits for approval is safe.
 
 ## Release notes
 
-In the pull request that prepares the release, add `docs/releases/<version>.md` with `## Release notes` and `## Upgrade notes`. Use `###` for subsections. Cover what changed for users, any steps operators need to take, and how to roll back. For an example, see [the notes for 2026.12.4](releases/2026.12.4.md).
+In the pull request that prepares the release, add `docs/releases/<version>.md` with `## Release notes` and `## Upgrade notes`. Use `###` for subsections. Cover what changed for users, any steps operators need to take, and how to roll back. For an example, see [the notes for 2026.12.4](./releases/2026.12.4.md).
 
 The plan job reads the file at the release commit. It reports the file path and stops before approval or publication if the file or a required top-level heading is missing, a Markdown or HTML block remains open at the end, or `<details>` tags are unbalanced.
 
@@ -112,12 +112,12 @@ Supported series: the latest release. A fix to a past series is the maintainer's
 **Site** (`.github/workflows/site.yml`) builds and checks dopusk.dev on every pull request and publishes the checked build using Wrangler in three cases:
 
 - a release from `main` is published: the site is built from the tag. A fix of a past series leaves the site alone;
-- a push to `main` changes one of the files the site is built from; the `paths` filter of the workflow lists them (see [apps/site/README.md](../apps/site/README.md)). Other pushes to `main` do not start the workflow;
+- a push to `main` changes one of the files the site is built from; the `paths` filter of the workflow lists them (see [apps/site/README.md](https://github.com/nottoad/dopusk/blob/main/apps/site/README.md)). Other pushes to `main` do not start the workflow;
 - a manual run: Actions → **Site** → **Run workflow**, from `main` or from a tag.
 
 So dopusk.dev is the latest release plus the site changes merged into `main` since, and it may show copy for changes that are not released yet.
 
-Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 directly from the build. The site uses the same Wrangler-based deployment as telemetry, with an [assets-only configuration](../apps/site/wrangler.jsonc).
+Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 directly from the build. The site uses the same Wrangler-based deployment as telemetry, with an [assets-only configuration](https://github.com/nottoad/dopusk/blob/main/apps/site/wrangler.jsonc).
 
 - A new build input joins the `paths` filter in the same pull request.
 - Back to the site of a release: **Run workflow** from a tag that contains the Cloudflare deployment. The run uses the workflow file of that tag.
@@ -125,7 +125,7 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 
 ### One-time Cloudflare setup
 
-[Русская версия](ru/RELEASING.md)
+[Русская версия](./ru/RELEASING.md)
 
 1. In the Cloudflare account with the active `dopusk.dev` zone, go to **Manage account → Account API tokens → Create Token**. Create a dedicated site token with **Account → Workers Scripts → Edit** for that account. See [Account API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/).
 2. Before merging the site workflow, open **GitHub → Settings → Environments → cloudflare**. Under **Deployment branches and tags**, choose **Selected branches and tags** and add a branch rule for `main` and a tag rule for `v*`. Save the site token as the environment secret `CLOUDFLARE_SITE_API_TOKEN` and keep `CLOUDFLARE_ACCOUNT_ID` for the same account. Telemetry uses a separate token in this environment.
@@ -136,7 +136,7 @@ Cloudflare Workers Static Assets serves the landing pages, demo and custom 404 d
 
 ## Documentation site (docs.dopusk.dev)
 
-The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](docs.json) (English at root paths, Russian under `/ru/`, and Simplified Chinese under `/zh/`, with search and sidebar navigation, and no copies of the Markdown files).
+The documentation at `https://docs.dopusk.dev` is built with Mintlify directly from `docs/` using [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json) (English at root paths, Russian under `/ru/`, and Simplified Chinese under `/zh/`, with search and sidebar navigation, and no copies of the Markdown files).
 
 ### One-time Mintlify and DNS setup (maintainer-only)
 
@@ -156,7 +156,7 @@ The maintainer configures this in the organization and repository settings:
 - **Tag rulesets.**
   - Creation of `v*`: bypass for the release app only, with no administrator bypass, so a release tag has one path.
   - Update, deletion and non-fast-forward of `v*`: no bypass.
-- **Branch rulesets.** `main CI` requires the [four CI checks](../CONTRIBUTING.md#required-checks) on `main`. The `release/*` ruleset requires pull requests, the same four checks with the branch up to date, and verified signatures. It also blocks deletion and force-push. Only the maintainer can create release branches.
+- **Branch rulesets.** `main CI` requires the [four CI checks](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md#required-checks) on `main`. The `release/*` ruleset requires pull requests, the same four checks with the branch up to date, and verified signatures. It also blocks deletion and force-push. Only the maintainer can create release branches.
 - **Immutable releases.** Enabled: a published release and its tag no longer move.
 - **Chart package.** Keep `charts/dopusk` public so anyone can install a published release. If the package needs to be set up again, set its visibility to public in Packages → `charts/dopusk` → Package settings, link the repository and inherit its access.
 
