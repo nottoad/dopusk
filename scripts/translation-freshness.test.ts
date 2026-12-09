@@ -59,15 +59,15 @@ describe("translation-freshness", () => {
       `# dopusk\n\n[//]: # (dopusk-en-source: ${gitBlobSha(readmeEn)})\n`,
     );
 
-    writeFixture("docs/README.md", "# Docs\n");
+    writeFixture("docs/index.md", "# Docs\n");
     writeFixture("docs/USER.md", userEnV2);
     writeFixture("docs/INSTALL.md", installEn);
 
     writeFixture(
-      "docs/zh/README.md",
+      "docs/zh/index.md",
       `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# Docs\n")})\n`,
     );
-    symlinkSync("README.md", join(root, "docs/zh/index.md"));
+    symlinkSync("index.md", join(root, "docs/zh/README.md"));
     writeFixture(
       "docs/zh/USER.md",
       `# 使用\n\n[//]: # (dopusk-en-source: ${gitBlobSha(userEnV1)})\n`,
@@ -80,11 +80,11 @@ describe("translation-freshness", () => {
     const entries = discoverTranslationEntries(root, { gitDiff: false });
     const byFile = new Map(entries.map((entry) => [entry.file, entry]));
 
-    expect(byFile.has("docs/zh/index.md")).toBe(false);
+    expect(byFile.has("docs/zh/README.md")).toBe(false);
     expect(byFile.has("docs/adr/0001-example.md")).toBe(false);
 
     expect(byFile.get("README.zh.md")?.status).toBe("current");
-    expect(byFile.get("docs/zh/README.md")?.status).toBe("current");
+    expect(byFile.get("docs/zh/index.md")?.status).toBe("current");
     expect(byFile.get("docs/zh/USER.md")?.status).toBe("behind");
     expect(byFile.get("docs/zh/USER.md")?.recordedSha).toBe(gitBlobSha(userEnV1));
     expect(byFile.get("docs/zh/USER.md")?.currentSha).toBe(gitBlobSha(userEnV2));
@@ -237,14 +237,17 @@ describe("translation-freshness", () => {
     const files = new Set(entries.map((entry) => entry.file));
     expect(files.has("README.ru.md")).toBe(true);
     expect(files.has("README.zh.md")).toBe(true);
+    expect(files.has("docs/ru/index.md")).toBe(true);
+    expect(files.has("docs/ru/README.md")).toBe(false);
     expect(files.has("docs/ru/USER.md")).toBe(true);
+    expect(files.has("docs/zh/index.md")).toBe(true);
+    expect(files.has("docs/zh/README.md")).toBe(false);
     expect(files.has("docs/zh/USER.md")).toBe(true);
     expect(files.has("docs/zh/GLOSSARY.md")).toBe(true);
-    expect(files.has("docs/zh/index.md")).toBe(false);
     expect(files.has("README.ja.md")).toBe(true);
-    expect(files.has("docs/ja/README.md")).toBe(true);
+    expect(files.has("docs/ja/index.md")).toBe(true);
+    expect(files.has("docs/ja/README.md")).toBe(false);
     expect(files.has("docs/ja/USER.md")).toBe(true);
     expect(files.has("docs/ja/GLOSSARY.md")).toBe(true);
-    expect(files.has("docs/ja/index.md")).toBe(false);
   });
 });

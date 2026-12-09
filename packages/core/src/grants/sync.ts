@@ -35,6 +35,7 @@ import {
 } from "../outbox";
 import { findVpnProfileEndpoint } from "../vpn/endpoint";
 import { levelChangeJobItemId } from "./change";
+import { derivedAccount, derivesAccountFromLogin } from "./derived-account";
 import { readActiveGrantDevices, revokeGrantDevices } from "./devices";
 import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
 import {
@@ -533,8 +534,8 @@ export async function executeSyncGrant(
           externalId: account.external_id,
           ...(account.login !== null ? { login: account.login } : {}),
         }
-      : isVpn && connectorSchema.accountDirectory === "derived"
-        ? { externalId: person.login, login: person.login }
+      : derivesAccountFromLogin(connectorSchema)
+        ? derivedAccount(person)
         : undefined;
 
     if (grant.status === "revoking") {

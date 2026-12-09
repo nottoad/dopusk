@@ -149,7 +149,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 
 ## 文档
 
-按读者角色划分的完整文档索引：[docs/README.md](docs/README.md)（英文）与 [docs/zh/README.md](docs/zh/README.md)（简体中文索引）。暂无中文译本的文档在下方标注“（英文）”。
+按读者角色划分的完整文档索引：[docs/index.md](docs/index.md)（英文）与 [docs/zh/index.md](docs/zh/index.md)（简体中文索引）。暂无中文译本的文档在下方标注“（英文）”。
 
 **使用与运维**
 
@@ -177,7 +177,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 | [apps/telemetry/](apps/telemetry/README.md)（英文） | 使用统计接收器、数据保留、本地测试与部署 |
 | [WRITING.md](docs/WRITING.md)（英文） | 界面文案规范、模板、系统原因目录与 RU → EN 术语表 |
 | [GLOSSARY.md](docs/zh/GLOSSARY.md) | 简体中文规范术语表与排版约定 |
-| [design/logo/](docs/design/logo/README.md)（英文） | dopusk 标志与图形资产 |
+| [design/logo/](docs/design/logo/index.md)（英文） | dopusk 标志与图形资产 |
 
 **本地体验环境：** [快速开始](#快速开始) · **参与贡献：** [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 

@@ -37,7 +37,13 @@ import {
   isAccountMissingInSnapshot,
   hasAccountDirectory as systemHasAccountDirectory,
 } from "../external-accounts/snapshot-presence";
-import { detectDefaultRoleCatalogRolesBySystem, parseDriftDetails } from "../reconcile";
+import {
+  type CatalogRoleCarrier,
+  detectDefaultRoleCatalogRolesBySystem,
+  loadCatalogRoleCarriers,
+  parseDriftDetails,
+  resolveDirectRoleEffectiveMode,
+} from "../reconcile";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { requireDriftAdmin } from "./access";
 
@@ -72,6 +78,7 @@ interface DriftRow {
   entitlement_name: string | null;
   managed_by: string | null;
   reconcile_mode: string | null;
+  system_id: string;
   system_code: string;
   system_name: string;
   connector_type: string;
@@ -421,16 +428,41 @@ function parseObjectDetails(details: Json): DriftItem["object"] {
   };
 }
 
+async function loadDirectRoleCarriers(
+  db: DriftDb,
+  rows: readonly Pick<DriftRow, "kind" | "system_id">[],
+): Promise<Map<string, CatalogRoleCarrier[]>> {
+  const systemIds = new Set(
+    rows.filter((row) => row.kind === "direct_role").map((row) => row.system_id),
+  );
+  const carriers = new Map<string, CatalogRoleCarrier[]>();
+  for (const systemId of systemIds) {
+    carriers.set(systemId, await loadCatalogRoleCarriers(db, systemId));
+  }
+  return carriers;
+}
+
 function mapDriftRow(
   row: DriftRow,
   callerPersonId: number | null,
   config: AppConfig,
   openExtraCounts: ReadonlyMap<string, number>,
+  directRoleCarriers: ReadonlyMap<string, readonly CatalogRoleCarrier[]>,
 ): DriftItem {
+  const parsedDetails = parseDriftDetails(row.details);
+  const ceiling = systemCeiling(row.system_code, config);
+  // A direct_role item has no entitlement of its own; its mode comes from the entitlements
+  // carrying its roles, the same rule the automatic removal applies.
   const effectiveMode =
-    row.reconcile_mode !== null
-      ? capMode(asReconcileMode(row.reconcile_mode), systemCeiling(row.system_code, config))
-      : systemCeiling(row.system_code, config);
+    row.kind === "direct_role"
+      ? resolveDirectRoleEffectiveMode(
+          directRoleCarriers.get(row.system_id) ?? [],
+          parsedDetails.catalogRoles ?? [],
+          { systemCeiling: ceiling },
+        ).mode
+      : row.reconcile_mode !== null
+        ? capMode(asReconcileMode(row.reconcile_mode), ceiling)
+        : ceiling;
   const accountId = row.extra_account_id ?? row.grant_account_id;
   const accountExternalId = row.extra_account_external_id ?? row.grant_account_external_id;
   const accountLogin = row.extra_account_login ?? row.grant_account_login;
@@ -476,7 +508,6 @@ function mapDriftRow(
         }
       : undefined;
   const person = toPersonSummary(row);
-  const parsedDetails = parseDriftDetails(row.details);
   const kind = driftKindSchema.parse(row.kind);
   const actualLevel = parsedDetails.actualLevel ?? parsedDetails.level?.actual;
   const object = kind === "object" ? parseObjectDetails(row.details) : undefined;
@@ -588,6 +619,7 @@ function driftBaseQuery(db: DriftDb) {
       "entitlement.name as entitlement_name",
       "entitlement.managed_by",
       "entitlement.reconcile_mode",
+      "target_system.id as system_id",
       "target_system.code as system_code",
       "target_system.name as system_name",
       "target_system.connector_type as connector_type",
@@ -657,7 +689,13 @@ export async function loadDriftItemById(
     accountId !== null ? [accountId] : [],
     config,
   );
-  return mapDriftRow(row, callerPersonId, config, openExtraCounts);
+  return mapDriftRow(
+    row,
+    callerPersonId,
+    config,
+    openExtraCounts,
+    await loadDirectRoleCarriers(db, [row]),
+  );
 }
 
 function mapRunRow(row: ReconcileRunRow, secretValues: readonly string[]): ReconcileRun {
@@ -734,9 +772,12 @@ export async function listDrift(
     ),
   ];
   const openExtraCounts = await loadOpenExtraCounts(db, accountIds, options.config);
+  const directRoleCarriers = await loadDirectRoleCarriers(db, page);
 
   return {
-    items: page.map((row) => mapDriftRow(row, admin.personId, options.config, openExtraCounts)),
+    items: page.map((row) =>
+      mapDriftRow(row, admin.personId, options.config, openExtraCounts, directRoleCarriers),
+    ),
     nextCursor: hasMore && last ? encodeTimestampCursor(last.detected_at, last.id) : null,
   };
 }

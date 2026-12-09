@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import type { GrantOptions } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
+import type { ImportMemberOrphan } from "@dopusk/contract";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -20,6 +21,7 @@ import {
   issueVpnProfile,
   type OutboxService,
   type OutboxTaskFor,
+  previewMemberImport,
   requestExtension,
   requestVpnProfile,
   type UserActor,
@@ -229,15 +231,6 @@ describe("VPN member import device adoption", () => {
 
   it("imports OpenVPN, WireGuard, and AmneziaWG devices in the same transaction as the grant", async () => {
     const alice = await insertPerson("alice", "alice@example.com");
-    await db
-      .insertInto("external_account")
-      .values({
-        system_id: gatewaySystemId,
-        external_id: "alice",
-        login: "alice",
-        person_id: alice.id,
-      })
-      .execute();
 
     const wgKey = Buffer.alloc(32, 7).toString("base64");
     const awgKey = Buffer.alloc(32, 8).toString("base64");
@@ -348,11 +341,37 @@ describe("VPN member import device adoption", () => {
       clock,
     });
 
+    const preview = await previewMemberImport(db, adminActor, [ovpnId, wgId, awgId], {
+      config,
+      clock,
+    });
+    expect(preview.grants.map(({ entitlementId, count }) => [entitlementId, count])).toEqual([
+      [ovpnId, 1],
+      [wgId, 1],
+      [awgId, 1],
+    ]);
+    const unmanaged: ImportMemberOrphan[] = [
+      { entitlementId: ovpnId, externalId: "unmanaged b9", reason: "no_email" },
+    ];
+    expect(preview.orphans).toEqual(unmanaged);
+
     const report = await applyMemberImport(db, adminActor, [ovpnId, wgId, awgId], {
       config,
       clock,
     });
     expect(report.created).toBe(3);
+    expect(report.orphans).toEqual(unmanaged);
+    // The account of a derived system is created with the grant, under the person's login.
+    expect(
+      await db
+        .selectFrom("external_account")
+        .select(["external_id", "login", "person_id", "created_by_dopusk"])
+        .where("system_id", "=", gatewaySystemId)
+        .where("person_id", "=", alice.id)
+        .execute(),
+    ).toEqual([
+      { external_id: "alice", login: "alice", person_id: alice.id, created_by_dopusk: false },
+    ]);
 
     const devices = await db
       .selectFrom("vpn_device")
@@ -440,14 +459,18 @@ describe("VPN member import device adoption", () => {
     expect(
       await db.selectFrom("vpn_device").select("id").where("person_id", "=", alice.id).execute(),
     ).toHaveLength(4);
+    expect(
+      await db
+        .selectFrom("external_account")
+        .select("id")
+        .where("system_id", "=", gatewaySystemId)
+        .where("person_id", "=", alice.id)
+        .execute(),
+    ).toHaveLength(1);
   });
 
-  it("rolls back the grant when an imported snapshot device is incomplete", async () => {
+  it("rolls back the grant and the account when an imported snapshot device is incomplete", async () => {
     const bob = await insertPerson("bob", "bob@example.com");
-    await db
-      .insertInto("external_account")
-      .values({ system_id: gatewaySystemId, external_id: "bob", login: "bob", person_id: bob.id })
-      .execute();
 
     await applySystemSnapshot(db, {
       systemId: gatewaySystemId,
@@ -500,6 +523,14 @@ describe("VPN member import device adoption", () => {
     expect(
       await db.selectFrom("vpn_device").select("id").where("person_id", "=", bob.id).execute(),
     ).toEqual([]);
+    expect(
+      await db
+        .selectFrom("external_account")
+        .select("id")
+        .where("system_id", "=", gatewaySystemId)
+        .where("person_id", "=", bob.id)
+        .execute(),
+    ).toEqual([]);
   });
 
   const applyOvpnSnapshot = (
@@ -544,16 +575,8 @@ describe("VPN member import device adoption", () => {
       clock,
     });
 
-  const linkVpnAccount = async (login: string, personId: string) => {
-    await db
-      .insertInto("external_account")
-      .values({ system_id: gatewaySystemId, external_id: login, login, person_id: personId })
-      .execute();
-  };
-
   it("adds snapshot devices missing from an open import grant on a repeat import", async () => {
     const dave = await insertPerson("dave", "dave@example.com");
-    await linkVpnAccount("dave", dave.id);
     const importMembers = async () => {
       const report = await applyMemberImport(db, adminActor, [ovpnId], { config, clock });
       return { created: report.created, skipped: report.skipped };
@@ -603,7 +626,6 @@ describe("VPN member import device adoption", () => {
 
   it("leaves the devices of an account whose open grant did not come from import alone", async () => {
     const erin = await insertPerson("erin", "erin@example.com");
-    await linkVpnAccount("erin", erin.id);
     await db
       .insertInto("access_grant")
       .values({
@@ -638,15 +660,6 @@ describe("VPN member import device adoption", () => {
       role: "user",
       locale: "en",
     };
-    await db
-      .insertInto("external_account")
-      .values({
-        system_id: gatewaySystemId,
-        external_id: "carol",
-        login: "carol",
-        person_id: carol.id,
-      })
-      .execute();
 
     const notAfterA = "2030-03-04T05:06:07.000Z";
     const notAfterB = "2030-09-10T11:12:13.000Z";
@@ -885,5 +898,157 @@ describe("VPN member import device adoption", () => {
         device.protocol === "openvpn" ? device.certificate?.serial : undefined,
       ),
     ).toEqual(["20af", "20b0", newSerial]);
+  });
+
+  describe("login matching of derived accounts", () => {
+    const importOvpn = async () => {
+      const preview = await previewMemberImport(db, adminActor, [ovpnId], { config, clock });
+      const report = await applyMemberImport(db, adminActor, [ovpnId], { config, clock });
+      return { preview, report };
+    };
+    const countRows = async (table: "access_grant" | "external_account", personId: string) =>
+      (await db.selectFrom(table).select("id").where("person_id", "=", personId).execute()).length;
+
+    it("matches a member to the person with the same login and links the account", async () => {
+      const heidi = await insertPerson("heidi", "heidi@example.com");
+      await applyOvpnSnapshot([
+        { externalId: "heidi", devices: [{ serial: "40a1", commonName: "heidi.laptop" }] },
+      ]);
+
+      const { preview, report } = await importOvpn();
+      expect(preview.grants[0]?.count).toBe(1);
+      expect(preview.orphans).toEqual([]);
+      expect(report).toMatchObject({ created: 1, skipped: 0, orphans: [] });
+      expect(await countRows("access_grant", heidi.id)).toBe(1);
+      expect(await countRows("external_account", heidi.id)).toBe(1);
+
+      const repeat = await importOvpn();
+      expect(repeat.preview.grants[0]?.count).toBe(0);
+      expect(repeat.report).toMatchObject({ created: 0, skipped: 1 });
+      expect(await countRows("access_grant", heidi.id)).toBe(1);
+      expect(await countRows("external_account", heidi.id)).toBe(1);
+    });
+
+    it("reports a member whose login belongs to nobody as an unlinked account", async () => {
+      await applyOvpnSnapshot([
+        { externalId: "mallory", devices: [{ serial: "40b1", commonName: "mallory.laptop" }] },
+      ]);
+
+      const { preview, report } = await importOvpn();
+      const orphans: ImportMemberOrphan[] = [
+        {
+          entitlementId: ovpnId,
+          externalId: "mallory",
+          login: "mallory",
+          reason: "unlinked_account",
+        },
+      ];
+      expect(preview.grants[0]?.count).toBe(0);
+      expect(preview.orphans).toEqual(orphans);
+      expect(report).toMatchObject({ created: 0, orphans });
+      expect(
+        await db
+          .selectFrom("external_account")
+          .select("id")
+          .where("system_id", "=", gatewaySystemId)
+          .where("external_id", "=", "mallory")
+          .execute(),
+      ).toEqual([]);
+    });
+
+    it("reports a member whose person is disabled as an unlinked account", async () => {
+      const ivan = await db
+        .insertInto("person")
+        .values({
+          login: "ivan",
+          full_name: "ivan",
+          email: "ivan@example.com",
+          kind: "employee",
+          status: "disabled",
+          disabled_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await applyOvpnSnapshot([
+        { externalId: "ivan", devices: [{ serial: "40c1", commonName: "ivan.laptop" }] },
+      ]);
+
+      const { preview, report } = await importOvpn();
+      const orphans: ImportMemberOrphan[] = [
+        { entitlementId: ovpnId, externalId: "ivan", login: "ivan", reason: "unlinked_account" },
+      ];
+      expect(preview.grants[0]?.count).toBe(0);
+      expect(preview.orphans).toEqual(orphans);
+      expect(report).toMatchObject({ created: 0, orphans });
+      expect(await countRows("access_grant", ivan.id)).toBe(0);
+      expect(await countRows("external_account", ivan.id)).toBe(0);
+    });
+
+    it("compares logins exactly, as grant sync does", async () => {
+      const judy = await insertPerson("judy", "judy@example.com");
+      await applyOvpnSnapshot([
+        { externalId: "Judy", devices: [{ serial: "40d1", commonName: "judy.laptop" }] },
+      ]);
+
+      const { preview, report } = await importOvpn();
+      const orphans: ImportMemberOrphan[] = [
+        { entitlementId: ovpnId, externalId: "Judy", login: "Judy", reason: "unlinked_account" },
+      ];
+      expect(preview.grants[0]?.count).toBe(0);
+      expect(preview.orphans).toEqual(orphans);
+      expect(report).toMatchObject({ created: 0, orphans });
+      expect(await countRows("access_grant", judy.id)).toBe(0);
+      expect(await countRows("external_account", judy.id)).toBe(0);
+    });
+
+    it("keeps a member of a system with external accounts an orphan without an email", async () => {
+      const keycloakId = (
+        await db
+          .selectFrom("target_system")
+          .select("id")
+          .where("code", "=", "keycloak")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: keycloakId,
+          code: "vpn-users",
+          name: "vpn-users",
+          external_ref: JSON.stringify({ object: "/vpn-users" }),
+          reconcile_mode: "off",
+          term_policy: "fixed",
+          default_term_days: 10,
+          max_term_days: 90,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const grace = await insertPerson("grace", "grace@example.com");
+      await applySystemSnapshot(db, {
+        systemId: keycloakId,
+        systemCode: "keycloak",
+        identitySystemCode: "keycloak",
+        objects: [{ kind: "group", externalId: "/vpn-users", name: "vpn-users", attrs: {} }],
+        membersByGroup: new Map([
+          ["/vpn-users", [{ account: { externalId: "kc-grace", login: "grace" }, attrs: {} }]],
+        ]),
+        clock,
+      });
+
+      const entitlementId = Number(entitlement.id);
+      const preview = await previewMemberImport(db, adminActor, [entitlementId], {
+        config,
+        clock,
+      });
+      const report = await applyMemberImport(db, adminActor, [entitlementId], { config, clock });
+      const orphans: ImportMemberOrphan[] = [
+        { entitlementId, externalId: "kc-grace", login: "grace", reason: "no_email" },
+      ];
+      expect(preview.grants[0]?.count).toBe(0);
+      expect(preview.orphans).toEqual(orphans);
+      expect(report).toMatchObject({ created: 0, orphans });
+      expect(await countRows("access_grant", grace.id)).toBe(0);
+      expect(await countRows("external_account", grace.id)).toBe(0);
+    });
   });
 });
