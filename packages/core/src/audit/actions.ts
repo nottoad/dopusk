@@ -63,6 +63,7 @@ const AUDIT_REASON_CODES = [
   "reconcile_regranted",
   "level_restored",
   "accepted",
+  "level_accepted",
   "disappeared",
   "person_disabled",
   "sign_in_blocked",

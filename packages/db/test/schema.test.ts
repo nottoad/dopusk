@@ -1147,15 +1147,14 @@ describe("PostgreSQL schema migrations and constraints", () => {
             .execute(),
       },
       {
-        name: "accepted resolution on missing drift_event",
+        name: "accepted resolution on account drift_event",
         run: () =>
           tdb.ownerDb
             .insertInto("drift_event")
             .values({
               run_id: runId,
-              entitlement_id: ent2Id,
-              kind: "missing",
-              grant_id: grant2Id,
+              kind: "account",
+              external_account_id: accountId,
               resolved_at: new Date(),
               resolution: "accepted",
             })

@@ -493,30 +493,18 @@ describe("core drift read, accept, and account linking", () => {
     expect(cappedSummary.systems[0]?.ceiling).toBe("observe");
   });
 
-  it("accepts extra drift with default expiry, rejects missing and own drift", async () => {
+  it("accepts extra drift with default expiry and rejects own drift", async () => {
     const config = makeConfig();
     const allOpen = await listDrift(tdb.appDb, adminActor(), { limit: 20, open: true }, { config });
     const bobDrift = allOpen.items.find((d) => d.account?.id === Number(bobKcAccountId));
-    const missingDrift = allOpen.items.find((d) => d.kind === "missing");
     const ownDrift = allOpen.items.find((d) => d.account?.id === Number(adminGlAccountId));
-    if (!bobDrift || !missingDrift || !ownDrift) {
+    if (!bobDrift || !ownDrift) {
       throw new Error("Missing expected drift items");
     }
 
     await expect(
       acceptDrift(tdb.appDb, adminActor(), ownDrift.id, { config, clock }),
     ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
-
-    await expect(
-      acceptDrift(tdb.appDb, adminActor(), missingDrift.id, { config, clock }),
-    ).rejects.toMatchObject({ code: "conflict" });
-
-    const missingGrantRow = await tdb.appDb
-      .selectFrom("access_grant")
-      .select("status")
-      .where("id", "=", missingGrantId)
-      .executeTakeFirstOrThrow();
-    expect(missingGrantRow.status).toBe("active");
 
     const accepted = await acceptDrift(tdb.appDb, adminActor(), bobDrift.id, {
       config,

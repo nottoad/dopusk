@@ -178,6 +178,7 @@ export const reason = {
   "reason.drift.settings_restored": "настройки группы восстановлены по\u00a0каталогу",
   "reason.drift.level_restored": "уровень возвращён к\u00a0{expected}",
   "reason.drift.accepted": "принято: создан доступ, происхождение\u00a0— импорт",
+  "reason.drift.level_accepted": "принято: уровень доступа\u00a0— {level}",
   "reason.drift.disappeared": "исчезло само",
 
   "reason.auth.person_disabled": "Учётная запись отключена. Обратитесь к\u00a0администратору.",
@@ -260,7 +261,7 @@ export const reason = {
   "reason.auth.apply_running":
     "Удалить нельзя: изменения доступа ещё применяются. Повторите позже.",
   "reason.auth.already_resolved": "Расхождение уже закрыто",
-  "reason.auth.missing_not_acceptable": "Принять можно только лишнее право",
+  "reason.auth.missing_not_acceptable": "Принять можно только лишнее право или расхождение уровня",
   "reason.auth.object_not_acceptable":
     "Приведите настройки группы или измените их в\u00a0каталоге.",
   "reason.auth.account_not_acceptable": "Расхождение состояния учётной записи нельзя принять.",
@@ -270,6 +271,8 @@ export const reason = {
   "reason.auth.account_action_not_supported":
     "Система не\u00a0поддерживает это действие с\u00a0учётной записью.",
   "reason.auth.level_not_allowed": "Этот уровень доступа вне допустимого диапазона.",
+  "reason.auth.level_changed":
+    "Уровень доступа изменился с\u00a0момента обнаружения. Перечитайте список.",
   "reason.auth.level_below_inherited": "Уровень ниже унаследованного от\u00a0родительской группы.",
   "reason.auth.cover_self": "Позиция не\u00a0может включать саму себя.",
   "reason.auth.cover_other_system": "Выберите позицию в\u00a0той же системе.",

@@ -106,6 +106,7 @@ export const REJECTION_REASONS = [
   "apply_not_supported",
   "account_action_not_supported",
   "level_not_allowed",
+  "level_changed",
   "level_below_inherited",
   "cover_self",
   "cover_other_system",

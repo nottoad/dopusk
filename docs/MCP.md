@@ -51,7 +51,7 @@ The commands record registration and revocation as `cli.command` events with the
 | `list_my_grants` | `mcp:read` | `{ history?, limit?, cursor? }`. Lists grants of the delegated person. |
 | `get_person_grants` | `mcp:read` | `{ id }` for a person. Returns grants visible to the delegated person. |
 | `decide_request_item` | `mcp:approve` | `{ itemId, decision, comment? }`. The person must be eligible to decide a standard access or extension item. |
-| `accept_drift` | `mcp:drift` | `{ id }` for an extra drift item. An administrator can record the access as an imported grant. |
+| `accept_drift` | `mcp:drift` | `{ id }` for an extra drift item or a missing item with a level difference. An administrator can record extra access as an imported grant, or set the level of an active grant to the level observed in the system. |
 | `enforce_drift` | `mcp:drift` | `{ id }` for a drift item. An administrator can queue a correction and receives the task ID. |
 
 The delegated person cannot decide their own request, decide another step of the same item, or resolve drift on their own account. `tools/list` reflects the current role and scopes.
