@@ -38,4 +38,4 @@ description: "Что делать при компрометации центра
 3. Перевыпустите профили `.ovpn` для действующих выдач (через **«Мои доступы» → «Профиль VPN»** или `POST /api/grants/:id/vpn-profile`) и отзовите устройства со старым УЦ после перехода держателей.
 4. Убедитесь, что активных устройств под старым УЦ не осталось, затем удалите старый УЦ из пачки `ca` на сервере и ещё раз перезапустите OpenVPN. В PostgreSQL выберите строки `vpn_device` с `revoked_at IS NULL` и `cert_issuer`, равным SHA-256-отпечатку старого УЦ (строчные hex-символы без двоеточий), либо сравните `createdAt` в `GET /api/people/:id/vpn-devices` со временем переключения УЦ в `dopusk`. На шлюзе `dopusk-vpn-agent status --json` показывает активные серийники, а поле `issuer` — только для сертификатов, импортированных из прежнего УЦ; текстовый вывод `dopusk-vpn-agent status` и `GET /api/people/:id/vpn-devices` поле `cert_issuer` не выводят.
 
-[//]: # (dopusk-en-source: 3c22fe77c4d82b6c92635643605de83cf31e76ba8069ef6551984ac0b5f07f0e)
+[//]: # (dopusk-en-source: cdccb2ad61da0334e601024002ad8ef054e69135bb5dca0f1d8bbfdaa4cbf2c8)

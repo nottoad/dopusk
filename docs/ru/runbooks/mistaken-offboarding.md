@@ -99,4 +99,4 @@ ORDER BY t.id;
 
 Чтобы вернуть роль, которая должна оставаться назначенной напрямую, назначьте её в Keycloak и добавьте в `connection.directRoles.keep`, чтобы следующее отключение её не тронуло.
 
-[//]: # (dopusk-en-source: 982a365488f14b0c48f6de7e08f224da9c249ae6319ba95321b6672f3813c7ed)
+[//]: # (dopusk-en-source: cc3a135f90f24bc0e8b8544a969db794432dd22f5c976c101c8250c6cb3ae6d9)

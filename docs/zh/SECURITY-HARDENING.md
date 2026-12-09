@@ -66,4 +66,4 @@ openssl s_client -connect smtp.example.com:587 -starttls smtp \
 - **安全兑换：** 登录 URL 通过片段（fragment，`/login#login-link=...`）传递令牌，从而避免留存在反向代理访问日志与 `Referer` 请求头中，且浏览器会在页面加载时立即从历史记录中清除该片段。兑换必须通过显式的 `POST /api/auth/login-link` 请求完成（绝不使用 `GET`），防止链接预览或预取器提前消耗令牌。该接口同时强制执行跨源校验、`Cache-Control: no-store` 以及按客户端维度的速率限制。
 - **原子单次使用与审计：** 兑换过程会锁定令牌记录（`FOR UPDATE`），重新校验有效期、单次使用状态、在职人员状态、封禁状态以及 `admin` 角色，标记 `used_at`，创建已签名的 `better-auth` 会话，并在同一事务中追加 `admin.login_link_used` 与 `admin.sign_in` 审计事件。被拒绝的兑换尝试会记录 `admin.login_link_failed`，且不泄露任何令牌内容。请将 `kubectl exec` 或服务器 Shell 访问权限视同面板管理员权限，并在每次应急处置后审查审计日志中的 `admin.login_link_*` 事件。[应急 CLI](./ADMIN.md#首位管理员与应急-cli)
 
-[//]: # (dopusk-en-source: bd8a23dc95c923b697cca21062e1bbc5d37accda1c5a5cc8a5ec78a635ac1193)
+[//]: # (dopusk-en-source: 8dccd47ad09e46ad88e25e578da994370c9a22831361bd3632a695a16fd095ce)

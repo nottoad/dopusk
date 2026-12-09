@@ -49,4 +49,4 @@ description: "Карта документов по аудиториям: пол�
 
 Сайт документации `https://docs.dopusk.dev` описан в [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json) (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](./RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) и [AGENTS.md](https://github.com/nottoad/dopusk/blob/main/AGENTS.md) (англ.).
 
-[//]: # (dopusk-en-source: 6f0776334f33f3713e4db12a3567a152e153bec92b7b435756080d40fad9cec1)
+[//]: # (dopusk-en-source: 6519dabb765d53ade1158c7e9d0a627b3d7a39b44ea88fe9b68b4179179dac47)

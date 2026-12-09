@@ -50,4 +50,4 @@ description: "読者別のドキュメント案内：ユーザーとリソース
 
 ドキュメントサイト`https://docs.dopusk.dev`は[`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json)で設定します（`docs/`をMintlifyのルートディレクトリとし、`main`ブランチから直接公開します。バージョンごとのMarkdownのコピーは保持しません。Mintlify GitHub Appの接続と`docs`DNSレコードの設定は`maintainer-only`です。詳細は[RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)を参照してください）。リポジトリのコントリビュートの手順とエージェントのルールは、リポジトリルートの[CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md)と[AGENTS.md](https://github.com/nottoad/dopusk/blob/main/AGENTS.md)（英語）にあります。
 
-[//]: # (dopusk-en-source: 6f0776334f33f3713e4db12a3567a152e153bec92b7b435756080d40fad9cec1)
+[//]: # (dopusk-en-source: 6519dabb765d53ade1158c7e9d0a627b3d7a39b44ea88fe9b68b4179179dac47)
