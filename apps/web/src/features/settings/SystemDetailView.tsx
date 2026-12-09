@@ -68,6 +68,7 @@ import { SnapshotData } from "../snapshot/SnapshotData";
 import { getConnectorError } from "../systems/connectionCheck";
 import { NamingHierarchyPanel } from "../systems/NamingHierarchyPanel";
 import { useJobPoll } from "../tasks/useJobPoll";
+import { isPem, PemValue } from "./PemValue";
 
 const SECRET_KEY_RE = /secret|token|password|credential|private|apikey|api_key/i;
 const HTTP_URL_RE = /^https?:\/\/\S+$/i;
@@ -893,30 +894,42 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
                       {label}
                     </dt>
                     <dd className="m-0">
-                      <span className="row gap-ui-8">
-                        <span className="mono13 min-w-0 flex-1" style={WRAP_STYLE}>
-                          {HTTP_URL_RE.test(param.value) ? (
-                            <a
-                              className="underline"
-                              href={param.value}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {param.value}
-                            </a>
-                          ) : (
-                            param.value
+                      {isPem(param.value) ? (
+                        <PemValue
+                          value={param.value}
+                          label={label}
+                          downloadName={`${system.code}-${param.key}.pem`.replace(
+                            /[^A-Za-z0-9._-]/g,
+                            "-",
                           )}
+                          onCopy={copyValue}
+                        />
+                      ) : (
+                        <span className="row gap-ui-8">
+                          <span className="mono13 min-w-0 flex-1" style={WRAP_STYLE}>
+                            {HTTP_URL_RE.test(param.value) ? (
+                              <a
+                                className="underline"
+                                href={param.value}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {param.value}
+                              </a>
+                            ) : (
+                              param.value
+                            )}
+                          </span>
+                          <Button
+                            variant="tertiary"
+                            size="sm"
+                            aria-label={t("systemDetail.connection.copyAria", { label })}
+                            onClick={() => copyValue(param.value)}
+                          >
+                            {t("systemDetail.connection.copy")}
+                          </Button>
                         </span>
-                        <Button
-                          variant="tertiary"
-                          size="sm"
-                          aria-label={t("systemDetail.connection.copyAria", { label })}
-                          onClick={() => copyValue(param.value)}
-                        >
-                          {t("systemDetail.connection.copy")}
-                        </Button>
-                      </span>
+                      )}
                     </dd>
                   </div>
                 );

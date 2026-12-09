@@ -35,7 +35,20 @@ const tabRoutes = {
   "/catalog?tab=applications": "/catalog?tab=applications",
 } as const;
 
-const checkedRoutes: string[] = [...Object.values(routes), ...Object.values(tabRoutes)];
+// Another record of a route listed above.
+const recordRoutes = {
+  "/systems/$code": "/systems/office-vpn",
+} as const;
+
+// `openssl x509 -fingerprint -sha256` of the demo worker certificate.
+const workerCertificateFingerprint =
+  "B3:19:7F:43:C3:F3:C4:2F:7F:C9:2D:C5:28:00:FB:3A:1E:17:01:A4:AD:D6:D3:A0:FC:21:71:8D:5B:43:69:C6";
+
+const checkedRoutes: string[] = [
+  ...Object.values(routes),
+  ...Object.values(tabRoutes),
+  ...Object.values(recordRoutes),
+];
 
 async function openDemoPage(
   page: Page,
@@ -110,6 +123,10 @@ async function measureLayout(page: Page) {
         const label = node.textContent?.trim();
         const parent = node.parentElement;
         if (!label || !parent || getComputedStyle(parent).visibility !== "visible") continue;
+        // Chromium lays out the hidden content of a closed <details>; only its summary is shown.
+        const closedDetails = parent.closest("details:not([open])");
+        const ownSummary = closedDetails?.querySelector(":scope > summary");
+        if (closedDetails && !ownSummary?.contains(parent)) continue;
         const clips: { box: DOMRect; x: boolean; y: boolean }[] = [];
         let hidden = false;
         for (
@@ -259,6 +276,57 @@ for (const width of [360, 768, 1280]) {
     await expect(
       page.getByRole("button", { name: en["panelSystems.btn.enable"], exact: true }),
     ).toBeEnabled();
+    expect(await measureLayout(page)).toEqual([]);
+  });
+}
+
+// The VPN system carries PEM certificates: a rotation bundle, a client certificate and a CA certificate.
+// From 1360px the card sits in the 320px sidebar column; below that it spans the page.
+for (const width of [360, 1280, 1440]) {
+  test(`${width}px /systems/office-vpn certificate values stay compact on the Connection card`, async ({
+    page,
+  }) => {
+    await openDemoPage(page, "/systems/office-vpn", width);
+    const card = page.locator("main .panel").filter({
+      has: page.getByRole("heading", { name: en["systemDetail.connection.title"] }),
+    });
+    await expect(card.getByText("dopusk-worker.example.com")).toBeVisible();
+    await expect(card.getByText(workerCertificateFingerprint)).toBeVisible();
+
+    // Each subject of the four certificates wraps inside a narrower box instead of leaving the card.
+    const wraps = await card.locator(".pem-subject").evaluateAll((subjects) =>
+      subjects.map((subject) => {
+        const element = subject as HTMLElement;
+        element.style.width = "var(--size-80)";
+        const fits = element.scrollWidth <= element.clientWidth + 1;
+        element.style.width = "";
+        return fits;
+      }),
+    );
+    expect(wraps).toEqual([true, true, true, true]);
+
+    // The certificate text stays collapsed until requested.
+    expect(await card.locator("pre:visible").count()).toBe(0);
+    expect(await measureLayout(page)).toEqual([]);
+
+    if (width < 768) {
+      // A touch target of at least 44px, all of it the disclosure itself.
+      const summaries = card.locator("summary");
+      expect(await summaries.count()).toBe(3);
+      for (const summary of await summaries.all()) {
+        await summary.scrollIntoViewIfNeeded();
+        const target = await summary.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const bottom = document.elementFromPoint(box.left + box.width / 2, box.bottom - 1);
+          return { height: box.height, whole: bottom === node };
+        });
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.whole).toBe(true);
+      }
+    }
+
+    for (const summary of await card.locator("summary").all()) await summary.click();
+    expect(await card.locator("pre:visible").count()).toBe(3);
     expect(await measureLayout(page)).toEqual([]);
   });
 }

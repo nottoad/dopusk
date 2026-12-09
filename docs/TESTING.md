@@ -83,6 +83,7 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
   - — test: The displayed VPN QR SVG decodes with `qr/decode.js` to the exact text of the `.conf` download.
   - — test: When ML-KEM-768 is unavailable, the panel hides browser download and keeps email delivery available.
   - — test: The demo VPN order, task polling, and one-time pickup responses match the API schemas.
+  - — test: The Connection card shows a PEM certificate as a summary whose SHA-256 fingerprint equals the output of `openssl x509 -fingerprint -sha256`, and keeps a value that is not a certificate collapsed with Copy ([pem-value.test.tsx](https://github.com/nottoad/dopusk/blob/main/apps/web/test/system-detail/pem-value.test.tsx)).
   - — test: Offboarding account steps display removed membership counts and remaining memberships with localized connector reasons.
   - — test: Offboarding account steps display removed direct role counts and remaining direct roles with localized connector reasons, next to the memberships.
   - — test: The catalog form offers **Leads manage** only while the setting is on, and an administrator can still switch a leads-managed item back to dopusk ([catalog-admin.test.tsx](https://github.com/nottoad/dopusk/blob/main/apps/web/test/catalog-admin.test.tsx)).
