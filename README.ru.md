@@ -163,7 +163,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 | [Руководство администратора](docs/ru/ADMIN.md) | роли, настройки, каталог, импорт, drift, ротация секретов |
 | [Adoption](docs/ADOPTION.md) (англ.) | блоки `removed` Terraform, импорт и постепенный переход `observe` → `enforce` |
 | [Установка](docs/ru/INSTALL.md) | Kubernetes, values Helm chart, секреты, проверка коннекторов; [Docker Compose на одном хосте](deploy/compose/minimal/README.md); [весь стек на одном хосте](deploy/compose/full/README.md) (демо) |
-| [Runbooks](docs/runbooks/) (англ.) | сбои, ошибки коннекторов, компрометация учётных данных, восстановление |
+| [Runbooks](docs/runbooks/index.md) (англ.) | сбои, ошибки коннекторов, компрометация учётных данных, восстановление |
 | [Локальный стенд](deploy/compose/README.md) (англ.) | стенд в Docker Compose, тестовые учётные записи, сдвиг часов |
 
 **Разработка**
@@ -199,4 +199,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: fe9794b2ce4d8600658cd8e76990ba18fa40ede9fd40bf23a4e8a5fa2e212a5d)
+[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)

@@ -6,7 +6,7 @@ dopusk is a self-hosted access lifecycle service with regular CalVer releases (`
 
 ## Reading order
 
-1. `README.md`, `docs/README.md` and `CONTRIBUTING.md` — what it is, how to run it, the documentation index, and the contribution workflow.
+1. `README.md`, `docs/index.md` and `CONTRIBUTING.md` — what it is, how to run it, the documentation index, and the contribution workflow.
 2. `docs/ARCHITECTURE.md` — system architecture, data model, state machines, reliability, and ADRs in `docs/adr/`.
 3. `docs/STACK.md` — versions and allowed libraries.
 4. `docs/API.md` — the canonical route table; data model — `packages/db/src/migrations/` and `packages/db/schema.dump.sql`.

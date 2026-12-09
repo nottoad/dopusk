@@ -159,7 +159,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 | [管理员指南](docs/zh/ADMIN.md) | 角色、设置、权限目录、导入、权限漂移、密钥轮换 |
 | [接入迁移](docs/ADOPTION.md)（英文） | Terraform `removed` 代码块、导入以及从 `observe` 到 `enforce` 的渐进上线 |
 | [安装指南](docs/zh/INSTALL.md) | Kubernetes、Helm values、密钥、连接器校验；[单机 Docker Compose](deploy/compose/minimal/README.md)；[单机完整演示栈](deploy/compose/full/README.md) |
-| [运维手册](docs/runbooks/)（英文） | 服务故障、连接器异常、凭据泄露与恢复流程 |
+| [运维手册](docs/runbooks/index.md)（英文） | 服务故障、连接器异常、凭据泄露与恢复流程 |
 | [本地体验环境](deploy/compose/README.md)（英文） | Docker Compose 体验环境、测试账号、时间快进 |
 
 **开发与贡献**
