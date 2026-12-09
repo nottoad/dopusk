@@ -337,7 +337,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 
 | Code | EN text | Where shown |
 |---|---|---|
-| `person_disabled` | Account is disabled. Contact an admin. | Sign-in denial page |
+| `person_disabled` | Account is disabled. Contact an admin. | Sign-in denial page, audit (offboarding plan cancelled) |
 | `sign_in_blocked` | Sign-in is blocked. Contact an admin. | Same |
 | `registration_closed` | Sign-in is open only to registered employees. Contact an admin. | Same |
 | `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
@@ -345,7 +345,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
 | `login_link_invalid` | This sign-in link expired or was already used. Issue a new link from the server CLI. | One-time admin sign-in confirmation on `/login` |
 | `rate_limited` | Too many attempts. Wait a minute and try again. | One-time admin sign-in confirmation on `/login` |
-| `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
+| `own_request` | You cannot approve or reject your own request: another approver decides | Approval queue, request progress, offboarding approval |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
 | `own_account` | Your own account: another admin decides | Reconciliation |
@@ -468,7 +468,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
 | `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
 | `merge_person_disabled` | One of the two people is disabled | Same |
-| `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate) |
+| `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate), audit (offboarding plan cancelled) |
 
 Approver rejections carry user comments verbatim rather than system reason codes (§3.2).
 
