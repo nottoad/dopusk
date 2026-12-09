@@ -45,12 +45,15 @@ export async function runCli(
       serial: { type: "string" },
     },
   });
+  const peersFile = values.peers;
+  // An empty value would pass the flag checks and skip the import branch.
+  if (peersFile === "") throw new Error(USAGE);
   const hasImportOptions =
     values.index !== undefined ||
     values.accounts !== undefined ||
     values.revoked !== undefined ||
     values.ca !== undefined;
-  const hasPeersOption = values.peers !== undefined;
+  const hasPeersOption = peersFile !== undefined;
   const hasRevokeOptions = values.serial !== undefined;
   const hasEndpointOption = values.endpoint !== undefined;
 
@@ -106,9 +109,9 @@ export async function runCli(
     await agent.restore(name);
     return;
   }
-  if (command === "import" && values.endpoint && values.peers) {
+  if (hasPeersOption && command === "import" && values.endpoint) {
     const summary = await agent.importTunnelPeers(values.endpoint, {
-      peersContent: await readFile(values.peers, "utf8"),
+      peersContent: await readFile(peersFile, "utf8"),
     });
     if (values.json) io.write(JSON.stringify(summary));
     else {
@@ -178,6 +181,7 @@ export async function runCli(
     return;
   }
 
+  if (command !== "serve") throw new Error(USAGE);
   const [cert, key, trustedClients] = await Promise.all([
     readFile(config.tls.certFile, "utf8"),
     readTlsKey(config.tls.keyFile),

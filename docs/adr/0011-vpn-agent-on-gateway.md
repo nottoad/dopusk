@@ -58,17 +58,19 @@ the gateway to reconstruct the peer list without reaching the worker.
   key, IPv4 address and PSK taken from the interface. It runs no `set` and
   no `remove`, so the interface is unchanged and the command works while
   the endpoint is in `readOnly`. Repeating the import with the same file
-  changes nothing. Unmapped peers stay unmanaged and surface as `extra`
+  against an unchanged interface changes nothing; a listed peer is read
+  from the interface again, so an address or PSK changed there replaces
+  the recorded value. Unmapped peers stay unmanaged and surface as `extra`
   drift.
 - **Peer import refusals.** The import refuses the whole file and leaves
   `state.json` unchanged when a listed key is revoked, already assigned to
   another account, absent from the interface, without a PSK, sharing a PSK
-  with a peer adopted in the same run or imported earlier
-  ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without exactly one
-  IPv4 `/32` in `allowed-ips` that no other managed peer uses. It prints
-  the numbers of managed, unmanaged and refused peers and one line per
-  refused peer with its public key and the reason, then exits with an
-  error. The output never contains a PSK.
+  with another peer listed in the file or recorded on any tunnel endpoint
+  of the agent ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without
+  exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of
+  the endpoint uses. It prints the numbers of managed, unmanaged and
+  refused peers and one line per refused peer with its public key and the
+  reason, then exits with an error. The output never contains a PSK.
 - **A peer without a PSK is refused, not adopted with a marker.** Agent
   state requires a PSK to restore a peer, and an adopted peer without one
   would be weaker than every peer `dopusk` issues, each of which gets a

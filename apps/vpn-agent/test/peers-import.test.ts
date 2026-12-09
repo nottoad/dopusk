@@ -75,18 +75,25 @@ function live(
   return credential;
 }
 
-async function refuse(
+async function refuseOn(
   f: Awaited<ReturnType<typeof setup>>,
+  endpoint: string,
   content: string,
   ...expectedLines: string[]
 ) {
   const before = await readState(f.stateFile);
-  const outcome = await f.run(content);
-  expect(outcome.failure).toMatch(/^Cannot import peers for endpoint "wg": \d+ rejected: /);
+  const outcome = await f.run(content, { endpoint });
+  expect(outcome.failure).toMatch(
+    new RegExp(`^Cannot import peers for endpoint "${endpoint}": \\d+ rejected: `),
+  );
   expect(outcome.lines).toEqual(expectedLines);
   expect(f.setCalls()).toEqual([]);
   expect(await readState(f.stateFile)).toBe(before);
   return outcome;
+}
+
+function refuse(f: Awaited<ReturnType<typeof setup>>, content: string, ...expectedLines: string[]) {
+  return refuseOn(f, "wg", content, ...expectedLines);
 }
 
 describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
@@ -359,6 +366,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       [["192.0.2.10/32", "192.0.2.11/32"], "192.0.2.10/32, 192.0.2.11/32"],
       [["192.0.2.0/24"], "192.0.2.0/24"],
       [["192.0.2.10/31"], "192.0.2.10/31"],
+      [["2001:db8::/32"], "2001:db8::/32"],
       [["2001:db8::10/128"], "2001:db8::10/128"],
       [["192.0.2.10/32", "2001:db8::10/128"], "192.0.2.10/32, 2001:db8::10/128"],
       [["192.0.2.10"], "192.0.2.10"],
@@ -435,6 +443,55 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
     }
   });
 
+  test("refuses a preshared key shared with a peer imported earlier on another tunnel endpoint", async () => {
+    const f = await setup("readOnly");
+    try {
+      const imported = live(f, "192.0.2.10");
+      await f.run(`alice,${imported.publicKey}\n`);
+      const before = await readState(f.stateFile);
+      const elsewhere = live(f, "198.51.100.10", { presharedKey: imported.presharedKey });
+
+      const outcome = await refuseOn(
+        f,
+        "awg",
+        `bob,${elsewhere.publicKey}\n`,
+        "awg: managed=0 unmanaged=2 rejected=1",
+        `  ${elsewhere.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
+      );
+      expect(await readState(f.stateFile)).toBe(before);
+      expect(outcome.lines.join("\n").includes(imported.presharedKey)).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("reports peers that repeat the preshared key or address of a peer refused in the same run", async () => {
+    const f = await setup("readOnly");
+    try {
+      const imported = live(f, "192.0.2.10");
+      await f.run(`alice,${imported.publicKey}\n`);
+      const before = await readState(f.stateFile);
+      const samePsk = live(f, "192.0.2.11", { presharedKey: imported.presharedKey });
+      const sameAddress = live(f, "192.0.2.10");
+
+      await refuse(
+        f,
+        [
+          `bob,${imported.publicKey}`,
+          `bob,${samePsk.publicKey}`,
+          `bob,${sameAddress.publicKey}`,
+        ].join("\n"),
+        "wg: managed=1 unmanaged=2 rejected=3",
+        `  ${imported.publicKey}: already assigned to account "alice"`,
+        `  ${samePsk.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
+        `  ${sameAddress.publicKey}: address 192.0.2.10 is already used by peer ${imported.publicKey}`,
+      );
+      expect(await readState(f.stateFile)).toBe(before);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("refuses an address already used by another managed peer", async () => {
     const f = await setup("readOnly");
     try {
@@ -487,6 +544,10 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         ],
         [
           `alice,${device.publicKey}\nalice,${"A".repeat(43)}=\n`,
+          /Invalid tunnel public key on peers CSV line 2/,
+        ],
+        [
+          `alice,${device.publicKey}\naccount,publicKey\n`,
           /Invalid tunnel public key on peers CSV line 2/,
         ],
       ];
@@ -587,6 +648,35 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         expect(outcome.failure).toContain("Usage:");
         expect(outcome.failure).toContain("import --endpoint <id> --peers <csv>");
         expect(outcome.lines).toEqual([]);
+      }
+      expect(f.calls).toEqual([]);
+      expect(await readState(f.stateFile)).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("refuses an empty --peers value instead of falling through to serve", async () => {
+    const f = await setup("enforce");
+    try {
+      const device = live(f);
+      await writeFile(f.peersFile, `alice,${device.publicKey}\n`);
+
+      // The TLS files of the fixture config do not exist: a fall-through to serve fails with ENOENT.
+      for (const args of [
+        ["import", "--endpoint", "wg", "--peers", ""],
+        ["import", "--endpoint", "wg", "--peers="],
+        ["status", "--peers", ""],
+        ["revoke", "--endpoint", "wg", "--serial", "01", "--peers", ""],
+        ["serve", "--peers", ""],
+        ["--version", "--peers", ""],
+      ]) {
+        const outcome = await f.cli(args);
+        expect(outcome).toEqual({
+          lines: [],
+          logs: [],
+          failure: expect.stringContaining("Usage:"),
+        });
       }
       expect(f.calls).toEqual([]);
       expect(await readState(f.stateFile)).toBeUndefined();

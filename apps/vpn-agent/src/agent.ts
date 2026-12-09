@@ -617,12 +617,30 @@ export function createAgent(
         }
       }
 
-      // ADR-0009: one PSK belongs to one peer among those adopted now and imported earlier.
-      const imported = saved.members
+      // ADR-0009: one PSK belongs to one peer among those listed now and every peer
+      // recorded in the agent state, on any tunnel endpoint.
+      const listed = [...accounts.keys()].flatMap((publicKey) => {
+        const peer = liveByKey.get(publicKey);
+        return peer
+          ? [
+              {
+                publicKey,
+                presharedKey: peer.presharedKey,
+                address: peerIpv4Address(peer.allowedIps),
+              },
+            ]
+          : [];
+      });
+      const recordedHere = saved.members
         .flatMap(({ credentials }) => credentials)
         .filter(({ publicKey }) => !accounts.has(publicKey));
+      const recordedElsewhere = state.endpoints.flatMap((other) =>
+        other.protocol === "openvpn" || other.interface === endpoint.interface
+          ? []
+          : other.members.flatMap(({ credentials }) => credentials),
+      );
       const sharing = (
-        peers: readonly PrivateCredential[],
+        peers: readonly { publicKey: string; presharedKey?: string; address?: string }[],
         field: "presharedKey" | "address",
         peer: PrivateCredential,
       ) =>
@@ -631,7 +649,11 @@ export function createAgent(
           .map(({ publicKey }) => publicKey);
       const uniquePsk: typeof adopted = [];
       for (const peer of adopted) {
-        const others = sharing([...imported, ...adopted], "presharedKey", peer);
+        const others = sharing(
+          [...recordedElsewhere, ...recordedHere, ...listed],
+          "presharedKey",
+          peer,
+        );
         if (others.length > 0) {
           rejectedPeers.push({
             publicKey: peer.publicKey,
@@ -642,7 +664,7 @@ export function createAgent(
         }
       }
       for (const peer of uniquePsk) {
-        const others = sharing([...imported, ...uniquePsk], "address", peer);
+        const others = sharing([...recordedHere, ...listed], "address", peer);
         if (others.length > 0) {
           rejectedPeers.push({
             publicKey: peer.publicKey,
