@@ -31,7 +31,7 @@
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>查看 <a href="docs/screens/en/light/">英文浅色</a>、<a href="docs/screens/en/dark/">英文深色</a>、<a href="docs/screens/">俄文浅色</a> 与 <a href="docs/screens/ru/dark/">俄文深色</a> 界面截图。使用 <code>bun run screens:readme</code> 重新生成面板截图，使用 <code>bun run --cwd apps/site readme-dial</code> 重新生成表盘图。</sub>
+<sub>查看 <a href="docs/screens/en/light/">英文浅色</a>、<a href="docs/screens/en/dark/">英文深色</a>、<a href="docs/screens/ru/light/">俄文浅色</a> 与 <a href="docs/screens/ru/dark/">俄文深色</a> 界面截图。使用 <code>bun run screens:readme</code> 重新生成面板截图，使用 <code>bun run --cwd apps/site readme-dial</code> 重新生成表盘图。</sub>
 
 </div>
 
@@ -46,22 +46,22 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 ## 功能特性
 
 - **首页** — 从已生效且带链接的授权记录中一键打开常用工作工具，在浏览器中置顶常用磁贴，并从 **当前待办** 快速跳转至待审批申请或即将到期的权限。
-- **权限目录与申请** — 集中维护目标系统、负责人、标签、审批类别、包含关系与有效期规则；可在单条申请中添加多个权限项，为本人或他人申请。
+- **权限目录与申请** — 集中维护目标系统、负责人、应用、标签、审批类别、包含关系与有效期规则；可在单条申请中添加多个权限项，为本人或他人申请。
 - **审批与自动审批** — 支持单步或双步审批及职责分离，配备邮件或即时通讯通知；可选开启当负责人为他人申请自己负责的标准权限项时自动批准第一步。
 - **有效期与回收** — 提供续期提醒、持有人主动放弃权限与权限级别变更；到期后在有效 `enforce`（强制执行）模式下排队执行外部系统回收，在 `observe`（仅观察）或 `off` 模式下仅在本地关闭授权记录；入职配置与离职回收均以单一流程执行。
 - **权限漂移对账** — 以 dopusk 为事实来源；定时检查会发现多余权限、缺失权限以及 Keycloak 群组设置偏差，在 `observe` 模式下仅记录漂移，在 `enforce` 模式下自动修正。
 - **目录与成员导入** — 从目标系统快照将现有群组、团队与角色导入为权限目录草稿，并将现有成员记录为有效授权记录而不中断线上权限，随后可平滑地从 `observe` 过渡到 `enforce`。
 - **哈希链审计日志** — 每次申请、审批决定、授予与回收都在同一数据库事务中写入审计记录；通过数据库角色与触发器强制实现只追加存储，并可使用 `dopusk audit verify` 校验哈希链完整性。
-- **MCP 适配器** — 可选的 stdio 与 HTTP 服务，使用限定作用域凭据供智能体在相同规则与审计约束下读取授权记录、提交申请、审批标准权限项及处理权限漂移（[MCP 文档](docs/MCP.md)）。
+- **MCP 端点** — `api` 在 `https://<panel>/mcp` 提供，无需单独进程，使用限定作用域凭据供智能体在相同规则与审计约束下读取授权记录、提交申请、审批标准权限项及处理权限漂移（[MCP 文档](docs/MCP.md)）。
 - **独立于 SSO 登录链路** — 若 dopusk 不可用，已授予的权限仍继续工作；连接器凭据严格隔离在 `worker` 进程中，绝不写入数据库。
 
 ## 连接器
 
-连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。OIDC 登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[安装指南](docs/INSTALL.md)）。
+连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务，以及通过 OAuth 登录的 GitHub（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[安装指南](docs/zh/INSTALL.md)）。用户可在个人资料中关联更多登录方式；最后一种登录方式不能被取消关联。
 
 - **Keycloak** — 群组、Realm 与 Client 角色映射、成员关系、账号管理、群组设置漂移检测与 OIDC 登录。
 - **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
-- **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入。
+- **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入；面向团队以 GitHub 为中心的场景，另支持 OAuth 登录。
 - **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
 - **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。
 - **Kubernetes** — 按配置的 `ClusterRole` 权限阶梯为 OIDC 用户管理限定命名空间内的 `RoleBinding` 授权，并受 RBAC 与 `ValidatingAdmissionPolicy` 边界保护。
@@ -77,7 +77,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 | 进程 | 职责 |
 |---|---|
-| `dopusk api` | HTTP API、OIDC 登录、提供 Web 面板 |
+| `dopusk api` | HTTP API、OIDC 与 GitHub 登录、提供 Web 面板 |
 | `dopusk worker` | 任务队列、定时调度、权限对账、通知发送、连接器调用 |
 | `dopusk migrate` | 数据库迁移、队列初始化、首个管理员创建 |
 | `dopusk admin` | 应急维护命令 |
@@ -85,7 +85,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 ```
  browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                      │                                 └──────> notifications (email, messenger)
-                     └─OIDC──> IdP (sign-in only)
+                     └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api` 与 `worker` 仅通过数据库通信。
@@ -101,7 +101,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 | 运行时 | Bun、TypeScript、Bun workspaces |
 | API | Elysia + Eden Treaty、zod |
 | 数据存储 | PostgreSQL、Kysely、pg-boss |
-| 认证 | better-auth（OIDC、admin 插件） |
+| 认证 | better-auth（OIDC 与 GitHub OAuth、admin 插件） |
 | 前端 | React、Vite、TanStack Router / Query / Form / Table、Base UI、Tailwind CSS |
 | 可观测性 | LogTape、OpenTelemetry、Prometheus 指标 |
 | 交付 | GHCR 容器镜像、Helm chart、Docker Compose |
@@ -169,7 +169,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md)（英文） | 系统架构、数据模型、状态机、可靠性保证、连接器与风险分析 |
 | [adr/](docs/adr/)（英文） | 架构决策记录（ADR） |
 | [API.md](docs/API.md)（英文） | 规范 HTTP 路由表与错误响应结构 |
-| [MCP.md](docs/MCP.md)（英文） | 可选 stdio / HTTP MCP 适配器、限定作用域凭据与工具列表 |
+| [MCP.md](docs/MCP.md)（英文） | `/mcp` 处的 MCP 端点、限定作用域凭据与工具列表 |
 | [STACK.md](docs/STACK.md)（英文） | 技术栈与锁定版本 |
 | [TESTING.md](docs/TESTING.md)（英文） | 测试策略与最小自动化测试范围 |
 | [UI.md](docs/UI.md)（英文） | Web 面板设计令牌、界面层级、组件、页面模板、交互规则与图形规范 |
@@ -194,4 +194,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)
+[//]: # (dopusk-en-source: 446c63b16defc8b1b92920fca0f95498f3b0eea1c008332f91ee3e98207dc5bf)

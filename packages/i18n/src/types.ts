@@ -1,4 +1,5 @@
-export type Locale = "ru" | "en";
+export const LOCALES = ["en", "ru"] as const;
+export type Locale = (typeof LOCALES)[number];
 
 export type TranslationParams = Record<string, string | number>;
 

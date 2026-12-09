@@ -19,7 +19,7 @@ If the answer is not in `docs/` or the issue contradicts `docs/ARCHITECTURE.md`,
 
 Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package-layers.json`):
 
-- **Tiers (bottom-up):** `0: config, i18n` → `1: observability, connector-kit, contract` → `2: db` → `3: core` → `4: connector-*, notify, ui` → `apps` (`api`, `worker`, `web`, `cli`, `site`, `mcp`, `telemetry`, `vpn-agent`).
+- **Tiers (bottom-up):** `0: config, i18n` → `1: observability, connector-kit, contract` → `2: db` → `3: core` → `4: connector-*, mcp, notify, ui` → `apps` (`api`, `worker`, `web`, `cli`, `site`, `telemetry`, `vpn-agent`).
 - **Direction:** Packages import only their own or lower tiers; dependency cycles and `apps`-to-`apps` imports are forbidden.
 - **Connectors:** `core`, `apps/api`, and `apps/web` may import from `connector-*` only the `/schema` subpath (no network code).
 - **Runtime purity:** `packages/core` forbids `Bun.*`, runtime `node:*` (type-only allowed), `fetch`, and `elysia`; `elysia` is allowed only in `packages/contract` and `apps/api`.
@@ -40,7 +40,7 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 - One API shape: zod DTOs in `packages/contract` and Eden on the client; never duplicate types by hand.
 
 **Layers.**
-- Tier order, bottom-up: `packages/contract` → `packages/db` → `packages/core`; `core` imports both `contract` and `db`. `packages/connector-kit` sits at tier 1, `connector-*` and `notify` at tier 4, above `core`. Imports go top-down only (a package imports only its own or lower tiers), no cycles, another package only through its public entry.
+- Tier order, bottom-up: `packages/contract` → `packages/db` → `packages/core`; `core` imports both `contract` and `db`. `packages/connector-kit` sits at tier 1, `connector-*`, `mcp` and `notify` at tier 4, above `core`. Imports go top-down only (a package imports only its own or lower tiers), no cycles, another package only through its public entry.
 - `apps/api`, `apps/worker`, `apps/cli`, `apps/web` are thin adapters over `core`; business rules live in `core`.
 - `core`, `apps/api`, and `apps/web` import from `connector-*` only the `/schema` subpath. `api` never calls external systems (except the IdP for sign-in). External work is a `worker` job via "task + poll".
 - Only `worker` receives connector secrets. The database holds no secrets. A system connected from the panel stores a file name per credential slot, read only by `worker` from `panelSystems.secretsDir`; `panelSystems.allowedHosts` is checked in `core` when a system is saved or enabled and in `worker` before each request (`docs/adr/0016-panel-systems.md`).
@@ -107,7 +107,7 @@ Pull request CI runs the full suites, so they are not repeated locally. See [the
 - `bun run neutral:check` checks for installation-specific data locally and in pull request CI.
 - `bun test` with affected backend test files runs them locally. A bare `bun test` also discovers the Vitest and telemetry receiver files. Run those suites with `bun run test:web` and `bun run test:telemetry` respectively.
 - `bun run --cwd apps/web test` with affected web test files runs them locally in Vitest.
-- `bun run test` runs the CI backend suites plus `apps/mcp`, followed by the telemetry receiver suite, for local debugging. Docker is required for backend testcontainers and Node.js for the receiver. Pull request CI runs the same suites with coverage for the backend.
+- `bun run test` runs the CI backend suites, followed by the telemetry receiver suite, for local debugging. Docker is required for backend testcontainers and Node.js for the receiver. Pull request CI runs the same suites with coverage for the backend.
 - `bun run test:telemetry` runs the telemetry receiver suite through Node.js and Wrangler in pull request CI.
 - `bun run test:web` runs the full Vitest suite for `apps/web` in pull request CI.
 - `bun run e2e` runs the three Playwright scenarios in `apps/web/e2e/` in pull request CI.

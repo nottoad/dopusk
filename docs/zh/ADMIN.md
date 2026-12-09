@@ -73,7 +73,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 ## 注册模式
 
-决定哪些用户可以在首次通过 OIDC 登录时创建 `dopusk` 账号属于管理员设置：**Settings → Sign-in → Who can sign in for the first time**。该设置保存在 PostgreSQL 中，保存后从下一次登录尝试起立即生效（无需重启），且每次变更均记入审计日志。
+决定哪些用户可以在首次登录时创建 `dopusk` 账号属于管理员设置：**Settings → Sign-in → Who can sign in for the first time**。该设置保存在 PostgreSQL 中，保存后从下一次登录尝试起立即生效（无需重启），且每次变更均记入审计日志。
 
 | 模式 | 允许首次登录的人员 | 典型用途 |
 |---|---|---|
@@ -93,7 +93,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 `dopusk` 按以下顺序匹配用户：`(provider, sub)` -> 当现有用户与新登录提供方对同一地址均拥有受信任的已验证邮箱时关联新提供方至现有 `auth_user`（写入第二条 `auth_account` 记录及 `auth_account.linked` 审计事件；已被封禁的用户和已禁用人员会被拒绝，对已关联的 `provider` ID 使用第二个 `sub` 会被以 `account_not_linked` 拒绝）-> 在提供方绑定的 `system` 中由 `dopusk` 创建或导入的 `external_account` -> 通过受信任邮箱匹配尚无登录用户的已有 `person` -> 按注册模式处理。已禁用人员（`person_disabled`）、被封禁用户（`sign_in_blocked`）、`closed` 模式下未受邀用户（`registration_closed`）、`domain` 模式下未验证/不受信任或未在列表中的域名（`domain_not_allowed`）、不受信任或未验证邮箱冲突（`account_not_linked`）以及令牌缺少提供方 `require` 声明值（`membership_required`）均会在登录时以各自独立的提示被拒绝。当系统尚无管理员时，`bootstrapAdmin` 指定的首位管理员在任何注册模式下均可登录，前提是提供方的 `emailTrust` 不为 `never` 且通过了 `hostedDomain` 与 `require` 校验。
 
-OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
+提供方的 `require` 条件（OIDC 提供方为 `claim` 与 `anyOf`，GitHub 提供方为 `org` 与 `teams`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
+
+GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。
 
 ### 在登录提供方之间迁移
 
@@ -102,6 +104,18 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
 1. 在 `auth.providers[]` 中保留旧提供方及其原有 `id`，并在旁边添加拥有不同 `id` 且配置了 `emailTrust: claim`（配合 `email_verified: true`）或 `emailTrust: always` 的新提供方。
 2. 在两个提供方同时生效的过渡期间，让用户通过新提供方登录。受信任的匹配邮箱会自动为每位现有 `auth_user` 关联一条新的 `auth_account` 记录，并在审计日志中记下 `auth_account.linked`。
 3. 用户迁移完成后，从 `auth.providers[]` 中移除旧提供方。PostgreSQL 中保留的旧提供方 `auth_account` 记录不会影响登录（`api` 仅会在启动时针对未配置的提供方 ID 输出一条告警）。完整切换步骤与未在过渡窗口内登录人员的回退恢复方式见 [Realm 切换手册](../runbooks/realm-change.md)。
+
+### 登录方式
+
+**My sessions**（账号菜单）按关联时间由早到晚列出已关联到该人员登录账号的登录方式，并显示每种方式的关联日期。
+
+- **Connect：** 该人员尚未持有的每个已配置提供方都会提供 **Connect**。浏览器会跳转到提供方，由本人在那里确认账号，之后 `dopusk` 返回面板。该关联绑定到发起它的会话：有效期十分钟、只能使用一次，并随该会话结束而失效。提供方账号的邮箱地址既不被信任，也不参与比对。添加 GitHub 账号或其他 `emailTrust: never` 的提供方只能通过这种方式；登录时按受信任邮箱关联的方式保持不变（见[注册模式](#注册模式)）。
+- **拒绝情形：** 提供方的 `require` 条件会在关联时以及此后每次登录时检查（`membership_required`），OIDC 提供方的托管域（`hostedDomain`）同理（`domain_not_allowed`）。被封禁的用户（`sign_in_blocked`）与已禁用的人员（`person_disabled`）无法关联。已关联到其他用户的 GitHub 账号会以 `sign_in_method_in_use` 拒绝，且不会在用户之间转移任何内容。若本人已持有该提供方的登录方式，也会以同样方式拒绝：每个提供方只能有一种登录方式。
+- **取消关联：** 本人在确认后取消关联登录方式。最后一种登录方式无法取消关联（`last_sign_in_method`）：没有登录方式，该人员将再也无法登录。并行发出的两次针对不同登录方式的取消关联会保留其中一种。
+- **管理员：** 人员的 **Sign-in** 标签页以及 **Users and roles** 中用户的会话面板会列出该人员的登录方式。管理员取消关联时适用同样的“最后一种方式”规则；只有本人可以关联新的登录方式。
+- **审计：** `auth_account.linked` 与 `auth_account.unlinked` 记录用户、提供方及外部账号 ID；取消关联还会记录是本人还是管理员执行的。
+
+从配置中移除某个提供方后，其登录方式仍会列出（不显示提供方类型），并且可以取消关联。
 
 ## 管理员设置
 
@@ -160,6 +174,21 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
   - **有效期（Duration）：** `Class default`（类别默认）、`Custom duration`（自定义默认天数与最大天数）或 **No expiry**（长期有效 / `perpetual`）。续期提醒与延期操作仅适用于设有到期时间的权限；权限到期后的行为取决于生效的对账模式。
 - **负责人：** **System owners** 自动继承自所属系统，提供只读与监督可见性，并在未配置权限项专属负责人时担任主要审批人及在专属负责人不可用或被排除时担任回退审批人；也可为单个权限项额外增删 **Access-specific owners**，配置后将在主要负责人审批池中覆盖系统负责人，使该权限项仅由合资格的权限项专属负责人进行主要审批（任一负责人仍可查看与回收该权限项的授权）。
 - **对账模式：** `Off`、`Observe` 或 `Enforce`（受限于所属系统的对账上限及全局对账限制）。
+
+### 应用
+
+应用（Application）在权限目录中将多个权限项归集到同一个名称下。它不参与审批，也没有负责人。打开 **Catalog** 的 **Applications** 标签页（`/catalog?tab=applications`）管理该目录：
+
+- **Add application：** 唯一的 **Slug**（小写字母、数字与连字符）、**Name**、可选的内置 **Mark** 以及 **Description**。权限项数量会打开按该应用筛选的管理标签页。
+- **Edit application** 修改同样的字段；权限项保留其关联。
+- **Delete application** 会要求确认，并指明有多少权限项将失去该应用。权限项本身会保留。
+
+将权限项关联到应用：
+
+- **单个权限项：** 在其权限卡片的属性中，点击 **Application** 旁的 **Change**（或 **Assign application**），或在管理标签页的行菜单中使用 **Assign application**。
+- **多个权限项：** 在管理标签页中选中权限项，并在选择栏上点击 **Assign application**。任何当前有效的权限项都可选；**Open for requests** 适用于所选权限项中尚未开放申请的那些。
+
+**Catalog** 与管理标签页的 **Application** 筛选器会显示某个应用下的权限项。导入本身不会关联应用；API 可按名称与路径把导入的群组匹配到某个应用（[API.md](../API.md#applications)）。
 
 ### 资源链接
 
@@ -660,6 +689,27 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 如需吊销单个不由 `dopusk` 管理的遗留证书，请在网关上执行 `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>`；端点处于 `readOnly` 模式时该命令会被拒绝（见[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)）。相关参考：[VPN 设备 API](../API.md#vpn-devices) · [OpenVPN CA 纳管](../adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration) · [配置文件分发](../adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)
 
+## 从面板接入系统
+
+**Systems** 列出每个目标系统及其来源：**Configuration** 表示来自部署配置的系统，**Panel** 表示由管理员在此接入的系统。GitLab、GitHub App、Google Workspace、Tailscale 与 Headscale 可以从面板接入；其他类型仍保留在配置中，并在界面上保留其指南链接。运维人员需先开启该路径并挂载凭据目录（见 [INSTALL.md](./INSTALL.md#从面板接入系统)）。
+
+**Connect a system** 共分五步：
+
+1. **Type。** 选择系统类型。
+2. **Connection。** 选择 `code`（小写字母、数字、`-` 或 `_`）与名称。已被其他系统使用的 code 会被拒绝。填写系统地址与设置，并为凭据填写其在 `worker` 凭据目录中的**文件名**。凭据值在面板中没有输入框，也绝不会进入数据库。
+3. **Scope。** 将系统限定到群组、项目或团队，每行一个；留空则覆盖整个系统。选择模式上限 `Observe` 或 `Off`。自动强制执行仍由配置控制。
+4. **Connection check。** **Check connection** 会将系统保存为草稿并在 `worker` 中运行检查。界面会将每个凭据文件显示为 **Found** 或 **Missing**，并给出检查结果；已重命名的文件在检查查看新名称之前显示为 **Not checked yet**。对于缺失的文件，请在 `worker` 主机的该目录中创建后再次检查。
+5. **Enable。** 检查通过后，**Enable system** 才会启用该草稿。检查失败则系统保持草稿状态。
+
+- 面板系统有 **Draft**、**Enabled** 或 **Disabled** 三种状态。修改连接、范围或凭据文件名会使其回到草稿并丢弃检查结果：启用前请重新检查。
+- **Edit** 会带着已保存的值回到第 2 步。如需回退变更，请重新输入之前的值。
+- 如需断开某个系统，请打开它并选择 **Disable**。系统会保留其记录与历史，之后可再次启用；面板不会删除系统。
+- 在系统发生变更之前启动的检查会被丢弃：请重新运行。
+- 当配置中的 `panelSystems.enabled` 为 `false` 时，面板拒绝接入、修改或启用系统；查看与停用仍然可用。
+- 接入、修改、启用与停用会向审计日志写入 `panel_system.created`、`panel_system.changed`、`panel_system.enabled` 与 `panel_system.disabled`，其中包含变更前后的值，不含凭据。
+
+此后若某个面板系统在配置的 `systems[]` 中以相同的 code 出现，它会在下一次 `dopusk migrate` 时变为配置系统。在本版本中，面板系统只能在面板中接入、检查、启用与停用；其快照、目录与授权尚未接通。
+
 ## 连接器密钥轮换
 
 连接器密钥保存在部署方的密钥管理系统中，且**仅**注入 `worker`（`api` 与 PostgreSQL 从不持有连接器密钥）。请配置 `systems[].secretExpiresAt`（`YYYY-MM-DD`），以便 `dopusk` 在到期前 30 天与 7 天发出告警。
@@ -764,4 +814,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 6b5c32d90c3dab902110f0db27f8d79c189f225eb3c1d5b5961b580b275c38f8)
+[//]: # (dopusk-en-source: c9771393bcef4147b21174b49786e7d063e72c874393c20087d2914449f0c5ad)

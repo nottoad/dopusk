@@ -25,8 +25,9 @@ export {
   getReasonText,
   translate,
 } from "./translate";
-export type {
-  Locale,
-  ReasonGroup,
-  TranslationParams,
+export {
+  LOCALES,
+  type Locale,
+  type ReasonGroup,
+  type TranslationParams,
 } from "./types";

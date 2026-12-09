@@ -628,6 +628,41 @@
         ]
       }
     },
+    "panelSystems": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "secretsDir": { "type": "string", "pattern": "^(/.*)?$" },
+        "allowedHosts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/panelSystemHost" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": {
+            "required": ["secretsDir", "allowedHosts"],
+            "properties": {
+              "secretsDir": { "minLength": 1 },
+              "allowedHosts": { "minItems": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowedOrigins": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/mcpOrigin" }
+        }
+      }
+    },
     "lifecycle": {
       "type": "object",
       "additionalProperties": false,
@@ -1287,6 +1322,16 @@
         "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "import": { "$ref": "#/definitions/connectionImport" }
       }
+    },
+    "panelSystemHost": {
+      "type": "string",
+      "pattern": "^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.?$",
+      "not": { "pattern": "^(\\*\\.)?[0-9.]+$|\\.localhost\\.?$" }
+    },
+    "mcpOrigin": {
+      "type": "string",
+      "pattern": "^https?://([a-z0-9][a-z0-9.-]*|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
+      "not": { "pattern": "^(http://.+:80|https://.+:443)$" }
     },
     "postgresRoleName": {
       "type": "string",

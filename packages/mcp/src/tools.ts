@@ -31,6 +31,8 @@ export interface McpToolsOptions {
   config: AppConfig;
   clock: Clock;
   boss: PgBoss;
+  // Resolves once `boss` accepts jobs; mutating tools enqueue inside their write transaction.
+  queueReady: () => Promise<void>;
 }
 
 function defineTool<Schema extends z.ZodObject>(
