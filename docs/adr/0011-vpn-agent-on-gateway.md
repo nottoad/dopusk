@@ -38,8 +38,12 @@ the gateway to reconstruct the peer list without reaching the worker.
   flag. The text view lists the endpoint, account, public key, address and last
   seen time.
   A new managed peer requires a PSK. Updates that omit it reuse the recorded
-  PSK, and a recorded legacy peer without a PSK stays without one. Following state loss, a worker can re-adopt an existing peer when its
-  address and PSK match.
+  PSK, and a recorded legacy peer without a PSK stays without one even when
+  an operator adds a PSK on the interface. Following state loss, a worker can
+  re-adopt an existing peer when its address and PSK match. A `PUT` that
+  carries an explicit PSK for a recorded legacy peer sets that PSK on the
+  interface; `dopusk` sends a PSK only for a newly issued device, so its
+  flows never reach this case.
 - **Browser reservations.** Each tunnel member `PUT` carries `credentials`
   and `preservePublicKeys`. The second list holds public keys of devices with
   issuance in progress. Under the state lock, the agent keeps a listed peer
@@ -60,18 +64,21 @@ the gateway to reconstruct the peer list without reaching the worker.
   the endpoint is in `readOnly`. Repeating the import with the same file
   against an unchanged interface changes nothing; a listed peer is read
   from the interface again, so an address or PSK changed there replaces
-  the recorded value. Unmapped peers stay unmanaged and surface as `extra`
-  drift.
+  the recorded value, except that a PSK recorded for a peer the interface
+  now shows without one is refused. Unmapped peers stay unmanaged and surface
+  as `extra` drift.
 - **Peer import refusals.** The import refuses the whole file and leaves
   `state.json` unchanged when a listed key is revoked, already assigned to
-  another account, absent from the interface, sharing a PSK
+  another account, absent from the interface, recorded with a PSK that the
+  interface no longer shows, sharing a PSK
   with another peer listed in the file or recorded on any tunnel endpoint
   of the agent ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without
   exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of
   the endpoint uses. A peer is identified by its public key: the same key
   recorded on another endpoint is the same peer, not a collision. It
-  prints the numbers of managed, unmanaged and refused peers and one line
-  per refused peer with its public key and the reason, then exits with an
+  prints the numbers of managed, unmanaged and refused peers and of listed
+  peers without a PSK that passed the per-peer checks (`withoutPsk`), and
+  one line per refused peer with its public key and the reason, then exits with an
   error. The output never contains a PSK.
 - **A peer without a PSK is adopted as a legacy peer, not refused.** This
   revises the first version of this decision (#454). Refusing such peers
