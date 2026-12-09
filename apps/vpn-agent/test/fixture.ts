@@ -17,6 +17,16 @@ export const peer = (address = "192.0.2.10") => ({
   presharedKey: key(),
 });
 
+// A live peer an older provisioning created without a preshared key.
+export function legacyPeer(
+  f: { peers: Map<string, FixturePeer> },
+  address = "192.0.2.10",
+): { publicKey: string; address: string } {
+  const publicKey = key();
+  f.peers.set(publicKey, { publicKey, allowedIps: [`${address}/32`] });
+  return { publicKey, address };
+}
+
 export async function listen(server: Server) {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -55,23 +65,30 @@ export async function fixture(mode: TunnelEndpoint["mode"] = "enforce") {
       const peerArgs = args.slice(3);
       let index = 0;
       while (index < peerArgs.length) {
-        const [keyword, publicKey, operation, address, , fd] = peerArgs.slice(index, index + 6);
+        const [keyword, publicKey, operation, address, option, fd] = peerArgs.slice(
+          index,
+          index + 6,
+        );
         if (keyword !== "peer" || !publicKey) throw new Error("Invalid peer command");
         if (operation === "remove") {
           peers.delete(publicKey);
           index += 3;
           continue;
         }
-        if (operation !== "allowed-ips" || !address || !fd) throw new Error("Invalid peer update");
-        const presharedKey = psks[Number(fd.split("/").at(-1)) - 3];
-        const { interfaces } = peers.get(publicKey) ?? { interfaces: undefined };
+        if (operation !== "allowed-ips" || !address) throw new Error("Invalid peer update");
+        const withPsk = option === "preshared-key";
+        if (withPsk && !fd) throw new Error("Invalid peer update");
+        // Like wg, an update without preshared-key keeps the PSK the peer already has.
+        const known = peers.get(publicKey);
+        const presharedKey =
+          withPsk && fd ? psks[Number(fd.split("/").at(-1)) - 3] : known?.presharedKey;
         peers.set(publicKey, {
           publicKey,
           allowedIps: [address],
           presharedKey,
-          ...(interfaces ? { interfaces } : {}),
+          ...(known?.interfaces ? { interfaces: known.interfaces } : {}),
         });
-        index += 6;
+        index += withPsk ? 6 : 4;
       }
       return { status: 0, output: "" };
     }

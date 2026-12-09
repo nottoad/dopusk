@@ -129,20 +129,16 @@ export function createTunnelDriver(endpoint: TunnelEndpoint, run: RunTunnelComma
       if (upsert.length === 0 && remove.length === 0) return false;
       const args = [tool, "set", endpoint.interface];
       for (const key of remove) args.push("peer", key, "remove");
-      for (const [index, { publicKey, address }] of upsert.entries()) {
-        args.push(
-          "peer",
-          publicKey,
-          "allowed-ips",
-          `${address}/32`,
-          "preshared-key",
-          `/dev/fd/${index + 3}`,
-        );
+      const presharedKeys: string[] = [];
+      for (const { publicKey, address, presharedKey } of upsert) {
+        args.push("peer", publicKey, "allowed-ips", `${address}/32`);
+        // A legacy peer has no PSK: passing none leaves the interface value as it is.
+        if (presharedKey !== undefined) {
+          args.push("preshared-key", `/dev/fd/${presharedKeys.length + 3}`);
+          presharedKeys.push(presharedKey);
+        }
       }
-      const { status } = await run(
-        args,
-        upsert.map(({ presharedKey }) => presharedKey),
-      );
+      const { status } = await run(args, presharedKeys);
       if (status !== 0) throw new Error("Tunnel update failed");
       return true;
     },

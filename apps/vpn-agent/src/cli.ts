@@ -116,7 +116,7 @@ export async function runCli(
     if (values.json) io.write(JSON.stringify(summary));
     else {
       io.write(
-        `${values.endpoint}: managed=${summary.managed} unmanaged=${summary.unmanaged} rejected=${summary.rejected}`,
+        `${values.endpoint}: managed=${summary.managed} unmanaged=${summary.unmanaged} rejected=${summary.rejected} withoutPsk=${summary.withoutPsk}`,
       );
       for (const { publicKey, reason } of summary.rejectedPeers) {
         io.write(`  ${publicKey}: ${reason}`);
