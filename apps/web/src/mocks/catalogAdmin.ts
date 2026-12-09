@@ -48,6 +48,7 @@ import {
 } from "./kubernetes";
 import { getMockPersonById } from "./people";
 import { getMockActor } from "./sessionHandlers";
+import { vpnMockSystem } from "./vpn";
 
 function computeEffectiveMode(mode: ReconcileMode, ceiling: ReconcileMode): ReconcileMode {
   const rank: Record<ReconcileMode, number> = { off: 0, observe: 1, enforce: 2 };
@@ -172,6 +173,7 @@ function createInitialSystems(): AdminSystemSummary[] {
       lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
     }),
     kubernetesMockSystem,
+    vpnMockSystem,
   ];
 }
 
