@@ -114,7 +114,7 @@ export const requests = {
     "承認できる他のアクセスオーナーがいないため、次の承認者に送りました",
   "requests.nowNoApprover": "承認者が割り当てられていないため、管理者に送られました",
   "requests.nowIsGranting": "{system}で{resource}を付与しています",
-  "requests.nowGrantingHint": "付与には通常1分以内で完了します。このページは自動的に更新されます。",
+  "requests.nowGrantingHint": "付与は通常1分以内で完了します。このページは自動的に更新されます。",
   "requests.nowNotGranted": "アクセスを付与できませんでした：{resource}",
   "requests.nowNotGrantedEmployee": "付与できませんでした：{reason}。管理者に通知しました。",
   "requests.nowOnboardingAccountCreating": "Keycloakでアカウントを作成しています",

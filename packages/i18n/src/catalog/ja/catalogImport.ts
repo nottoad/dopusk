@@ -104,7 +104,7 @@ export const catalogImport = {
   "catalogImport.step2.kubernetesOrphansNote":
     "アカウントがdopuskでメンバーに紐付けられており、カタログ項目がそのレベルを許可していることを確認してください。",
   "catalogImport.step2.peopleTitle": "メンバー",
-  "catalogImport.step2.newPeople": "作成されるメンバー",
+  "catalogImport.step2.newPeople": "新規に作成するメンバー",
   "catalogImport.step2.heldBack": "重複の可能性があるため保留",
   "catalogImport.step2.createDuplicates": "重複の可能性があるメンバーを別々に作成する",
   "catalogImport.step2.createDuplicatesHint":

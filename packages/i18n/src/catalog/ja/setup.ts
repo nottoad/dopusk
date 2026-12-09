@@ -98,7 +98,7 @@ export const setup = {
   "setup.import.helpTitle": "インポートで行うこと",
   "setup.import.helpGroups": "グループは下書きとして届きます。管理者のみ閲覧できます。",
   "setup.import.helpMembers":
-    "メンバーは「インポート」の印が付いた有効なアクセスとして取り込まれます。インポート時にメンバーも追加されるため、後から招待によってサインインできます。",
+    "グループのメンバーには「インポート」と印の付いた有効なアクセスが設定されます。この取り込みで対応するメンバーも追加されるため、後から招待によってサインインできます。",
   "setup.import.helpManual": "アクセス項目は、カタログ管理で手動でも作成できます。",
   "setup.people.adminsTitle": "管理者",
   "setup.people.adminsSubtitle": "2人必要です：自分の申請は誰も承認できません",

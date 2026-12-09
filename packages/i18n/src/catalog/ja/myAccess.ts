@@ -14,7 +14,7 @@ export const myAccess = {
   "myAccess.level.directHint": "低いレベルは承認なしで適用されます。",
   "myAccess.level.approvalHint": "変更が承認されて適用されるまで、現在のレベルが維持されます。",
   "myAccess.level.lower": "引き下げ",
-  "myAccess.level.sendForApproval": "承認に送る",
+  "myAccess.level.sendForApproval": "承認を依頼",
   "myAccess.level.unavailable": "このアクセスには他に利用可能なレベルがありません。",
   "myAccess.level.sent": "レベル変更を承認に送りました",
   "myAccess.level.queued": "レベル変更をキューに投入しました",

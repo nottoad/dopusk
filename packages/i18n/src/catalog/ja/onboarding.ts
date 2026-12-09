@@ -41,7 +41,7 @@ export const onboarding = {
   "onboarding.catalogPanelDone": "完了",
   "onboarding.approverSelfSubmitNote":
     "この申請の送信者はあなたなので、自分で承認することはできません。別の管理者またはアクセスのオーナーが承認します。",
-  "onboarding.submitButton": "承認に送る",
+  "onboarding.submitButton": "承認を依頼",
   "onboarding.submitNote":
     "アカウントは、申請の送信時ではなく、最初の項目が完全に承認された時点で作成されます（2回の承認が必要な場合は2回目の承認後）。残りの項目は承認されるたびに付与されます。",
   "onboarding.nextStep1": "各項目は、アクセスのオーナーまたは別の管理者が決定します。",

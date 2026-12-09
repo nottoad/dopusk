@@ -96,7 +96,7 @@ export const settings = {
   "settings.scope.admins": "管理者のみ",
   "settings.scope.participants": "申請の関係者と管理者",
   "settings.visibility.preview":
-    "他の人のページで、従業員に表示されるもの：アクセス：{access}、申請：{requests}。他の人の申請を決定することはできません。",
+    "他の人のページで、従業員が閲覧できるもの。アクセス：{access}、申請：{requests}。他の人の申請を決定することはできません。",
   "settings.visibility.yes": "はい",
   "settings.visibility.no": "いいえ",
 

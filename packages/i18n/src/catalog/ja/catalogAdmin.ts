@@ -65,7 +65,7 @@ export const catalogAdmin = {
     "従業員が申請できるアクセスがここに表示されます。最初のリソースを手動で作成するか、接続済みのシステムからグループをインポートしてください。インポートしたグループは下書きとして届きます。",
   "catalogAdmin.ownerEmptyTitle": "所有するリソースはまだありません",
   "catalogAdmin.ownerEmptyBody":
-    "管理者は、あなたをシステムまたは特定のリソースのオーナーに割り当てられます。",
+    "管理者は、あなたをシステムまたは特定のリソースのオーナーに設定できます。",
   "catalogAdmin.footerCount": "{count}件を表示",
   "catalogAdmin.footerNote": "カタログのすべての変更は監査ログに記録されます。",
 
