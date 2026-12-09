@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import { type Actor, issueAdminLoginLink, registerAgentCredential } from "@dopusk/core";
+import { type Actor, issueAdminLoginLink, issueAgentCredential } from "@dopusk/core";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createPgAgentCredentials } from "@dopusk/mcp";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
@@ -108,14 +108,13 @@ describe("POST /mcp on the panel address", () => {
   }
 
   async function issueToken(scopes: readonly ("mcp:read" | "mcp:request")[]): Promise<string> {
-    const token = newCredential();
-    await registerAgentCredential(
+    const issued = await issueAgentCredential(
       db,
       admin,
-      { personId: admin.personId, token, scopes, ttlDays: 30 },
+      { scopes: [...scopes], ttlDays: 30 },
       { clock, store: createPgAgentCredentials(db) },
     );
-    return token;
+    return issued.token;
   }
 
   // Each test names its own client address, so the failed-Bearer limit of one test never reaches another.
@@ -158,6 +157,7 @@ describe("POST /mcp on the panel address", () => {
     boss = createTestBoss(testDb);
     config = loadConfig(TEST_ENV, { profile: "api", yaml: TEST_YAML, warn: () => {} });
     await syncTargetSystems(db, config.systems);
+    await db.insertInto("setting").values({ key: "agentsEnabled", value: "true" }).execute();
     admin = await seedPerson("mcp.admin", "admin");
     adminEmail = "mcp.admin@example.com";
     const owner = await seedPerson("mcp.owner", "user");

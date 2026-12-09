@@ -1,10 +1,12 @@
 import type {
+  AdminAgentCredential,
   AdminCatalogItem,
   AdminEntitlementDetail,
   AdminSettings,
   AdminSettingsResponse,
   AdminSystemSummary,
   AdminUser,
+  AgentCredential,
   ApplicationDetail,
   ApplicationSummary,
   ApprovalQueueItem,
@@ -16,6 +18,7 @@ import type {
   CatalogTerm,
   CompleteSetupResponse,
   ConnectSignInMethodResponse,
+  CreateAgentCredentialResponse,
   CurrentApprovers,
   DecidedApprovalItem,
   DeleteEntitlementResponse,
@@ -64,6 +67,7 @@ import type {
   RequestItemDetail,
   RequestListItem,
   RetireEntitlementResponse,
+  RevokeAgentCredentialResponse,
   RevokeGrantResponse,
   RevokeSessionsResponse,
   SetupStateResponse,
@@ -746,6 +750,36 @@ export function createUserSession(overrides: Partial<UserSession> = {}): UserSes
   };
 }
 
+export function createAgentCredential(overrides: Partial<AgentCredential> = {}): AgentCredential {
+  return {
+    id: "6f1b6f5e-3c43-4a7e-9a40-2b1f6a7c0d11",
+    scopes: ["mcp:read"],
+    createdAt: "2026-11-27T08:00:00Z",
+    expiresAt: "2026-12-27T08:00:00Z",
+    ...overrides,
+  };
+}
+
+export function createAdminAgentCredential(
+  overrides: Partial<AdminAgentCredential> = {},
+): AdminAgentCredential {
+  return { ...createAgentCredential(), person: createPersonSummary(), ...overrides };
+}
+
+export function createCreateAgentCredentialResponse(
+  overrides: Partial<CreateAgentCredentialResponse> = {},
+): CreateAgentCredentialResponse {
+  return {
+    credential: createAgentCredential(),
+    token: "dpsk_ag_MOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOC",
+    ...overrides,
+  };
+}
+
+export function createRevokeAgentCredentialResponse(): RevokeAgentCredentialResponse {
+  return { revoked: true };
+}
+
 export function createRevokeSessionsResponse(
   overrides: Partial<RevokeSessionsResponse> = {},
 ): RevokeSessionsResponse {
@@ -1147,6 +1181,7 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     },
     requestForOthers: "all",
     leadsManagementEnabled: false,
+    agentsEnabled: false,
     autoCancelDays: 14,
     registration: { mode: "domain", allowedDomains: ["example.com"] },
     extensionWindowDays: 14,

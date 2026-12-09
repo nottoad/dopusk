@@ -53,9 +53,7 @@
         "@dopusk/connector-vpn": "workspace:*",
         "@dopusk/core": "workspace:*",
         "@dopusk/db": "workspace:*",
-        "@dopusk/mcp": "workspace:*",
         "@dopusk/notify": "workspace:*",
-        "zod": "catalog:",
       },
       "devDependencies": {
         "@dopusk/testing": "workspace:*",

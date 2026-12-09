@@ -12,6 +12,7 @@ import {
   getEffectiveSettings,
   getSettings,
   getSettingsState,
+  readAgentsEnabled,
   readDefaultLanguage,
   updateAdminSettings,
 } from "../../src/index";
@@ -451,6 +452,31 @@ describe("core settings", () => {
     expect((await getSettingsState(db)).settings.defaultLanguage).toBe("ru");
     expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe("ru");
     expect(await readDefaultLanguage(db)).toBe("ru");
+  }, 60_000);
+
+  it("keeps agents off by default and stores the switch", async () => {
+    await testDb.ownerDb.deleteFrom("setting").where("key", "=", "agentsEnabled").execute();
+    expect(await getSettings(db)).toMatchObject({ agentsEnabled: false });
+    expect(await readAgentsEnabled(db)).toBe(false);
+
+    const { revision } = await getSettingsState(db);
+    const updated = await updateAdminSettings(
+      db,
+      adminActor,
+      { settings: { agentsEnabled: true }, revision },
+      { clock },
+    );
+    expect(updated.settings.agentsEnabled).toBe(true);
+    expect(await readAgentsEnabled(db)).toBe(true);
+
+    // An unreadable stored value keeps agents off instead of failing the caller.
+    await testDb.ownerDb
+      .updateTable("setting")
+      .set({ value: JSON.stringify("yes") })
+      .where("key", "=", "agentsEnabled")
+      .execute();
+    expect(await readAgentsEnabled(db)).toBe(false);
+    await testDb.ownerDb.deleteFrom("setting").where("key", "=", "agentsEnabled").execute();
   }, 60_000);
 
   it("keeps recertification off by default and stores its switch and periods", async () => {

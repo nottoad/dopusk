@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import {
+  type AgentScope,
   driftAcceptResponseSchema,
   driftListResponseSchema,
   grantsMineResponseSchema,
@@ -11,13 +12,12 @@ import {
 } from "@dopusk/contract";
 import {
   type Actor,
-  type AgentScope,
   type AgentTokenRecord,
   AUDIT_ACTION,
   createAgentAuthenticator,
   createRequest,
   digestAgentToken,
-  registerAgentCredential,
+  issueAgentCredential,
 } from "@dopusk/core";
 import {
   createApiBoss,
@@ -87,6 +87,7 @@ systems:
   let ownGrantId: number;
   let otherGrantId: number;
   let requestToken: string;
+  let userDriftToken: string;
   let readToken: string;
   let ownerToken: string;
   let adminToken: string;
@@ -127,16 +128,16 @@ systems:
     scopes: readonly AgentScope[],
     overrides?: Partial<AgentTokenRecord>,
   ): Promise<string> {
-    const token = newCredential();
     if (!overrides) {
-      await registerAgentCredential(
+      const issued = await issueAgentCredential(
         testDb.appDb,
         person,
-        { personId: person.personId, token, scopes, ttlDays: 30 },
+        { scopes: [...scopes], ttlDays: 30 },
         { clock, store },
       );
-      return token;
+      return issued.token;
     }
+    const token = newCredential();
     const digest = await digestAgentToken(token);
     if (!digest) {
       throw new Error("Missing token digest");
@@ -154,6 +155,28 @@ systems:
       scopes,
       ...overrides,
     });
+    return token;
+  }
+
+  // A stored credential that issuing would refuse, such as a drift scope held by a non-admin whose role was lowered.
+  async function storeToken(person: typeof requester, scopes: readonly AgentScope[]) {
+    const token = newCredential();
+    const digest = await digestAgentToken(token);
+    if (!digest) {
+      throw new Error("Missing test credential digest");
+    }
+    await testDb.ownerDb
+      .insertInto("agent_token")
+      .values({
+        id: crypto.randomUUID(),
+        person_id: String(person.personId),
+        auth_user_id: person.userId,
+        token_hash: digest,
+        scopes: [...scopes],
+        created_at: clock.now(),
+        expires_at: new Date(clock.now().getTime() + 30 * 86_400_000),
+      })
+      .execute();
     return token;
   }
 
@@ -350,6 +373,10 @@ systems:
     store = createPgAgentCredentials(testDb.appDb);
     await migratePgBoss(testDb.url);
     await grantAppRolePrivileges(testDb.ownerDb);
+    await testDb.appDb
+      .insertInto("setting")
+      .values({ key: "agentsEnabled", value: "true" })
+      .execute();
     boss = createApiBoss(testDb.appUrl);
     await boss.start();
     await syncTargetSystems(testDb.appDb, config.systems);
@@ -363,12 +390,8 @@ systems:
     requester = await seedPerson("requester");
     owner = await seedPerson("owner");
     admin = await seedPerson("admin", "admin");
-    requestToken = await issueToken(requester, [
-      "mcp:read",
-      "mcp:request",
-      "mcp:approve",
-      "mcp:drift",
-    ]);
+    requestToken = await issueToken(requester, ["mcp:read", "mcp:request", "mcp:approve"]);
+    userDriftToken = await storeToken(requester, ["mcp:read", "mcp:drift"]);
     readToken = await issueToken(requester, ["mcp:read"]);
     ownerToken = await issueToken(owner, ["mcp:approve", "mcp:request"]);
     adminToken = await issueToken(admin, ["mcp:read", "mcp:drift", "mcp:request", "mcp:approve"]);
@@ -409,7 +432,7 @@ systems:
       "get_person_grants",
     ]);
     expect((await call(readToken, "create_request")).error?.code).toBe(-32001);
-    expect((await call(requestToken, "accept_drift", { id: 1 })).error?.code).toBe(-32001);
+    expect((await call(userDriftToken, "accept_drift", { id: 1 })).error?.code).toBe(-32001);
   });
 
   it.each([
@@ -825,7 +848,7 @@ systems:
       annotations: { readOnlyHint: true },
     });
 
-    for (const token of [requestToken, adminReadToken]) {
+    for (const token of [userDriftToken, adminReadToken]) {
       expect((await call(token, "list_drift", filters)).error?.code).toBe(-32001);
       expect((await call(token, "enforce_drift", { id })).error?.code).toBe(-32001);
     }

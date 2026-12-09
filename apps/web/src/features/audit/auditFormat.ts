@@ -100,6 +100,8 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CANCELLED]:
     "audit.action.recertificationCampaignCancelled",
   [AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED]: "audit.action.recertificationItemDecided",
+  [AUDIT_ACTION.AGENT_CREDENTIAL_ISSUED]: "audit.action.agentCredentialIssued",
+  [AUDIT_ACTION.AGENT_CREDENTIAL_REVOKED]: "audit.action.agentCredentialRevoked",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;
@@ -121,6 +123,7 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.APPLICATION]: "audit.object.application",
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN]: "audit.object.recertificationCampaign",
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM]: "audit.object.recertificationItem",
+  [AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL]: "audit.object.agentCredential",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;

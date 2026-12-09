@@ -67,6 +67,8 @@ export const AUDIT_ACTION = {
   RECERTIFICATION_CAMPAIGN_COMPLETED: "recertification.campaign_completed",
   RECERTIFICATION_CAMPAIGN_CANCELLED: "recertification.campaign_cancelled",
   RECERTIFICATION_ITEM_DECIDED: "recertification.item_decided",
+  AGENT_CREDENTIAL_ISSUED: "agent_credential.issued",
+  AGENT_CREDENTIAL_REVOKED: "agent_credential.revoked",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -128,6 +130,8 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_COMPLETED,
   AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CANCELLED,
   AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED,
+  AUDIT_ACTION.AGENT_CREDENTIAL_ISSUED,
+  AUDIT_ACTION.AGENT_CREDENTIAL_REVOKED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
@@ -149,6 +153,7 @@ export const AUDIT_OBJECT_TYPE = {
   APPLICATION: "application",
   RECERTIFICATION_CAMPAIGN: "recertification_campaign",
   RECERTIFICATION_ITEM: "recertification_item",
+  AGENT_CREDENTIAL: "agent_credential",
 } as const;
 
 export type AuditObjectType = (typeof AUDIT_OBJECT_TYPE)[keyof typeof AUDIT_OBJECT_TYPE];
@@ -170,6 +175,7 @@ export const AUDIT_OBJECT_TYPES = [
   AUDIT_OBJECT_TYPE.APPLICATION,
   AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
   AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM,
+  AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL,
 ] as const;
 
 export const auditObjectTypeSchema = z.enum(AUDIT_OBJECT_TYPES);

@@ -1,5 +1,5 @@
 import type { AppConfig } from "@dopusk/config";
-import { type Clock, createAgentAuthenticator } from "@dopusk/core";
+import { type Clock, createAgentAuthenticator, readAgentsEnabled } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { createMcpHttpHandler, createPgAgentCredentials } from "@dopusk/mcp";
 import type { PgBoss } from "pg-boss";
@@ -36,6 +36,10 @@ export function createMcpEndpoint(
         status: 429,
         headers: { "Cache-Control": "no-store", "Retry-After": String(refusal.retryAfterSeconds) },
       });
+    }
+    // The setting is read before any credential lookup: while agents are off the endpoint does not exist.
+    if (!(await readAgentsEnabled(deps.db))) {
+      return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     const response = await handle(request);
     if (response.status === 401) {

@@ -978,6 +978,7 @@ describe("Route access matrix over the contract", () => {
       .values([
         { key: "accessVisibility", value: JSON.stringify("owners_admins") },
         { key: "requestVisibility", value: JSON.stringify("participants") },
+        { key: "agentsEnabled", value: "true" },
       ])
       .execute();
 
@@ -1036,7 +1037,33 @@ describe("Route access matrix over the contract", () => {
           expires_at: new Date("2099-01-01T00:00:00.000Z"),
         })
         .execute();
+      ids[`agentToken-${role}`] = crypto.randomUUID();
+      await db
+        .insertInto("agent_token")
+        .values({
+          id: ids[`agentToken-${role}`] ?? "",
+          person_id: ids[role] ?? "",
+          auth_user_id: `au-${role}`,
+          token_hash: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex"),
+          scopes: ["mcp:read"],
+          created_at: now,
+          expires_at: new Date(now.getTime() + 30 * DAY_MS),
+        })
+        .execute();
     }
+    ids.agentTokenAdminRevoke = crypto.randomUUID();
+    await db
+      .insertInto("agent_token")
+      .values({
+        id: ids.agentTokenAdminRevoke,
+        person_id: ids.employee ?? "",
+        auth_user_id: "au-employee",
+        token_hash: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex"),
+        scopes: ["mcp:read"],
+        created_at: now,
+        expires_at: new Date(now.getTime() + 30 * DAY_MS),
+      })
+      .execute();
 
     const id = (key: string) => ids[key] ?? "missing";
     const entitlementRevision = async () =>
@@ -1105,6 +1132,16 @@ describe("Route access matrix over the contract", () => {
       },
       "me.revokeOtherSessions": any("/api/me/sessions/revoke-others"),
       "me.signInMethods": any("/api/me/sign-in-methods"),
+      "me.agentCredentials": any("/api/me/agent-credentials"),
+      "me.createAgentCredential": any("/api/me/agent-credentials", {
+        scopes: ["mcp:read"],
+        ttlDays: 30,
+      }),
+      "me.revokeAgentCredential": {
+        employee: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-employee")}` }],
+        owner: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-owner")}` }],
+        admin: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-admin")}` }],
+      },
       "me.connectSignInMethod": any("/api/me/sign-in-methods/github/connect"),
       "me.unlinkSignInMethod": {
         employee: [{ kind: "any", path: "/api/me/sign-in-methods/matrix-employee-retired" }],
@@ -1448,6 +1485,10 @@ describe("Route access matrix over the contract", () => {
       }),
       "people.offboardRetry": any(`/api/people/${id("left")}/offboard/retry`),
 
+      "adminAgentCredentials.list": any("/api/admin/agent-credentials"),
+      "adminAgentCredentials.revoke": any(
+        `/api/admin/agent-credentials/${id("agentTokenAdminRevoke")}`,
+      ),
       "adminUsers.list": any("/api/admin/users"),
       "adminUsers.sessions": any("/api/admin/users/au-target/sessions"),
       "adminUsers.grantAdmin": any("/api/admin/users/au-target/grant-admin"),

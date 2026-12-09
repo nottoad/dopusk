@@ -324,4 +324,6 @@ export const reason = {
   "reason.auth.recertification_campaign_not_open": "The campaign is already closed",
   "reason.auth.recertification_peer_approval_required":
     "A co-owner's access is revoked through a request to another owner or an admin",
+  "reason.auth.agents_disabled": "Agent access is turned off in the settings",
+  "reason.auth.scope_beyond_role": "A scope goes beyond your role",
 } as const;

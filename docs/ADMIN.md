@@ -147,6 +147,14 @@ When automatic approval is on, an access owner can request the standard items th
 
 The **From configuration** section at the bottom of **Settings** displays installation values read-only (systems and their reconciliation ceilings, global reconciliation override, and notification channels). These require updating the installation configuration and restarting processes.
 
+## Agent access
+
+Agents connect to `https://<panel>/mcp` with a credential that a person issues for themselves ([MCP.md](MCP.md)). The setting **Allow agents** (`agentsEnabled`) is `Off` on every installation until an administrator turns it on. The Settings screen does not show it yet: read and change it with `GET` and `PUT /api/admin/settings` (`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`), as in [Admin settings](#admin-settings).
+
+While it is off, `/mcp` answers `404` to every request, issuing a credential is refused (`agents_disabled`) and credentials that already exist do not work. Listing and revoking credentials keep working. Turning it on again restores the credentials that are neither revoked nor expired, so revoke the ones you do not want back before switching it on.
+
+An administrator sees the credentials of every person with `GET /api/admin/agent-credentials` and revokes any of them with `DELETE /api/admin/agent-credentials/:id`. Credentials are not listed with a label or a last-use time yet. The audit log records each issue (`agent_credential.issued`) and revocation (`agent_credential.revoked`), never the token. A sign-in ban or the deactivation of a person revokes their credentials permanently.
+
 ## Default language
 
 The default language is the admin setting **Settings → Language → Default language** (`English` whenever no `defaultLanguage` value has been explicitly saved; installations that explicitly saved a language in **Settings → Language** keep theirs). It applies from the next use, without a restart:

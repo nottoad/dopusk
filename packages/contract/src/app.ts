@@ -3,6 +3,21 @@ import { Elysia } from "elysia";
 import { z } from "zod";
 import { errorEnvelopeSchema, type TaskAccepted, taskAcceptedSchema } from "./common";
 import {
+  type AdminAgentCredentialsListQuery,
+  type AdminAgentCredentialsListResponse,
+  adminAgentCredentialsListQuerySchema,
+  adminAgentCredentialsListResponseSchema,
+  agentCredentialParamsSchema,
+  type CreateAgentCredentialBody,
+  type CreateAgentCredentialResponse,
+  createAgentCredentialBodySchema,
+  createAgentCredentialResponseSchema,
+  type MyAgentCredentialsResponse,
+  myAgentCredentialsResponseSchema,
+  type RevokeAgentCredentialResponse,
+  revokeAgentCredentialResponseSchema,
+} from "./schemas/agent-credentials";
+import {
   type ApplicationDetail,
   type ApplicationListQuery,
   type ApplicationListResponse,
@@ -376,6 +391,15 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: string } },
     SignInMethodUnlinkResponse
   >;
+  "me.agentCredentials": RouteHandler<HandlerBaseContext, MyAgentCredentialsResponse>;
+  "me.createAgentCredential": RouteHandler<
+    HandlerBaseContext & { body: CreateAgentCredentialBody },
+    CreateAgentCredentialResponse
+  >;
+  "me.revokeAgentCredential": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    RevokeAgentCredentialResponse
+  >;
   "tasks.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskResponse>;
   "ssh.create": RouteHandler<
     HandlerBaseContext & { body: RequestSshCertificateBody },
@@ -619,6 +643,14 @@ export interface ContractHandlers {
     OffboardRetryResponse
   >;
 
+  "adminAgentCredentials.list": RouteHandler<
+    HandlerBaseContext & { query: AdminAgentCredentialsListQuery },
+    AdminAgentCredentialsListResponse
+  >;
+  "adminAgentCredentials.revoke": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    RevokeAgentCredentialResponse
+  >;
   "adminUsers.list": RouteHandler<
     HandlerBaseContext & { query: AdminUsersListQuery },
     AdminUsersListResponse
@@ -861,6 +893,34 @@ function registerRoutes(
       {
         params: signInMethodIdParamsSchema,
         response: withErrors(200, signInMethodUnlinkResponseSchema),
+      },
+    )
+    .get(
+      "/me/agent-credentials",
+      ({ request, headers }) => getHandler("me.agentCredentials")({ request, headers }),
+      { response: withErrors(200, myAgentCredentialsResponseSchema) },
+    )
+    .post(
+      "/me/agent-credentials",
+      async ({ request, headers, body, set, status }) => {
+        set.headers["cache-control"] = "no-store";
+        return status(
+          201,
+          await getHandler("me.createAgentCredential")({ request, headers, body }),
+        );
+      },
+      {
+        body: createAgentCredentialBodySchema,
+        response: withErrors(201, createAgentCredentialResponseSchema),
+      },
+    )
+    .delete(
+      "/me/agent-credentials/:id",
+      ({ request, headers, params }) =>
+        getHandler("me.revokeAgentCredential")({ request, headers, params }),
+      {
+        params: agentCredentialParamsSchema,
+        response: withErrors(200, revokeAgentCredentialResponseSchema),
       },
     )
     .get(
@@ -1469,6 +1529,24 @@ function registerRoutes(
       {
         params: personIdParamsSchema,
         response: withErrors(202, offboardRetryResponseSchema),
+      },
+    )
+    .get(
+      "/admin/agent-credentials",
+      ({ request, headers, query }) =>
+        getHandler("adminAgentCredentials.list")({ request, headers, query }),
+      {
+        query: adminAgentCredentialsListQuerySchema,
+        response: withErrors(200, adminAgentCredentialsListResponseSchema),
+      },
+    )
+    .delete(
+      "/admin/agent-credentials/:id",
+      ({ request, headers, params }) =>
+        getHandler("adminAgentCredentials.revoke")({ request, headers, params }),
+      {
+        params: agentCredentialParamsSchema,
+        response: withErrors(200, revokeAgentCredentialResponseSchema),
       },
     )
     .get(

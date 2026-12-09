@@ -1,4 +1,5 @@
-import { AGENT_SCOPES, type AgentCredentialStore, type AgentTokenLookup } from "@dopusk/core";
+import { AGENT_SCOPES } from "@dopusk/contract";
+import type { AgentCredentialStore, AgentTokenLookup } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 
 export function createPgAgentCredentials(
@@ -57,23 +58,20 @@ export function createPgAgentCredentials(
         })
         .execute();
     },
-    revoke: async (trx, id, now) => {
-      const row = await trx
+    revoke: async (trx, id, now, owner) => {
+      let query = trx
         .selectFrom("agent_token")
-        .select(["id", "person_id", "scopes", "expires_at", "revoked_at"])
+        .select(["id", "person_id", "scopes", "expires_at"])
         .where("id", "=", id)
-        .forUpdate()
-        .executeTakeFirst();
+        .where("revoked_at", "is", null);
+      if (owner?.personId !== undefined) {
+        query = query.where("person_id", "=", String(owner.personId));
+      }
+      const row = await query.forUpdate().executeTakeFirst();
       if (!row) {
         return null;
       }
-      if (row.revoked_at === null) {
-        await trx
-          .updateTable("agent_token")
-          .set({ revoked_at: now })
-          .where("id", "=", id)
-          .execute();
-      }
+      await trx.updateTable("agent_token").set({ revoked_at: now }).where("id", "=", id).execute();
       return {
         id: row.id,
         personId: Number(row.person_id),

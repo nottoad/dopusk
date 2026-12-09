@@ -122,6 +122,8 @@ export const REJECTION_REASONS = [
   "recertification_own_access",
   "recertification_campaign_not_open",
   "recertification_peer_approval_required",
+  "agents_disabled",
+  "scope_beyond_role",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

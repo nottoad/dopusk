@@ -17,12 +17,14 @@ import {
   updateHierarchyBodySchema,
 } from "../src/index";
 import {
+  createAdminAgentCredential,
   createAdminCatalogItem,
   createAdminEntitlementDetail,
   createAdminSettings,
   createAdminSettingsResponse,
   createAdminSystemSummary,
   createAdminUser,
+  createAgentCredential,
   createApplicationDetail,
   createApplicationSummary,
   createApprovalsListResponse,
@@ -31,6 +33,7 @@ import {
   createCatalogDetail,
   createCatalogItem,
   createConnectSignInMethodResponse,
+  createCreateAgentCredentialResponse,
   createDecidedApprovalItem,
   createDeleteEntitlementResponse,
   createDriftAcceptResponse,
@@ -63,6 +66,7 @@ import {
   createRequestItemDetail,
   createRequestListItem,
   createRetireEntitlementResponse,
+  createRevokeAgentCredentialResponse,
   createRevokeGrantResponse,
   createRevokeSessionsResponse,
   createSecondPersonSummary,
@@ -378,6 +382,21 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(
         createSignInMethodUnlinkResponse({ id: parseStringParam(params.id, "account-1") }),
       );
+    }),
+    "me.agentCredentials": http.get(url("me.agentCredentials"), () => {
+      const err = maybeScenarioError("me.agentCredentials");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createAgentCredential()],
+      });
+    }),
+    "me.createAgentCredential": http.post(url("me.createAgentCredential"), () => {
+      const err = maybeScenarioError("me.createAgentCredential");
+      return err ?? HttpResponse.json(createCreateAgentCredentialResponse(), { status: 201 });
+    }),
+    "me.revokeAgentCredential": http.delete(url("me.revokeAgentCredential"), () => {
+      const err = maybeScenarioError("me.revokeAgentCredential");
+      return err ?? HttpResponse.json(createRevokeAgentCredentialResponse());
     }),
 
     "tasks.get": http.get(url("tasks.get"), ({ params }) => {
@@ -1375,6 +1394,19 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         createOffboardRetryResponse({ tasks: [allocateTaskId(), allocateTaskId()] }),
         { status: 202 },
       );
+    }),
+
+    "adminAgentCredentials.list": http.get(url("adminAgentCredentials.list"), () => {
+      const err = maybeScenarioError("adminAgentCredentials.list");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createAdminAgentCredential()],
+        nextCursor: null,
+      });
+    }),
+    "adminAgentCredentials.revoke": http.delete(url("adminAgentCredentials.revoke"), () => {
+      const err = maybeScenarioError("adminAgentCredentials.revoke");
+      return err ?? HttpResponse.json(createRevokeAgentCredentialResponse());
     }),
 
     "adminUsers.list": http.get(url("adminUsers.list"), () => {

@@ -368,6 +368,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `recertification_own_access` | Your own access: another owner decides | Recertification (review task) |
 | `recertification_campaign_not_open` | The campaign is already closed | Recertification (review task, cancel a campaign) |
 | `recertification_peer_approval_required` | A co-owner's access is revoked through a request to another owner or an admin | Recertification (review task) |
+| `agents_disabled` | Agent access is turned off in the settings | Issuing an agent credential (the profile screen follows) |
+| `scope_beyond_role` | A scope goes beyond your role | Issuing an agent credential (the profile screen follows) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |

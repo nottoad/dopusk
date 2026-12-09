@@ -5,6 +5,7 @@ import type { z } from "zod";
 import {
   type App,
   accountLinkResponseSchema,
+  adminAgentCredentialsListResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
   adminSettingsResponseSchema,
@@ -25,6 +26,7 @@ import {
   catalogTagsResponseSchema,
   completeSetupResponseSchema,
   connectSignInMethodResponseSchema,
+  createAgentCredentialResponseSchema,
   decideRecertificationItemResponseSchema,
   deleteApplicationResponseSchema,
   deleteEntitlementResponseSchema,
@@ -47,6 +49,7 @@ import {
   itemDecisionResponseSchema,
   meResponseSchema,
   metricsReportResponseSchema,
+  myAgentCredentialsResponseSchema,
   mySessionsResponseSchema,
   offboardRetryResponseSchema,
   onboardingCheckResponseSchema,
@@ -71,6 +74,7 @@ import {
   requestItemDetailSchema,
   requestsListResponseSchema,
   retireEntitlementResponseSchema,
+  revokeAgentCredentialResponseSchema,
   revokeGrantResponseSchema,
   revokeSessionsResponseSchema,
   setEntitlementCoversResponseSchema,
@@ -105,6 +109,9 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "auth.handler": { status: 200 },
   "me.get": { status: 200, schema: meResponseSchema },
   "me.update": { status: 200, schema: meResponseSchema },
+  "me.agentCredentials": { status: 200, schema: myAgentCredentialsResponseSchema },
+  "me.createAgentCredential": { status: 201, schema: createAgentCredentialResponseSchema },
+  "me.revokeAgentCredential": { status: 200, schema: revokeAgentCredentialResponseSchema },
   "me.sessions": { status: 200, schema: mySessionsResponseSchema },
   "me.revokeSession": { status: 200, schema: revokeSessionsResponseSchema },
   "me.revokeOtherSessions": { status: 200, schema: revokeSessionsResponseSchema },
@@ -184,6 +191,11 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "people.resendInvite": { status: 202, schema: taskAcceptedSchema },
   "people.offboard": { status: 201, schema: requestDetailSchema },
   "people.offboardRetry": { status: 202, schema: offboardRetryResponseSchema },
+  "adminAgentCredentials.list": {
+    status: 200,
+    schema: adminAgentCredentialsListResponseSchema,
+  },
+  "adminAgentCredentials.revoke": { status: 200, schema: revokeAgentCredentialResponseSchema },
   "adminUsers.list": { status: 200, schema: adminUsersListResponseSchema },
   "adminUsers.sessions": { status: 200, schema: userSessionsResponseSchema },
   "adminUsers.grantAdmin": { status: 200, schema: adminUserSchema },
@@ -256,6 +268,8 @@ function defaultBody(method: string, path: string): unknown {
   switch (path) {
     case "/api/me":
       return { locale: "en" };
+    case "/api/me/agent-credentials":
+      return { scopes: ["mcp:read"], ttlDays: 30 };
     case "/api/admin/entitlements":
       return {
         system: "keycloak",
