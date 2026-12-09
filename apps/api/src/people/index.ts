@@ -92,6 +92,7 @@ export function createPeopleHandlers(
         params.id,
         params.accountId,
         {
+          providers: deps.signInProviders ?? [],
           clock: deps.clock,
           correlationId: getAuditCorrelationId(),
           secretValues: deps.secretValues,

@@ -590,6 +590,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     "me.unlinkSignInMethod": async ({ request, params }) =>
       unlinkSignInMethod(deps.db, assertUserActor(await resolveRequestActor(request)), {
         accountId: params.id,
+        providers: signInProviders,
         clock,
         secretValues,
         correlationId: getAuditCorrelationId(),

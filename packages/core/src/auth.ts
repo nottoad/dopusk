@@ -1053,13 +1053,37 @@ export interface SignInProviderInfo {
   type: SignInProviderType;
 }
 
+// Only a method of a configured provider lets the person sign in.
+function workingSignInMethodIds(
+  methods: ReadonlyArray<{ id: string; provider_id: string }>,
+  providers: ReadonlyArray<SignInProviderInfo>,
+): Set<string> {
+  const configured = new Set(providers.map((provider) => provider.id));
+  return new Set(
+    methods.filter((method) => configured.has(method.provider_id)).map((method) => method.id),
+  );
+}
+
+// The last working method stays: without it the person could never sign in again. A method of a
+// provider removed from the configuration goes while a working one remains.
+function unlinkableSignInMethodIds(
+  methods: ReadonlyArray<{ id: string; provider_id: string }>,
+  providers: ReadonlyArray<SignInProviderInfo>,
+): Set<string> {
+  const working = workingSignInMethodIds(methods, providers);
+  return new Set(
+    methods
+      .filter((method) => working.size > (working.has(method.id) ? 1 : 0))
+      .map((method) => method.id),
+  );
+}
+
 function toSignInMethods(
   rows: ReadonlyArray<{ id: string; provider_id: string; created_at: Date }>,
   providers: ReadonlyArray<SignInProviderInfo>,
 ): SignInMethod[] {
   const byId = new Map(providers.map((provider) => [provider.id, provider]));
-  // The last method stays: without it the person could never sign in again.
-  const canUnlink = rows.length > 1;
+  const unlinkable = unlinkableSignInMethodIds(rows, providers);
   return rows.map((row) => {
     const provider = byId.get(row.provider_id);
     return {
@@ -1068,7 +1092,7 @@ function toSignInMethods(
       providerName: provider?.name ?? row.provider_id,
       ...(provider ? { type: provider.type } : {}),
       linkedAt: new Date(row.created_at).toISOString(),
-      canUnlink,
+      canUnlink: unlinkable.has(row.id),
     };
   });
 }
@@ -1116,6 +1140,7 @@ async function removeSignInMethod(
   audit: AuditedTransactionContext["audit"],
   target: { userId: string; personId: number; by: "self" | "admin" },
   accountId: string,
+  providers: ReadonlyArray<SignInProviderInfo>,
 ): Promise<{ result: SignInMethodUnlinkResponse; audit: AuditReceipt }> {
   const user = await trx
     .selectFrom("auth_user")
@@ -1132,7 +1157,7 @@ async function removeSignInMethod(
     .execute();
   const method = methods.find((item) => item.id === accountId);
   if (!user || !method) throw new AppError("not_found", "Sign-in method not found");
-  if (methods.length === 1) {
+  if (!unlinkableSignInMethodIds(methods, providers).has(method.id)) {
     throw new AppError("conflict", "The last sign-in method cannot be unlinked", {
       reason: "last_sign_in_method",
     });
@@ -1158,6 +1183,7 @@ export async function unlinkSignInMethod(
   actor: UserActor,
   options: {
     accountId: string;
+    providers: ReadonlyArray<SignInProviderInfo>;
     clock: Clock;
     correlationId?: string;
     secretValues?: readonly string[];
@@ -1177,6 +1203,7 @@ export async function unlinkSignInMethod(
         audit,
         { userId: actor.userId, personId: actor.personId, by: "self" },
         options.accountId,
+        options.providers,
       ),
   );
 }
@@ -1187,6 +1214,7 @@ export async function unlinkPersonSignInMethod(
   personId: number,
   accountId: string,
   options: {
+    providers: ReadonlyArray<SignInProviderInfo>;
     clock: Clock;
     correlationId?: string;
     secretValues?: readonly string[];
@@ -1223,6 +1251,7 @@ export async function unlinkPersonSignInMethod(
         audit,
         { userId: user.id, personId: Number(person.id), by: "admin" },
         accountId,
+        options.providers,
       );
     },
   );
