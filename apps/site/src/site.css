@@ -29,6 +29,7 @@
 
   .site-langs {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--size-6);
     font-size: var(--size-14);
@@ -46,6 +47,27 @@
     color: var(--muted);
   }
 
+  .site-foot .site-lang {
+    text-decoration: none;
+  }
+
+  .site-foot .site-lang:hover {
+    text-decoration: underline;
+  }
+
+  .site-foot-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-8) var(--size-12);
+    max-width: 100%;
+  }
+
+  .site-foot-privacy {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+
   .site-ic.md {
     width: var(--size-40);
     height: var(--size-40);
@@ -57,6 +79,7 @@
   }
 
   .site-theme {
+    max-width: 100%;
     min-height: var(--size-32);
     padding: var(--size-4) var(--size-6);
     border: var(--line-thin) solid var(--field);
@@ -75,14 +98,6 @@
   .site-404-block {
     width: 100%;
     max-width: var(--size-480);
-  }
-
-  .site-404-fallback {
-    margin-left: auto;
-  }
-
-  .dk[data-site-404] .site-404-fallback {
-    display: none;
   }
 
   .dk[data-site-404="ru"] .site-404-main,

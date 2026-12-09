@@ -1,13 +1,18 @@
 ---
+import { LOCALES } from "../messages/locales.ts";
 import type { Messages } from "../messages/types.ts";
 import { externalLinkUrl, REPO_URL, repoUrl } from "../site.ts";
+import Icon from "./Icon.astro";
 import Wordmark from "./Wordmark.astro";
 
 interface Props {
   m: Messages;
+  page?: string;
 }
 
-const { m } = Astro.props;
+const { m, page = "" } = Astro.props;
+const alternates = LOCALES.filter((locale) => locale.locale !== m.locale);
+const themes = ["system", "light", "dark"] as const;
 const year = String(new Date().getFullYear());
 const copyright = m.footer.copyright.replace("{year}", year);
 ---
@@ -37,7 +42,30 @@ const copyright = m.footer.copyright.replace("{year}", year);
       <span class="sp"></span>
       <a href={REPO_URL}>{m.footer.github}</a>
       <a href={repoUrl("SECURITY.md")}>{m.footer.security}</a>
-      <span>{m.footer.privacy}</span>
+      <div class="site-foot-acts">
+        <noscript>
+          <div class="site-langs">
+            <Icon name="globe" />
+            {alternates.map((locale, index) => (
+              <>
+                {index > 0 && <span class="site-lang-sep" aria-hidden="true">·</span>}
+                <a class="site-lang" href={`${locale.path}${page}`} hreflang={locale.locale} lang={locale.locale}>{locale.languageName}</a>
+              </>
+            ))}
+          </div>
+        </noscript>
+        <select id="site-lang" class="site-theme" aria-label={m.languageLabel} autocomplete="off" hidden>
+          {LOCALES.map((locale) => (
+            <option value={`${locale.path}${page}`} lang={locale.locale} selected={locale.locale === m.locale}>
+              {locale.languageName}
+            </option>
+          ))}
+        </select>
+        <select id="site-theme" class="site-theme" aria-label={m.theme.label} autocomplete="off" hidden>
+          {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
+        </select>
+      </div>
+      <span class="site-foot-privacy">{m.footer.privacy}</span>
     </div>
   </div>
 </footer>
