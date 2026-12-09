@@ -76,8 +76,9 @@ function githubOAuthUrls(apiUrl: string): { authorizationUrl: string; tokenUrl: 
   };
 }
 
+// The configured address arrives without trailing slashes (`httpBaseUrlSchema`).
 function githubApiUrl(apiUrl: string, path: string): URL {
-  return new URL(path, `${apiUrl.replace(/\/+$/, "")}/`);
+  return new URL(path, `${apiUrl}/`);
 }
 
 // `undefined` also covers a failed or malformed response, so a caller that needs an answer
@@ -131,16 +132,48 @@ async function meetsGitHubRequirement(
 // refuse a profile that skipped or failed the check.
 const githubMembershipVerified = new WeakMap<object, true>();
 
-// The link better-auth is completing for this request. `link` is written by the library into the
-// one-time state of a link started from a live session and bound to that session; a request body
-// cannot set it. Outside a link callback there is none.
-async function currentAccountLink(): Promise<{ userId: string } | null> {
+// The panel shows the outcome of a link there: `signInMethod=linked`, or `error` with the reason.
+export const SIGN_IN_METHODS_RETURN_PATH = "/?panel=sessions";
+
+// The link better-auth is completing for this request, with the address its flow returns to on a
+// refusal. `link` is written by the library into the one-time state of a link started from a live
+// session and bound to that session; a request body cannot set it. Outside a link callback there
+// is none.
+async function currentAccountLink(): Promise<{ userId: string; errorURL: string } | null> {
   try {
-    const link = (await getOAuthState())?.link;
-    return link ? { userId: link.userId } : null;
+    const state = await getOAuthState();
+    const link = state?.link;
+    return link
+      ? { userId: link.userId, errorURL: state?.errorURL ?? SIGN_IN_METHODS_RETURN_PATH }
+      : null;
   } catch {
     return null;
   }
+}
+
+// The external account got another holder while this link was in flight: the database refused the
+// insert, and the audit event left with the rolled-back transaction. The error is the one the
+// library throws for its own redirects, so the browser returns to the panel with the reason
+// instead of a failed request.
+function accountTakenRedirect(errorURL: string): APIError {
+  return new APIError(
+    "FOUND",
+    undefined,
+    new Headers({
+      location: `${errorURL}${errorURL.includes("?") ? "&" : "?"}error=sign_in_method_in_use`,
+    }),
+  );
+}
+
+function isAccountTaken(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505" &&
+    "constraint" in error &&
+    error.constraint === "auth_account_provider_id_account_id_key"
+  );
 }
 
 async function getGitHubProfile(
@@ -440,21 +473,27 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       }
       if (pendingLink) {
         let created: TResult | undefined;
-        await recordAuthAccountLinked(db, {
-          userId,
-          providerId,
-          accountId,
-          clock,
-          correlationId: pendingLink.correlationId,
-          secretValues,
-          beforeAudit: async (trx) => {
-            const persisted = await activeAuthTrx.run(trx, runBaseCreate);
-            if (!persisted) {
-              throw new AppError("internal", "Failed to persist linked auth account");
-            }
-            created = persisted;
-          },
-        });
+        try {
+          await recordAuthAccountLinked(db, {
+            userId,
+            providerId,
+            accountId,
+            clock,
+            correlationId: pendingLink.correlationId,
+            secretValues,
+            beforeAudit: async (trx) => {
+              const persisted = await activeAuthTrx.run(trx, runBaseCreate);
+              if (!persisted) {
+                throw new AppError("internal", "Failed to persist linked auth account");
+              }
+              created = persisted;
+            },
+          });
+        } catch (error) {
+          const link = isAccountTaken(error) ? await currentAccountLink() : null;
+          if (link) throw accountTakenRedirect(link.errorURL);
+          throw error;
+        }
         if (created === undefined) {
           throw new AppError("internal", "Failed to persist linked auth account");
         }
@@ -1000,9 +1039,6 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 }
 
 export type ApiAuth = ReturnType<typeof createApiAuth>;
-
-// The panel shows the outcome of a link there: `signInMethod=linked`, or `error` with the reason.
-export const SIGN_IN_METHODS_RETURN_PATH = "/?panel=sessions";
 
 export async function startSignInMethodConnect(options: {
   auth: Pick<ApiAuth, "api">;

@@ -204,6 +204,10 @@ describe("sign-in methods in the sessions panel", () => {
       "The sign-in method was not connected: This sign-in method is already in use",
     ],
     [
+      "/?panel=sessions&error=domain_not_allowed",
+      "The sign-in method was not connected: Email is not from an allowed domain or is not verified.",
+    ],
+    [
       "/?panel=sessions&error=membership_required",
       "The sign-in method was not connected: Your sign-in account does not have the required membership. Contact an admin.",
     ],

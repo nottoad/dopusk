@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import { z } from "zod";
 import { createApiAuth, createApp } from "../src/index";
 import { startHttpTestApp } from "./app";
@@ -1016,6 +1017,90 @@ describe("GitHub sign-in and sign-in methods", () => {
 
       expect(await methodKeys()).toEqual(["keycloak:kc-gate.alice"]);
       expect(await linkedEvents(alice.userId)).toEqual([]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("refuses the loser when two users link one external account at the same instant", async () => {
+    const srv = await startServer({});
+    try {
+      const alice = await seedSessionUser("race.alice", [keycloakMethod("race.alice")]);
+      const bob = await seedSessionUser("race.bob", [keycloakMethod("race.bob")]);
+      const token = `gho_${crypto.randomUUID()}`;
+      srv.stub.addUser(token, {
+        id: 7500,
+        login: "race-octocat",
+        name: null,
+        email: null,
+        emails: [],
+      });
+      const aliceStart = await startConnect(srv, alice.jar);
+      const bobStart = await startConnect(srv, bob.jar);
+      expect(aliceStart.status).toBe(200);
+      expect(bobStart.status).toBe(200);
+
+      // The first callback stops between its account insert and its audit event, because every
+      // audit insert waits for the chain head. The second then passes its check, sees nothing
+      // committed, and waits for the first transaction on the unique account.
+      const locked = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holder = testDb.ownerDb.transaction().execute(async (trx) => {
+        await sql`SELECT chain_position FROM dopusk_audit.chain_head WHERE singleton FOR UPDATE`.execute(
+          trx,
+        );
+        locked.resolve();
+        await release.promise;
+      });
+      await locked.promise;
+      const waiters = async (count: number) => {
+        let waiting = 0;
+        for (let attempt = 0; attempt < 250 && waiting < count; attempt += 1) {
+          await Bun.sleep(20);
+          const row = await sql<{ count: number }>`
+            select count(*)::int as count
+            from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+          `.execute(testDb.ownerDb);
+          waiting = Number(row.rows[0]?.count ?? 0);
+        }
+        return waiting;
+      };
+
+      const first = completeConnect(srv, srv.stub, alice.jar, aliceStart.url, token);
+      expect(await waiters(1)).toBe(1);
+      const second = completeConnect(srv, srv.stub, bob.jar, bobStart.url, token);
+      const waiting = await waiters(2);
+      release.resolve();
+      await holder;
+      expect(waiting).toBe(2);
+
+      // The first link lands; the second is refused with the reason and leaves nothing behind.
+      expect(await Promise.all([first, second])).toEqual([
+        { status: 302, error: null },
+        { status: 302, error: "sign_in_method_in_use" },
+      ]);
+      expect(await methodKeys()).toEqual([
+        "github:7500",
+        "keycloak:kc-race.alice",
+        "keycloak:kc-race.bob",
+      ]);
+      expect(
+        await db
+          .selectFrom("auth_account")
+          .select(["user_id", "access_token", "refresh_token", "id_token"])
+          .where("account_id", "=", "7500")
+          .execute(),
+      ).toEqual([
+        { user_id: alice.userId, access_token: null, refresh_token: null, id_token: null },
+      ]);
+      expect(await linkedEvents(alice.userId)).toHaveLength(1);
+      expect(await linkedEvents(bob.userId)).toEqual([]);
+      expect(await db.selectFrom("auth_verification").select("id").execute()).toEqual([]);
+      const broken = await sql`SELECT dopusk_audit.first_broken_event() AS id`.execute(
+        testDb.ownerDb,
+      );
+      expect(broken.rows).toEqual([{ id: null }]);
     } finally {
       await srv.stop();
     }

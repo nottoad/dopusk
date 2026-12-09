@@ -55,6 +55,7 @@ export function parseLinkOutcome(search: string): SignInLinkOutcome | undefined 
 }
 
 const LINK_ERROR_REASONS = new Set([
+  "domain_not_allowed",
   "sign_in_method_in_use",
   "membership_required",
   "person_disabled",

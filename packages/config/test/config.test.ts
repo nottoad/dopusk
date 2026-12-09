@@ -1295,6 +1295,17 @@ describe("strict config keys and schedule intervals", () => {
       scopes: ["read:org"],
     });
 
+    // The sign-in module joins request paths onto the address, so it arrives without slashes.
+    const slashed = loadConfig(
+      {},
+      {
+        yaml: withGithubProvider(BASE_YAML, "\n      baseUrl: https://ghe.example.test/api/v3///"),
+      },
+    );
+    expect(slashed.auth.providers[1]).toMatchObject({
+      baseUrl: "https://ghe.example.test/api/v3",
+    });
+
     expect(() =>
       loadConfig({}, { yaml: withGithubProvider(BASE_YAML, "\n      scopes: []") }),
     ).toThrow(/auth\.providers\.1\.scopes/);
