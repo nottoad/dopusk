@@ -136,11 +136,7 @@ function isTranslationLangDir(root: string, docsDir: string, entry: string): boo
   const full = join(docsDir, entry);
   const stat = lstatSync(full);
   if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-  return (
-    existsSync(join(full, "index.md")) ||
-    existsSync(join(full, "README.md")) ||
-    existsSync(join(root, `README.${entry}.md`))
-  );
+  return existsSync(join(full, "README.md")) || existsSync(join(root, `README.${entry}.md`));
 }
 
 export function discoverTranslationEntries(

@@ -149,7 +149,7 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 
 ## ドキュメント
 
-読者別の完全なドキュメント索引は、[docs/README.md](docs/README.md)（英語）と[docs/ja/README.md](docs/ja/README.md)（日本語の索引）にあります。日本語訳のないドキュメントには、以下「（英語）」と付記しています。
+読者別の完全なドキュメント索引は、[docs/index.md](docs/index.md)（英語）と[docs/ja/index.md](docs/ja/index.md)（日本語の索引）にあります。日本語訳のないドキュメントには、以下「（英語）」と付記しています。
 
 **利用と運用**
 
@@ -177,7 +177,7 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 | [apps/telemetry/](apps/telemetry/README.md)（英語） | 利用統計の受信、保持、ローカルテスト、デプロイ |
 | [WRITING.md](docs/WRITING.md)（英語） | UI文案のルール、テンプレート、理由カタログ、RU → EN用語表 |
 | [GLOSSARY.md](docs/ja/GLOSSARY.md) | 日本語の規定用語集と表記規則 |
-| [design/logo/](docs/design/logo/README.md)（英語） | dopuskのワードマークとロゴのアセット |
+| [design/logo/](docs/design/logo/index.md)（英語） | dopuskのワードマークとロゴのアセット |
 
 **ローカル環境を起動：**[クイックスタート](#クイックスタート) · **コントリビュート：**[CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 
