@@ -1317,3 +1317,52 @@ describe("@dopusk/web catalog-import possible duplicates", () => {
     expect([grantsOf("Core Repository"), grantsOf("Docs Portal")]).toEqual(["4", "1"]);
   });
 });
+
+describe("@dopusk/web catalog-import sign-in account reasons (#455)", () => {
+  it("shows why a VPN member could not be created and where to fix it", async () => {
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", owns: [], adminCount: 2 })),
+      ),
+      http.get("*/api/admin/catalog/import/members/preview", () =>
+        HttpResponse.json({
+          snapshotAt: "2026-12-01T10:00:00.000Z",
+          snapshotMissing: false,
+          grants: [{ entitlementId: 11, entitlementName: "Office VPN", count: 0, perpetual: true }],
+          orphans: [
+            { login: "mira.q", reason: "idp_account_missing" },
+            { login: "noor.a", reason: "idp_account_disabled" },
+            { login: "oleg.s", reason: "idp_account_ambiguous" },
+            { login: "pia.r", reason: "idp_account_linked" },
+          ].map((orphan) => ({ ...orphan, entitlementId: 11, externalId: orphan.login })),
+          termRange: { perpetualCount: 1 },
+        }),
+      ),
+      ...createCatalogAdminDevHandlers(),
+    );
+    const history = createMemoryHistory({
+      initialEntries: ["/admin/import?step=members&system=gitlab&entitlement=11"],
+    });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const reasonOf = async (login: string, label: string) =>
+      within(
+        await screen.findByRole("row", { name: new RegExp(login.replace(".", "\\.")) }),
+      ).queryByText(label);
+    expect(await reasonOf("mira.q", "No account in sign-in system")).not.toBeNull();
+    expect(await reasonOf("noor.a", "Disabled in sign-in system")).not.toBeNull();
+    expect(await reasonOf("oleg.s", "Several sign-in accounts")).not.toBeNull();
+    expect(await reasonOf("pia.r", "Sign-in account already linked")).not.toBeNull();
+    expect(
+      screen.queryByText(translate("en", "catalogImport.step2.identityOrphansNote")),
+    ).not.toBeNull();
+    expect(screen.queryByText(translate("en", "catalogImport.step2.orphansNote"))).toBeNull();
+  });
+});

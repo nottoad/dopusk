@@ -103,10 +103,12 @@ export const catalogImport = {
   "catalogImport.step2.heldBack": "因可能是重复项而暂缓",
   "catalogImport.step2.createDuplicates": "为可能的重复项创建独立人员",
   "catalogImport.step2.createDuplicatesHint":
-    "每个账号都会获得一个带编号的登录名，例如 name-2。如需保留为同一人员，在候选人的卡片上关联该账号，或在登录系统的身份提供方中确认其邮箱，然后重新导入。",
-  "catalogImport.step2.loginTakenBy": "登录名占用者：",
+    "每个账号都会创建独立人员。已被占用的登录名会加上编号，例如 name-2；VPN 成员保留网关上的登录名。如需保留为同一人员，在候选人的卡片上关联该账号，或在登录系统的身份提供方中确认其邮箱，然后重新导入。VPN 账号只能归属于登录名相同的人员。",
+  "catalogImport.step2.matchedPerson": "匹配人员：",
   "catalogImport.step2.duplicatesNote":
-    "可能的重复项使用了已被其他人员占用的登录名。将该账号关联到那位人员，或在登录系统的身份提供方中确认其邮箱，然后重新导入。",
+    "可能的重复项与其他人员的登录名或邮箱一致。将该账号关联到那位人员，或在登录系统的身份提供方中确认邮箱，然后重新导入。VPN 账号只能归属于登录名相同的人员。",
+  "catalogImport.step2.identityOrphansNote":
+    "这些成员需要在登录系统中有且仅有一个使用其登录名、已启用且未关联的账号。请在该系统中修正，刷新其快照后重新导入。",
   "catalogImport.step2.colAccount": "账号",
   "catalogImport.step2.colReason": "原因",
   "catalogImport.orphanReason.disabled": "在源系统中已禁用",
@@ -117,6 +119,10 @@ export const catalogImport = {
   "catalogImport.orphanReason.external_member": "外部成员",
   "catalogImport.orphanReason.level_not_allowed": "权限级别不允许",
   "catalogImport.orphanReason.possible_duplicate": "可能的重复项",
+  "catalogImport.orphanReason.idp_account_missing": "登录系统中无账号",
+  "catalogImport.orphanReason.idp_account_disabled": "在登录系统中已禁用",
+  "catalogImport.orphanReason.idp_account_ambiguous": "登录系统中有多个账号",
+  "catalogImport.orphanReason.idp_account_linked": "登录账号已被关联",
   "catalogImport.step2.noSelectionTitle": "未选择资源",
   "catalogImport.step2.noSelectionBody": "在第 1 步中选择项目，以预览并导入成员关系。",
   "catalogImport.step2.backToGroups": "返回选择",

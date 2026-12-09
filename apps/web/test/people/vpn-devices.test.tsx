@@ -175,6 +175,32 @@ describe("Person card VPN devices (#330)", () => {
     expect(personVpnCalls).toBe(0);
   });
 
+  it("marks a tunnel device without a PSK (#454)", async () => {
+    const [withPsk, openVpn] = personDevicesFixture;
+    if (!withPsk || !openVpn) throw new Error("Missing VPN device fixtures");
+    const legacy: VpnDevice = { ...withPsk, id: 703, name: "Legacy tablet", hasPsk: false };
+
+    mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
+    mockServer.use(
+      http.get("*/api/people/2/vpn-devices", () =>
+        HttpResponse.json({ items: [withPsk, legacy, openVpn] }),
+      ),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/2");
+
+    const row = async (name: string) => {
+      const cell = await screen.findByText(name);
+      const found = cell.closest("tr");
+      if (!found) throw new Error(`Missing row of ${name}`);
+      return within(found);
+    };
+    expect((await row("Legacy tablet")).getByText("no PSK")).toBeDefined();
+    expect((await row("Office workstation")).queryByText("no PSK")).toBeNull();
+    expect((await row("Travel laptop")).queryByText("no PSK")).toBeNull();
+  });
+
   it("surfaces error in revoke dialog without closing it", async () => {
     mockMe(createMeResponse({ role: "admin", adminCount: 2 }));
     mockServer.use(

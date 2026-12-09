@@ -16,6 +16,7 @@ export const vpn = {
   "vpn.devices.origin.emailed": "Sent by email",
   "vpn.devices.origin.imported": "imported",
   "vpn.devices.psk": "PSK",
+  "vpn.devices.noPsk": "no PSK",
   "vpn.devices.created": "Created {date}",
   "vpn.devices.lastSeen": "Last seen {date}",
   "vpn.devices.certUntil": "Certificate until {date}",

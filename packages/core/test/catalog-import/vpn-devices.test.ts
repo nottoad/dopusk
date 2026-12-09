@@ -929,7 +929,7 @@ describe("VPN member import device adoption", () => {
       expect(await countRows("external_account", heidi.id)).toBe(1);
     });
 
-    it("reports a member whose login belongs to nobody as an unlinked account", async () => {
+    it("reports a member whose login belongs to nobody and has no sign-in account", async () => {
       await applyOvpnSnapshot([
         { externalId: "mallory", devices: [{ serial: "40b1", commonName: "mallory.laptop" }] },
       ]);
@@ -940,7 +940,7 @@ describe("VPN member import device adoption", () => {
           entitlementId: ovpnId,
           externalId: "mallory",
           login: "mallory",
-          reason: "unlinked_account",
+          reason: "idp_account_missing",
         },
       ];
       expect(preview.grants[0]?.count).toBe(0);
@@ -992,7 +992,12 @@ describe("VPN member import device adoption", () => {
 
       const { preview, report } = await importOvpn();
       const orphans: ImportMemberOrphan[] = [
-        { entitlementId: ovpnId, externalId: "Judy", login: "Judy", reason: "unlinked_account" },
+        {
+          entitlementId: ovpnId,
+          externalId: "Judy",
+          login: "Judy",
+          reason: "idp_account_missing",
+        },
       ];
       expect(preview.grants[0]?.count).toBe(0);
       expect(preview.orphans).toEqual(orphans);
