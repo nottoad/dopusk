@@ -159,7 +159,7 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 | [管理者ガイド](docs/ADMIN.md)（英語） | ロール、設定、カタログ、インポート、ドリフト、シークレットのローテーション |
 | [Adoption](docs/ADOPTION.md)（英語） | Terraformの`removed`ブロック、インポート、`observe`から`enforce`への移行 |
 | [インストールガイド](docs/INSTALL.md)（英語） | Kubernetes、Helmの値、シークレット、コネクタの検証。[1台のホストで動かすDocker Compose](deploy/compose/minimal/README.md)。[1台のホストにまとめたフルスタック](deploy/compose/full/README.md)（デモ） |
-| [Runbooks](docs/runbooks/)（英語） | 障害、コネクタの失敗、認証情報の漏洩、復元 |
+| [Runbooks](docs/runbooks/index.md)（英語） | 障害、コネクタの失敗、認証情報の漏洩、復元 |
 | [ローカル環境](deploy/compose/README.md)（英語） | Docker Composeによるローカル環境、テストアカウント、時刻の早送り |
 
 **開発**

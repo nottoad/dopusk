@@ -1,3 +1,7 @@
+---
+title: "dopusk 文档"
+---
+
 [English](../index.md) · [Русский](../ru/index.md) · 简体中文 · [日本語](../ja/index.md)
 
 # dopusk 文档索引
@@ -49,4 +53,4 @@
 
 文档站点 `https://docs.dopusk.dev` 通过 [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json) 配置（以 `docs/` 为 Mintlify 根目录，直接从 `main` 分支发布，不保留带版本号的 Markdown 副本；连接 Mintlify GitHub App 与配置 `docs` DNS 记录属于 `maintainer-only`，详见 [RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)）。仓库的贡献流程与智能体规范位于仓库根目录的 [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) 与 [AGENTS.md](https://github.com/nottoad/dopusk/blob/main/AGENTS.md)（英文）。
 
-[//]: # (dopusk-en-source: 9efff8a9d21df7cb471c52fa8afb428e99ebef40e86fa59368d60393604a35ed)
+[//]: # (dopusk-en-source: 6f0776334f33f3713e4db12a3567a152e153bec92b7b435756080d40fad9cec1)

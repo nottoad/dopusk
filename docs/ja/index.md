@@ -1,3 +1,7 @@
+---
+title: "dopuskドキュメント"
+---
+
 [English](../index.md) · [Русский](../ru/index.md) · [简体中文](../zh/index.md) · 日本語
 
 # dopuskドキュメント索引
@@ -49,4 +53,4 @@
 
 ドキュメントサイト`https://docs.dopusk.dev`は[`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json)で設定します（`docs/`をMintlifyのルートディレクトリとし、`main`ブランチから直接公開します。バージョンごとのMarkdownのコピーは保持しません。Mintlify GitHub Appの接続と`docs`DNSレコードの設定は`maintainer-only`です。詳細は[RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)を参照してください）。リポジトリのコントリビュートの手順とエージェントのルールは、リポジトリルートの[CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md)と[AGENTS.md](https://github.com/nottoad/dopusk/blob/main/AGENTS.md)（英語）にあります。
 
-[//]: # (dopusk-en-source: 9efff8a9d21df7cb471c52fa8afb428e99ebef40e86fa59368d60393604a35ed)
+[//]: # (dopusk-en-source: 6f0776334f33f3713e4db12a3567a152e153bec92b7b435756080d40fad9cec1)

@@ -105,15 +105,26 @@ describe("translation-freshness", () => {
     );
   });
 
+  it("finds a language directory by its index.md and ignores one that only has README.md", () => {
+    const docs = "# Docs\n";
+    writeFixture("docs/index.md", docs);
+    writeFixture("docs/zh/index.md", `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`);
+    writeFixture("docs/ru/README.md", "# Документы\n");
+
+    const entries = discoverTranslationEntries(root, { gitDiff: false });
+
+    expect(entries.map((entry) => entry.file)).toEqual(["docs/zh/index.md"]);
+  });
+
   it("reports a translation whose English source is gone as missing-source, not standalone", () => {
     const oldSecurity = "# Security\n";
     writeFixture(
       "README.zh.md",
       `# dopusk\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# dopusk\n")})\n`,
     );
-    writeFixture("docs/README.md", "# Docs\n");
+    writeFixture("docs/index.md", "# Docs\n");
     writeFixture(
-      "docs/zh/README.md",
+      "docs/zh/index.md",
       `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha("# Docs\n")})\n`,
     );
     writeFixture(
@@ -133,7 +144,7 @@ describe("translation-freshness", () => {
     expect(security?.englishFile).toBe("docs/SECURITY-HARDENING.md");
     expect(security?.recordedSha).toBe(gitBlobSha(oldSecurity));
     expect(security?.currentSha).toBeNull();
-    expect(byFile.get("docs/zh/README.md")?.status).toBe("current");
+    expect(byFile.get("docs/zh/index.md")?.status).toBe("current");
     expect(byFile.get("docs/zh/GLOSSARY.md")?.status).toBe("standalone");
 
     expect(hasLaggingTranslations(entries)).toBe(true);
@@ -151,11 +162,8 @@ describe("translation-freshness", () => {
   it("exits 0 for a report and 1 with --strict when translations lag", () => {
     const docs = "# Docs\n";
     const security = "# Security\n";
-    writeFixture("docs/README.md", docs);
-    writeFixture(
-      "docs/zh/README.md",
-      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`,
-    );
+    writeFixture("docs/index.md", docs);
+    writeFixture("docs/zh/index.md", `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`);
     writeFixture(
       "docs/zh/SECURITY.md",
       `# 安全\n\n[//]: # (dopusk-en-source: ${gitBlobSha(security)})\n`,
@@ -178,19 +186,16 @@ describe("translation-freshness", () => {
 
   it("prints the entries as JSON with --json", () => {
     const docs = "# Docs\n";
-    writeFixture("docs/README.md", docs);
-    writeFixture(
-      "docs/zh/README.md",
-      `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`,
-    );
+    writeFixture("docs/index.md", docs);
+    writeFixture("docs/zh/index.md", `# 文档\n\n[//]: # (dopusk-en-source: ${gitBlobSha(docs)})\n`);
     const log = spyOn(console, "log").mockImplementation(() => {});
     try {
       expect(main(["--json"], root)).toBe(0);
       expect(log).toHaveBeenCalledTimes(1);
       expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual([
         {
-          file: "docs/zh/README.md",
-          englishFile: "docs/README.md",
+          file: "docs/zh/index.md",
+          englishFile: "docs/index.md",
           language: "zh",
           status: "current",
           recordedSha: gitBlobSha(docs),

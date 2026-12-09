@@ -159,7 +159,7 @@ Full documentation index by audience: [docs/index.md](docs/index.md).
 | [Administrator guide](docs/ADMIN.md) | roles, settings, catalog, import, drift, secret rotation |
 | [Adoption](docs/ADOPTION.md) | Terraform `removed` blocks, import, and `observe`-to-`enforce` rollout |
 | [Installation](docs/INSTALL.md) | Kubernetes, Helm values, secrets, connector verification; [Docker Compose on one host](deploy/compose/minimal/README.md); [the whole stack on one host](deploy/compose/full/README.md) (a demo) |
-| [Runbooks](docs/runbooks/) | outages, connector failures, credential compromise, restore |
+| [Runbooks](docs/runbooks/index.md) | outages, connector failures, credential compromise, restore |
 | [Local stand](deploy/compose/README.md) | Docker Compose stand, test accounts, clock shift |
 
 **Develop**

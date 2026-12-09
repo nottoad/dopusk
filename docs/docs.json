@@ -7,6 +7,26 @@
     "light": "#eb9572",
     "dark": "#9d4524"
   },
+  "background": {
+    "color": {
+      "light": "#f4f1ea",
+      "dark": "#1e1d1c"
+    }
+  },
+  "fonts": {
+    "heading": {
+      "family": "IBM Plex Sans",
+      "weight": 600,
+      "source": "/fonts/IBMPlexSans-SemiBold.woff2",
+      "format": "woff2"
+    },
+    "body": {
+      "family": "IBM Plex Sans",
+      "weight": 400,
+      "source": "/fonts/IBMPlexSans-Regular.woff2",
+      "format": "woff2"
+    }
+  },
   "logo": {
     "light": "/design/logo/wordmark.svg",
     "dark": "/design/logo/wordmark-dark.svg",
