@@ -538,6 +538,8 @@ describe("PostgreSQL schema migrations and constraints", () => {
       { table_name: "auth_account", column_name: "refresh_token" },
       { table_name: "auth_account", column_name: "refresh_token_expires_at" },
       { table_name: "auth_session", column_name: "token" },
+      // Names of credential files in the worker's secrets directory, never a value (ADR 0016).
+      { table_name: "target_system", column_name: "panel_secret_refs_json" },
     ]);
   });
 

@@ -27,6 +27,17 @@ export function pickSystemGlyph(name: string, taken: readonly number[] = []): nu
   return g;
 }
 
+const PANEL_FIELDS_CLEARED = {
+  source: "config",
+  panel_status: null,
+  reconcile_ceiling: null,
+  panel_connection_json: null,
+  panel_scope_json: null,
+  panel_secret_refs_json: null,
+  last_checked_at: null,
+  last_check_ok: null,
+} as const;
+
 export async function syncTargetSystems(
   db: DopuskDatabase,
   systems: readonly SystemConfig[],
@@ -38,7 +49,7 @@ export async function syncTargetSystems(
   await db.transaction().execute(async (trx) => {
     const existing = await trx
       .selectFrom("target_system")
-      .select(["id", "code", "mark"])
+      .select(["id", "code", "mark", "source"])
       .forUpdate()
       .execute();
 
@@ -58,6 +69,8 @@ export async function syncTargetSystems(
           name: system.name,
           connector_type: system.type,
           ...(system.mark !== undefined ? { mark: system.mark } : {}),
+          // The configuration wins on a code conflict: the row stops being a panel system.
+          ...(row.source === "panel" ? PANEL_FIELDS_CLEARED : {}),
         })
         .where("id", "=", row.id)
         .execute();

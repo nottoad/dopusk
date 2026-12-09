@@ -953,10 +953,23 @@ CREATE TABLE public.target_system (
     icon bytea,
     icon_type text,
     icon_at timestamp with time zone,
+    source text DEFAULT 'config'::text NOT NULL,
+    panel_status text,
+    reconcile_ceiling text,
+    panel_connection_json jsonb,
+    panel_scope_json jsonb,
+    panel_secret_refs_json jsonb,
+    last_checked_at timestamp with time zone,
+    last_check_ok boolean,
     CONSTRAINT target_system_check CHECK ((num_nonnulls(icon, icon_type, icon_at) = ANY (ARRAY[0, 3]))),
     CONSTRAINT target_system_icon_check CHECK ((octet_length(icon) <= 65536)),
     CONSTRAINT target_system_icon_type_check CHECK ((icon_type = ANY (ARRAY['image/png'::text, 'image/x-icon'::text]))),
-    CONSTRAINT target_system_mark_check CHECK (((mark >= 0) AND (mark <= 11)))
+    CONSTRAINT target_system_mark_check CHECK (((mark >= 0) AND (mark <= 11))),
+    CONSTRAINT target_system_panel_connector_type_check CHECK (((source <> 'panel'::text) OR (connector_type = ANY (ARRAY['gitlab'::text, 'github'::text, 'google-workspace'::text, 'tailscale'::text, 'headscale'::text])))),
+    CONSTRAINT target_system_panel_shape_check CHECK (((((source = 'config'::text) AND (panel_status IS NULL) AND (reconcile_ceiling IS NULL) AND (panel_connection_json IS NULL) AND (panel_scope_json IS NULL) AND (panel_secret_refs_json IS NULL) AND (last_checked_at IS NULL) AND (last_check_ok IS NULL)) OR ((source = 'panel'::text) AND (panel_status IS NOT NULL) AND (reconcile_ceiling IS NOT NULL) AND (jsonb_typeof(panel_connection_json) = 'object'::text) AND (jsonb_typeof(panel_secret_refs_json) = 'object'::text) AND ((panel_scope_json IS NULL) OR (jsonb_typeof(panel_scope_json) = 'object'::text)) AND (num_nonnulls(last_checked_at, last_check_ok) = ANY (ARRAY[0, 2])) AND ((panel_status <> 'enabled'::text) OR (last_checked_at IS NOT NULL)))) IS TRUE)),
+    CONSTRAINT target_system_panel_status_check CHECK ((panel_status = ANY (ARRAY['draft'::text, 'enabled'::text, 'disabled'::text]))),
+    CONSTRAINT target_system_reconcile_ceiling_check CHECK ((reconcile_ceiling = ANY (ARRAY['off'::text, 'observe'::text]))),
+    CONSTRAINT target_system_source_check CHECK ((source = ANY (ARRAY['config'::text, 'panel'::text])))
 );
 
 
