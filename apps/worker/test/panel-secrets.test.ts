@@ -5,13 +5,15 @@ import { join } from "node:path";
 import {
   assertPanelSystemHostAllowed,
   checkPanelSecretStatus,
-  PANEL_SECRET_FILE_NAME_RE,
+  createPanelSystemFetch,
   PANEL_SECRET_MAX_BYTES,
   PanelSecretError,
   type PanelSecretFile,
   type PanelSecretFs,
   PanelSystemHostNotAllowedError,
   panelSecretFs,
+  panelSecretStatuses,
+  requestUrl,
   resolvePanelSecretRef,
   resolvePanelSecretRefs,
 } from "../src/panel-secrets";
@@ -234,45 +236,103 @@ describe("worker panel secrets", () => {
   });
 
   describe("assertPanelSystemHostAllowed", () => {
-    const byHostname =
-      () =>
-      (urlOrHost: string, allowedHosts: readonly string[]): boolean =>
-        allowedHosts.includes(new URL(urlOrHost).hostname);
+    const ALLOWED = ["gitlab.example.com", "*.example.org"];
 
     it("passes an allowed address through and refuses any other one", () => {
-      const isHostAllowed = byHostname();
-      expect(
-        assertPanelSystemHostAllowed(
-          "https://gitlab.example.com/api",
-          ["gitlab.example.com"],
-          isHostAllowed,
-        ),
-      ).toBe("https://gitlab.example.com/api");
-      const error = capture(() =>
-        assertPanelSystemHostAllowed(
-          "https://other.example.com",
-          ["gitlab.example.com"],
-          isHostAllowed,
-        ),
+      const address = "https://GitLab.Example.COM.:8443/api";
+      expect(assertPanelSystemHostAllowed(address, ALLOWED)).toBe(address);
+      expect(assertPanelSystemHostAllowed("https://team.example.org", ALLOWED)).toBe(
+        "https://team.example.org",
       );
-      expect(error).toBeInstanceOf(PanelSystemHostNotAllowedError);
-      expect(describeError(error)).toEqual({
-        name: "PanelSystemHostNotAllowedError",
-        code: "",
-        message: "Panel system address is not in panelSystems.allowedHosts",
-      });
+      for (const refused of [
+        "https://other.example.com",
+        "https://example.org",
+        "https://gitlab.example.com.evil.test",
+        "http://gitlab.example.com",
+        "https://user@example.com",
+      ]) {
+        const error = capture(() => assertPanelSystemHostAllowed(refused, ALLOWED));
+        expect(error).toBeInstanceOf(PanelSystemHostNotAllowedError);
+        expect(describeError(error)).toEqual({
+          name: "PanelSystemHostNotAllowedError",
+          code: "",
+          message: "Panel system address is not in panelSystems.allowedHosts",
+        });
+      }
     });
 
     it("fails closed on an empty allowlist", () => {
       expect(
-        capture(() => assertPanelSystemHostAllowed("https://gitlab.example.com", [], byHostname())),
+        capture(() => assertPanelSystemHostAllowed("https://gitlab.example.com", [])),
       ).toBeInstanceOf(PanelSystemHostNotAllowedError);
     });
   });
 
-  it("limits file names to the allowlist shape", () => {
-    expect(PANEL_SECRET_FILE_NAME_RE.test("a")).toBe(true);
-    expect(PANEL_SECRET_FILE_NAME_RE.test("0a-b_c.d")).toBe(true);
-    expect(PANEL_SECRET_FILE_NAME_RE.test("a".repeat(64))).toBe(true);
+  describe("createPanelSystemFetch", () => {
+    it("refuses a target outside the allowlist before any request leaves the worker", async () => {
+      let requests = 0;
+      const original = globalThis.fetch;
+      globalThis.fetch = Object.assign(
+        async () => {
+          requests += 1;
+          return new Response("reached");
+        },
+        { preconnect: () => {} },
+      );
+      try {
+        const refused: string[] = [];
+        const fetch = createPanelSystemFetch(["gitlab.example.com"], (address) =>
+          refused.push(address),
+        );
+        const init = { headers: { authorization: "Bearer panel-credential-value" } };
+
+        expect(await (await fetch("https://gitlab.example.com/api/v4/version", init)).text()).toBe(
+          "reached",
+        );
+        for (const target of [
+          "https://api.github.com/app/installations",
+          new URL("https://admin.googleapis.com/admin/directory/v1/users"),
+          new Request("https://gitlab.example.com.evil.test/api/v4/version"),
+        ]) {
+          const error = await fetch(target, init).catch((e: unknown) => e);
+          expect(error).toBeInstanceOf(PanelSystemHostNotAllowedError);
+          expect(requestUrl(target)).toBe(
+            typeof target === "string"
+              ? target
+              : error instanceof PanelSystemHostNotAllowedError
+                ? error.urlOrHost
+                : "",
+          );
+        }
+        expect(requests).toBe(1);
+        expect(refused).toEqual([
+          "https://api.github.com/app/installations",
+          "https://admin.googleapis.com/admin/directory/v1/users",
+          "https://gitlab.example.com.evil.test/api/v4/version",
+        ]);
+        await fetch(new Request("https://gitlab.example.com/api/v4/user"), init);
+        expect(requests).toBe(2);
+      } finally {
+        globalThis.fetch = original;
+      }
+    });
+  });
+
+  it("answers one status per credential slot and counts an unreadable file as missing", async () => {
+    await writeFile(join(dir, "present.token"), SECRET);
+    await symlink(join(dir, "present.token"), join(dir, "link.token"));
+    expect(
+      await panelSecretStatuses(dir, {
+        tokenEnv: "present.token",
+        privateKeyEnv: "absent.key",
+        apiKeyEnv: "link.token",
+        clientSecret: "../escape",
+      }),
+    ).toEqual({
+      tokenEnv: "found",
+      privateKeyEnv: "missing",
+      apiKeyEnv: "missing",
+      clientSecret: "missing",
+    });
   });
 });

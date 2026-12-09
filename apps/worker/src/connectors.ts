@@ -25,34 +25,56 @@ import {
   TAILSCALE_CONNECTOR_TYPE,
 } from "@dopusk/connector-tailscale";
 import { createVpnConnector, VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn";
-import type { Clock } from "@dopusk/core";
+import {
+  AppError,
+  type Clock,
+  getPanelSystem,
+  type PanelSystemRecord,
+  TaskError,
+} from "@dopusk/core";
+import type { DopuskDatabase } from "@dopusk/db";
+import {
+  createPanelSystemFetch,
+  PanelSecretError,
+  type PanelSecretFs,
+  type PanelSecretStatus,
+  panelSecretFs,
+  resolvePanelSecretRef,
+} from "./panel-secrets";
+
+export interface ConnectorRegistryOptions {
+  // Requests of panel systems go through this fetch: it refuses hosts outside the allowlist.
+  readonly fetch?: typeof globalThis.fetch;
+}
 
 export function createDefaultConnectorRegistry(
   clock?: Clock,
   version?: string | null,
+  options: ConnectorRegistryOptions = {},
 ): ConnectorRegistry {
+  const request = options.fetch;
+  const forClock = { ...(clock ? { now: () => clock.now().getTime() } : {}) };
+  const forRequest = { ...(request ? { fetch: request } : {}) };
   return {
     [KEYCLOAK_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createKeycloakConnector(context, clock ? { clock } : undefined),
     [GITHUB_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createGitHubConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
-    [GITLAB_CONNECTOR_TYPE]: (context: ConnectorContext) => createGitLabConnector(context),
+      createGitHubConnector(context, { ...forClock, ...forRequest }),
+    [GITLAB_CONNECTOR_TYPE]: (context: ConnectorContext) =>
+      createGitLabConnector(context, request ? { fetch: request } : undefined),
     [GOOGLE_WORKSPACE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createGoogleWorkspaceConnector(
-        context,
-        clock ? { now: () => clock.now().getTime() } : undefined,
-      ),
+      createGoogleWorkspaceConnector(context, { ...forClock, ...forRequest }),
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
     [POSTGRES_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createPostgresConnector(context, clock ? { clock } : undefined),
     [SENTRY_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createSentryConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createHeadscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
+      createHeadscaleConnector(context, { ...forClock, ...forRequest }),
     [SSH_CA_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createSshCaConnector(context, clock ?? systemClock),
     [TAILSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createTailscaleConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
+      createTailscaleConnector(context, { ...forClock, ...forRequest }),
     [VPN_CONNECTOR_TYPE]: (context: ConnectorContext) => createVpnConnector(context, version),
   };
 }
@@ -98,6 +120,104 @@ export function createSystemConnectorResolver(
     } catch (error) {
       if (error instanceof Error) {
         error.message = redactSecrets(error.message, secretValues);
+      }
+      throw error;
+    }
+  };
+}
+
+export interface PanelSystemConnector {
+  readonly system: PanelSystemRecord;
+  // By credential slot; the file contents stay in the worker.
+  readonly secretStatus: Readonly<Record<string, PanelSecretStatus>>;
+  // null while a credential file is missing or cannot be read safely.
+  readonly connector: Connector | null;
+  // Addresses the connector asked for that the allowlist turned down.
+  readonly refusedRequests: () => readonly string[];
+}
+
+export interface PanelSystemConnectorResolverDeps {
+  readonly db: DopuskDatabase;
+  readonly config: AppConfig;
+  readonly clock?: Clock;
+  readonly version?: string | null;
+  readonly secretValues?: readonly string[];
+  readonly io?: PanelSecretFs;
+  // Replaced in tests; receives the fetch that guards the allowlist.
+  readonly registry?: (options: ConnectorRegistryOptions) => ConnectorRegistry;
+}
+
+// Reads a panel system and its credential files for one job: nothing is cached, so a change or a
+// disconnect in the panel reaches the next job.
+export function createPanelSystemConnectorResolver(
+  deps: PanelSystemConnectorResolverDeps,
+): (systemId: string) => Promise<PanelSystemConnector> {
+  const settings = deps.config.panelSystems;
+  const secretsDir = settings?.enabled ? settings.secretsDir : undefined;
+  const io = deps.io ?? panelSecretFs;
+
+  return async (systemId) => {
+    if (secretsDir === undefined) {
+      throw new TaskError(
+        "permanent",
+        "Panel systems are disabled in the installation configuration",
+        {
+          code: "system_denied",
+        },
+      );
+    }
+    let system: PanelSystemRecord | undefined;
+    try {
+      system = await getPanelSystem(deps.db, Number(systemId));
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      throw new TaskError("permanent", error.message, { code: "unknown", cause: error });
+    }
+    if (!system) {
+      throw new TaskError("permanent", `Panel system ${systemId} not found`, { code: "unknown" });
+    }
+
+    const secrets: Record<string, string> = {};
+    const secretStatus: Record<string, PanelSecretStatus> = {};
+    for (const [slot, name] of Object.entries(system.credentialRefs)) {
+      try {
+        secrets[slot] = await resolvePanelSecretRef(secretsDir, name, io);
+        secretStatus[slot] = "found";
+      } catch (error) {
+        if (!(error instanceof PanelSecretError)) throw error;
+        secretStatus[slot] = "missing";
+      }
+    }
+    const refused: string[] = [];
+    const resolved = { system, secretStatus, refusedRequests: () => [...refused] };
+    const complete = Object.keys(secrets).length === Object.keys(system.credentialRefs).length;
+    if (!complete) {
+      return { ...resolved, connector: null };
+    }
+    const registry = (
+      deps.registry ??
+      ((options: ConnectorRegistryOptions) =>
+        createDefaultConnectorRegistry(deps.clock, deps.version, options))
+    )({
+      fetch: createPanelSystemFetch(settings?.allowedHosts ?? [], (address) =>
+        refused.push(address),
+      ),
+    });
+    try {
+      const connector = createConnector(registry, system.type, {
+        connection:
+          system.scope === null
+            ? { ...system.connection }
+            : { ...system.connection, scope: system.scope },
+        secrets,
+      });
+      return { ...resolved, connector };
+    } catch (error) {
+      if (error instanceof Error) {
+        error.message = redactSecrets(error.message, [
+          ...(deps.secretValues ?? []),
+          ...Object.values(secrets),
+        ]);
       }
       throw error;
     }

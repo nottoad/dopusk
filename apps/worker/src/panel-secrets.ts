@@ -1,11 +1,14 @@
 import { constants as fsConstants, type Stats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { isHostAllowedByPanelSystems } from "@dopusk/config";
 
 export const PANEL_SECRET_FILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PANEL_SECRET_MAX_BYTES = 64 * 1024;
 
 export type PanelSecretErrorCode = "invalid_name" | "missing" | "unsafe" | "empty" | "too_large";
+
+export type PanelSecretStatus = "found" | "missing";
 
 export class PanelSecretError extends Error {
   readonly code: PanelSecretErrorCode;
@@ -16,8 +19,6 @@ export class PanelSecretError extends Error {
     this.code = code;
   }
 }
-
-export type PanelSecretStatus = "found" | "missing";
 
 export interface PanelSecretFile {
   close(): Promise<void>;
@@ -169,16 +170,60 @@ export class PanelSystemHostNotAllowedError extends Error {
   }
 }
 
-// TEMP(@dopusk/config does not export isHostAllowedByPanelSystems yet, #249 Part 2, when
-// packages/config/src/index.ts re-exports the validator): the validator is injected so the worker
-// holds no second copy of the host rules.
 export function assertPanelSystemHostAllowed(
   urlOrHost: string,
   allowedHosts: readonly string[],
-  isHostAllowed: (urlOrHost: string, allowedHosts: readonly string[]) => boolean,
 ): string {
-  if (!isHostAllowed(urlOrHost, allowedHosts)) {
+  if (!isHostAllowedByPanelSystems(urlOrHost, allowedHosts)) {
     throw new PanelSystemHostNotAllowedError(urlOrHost);
   }
   return urlOrHost;
+}
+
+export function requestUrl(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
+// Every request of a panel system goes through here, so a credential is sent only to an allowed
+// host, whichever host the connector picked.
+// `onRefuse` sees every address the guard turned down: connectors report a refused request as an
+// ordinary failure, and the job still has to name the allowlist as the cause.
+export function createPanelSystemFetch(
+  allowedHosts: readonly string[],
+  onRefuse?: (address: string) => void,
+): typeof globalThis.fetch {
+  const allowed = [...allowedHosts];
+  const guard = (target: string | URL | Request): string => {
+    const address = requestUrl(target);
+    try {
+      return assertPanelSystemHostAllowed(address, allowed);
+    } catch (error) {
+      onRefuse?.(address);
+      throw error;
+    }
+  };
+  const request = async (input: string | URL | Request, init?: RequestInit) => {
+    guard(input);
+    return globalThis.fetch(input, init);
+  };
+  return Object.assign(request, {
+    preconnect: (url: string | URL) => {
+      guard(url);
+      globalThis.fetch.preconnect(url);
+    },
+  });
+}
+
+// One status per credential slot; a file that cannot be read safely counts as missing.
+export async function panelSecretStatuses(
+  secretsDir: string,
+  refs: Readonly<Record<string, string>>,
+  io: PanelSecretFs = panelSecretFs,
+): Promise<Record<string, PanelSecretStatus>> {
+  const statuses: Record<string, PanelSecretStatus> = {};
+  for (const [key, name] of Object.entries(refs)) {
+    statuses[key] = await checkPanelSecretStatus(secretsDir, name, io);
+  }
+  return statuses;
 }

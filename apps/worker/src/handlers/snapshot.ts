@@ -24,15 +24,19 @@ import {
 } from "@dopusk/core";
 import type { PgBoss } from "pg-boss";
 import { usesIdentityLogin } from "./accounts";
-import { resolveSystemAndConnector, toTaskError } from "./common";
+import {
+  findTargetSystem,
+  resolveConfiguredConnector,
+  resolveSystemAndConnector,
+  toTaskError,
+} from "./common";
 import { type FaviconFetchFn, fetchSystemFavicon } from "./favicon";
+import { checkPanelSystemConnection, type PanelSystemCheckDeps } from "./panel-systems";
 
-export interface SnapshotHandlerDeps {
+export interface SnapshotHandlerDeps extends PanelSystemCheckDeps {
   config: AppConfig;
   resolveConnector: (systemCode: string) => Connector;
-  secretValues?: readonly string[];
   logger?: WorkerLogger;
-  onSecretRejected?: (systemCode: string, error: unknown) => Promise<void>;
   faviconFetch?: FaviconFetchFn;
   faviconTimeoutMs?: number;
 }
@@ -115,7 +119,12 @@ export function registerSnapshotHandlers(
 
   registry.register("check_connection", {
     execute: async (task, ctx) => {
-      const { systemCode, connector } = await resolveSystemAndConnector(ctx, task.systemId, deps);
+      const target = await findTargetSystem(ctx, task.systemId);
+      if (target.source === "panel") {
+        return checkPanelSystemConnection(ctx, target.systemId, deps);
+      }
+      const systemCode = target.systemCode;
+      const connector = await resolveConfiguredConnector(target, deps);
       let checkResult: ConnectionCheck;
       try {
         checkResult = await connector.check();
