@@ -109,6 +109,11 @@ export const drift = {
     "アクセス{code}は{system}に{account}のものとして残ります。dopuskに、デフォルトの期間でインポート済みの付与記録が作成されます。このドリフト項目はクローズされます。",
   "drift.accept.confirm": "受け入れてアクセスを作成",
   "drift.accept.toast": "受け入れました：インポート済みの付与記録を作成しました",
+  "drift.acceptLevel.title": "{person}の{access}の{actual}レベルを受け入れますか？",
+  "drift.acceptLevel.description":
+    "dopuskの付与レベルを{expected}から{actual}に変更し、{system}の{account}に合わせます。このドリフト項目はクローズされます。",
+  "drift.acceptLevel.confirm": "レベルを受け入れ",
+  "drift.acceptLevel.toast": "受け入れました：付与レベルを{actual}に設定しました",
 
   "drift.enforceExtra.title": "{target}から{access}を削除しますか？",
   "drift.enforceExtra.description":

@@ -177,6 +177,7 @@ export const reason = {
   "reason.drift.settings_restored": "グループをカタログの設定に復元",
   "reason.drift.level_restored": "レベルを{expected}に復元",
   "reason.drift.accepted": "受け入れ：インポート済みの付与記録を作成しました",
+  "reason.drift.level_accepted": "受け入れ：アクセスレベルを{level}に設定しました",
   "reason.drift.disappeared": "自然解消",
 
   "reason.auth.person_disabled": "アカウントは無効化されています。管理者にお問い合わせください。",
@@ -259,7 +260,8 @@ export const reason = {
   "reason.auth.apply_running":
     "削除できません：このアクセスへの変更を適用中です。しばらくしてから再試行してください。",
   "reason.auth.already_resolved": "このドリフト項目はクローズ済みです",
-  "reason.auth.missing_not_acceptable": "受け入れできるのは過剰なアクセスだけです",
+  "reason.auth.missing_not_acceptable":
+    "受け入れできるのは過剰なアクセスまたはレベルの差異だけです",
   "reason.auth.object_not_acceptable": "グループ設定を復元するか、カタログで編集してください。",
   "reason.auth.account_not_acceptable": "アカウント状態のドリフトは受け入れできません。",
   "reason.auth.direct_role_not_acceptable": "直接ロールのドリフトは受け入れできません。",
@@ -267,6 +269,8 @@ export const reason = {
   "reason.auth.account_action_not_supported":
     "このシステムはこのアカウント操作に対応していません。",
   "reason.auth.level_not_allowed": "このアクセスレベルは許可された範囲外です。",
+  "reason.auth.level_changed":
+    "この項目の検出後にアクセスレベルが変更されました。一覧を再読み込みしてください。",
   "reason.auth.level_below_inherited": "レベルが親グループから継承されたレベルを下回っています。",
   "reason.auth.cover_self": "アクセス項目は自分自身を包含できません。",
   "reason.auth.cover_other_system": "同じシステムのアクセス項目を選択してください。",
@@ -332,4 +336,9 @@ export const reason = {
   "reason.auth.panel_systems_disabled": "インストール構成でパネルシステムが無効になっています",
   "reason.auth.panel_system_unchecked": "有効化する前に接続確認を実行してください",
   "reason.auth.system_code_taken": "このシステムコードは既に使用されています",
+  "reason.auth.recertification_disabled": "再認定は設定でオフになっています",
+  "reason.auth.recertification_own_access": "自分自身のアクセス：別のオーナーが決定します",
+  "reason.auth.recertification_campaign_not_open": "キャンペーンは既にクローズされています",
+  "reason.auth.recertification_peer_approval_required":
+    "共同オーナーのアクセスは、別のオーナーまたは管理者への申請を通じて取り上げられます",
 } as const;
