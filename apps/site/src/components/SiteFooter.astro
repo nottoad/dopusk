@@ -8,40 +8,55 @@ import Wordmark from "./Wordmark.astro";
 interface Props {
   m: Messages;
   page?: string;
+  compact?: boolean;
 }
 
-const { m, page = "" } = Astro.props;
+const { m, page = "", compact = false } = Astro.props;
 const alternates = LOCALES.filter((locale) => locale.locale !== m.locale);
 const themes = ["system", "light", "dark"] as const;
 const year = String(new Date().getFullYear());
 const copyright = m.footer.copyright.replace("{year}", year);
+const optionValue = (locale: (typeof LOCALES)[number]) =>
+  page === "404.html" && locale.locale === "en"
+    ? `${locale.path}${page}?lang=en`
+    : `${locale.path}${page}`;
 ---
 
-<footer id="documentation" class="site-footer" aria-labelledby="documentation-h">
+<footer
+  id={compact ? undefined : "documentation"}
+  class:list={["site-footer", compact && "site-footer-compact"]}
+  aria-labelledby={compact ? undefined : "documentation-h"}
+>
   <div class="site-wrap">
-    <div class="site-docs">
-      <div class="site-docs-brand">
-        <Wordmark home={m.path} />
-        <h2 id="documentation-h" class="site-doc-title">{m.docs.title}</h2>
-        {m.docs.note && <p class="site-doc-note">{m.docs.note}</p>}
+    {!compact && (
+      <div class="site-docs">
+        <div class="site-docs-brand">
+          <Wordmark home={m.path} />
+          <h2 id="documentation-h" class="site-doc-title">{m.docs.title}</h2>
+          {m.docs.note && <p class="site-doc-note">{m.docs.note}</p>}
+        </div>
+        <div class="site-docs-grid">
+          {m.docs.groups.map((group) => (
+            <div class="site-doc-col">
+              <h3 class="site-doc-h">{group.title}</h3>
+              <ul class="site-doc-list">
+                {group.links.map((link) => <li><a href={externalLinkUrl(link)}>{link.label}</a></li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
       </div>
-      <div class="site-docs-grid">
-        {m.docs.groups.map((group) => (
-          <div class="site-doc-col">
-            <h3 class="site-doc-h">{group.title}</h3>
-            <ul class="site-doc-list">
-              {group.links.map((link) => <li><a href={externalLinkUrl(link)}>{link.label}</a></li>)}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </div>
-    <div class="site-foot">
-      <span>{copyright}</span>
-      <a href={repoUrl("LICENSE")}>{m.footer.license}</a>
-      <span class="sp"></span>
-      <a href={REPO_URL}>{m.footer.github}</a>
-      <a href={repoUrl("SECURITY.md")}>{m.footer.security}</a>
+    )}
+    <div class:list={["site-foot", compact && "site-foot-compact"]}>
+      {!compact && (
+        <>
+          <span>{copyright}</span>
+          <a href={repoUrl("LICENSE")}>{m.footer.license}</a>
+          <span class="sp"></span>
+          <a href={REPO_URL}>{m.footer.github}</a>
+          <a href={repoUrl("SECURITY.md")}>{m.footer.security}</a>
+        </>
+      )}
       <div class="site-foot-acts">
         <noscript>
           <div class="site-langs">
@@ -56,7 +71,7 @@ const copyright = m.footer.copyright.replace("{year}", year);
         </noscript>
         <select id="site-lang" class="site-theme" aria-label={m.languageLabel} autocomplete="off" hidden>
           {LOCALES.map((locale) => (
-            <option value={`${locale.path}${page}`} lang={locale.locale} selected={locale.locale === m.locale}>
+            <option value={optionValue(locale)} lang={locale.locale} selected={locale.locale === m.locale}>
               {locale.languageName}
             </option>
           ))}
@@ -65,7 +80,7 @@ const copyright = m.footer.copyright.replace("{year}", year);
           {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
         </select>
       </div>
-      <span class="site-foot-privacy">{m.footer.privacy}</span>
+      {!compact && <span class="site-foot-privacy">{m.footer.privacy}</span>}
     </div>
   </div>
 </footer>
