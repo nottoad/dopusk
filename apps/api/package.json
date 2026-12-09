@@ -17,6 +17,7 @@
     "@dopusk/contract": "workspace:*",
     "@dopusk/core": "workspace:*",
     "@dopusk/db": "workspace:*",
+    "@dopusk/mcp": "workspace:*",
     "@dopusk/notify": "workspace:*",
     "@dopusk/observability": "workspace:*",
     "@elysiajs/static": "catalog:",

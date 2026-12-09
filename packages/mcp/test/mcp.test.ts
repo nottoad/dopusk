@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { loadConfig, systemClock } from "@dopusk/config";
+import { loadConfig } from "@dopusk/config";
 import {
   driftAcceptResponseSchema,
   driftListResponseSchema,
@@ -31,7 +29,7 @@ import { configureLogging } from "@dopusk/observability";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
-import { createMcpHttpHandler, runMcpStdio } from "../src/index";
+import { createMcpHttpHandler } from "../src/index";
 import { createPgAgentCredentials } from "../src/token-storage";
 
 const replySchema = z.object({
@@ -81,7 +79,7 @@ systems:
   let testDb: TestDatabase;
   let store: ReturnType<typeof createPgAgentCredentials>;
   let boss: PgBoss;
-  let server: Bun.Server<undefined>;
+  let handle: (request: Request) => Promise<Response>;
   let requester: Actor & { kind: "user" };
   let owner: Actor & { kind: "user" };
   let admin: Actor & { kind: "user" };
@@ -281,13 +279,16 @@ systems:
     return { id: Number(id), entitlement };
   }
 
+  function handlerOptions() {
+    return { db: testDb.appDb, config, clock, boss, queueReady: async () => {} };
+  }
+
   function makeRequest(
     token: string | undefined,
     body: unknown,
     headers: Record<string, string> = {},
-    baseUrl = server.url,
   ): Request {
-    return new Request(new URL("/mcp", baseUrl), {
+    return new Request("https://panel.example.com/mcp", {
       method: "POST",
       headers: {
         accept: "application/json, text/event-stream",
@@ -301,7 +302,7 @@ systems:
   }
 
   function post(token: string | undefined, body: unknown, headers?: Record<string, string>) {
-    return fetch(makeRequest(token, body, headers));
+    return handle(makeRequest(token, body, headers));
   }
 
   async function rpc(token: string, method: string, params = {}) {
@@ -315,90 +316,6 @@ systems:
 
   function call(token: string, name: string, args = {}) {
     return rpc(token, "tools/call", { name, arguments: args });
-  }
-
-  async function stdio(
-    token: string,
-    messages: readonly object[],
-    resolveAgent = authenticate,
-  ): Promise<unknown[]> {
-    const output: unknown[] = [];
-    await runMcpStdio({
-      db: testDb.appDb,
-      config,
-      clock,
-      boss,
-      authenticate: resolveAgent,
-      token,
-      input: Readable.from(messages.map((message) => `${JSON.stringify(message)}\n`)),
-      writeLine: async (line) => {
-        output.push(JSON.parse(line));
-      },
-    });
-    return output;
-  }
-
-  async function seedSession(
-    user: typeof requester,
-    expiresAt: Date,
-    impersonatedBy?: string,
-  ): Promise<string> {
-    const token = crypto.randomUUID();
-    await testDb.appDb
-      .insertInto("auth_session")
-      .values({
-        id: crypto.randomUUID(),
-        user_id: user.userId,
-        token,
-        expires_at: expiresAt,
-        ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
-      })
-      .execute();
-    return token;
-  }
-
-  function spawnCommand(
-    args: readonly string[],
-    options: { credential?: string; session?: string } = {},
-  ) {
-    const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-    return Bun.spawn([process.execPath, "--no-env-file", "run", entry, ...args], {
-      env: {
-        ...configEnv,
-        DOPUSK_CONFIG: fileURLToPath(new URL("../../../config.example.yaml", import.meta.url)),
-        DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
-        DOPUSK_DATABASE_URL: testDb.appUrl,
-        DOPUSK_MCP_PORT: "0",
-        ...(options.credential ? { DOPUSK_MCP_TOKEN: options.credential } : {}),
-        ...(options.session ? { DOPUSK_MCP_SESSION_TOKEN: options.session } : {}),
-      },
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      signal: AbortSignal.timeout(15_000),
-    });
-  }
-
-  async function runCommand(
-    args: readonly string[],
-    options: { credential?: string; session?: string; input?: string } = {},
-  ) {
-    const child = spawnCommand(args, options);
-    if (options.input) {
-      child.stdin.write(options.input);
-    }
-    child.stdin.end();
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    for (const value of [options.credential, options.session, testDb.appUrl]) {
-      if (value) {
-        expect(stdout.includes(value) || stderr.includes(value)).toBe(false);
-      }
-    }
-    return { exitCode, stdout };
   }
 
   async function readStoredCredential(token: string) {
@@ -457,21 +374,10 @@ systems:
     adminToken = await issueToken(admin, ["mcp:read", "mcp:drift", "mcp:request", "mcp:approve"]);
     ownGrantId = await seedGrant(requester.personId, await seedEntitlement("own-resource"));
     otherGrantId = await seedGrant(owner.personId, await seedEntitlement("other-resource"));
-    server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: createMcpHttpHandler({
-        db: testDb.appDb,
-        config,
-        clock,
-        boss,
-        authenticate,
-      }),
-    });
+    handle = createMcpHttpHandler({ ...handlerOptions(), authenticate });
   });
 
   afterAll(async () => {
-    await server?.stop(true);
     await boss?.stop();
     await testDb?.stop();
   });
@@ -491,9 +397,10 @@ systems:
     ).toBe(202);
     expect((await post(undefined, {})).status).toBe(401);
     expect((await post(newCredential(), {})).status).toBe(401);
-    expect((await post(readToken, {}, { origin: "https://other.example.com" })).status).toBe(403);
     expect((await post(readToken, {}, { accept: "application/json" })).status).toBe(406);
-    expect((await fetch(new URL("/mcp", server.url))).status).toBe(405);
+    expect(
+      (await handle(new Request("https://panel.example.com/mcp", { method: "GET" }))).status,
+    ).toBe(405);
   });
 
   it("advertises only tools allowed by both the token and the current role", async () => {
@@ -503,166 +410,6 @@ systems:
     ]);
     expect((await call(readToken, "create_request")).error?.code).toBe(-32001);
     expect((await call(requestToken, "accept_drift", { id: 1 })).error?.code).toBe(-32001);
-  });
-
-  it("uses the same tools with one JSON-RPC response per line on stdio", async () => {
-    const messages = [
-      {
-        jsonrpc: "2.0",
-        id: "init",
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "integration test", version: "1" },
-        },
-      },
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      {
-        jsonrpc: "2.0",
-        id: "grants",
-        method: "tools/call",
-        params: { name: "list_my_grants" },
-      },
-    ];
-    const output = await stdio(readToken, messages);
-    expect(output).toHaveLength(2);
-    const [init, grants] = output;
-    expect(init).toMatchObject({ id: "init", result: { protocolVersion: "2025-11-25" } });
-    expect(grants).toMatchObject({
-      id: "grants",
-      result: { structuredContent: { items: [{ id: ownGrantId }] } },
-    });
-  });
-
-  it("uses real user sessions to register and revoke credentials and starts stdio", async () => {
-    const now = systemClock.now();
-    const later = new Date(now.getTime() + 3_600_000);
-    const session = await seedSession(requester, later);
-    const adminSession = await seedSession(admin, later);
-    const expiredSession = await seedSession(requester, now);
-    const impersonatedSession = await seedSession(requester, later, admin.userId);
-    const credential = newCredential();
-    expect(
-      (await runCommand(["register-token"], { credential, session: expiredSession })).exitCode,
-    ).toBe(1);
-    expect(
-      (await runCommand(["register-token"], { credential, session: impersonatedSession })).exitCode,
-    ).toBe(1);
-    const registration = await runCommand(["register-token"], { credential, session });
-    expect(registration.exitCode).toBe(0);
-    const { id } = z
-      .object({ id: z.uuid(), expiresAt: z.iso.datetime() })
-      .parse(JSON.parse(registration.stdout));
-    const stored = await testDb.appDb
-      .selectFrom("agent_token")
-      .select(["person_id", "token_hash", "scopes"])
-      .where("id", "=", id)
-      .executeTakeFirstOrThrow();
-    expect(stored.person_id).toBe(String(requester.personId));
-    expect(stored.token_hash === (await digestAgentToken(credential))).toBe(true);
-    expect(stored.scopes).toEqual(["mcp:read"]);
-
-    const initialize = {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "integration test", version: "1" },
-      },
-    };
-    const ping = { jsonrpc: "2.0", id: 2, method: "ping" };
-    const lines = [initialize, { jsonrpc: "2.0", method: "notifications/initialized" }, ping];
-    const response = await runCommand(["stdio"], {
-      credential,
-      input: lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
-    });
-    expect(response.exitCode).toBe(0);
-    expect(
-      response.stdout
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-    ).toMatchObject([
-      { id: 1, result: { protocolVersion: "2025-11-25" } },
-      { id: 2, result: {} },
-    ]);
-    expect((await runCommand(["revoke-token", id], { session })).exitCode).toBe(1);
-    expect((await post(credential, ping)).status).toBe(200);
-    expect((await runCommand(["revoke-token", id], { session: adminSession })).exitCode).toBe(0);
-    expect((await post(credential, ping)).status).toBe(401);
-    expect(await stdio(credential, [ping])).toMatchObject([{ id: 2, error: { code: -32001 } }]);
-
-    const audit = await testDb.appDb
-      .selectFrom("audit_event")
-      .select(["actor_kind", "actor_id", "details"])
-      .where("action", "=", AUDIT_ACTION.CLI_COMMAND_EXECUTED)
-      .orderBy("id")
-      .execute();
-    expect(audit.filter(({ details }) => JSON.stringify(details).includes(id))).toMatchObject([
-      {
-        actor_kind: "user",
-        actor_id: String(requester.personId),
-        details: { command: "mcp register-token", credentialId: id },
-      },
-      {
-        actor_kind: "user",
-        actor_id: String(admin.personId),
-        details: { command: "mcp revoke-token", credentialId: id },
-      },
-    ]);
-  });
-
-  it("serves persisted credentials from the HTTP entrypoint and shuts down on SIGTERM", async () => {
-    const token = newCredential();
-    await registerAgentCredential(
-      testDb.appDb,
-      requester,
-      { personId: requester.personId, token, scopes: ["mcp:read"], ttlDays: 30 },
-      { clock: systemClock, store },
-    );
-    const child = spawnCommand(["http"]);
-    child.stdin.end();
-    const reader = child.stderr.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let port: number | undefined;
-    try {
-      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-        buffer += decoder.decode(chunk.value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        const ready = lines.find((line) => line.includes('"message":"MCP HTTP server listening"'));
-        if (ready) {
-          expect(ready.includes(testDb.appUrl)).toBe(false);
-          port = z.object({ port: z.number().int().positive() }).parse(JSON.parse(ready)).port;
-          break;
-        }
-      }
-      if (!port) {
-        throw new Error("MCP process did not start listening");
-      }
-      const request = makeRequest(
-        token,
-        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_my_grants" } },
-        {},
-        new URL(`http://127.0.0.1:${port}`),
-      );
-      const response = await fetch(request);
-      expect(response.status).toBe(200);
-      const reply = replySchema.parse(await response.json());
-      expect(
-        grantsMineResponseSchema.parse(reply.result?.structuredContent).items.map((g) => g.id),
-      ).toEqual([ownGrantId]);
-    } finally {
-      reader.releaseLock();
-      child.kill("SIGTERM");
-      await child.exited;
-    }
-    expect(child.exitCode).toBe(0);
-    expect(await new Response(child.stdout).text()).toBe("");
   });
 
   it.each([
@@ -680,7 +427,6 @@ systems:
     const token = await issueToken(requester, ["mcp:read"], overrides());
     const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
     expect((await post(token, ping)).status).toBe(401);
-    expect(await stdio(token, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
   });
 
   it("uses the current role on every call", async () => {
@@ -713,7 +459,6 @@ systems:
       expect((await post(credential, ping)).status).toBe(200);
       clock.set(expiresAt);
       expect((await post(credential, ping)).status).toBe(401);
-      expect(await stdio(credential, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
     } finally {
       clock.set(before);
     }
@@ -765,7 +510,6 @@ systems:
       expect((await readStoredCredential(token)).revoked_at).toBeNull();
       const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
       expect((await post(token, ping)).status).toBe(401);
-      expect(await stdio(token, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
 
       if (state === "banned") {
         try {
@@ -795,7 +539,6 @@ systems:
       .where("id", "=", delegate.userId)
       .execute();
     expect((await post(first, ping)).status).toBe(401);
-    expect(await stdio(first, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
 
     const current = await issueToken(delegate, ["mcp:read"]);
     expect((await post(current, ping)).status).toBe(200);
@@ -811,7 +554,6 @@ systems:
       .where("id", "=", String(delegate.personId))
       .execute();
     expect((await post(current, ping)).status).toBe(401);
-    expect(await stdio(current, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
   });
 
   it("permanently revokes a credential when the authentication user is reassigned", async () => {
@@ -831,37 +573,6 @@ systems:
       .where("id", "=", delegate.userId)
       .execute();
     expect((await post(token, ping)).status).toBe(401);
-    expect(await stdio(token, [ping])).toMatchObject([{ id: 1, error: { code: -32001 } }]);
-  });
-
-  it("logs an authentication failure without credentials and continues stdio", async () => {
-    const logs: string[] = [];
-    const dispose = await configureLogging({
-      component: "mcp-test",
-      writeLine: (line) => logs.push(line),
-    });
-    let failed = false;
-    try {
-      const output = await stdio(
-        readToken,
-        [1, 2].map((id) => ({ jsonrpc: "2.0", id, method: "ping" })),
-        async (value) => {
-          if (!failed) {
-            failed = true;
-            throw new Error(value);
-          }
-          return authenticate(value);
-        },
-      ).catch(() => []);
-      expect(output).toMatchObject([
-        { id: 1, error: { code: -32603 } },
-        { id: 2, result: {} },
-      ]);
-      expect(logs.some((log) => log.includes("authentication"))).toBe(true);
-      expect(logs.some((log) => log.includes(readToken))).toBe(false);
-    } finally {
-      await dispose();
-    }
   });
 
   it("reports HTTP and tool failures with safe diagnostics", async () => {
@@ -871,7 +582,7 @@ systems:
       writeLine: (line) => logs.push(line),
     });
     const failure = Object.assign(new Error(readToken), { code: "08006" });
-    const options = { db: testDb.appDb, config, clock, boss, authenticate };
+    const options = { ...handlerOptions(), authenticate };
     try {
       const handleAuthFailure = createMcpHttpHandler({
         ...options,

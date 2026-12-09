@@ -7,11 +7,10 @@ import {
 } from "./protocol";
 import type { McpToolsOptions } from "./tools";
 
-export { runMcpStdio } from "./stdio";
+export { createPgAgentCredentials } from "./token-storage";
 
 export interface McpHttpOptions extends McpToolsOptions {
   authenticate: AuthenticateAgent;
-  allowedOrigins?: readonly string[];
 }
 
 function emptyResponse(status: number, headers: HeadersInit = {}): Response {
@@ -62,15 +61,10 @@ export function createMcpHttpHandler(
   options: McpHttpOptions,
 ): (request: Request) => Promise<Response> {
   const dispatch = createDispatcher(options);
-  const origins = new Set(options.allowedOrigins);
   return async (request) => {
     const url = new URL(request.url);
     if (url.pathname !== "/mcp") {
       return emptyResponse(404);
-    }
-    const origin = request.headers.get("origin");
-    if (origin !== null && !origins.has(origin)) {
-      return emptyResponse(403);
     }
     if (request.method !== "POST") {
       return emptyResponse(405, { Allow: "POST" });

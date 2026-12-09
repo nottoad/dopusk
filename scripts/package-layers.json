@@ -15,6 +15,7 @@
       "@dopusk/connector-ssh-ca",
       "@dopusk/connector-tailscale",
       "@dopusk/connector-vpn",
+      "@dopusk/mcp",
       "@dopusk/notify",
       "@dopusk/ui"
     ]
@@ -25,7 +26,6 @@
     "@dopusk/web",
     "@dopusk/cli",
     "@dopusk/site",
-    "@dopusk/mcp",
     "@dopusk/telemetry",
     "@dopusk/vpn-agent"
   ],

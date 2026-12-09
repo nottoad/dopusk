@@ -62,8 +62,10 @@ import {
   applySecurityHeaders,
   createCorsDeniedResponse,
   isCrossOriginUnsafeRequest,
+  isForeignMcpOrigin,
   SECURITY_HEADERS,
 } from "./http/security";
+import { createMcpEndpoint } from "./mcp";
 import { createMetricsReportHandlers } from "./metrics-report";
 import { createOffboardingHandlers } from "./offboarding";
 import { createOnboardingHandlers } from "./onboarding";
@@ -138,11 +140,20 @@ const DEFAULT_STATIC_DIR = resolve(import.meta.dir, "../../web/dist");
 const DEFAULT_ADMIN_COUNT_CACHE_TTL_MS = 5_000;
 const DEFAULT_LOGIN_LINK_MAX_ATTEMPTS = 10;
 const DEFAULT_LOGIN_LINK_WINDOW_MS = 60_000;
+// A missing or wrong agent token costs a database lookup; ten failures a minute from one address
+// leave room for a misconfigured agent and refuse a client that keeps guessing.
+const MCP_FAILED_BEARER_MAX_ATTEMPTS = 10;
+const MCP_FAILED_BEARER_WINDOW_MS = 60_000;
 
 function isLoginLinkPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
   // The router serves the route with and without a trailing slash
   return /^\/api\/auth\/login-link\/?$/.test(pathname);
+}
+
+function isMcpPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return /^\/mcp\/?$/.test(pathname);
 }
 
 function isApiPath(requestUrl: string): boolean {
@@ -334,6 +345,18 @@ export function createApp(deps: ApiDeps): ApiApp {
     boss,
     config: deps.config,
     outboxConfig: deps.config.outbox,
+  });
+  const mcpAllowedOrigins = new Set(deps.config.mcp.allowedOrigins);
+  const handleMcp = createMcpEndpoint({
+    db: deps.db,
+    config: deps.config,
+    clock,
+    boss,
+    queueReady: ensureBossReady,
+    failedBearerLimit: {
+      maxAttempts: MCP_FAILED_BEARER_MAX_ATTEMPTS,
+      windowMs: MCP_FAILED_BEARER_WINDOW_MS,
+    },
   });
   const driftNotify: DriftNotifier = async (trx, event) => {
     await ensureBossReady();
@@ -744,6 +767,12 @@ export function createApp(deps: ApiDeps): ApiApp {
       if (request.method === "OPTIONS" && request.headers.has("origin")) {
         return createCorsDeniedResponse();
       }
+      if (isMcpPath(request.url)) {
+        if (isForeignMcpOrigin(request, mcpAllowedOrigins)) {
+          return createCorsDeniedResponse();
+        }
+        return;
+      }
       if (isLoginLinkPath(request.url)) {
         if (isCrossOriginUnsafeRequest(request, appOrigin)) {
           return createCorsDeniedResponse();
@@ -794,6 +823,7 @@ export function createApp(deps: ApiDeps): ApiApp {
       }
       return { status: "ready" as const };
     })
+    .all("/mcp", ({ request }) => handleMcp(request, requestRemoteAddresses.get(request)))
     .use(createContractApp(deps.overrideHandlers?.(handlers) ?? handlers))
     .use(apiGroup);
 

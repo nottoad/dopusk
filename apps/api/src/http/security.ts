@@ -30,6 +30,13 @@ export function isCrossOriginUnsafeRequest(request: Request, appOrigin: string):
   return origin !== null && origin !== appOrigin;
 }
 
+// `/mcp` takes Bearer tokens only, so the panel origin is not special there: a request that names
+// an origin must name one listed in `mcp.allowedOrigins`; agents send no `Origin`.
+export function isForeignMcpOrigin(request: Request, allowedOrigins: ReadonlySet<string>): boolean {
+  const origin = request.headers.get("origin");
+  return origin !== null && !allowedOrigins.has(origin);
+}
+
 export function createCorsDeniedResponse(): Response {
   return new Response(
     JSON.stringify({
