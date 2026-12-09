@@ -134,6 +134,16 @@ systems:
   {{- end }}
   {{- else }} []
   {{- end }}
+{{- if .Values.panelSystems.enabled }}
+panelSystems:
+  enabled: true
+  secretsDir: {{ .Values.panelSystems.secretsDir | quote }}
+  allowedHosts: {{- toYaml .Values.panelSystems.allowedHosts | nindent 4 }}
+{{- end }}
+{{- if .Values.mcp.allowedOrigins }}
+mcp:
+  allowedOrigins: {{- toYaml .Values.mcp.allowedOrigins | nindent 4 }}
+{{- end }}
 lifecycle:
   expiryEvery: {{ .Values.lifecycle.expiryEvery | quote }}
 snapshot:

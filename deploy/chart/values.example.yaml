@@ -79,6 +79,21 @@ systems:
     mark: 1
     reconcileCeiling: observe
 
+# Systems an administrator connects from the panel. Off by default. To switch it on, uncomment the block below and
+# mount a Secret with one file per credential into worker only, with worker.extraVolumes and worker.extraVolumeMounts.
+# See "Connecting systems from the panel" in docs/INSTALL.md.
+# panelSystems:
+#   enabled: true
+#   secretsDir: /run/dopusk/panel-secrets
+#   allowedHosts:
+#     - git.example.com
+
+# Origins that may call the MCP endpoint (POST /mcp) with an Origin header. Agents send none, so the list stays empty
+# unless a browser-based client needs it.
+# mcp:
+#   allowedOrigins:
+#     - https://agent.example.com
+
 # Notification channels. None by default: without a channel nothing is sent and no webhook secret is needed.
 # A messenger or webhook channel names the variable that holds its URL; the variable comes from the Secret of worker.
 notify:

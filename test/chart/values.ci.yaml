@@ -2,6 +2,17 @@ metrics:
   serviceMonitor:
     enabled: true
 
+panelSystems:
+  enabled: true
+  secretsDir: /run/dopusk/panel-secrets
+  allowedHosts:
+    - gitlab.example.com
+    - "*.example.com"
+
+mcp:
+  allowedOrigins:
+    - https://agent.example.com
+
 worker:
   extraEnv:
     - name: NODE_EXTRA_CA_CERTS
@@ -10,7 +21,13 @@ worker:
     - name: extra-ca
       configMap:
         name: extra-ca
+    - name: panel-secrets
+      secret:
+        secretName: dopusk-panel-secrets
   extraVolumeMounts:
     - name: extra-ca
       mountPath: /etc/ssl/extra
+      readOnly: true
+    - name: panel-secrets
+      mountPath: /run/dopusk/panel-secrets
       readOnly: true
