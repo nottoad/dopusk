@@ -63,7 +63,7 @@ bun run typecheck      # TypeScript checks across workspace packages
 The [CI workflow](.github/workflows/ci.yml) runs static checks and schema
 validation, two backend test groups, and web and telemetry tests in independent
 jobs. The backend jobs cover the same Bun test directories as `bun run test`,
-including `apps/mcp`, with a 60-second timeout per test and a coverage report for
+with a 60-second timeout per test and a coverage report for
 each group. The Keycloak job runs its files sequentially on a separate runner.
 The other backend job runs files in parallel. The web and telemetry job runs
 both suites even if either backend job fails. A bare `bun test` collects both

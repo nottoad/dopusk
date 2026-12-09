@@ -10,6 +10,7 @@ import {
 import { bootstrapFirstAdmin, createOutbox, type OutboxService } from "@dopusk/core";
 import { createApiBoss, migrateDatabase } from "@dopusk/db";
 import { createNotifier, type Notifier } from "@dopusk/notify";
+import { executeAgentTokenCommand } from "./agent-token";
 import { verifyAuditChain } from "./audit";
 import { withDatabase } from "./database";
 import { createCli, executeAdminCommand } from "./index";
@@ -112,7 +113,9 @@ async function main(): Promise<void> {
     return;
   }
   const profile =
-    argv[0] === "migrate" || argv[0] === "admin" || argv[0] === "audit" ? "migrate" : "none";
+    argv[0] === "migrate" || argv[0] === "admin" || argv[0] === "agent-token" || argv[0] === "audit"
+      ? "migrate"
+      : "none";
 
   try {
     const config = loadConfig(process.env, { profile });
@@ -146,6 +149,8 @@ async function main(): Promise<void> {
             executeAdminCommand(db, config, args, services, clock),
           ),
         ),
+      runAgentToken: async (args) =>
+        withDatabase(config, (db) => executeAgentTokenCommand(db, args, process.env, clock)),
       runAuditVerify: async () => {
         try {
           return await withDatabase(config, verifyAuditChain);

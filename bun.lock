@@ -24,6 +24,7 @@
         "@dopusk/contract": "workspace:*",
         "@dopusk/core": "workspace:*",
         "@dopusk/db": "workspace:*",
+        "@dopusk/mcp": "workspace:*",
         "@dopusk/notify": "workspace:*",
         "@dopusk/observability": "workspace:*",
         "@elysiajs/static": "catalog:",
@@ -52,31 +53,14 @@
         "@dopusk/connector-vpn": "workspace:*",
         "@dopusk/core": "workspace:*",
         "@dopusk/db": "workspace:*",
+        "@dopusk/mcp": "workspace:*",
         "@dopusk/notify": "workspace:*",
-      },
-      "devDependencies": {
-        "@dopusk/testing": "workspace:*",
-        "@types/bun": "catalog:",
-        "kysely": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "apps/mcp": {
-      "name": "@dopusk/mcp",
-      "version": "0.0.0",
-      "dependencies": {
-        "@dopusk/config": "workspace:*",
-        "@dopusk/contract": "workspace:*",
-        "@dopusk/core": "workspace:*",
-        "@dopusk/db": "workspace:*",
-        "@dopusk/notify": "workspace:*",
-        "@dopusk/observability": "workspace:*",
-        "pg-boss": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
         "@dopusk/testing": "workspace:*",
         "@types/bun": "catalog:",
+        "kysely": "catalog:",
         "typescript": "catalog:",
       },
     },
@@ -412,6 +396,25 @@
       "name": "@dopusk/i18n",
       "version": "0.0.0",
       "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/mcp": {
+      "name": "@dopusk/mcp",
+      "version": "0.0.0",
+      "dependencies": {
+        "@dopusk/config": "workspace:*",
+        "@dopusk/contract": "workspace:*",
+        "@dopusk/core": "workspace:*",
+        "@dopusk/db": "workspace:*",
+        "@dopusk/notify": "workspace:*",
+        "@dopusk/observability": "workspace:*",
+        "pg-boss": "catalog:",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@dopusk/testing": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
@@ -779,7 +782,7 @@
 
     "@dopusk/i18n": ["@dopusk/i18n@workspace:packages/i18n"],
 
-    "@dopusk/mcp": ["@dopusk/mcp@workspace:apps/mcp"],
+    "@dopusk/mcp": ["@dopusk/mcp@workspace:packages/mcp"],
 
     "@dopusk/notify": ["@dopusk/notify@workspace:packages/notify"],
 

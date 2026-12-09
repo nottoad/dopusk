@@ -1,10 +1,7 @@
 import { AppError } from "@dopusk/core";
 import { getAppLogger } from "@dopusk/observability";
 
-export function logMcpFailure(
-  stage: "authentication" | "HTTP request" | "tool execution",
-  error: unknown,
-): void {
+export function logMcpFailure(stage: "HTTP request" | "tool execution", error: unknown): void {
   let code = "internal";
   if (error instanceof AppError) {
     code = error.code;
