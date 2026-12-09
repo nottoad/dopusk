@@ -1,13 +1,19 @@
-import { redactSecrets, systemClock } from "@dopusk/config";
+import { isHostAllowedByPanelSystems, redactSecrets, systemClock } from "@dopusk/config";
 import {
-  type DB,
-  type DopuskDatabase,
-  type Json,
-  pickSystemGlyph,
-  type TargetSystem,
-  type Timestamp,
-} from "@dopusk/db";
-import type { Kysely, Selectable, Transaction } from "kysely";
+  type AuditAction,
+  type CreatePanelSystemBody,
+  PANEL_SECRET_FILE_NAME_RE,
+  PANEL_SYSTEM_STATUSES,
+  PANEL_SYSTEM_TYPES,
+  type PanelSecretStatuses,
+  type PanelSystemCeiling,
+  type PanelSystemStatus,
+  type PanelSystemType,
+  panelSecretStatusesSchema,
+  type UpdatePanelSystemBody,
+} from "@dopusk/contract";
+import { type DB, type DopuskDatabase, type Json, pickSystemGlyph } from "@dopusk/db";
+import type { Selectable, Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
@@ -22,57 +28,14 @@ import { requireAdmin } from "../auth";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
-import { isHostAllowedByPanelSystems } from "./hosts";
-
-// TEMP(#249 Part 2 wires packages/contract/src/index.ts, when it re-exports schemas/panel-systems):
-// mirrored here because core cannot import the contract schemas yet.
-export const PANEL_SYSTEM_TYPES = [
-  "gitlab",
-  "github",
-  "google-workspace",
-  "tailscale",
-  "headscale",
-] as const;
-export type PanelSystemType = (typeof PANEL_SYSTEM_TYPES)[number];
-export const PANEL_SECRET_FILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
-export type PanelSystemStatus = "draft" | "enabled" | "disabled";
-export type PanelSystemCeiling = "off" | "observe";
 
 const PANEL_SYSTEM_CODE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PANEL_SYSTEM_NAME_MAX = 200;
 const PANEL_SYSTEM_CEILINGS: readonly string[] = ["off", "observe"];
 const URL_LIKE_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-// TEMP(Part 2: add panel_system.{created,changed,enabled,disabled} to AUDIT_ACTION and wire
-// errors.ts, #249): the audit catalog is closed and outside this change, so panel events ride on
-// settings.changed with details.panelAction. They carry no details.source on purpose: the startup
-// ceiling audit selects its own events by details->>'source' = 'config'.
-const PANEL_SYSTEM_AUDIT = {
-  created: "panel_system.created",
-  changed: "panel_system.changed",
-  enabled: "panel_system.enabled",
-  disabled: "panel_system.disabled",
-} as const;
-
-// TEMP(#249 Part 2 regenerates packages/db/src/generated.ts, when migration 030 lands with the
-// integration files): local view of the columns until the generated table type carries them.
-interface PanelSystemColumns {
-  source: "config" | "panel";
-  panel_status: PanelSystemStatus | null;
-  reconcile_ceiling: PanelSystemCeiling | null;
-  panel_connection_json: Json | null;
-  panel_scope_json: Json | null;
-  panel_secret_refs_json: Json | null;
-  last_checked_at: Timestamp | null;
-  last_check_ok: boolean | null;
-}
-
-type PanelTables = { target_system: TargetSystem & PanelSystemColumns };
-type PanelDb = Kysely<DB & PanelTables>;
-type PanelTrx = Transaction<DB & PanelTables>;
-type PanelExecutor = PanelDb | PanelTrx;
-type PanelRow = Selectable<PanelTables["target_system"]>;
+type PanelExecutor = DopuskDatabase | Transaction<DB>;
+type PanelRow = Selectable<DB["target_system"]>;
 
 export interface PanelSystemRecord {
   readonly id: number;
@@ -91,24 +54,6 @@ export interface PanelSystemRecord {
 export interface PanelSystemsSettings {
   readonly enabled: boolean;
   readonly allowedHosts: readonly string[];
-}
-
-export interface CreatePanelSystemInput {
-  readonly code: string;
-  readonly name: string;
-  readonly type: string;
-  readonly connection: unknown;
-  readonly scope?: unknown;
-  readonly secretRefs: unknown;
-  readonly reconcileCeiling: string;
-}
-
-export interface UpdatePanelSystemInput {
-  readonly name?: string;
-  readonly connection?: unknown;
-  readonly scope?: unknown;
-  readonly secretRefs?: unknown;
-  readonly reconcileCeiling?: string;
 }
 
 export interface PanelSystemOptions {
@@ -142,6 +87,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function isPanelSystemType(value: string): value is PanelSystemType {
   return (PANEL_SYSTEM_TYPES as readonly string[]).includes(value);
+}
+
+function isPanelSystemStatus(value: string): value is PanelSystemStatus {
+  return (PANEL_SYSTEM_STATUSES as readonly string[]).includes(value);
+}
+
+function isPanelSystemCeiling(value: string): value is PanelSystemCeiling {
+  return PANEL_SYSTEM_CEILINGS.includes(value);
 }
 
 function validationError(issues: readonly ValidationIssue[]): AppError {
@@ -222,7 +175,9 @@ function toRecord(row: PanelRow): PanelSystemRecord {
     row.reconcile_ceiling === null ||
     connection === null ||
     refs === null ||
-    !isPanelSystemType(row.connector_type)
+    !isPanelSystemType(row.connector_type) ||
+    !isPanelSystemStatus(row.panel_status) ||
+    !isPanelSystemCeiling(row.reconcile_ceiling)
   ) {
     throw new AppError("internal", "Panel system row is incomplete");
   }
@@ -259,7 +214,7 @@ async function selectRecord(db: PanelExecutor, id: number): Promise<PanelSystemR
   return row ? toRecord(row) : notFound();
 }
 
-async function lockRecord(trx: PanelTrx, id: number): Promise<PanelSystemRecord> {
+async function lockRecord(trx: Transaction<DB>, id: number): Promise<PanelSystemRecord> {
   const row = await trx
     .selectFrom("target_system")
     .selectAll()
@@ -275,6 +230,7 @@ function requirePanelSystems(settings: PanelSystemsSettings): void {
       "forbidden",
       "Panel systems are disabled in the installation configuration",
       {
+        reason: "panel_systems_disabled",
         issues: [{ path: "panelSystems.enabled", message: "Panel systems are disabled" }],
       },
     );
@@ -469,6 +425,7 @@ function isUniqueViolation(error: unknown): boolean {
 
 function codeTaken(code: string): AppError {
   return new AppError("conflict", `System code "${code}" is already taken`, {
+    reason: "system_code_taken",
     issues: [
       {
         path: "code",
@@ -488,19 +445,17 @@ function auditOptions(admin: Actor, options: PanelSystemOptions) {
   };
 }
 
-type PanelSystemAuditAction = (typeof PANEL_SYSTEM_AUDIT)[keyof typeof PANEL_SYSTEM_AUDIT];
-
 function recordAudit(
   audit: (input: RecordAuditInput) => Promise<AuditReceipt>,
-  panelAction: PanelSystemAuditAction,
+  action: AuditAction,
   record: PanelSystemRecord,
   details: { before: unknown; after: unknown },
 ): Promise<AuditReceipt> {
   return audit({
-    action: AUDIT_ACTION.SETTINGS_CHANGED,
+    action,
     objectType: AUDIT_OBJECT_TYPE.TARGET_SYSTEM,
     objectId: record.id,
-    details: { panelAction, ...details },
+    details,
   });
 }
 
@@ -508,7 +463,7 @@ export async function createPanelSystem(
   db: DopuskDatabase,
   actor: Actor | null,
   settings: PanelSystemsSettings,
-  input: CreatePanelSystemInput,
+  input: Readonly<CreatePanelSystemBody>,
   options: PanelSystemOptions = {},
 ): Promise<PanelSystemRecord> {
   const admin = requireAdmin(actor);
@@ -527,7 +482,7 @@ export async function createPanelSystem(
   const fields = validatePanelFields(input.type, input, settings, options.secretValues ?? []);
 
   return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
-    const panel = trx as PanelTrx;
+    const panel = trx;
     const existing = await panel.selectFrom("target_system").select(["code", "mark"]).execute();
     if (existing.some((row) => row.code === code)) {
       throw codeTaken(code);
@@ -555,7 +510,7 @@ export async function createPanelSystem(
         throw error;
       });
     const stored = await selectRecord(panel, Number(inserted.id));
-    const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.created, stored, {
+    const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_CREATED, stored, {
       before: null,
       after: snapshotOf(stored),
     });
@@ -568,7 +523,7 @@ export async function updatePanelSystem(
   actor: Actor | null,
   settings: PanelSystemsSettings,
   id: number,
-  input: UpdatePanelSystemInput,
+  input: Readonly<UpdatePanelSystemBody>,
   options: PanelSystemOptions = {},
 ): Promise<PanelSystemRecord> {
   const admin = requireAdmin(actor);
@@ -584,7 +539,7 @@ export async function updatePanelSystem(
   let before: PanelSystemRecord | undefined;
   try {
     return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
-      const panel = trx as PanelTrx;
+      const panel = trx;
       const current = await lockRecord(panel, id);
       before = current;
       let fields: PanelFields | null = null;
@@ -640,7 +595,7 @@ export async function updatePanelSystem(
         .where("id", "=", String(id))
         .execute();
       const stored = await selectRecord(panel, id);
-      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.changed, stored, {
+      const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_CHANGED, stored, {
         before: snapshotOf(current),
         after: snapshotOf(stored),
       });
@@ -666,7 +621,7 @@ export async function enablePanelSystem(
   let before: PanelSystemRecord | undefined;
   try {
     return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
-      const panel = trx as PanelTrx;
+      const panel = trx;
       const current = await lockRecord(panel, id);
       before = current;
       if (current.status === "enabled") {
@@ -678,6 +633,7 @@ export async function enablePanelSystem(
       }
       if (current.lastCheckOk !== true) {
         throw new AppError("conflict", "Panel system must pass the connection check first", {
+          reason: "panel_system_unchecked",
           issues: [{ path: "status", message: "Run the connection check before enabling" }],
         });
       }
@@ -687,7 +643,7 @@ export async function enablePanelSystem(
         .where("id", "=", String(id))
         .execute();
       const stored = await selectRecord(panel, id);
-      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.enabled, stored, {
+      const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_ENABLED, stored, {
         before: snapshotOf(current),
         after: snapshotOf(stored),
       });
@@ -711,7 +667,7 @@ export async function disablePanelSystem(
   let before: PanelSystemRecord | undefined;
   try {
     return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
-      const panel = trx as PanelTrx;
+      const panel = trx;
       const current = await lockRecord(panel, id);
       before = current;
       if (current.status === "disabled") {
@@ -723,7 +679,7 @@ export async function disablePanelSystem(
         .where("id", "=", String(id))
         .execute();
       const stored = await selectRecord(panel, id);
-      const receipt = await recordAudit(audit, PANEL_SYSTEM_AUDIT.disabled, stored, {
+      const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_DISABLED, stored, {
         before: snapshotOf(current),
         after: snapshotOf(stored),
       });
@@ -748,7 +704,7 @@ export async function recordPanelSystemCheck(
 ): Promise<{ record: PanelSystemRecord; recorded: boolean }> {
   const checkedAt = (options.clock ?? systemClock).now();
   return db.transaction().execute(async (trx) => {
-    const panel = trx as PanelTrx;
+    const panel = trx;
     const current = await lockRecord(panel, id);
     if (
       !sameJson(current.connection, checked.connection) ||
@@ -773,7 +729,7 @@ export async function getPanelSystem(
   db: DopuskDatabase,
   id: number,
 ): Promise<PanelSystemRecord | undefined> {
-  const row = await (db as PanelDb)
+  const row = await db
     .selectFrom("target_system")
     .selectAll()
     .where("id", "=", String(id))
@@ -783,11 +739,41 @@ export async function getPanelSystem(
 }
 
 export async function listPanelSystems(db: DopuskDatabase): Promise<PanelSystemRecord[]> {
-  const rows = await (db as PanelDb)
+  const rows = await db
     .selectFrom("target_system")
     .selectAll()
     .where("source", "=", "panel")
     .orderBy("code")
     .execute();
   return rows.map(toRecord);
+}
+
+// The worker reports whether each credential file exists in the result of its latest connection
+// check; the files themselves are read only by the worker.
+export async function panelSecretStatuses(
+  db: DopuskDatabase,
+  ids: readonly number[],
+): Promise<Map<number, PanelSecretStatuses>> {
+  const statuses = new Map<number, PanelSecretStatuses>();
+  if (ids.length === 0) {
+    return statuses;
+  }
+  const rows = await db
+    .selectFrom("outbox_task")
+    .distinctOn("system_id")
+    .select(["system_id", "result"])
+    .where("system_id", "in", ids.map(String))
+    .where("operation", "=", "check_connection")
+    .where("status", "=", "done")
+    .orderBy("system_id", "asc")
+    .orderBy("id", "desc")
+    .execute();
+  for (const row of rows) {
+    const secrets = isPlainRecord(row.result) ? row.result.secrets : undefined;
+    const parsed = panelSecretStatusesSchema.safeParse(secrets);
+    if (row.system_id !== null && parsed.success) {
+      statuses.set(Number(row.system_id), parsed.data);
+    }
+  }
+  return statuses;
 }

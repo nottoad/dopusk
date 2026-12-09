@@ -90,6 +90,10 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.APPLICATION_UPDATED]: "audit.action.applicationUpdated",
   [AUDIT_ACTION.APPLICATION_DELETED]: "audit.action.applicationDeleted",
   [AUDIT_ACTION.APPLICATION_ASSIGNED]: "audit.action.applicationAssigned",
+  [AUDIT_ACTION.PANEL_SYSTEM_CREATED]: "audit.action.panelSystemCreated",
+  [AUDIT_ACTION.PANEL_SYSTEM_CHANGED]: "audit.action.panelSystemChanged",
+  [AUDIT_ACTION.PANEL_SYSTEM_ENABLED]: "audit.action.panelSystemEnabled",
+  [AUDIT_ACTION.PANEL_SYSTEM_DISABLED]: "audit.action.panelSystemDisabled",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;

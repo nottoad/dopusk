@@ -1,20 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  type CreatePanelSystemBody,
+  PANEL_SECRET_FILE_NAME_RE,
+  type UpdatePanelSystemBody,
+} from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { type Actor, AppError } from "../../src/index";
 import {
-  type CreatePanelSystemInput,
   createPanelSystem,
   disablePanelSystem,
   enablePanelSystem,
   getPanelSystem,
-  isHostAllowedByPanelSystems,
   listPanelSystems,
-  normalizePanelSystemHost,
-  PANEL_SECRET_FILE_NAME_RE,
   type PanelSystemRecord,
   type PanelSystemsSettings,
-  parsePanelSystemHostPattern,
   recordPanelSystemCheck,
   updatePanelSystem,
 } from "../../src/panel-systems";
@@ -36,87 +36,6 @@ async function refusal(promise: Promise<unknown>): Promise<AppError> {
   return error as AppError;
 }
 
-describe("panel system host validator", () => {
-  it("matches an exact host or a wildcard suffix at a label boundary", () => {
-    expect(
-      isHostAllowedByPanelSystems("https://GitLab.Example.COM.:8443/api", SETTINGS.allowedHosts),
-    ).toBe(true);
-    expect(isHostAllowedByPanelSystems("gitlab.example.com", SETTINGS.allowedHosts)).toBe(true);
-    expect(isHostAllowedByPanelSystems("https://team.example.com", SETTINGS.allowedHosts)).toBe(
-      true,
-    );
-    expect(isHostAllowedByPanelSystems("https://example.com", SETTINGS.allowedHosts)).toBe(false);
-    expect(isHostAllowedByPanelSystems("https://notexample.com", SETTINGS.allowedHosts)).toBe(
-      false,
-    );
-    expect(
-      isHostAllowedByPanelSystems("https://example.com.evil.test", SETTINGS.allowedHosts),
-    ).toBe(false);
-    expect(normalizePanelSystemHost("https://GitLab.Example.COM.:8443/x")).toBe(
-      "gitlab.example.com",
-    );
-    expect(parsePanelSystemHostPattern("*.Example.com.")).toBe("*.example.com");
-    expect(parsePanelSystemHostPattern("*.com")).toBeNull();
-    expect(parsePanelSystemHostPattern("127.0.0.1")).toBeNull();
-  });
-
-  it("fails closed on an empty or unusable allowlist and on non-HTTPS or credentialed addresses", () => {
-    expect(isHostAllowedByPanelSystems("https://gitlab.example.com", [])).toBe(false);
-    expect(isHostAllowedByPanelSystems("gitlab.example.com", ["*"])).toBe(false);
-    for (const value of [
-      "http://gitlab.example.com",
-      "https://user@example.com",
-      "https://user:password@example.com",
-    ]) {
-      expect(isHostAllowedByPanelSystems(value, ["example.com", ...SETTINGS.allowedHosts])).toBe(
-        false,
-      );
-    }
-  });
-
-  it.each([
-    "https://127.0.0.1",
-    "https://127.1",
-    "https://0x7f.1",
-    "https://2130706433",
-    "https://0.0.0.0",
-    "https://192.0.2.10",
-    "https://198.51.100.20",
-    "https://203.0.113.30",
-    "https://[::1]",
-    "https://[fe80::1]",
-    "https://[fd00:ec2::254]",
-    "https://localhost",
-    "https://gitlab.localhost",
-    "https://metadata",
-    "localhost",
-    "https://",
-    "https://gitlab..example.com",
-    "gitlab.example.com:443",
-    "user@example.com",
-  ])("refuses the IP literal or loopback name %j even when the allowlist names it", (value) => {
-    expect(
-      isHostAllowedByPanelSystems(value, ["0x7f.1", "gitlab.localhost", "*.gitlab.localhost"]),
-    ).toBe(false);
-    expect(normalizePanelSystemHost(value)).toBeNull();
-  });
-  it.each([
-    "https://0x7f.0.0.1..",
-    "https://0x7f.1..",
-    "0x7f.0.0.1..",
-    "https://gitlab.example.com..",
-    "https://gitlab.1..",
-    "https://@example.com",
-    "https://:@example.com",
-    "https://gitlab.example.com\\@evil.com",
-    "https:///gitlab.example.com",
-    "https://gitlab.example.com\\x",
-  ])("refuses the address %j that the URL parser would normalize away", (value) => {
-    expect(isHostAllowedByPanelSystems(value, ["gitlab.example.com", "example.com"])).toBe(false);
-    expect(normalizePanelSystemHost(value)).toBeNull();
-  });
-});
-
 describe("panel systems", () => {
   let tdb: TestDatabase;
   let db: DopuskDatabase;
@@ -125,7 +44,7 @@ describe("panel systems", () => {
   let regular: Actor;
   let configSystemId: number;
 
-  const gitlab = {
+  const gitlab: CreatePanelSystemBody = {
     code: "gitlab-main",
     name: "GitLab main",
     type: "gitlab",
@@ -139,11 +58,12 @@ describe("panel systems", () => {
     reconcileCeiling: "observe",
   };
 
+  // Refusal cases send shapes the API contract would stop first; core must stop them too.
   const create = (
-    input: CreatePanelSystemInput,
+    input: object,
     actor: Actor | null = admin,
     settings: PanelSystemsSettings = SETTINGS,
-  ) => createPanelSystem(db, actor, settings, input, { clock });
+  ) => createPanelSystem(db, actor, settings, input as CreatePanelSystemBody, { clock });
 
   const checkedFields = (record: PanelSystemRecord) => ({
     connection: record.connection,
@@ -178,16 +98,20 @@ describe("panel systems", () => {
   };
 
   interface PanelAuditDetails {
-    panelAction: string;
     source?: unknown;
     before: Record<string, unknown> | null;
     after: Record<string, unknown>;
   }
 
-  const detailsOf = (row: AuditRow): PanelAuditDetails => row.details as PanelAuditDetails;
+  const detailsOf = (row: AuditRow | undefined): PanelAuditDetails => {
+    if (row === undefined) {
+      throw new Error("Expected an audit row");
+    }
+    return row.details as PanelAuditDetails;
+  };
 
-  const panelActions = async (objectId: number): Promise<string[]> =>
-    (await auditRows(objectId)).map((row) => detailsOf(row).panelAction);
+  const actionsOf = async (objectId: number): Promise<string[]> =>
+    (await auditRows(objectId)).map((row) => row.action);
 
   beforeAll(async () => {
     tdb = await createTestDatabase();
@@ -255,12 +179,11 @@ describe("panel systems", () => {
     const rows = await auditRows(record.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      action: "settings.changed",
+      action: "panel_system.created",
       actor_login: "panel.admin",
       object_id: String(record.id),
     });
-    const created = detailsOf(rows[0] as AuditRow);
-    expect(created.panelAction).toBe("panel_system.created");
+    const created = detailsOf(rows[0]);
     expect(created.source).toBeUndefined();
     expect(created.before).toBeNull();
     const after = created.after;
@@ -457,6 +380,7 @@ describe("panel systems", () => {
 
     const twin = await refusal(create(gitlab));
     expect(twin.code).toBe("conflict");
+    expect(twin.details?.reason).toBe("system_code_taken");
     expect((await listPanelSystems(db)).map((row) => row.code)).toEqual(["gitlab-main"]);
   });
 
@@ -467,6 +391,7 @@ describe("panel systems", () => {
 
     const early = await refusal(enablePanelSystem(db, admin, SETTINGS, system.id, { clock }));
     expect(early.code).toBe("conflict");
+    expect(early.details?.reason).toBe("panel_system_unchecked");
 
     clock.advanceBy(60_000);
     const failed = (await check(system.id, false)).record;
@@ -477,7 +402,7 @@ describe("panel systems", () => {
     });
     expect(
       await refusal(enablePanelSystem(db, admin, SETTINGS, system.id, { clock })),
-    ).toMatchObject({ code: "conflict" });
+    ).toMatchObject({ code: "conflict", details: { reason: "panel_system_unchecked" } });
 
     clock.advanceBy(60_000);
     expect((await check(system.id, true)).recorded).toBe(true);
@@ -490,9 +415,8 @@ describe("panel systems", () => {
     expect(await getPanelSystem(db, system.id)).toEqual(enabled);
 
     const rows = await auditRows(system.id);
-    expect(rows.map((row) => row.action)).toEqual(["settings.changed", "settings.changed"]);
-    expect(await panelActions(system.id)).toEqual(["panel_system.created", "panel_system.enabled"]);
-    expect(detailsOf(rows[1] as AuditRow)).toMatchObject({
+    expect(rows.map((row) => row.action)).toEqual(["panel_system.created", "panel_system.enabled"]);
+    expect(detailsOf(rows[1])).toMatchObject({
       before: { panelStatus: "draft", lastCheckOk: true },
       after: { panelStatus: "enabled" },
     });
@@ -508,12 +432,12 @@ describe("panel systems", () => {
       { clock },
     );
     expect(renamed).toMatchObject({ status: "enabled", name: "GitLab primary", lastCheckOk: true });
-    expect(await panelActions(system.id)).toEqual([
+    expect(await actionsOf(system.id)).toEqual([
       "panel_system.created",
       "panel_system.enabled",
       "panel_system.changed",
     ]);
-    expect(detailsOf((await auditRows(system.id))[2] as AuditRow)).toMatchObject({
+    expect(detailsOf((await auditRows(system.id))[2])).toMatchObject({
       before: { name: "GitLab main", panelStatus: "enabled" },
       after: { name: "GitLab primary", panelStatus: "enabled" },
     });
@@ -542,7 +466,7 @@ describe("panel systems", () => {
     });
     const rows = await auditRows(system.id);
     expect(rows).toHaveLength(4);
-    expect(detailsOf(rows[3] as AuditRow)).toMatchObject({
+    expect(detailsOf(rows[3])).toMatchObject({
       before: {
         panelStatus: "enabled",
         connection: { baseUrl: "https://gitlab.example.com" },
@@ -558,7 +482,7 @@ describe("panel systems", () => {
 
   it("writes no audit and changes nothing when the same values are sent again", async () => {
     const current = (await getPanelSystem(db, system.id)) as PanelSystemRecord;
-    const resends = [
+    const resends: UpdatePanelSystemBody[] = [
       { name: " GitLab primary " },
       {
         // jsonb and the connector schema order these keys differently.
@@ -614,9 +538,9 @@ describe("panel systems", () => {
     const disabled = await disablePanelSystem(db, admin, system.id, { clock });
     expect(disabled).toMatchObject({ status: "disabled", lastCheckOk: false });
     const rows = await auditRows(system.id);
-    expect(rows.at(-1)).toMatchObject({ action: "settings.changed" });
-    expect(detailsOf(rows.at(-1) as AuditRow).panelAction).toBe("panel_system.disabled");
-    expect(detailsOf(rows.at(-1) as AuditRow)).toMatchObject({
+    expect(rows.at(-1)).toMatchObject({ action: "panel_system.disabled" });
+    expect(Object.keys(detailsOf(rows.at(-1))).sort()).toEqual(["after", "before"]);
+    expect(detailsOf(rows.at(-1))).toMatchObject({
       before: { panelStatus: "enabled" },
       after: { panelStatus: "disabled" },
     });
@@ -629,10 +553,15 @@ describe("panel systems", () => {
     expect((await disablePanelSystem(db, admin, system.id, { clock })).status).toBe("disabled");
     expect(await refusal(enablePanelSystem(db, admin, off, system.id, { clock }))).toMatchObject({
       code: "forbidden",
+      details: { reason: "panel_systems_disabled" },
     });
     expect(
       await refusal(updatePanelSystem(db, admin, off, system.id, { name: "Nope" }, { clock })),
-    ).toMatchObject({ code: "forbidden" });
+    ).toMatchObject({ code: "forbidden", details: { reason: "panel_systems_disabled" } });
+    expect(await refusal(create({ ...gitlab, code: "while-off" }, admin, off))).toMatchObject({
+      code: "forbidden",
+      details: { reason: "panel_systems_disabled" },
+    });
     expect((await enablePanelSystem(db, admin, SETTINGS, system.id, { clock })).status).toBe(
       "enabled",
     );

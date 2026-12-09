@@ -55,6 +55,13 @@ export const updatePanelSystemBodySchema = z.strictObject({
 });
 export type UpdatePanelSystemBody = z.infer<typeof updatePanelSystemBodySchema>;
 
+// The worker answers a credential file reference only with "found" or "missing".
+export const panelSecretStatusSchema = z.enum(["found", "missing"]);
+export type PanelSecretStatus = z.infer<typeof panelSecretStatusSchema>;
+
+export const panelSecretStatusesSchema = z.record(credentialKeySchema, panelSecretStatusSchema);
+export type PanelSecretStatuses = z.infer<typeof panelSecretStatusesSchema>;
+
 export const panelSystemSchema = z.strictObject({
   id: positiveIdSchema,
   code: panelSystemCodeSchema,
@@ -67,13 +74,15 @@ export const panelSystemSchema = z.strictObject({
   credentialRefs: panelSecretRefsSchema,
   lastCheckedAt: isoDatetimeSchema.nullable(),
   lastCheckOk: z.boolean().nullable(),
+  // By credential slot, from the latest connection check; empty until the worker has run one.
+  secretStatus: panelSecretStatusesSchema,
 });
 export type PanelSystem = z.infer<typeof panelSystemSchema>;
 
-export const panelSecretStatusSchema = z.enum(["found", "missing"]);
-export type PanelSecretStatus = z.infer<typeof panelSecretStatusSchema>;
+export const panelSystemIdParamsSchema = z.object({ id: positiveIdSchema });
+export type PanelSystemIdParams = z.infer<typeof panelSystemIdParamsSchema>;
 
-export const panelSecretStatusResponseSchema = z.strictObject({
-  status: panelSecretStatusSchema,
+export const panelSystemsListResponseSchema = z.object({
+  items: z.array(panelSystemSchema),
 });
-export type PanelSecretStatusResponse = z.infer<typeof panelSecretStatusResponseSchema>;
+export type PanelSystemsListResponse = z.infer<typeof panelSystemsListResponseSchema>;
