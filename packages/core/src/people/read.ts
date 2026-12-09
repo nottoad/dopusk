@@ -363,7 +363,7 @@ async function loadOwnedResources(db: PeopleDb, personId: string): Promise<Perso
       "target_system.name as system_name",
       "target_system.mark as system_mark",
       "target_system.icon_at as system_icon_at",
-      "system_owner.person_id as system_owner_id",
+      "entitlement_owner.person_id as item_owner_id",
     ])
     .where((eb) =>
       eb.or([
@@ -380,7 +380,9 @@ async function loadOwnedResources(db: PeopleDb, personId: string): Promise<Perso
     code: row.code,
     name: row.name,
     system: toSystemRef(row),
-    inherited: row.system_owner_id !== null,
+    // A direct item owner row wins over system ownership: it is the one the offboarding handoff must
+    // replace, and it is the one that overrides the system owners in the approval pool.
+    inherited: row.item_owner_id === null,
   }));
 }
 
