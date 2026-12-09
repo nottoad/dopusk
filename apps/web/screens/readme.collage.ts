@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { LOCALES } from "@dopusk/i18n";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
-  LOCALES,
   newStandContext,
   openCatalog,
   openRequestTimeline,

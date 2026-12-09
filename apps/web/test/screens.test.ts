@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { LOCALES } from "@dopusk/i18n";
 import type { Browser } from "@playwright/test";
 import { describe, expect, it, vi } from "vitest";
 import screensConfig from "../playwright.screens.config";
-import { LOCALES, newStandContext } from "../screens/support";
+import { newStandContext } from "../screens/support";
 
 describe("documentation screenshot capture configuration", () => {
   it("defaults to English browser locale in Playwright screens config", () => {
