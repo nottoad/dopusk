@@ -12,6 +12,7 @@ import { hierarchyMockHandlers } from "./hierarchyHandlers";
 import { kubernetesMockHandlers } from "./kubernetes";
 import { createMetricsMockHandlers } from "./metrics";
 import { createMyAccessMock } from "./myAccessHandlers";
+import { panelSystemAccess } from "./panelSystems";
 import { devPeopleHandlers } from "./people";
 import { requestsDevHandlers, saveCreatedRequest } from "./requestsHandlers";
 import { createResourceCardDevHandlers } from "./resourceCardHandlers";
@@ -55,6 +56,7 @@ export const browserMockHandlers = [
   sshRequestMock,
   sshHistoryFilterAccess,
   sshCaAccess,
+  ...panelSystemAccess,
   ...usersStatefulHandlers,
   ...vpnDevHandlers,
   ...createVpnDownloadMockHandlers(),

@@ -258,6 +258,7 @@ export {
   type PanelSystemsSettings,
   panelSecretStatuses,
   recordPanelSystemCheck,
+  requestPanelSystemCheck,
   updatePanelSystem,
 } from "./panel-systems";
 export {

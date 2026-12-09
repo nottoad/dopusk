@@ -177,6 +177,17 @@ import {
   importMembersPreviewResponseSchema,
 } from "./schemas/import";
 import {
+  type CreatePanelSystemBody,
+  createPanelSystemBodySchema,
+  type PanelSystem,
+  type PanelSystemsListResponse,
+  panelSystemIdParamsSchema,
+  panelSystemSchema,
+  panelSystemsListResponseSchema,
+  type UpdatePanelSystemBody,
+  updatePanelSystemBodySchema,
+} from "./schemas/panel-systems";
+import {
   type AccountLinkResponse,
   accountLinkResponseSchema,
   type ExternalAccount,
@@ -606,6 +617,32 @@ export interface ContractHandlers {
   "adminSystems.objects": RouteHandler<
     HandlerBaseContext & { params: { code: string }; query: SystemObjectsQuery },
     SystemObjectsResponse
+  >;
+
+  "adminPanelSystems.list": RouteHandler<HandlerBaseContext, PanelSystemsListResponse>;
+  "adminPanelSystems.create": RouteHandler<
+    HandlerBaseContext & { body: CreatePanelSystemBody },
+    PanelSystem
+  >;
+  "adminPanelSystems.get": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    PanelSystem
+  >;
+  "adminPanelSystems.update": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: UpdatePanelSystemBody },
+    PanelSystem
+  >;
+  "adminPanelSystems.check": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    TaskAccepted
+  >;
+  "adminPanelSystems.enable": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    PanelSystem
+  >;
+  "adminPanelSystems.disable": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    PanelSystem
   >;
 
   "import.groupsPreview": RouteHandler<
@@ -1443,6 +1480,51 @@ function registerRoutes(
         query: systemObjectsQuerySchema,
         response: withErrors(200, systemObjectsResponseSchema),
       },
+    )
+    .get(
+      "/admin/panel-systems",
+      ({ request, headers }) => getHandler("adminPanelSystems.list")({ request, headers }),
+      { response: withErrors(200, panelSystemsListResponseSchema) },
+    )
+    .post(
+      "/admin/panel-systems",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("adminPanelSystems.create")({ request, headers, body })),
+      { body: createPanelSystemBodySchema, response: withErrors(201, panelSystemSchema) },
+    )
+    .get(
+      "/admin/panel-systems/:id",
+      ({ request, headers, params }) =>
+        getHandler("adminPanelSystems.get")({ request, headers, params }),
+      { params: panelSystemIdParamsSchema, response: withErrors(200, panelSystemSchema) },
+    )
+    .patch(
+      "/admin/panel-systems/:id",
+      ({ request, headers, params, body }) =>
+        getHandler("adminPanelSystems.update")({ request, headers, params, body }),
+      {
+        params: panelSystemIdParamsSchema,
+        body: updatePanelSystemBodySchema,
+        response: withErrors(200, panelSystemSchema),
+      },
+    )
+    .post(
+      "/admin/panel-systems/:id/check",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("adminPanelSystems.check")({ request, headers, params })),
+      { params: panelSystemIdParamsSchema, response: withErrors(202, taskAcceptedSchema) },
+    )
+    .post(
+      "/admin/panel-systems/:id/enable",
+      ({ request, headers, params }) =>
+        getHandler("adminPanelSystems.enable")({ request, headers, params }),
+      { params: panelSystemIdParamsSchema, response: withErrors(200, panelSystemSchema) },
+    )
+    .post(
+      "/admin/panel-systems/:id/disable",
+      ({ request, headers, params }) =>
+        getHandler("adminPanelSystems.disable")({ request, headers, params }),
+      { params: panelSystemIdParamsSchema, response: withErrors(200, panelSystemSchema) },
     )
     .get(
       "/admin/catalog/import/preview",

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isoDatetimeSchema, positiveIdSchema } from "../common";
+import { isoDatetimeSchema, paramIdSchema, positiveIdSchema } from "../common";
 
 // Closed lists and the lifecycle: docs/adr/0016-panel-systems.md.
 export const PANEL_SYSTEM_TYPES = [
@@ -79,7 +79,7 @@ export const panelSystemSchema = z.strictObject({
 });
 export type PanelSystem = z.infer<typeof panelSystemSchema>;
 
-export const panelSystemIdParamsSchema = z.object({ id: positiveIdSchema });
+export const panelSystemIdParamsSchema = z.object({ id: paramIdSchema });
 export type PanelSystemIdParams = z.infer<typeof panelSystemIdParamsSchema>;
 
 export const panelSystemsListResponseSchema = z.object({

@@ -3,6 +3,7 @@ import type {
   CurrentApprovers,
   HierarchyResponse,
   OutboxStatus,
+  PanelSystem,
   RejectionReason,
   RouteKey,
   SshCertificateResult,
@@ -11,6 +12,7 @@ import type {
 import {
   DEFAULT_ROLE_LEVELS,
   NAMING_PATTERN_PRESETS,
+  panelSystemTypeSchema,
   ROUTES,
   updateHierarchyBodySchema,
 } from "../src/index";
@@ -49,6 +51,7 @@ import {
   createMetricsReport,
   createOffboardRetryResponse,
   createOnboardingCheckResponse,
+  createPanelSystem,
   createPeopleDuplicatesResponse,
   createPersonCard,
   createPersonDirectoryItem,
@@ -133,6 +136,32 @@ function parseStringParam(raw: string | readonly string[] | undefined, fallback:
   return typeof value === "string" && value.length > 0 ? value : fallback;
 }
 
+function pickPanelFields(body: Record<string, unknown>): Partial<PanelSystem> {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  const refs = record(body.secretRefs);
+  const credentialRefs: Record<string, string> = {};
+  for (const [slot, name] of Object.entries(refs ?? {})) {
+    if (typeof name === "string") credentialRefs[slot] = name;
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const ceiling = body.reconcileCeiling;
+  return {
+    ...(typeof body.code === "string" ? { code: body.code } : {}),
+    ...(name.length > 0 ? { name } : {}),
+    ...(record(body.connection) ? { connection: record(body.connection) } : {}),
+    ...(body.scope === null ? { scope: null } : {}),
+    ...(record(body.scope) ? { scope: record(body.scope) } : {}),
+    ...(Object.keys(credentialRefs).length > 0 ? { credentialRefs } : {}),
+    ...(ceiling === "off" || ceiling === "observe" ? { reconcileCeiling: ceiling } : {}),
+    ...(panelSystemTypeSchema.safeParse(body.type).success
+      ? { type: panelSystemTypeSchema.parse(body.type) }
+      : {}),
+  };
+}
+
 async function readJsonRecord(request: Request): Promise<Record<string, unknown>> {
   try {
     const parsed: unknown = await request.json();
@@ -163,6 +192,10 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
     case "drift.removeAccountAccess":
     case "externalAccounts.link":
       return "own_account";
+    case "adminPanelSystems.create":
+    case "adminPanelSystems.update":
+    case "adminPanelSystems.enable":
+      return "panel_systems_disabled";
     default:
       return "visibility";
   }
@@ -181,6 +214,10 @@ function conflictReasonFor(routeKey: RouteKey): RejectionReason {
     case "me.unlinkSignInMethod":
     case "people.unlinkSignInMethod":
       return "last_sign_in_method";
+    case "adminPanelSystems.create":
+      return "system_code_taken";
+    case "adminPanelSystems.enable":
+      return "panel_system_unchecked";
     default:
       return "stale_revision";
   }
@@ -200,6 +237,9 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
 
   const taskPolls = new Map<number, number>();
   const checkTaskIds = new Set<number>();
+  const panelSystems = new Map<number, PanelSystem>([[41, createPanelSystem()]]);
+  const panelCheckTasks = new Map<number, PanelSystem>();
+  let nextPanelSystemId = 42;
   const sshTaskIds = new Set<number>();
   const vpnProfileTaskIds = new Set<number>();
   let nextTaskId = 901;
@@ -226,6 +266,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
   const resetTaskPolls = (): void => {
     taskPolls.clear();
     checkTaskIds.clear();
+    panelCheckTasks.clear();
     sshTaskIds.clear();
     vpnProfileTaskIds.clear();
     nextTaskId = 901;
@@ -358,6 +399,28 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
           id,
           status,
           ...(checkTaskIds.has(id) ? { operation: "check_connection" } : {}),
+          ...(panelCheckTasks.has(id)
+            ? {
+                operation: "check_connection",
+                ...(status === "done"
+                  ? {
+                      result: {
+                        ok: true,
+                        reachable: true,
+                        missingPermissions: [],
+                        warnings: [],
+                        checkedAt: MOCK_NOW,
+                        secrets: Object.fromEntries(
+                          Object.keys(panelCheckTasks.get(id)?.credentialRefs ?? {}).map((slot) => [
+                            slot,
+                            "found",
+                          ]),
+                        ),
+                      },
+                    }
+                  : {}),
+              }
+            : {}),
           ...(vpnProfileTaskIds.has(id)
             ? {
                 operation: "issue_vpn_profile",
@@ -1291,6 +1354,115 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const taskId = allocateTaskId();
       checkTaskIds.add(taskId);
       return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    "adminPanelSystems.list": http.get(url("adminPanelSystems.list"), () => {
+      const err = maybeScenarioError("adminPanelSystems.list");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [...panelSystems.values()],
+      });
+    }),
+
+    "adminPanelSystems.create": http.post(url("adminPanelSystems.create"), async ({ request }) => {
+      const err = maybeScenarioError("adminPanelSystems.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      const created = createPanelSystem({
+        id: nextPanelSystemId,
+        status: "draft",
+        lastCheckedAt: null,
+        lastCheckOk: null,
+        secretStatus: {},
+        ...pickPanelFields(body),
+      });
+      nextPanelSystemId += 1;
+      panelSystems.set(created.id, created);
+      return HttpResponse.json(created, { status: 201 });
+    }),
+
+    "adminPanelSystems.get": http.get(url("adminPanelSystems.get"), ({ params }) => {
+      const err = maybeScenarioError("adminPanelSystems.get");
+      if (err) return err;
+      const system = panelSystems.get(parsePositiveParam(params.id, 0));
+      return system
+        ? HttpResponse.json(system)
+        : HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+    }),
+
+    "adminPanelSystems.update": http.patch(
+      url("adminPanelSystems.update"),
+      async ({ params, request }) => {
+        const err = maybeScenarioError("adminPanelSystems.update");
+        if (err) return err;
+        const current = panelSystems.get(parsePositiveParam(params.id, 0));
+        if (!current) {
+          return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+        }
+        const body = await readJsonRecord(request);
+        const fields = pickPanelFields(body);
+        const updated: PanelSystem = {
+          ...current,
+          ...fields,
+          // A changed connection returns the system to an unchecked draft.
+          ...("connection" in fields || "scope" in fields || "secretRefs" in fields
+            ? { status: "draft", lastCheckedAt: null, lastCheckOk: null, secretStatus: {} }
+            : {}),
+        };
+        panelSystems.set(updated.id, updated);
+        return HttpResponse.json(updated);
+      },
+    ),
+
+    "adminPanelSystems.check": http.post(url("adminPanelSystems.check"), ({ params }) => {
+      const err = maybeScenarioError("adminPanelSystems.check");
+      if (err) return err;
+      const current = panelSystems.get(parsePositiveParam(params.id, 0));
+      if (!current) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      const taskId = allocateTaskId();
+      checkTaskIds.add(taskId);
+      const checked: PanelSystem = {
+        ...current,
+        lastCheckedAt: MOCK_NOW,
+        lastCheckOk: true,
+        secretStatus: Object.fromEntries(
+          Object.keys(current.credentialRefs).map((slot) => [slot, "found"]),
+        ),
+      };
+      panelSystems.set(checked.id, checked);
+      panelCheckTasks.set(taskId, checked);
+      return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
+    }),
+
+    "adminPanelSystems.enable": http.post(url("adminPanelSystems.enable"), ({ params }) => {
+      const err = maybeScenarioError("adminPanelSystems.enable");
+      if (err) return err;
+      const current = panelSystems.get(parsePositiveParam(params.id, 0));
+      if (!current) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      if (current.lastCheckOk !== true) {
+        return HttpResponse.json(createErrorEnvelope("conflict", {}, "panel_system_unchecked"), {
+          status: 409,
+        });
+      }
+      const enabled = { ...current, status: "enabled" as const };
+      panelSystems.set(enabled.id, enabled);
+      return HttpResponse.json(enabled);
+    }),
+
+    "adminPanelSystems.disable": http.post(url("adminPanelSystems.disable"), ({ params }) => {
+      const err = maybeScenarioError("adminPanelSystems.disable");
+      if (err) return err;
+      const current = panelSystems.get(parsePositiveParam(params.id, 0));
+      if (!current) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      const disabled = { ...current, status: "disabled" as const };
+      panelSystems.set(disabled.id, disabled);
+      return HttpResponse.json(disabled);
     }),
 
     "adminSystems.objects": http.get(url("adminSystems.objects"), () => {

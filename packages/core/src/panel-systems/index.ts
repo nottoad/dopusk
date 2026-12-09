@@ -11,5 +11,6 @@ export {
   listPanelSystems,
   panelSecretStatuses,
   recordPanelSystemCheck,
+  requestPanelSystemCheck,
   updatePanelSystem,
 } from "./service";

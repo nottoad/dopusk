@@ -563,6 +563,49 @@ export const ROUTES = {
     caller: "admin",
   },
 
+  "adminPanelSystems.list": {
+    method: "GET",
+    path: "/api/admin/panel-systems",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.create": {
+    method: "POST",
+    path: "/api/admin/panel-systems",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.get": {
+    method: "GET",
+    path: "/api/admin/panel-systems/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.update": {
+    method: "PATCH",
+    path: "/api/admin/panel-systems/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.check": {
+    method: "POST",
+    path: "/api/admin/panel-systems/:id/check",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.enable": {
+    method: "POST",
+    path: "/api/admin/panel-systems/:id/enable",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminPanelSystems.disable": {
+    method: "POST",
+    path: "/api/admin/panel-systems/:id/disable",
+    access: "admin",
+    caller: "admin",
+  },
+
   "import.groupsPreview": {
     method: "GET",
     path: "/api/admin/catalog/import/preview",

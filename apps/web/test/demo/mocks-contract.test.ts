@@ -32,6 +32,8 @@ import {
   mySessionsResponseSchema,
   onboardingCheckResponseSchema,
   type PersonSummary,
+  panelSystemSchema,
+  panelSystemsListResponseSchema,
   peopleDuplicatesResponseSchema,
   peopleListResponseSchema,
   personCardSchema,
@@ -107,6 +109,8 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "adminUsers.list": adminUsersListResponseSchema,
   "adminUsers.sessions": userSessionsResponseSchema,
   "adminSystems.list": adminSystemsListResponseSchema,
+  "adminPanelSystems.list": panelSystemsListResponseSchema,
+  "adminPanelSystems.get": panelSystemSchema,
   "adminSystems.objects": systemObjectsResponseSchema,
   "import.groupsPreview": importGroupsPreviewResponseSchema,
   "import.membersPreview": importMembersPreviewResponseSchema,
@@ -165,9 +169,15 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     directory.status === 200
       ? applicationListResponseSchema.parse(directory.body).items[0]?.id
       : undefined;
+  const panelDirectory = await call("/api/admin/panel-systems");
+  const panelSystemId =
+    panelDirectory.status === 200
+      ? panelSystemsListResponseSchema.parse(panelDirectory.body).items[0]?.id
+      : undefined;
 
   const params: Partial<Record<GetRouteKey, string | number>> = {
     ...(applicationId ? { "applications.get": applicationId } : {}),
+    ...(panelSystemId ? { "adminPanelSystems.get": panelSystemId } : {}),
     "tasks.get": TASK_ID,
     "catalog.get": catalogId,
     "entitlements.holders": catalogId,
@@ -215,7 +225,9 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "vpn.personDevices" ||
       key === "adminExternalAccounts.lookup" ||
       key === "people.duplicates" ||
-      key === "people.signInMethods";
+      key === "people.signInMethods" ||
+      key === "adminPanelSystems.list" ||
+      key === "adminPanelSystems.get";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {
       violations.push(`${key} ${paths[key]}: status ${status}`);

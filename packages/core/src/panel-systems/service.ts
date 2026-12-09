@@ -1,4 +1,5 @@
 import { isHostAllowedByPanelSystems, redactSecrets, systemClock } from "@dopusk/config";
+import type { TaskAccepted } from "@dopusk/contract";
 import {
   type AuditAction,
   type CreatePanelSystemBody,
@@ -14,6 +15,7 @@ import {
 } from "@dopusk/contract";
 import { type DB, type DopuskDatabase, type Json, pickSystemGlyph } from "@dopusk/db";
 import type { Selectable, Transaction } from "kysely";
+import type { PgBoss } from "pg-boss";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
@@ -28,6 +30,7 @@ import { requireAdmin } from "../auth";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
+import { type EnqueueOptions, enqueueOutboxTask } from "../outbox";
 
 const PANEL_SYSTEM_CODE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PANEL_SYSTEM_NAME_MAX = 200;
@@ -776,4 +779,27 @@ export async function panelSecretStatuses(
     }
   }
   return statuses;
+}
+
+// The check itself runs in the worker, which is the only process that reads the credential files.
+export async function requestPanelSystemCheck(
+  db: DopuskDatabase,
+  boss: PgBoss,
+  actor: Actor | null,
+  settings: PanelSystemsSettings,
+  id: number,
+  options?: EnqueueOptions,
+): Promise<TaskAccepted> {
+  const admin = requireAdmin(actor);
+  requirePanelSystems(settings);
+  const task = await db.transaction().execute(async (trx) => {
+    const system = await selectRecord(trx, id);
+    return enqueueOutboxTask(
+      trx,
+      boss,
+      { operation: "check_connection", systemId: String(system.id), requestedBy: admin.personId },
+      options,
+    );
+  });
+  return { taskId: Number(task.id) };
 }
