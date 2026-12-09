@@ -6,7 +6,7 @@ import { createAgent } from "../src/agent";
 import { runCli } from "../src/cli";
 import type { Endpoint } from "../src/config";
 import { createStateStore } from "../src/state";
-import { type FixturePeer, fixture, key, peer } from "./fixture";
+import { type FixturePeer, fixture, key, legacyPeer, peer } from "./fixture";
 
 const readState = (path: string) =>
   readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -107,7 +107,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
 
       const outcome = await f.run(`${csv.join("\n")}\n`);
       expect(outcome.failure).toBeUndefined();
-      expect(outcome.lines).toEqual(["wg: managed=2 unmanaged=1 rejected=0"]);
+      expect(outcome.lines).toEqual(["wg: managed=2 unmanaged=1 rejected=0 withoutPsk=0"]);
       expect(JSON.stringify([...f.peers])).toBe(interfaceBefore);
       expect(f.setCalls()).toEqual([]);
       expect((await stat(f.stateFile)).mode & 0o777).toBe(0o600);
@@ -175,7 +175,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       const beforeRepeat = await stat(f.stateFile);
       const repeat = await f.run(csv.join("\n"));
       expect(repeat).toEqual({
-        lines: ["wg: managed=2 unmanaged=1 rejected=0"],
+        lines: ["wg: managed=2 unmanaged=1 rejected=0 withoutPsk=0"],
         logs: [],
         failure: undefined,
       });
@@ -185,13 +185,20 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
 
       const json = await f.run(csv.join("\n"), { json: true });
       expect(json.lines).toEqual([
-        JSON.stringify({ managed: 2, unmanaged: 1, rejected: 0, rejectedPeers: [] }),
+        JSON.stringify({
+          managed: 2,
+          unmanaged: 1,
+          rejected: 0,
+          withoutPsk: 0,
+          withoutPskPeers: [],
+          rejectedPeers: [],
+        }),
       ]);
 
       // A peer mapped later moves from unmanaged to managed; the earlier ones stay.
       const added = await f.run([...csv, `bob,${unmapped.publicKey}`].join("\n"));
       expect(added).toEqual({
-        lines: ["wg: managed=3 unmanaged=0 rejected=0"],
+        lines: ["wg: managed=3 unmanaged=0 rejected=0 withoutPsk=0"],
         logs: [],
         failure: undefined,
       });
@@ -246,7 +253,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       const device = live(f, "198.51.100.10");
       const outcome = await f.run(`alice,${device.publicKey}\n`, { endpoint: "awg" });
       expect(outcome).toEqual({
-        lines: ["awg: managed=1 unmanaged=0 rejected=0"],
+        lines: ["awg: managed=1 unmanaged=0 rejected=0 withoutPsk=0"],
         logs: [],
         failure: undefined,
       });
@@ -291,7 +298,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       const outcome = await refuse(
         f,
         csv,
-        "wg: managed=0 unmanaged=1 rejected=1",
+        "wg: managed=0 unmanaged=1 rejected=1 withoutPsk=0",
         `  ${absent}: not present on interface "wg0"`,
       );
       expect(outcome.failure).toBe(
@@ -304,6 +311,8 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
           managed: 0,
           unmanaged: 1,
           rejected: 1,
+          withoutPsk: 0,
+          withoutPskPeers: [],
           rejectedPeers: [{ publicKey: absent, reason: 'not present on interface "wg0"' }],
         }),
       ]);
@@ -324,7 +333,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       const outcome = await refuse(
         f,
         `bob,${device.publicKey}\n`,
-        "wg: managed=1 unmanaged=0 rejected=1",
+        "wg: managed=1 unmanaged=0 rejected=1 withoutPsk=0",
         `  ${device.publicKey}: already assigned to account "alice"`,
       );
       expect(outcome.failure).toBe(
@@ -352,7 +361,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       await refuse(
         f,
         `alice,${device.publicKey}\n`,
-        "wg: managed=0 unmanaged=1 rejected=1",
+        "wg: managed=0 unmanaged=1 rejected=1 withoutPsk=0",
         `  ${device.publicKey}: its public key is revoked`,
       );
     } finally {
@@ -383,7 +392,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         await refuse(
           f,
           `alice,${device.publicKey}\n`,
-          "wg: managed=0 unmanaged=1 rejected=1",
+          "wg: managed=0 unmanaged=1 rejected=1 withoutPsk=0",
           `  ${device.publicKey}: allowed-ips must be exactly one IPv4 /32 (got ${got})`,
         );
       } finally {
@@ -392,20 +401,180 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
     }
   });
 
-  test("refuses a peer without a preshared key", async () => {
+  test("adopts live peers without a preshared key as legacy members and reports them separately", async () => {
     const f = await setup("readOnly");
     try {
-      const device = peer();
-      f.peers.set(device.publicKey, {
-        publicKey: device.publicKey,
-        allowedIps: [`${device.address}/32`],
+      const withPsk = live(f, "192.0.2.10");
+      const legacy = legacyPeer(f, "192.0.2.11");
+      const sibling = legacyPeer(f, "192.0.2.12");
+      const unmapped = legacyPeer(f, "192.0.2.13");
+      const interfaceBefore = JSON.stringify([...f.peers]);
+      const csv = [
+        `alice,${withPsk.publicKey}`,
+        `alice,${legacy.publicKey}`,
+        `bob,${sibling.publicKey}`,
+      ].join("\n");
+
+      const outcome = await f.run(csv);
+      expect(outcome).toEqual({
+        lines: ["wg: managed=3 unmanaged=1 rejected=0 withoutPsk=2"],
+        logs: [],
+        failure: undefined,
       });
+      expect(JSON.stringify([...f.peers])).toBe(interfaceBefore);
+      expect(f.setCalls()).toEqual([]);
+      expect(JSON.parse((await readState(f.stateFile)) ?? "null").endpoints[0].members).toEqual([
+        {
+          account: "alice",
+          credentials: [
+            {
+              publicKey: withPsk.publicKey,
+              address: "192.0.2.10",
+              presharedKey: withPsk.presharedKey,
+            },
+            { publicKey: legacy.publicKey, address: "192.0.2.11" },
+          ],
+        },
+        { account: "bob", credentials: [{ publicKey: sibling.publicKey, address: "192.0.2.12" }] },
+      ]);
+
+      const members = await f.agent.members("wg");
+      expect(agentMembersSchema.safeParse(members).success).toBe(true);
+      expect(members.flatMap(({ credentials }) => credentials)).toEqual([
+        {
+          publicKey: withPsk.publicKey,
+          address: "192.0.2.10",
+          hasPsk: true,
+          lastSeenAt: undefined,
+        },
+        {
+          publicKey: legacy.publicKey,
+          address: "192.0.2.11",
+          hasPsk: false,
+          lastSeenAt: undefined,
+        },
+        {
+          publicKey: sibling.publicKey,
+          address: "192.0.2.12",
+          hasPsk: false,
+          lastSeenAt: undefined,
+        },
+        {
+          publicKey: unmapped.publicKey,
+          address: "192.0.2.13",
+          hasPsk: false,
+          lastSeenAt: undefined,
+        },
+      ]);
+
+      const before = await stat(f.stateFile);
+      const repeat = await f.run(csv, { json: true });
+      expect(repeat.lines).toEqual([
+        JSON.stringify({
+          managed: 3,
+          unmanaged: 1,
+          rejected: 0,
+          withoutPsk: 2,
+          withoutPskPeers: [legacy.publicKey, sibling.publicKey],
+          rejectedPeers: [],
+        }),
+      ]);
+      const after = await stat(f.stateFile);
+      expect(after.ino).toBe(before.ino);
+      expect(after.mtimeMs).toBe(before.mtimeMs);
+
+      // Enforce reconciliation finds adopted peers without a PSK already in place.
+      await createAgent(
+        "0.0.0",
+        [{ id: "wg", protocol: "wireguard", interface: "wg0", mode: "enforce" }],
+        createStateStore(f.stateFile),
+        f.command,
+      ).reconcileAll(() => {
+        throw new Error("Unexpected reconcile failure");
+      });
+      expect(f.setCalls()).toEqual([]);
+      expect(JSON.stringify([...f.peers])).toBe(interfaceBefore);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("keeps every other check for a peer without a preshared key", async () => {
+    const f = await setup("enforce");
+    try {
+      const owned = legacyPeer(f, "192.0.2.10");
+      await f.run(`alice,${owned.publicKey}\n`);
+      const clash = legacyPeer(f, "192.0.2.10");
+      const wide = peer("192.0.2.11");
+      f.peers.set(wide.publicKey, { publicKey: wide.publicKey, allowedIps: ["192.0.2.0/24"] });
+
       await refuse(
         f,
-        `alice,${device.publicKey}\n`,
-        "wg: managed=0 unmanaged=1 rejected=1",
-        `  ${device.publicKey}: has no preshared key on the interface`,
+        `bob,${owned.publicKey}\n`,
+        "wg: managed=1 unmanaged=2 rejected=1 withoutPsk=0",
+        `  ${owned.publicKey}: already assigned to account "alice"`,
       );
+      await refuse(
+        f,
+        `bob,${clash.publicKey}\n`,
+        "wg: managed=1 unmanaged=2 rejected=1 withoutPsk=0",
+        `  ${clash.publicKey}: address 192.0.2.10 is already used by peer ${owned.publicKey}`,
+      );
+      await refuse(
+        f,
+        `bob,${wide.publicKey}\n`,
+        "wg: managed=1 unmanaged=2 rejected=1 withoutPsk=0",
+        `  ${wide.publicKey}: allowed-ips must be exactly one IPv4 /32 (got 192.0.2.0/24)`,
+      );
+
+      await f.agent.replace("wg", "alice");
+      f.peers.set(owned.publicKey, {
+        publicKey: owned.publicKey,
+        allowedIps: [`${owned.address}/32`],
+      });
+      f.calls.length = 0;
+      await refuse(
+        f,
+        `alice,${owned.publicKey}\n`,
+        "wg: managed=0 unmanaged=3 rejected=1 withoutPsk=0",
+        `  ${owned.publicKey}: its public key is revoked`,
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("compares preshared keys only among peers that have one", async () => {
+    const f = await setup("readOnly");
+    try {
+      const shared = key();
+      const first = live(f, "192.0.2.10", { presharedKey: shared });
+      const second = live(f, "192.0.2.11", { presharedKey: shared });
+      const lone = legacyPeer(f, "192.0.2.12");
+      const other = legacyPeer(f, "192.0.2.13");
+
+      // Peers without a PSK never share one: only the two that do are refused.
+      await refuse(
+        f,
+        [first, second, lone, other].map(({ publicKey }) => `alice,${publicKey}`).join("\n"),
+        "wg: managed=0 unmanaged=4 rejected=2 withoutPsk=2",
+        `  ${first.publicKey}: preshared key is shared with peer ${second.publicKey}`,
+        `  ${second.publicKey}: preshared key is shared with peer ${first.publicKey}`,
+      );
+
+      const imported = await f.run(`alice,${lone.publicKey}\nbob,${other.publicKey}\n`);
+      expect(imported).toEqual({
+        lines: ["wg: managed=2 unmanaged=2 rejected=0 withoutPsk=2"],
+        logs: [],
+        failure: undefined,
+      });
+      // A later peer with a PSK is not compared with the recorded peers that have none.
+      const fresh = live(f, "192.0.2.14");
+      expect(await f.run(`carol,${fresh.publicKey}\n`)).toEqual({
+        lines: ["wg: managed=3 unmanaged=2 rejected=0 withoutPsk=0"],
+        logs: [],
+        failure: undefined,
+      });
     } finally {
       await f.close();
     }
@@ -427,7 +596,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         [`bob,${newcomer.publicKey}`, `bob,${twin.publicKey}`, `bob,${sibling.publicKey}`].join(
           "\n",
         ),
-        "wg: managed=1 unmanaged=3 rejected=3",
+        "wg: managed=1 unmanaged=3 rejected=3 withoutPsk=0",
         `  ${newcomer.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
         `  ${twin.publicKey}: preshared key is shared with peer ${sibling.publicKey}`,
         `  ${sibling.publicKey}: preshared key is shared with peer ${twin.publicKey}`,
@@ -458,7 +627,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         f,
         "awg",
         `bob,${elsewhere.publicKey}\n`,
-        "awg: managed=0 unmanaged=1 rejected=1",
+        "awg: managed=0 unmanaged=1 rejected=1 withoutPsk=0",
         `  ${elsewhere.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
       );
       expect(await readState(f.stateFile)).toBe(before);
@@ -484,7 +653,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
           `bob,${samePsk.publicKey}`,
           `bob,${sameAddress.publicKey}`,
         ].join("\n"),
-        "wg: managed=1 unmanaged=2 rejected=3",
+        "wg: managed=1 unmanaged=2 rejected=3 withoutPsk=0",
         `  ${imported.publicKey}: already assigned to account "alice"`,
         `  ${samePsk.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
         `  ${sameAddress.publicKey}: address 192.0.2.10 is already used by peer ${imported.publicKey}`,
@@ -508,7 +677,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       await refuse(
         f,
         [`alice,${missing.publicKey}`, `bob,${echo.publicKey}`].join("\n"),
-        "wg: managed=0 unmanaged=1 rejected=2",
+        "wg: managed=0 unmanaged=1 rejected=2 withoutPsk=0",
         `  ${missing.publicKey}: not present on interface "wg0"`,
         `  ${echo.publicKey}: preshared key is shared with peer ${missing.publicKey}`,
       );
@@ -528,7 +697,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       await refuse(
         f,
         `bob,${clash.publicKey}\n`,
-        "wg: managed=1 unmanaged=1 rejected=1",
+        "wg: managed=1 unmanaged=1 rejected=1 withoutPsk=0",
         `  ${clash.publicKey}: address 192.0.2.10 is already used by peer ${imported.publicKey}`,
       );
 
@@ -537,7 +706,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       await refuse(
         f,
         [`bob,${one.publicKey}`, `bob,${two.publicKey}`].join("\n"),
-        "wg: managed=1 unmanaged=3 rejected=2",
+        "wg: managed=1 unmanaged=3 rejected=2 withoutPsk=0",
         `  ${one.publicKey}: address 192.0.2.11 is already used by peer ${two.publicKey}`,
         `  ${two.publicKey}: address 192.0.2.11 is already used by peer ${one.publicKey}`,
       );
@@ -593,7 +762,7 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       for (const content of goodInputs) {
         const outcome = await f.run(content);
         expect(outcome).toEqual({
-          lines: ["wg: managed=2 unmanaged=0 rejected=0"],
+          lines: ["wg: managed=2 unmanaged=0 rejected=0 withoutPsk=0"],
           logs: [],
           failure: undefined,
         });
@@ -726,13 +895,16 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
       const success = await f.run(`account,publicKey\nalice,${adopted.publicKey}\n`);
       const rejection = await f.run(`alice,${adopted.publicKey}\nbob,${refused.publicKey}\n`);
       expect(success).toEqual({
-        lines: ["wg: managed=1 unmanaged=2 rejected=0"],
+        lines: ["wg: managed=1 unmanaged=2 rejected=0 withoutPsk=0"],
         logs: [],
         failure: undefined,
       });
       const reason = "allowed-ips must be exactly one IPv4 /32 (got 192.0.2.0/24)";
       expect(rejection).toEqual({
-        lines: ["wg: managed=1 unmanaged=2 rejected=1", `  ${refused.publicKey}: ${reason}`],
+        lines: [
+          "wg: managed=1 unmanaged=2 rejected=1 withoutPsk=0",
+          `  ${refused.publicKey}: ${reason}`,
+        ],
         logs: [],
         failure: `Cannot import peers for endpoint "wg": 1 rejected: ${refused.publicKey}: ${reason}`,
       });

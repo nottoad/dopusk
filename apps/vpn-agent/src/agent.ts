@@ -42,6 +42,8 @@ export interface TunnelPeersImport {
   readonly managed: number;
   readonly unmanaged: number;
   readonly rejected: number;
+  readonly withoutPsk: number;
+  readonly withoutPskPeers: readonly string[];
   readonly rejectedPeers: readonly {
     readonly publicKey: string;
     readonly reason: string;
@@ -105,7 +107,7 @@ function reconcileTunnel(driver: TunnelDriver, state: TunnelState, live: readonl
         !credentialConflict(remaining, peer) &&
         (current?.allowedIps.length !== 1 ||
           current.allowedIps[0] !== `${peer.address}/32` ||
-          current.presharedKey !== peer.presharedKey)
+          (peer.presharedKey !== undefined && current.presharedKey !== peer.presharedKey))
       );
     });
   return driver.apply(upsert, remove);
@@ -263,8 +265,11 @@ export function createAgent(
       const credentials = requested.map((peer) => {
         const old = previousByKey.get(peer.publicKey);
         const current = liveByKey.get(peer.publicKey);
-        const presharedKey = peer.presharedKey ?? old?.presharedKey ?? current?.presharedKey;
-        if (!presharedKey) throw new AgentError("preshared_key_required");
+        // A peer already recorded or live keeps what it has, including no PSK; a new one needs a PSK.
+        const presharedKey = peer.presharedKey ?? (old ? old.presharedKey : current?.presharedKey);
+        if (presharedKey === undefined && !old && !current) {
+          throw new AgentError("preshared_key_required");
+        }
         if (
           !old &&
           current &&
@@ -274,7 +279,11 @@ export function createAgent(
         ) {
           throw new AgentError("credential_in_use");
         }
-        const resolved = { ...peer, presharedKey };
+        const resolved = {
+          publicKey: peer.publicKey,
+          address: peer.address,
+          ...(presharedKey !== undefined ? { presharedKey } : {}),
+        };
         if (credentialConflict(remaining, resolved)) throw new AgentError("credential_in_use");
         return resolved;
       });
@@ -603,8 +612,6 @@ export function createAgent(
             publicKey,
             reason: `not present on interface "${endpoint.interface}"`,
           });
-        } else if (!peer.presharedKey) {
-          rejectedPeers.push({ publicKey, reason: "has no preshared key on the interface" });
         } else if (!address) {
           rejectedPeers.push({
             publicKey,
@@ -613,12 +620,18 @@ export function createAgent(
             })`,
           });
         } else {
-          adopted.push({ publicKey, address, presharedKey: peer.presharedKey, account });
+          adopted.push({
+            publicKey,
+            address,
+            ...(peer.presharedKey !== undefined ? { presharedKey: peer.presharedKey } : {}),
+            account,
+          });
         }
       }
 
       // ADR-0009: one PSK belongs to one peer among those listed now and every peer
-      // recorded in the agent state, on any tunnel endpoint.
+      // recorded in the agent state, on any tunnel endpoint. A peer without a PSK
+      // takes part in no PSK comparison.
       const listed = [...accounts.keys()].flatMap((publicKey) => {
         const peer = liveByKey.get(publicKey);
         return peer
@@ -650,11 +663,10 @@ export function createAgent(
           .map(({ publicKey }) => publicKey);
       const uniquePsk: typeof adopted = [];
       for (const peer of adopted) {
-        const others = sharing(
-          [...recordedElsewhere, ...recordedHere, ...listed],
-          "presharedKey",
-          peer,
-        );
+        const others =
+          peer.presharedKey === undefined
+            ? []
+            : sharing([...recordedElsewhere, ...recordedHere, ...listed], "presharedKey", peer);
         if (others.length > 0) {
           rejectedPeers.push({
             publicKey: peer.publicKey,
@@ -708,10 +720,19 @@ export function createAgent(
         [...membersByAccount.values()].flatMap((credentials) => [...credentials.keys()]),
       );
       const managedCount = live.filter(({ publicKey }) => managed.has(publicKey)).length;
+      const rejectedKeys = new Set(rejectedPeers.map(({ publicKey }) => publicKey));
+      const withoutPskPeers = adopted
+        .filter(
+          ({ presharedKey, publicKey }) =>
+            presharedKey === undefined && !rejectedKeys.has(publicKey),
+        )
+        .map(({ publicKey }) => publicKey);
       return {
         managed: managedCount,
         unmanaged: live.length - managedCount,
         rejected: rejectedPeers.length,
+        withoutPsk: withoutPskPeers.length,
+        withoutPskPeers,
         rejectedPeers,
       };
     });
