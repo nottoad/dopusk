@@ -1,5 +1,7 @@
 import type { OwnerPerson } from "@dopusk/contract";
+import { PreviewCard, Tag } from "@dopusk/ui";
 import { useI18n } from "../../lib/i18n";
+import { isInheritedOnlyOwner } from "../catalog/owners";
 import { type EntityLinkViewer, PersonLink, ResourceLink } from "../links";
 
 export function OwnerNames({
@@ -19,12 +21,35 @@ export function OwnerNames({
     <span className="row gap-ui-8 min-w-0 flex-wrap">
       <PersonLink person={first} viewer={viewer} variant="cell" avatarSize={24} />
       {others.length > 0 ? (
-        <ResourceLink
-          resource={{ id: resourceId, name: t("common.morePeople", { count: others.length }) }}
-          viewer={viewer}
-          variant="inline"
-          className="sm"
-        />
+        <PreviewCard
+          trigger={
+            <ResourceLink
+              resource={{ id: resourceId, name: t("common.morePeople", { count: others.length }) }}
+              viewer={viewer}
+              variant="inline"
+              className="sm"
+              hideTitle
+            />
+          }
+        >
+          <div className="preview-card-head sm">{t("catalog.colOwners")}</div>
+          <ul className="preview-card-list">
+            {owners.map((owner) => (
+              <li key={owner.id} className="preview-card-item">
+                <PersonLink
+                  person={owner}
+                  viewer={viewer}
+                  variant="cell"
+                  avatarSize={24}
+                  showLogin
+                />
+                {isInheritedOnlyOwner(owner) ? (
+                  <Tag>{t("catalogAdmin.form.inheritedFromSystem")}</Tag>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </PreviewCard>
       ) : null}
     </span>
   );

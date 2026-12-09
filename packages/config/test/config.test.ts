@@ -55,6 +55,35 @@ systems:
 
 const tempDirs: string[] = [];
 
+const GITHUB_PROVIDER_YAML = `
+    - id: github
+      name: GitHub
+      type: github
+      clientId: github-sign-in-client
+      clientSecretEnv: DOPUSK_GITHUB_OAUTH_SECRET`;
+
+const withGithubProvider = (yaml: string, extra = ""): string =>
+  yaml.replace(
+    "  identitySystem: keycloak",
+    `${GITHUB_PROVIDER_YAML}${extra}\n  identitySystem: keycloak`,
+  );
+
+const GITHUB_SYSTEM_YAML = `
+  - code: github
+    name: GitHub
+    type: github
+    connection:
+      org: example
+    secrets:
+      privateKeyEnv: DOPUSK_GITHUB_KEY
+`;
+
+function firstOidcProvider(config: ReturnType<typeof loadConfig>) {
+  const provider = config.auth.providers[0];
+  if (provider?.type !== "oidc") throw new Error("Expected the first provider to be OIDC");
+  return provider;
+}
+
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "dopusk-config-test-"));
   tempDirs.push(dir);
@@ -111,7 +140,7 @@ describe("packages/config", () => {
     expect(valid.env).toBe("production");
     expect(valid.auth.sessionLifetime).toBe(12 * 60 * 60 * 1000);
     expect(valid.auth.providers[0]?.id).toBe("keycloak");
-    expect(valid.auth.providers[0]?.hostedDomain).toBeUndefined();
+    expect(firstOidcProvider(valid).hostedDomain).toBeUndefined();
     expect(valid.auth.providers[0]?.scopes).toEqual(["openid", "profile", "email"]);
     expect(valid.systems[1]?.reconcileCeiling).toBe("observe");
     expect(valid.observability.metricsPort).toBe(DEFAULT_METRICS_PORT);
@@ -214,6 +243,31 @@ describe("packages/config", () => {
     );
     expect(workerCfg.secrets.connectors.gitlab?.tokenEnv).toBe(connectorSecretValue);
     expect(workerCfg.secrets.sessionSecret).toBeUndefined();
+  });
+
+  it("resolves the Sentry auth token for the worker only", () => {
+    const yaml = `${BASE_YAML}
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN`;
+    const env = {
+      DOPUSK_DATABASE_URL: "postgres://user:db-secret-value@localhost/dopusk",
+      DOPUSK_AUTH_SECRET: "session-secret-value",
+      DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret-value",
+      DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret-value",
+      GITLAB_ADMIN_TOKEN: "gl-secret-value",
+      DOPUSK_SENTRY_TOKEN: "sentry-token-value",
+    };
+
+    expect(loadConfig(env, { yaml, profile: "worker" }).secrets.connectors.sentry).toEqual({
+      tokenEnv: "sentry-token-value",
+    });
+    expect(loadConfig(env, { yaml, profile: "api" }).secrets.connectors).toEqual({});
   });
 
   it("rejects secret-like keys in systems[].connection regardless of casing and allows neutral keys", () => {
@@ -1159,7 +1213,7 @@ describe("strict config keys and schedule intervals", () => {
         ),
       },
     );
-    expect(withRequire.auth.providers[0]?.require).toEqual({
+    expect(firstOidcProvider(withRequire).require).toEqual({
       claim: "groups_direct",
       anyOf: ["platform/dopusk", "platform/ops"],
     });
@@ -1211,6 +1265,168 @@ describe("strict config keys and schedule intervals", () => {
         ),
       ).toThrow(expectedPath);
     }
+  });
+
+  it("loads a GitHub sign-in provider with its defaults and emailTrust fixed to never", () => {
+    const cfg = loadConfig({}, { yaml: withGithubProvider(BASE_YAML) });
+    expect(cfg.auth.providers[1]).toEqual({
+      id: "github",
+      name: "GitHub",
+      type: "github",
+      clientId: "github-sign-in-client",
+      clientSecretEnv: "DOPUSK_GITHUB_OAUTH_SECRET",
+      baseUrl: "https://api.github.com",
+      emailTrust: "never",
+      scopes: ["read:org", "user:email"],
+    });
+
+    const explicit = loadConfig(
+      {},
+      {
+        yaml: withGithubProvider(
+          BASE_YAML,
+          "\n      emailTrust: never\n      baseUrl: https://ghe.example.test/api/v3\n      scopes: [read:org]",
+        ),
+      },
+    );
+    expect(explicit.auth.providers[1]).toMatchObject({
+      baseUrl: "https://ghe.example.test/api/v3",
+      emailTrust: "never",
+      scopes: ["read:org"],
+    });
+
+    // The sign-in module joins request paths onto the address, so it arrives without slashes.
+    const slashed = loadConfig(
+      {},
+      {
+        yaml: withGithubProvider(BASE_YAML, "\n      baseUrl: https://ghe.example.test/api/v3///"),
+      },
+    );
+    expect(slashed.auth.providers[1]).toMatchObject({
+      baseUrl: "https://ghe.example.test/api/v3",
+    });
+
+    expect(() =>
+      loadConfig({}, { yaml: withGithubProvider(BASE_YAML, "\n      scopes: []") }),
+    ).toThrow(/auth\.providers\.1\.scopes/);
+  });
+
+  it("rejects any GitHub emailTrust other than never", () => {
+    for (const value of ["claim", "always", "verified"]) {
+      expect(() =>
+        loadConfig({}, { yaml: withGithubProvider(BASE_YAML, `\n      emailTrust: ${value}`) }),
+      ).toThrow(/auth\.providers\.1\.emailTrust/);
+    }
+  });
+
+  it("keeps OIDC-only and GitHub-only provider keys apart", () => {
+    expect(() =>
+      loadConfig({}, { yaml: withGithubProvider(BASE_YAML, "\n      issuer: https://github.com") }),
+    ).toThrow(/auth\.providers\.1.*issuer/);
+    expect(() =>
+      loadConfig(
+        {},
+        { yaml: withGithubProvider(BASE_YAML, "\n      require: { claim: groups, anyOf: [ops] }") },
+      ),
+    ).toThrow(/auth\.providers\.1.*claim/);
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            "      system: keycloak\n      baseUrl: https://api.github.com",
+          ),
+        },
+      ),
+    ).toThrow(/auth\.providers\.0.*baseUrl/);
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: BASE_YAML.replace(
+            "      system: keycloak",
+            "      system: keycloak\n      require: { org: example }",
+          ),
+        },
+      ),
+    ).toThrow(/auth\.providers\.0.*org/);
+  });
+
+  it("validates GitHub require.org and require.teams", () => {
+    const load = (require: string) =>
+      loadConfig({}, { yaml: withGithubProvider(BASE_YAML, `\n      require: ${require}`) }).auth
+        .providers[1];
+
+    expect(load("{ org: Example-Org }")).toMatchObject({ require: { org: "example-org" } });
+    expect(load("{ teams: [Acme/Platform] }")).toMatchObject({
+      require: { teams: [{ org: "acme", slug: "platform" }] },
+    });
+    expect(load("{ org: example, teams: [Platform, other-ops/DevOps_Tools] }")).toMatchObject({
+      require: {
+        org: "example",
+        teams: [{ slug: "platform" }, { org: "other-ops", slug: "devops_tools" }],
+      },
+    });
+
+    const invalidCases: Array<[string, RegExp]> = [
+      ["{}", /auth\.providers\.1\.require\.org/],
+      ["{ teams: [] }", /auth\.providers\.1\.require\.(org|teams)/],
+      ["{ teams: [Platform] }", /auth\.providers\.1\.require\.teams\.0/],
+      ["{ teams: [platform, DevOps] }", /auth\.providers\.1\.require\.teams\.0/],
+      ["{ org: example, teams: [] }", /auth\.providers\.1\.require\.teams/],
+      ["{ org: example, teams: [acme/platform/tools] }", /auth\.providers\.1\.require\.teams\.0/],
+      ["{ org: example, teams: ['acme/'] }", /auth\.providers\.1\.require\.teams\.0/],
+      ["{ org: example, teams: [123] }", /auth\.providers\.1\.require\.teams\.0/],
+      ["{ org: 'Example Org' }", /auth\.providers\.1\.require\.org/],
+      ["{ org: -example- }", /auth\.providers\.1\.require\.org/],
+      ["{ org: example, claim: groups }", /auth\.providers\.1\.require.*claim/],
+    ];
+    for (const [require, expectedPath] of invalidCases) {
+      expect(() => load(require)).toThrow(expectedPath);
+    }
+  });
+
+  it("binds a GitHub provider to a configured system and resolves its client secret for the api only", () => {
+    expect(() =>
+      loadConfig({}, { yaml: withGithubProvider(BASE_YAML, "\n      system: github") }),
+    ).toThrow(/auth\.providers\.1\.system/);
+    expect(
+      loadConfig(
+        {},
+        { yaml: withGithubProvider(`${BASE_YAML}${GITHUB_SYSTEM_YAML}`, "\n      system: github") },
+      ).auth.providers[1],
+    ).toMatchObject({ system: "github" });
+
+    const yaml = withGithubProvider(BASE_YAML);
+    const apiEnv = {
+      DOPUSK_DATABASE_URL: "postgres://user:db-secret-value@localhost/dopusk",
+      DOPUSK_AUTH_SECRET: "session-secret-value",
+      DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret-value",
+    };
+    expect(() => loadConfig(apiEnv, { yaml, profile: "api" })).toThrow(
+      /auth\.providers\.1\.clientSecretEnv/,
+    );
+    const apiCfg = loadConfig(
+      { ...apiEnv, DOPUSK_GITHUB_OAUTH_SECRET: "github-oauth-secret-value" },
+      { yaml, profile: "api" },
+    );
+    expect(apiCfg.secrets.oidcClientSecrets).toEqual({
+      keycloak: "oidc-secret-value",
+      github: "github-oauth-secret-value",
+    });
+
+    const workerCfg = loadConfig(
+      {
+        DOPUSK_DATABASE_URL: "postgres://user:db-secret-value@localhost/dopusk",
+        DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret-value",
+        GITLAB_ADMIN_TOKEN: "glpat-connector-token",
+        DOPUSK_GITHUB_OAUTH_SECRET: "github-oauth-secret-value",
+      },
+      { yaml, profile: "worker", warn: () => {} },
+    );
+    expect(workerCfg.secrets.oidcClientSecrets).toBeUndefined();
+    expect(workerCfg.secrets.sessionSecret).toBeUndefined();
   });
 
   it("loads and redacts PostgreSQL AWS RDS IAM secrets without breaking plain PostgreSQL configs", () => {
@@ -1311,5 +1527,78 @@ describe("strict config keys and schedule intervals", () => {
         },
       ),
     ).toThrow(/systems\.2\.connection\.auth\.awsSecretAccessKey/);
+  });
+
+  it("loads and redacts PostgreSQL Yandex MDB secrets and rejects inline secrets", () => {
+    const saKeyJson = JSON.stringify({
+      id: "aje11111111111111111",
+      service_account_id: "aje22222222222222222",
+      private_key: "yandex-mdb-private-key-secret-value",
+    });
+    const pgUrl = "postgresql://dopusk_conn:pg-secret@example.com:6432/app";
+
+    const yamlWithYandexMdb = `${BASE_YAML}
+  - code: pg-mdb
+    name: Yandex MDB PG
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+    secrets:
+      urlEnv: PG_MDB_URL
+      yandexSaKeyJsonEnv: PG_MDB_SA_KEY_JSON`;
+
+    const loaded = loadConfig(
+      {
+        DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+        DOPUSK_AUTH_SECRET: "auth-secret-32-chars-minimum-value",
+        DOPUSK_OIDC_CLIENT_SECRET: "oidc-secret",
+        DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+        GITLAB_ADMIN_TOKEN: "gl-secret",
+        PG_MDB_URL: pgUrl,
+        PG_MDB_SA_KEY_JSON: saKeyJson,
+      },
+      { profile: "worker", yaml: yamlWithYandexMdb },
+    );
+
+    expect(loaded.secrets.connectors["pg-mdb"]).toEqual({
+      urlEnv: pgUrl,
+      yandexSaKeyJsonEnv: saKeyJson,
+    });
+    const secretValues = getConfigSecretValues(loaded);
+    expect(secretValues).toContain(saKeyJson);
+    expect(secretValues).toContain(pgUrl);
+
+    const printed = formatConfigForPrint(loaded);
+    expect(printed).not.toContain(saKeyJson);
+    expect(printed).not.toContain("yandex-mdb-private-key-secret-value");
+    expect(printed).not.toContain(pgUrl);
+
+    expect(() =>
+      loadConfig(
+        {
+          DOPUSK_DATABASE_URL: "postgres://user:db-pass@localhost/dopusk",
+          DOPUSK_KEYCLOAK_CLIENT_SECRET: "kc-secret",
+          GITLAB_ADMIN_TOKEN: "gl-secret",
+          PG_MDB_URL: pgUrl,
+        },
+        { profile: "worker", yaml: yamlWithYandexMdb },
+      ),
+    ).toThrow(/PG_MDB_SA_KEY_JSON/);
+
+    expect(() =>
+      loadConfig(
+        {},
+        {
+          yaml: yamlWithYandexMdb.replace(
+            "        clusterId: c9q1234567890abcdef0",
+            "        clusterId: c9q1234567890abcdef0\n        privateKey: raw-secret",
+          ),
+        },
+      ),
+    ).toThrow(/systems\.2\.connection\.auth\.privateKey/);
   });
 });

@@ -732,13 +732,14 @@ export function checkLayers(rootDir: string = process.cwd()): string[] {
         }
       }
 
-      // Check @dopusk/api has no outbound network clients in src/
+      // Check @dopusk/api has no outbound network clients in src/; only the sign-in module
+      // reaches the identity provider, and only with fetch.
       if (ws.name === "@dopusk/api" && inSrc) {
-        if (
-          /(?:^|[^.\w$])fetch\b(?!\s*:)|\bglobalThis\s*\.\s*fetch\b|\bWebSocket\b|\bBun\s*\.\s*connect\b/.test(
-            strippedCode,
-          )
-        ) {
+        const usesFetch = /(?:^|[^.\w$])fetch\b(?!\s*:)|\bglobalThis\s*\.\s*fetch\b/.test(
+          strippedCode,
+        );
+        const usesOtherClient = /\bWebSocket\b|\bBun\s*\.\s*connect\b/.test(strippedCode);
+        if (usesOtherClient || (usesFetch && relPkg !== "src/auth.ts")) {
           errors.push(`${relRoot}: outbound network call is forbidden in @dopusk/api`);
         }
       }

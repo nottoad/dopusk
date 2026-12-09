@@ -1,6 +1,7 @@
 import type { TranslationKey } from "./en";
 
 import { app } from "./ru/app";
+import { applications } from "./ru/applications";
 import { approvals } from "./ru/approvals";
 import { audit } from "./ru/audit";
 import { auth } from "./ru/auth";
@@ -41,6 +42,7 @@ import { vpn } from "./ru/vpn";
 
 export const ru = {
   ...app,
+  ...applications,
   ...approvals,
   ...audit,
   ...auth,

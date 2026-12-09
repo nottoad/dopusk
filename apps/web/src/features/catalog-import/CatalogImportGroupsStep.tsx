@@ -10,6 +10,7 @@ import { formatNumber, selectPlural } from "@dopusk/i18n";
 import {
   Button,
   Checkbox,
+  ChevronDownIcon,
   EmptyState,
   GroupHeader,
   Panel,
@@ -665,10 +666,14 @@ function GroupsStepInner({
     const currentLevel = resolveAccessLevel(item, levels, accessLevels);
     return (
       <div className="col gap-ui-4 min-w-0 flex-1">
-        <div className="fld c min-w-0">
+        <div className="fld c fld-select min-w-0">
           <select
-            className="w-full"
             aria-label={t("catalogImport.step1.accessLevelAria", { name: item.name })}
+            title={
+              currentLevel
+                ? importAccessLevelLabel(currentLevel, selectedSystem?.type, t)
+                : t("catalogImport.step1.chooseAccessLevel")
+            }
             value={currentLevel}
             disabled={isSubmitting}
             onChange={(event) => {
@@ -685,6 +690,9 @@ function GroupsStepInner({
               </option>
             ))}
           </select>
+          <span className="fld-select-icon" aria-hidden="true">
+            <ChevronDownIcon />
+          </span>
         </div>
         {item.suggestionReason ? renderGroupSuggestionReason(item.suggestionReason, t) : null}
       </div>
@@ -700,10 +708,14 @@ function GroupsStepInner({
     const maxOptions = levels.slice(Math.max(0, defaultIndex));
     const currentMax = resolveMaxAccessLevel(item.path, levels, currentLevel, maxAccessLevels);
     return (
-      <div className="fld c min-w-0 flex-1">
+      <div className="fld c fld-select min-w-0 flex-1">
         <select
-          className="w-full"
           aria-label={t("catalogImport.step1.maxAccessLevelAria", { name: item.name })}
+          title={
+            currentMax
+              ? importAccessLevelLabel(currentMax, selectedSystem?.type, t)
+              : t("common.defaultAccessLevelOnly")
+          }
           value={currentMax}
           disabled={isSubmitting}
           onChange={(event) => {
@@ -720,6 +732,9 @@ function GroupsStepInner({
             </option>
           ))}
         </select>
+        <span className="fld-select-icon" aria-hidden="true">
+          <ChevronDownIcon />
+        </span>
       </div>
     );
   };
@@ -928,7 +943,8 @@ function GroupsStepInner({
   const memberLabels = new Map<string, string>(memberColumns);
   const columnClass = (id: string) => {
     if (memberLabels.has(id)) return hasTree ? "num col-fit" : "num col-p-low";
-    if (id === "roles" && !showAccessLevels) return "col-p-med";
+    if (id === "roles") return showAccessLevels ? "import-level-col" : "col-p-med";
+    if (id === "maxAccessLevel") return "import-max-level-col";
     if (id === "group") return "col-main";
   };
 
@@ -1060,10 +1076,11 @@ function GroupsStepInner({
                 size={24}
               />
             ) : null}
-            <div className="fld c w-auto">
+            <div className="fld c fld-select w-auto">
               <select
                 id="catalog-import-system"
                 aria-label={t("catalogAdmin.filterSystemAria")}
+                title={selectedSystem?.name}
                 value={selectedSystemCode}
                 onChange={(e) =>
                   onSearchChange({
@@ -1079,6 +1096,9 @@ function GroupsStepInner({
                   </option>
                 ))}
               </select>
+              <span className="fld-select-icon" aria-hidden="true">
+                <ChevronDownIcon />
+              </span>
             </div>
           </div>
 

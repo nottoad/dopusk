@@ -11,7 +11,7 @@ request → approval → automatic grant → expiry or extension → revocation 
 <img alt="The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, reconciliation" src="docs/screens/readme/dial-en-light.svg#gh-light-mode-only" width="560">
 <img alt="The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, reconciliation" src="docs/screens/readme/dial-en-dark.svg#gh-dark-mode-only" width="560">
 
-English · [Русский](README.ru.md) · [简体中文](README.zh.md)
+English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [日本語](README.ja.md)
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
@@ -46,7 +46,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 ## Features
 
 - **Home** — open work tools from active grants with links in one launcher, pin frequent tiles in the browser and jump to waiting approvals or expiring access from **Now**.
-- **Access catalog & requests** — systems, owners, tags, approval classes, coverage links and expiry rules in one place; add multiple items to a request, for yourself or someone else.
+- **Access catalog & requests** — systems, owners, applications, tags, approval classes, coverage links and expiry rules in one place; add multiple items to a request, for yourself or someone else.
 - **Approvals & auto-approval** — one or two steps with separation of duties and email or messenger notifications; optionally auto-approve step one when an owner requests their standard item for someone else.
 - **Expiry & revocation** — extension reminders, early give-up and grant level changes; expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`, while onboarding and offboarding run in one flow.
 - **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.
@@ -57,11 +57,11 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 
 ## Connectors
 
-Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. OIDC sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [Installation](docs/INSTALL.md)).
+Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. Sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer, and GitHub through OAuth ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md), [Installation](docs/INSTALL.md)). A person links a further sign-in method from the profile; the last one is never unlinked.
 
 - **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
 - **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
-- **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import.
+- **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import; OAuth sign-in for teams that live in GitHub.
 - **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
 - **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked.
 - **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
@@ -77,7 +77,7 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 
 | Process | Responsibility |
 |---|---|
-| `dopusk api` | HTTP API, OIDC sign-in, serves the web panel |
+| `dopusk api` | HTTP API, OIDC and GitHub sign-in, serves the web panel |
 | `dopusk worker` | job queue, schedules, reconciler, notifications, connector calls |
 | `dopusk migrate` | migrations, queues, first administrator |
 | `dopusk admin` | break-glass commands |
@@ -85,7 +85,7 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 ```
  browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                      │                                 └──────> notifications (email, messenger)
-                     └─OIDC──> IdP (sign-in only)
+                     └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api` and `worker` talk only through the database.
@@ -101,7 +101,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Runtime | Bun, TypeScript, Bun workspaces |
 | API | Elysia + Eden Treaty, zod |
 | Data | PostgreSQL, Kysely, pg-boss |
-| Auth | better-auth (OIDC, admin plugin) |
+| Auth | better-auth (OIDC and GitHub OAuth, admin plugin) |
 | Web | React, Vite, TanStack Router / Query / Form / Table, Base UI, Tailwind CSS |
 | Observability | LogTape, OpenTelemetry, Prometheus metrics |
 | Delivery | container image on GHCR, Helm chart, Docker Compose |
@@ -173,7 +173,7 @@ Full documentation index by audience: [docs/README.md](docs/README.md).
 | [STACK.md](docs/STACK.md) | stack and pinned versions |
 | [TESTING.md](docs/TESTING.md) | test policy and minimum automated test scope |
 | [UI.md](docs/UI.md) | web panel tokens, surfaces, components, page templates, screen behavior, graphics |
-| [apps/site/](apps/site/README.md) | landing page `dopusk.dev`: static English, Russian and Simplified Chinese pages on the panel styles |
+| [apps/site/](apps/site/README.md) | landing page `dopusk.dev`: static English, Russian, Simplified Chinese and Japanese pages on the panel styles |
 | [apps/telemetry/](apps/telemetry/README.md) | usage report receiver, retention, local tests and deployment |
 | [WRITING.md](docs/WRITING.md) | interface copy rules, templates, reason catalog, and RU → EN term table |
 | [design/logo/](docs/design/logo/README.md) | dopusk wordmark and sign assets |

@@ -30,6 +30,13 @@ const routes = {
   "/systems/$code": "/systems/keycloak",
 } satisfies Record<Exclude<FileRouteTypes["to"], "/__kit" | "/login">, string>;
 
+// Screens that live in a tab of a route rather than in a route of their own.
+const tabRoutes = {
+  "/catalog?tab=applications": "/catalog?tab=applications",
+} as const;
+
+const checkedRoutes: string[] = [...Object.values(routes), ...Object.values(tabRoutes)];
+
 async function openDemoPage(
   page: Page,
   path: string,
@@ -192,7 +199,7 @@ async function measureSummaryGeometry(page: Page, width: number) {
 }
 
 for (const width of [360, 768, 1280]) {
-  for (const path of Object.values(routes)) {
+  for (const path of checkedRoutes) {
     if (width === 768 && path !== "/admin/settings") continue;
     test(`${width}px ${path}`, async ({ page }) => {
       await openDemoPage(page, path, width);
@@ -495,10 +502,28 @@ for (const [locale, catalog] of [
         page,
       }) => {
         await openDemoPage(page, "/access", width, catalog);
-        await page
-          .getByRole("button", { name: catalog["myAccess.level.action"], exact: true })
-          .first()
-          .click();
+        const menuTriggers = page.locator(
+          'main table.tbl tbody tr:not(.grp-row) td.act button[aria-haspopup="menu"]',
+        );
+        const triggerCount = await menuTriggers.count();
+        let opened = false;
+        for (let i = 0; i < triggerCount; i += 1) {
+          await menuTriggers.nth(i).click();
+          const menu = page.getByRole("menu");
+          await expect(menu).toBeVisible();
+          const item = menu.getByRole("menuitem", {
+            name: catalog["myAccess.level.action"],
+            exact: true,
+          });
+          if ((await item.count()) > 0) {
+            await item.click();
+            opened = true;
+            break;
+          }
+          await page.keyboard.press("Escape");
+          await expect(menu).toBeHidden();
+        }
+        expect(opened).toBe(true);
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByRole("combobox")).toBeVisible();
         await expect(

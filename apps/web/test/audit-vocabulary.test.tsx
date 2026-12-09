@@ -57,7 +57,11 @@ const BACKEND_AUDIT_ACTIONS = [
   "admin.bootstrapped",
   "cli.command",
   "admin.sign_in",
+  "admin.login_link_issued",
+  "admin.login_link_used",
+  "admin.login_link_failed",
   "auth_account.linked",
+  "auth_account.unlinked",
   "import.applied",
   "external_account.linked",
   "external_account.unlinked",
@@ -70,6 +74,10 @@ const BACKEND_AUDIT_ACTIONS = [
   "connector.service_account",
   "ssh_certificate.issued",
   "vpn_profile.issued",
+  "application.created",
+  "application.updated",
+  "application.deleted",
+  "application.assigned",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -86,6 +94,7 @@ const BACKEND_OBJECT_TYPES = [
   "cli",
   "ssh_certificate",
   "vpn_device",
+  "application",
 ] as const;
 
 const LOCALES: readonly Locale[] = ["ru", "en"];

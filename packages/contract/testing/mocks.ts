@@ -21,10 +21,14 @@ import {
   createAdminSettingsResponse,
   createAdminSystemSummary,
   createAdminUser,
+  createApplicationDetail,
+  createApplicationSummary,
   createApprovalsListResponse,
   createAuditEvent,
+  createAuthProvidersResponse,
   createCatalogDetail,
   createCatalogItem,
+  createConnectSignInMethodResponse,
   createDecidedApprovalItem,
   createDeleteEntitlementResponse,
   createDriftAcceptResponse,
@@ -59,6 +63,9 @@ import {
   createSecondPersonSummary,
   createSetupCompletion,
   createSetupState,
+  createSignInMethod,
+  createSignInMethodsResponse,
+  createSignInMethodUnlinkResponse,
   createSnapshotObject,
   createSystemObjectsResponse,
   createSystemOwnersResponse,
@@ -67,6 +74,7 @@ import {
   createTaskResponse,
   createUpdateAdminSettingsResponse,
   createUserSession,
+  MOCK_APPLICATION_ID,
   MOCK_NOW,
 } from "./factories";
 
@@ -93,6 +101,8 @@ export interface ContractMockController {
 }
 
 const DEFAULT_TASK_POLL_SEQUENCE: readonly OutboxStatus[] = ["queued", "done"];
+const SECOND_APPLICATION_ID = "00000000-0000-4000-8000-000000000082";
+const CREATED_APPLICATION_ID = "00000000-0000-4000-8000-000000000083";
 const SSH_CA_PUBLIC_KEY =
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICPvTsncn4W5IrbtklgZR25SzHG5mOFy7Ldr9ahTNEp1";
 
@@ -166,6 +176,11 @@ function conflictReasonFor(routeKey: RouteKey): RejectionReason {
     case "adminUsers.ban":
     case "people.offboard":
       return "last_admin";
+    case "me.connectSignInMethod":
+      return "sign_in_method_in_use";
+    case "me.unlinkSignInMethod":
+    case "people.unlinkSignInMethod":
+      return "last_sign_in_method";
     default:
       return "stale_revision";
   }
@@ -250,7 +265,12 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
 
     "auth.providers": http.get(url("auth.providers"), () => {
       const err = maybeScenarioError("auth.providers");
-      return err ?? HttpResponse.json({ providers: [{ id: "mock-oidc", name: "Demo" }] });
+      return err ?? HttpResponse.json(createAuthProvidersResponse());
+    }),
+
+    "auth.redeemLoginLink": http.post(url("auth.redeemLoginLink"), () => {
+      const err = maybeScenarioError("auth.redeemLoginLink");
+      return err ?? HttpResponse.json({ ok: true as const });
     }),
 
     "auth.handler": http.all(url("auth.handler"), () => {
@@ -289,6 +309,24 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
     "me.revokeOtherSessions": http.post(url("me.revokeOtherSessions"), () => {
       const err = maybeScenarioError("me.revokeOtherSessions");
       return err ?? HttpResponse.json(createRevokeSessionsResponse());
+    }),
+    "me.signInMethods": http.get(url("me.signInMethods"), () => {
+      const err = maybeScenarioError("me.signInMethods");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodsResponse(getScenario() === "empty" ? { items: [] } : {}),
+      );
+    }),
+    "me.connectSignInMethod": http.post(url("me.connectSignInMethod"), () => {
+      const err = maybeScenarioError("me.connectSignInMethod");
+      return err ?? HttpResponse.json(createConnectSignInMethodResponse());
+    }),
+    "me.unlinkSignInMethod": http.delete(url("me.unlinkSignInMethod"), ({ params }) => {
+      const err = maybeScenarioError("me.unlinkSignInMethod");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodUnlinkResponse({ id: parseStringParam(params.id, "account-1") }),
+      );
     }),
 
     "tasks.get": http.get(url("tasks.get"), ({ params }) => {
@@ -382,6 +420,14 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       url("catalog.tags"),
       () => maybeScenarioError("catalog.tags") ?? HttpResponse.json({ items: [] }),
     ),
+
+    "catalog.applications": http.get(url("catalog.applications"), () => {
+      const err = maybeScenarioError("catalog.applications");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createApplicationSummary()],
+      });
+    }),
 
     "catalog.get": http.get(url("catalog.get"), ({ params }) => {
       const err = maybeScenarioError("catalog.get");
@@ -500,6 +546,149 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json({
         entitlementId,
         covers: { includes: [], includedIn: [], removed: [] },
+      });
+    }),
+
+    "applications.list": http.get(url("applications.list"), ({ request }) => {
+      const err = maybeScenarioError("applications.list");
+      if (err) return err;
+      if (getScenario() === "empty") {
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }
+      const queryFilter = new URL(request.url).searchParams.get("q")?.toLowerCase();
+      const items = [
+        createApplicationDetail(),
+        createApplicationDetail({
+          id: SECOND_APPLICATION_ID,
+          slug: "billing",
+          name: "Billing",
+          description: undefined,
+          entitlementsCount: 0,
+        }),
+      ].filter(
+        (item) =>
+          !queryFilter ||
+          [item.name, item.slug, item.description ?? ""].some((field) =>
+            field.toLowerCase().includes(queryFilter),
+          ),
+      );
+      return HttpResponse.json({ items, nextCursor: null });
+    }),
+
+    "applications.match": http.get(url("applications.match"), ({ request }) => {
+      const err = maybeScenarioError("applications.match");
+      if (err) return err;
+      const params = new URL(request.url).searchParams;
+      const known = [params.get("name") ?? "", params.get("path") ?? ""].some((value) =>
+        value.toLowerCase().includes("grafana"),
+      );
+      return HttpResponse.json({
+        application: known && getScenario() !== "empty" ? createApplicationSummary() : null,
+      });
+    }),
+
+    "applications.create": http.post(url("applications.create"), async ({ request }) => {
+      const err = maybeScenarioError("applications.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      const name = typeof body.name === "string" && body.name.length > 0 ? body.name : "Grafana";
+      return HttpResponse.json(
+        createApplicationDetail({
+          id: CREATED_APPLICATION_ID,
+          slug: typeof body.slug === "string" && body.slug.length > 0 ? body.slug : "grafana",
+          name,
+          mark: typeof body.mark === "string" ? body.mark : null,
+          description: typeof body.description === "string" ? body.description : undefined,
+          entitlementsCount: 0,
+        }),
+        { status: 201 },
+      );
+    }),
+
+    "applications.get": http.get(url("applications.get"), ({ params }) => {
+      const err = maybeScenarioError("applications.get");
+      if (err) return err;
+      const id = parseStringParam(params.id, MOCK_APPLICATION_ID);
+      if (id !== MOCK_APPLICATION_ID && id !== SECOND_APPLICATION_ID) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      return HttpResponse.json(
+        id === SECOND_APPLICATION_ID
+          ? createApplicationDetail({
+              id,
+              slug: "billing",
+              name: "Billing",
+              description: undefined,
+              entitlementsCount: 0,
+            })
+          : createApplicationDetail(),
+      );
+    }),
+
+    "applications.update": http.patch(url("applications.update"), async ({ params, request }) => {
+      const err = maybeScenarioError("applications.update");
+      if (err) return err;
+      const id = parseStringParam(params.id, MOCK_APPLICATION_ID);
+      if (id !== MOCK_APPLICATION_ID && id !== SECOND_APPLICATION_ID) {
+        return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+      }
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        createApplicationDetail({
+          id,
+          ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.mark === "string"
+            ? { mark: body.mark }
+            : body.mark === null
+              ? { mark: null }
+              : {}),
+          ...(typeof body.description === "string"
+            ? { description: body.description }
+            : body.description === null
+              ? { description: undefined }
+              : {}),
+        }),
+      );
+    }),
+
+    "applications.assign": http.post(url("applications.assign"), async ({ request }) => {
+      const err = maybeScenarioError("applications.assign");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      const entitlementIds = Array.isArray(body.entitlementIds)
+        ? body.entitlementIds.filter((id): id is number => typeof id === "number")
+        : [];
+      return HttpResponse.json({
+        entitlementIds,
+        applicationId: typeof body.applicationId === "string" ? body.applicationId : null,
+        changed: entitlementIds.length,
+      });
+    }),
+
+    "adminEntitlements.setApplication": http.put(
+      url("adminEntitlements.setApplication"),
+      async ({ params, request }) => {
+        const err = maybeScenarioError("adminEntitlements.setApplication");
+        if (err) return err;
+        const entitlementId = parsePositiveParam(params.id, 10);
+        const body = await readJsonRecord(request);
+        return HttpResponse.json({
+          entitlementIds: [entitlementId],
+          applicationId: typeof body.applicationId === "string" ? body.applicationId : null,
+          changed: 1,
+        });
+      },
+    ),
+
+    "applications.delete": http.delete(url("applications.delete"), ({ params }) => {
+      const err = maybeScenarioError("applications.delete");
+      if (err) return err;
+      const id = parseStringParam(params.id, SECOND_APPLICATION_ID);
+      return HttpResponse.json({
+        deleted: true as const,
+        id,
+        detachedEntitlements: id === MOCK_APPLICATION_ID ? 2 : 0,
       });
     }),
 
@@ -865,6 +1054,22 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       );
     }),
 
+    "people.signInMethods": http.get(url("people.signInMethods"), () => {
+      const err = maybeScenarioError("people.signInMethods");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodsResponse({ items: [createSignInMethod({ canUnlink: false })] }),
+      );
+    }),
+    "people.unlinkSignInMethod": http.delete(url("people.unlinkSignInMethod"), ({ params }) => {
+      const err = maybeScenarioError("people.unlinkSignInMethod");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodUnlinkResponse({
+          id: parseStringParam(params.accountId, "account-1"),
+        }),
+      );
+    }),
     "people.get": http.get(url("people.get"), ({ params }) => {
       const err = maybeScenarioError("people.get");
       if (err) return err;

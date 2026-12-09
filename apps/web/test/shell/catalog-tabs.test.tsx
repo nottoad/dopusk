@@ -57,12 +57,19 @@ function clickTab(name: string) {
 }
 
 it.each([
-  ["an admin", ADMIN, "Management", "Catalog management"],
-  ["a resource owner", OWNER, "My resources", "My resources"],
-])("gives %s a management tab on the catalog", async (_, me, manageTab, manageTitle) => {
+  // Only an administrator gets the application directory next to the management tab.
+  [
+    "an admin",
+    ADMIN,
+    "Management",
+    "Catalog management",
+    ["Request access", "Management", "Applications"],
+  ],
+  ["a resource owner", OWNER, "My resources", "My resources", ["Request access", "My resources"]],
+])("gives %s a management tab on the catalog", async (_, me, manageTab, manageTitle, tabs) => {
   const { router } = renderApp(me, "/catalog");
   expect(await pageTitle()).toBe("Access catalog");
-  expect(tabNames()).toEqual(["Request access", manageTab]);
+  expect(tabNames()).toEqual(tabs);
 
   clickTab(manageTab);
 

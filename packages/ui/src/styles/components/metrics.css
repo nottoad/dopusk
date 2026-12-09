@@ -1,0 +1,286 @@
+@layer components {
+  .mtr-overview {
+    border-bottom: var(--line-thin) solid var(--line);
+  }
+
+  .kpi {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--size-12);
+  }
+
+  .kpi-card {
+    min-width: 0;
+    padding: var(--size-12);
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4);
+  }
+
+  .kpi-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+  }
+
+  .kpi-card .sum-top {
+    min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .kpi-card .sum-u {
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .kpi-note {
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--ink2);
+  }
+
+  .kpi-delta {
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .kpi-progress {
+    height: var(--size-6);
+    border-radius: var(--size-3);
+    background: var(--line);
+    overflow: hidden;
+  }
+
+  .kpi-progress > i {
+    display: block;
+    width: var(--kpi-share);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--ink);
+  }
+
+  .mtr-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4) var(--size-16);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+  }
+
+  .mtr-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-6);
+  }
+
+  .mtr-legend b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .mtr-kind-extra {
+    background: var(--ink);
+  }
+
+  .mtr-kind-missing {
+    background: var(--field);
+  }
+
+  .mtr-kind-object {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--field) 0 var(--size-2),
+      transparent var(--size-2) var(--size-4)
+    );
+  }
+
+  .mtr-drift-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .mtr-drift {
+    --mtr-weeks: 1;
+    padding-top: var(--size-8);
+    min-width: calc(var(--mtr-weeks) * var(--size-24));
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--size-8);
+  }
+
+  .mtr-axis-y {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
+    height: var(--size-160);
+    margin-block: calc(var(--size-8) * -1);
+    font-size: var(--size-11);
+    line-height: var(--size-16);
+    color: var(--muted);
+  }
+
+  .mtr-plot {
+    position: relative;
+    height: var(--size-160);
+    display: flex;
+    align-items: stretch;
+    border-top: var(--line-thin) solid var(--line);
+    border-bottom: var(--line-thin) solid var(--line);
+  }
+
+  .mtr-grid-mid {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    border-top: var(--line-thin) dashed var(--line);
+  }
+
+  .mtr-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column-reverse;
+    padding-inline: var(--size-2);
+  }
+
+  .mtr-seg {
+    flex: none;
+    width: 100%;
+    height: var(--mtr-share);
+  }
+
+  .mtr-col > .mtr-seg:last-child {
+    border-radius: var(--size-2) var(--size-2) 0 0;
+  }
+
+  .mtr-axis-x {
+    grid-column: 2;
+    display: flex;
+    min-width: 0;
+    padding-top: var(--size-4);
+  }
+
+  /* A shown label may run into the empty cells beside it; the edge labels stay inside the plot. */
+  .mtr-week {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+  }
+
+  .mtr-week:first-child {
+    justify-content: flex-start;
+  }
+
+  .mtr-week:last-child {
+    justify-content: flex-end;
+  }
+
+  /* A box of the width of its text, so the chart can measure a label. */
+  .mtr-week-label {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .mtr-group {
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .mtr-dur {
+    display: grid;
+    grid-template-columns: var(--size-120) minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--size-8);
+  }
+
+  .mtr-dur-label {
+    min-width: 0;
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--ink2);
+    overflow-wrap: anywhere;
+  }
+
+  .mtr-track {
+    position: relative;
+    height: var(--size-12);
+    border-radius: var(--size-2);
+    background: var(--line);
+  }
+
+  .mtr-fill {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: var(--mtr-share);
+    border-radius: var(--size-2);
+  }
+
+  .mtr-fill.ink {
+    background: var(--ink);
+  }
+
+  .mtr-fill.field {
+    background: var(--field);
+  }
+
+  .mtr-mark {
+    position: absolute;
+    top: calc(var(--size-4) * -1);
+    bottom: calc(var(--size-4) * -1);
+    left: var(--mtr-share);
+    width: var(--line-strong);
+    margin-left: calc(var(--line-strong) * -1);
+    background: var(--muted);
+  }
+
+  .mtr-mark-sample {
+    flex: none;
+    width: var(--line-strong);
+    height: var(--size-12);
+    margin-inline-end: var(--size-2);
+    background: var(--muted);
+  }
+
+  .mtr-dur-value {
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--ink2);
+    white-space: nowrap;
+  }
+
+  @variant app-compact {
+    .kpi {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @variant app-mobile {
+    .kpi {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mtr-dur {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .mtr-dur-label {
+      grid-column: 1 / -1;
+    }
+  }
+}

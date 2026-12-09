@@ -38,6 +38,8 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_OIDC_CLIENT_SECRET: "api-catalog-read-oidc-secret-value",
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const TEST_YAML = `
 env: test
 app:
@@ -516,6 +518,7 @@ describe("Catalog reading, access cards and owners", () => {
       managedBy: "dopusk",
       approvalClass: "standard",
       approvalsRequired: 1,
+      location: { kind: "group", path: "alpha" },
       mine: { grantId: ids.user1AlphaGrant, expiresAt: "2027-03-01T00:00:00.000Z" },
     });
     expect(mine.items[1]).toMatchObject({
@@ -823,6 +826,7 @@ describe("Catalog reading, access cards and owners", () => {
       termPolicy: "class",
       approvalClass: "standard",
       approvalsRequired: 1,
+      location: { kind: "group", path: "alpha" },
       isRequestable: true,
       draft: false,
       managedBy: "dopusk",
@@ -1210,5 +1214,76 @@ describe("Catalog reading, access cards and owners", () => {
         revision: nextRevision,
       });
     }
+  });
+
+  it("carries the application of an access item and filters both catalog lists by it", async () => {
+    const applicationId = "7c2f9a41-3d5e-4b8a-9c61-2f0d8e5a7b31";
+    const application = {
+      id: applicationId,
+      slug: "observability",
+      name: "Observability",
+      mark: "3",
+    };
+    await db
+      .insertInto("application")
+      .values({ id: applicationId, slug: application.slug, name: application.name, mark: "3" })
+      .execute();
+    await db
+      .insertInto("application")
+      .values({ slug: "unused", name: "Unused application" })
+      .execute();
+    await db
+      .updateTable("entitlement")
+      .set({ application_id: applicationId })
+      .where("id", "=", String(ids.alpha))
+      .execute();
+
+    const catalog = (await list("")).items;
+    expect(catalog.find((item) => item.id === ids.alpha)?.application).toEqual(application);
+    expect(catalog.find((item) => item.id === ids.beta)).not.toHaveProperty("application");
+    const admin = (await adminList()).items;
+    expect(admin.find((item) => item.id === ids.alpha)?.application).toEqual(application);
+    expect(admin.find((item) => item.id === ids.gamma)).not.toHaveProperty("application");
+    const card = catalogDetailSchema.parse(
+      (await call("GET", `/api/catalog/${ids.alpha}`, "user1")).body,
+    );
+    expect(card.application).toEqual(application);
+    const record = adminEntitlementDetailSchema.parse(
+      (await call("GET", `/api/admin/entitlements/${ids.alpha}`, "admin")).body,
+    );
+    expect(record.application).toEqual(application);
+
+    const filter = `?applicationId=${applicationId}`;
+    expect((await list(filter)).items.map((item) => item.name)).toEqual(["Alpha Ops"]);
+    expect((await adminList(filter)).items.map((item) => item.name)).toEqual(["Alpha Ops"]);
+    const missing = "?applicationId=4c1f6a52-9b3d-4e7a-8f10-5d2c9b6e1a72";
+    expect((await list(missing)).items).toEqual([]);
+    expect((await adminList(missing)).items).toEqual([]);
+    for (const path of ["/api/catalog", "/api/admin/catalog"]) {
+      const response = await call("GET", `${path}?applicationId=not-a-uuid`, "admin");
+      expect(response.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(response.body).details).toMatchObject({
+        issues: [{ path: "applicationId", message: "invalid_application_id" }],
+      });
+      expect((await call("GET", `${path}?applicationId=`, "admin")).status).toBe(200);
+    }
+
+    for (const actor of ["user1", "entowner"]) {
+      expect(await call("GET", "/api/catalog/applications", actor)).toEqual({
+        status: 200,
+        body: {
+          items: [
+            application,
+            {
+              id: expect.stringMatching(UUID_RE),
+              slug: "unused",
+              name: "Unused application",
+              mark: null,
+            },
+          ],
+        },
+      });
+    }
+    expect((await call("GET", "/api/catalog/applications")).status).toBe(401);
   });
 });

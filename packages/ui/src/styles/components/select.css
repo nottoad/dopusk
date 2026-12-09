@@ -8,6 +8,9 @@
 
   .select-popup {
     min-width: var(--size-200);
+    /* Base UI gives the popup the height the viewport leaves around the trigger. */
+    max-height: var(--available-height);
+    overflow-y: auto;
     padding: var(--size-4);
     background: var(--raise);
     border: var(--line-thin) solid var(--line);

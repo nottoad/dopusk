@@ -19,6 +19,10 @@ import {
   POSTGRES_CONNECTOR_SCHEMA,
 } from "@dopusk/connector-postgres/schema";
 import {
+  createSentryConnectorSchema,
+  SENTRY_CONNECTOR_SCHEMA,
+} from "@dopusk/connector-sentry/schema";
+import {
   createSshCaConnectorSchema,
   SSH_CA_CONNECTOR_SCHEMA,
   SSH_CA_CONNECTOR_TYPE,
@@ -56,6 +60,10 @@ const registrations = new Map<string, SchemaRegistration>([
   [
     POSTGRES_CONNECTOR_SCHEMA.type,
     { schema: POSTGRES_CONNECTOR_SCHEMA, forConnection: createPostgresConnectorSchema },
+  ],
+  [
+    SENTRY_CONNECTOR_SCHEMA.type,
+    { schema: SENTRY_CONNECTOR_SCHEMA, forConnection: createSentryConnectorSchema },
   ],
   [
     SSH_CA_CONNECTOR_SCHEMA.type,

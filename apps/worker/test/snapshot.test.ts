@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import { createGitLabConnector } from "@dopusk/connector-gitlab";
+import { createGitLabStub } from "@dopusk/connector-gitlab/testing";
 import { createKeycloakConnector } from "@dopusk/connector-keycloak";
 import {
   type ConnectionCheck,
@@ -1300,5 +1301,140 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
     const listed = await listDrift(tdb.appDb, actor, { open: true, limit: 100 }, { config });
     const driftRow = listed.items.find((item) => item.id === Number(drift.id));
     expect(driftRow?.account?.sourceState).toBe("disabled_by_dopusk");
+  }, 30_000);
+
+  it("refresh_snapshot links a GitLab account by the login of an identity account when oidcUidField is login", async () => {
+    const gitlabStub = createGitLabStub({
+      groups: [],
+      projects: [],
+      users: [
+        {
+          id: 301,
+          username: "gl-by-login",
+          name: "GL By Login",
+          state: "active",
+          email: null,
+          identities: [{ provider: "keycloak", extern_uid: "snap.login" }],
+        },
+        {
+          id: 302,
+          username: "gl-by-subject",
+          name: "GL By Subject",
+          state: "active",
+          email: null,
+          identities: [{ provider: "keycloak", extern_uid: "subject-of-snap-login" }],
+        },
+      ],
+    });
+    const gitlabSystemId = (
+      await tdb.ownerDb
+        .insertInto("target_system")
+        .values({ code: "gitlab-login", name: "GitLab Login", connector_type: "gitlab", mark: 1 })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    // The identity system (fake-sys) keeps the subject in external_id and the username in login.
+    const personId = (
+      await tdb.ownerDb
+        .insertInto("person")
+        .values({ login: "snap.login", full_name: "Snap Login", status: "active" })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        external_id: "subject-of-snap-login",
+        login: "snap.login",
+        person_id: personId,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    const connection = {
+      baseUrl: gitlabStub.url,
+      oidcProvider: "keycloak",
+      oidcUidField: "login",
+    };
+    const config = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "fake-sys",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        FAKE_SECRET: "fake-connector-secret-999",
+        GITLAB_LOGIN_TOKEN: gitlabStub.state.token,
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: fake-sys",
+          "systems:",
+          "  - code: fake-sys",
+          "    name: Fake System",
+          "    type: fake",
+          "    connection:",
+          `      baseUrl: http://127.0.0.1:${fakeServer.port}`,
+          "    secrets:",
+          "      tokenEnv: FAKE_SECRET",
+          "  - code: gitlab-login",
+          "    name: GitLab Login",
+          "    type: gitlab",
+          "    connection:",
+          `      baseUrl: ${connection.baseUrl}`,
+          "      oidcProvider: keycloak",
+          "      oidcUidField: login",
+          "    secrets:",
+          "      tokenEnv: GITLAB_LOGIN_TOKEN",
+          "",
+        ].join("\n"),
+      },
+    );
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config,
+      resolveConnector: () =>
+        createGitLabConnector({ connection, secrets: { tokenEnv: gitlabStub.state.token } }),
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    await runner.start();
+    try {
+      const { taskId } = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "gitlab-login");
+      const row = await waitForTask(tdb, taskId);
+      expect(row.status).toBe("done");
+      expect(row.result).toMatchObject({ accounts: 2, accountsLinked: 1 });
+    } finally {
+      await runner.stop();
+      gitlabStub.stop();
+    }
+
+    const linked = await tdb.ownerDb
+      .selectFrom("external_account")
+      .select(["external_id", "person_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .execute();
+    expect(Object.fromEntries(linked.map((row) => [row.external_id, row.person_id]))).toEqual({
+      301: personId,
+      302: null,
+    });
   }, 30_000);
 });

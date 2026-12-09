@@ -7,6 +7,12 @@
     color: var(--ink2);
   }
 
+  .hint {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .hint.err-tx {
     color: var(--err);
   }
@@ -105,6 +111,34 @@
   .fld input::placeholder {
     color: var(--faint);
     opacity: 1;
+  }
+
+  .fld.fld-select {
+    position: relative;
+    padding: 0;
+  }
+
+  .fld.fld-select select {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    padding-inline-start: var(--size-12);
+    padding-inline-end: var(--size-32);
+    text-align: start;
+    text-align-last: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .fld.fld-select .fld-select-icon {
+    position: absolute;
+    inset-inline-end: var(--size-10);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    color: var(--muted);
   }
 
   .fld-filter {

@@ -1,0 +1,333 @@
+import { normalizeEmail } from "@dopusk/config";
+import {
+  type AccountResult,
+  type ConnectionCheck,
+  type ConnectionCheckPermission,
+  type Connector,
+  type ConnectorAccount,
+  type ConnectorContext,
+  ConnectorError,
+  type ConnectorPerson,
+  type ExternalMember,
+  type ExternalObject,
+  type MutationResult,
+} from "@dopusk/connector-kit";
+import { SentryClient, type SentryMember } from "./client";
+import { isEmail } from "./email";
+import { type SentryConnectorOptions, SentryHttp } from "./http";
+import {
+  createSentryConnectorSchema,
+  parseSentryObject,
+  rank,
+  SENTRY_ORG_ROLE_OBJECT,
+  SENTRY_ORG_ROLES,
+  type SentryExternalRef,
+  type SentryObject,
+  sentryConnectionSchema,
+} from "./schema";
+
+const BASE_ROLE = "member";
+const CHECK_PERMISSIONS = {
+  organization: "api",
+  teams: "groups_view",
+  members: "users_view",
+} as const satisfies Record<string, ConnectionCheckPermission>;
+
+function accountOf(member: SentryMember): ConnectorAccount {
+  return { externalId: member.id, ...(member.email ? { login: member.email } : {}) };
+}
+
+function invitation(member: SentryMember): MutationResult {
+  return member.pending
+    ? { result: "changed", details: { invitation: true } }
+    : { result: "changed" };
+}
+
+export function createSentryConnector(
+  context: ConnectorContext,
+  options: SentryConnectorOptions = {},
+): Connector<SentryExternalRef> {
+  const parsed = sentryConnectionSchema.safeParse(context.connection);
+  if (!parsed.success) {
+    throw new ConnectorError("permanent", "system_denied", "Invalid Sentry connection");
+  }
+  const connection = parsed.data;
+  const schema = createSentryConnectorSchema(context.connection);
+  const client = new SentryClient(
+    new SentryHttp(connection, context.secrets.tokenEnv, options),
+    connection.organizationSlug,
+    connection.sendInvite !== false,
+  );
+  const createAccounts = connection.createAccounts === true;
+  const protectedAccounts = new Set(connection.protectedAccounts);
+
+  function target(object: string): SentryObject {
+    const ref = parseSentryObject(object);
+    if (!ref) throw new ConnectorError("permanent", "group_missing", "Invalid Sentry object");
+    return ref;
+  }
+
+  function assertUnprotected(account: ConnectorAccount, member: SentryMember | undefined): void {
+    const identifiers = [account.externalId, account.login, member?.email];
+    if (identifiers.some((value) => value && protectedAccounts.has(normalizeEmail(value)))) {
+      throw new ConnectorError("permanent", "protected_account", "Sentry account is protected");
+    }
+  }
+
+  function assertManagedRole(member: SentryMember): void {
+    if (rank(member.orgRole) < 0) {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        `Sentry organization role "${member.orgRole}" is outside the connector scope`,
+      );
+    }
+  }
+
+  // The organization must keep an owner who accepted the invitation under an active user.
+  async function assertKeepsOwner(member: SentryMember): Promise<void> {
+    if (member.orgRole !== "owner" || member.pending || !member.active) return;
+    const another = member.onlyOwner
+      ? false
+      : (await client.members()).some(
+          (candidate) =>
+            candidate.id !== member.id &&
+            candidate.active &&
+            !candidate.pending &&
+            candidate.orgRole === "owner",
+        );
+    if (!another) {
+      throw new ConnectorError(
+        "permanent",
+        "protected_account",
+        "Sentry organization has no other active owner",
+      );
+    }
+  }
+
+  // A grant to someone outside the organization first needs the membership a team requires.
+  async function memberFor(
+    account: ConnectorAccount,
+    orgRole: string,
+  ): Promise<{ member: SentryMember; created: boolean }> {
+    const existing =
+      (await client.member(account.externalId)) ?? (await client.memberByEmail(account.login));
+    if (existing) return { member: existing, created: false };
+    const email = normalizeEmail(account.login ?? "");
+    if (!createAccounts || !isEmail(email)) {
+      throw new ConnectorError("permanent", "account_missing", "Sentry member was not found");
+    }
+    return { member: await client.invite(email, orgRole), created: true };
+  }
+
+  // Team memberships keep the base organization role: only a member without a team leaves.
+  async function keepsTeams(member: SentryMember): Promise<boolean> {
+    if (member.teamSlugs !== undefined) return member.teamSlugs.length > 0;
+    for (const team of await client.teams()) {
+      try {
+        const members = await client.teamMembers(team.slug);
+        if (members.some((candidate) => candidate.id === member.id)) return true;
+      } catch (error) {
+        if (!(error instanceof ConnectorError) || error.reason !== "group_missing") throw error;
+      }
+    }
+    return false;
+  }
+
+  return {
+    describe: () => schema,
+
+    async check(): Promise<ConnectionCheck> {
+      const missingPermissions: ConnectionCheckPermission[] = [];
+      let unexpected = false;
+      try {
+        for (const probe of ["organization", "teams", "members"] as const) {
+          const { status, valid } = await client.probe(probe);
+          if (status === 401) {
+            return {
+              reachable: true,
+              error: { code: "system_denied" },
+              missingPermissions: ["authentication"],
+              warnings: ["credentials_rejected"],
+              credentialsRejected: true,
+            };
+          }
+          if (status !== 200) missingPermissions.push(CHECK_PERMISSIONS[probe]);
+          else if (!valid) unexpected = true;
+        }
+      } catch (error) {
+        if (!(error instanceof ConnectorError) || error.kind !== "retryable") throw error;
+        return {
+          reachable: false,
+          error: { code: "system_unavailable" },
+          missingPermissions: [],
+          warnings: ["no_response"],
+        };
+      }
+      if (unexpected) {
+        return {
+          reachable: true,
+          error: { code: "system_denied" },
+          missingPermissions: ["api"],
+          warnings: ["unexpected_response"],
+        };
+      }
+      return missingPermissions.length > 0
+        ? { reachable: true, error: { code: "system_denied" }, missingPermissions, warnings: [] }
+        : { reachable: true, missingPermissions: [], warnings: [] };
+    },
+
+    async listObjects(): Promise<readonly ExternalObject[]> {
+      const [organization, teams, members] = await Promise.all([
+        client.organization(),
+        client.teams(),
+        client.members(),
+      ]);
+      const objects: ExternalObject[] = [
+        {
+          kind: "group",
+          externalId: SENTRY_ORG_ROLE_OBJECT,
+          name: "Organization role",
+          attrs: organization.webUrl ? { webUrl: organization.webUrl } : {},
+        },
+      ];
+      for (const team of teams) {
+        objects.push({
+          kind: "group",
+          externalId: `team:${team.slug}`,
+          name: team.name,
+          attrs: team.webUrl ? { webUrl: team.webUrl } : {},
+        });
+      }
+      // An invitation that repeats the address of an accepted member would make the email ambiguous.
+      const accepted = new Set(
+        members.flatMap((member) => (!member.pending && member.email ? [member.email] : [])),
+      );
+      for (const member of members) {
+        const email = member.email && !(member.pending && accepted.has(member.email));
+        objects.push({
+          kind: "account",
+          externalId: member.id,
+          name: member.name || member.email || member.id,
+          attrs: {
+            role: member.orgRole,
+            ...(member.email ? { login: member.email } : {}),
+            ...(email ? { email: member.email } : {}),
+            ...(member.pending ? { state: "pending" } : {}),
+          },
+        });
+      }
+      return objects;
+    },
+
+    async listMembers(object: string): Promise<readonly ExternalMember[]> {
+      const ref = target(object);
+      const members =
+        ref.kind === "orgRole" ? await client.members() : await client.teamMembers(ref.slug);
+      return members.map((member) => ({
+        account: accountOf(member),
+        attrs: {
+          ...(ref.kind === "orgRole" ? { level: member.orgRole } : {}),
+          ...(member.pending ? { state: "pending" } : {}),
+        },
+      }));
+    },
+
+    async grant(account, ref, options): Promise<MutationResult> {
+      const parsed = schema.externalRef.safeParse(ref);
+      if (!parsed.success) {
+        throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
+      }
+      const object = target(parsed.data.object);
+      if (object.kind === "team") {
+        if (options?.level !== undefined) {
+          throw new ConnectorError(
+            "permanent",
+            "role_missing",
+            "A team membership carries no organization role",
+          );
+        }
+        const { member } = await memberFor(account, BASE_ROLE);
+        assertManagedRole(member);
+        return (await client.addTeam(member.id, object.slug)) === "already"
+          ? { result: "already" }
+          : invitation(member);
+      }
+      const roleOf = (requested: string) => SENTRY_ORG_ROLES.find((role) => role === requested);
+      const level = roleOf(options?.level ?? parsed.data.level ?? BASE_ROLE);
+      const maximum = roleOf(parsed.data.maxLevel ?? parsed.data.level ?? BASE_ROLE);
+      if (!level || !maximum || rank(level) > rank(maximum)) {
+        throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
+      }
+      assertUnprotected(account, undefined);
+      const { member, created } = await memberFor(account, level);
+      assertUnprotected(account, member);
+      assertManagedRole(member);
+      if (member.orgRole === level) return created ? invitation(member) : { result: "already" };
+      await assertKeepsOwner(member);
+      const applied = await client.setOrgRole(member.id, level);
+      if (applied.orgRole !== level) {
+        throw new ConnectorError(
+          "permanent",
+          "system_denied",
+          "Sentry did not apply the requested organization role",
+        );
+      }
+      return invitation(applied);
+    },
+
+    async revoke(account, ref): Promise<MutationResult> {
+      const parsed = schema.externalRef.safeParse(ref);
+      if (!parsed.success) {
+        throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
+      }
+      const object = target(parsed.data.object);
+      const member = await client.member(account.externalId);
+      if (!member) return { result: "already" };
+      assertManagedRole(member);
+      if (object.kind === "team") {
+        return {
+          result: (await client.removeTeam(member.id, object.slug)) ? "changed" : "already",
+        };
+      }
+      assertUnprotected(account, member);
+      await assertKeepsOwner(member);
+      if (await keepsTeams(member)) {
+        if (member.orgRole === BASE_ROLE) return { result: "already" };
+        await client.setOrgRole(member.id, BASE_ROLE);
+        return { result: "changed" };
+      }
+      return { result: (await client.removeMember(member.id)) ? "changed" : "already" };
+    },
+
+    ...(createAccounts
+      ? {
+          async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
+            const email = normalizeEmail(person.email ?? "");
+            if (!isEmail(email)) {
+              throw new ConnectorError("permanent", "email_missing", "Person has no email address");
+            }
+            const existing = await client.memberByEmail(email);
+            if (existing) {
+              return {
+                result: "already",
+                account: { externalId: existing.id, login: email },
+                ...(existing.pending ? { passwordSetupPending: true } : {}),
+              };
+            }
+            const created = await client.invite(email, BASE_ROLE);
+            return { result: "changed", account: { externalId: created.id, login: email } };
+          },
+        }
+      : {}),
+
+    async disableAccount(account): Promise<MutationResult> {
+      const member = await client.member(account.externalId);
+      if (!member) return { result: "already" };
+      assertUnprotected(account, member);
+      assertManagedRole(member);
+      await assertKeepsOwner(member);
+      return { result: (await client.removeMember(member.id)) ? "changed" : "already" };
+    },
+  };
+}

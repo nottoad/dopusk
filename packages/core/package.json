@@ -19,6 +19,7 @@
     "@dopusk/connector-kit": "workspace:*",
     "@dopusk/connector-kubernetes": "workspace:*",
     "@dopusk/connector-postgres": "workspace:*",
+    "@dopusk/connector-sentry": "workspace:*",
     "@dopusk/connector-ssh-ca": "workspace:*",
     "@dopusk/connector-tailscale": "workspace:*",
     "@dopusk/connector-vpn": "workspace:*",

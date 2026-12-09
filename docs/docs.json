@@ -114,7 +114,7 @@
           },
           {
             "group": "Release Notes",
-            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6"]
+            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6", "releases/2026.12.7"]
           }
         ]
       },
@@ -148,6 +148,48 @@
           {
             "group": "Выпуск и публикация",
             "pages": ["ru/RELEASING"]
+          }
+        ]
+      },
+      {
+        "language": "zh",
+        "groups": [
+          {
+            "group": "概览",
+            "pages": ["zh/index"]
+          },
+          {
+            "group": "用户与资源负责人",
+            "pages": ["zh/USER"]
+          },
+          {
+            "group": "管理员与运维人员",
+            "pages": [
+              "zh/INSTALL",
+              "zh/ADMIN",
+              "zh/SECURITY-HARDENING"
+            ]
+          },
+          {
+            "group": "术语与规范",
+            "pages": ["zh/GLOSSARY"]
+          }
+        ]
+      },
+      {
+        "language": "ja",
+        "groups": [
+          {
+            "group": "概要",
+            "pages": ["ja/index"]
+          },
+          {
+            "group": "ユーザーとリソースオーナー",
+            "pages": ["ja/USER"]
+          },
+          {
+            "group": "用語と表記",
+            "pages": ["ja/GLOSSARY"]
           }
         ]
       }

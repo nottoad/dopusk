@@ -162,14 +162,19 @@ describe("API contract authentication and validation", () => {
         );
 
         if (route.access === "public") {
-          if (route.path !== "/api/auth/providers") {
-            throw new Error(`Unexpected public API route: ${method} ${url}`);
+          if (route.path === "/api/auth/providers") {
+            expect(res.status).toBe(200);
+            expect(authProvidersResponseSchema.parse(await res.json())).toEqual({
+              providers: config.auth.providers.map(({ id, name, type }) => ({ id, name, type })),
+            });
+            continue;
           }
-          expect(res.status).toBe(200);
-          expect(authProvidersResponseSchema.parse(await res.json())).toEqual({
-            providers: config.auth.providers.map(({ id, name }) => ({ id, name })),
-          });
-          continue;
+          if (route.path === "/api/auth/login-link") {
+            expect(res.status).toBe(422);
+            expect(errorEnvelopeSchema.parse(await res.json()).code).toBe("validation");
+            continue;
+          }
+          throw new Error(`Unexpected public API route: ${method} ${url}`);
         }
         expect(res.status).toBe(401);
         expect(errorEnvelopeSchema.parse(await res.json()).code).toBe("unauthenticated");

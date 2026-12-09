@@ -14,7 +14,7 @@ import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-tab
 import { Fragment, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
 import { useEffectiveSettings } from "../../services";
-import { linkInText, PersonLink, ResourceLink } from "../links";
+import { PersonLink, ResourceLink } from "../links";
 import { ActionHint } from "../lists/ActionHint";
 import { TableMeta } from "../lists/TableMeta";
 import { formatRequestItemLevel } from "../requests/requestFormatters";
@@ -327,7 +327,7 @@ export function ApprovalsQueueTable({
                         ) : null}
                         {isSelfRequest ? (
                           <div className="flex-1 min-w-0 b">
-                            {linkInText(t("approvals.requestedForSelf"), "author", author)}
+                            {author}
                             {isOwnGroup ? <> · {t("approvals.thisIsYou")}</> : null}
                           </div>
                         ) : (

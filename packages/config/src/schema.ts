@@ -435,6 +435,120 @@ const oidcClaimRequirementSchema = z
   .strict();
 
 export type OidcClaimRequirement = z.infer<typeof oidcClaimRequirementSchema>;
+
+const GITHUB_DEFAULT_API_URL = "https://api.github.com";
+const GITHUB_DEFAULT_SCOPES = ["read:org", "user:email"];
+const GITHUB_ORG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const GITHUB_TEAM_SLUG_RE = /^[a-z0-9_-]+$/;
+const GITHUB_TEAM_REF_MESSAGE = "Expected a GitHub team as org/team-slug or team-slug";
+
+const githubOrgSchema = z
+  .string({ message: "GitHub require.org must be an organization login" })
+  .trim()
+  .toLowerCase()
+  .regex(GITHUB_ORG_RE, "GitHub require.org must be an organization login")
+  .max(39, "GitHub require.org must be an organization login");
+
+function parseGithubTeamRef(value: string): { org?: string; slug: string } | null {
+  const parts = value.split("/");
+  const [org, slug] = parts;
+  if (parts.length === 1) {
+    return org !== undefined && GITHUB_TEAM_SLUG_RE.test(org) ? { slug: org } : null;
+  }
+  return parts.length === 2 &&
+    org !== undefined &&
+    slug !== undefined &&
+    GITHUB_ORG_RE.test(org) &&
+    GITHUB_TEAM_SLUG_RE.test(slug)
+    ? { org, slug }
+    : null;
+}
+
+const githubTeamRefSchema = z
+  .string({ message: GITHUB_TEAM_REF_MESSAGE })
+  .trim()
+  .toLowerCase()
+  .transform((value, ctx) => {
+    const parsed = parseGithubTeamRef(value);
+    if (!parsed) {
+      ctx.addIssue({ code: "custom", message: GITHUB_TEAM_REF_MESSAGE });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
+const githubMembershipRequirementSchema = z
+  .object({
+    org: githubOrgSchema.optional(),
+    teams: z
+      .array(githubTeamRefSchema)
+      .min(1, "GitHub require.teams must be a non-empty list of teams")
+      .optional(),
+  })
+  .strict()
+  .superRefine((requirement, ctx) => {
+    if (requirement.org === undefined && requirement.teams === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["org"],
+        message: "GitHub require needs org or teams",
+      });
+    }
+    requirement.teams?.forEach((team, idx) => {
+      if (team.org === undefined && requirement.org === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["teams", idx],
+          message: "A GitHub team slug without an organization needs require.org",
+        });
+      }
+    });
+  });
+
+export type GithubMembershipRequirement = z.infer<typeof githubMembershipRequirementSchema>;
+
+const signInProviderBaseSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+  name: z.string().trim().min(1),
+  clientId: z.string().trim().min(1, "clientId is required"),
+  clientSecretEnv: envVarNameSchema,
+  system: z.string().trim().min(1).optional(),
+});
+
+const oidcProviderSchema = signInProviderBaseSchema
+  .extend({
+    type: z.literal("oidc"),
+    issuer: httpBaseUrlSchema,
+    emailTrust: z.enum(EMAIL_TRUST_MODES).default("claim"),
+    hostedDomain: z
+      .hostname()
+      .transform((domain) => domain.toLowerCase())
+      .optional(),
+    require: oidcClaimRequirementSchema.optional(),
+    scopes: z.array(z.string().regex(/^\S+$/)).min(1).default(["openid", "profile", "email"]),
+  })
+  .strict();
+
+export type OidcProviderConfig = z.infer<typeof oidcProviderSchema>;
+
+const githubProviderSchema = signInProviderBaseSchema
+  .extend({
+    type: z.literal("github"),
+    baseUrl: httpBaseUrlSchema.default(GITHUB_DEFAULT_API_URL),
+    emailTrust: z.literal("never").default("never"),
+    require: githubMembershipRequirementSchema.optional(),
+    scopes: z.array(z.string().regex(/^\S+$/)).min(1).default(GITHUB_DEFAULT_SCOPES),
+  })
+  .strict();
+
+export type GithubProviderConfig = z.infer<typeof githubProviderSchema>;
+
+export const signInProviderSchema = z.discriminatedUnion("type", [
+  oidcProviderSchema,
+  githubProviderSchema,
+]);
+export type SignInProviderConfig = z.infer<typeof signInProviderSchema>;
+
 const DEFAULT_SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_EXPIRY_EVERY_MS = 5 * 60 * 1000;
 const DEFAULT_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
@@ -461,31 +575,7 @@ export const rawConfigSchema = z
       }),
     auth: z
       .object({
-        providers: z
-          .array(
-            z
-              .object({
-                id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
-                name: z.string().trim().min(1),
-                type: z.literal("oidc"),
-                issuer: httpBaseUrlSchema,
-                clientId: z.string().trim().min(1, "OIDC clientId is required"),
-                clientSecretEnv: envVarNameSchema,
-                system: z.string().trim().min(1).optional(),
-                emailTrust: z.enum(EMAIL_TRUST_MODES).default("claim"),
-                hostedDomain: z
-                  .hostname()
-                  .transform((domain) => domain.toLowerCase())
-                  .optional(),
-                require: oidcClaimRequirementSchema.optional(),
-                scopes: z
-                  .array(z.string().regex(/^\S+$/))
-                  .min(1)
-                  .default(["openid", "profile", "email"]),
-              })
-              .strict(),
-          )
-          .min(1),
+        providers: z.array(signInProviderSchema).min(1),
         sessionSecretEnv: envVarNameSchema.default(`${ENV_PREFIX}AUTH_SECRET`),
         identitySystem: z.string().trim().min(1, "auth.identitySystem is required"),
         sessionLifetime: durationMsSchema.default(DEFAULT_SESSION_LIFETIME_MS),

@@ -27,6 +27,7 @@ import {
   systemSummaryRefSchema,
   termPolicySchema,
 } from "../common";
+import { applicationSummarySchema, optionalQueryApplicationId } from "./applications";
 
 export const catalogTermSchema = z.object({
   perpetual: z.boolean(),
@@ -81,6 +82,7 @@ export const catalogListQuerySchema = createListQuerySchema({
     q: optionalQueryString,
     system: optionalQueryString,
     tag: optionalTagFilter,
+    applicationId: optionalQueryApplicationId,
     for: optionalQueryPositiveId,
   },
 });
@@ -111,9 +113,27 @@ const catalogNamePartsSchema = z.object({
 });
 export type CatalogNameParts = z.infer<typeof catalogNamePartsSchema>;
 
+export const catalogLocationKindSchema = z.enum([
+  "group",
+  "project",
+  "team",
+  "repo",
+  "role",
+  "database",
+  "other",
+]);
+export type CatalogLocationKind = z.infer<typeof catalogLocationKindSchema>;
+
+export const catalogLocationSchema = z.object({
+  kind: catalogLocationKindSchema.optional(),
+  path: z.string().min(1),
+});
+export type CatalogLocation = z.infer<typeof catalogLocationSchema>;
+
 const catalogItemSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
+  application: applicationSummarySchema.optional(),
   code: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
@@ -137,6 +157,7 @@ const catalogItemSchema = z.object({
   pendingRequestId: positiveIdSchema.optional(),
   covered: coverageSchema.optional(),
   nameParts: catalogNamePartsSchema.optional(),
+  location: catalogLocationSchema.optional(),
 });
 export type CatalogItem = z.infer<typeof catalogItemSchema>;
 
@@ -197,6 +218,7 @@ export const adminCatalogListQuerySchema = createListQuerySchema({
     noDescription: optionalQueryBoolean,
     notApplied: optionalQueryBoolean,
     retired: optionalQueryBoolean,
+    applicationId: optionalQueryApplicationId,
   },
 });
 export type AdminCatalogListQuery = z.infer<typeof adminCatalogListQuerySchema>;
@@ -204,6 +226,7 @@ export type AdminCatalogListQuery = z.infer<typeof adminCatalogListQuerySchema>;
 const adminCatalogItemSchema = z.object({
   id: positiveIdSchema,
   system: systemSummaryRefSchema,
+  application: applicationSummarySchema.optional(),
   code: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
@@ -227,6 +250,7 @@ const adminCatalogItemSchema = z.object({
   retired: z.boolean(),
   retiredAt: isoDatetimeSchema.optional(),
   nameParts: catalogNamePartsSchema.optional(),
+  location: catalogLocationSchema.optional(),
   covered: coverageSchema.optional(),
 });
 export type AdminCatalogItem = z.infer<typeof adminCatalogItemSchema>;

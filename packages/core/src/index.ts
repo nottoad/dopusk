@@ -16,6 +16,17 @@ export {
   revokeAgentCredential,
 } from "./agent-tokens";
 export {
+  type ApplicationOptions,
+  assignEntitlementsApplication,
+  createApplication,
+  deleteApplication,
+  getApplication,
+  listApplications,
+  listCatalogApplications,
+  matchImportApplication,
+  updateApplication,
+} from "./applications";
+export {
   type ApprovalDecisionOptions,
   type ApprovalNotifierEvent,
   approversOf,
@@ -43,9 +54,12 @@ export {
   checkSessionAllowed,
   ensureIdentityExternalAccount,
   evaluateOidcSignIn,
+  evaluateSignInMethodLink,
   getActorForSession,
   getMe,
   isUserBanned,
+  listPersonSignInMethods,
+  listSignInMethods,
   normalizeEmail,
   pickLocaleFromAcceptLanguage,
   requireAdmin,
@@ -53,10 +67,15 @@ export {
   requireOwnerOf,
   resolveOidcFullName,
   resolvePersonForNewAuthUser,
+  type SignInMethodLinkParams,
+  type SignInMethodLinkRejection,
+  type SignInProviderInfo,
   type SyncSignInPersonProfileParams,
   type SyncSignInPersonProfileResult,
   syncSignInPersonProfile,
   type UserActor,
+  unlinkPersonSignInMethod,
+  unlinkSignInMethod,
   updateMyProfile,
 } from "./auth";
 export {
@@ -140,6 +159,19 @@ export {
 } from "./grants";
 export { isCascadeGrantSyncKey } from "./grants/sync";
 export type { ListPage } from "./list";
+export {
+  ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MAX_TTL_MINUTES,
+  ADMIN_LOGIN_LINK_MIN_TTL_MINUTES,
+  digestAdminLoginToken,
+  type IssueAdminLoginLinkParams,
+  type IssueAdminLoginLinkResult,
+  issueAdminLoginLink,
+  type RedeemAdminLoginLinkParams,
+  type RedeemAdminLoginLinkResult,
+  redactAdminLoginTokens,
+  redeemAdminLoginLink,
+} from "./login-link";
 export {
   listMySessions,
   revokeMySessions,

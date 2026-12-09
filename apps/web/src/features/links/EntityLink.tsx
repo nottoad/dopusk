@@ -9,6 +9,7 @@ interface EntityLinkPresentation {
   variant?: "who" | "inline" | "cell";
   className?: string;
   rowLink?: boolean;
+  hideTitle?: boolean;
 }
 
 interface EntityLinkProps extends EntityLinkPresentation {
@@ -27,6 +28,7 @@ export function EntityLink({
   variant,
   className,
   rowLink,
+  hideTitle,
 }: EntityLinkProps) {
   const currentPathname = useLocation({ select: (location) => location.pathname });
   const subtitleId = useId();
@@ -53,14 +55,14 @@ export function EntityLink({
     <Link
       to={href}
       className={rootClassName}
-      title={label}
+      title={hideTitle ? undefined : label}
       aria-label={subtitle ? label : undefined}
       aria-describedby={subtitle ? subtitleId : undefined}
     >
       {content}
     </Link>
   ) : (
-    <span className={rootClassName} title={label}>
+    <span className={rootClassName} title={hideTitle ? undefined : label}>
       {content}
     </span>
   );

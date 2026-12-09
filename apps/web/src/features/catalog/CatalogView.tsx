@@ -27,6 +27,7 @@ import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   canRequestForOthers,
+  catalogApplicationsQueryOptions,
   catalogListQueryOptions,
   catalogTagsQueryOptions,
   effectiveSettingsQueryOptions,
@@ -34,6 +35,7 @@ import {
   personDetailQueryOptions,
   systemsQueryOptions,
 } from "../../services";
+import { applicationOptions } from "../applications/applicationOptions";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
@@ -41,7 +43,11 @@ import { isExpiringSoon } from "../my-access/grantDates";
 import { allowedRequestLevels } from "../request-form/accessLevel";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { CartPanel, resolveCartItemStatus } from "./CartPanel";
-import { CatalogItemSummary, type CatalogRowHeader } from "./CatalogItemSummary";
+import {
+  CatalogItemSummary,
+  type CatalogRowHeader,
+  formatCatalogLocation,
+} from "./CatalogItemSummary";
 import { CatalogTagFilter } from "./CatalogTagChips";
 import { CoverageBadge } from "./CoverageBadge";
 import { selectedCatalogTags, toggleCatalogTag } from "./catalogTags";
@@ -60,6 +66,7 @@ export interface CatalogViewSearchState {
   q?: string;
   system?: string;
   tag?: string | string[];
+  applicationId?: string;
   hideOwned?: boolean;
   for?: number;
   panel?: "cart";
@@ -141,6 +148,7 @@ export function CatalogView({
   const effectiveSettings = settingsQuery.data;
   const requestForOthers = canRequestForOthers(effectiveSettings, me);
   const systems = systemsQuery.data?.items ?? [];
+  const applications = useQuery(catalogApplicationsQueryOptions()).data?.items ?? [];
   const tagsQuery = useQuery(catalogTagsQueryOptions({ system: search.system }));
   const selectedTags = selectedCatalogTags(search.tag);
   const handleToggleTag = (tag: string) => {
@@ -270,13 +278,14 @@ export function CatalogView({
       q: search.q || undefined,
       system: search.system || undefined,
       tag: search.tag,
+      applicationId: search.applicationId,
       for: activeRecipientId,
     }),
-    [search.q, search.system, search.tag, activeRecipientId],
+    [search.q, search.system, search.tag, search.applicationId, activeRecipientId],
   );
 
   const hasServerFilters = Boolean(
-    listQueryParams.q || listQueryParams.system || search.tag?.length,
+    listQueryParams.q || listQueryParams.system || search.tag?.length || search.applicationId,
   );
   const getCatalogItemKey = useCallback((item: CatalogItem) => item.id, []);
   const {
@@ -514,7 +523,23 @@ export function CatalogView({
   );
 
   const shouldGroup = filteredItems.length >= CATALOG_GROUP_THRESHOLD;
-  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+  const groupedItems = useMemo(() => {
+    if (!shouldGroup) return [];
+    return groupCatalogRows(filteredItems, (item) => item, { mode: groupMode });
+  }, [shouldGroup, filteredItems, groupMode]);
+  const rowHeaders = useMemo(() => {
+    const map = new Map<number, CatalogRowHeader>();
+    const applicationsByRow = new Map<number, string>();
+    for (const group of groupedItems) {
+      for (const item of group.rows) {
+        map.set(item.id, group.groupKind);
+        if (group.application) applicationsByRow.set(item.id, group.application.id);
+      }
+    }
+    return { kindByRow: map, applicationByRow: applicationsByRow };
+  }, [groupedItems]);
+  const rowKind = rowHeaders.kindByRow;
+  const rowApplication = rowHeaders.applicationByRow;
 
   const columns = [
     columnHelper.display({
@@ -543,7 +568,8 @@ export function CatalogView({
           <div className="cell-cut">
             <CatalogItemSummary
               item={item}
-              header={rowHeader}
+              header={rowKind.get(item.id) ?? "none"}
+              groupApplicationId={rowApplication.get(item.id)}
               selectedTags={selectedTags}
               onToggleTag={handleToggleTag}
               badges={
@@ -625,15 +651,18 @@ export function CatalogView({
   });
 
   const tableRows = table.getCoreRowModel().rows;
-  const otherGroupLabel = t("catalog.groupOther");
 
   const groupedRows = useMemo(() => {
     if (!shouldGroup) return [];
-    return groupCatalogRows(tableRows, (row) => row.original, {
-      mode: groupMode,
-      otherLabel: otherGroupLabel,
-    });
-  }, [shouldGroup, tableRows, groupMode, otherGroupLabel]);
+    const rowById = new Map(tableRows.map((row) => [row.original.id, row]));
+    return groupedItems.map((group) => ({
+      ...group,
+      rows: group.rows.flatMap((item) => {
+        const row = rowById.get(item.id);
+        return row ? [row] : [];
+      }),
+    }));
+  }, [shouldGroup, tableRows, groupedItems]);
 
   const hasActiveFilters = hasServerFilters || Boolean(search.hideOwned);
   const isCatalogEmpty =
@@ -652,6 +681,7 @@ export function CatalogView({
         q: undefined,
         system: undefined,
         tag: undefined,
+        applicationId: undefined,
         hideOwned: undefined,
       }),
       { replace: true },
@@ -745,6 +775,20 @@ export function CatalogView({
             options={systemOptions}
           />
         )
+      ) : null}
+
+      {applications.length > 0 ? (
+        <SelectField
+          label={t("catalog.applicationFilterLabel")}
+          compact
+          value={search.applicationId ?? ""}
+          onValueChange={(nextApplication) => {
+            onUpdateSearch((prev) => ({ ...prev, applicationId: nextApplication || undefined }), {
+              replace: true,
+            });
+          }}
+          options={applicationOptions(applications, t("catalog.applicationFilterAll"))}
+        />
       ) : null}
 
       <CatalogTagFilter
@@ -904,6 +948,12 @@ export function CatalogView({
               {filteredItems.map((item) => {
                 const inPicker = picker.selectedIds.has(item.id);
                 const role = item.nameParts?.role;
+                const locationText = formatCatalogLocation(item.location, t);
+                const pickerSubtitle = `${item.system.name} · ${locationText ?? item.code}`;
+                const pickerTitle =
+                  locationText && item.code !== locationText
+                    ? `${pickerSubtitle} · ${item.code}`
+                    : pickerSubtitle;
                 return (
                   <div key={item.id} className="li flex-wrap">
                     <SystemMark
@@ -929,8 +979,8 @@ export function CatalogView({
                           <Tag>{t("common.privileged")}</Tag>
                         ) : null}
                       </div>
-                      <span className="sm mu mono cut" title={`${item.system.name} · ${item.code}`}>
-                        {item.system.name} · {item.code}
+                      <span className="sm mu mono cut" title={pickerTitle}>
+                        {pickerSubtitle}
                       </span>
                       <span className="sm mu">
                         {formatDurationCell(item)}

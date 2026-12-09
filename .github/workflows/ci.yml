@@ -474,6 +474,9 @@ jobs:
             }
           BUN
 
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
       - name: Chart render tests
         run: bun test test/chart
 

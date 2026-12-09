@@ -54,37 +54,40 @@
     }
   }
 
-  .people-card-accounts th:nth-child(4),
-  .people-card-accounts th:nth-child(5) {
-    width: 16%;
-  }
-
   .people-card-accounts th:nth-child(1) {
-    width: 30%;
+    width: 25%;
   }
 
   .people-card-accounts th:nth-child(2) {
-    width: 22%;
+    width: 14%;
+  }
+
+  .people-card-accounts th:nth-child(4) {
+    width: 14%;
+  }
+
+  .people-card-accounts th:nth-child(5) {
+    width: 15%;
   }
 
   .people-card-accounts:has(th.act) th:nth-child(1) {
-    width: 24%;
+    width: 21%;
   }
 
   .people-card-accounts:has(th.act) th:nth-child(2) {
-    width: 18%;
+    width: 13%;
   }
 
   .people-card-accounts:has(th.act) th:nth-child(4) {
-    width: 12%;
+    width: 11%;
   }
 
   .people-card-accounts:has(th.act) th:nth-child(5) {
-    width: 16%;
+    width: 14%;
   }
 
   .people-card-accounts:has(th.act) th.act {
-    width: 14%;
+    width: 12%;
   }
 
   .people-card-owns th:nth-child(2) {

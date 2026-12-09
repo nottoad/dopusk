@@ -11,14 +11,21 @@ import {
   adminSystemsListResponseSchema,
   adminUserSchema,
   adminUsersListResponseSchema,
+  applicationDetailSchema,
+  applicationListResponseSchema,
+  applicationMatchResponseSchema,
   approvalsDecidedResponseSchema,
   approvalsListResponseSchema,
   auditListResponseSchema,
   authProvidersResponseSchema,
+  bulkAssignApplicationResponseSchema,
+  catalogApplicationsResponseSchema,
   catalogDetailSchema,
   catalogListResponseSchema,
   catalogTagsResponseSchema,
   completeSetupResponseSchema,
+  connectSignInMethodResponseSchema,
+  deleteApplicationResponseSchema,
   deleteEntitlementResponseSchema,
   driftAcceptResponseSchema,
   driftEnforceAccountResponseSchema,
@@ -53,6 +60,7 @@ import {
   reactivatePersonResponseSchema,
   reconcileRunsResponseSchema,
   reconcileSummaryResponseSchema,
+  redeemLoginLinkResponseSchema,
   requestDetailSchema,
   requestItemDetailSchema,
   requestsListResponseSchema,
@@ -61,6 +69,8 @@ import {
   revokeSessionsResponseSchema,
   setEntitlementCoversResponseSchema,
   setupStateResponseSchema,
+  signInMethodsResponseSchema,
+  signInMethodUnlinkResponseSchema,
   sshCaResponseSchema,
   sshCertificateListResponseSchema,
   systemObjectsResponseSchema,
@@ -74,23 +84,33 @@ import {
   vpnGrantDevicesResponseSchema,
   vpnProfilePickupResponseSchema,
 } from "../src/index";
-import { contractHandlerMap, contractHandlers, createContractMocks } from "./index";
+import {
+  contractHandlerMap,
+  contractHandlers,
+  createContractMocks,
+  MOCK_APPLICATION_ID,
+} from "./index";
 
 const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }> = {
   "probes.healthz": { status: 200 },
   "probes.readyz": { status: 200 },
   "auth.providers": { status: 200, schema: authProvidersResponseSchema },
+  "auth.redeemLoginLink": { status: 200, schema: redeemLoginLinkResponseSchema },
   "auth.handler": { status: 200 },
   "me.get": { status: 200, schema: meResponseSchema },
   "me.update": { status: 200, schema: meResponseSchema },
   "me.sessions": { status: 200, schema: mySessionsResponseSchema },
   "me.revokeSession": { status: 200, schema: revokeSessionsResponseSchema },
   "me.revokeOtherSessions": { status: 200, schema: revokeSessionsResponseSchema },
+  "me.signInMethods": { status: 200, schema: signInMethodsResponseSchema },
+  "me.connectSignInMethod": { status: 200, schema: connectSignInMethodResponseSchema },
+  "me.unlinkSignInMethod": { status: 200, schema: signInMethodUnlinkResponseSchema },
   "tasks.get": { status: 200, schema: taskResponseSchema },
   "ssh.create": { status: 202, schema: taskAcceptedSchema },
   "ssh.list": { status: 200, schema: sshCertificateListResponseSchema },
   "catalog.list": { status: 200, schema: catalogListResponseSchema },
   "catalog.tags": { status: 200, schema: catalogTagsResponseSchema },
+  "catalog.applications": { status: 200, schema: catalogApplicationsResponseSchema },
   "catalog.get": { status: 200, schema: catalogDetailSchema },
   "entitlements.holders": { status: 200, schema: entitlementHoldersResponseSchema },
   "adminCatalog.list": { status: 200, schema: adminCatalogListResponseSchema },
@@ -104,6 +124,17 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "adminEntitlements.apply": { status: 202, schema: taskAcceptedSchema },
   "adminEntitlements.setOwners": { status: 200, schema: entitlementOwnersResponseSchema },
   "adminEntitlements.setCovers": { status: 200, schema: setEntitlementCoversResponseSchema },
+  "applications.list": { status: 200, schema: applicationListResponseSchema },
+  "applications.get": { status: 200, schema: applicationDetailSchema },
+  "applications.create": { status: 201, schema: applicationDetailSchema },
+  "applications.update": { status: 200, schema: applicationDetailSchema },
+  "applications.delete": { status: 200, schema: deleteApplicationResponseSchema },
+  "applications.assign": { status: 200, schema: bulkAssignApplicationResponseSchema },
+  "applications.match": { status: 200, schema: applicationMatchResponseSchema },
+  "adminEntitlements.setApplication": {
+    status: 200,
+    schema: bulkAssignApplicationResponseSchema,
+  },
   "adminSystems.setOwners": { status: 200, schema: systemOwnersResponseSchema },
   "systems.list": { status: 200, schema: systemsListResponseSchema },
   "systems.icon": { status: 200 },
@@ -131,6 +162,8 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "people.duplicates": { status: 200, schema: peopleDuplicatesResponseSchema },
   "adminPeople.update": { status: 200, schema: personDirectoryItemSchema },
   "people.get": { status: 200, schema: personCardSchema },
+  "people.signInMethods": { status: 200, schema: signInMethodsResponseSchema },
+  "people.unlinkSignInMethod": { status: 200, schema: signInMethodUnlinkResponseSchema },
   "people.reactivate": { status: 200, schema: reactivatePersonResponseSchema },
   "people.mergePreview": { status: 200, schema: personMergePreviewResponseSchema },
   "people.merge": { status: 200, schema: personMergePreviewResponseSchema },
@@ -181,6 +214,8 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
 function materializePath(path: string): string {
   if (path === "/api/auth/*") return "/api/auth/session";
   if (path === ROUTES["systems.sshCa"].path) return path.replace(":code", "ssh-lab");
+  if (path === ROUTES["applications.get"].path) return path.replace(":id", MOCK_APPLICATION_ID);
+  if (path === ROUTES["applications.update"].path) return path.replace(":id", MOCK_APPLICATION_ID);
   return path
     .replaceAll(":code", "keycloak")
     .replaceAll(":requestId", "220")
@@ -192,6 +227,8 @@ function defaultQuery(path: string): string {
   if (path === "/api/admin/catalog/import/members/preview") return "?entitlement=10";
   if (path === ROUTES["adminExternalAccounts.lookup"].path) return "?system=github&login=casey-dev";
   if (path === ROUTES["adminExternalAccounts.unlink"].path) return "?personId=2";
+  if (path === ROUTES["applications.match"].path)
+    return "?name=grafana-editor&path=/grafana/editor";
   return "";
 }
 
@@ -218,6 +255,14 @@ function defaultBody(method: string, path: string): unknown {
     case "/api/admin/entitlements/:id/owners":
     case "/api/admin/systems/:code/owners":
       return { personIds: [2] };
+    case "/api/admin/applications":
+      return { slug: "grafana", name: "Grafana" };
+    case "/api/admin/applications/:id":
+      return { name: "Grafana Dashboards" };
+    case "/api/admin/applications/assign":
+      return { entitlementIds: [10], applicationId: MOCK_APPLICATION_ID };
+    case "/api/admin/entitlements/:id/application":
+      return { applicationId: MOCK_APPLICATION_ID };
     case "/api/requests":
       return { items: [{ entitlementId: 10, perpetual: true }] };
     case "/api/requests/:id/cancel":

@@ -40,6 +40,12 @@ export const ROUTES = {
     access: "public",
     caller: "public",
   },
+  "auth.redeemLoginLink": {
+    method: "POST",
+    path: "/api/auth/login-link",
+    access: "public",
+    caller: "public",
+  },
   "auth.handler": {
     method: "*",
     path: "/api/auth/*",
@@ -76,6 +82,24 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "me.signInMethods": {
+    method: "GET",
+    path: "/api/me/sign-in-methods",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.connectSignInMethod": {
+    method: "POST",
+    path: "/api/me/sign-in-methods/:providerId/connect",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.unlinkSignInMethod": {
+    method: "DELETE",
+    path: "/api/me/sign-in-methods/:id",
+    access: "authenticated",
+    caller: "all",
+  },
   "tasks.get": {
     method: "GET",
     path: "/api/tasks/:id",
@@ -104,6 +128,12 @@ export const ROUTES = {
   "catalog.tags": {
     method: "GET",
     path: "/api/catalog/tags",
+    access: "authenticated",
+    caller: "all",
+  },
+  "catalog.applications": {
+    method: "GET",
+    path: "/api/catalog/applications",
     access: "authenticated",
     caller: "all",
   },
@@ -182,6 +212,54 @@ export const ROUTES = {
   "adminEntitlements.setCovers": {
     method: "PUT",
     path: "/api/admin/entitlements/:id/covers",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.list": {
+    method: "GET",
+    path: "/api/admin/applications",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.match": {
+    method: "GET",
+    path: "/api/admin/applications/match",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.create": {
+    method: "POST",
+    path: "/api/admin/applications",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.get": {
+    method: "GET",
+    path: "/api/admin/applications/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.update": {
+    method: "PATCH",
+    path: "/api/admin/applications/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.assign": {
+    method: "POST",
+    path: "/api/admin/applications/assign",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminEntitlements.setApplication": {
+    method: "PUT",
+    path: "/api/admin/entitlements/:id/application",
+    access: "admin",
+    caller: "admin",
+  },
+  "applications.delete": {
+    method: "DELETE",
+    path: "/api/admin/applications/:id",
     access: "admin",
     caller: "admin",
   },
@@ -367,6 +445,18 @@ export const ROUTES = {
     path: "/api/people/:id",
     access: "authenticated",
     caller: "all (grants/history per visibility settings; self and admin always)",
+  },
+  "people.signInMethods": {
+    method: "GET",
+    path: "/api/people/:id/sign-in-methods",
+    access: "admin",
+    caller: "admin",
+  },
+  "people.unlinkSignInMethod": {
+    method: "DELETE",
+    path: "/api/people/:id/sign-in-methods/:accountId",
+    access: "admin",
+    caller: "admin",
   },
   "onboarding.create": {
     method: "POST",

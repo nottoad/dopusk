@@ -39,7 +39,7 @@ To look around before installing, [open the repository in GitHub Codespaces](htt
 
 | Process | Command | What it does | Secrets |
 |---|---|---|---|
-| `api` | `dopusk api` | HTTP API, OIDC sign-in, serves the web panel | database URL of the application role, session secret, secret of the sign-in client |
+| `api` | `dopusk api` | HTTP API, OIDC and GitHub sign-in, serves the web panel | database URL of the application role, session secret, secret of the sign-in client |
 | `worker` | `dopusk worker` | job queue, schedules, reconciler, notifications, calls to the connectors | database URL of the application role, secrets of the connectors, webhooks of the notification channels, SMTP password |
 | `migrate` | `dopusk migrate` | migrations, queues, system rows, the first administrator; runs before install and upgrade | database URL of the schema owner |
 
@@ -66,6 +66,7 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | `dopusk-api-secrets` | `DOPUSK_DATABASE_URL` | `api` | Connection string of the application role |
 | | `DOPUSK_AUTH_SECRET` | `api` | Session secret: random, 32 characters or more (`openssl rand -base64 32`) |
 | | `DOPUSK_OIDC_CLIENT_SECRET` | `api` | Secret of the OIDC sign-in client |
+| | `DOPUSK_GITHUB_OAUTH_SECRET` | `api` | Secret of the GitHub sign-in app, when a `type: github` provider names this variable |
 | `dopusk-worker-secrets` | `DOPUSK_DATABASE_URL` | `worker` | The same connection string of the application role |
 | | `DOPUSK_KEYCLOAK_CLIENT_SECRET` | `worker` | Secret of the Keycloak service client |
 | | `GITLAB_ADMIN_TOKEN` | `worker` | Token of the dedicated GitLab administrator account |
@@ -74,6 +75,7 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | | `DOPUSK_PG_DEV_URL` | `worker` | Connection URL for a configured PostgreSQL target (`secrets.urlEnv`) |
 | | `DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET` | `worker` | OAuth client secret for the configured Tailscale tailnet |
 | | `DOPUSK_HEADSCALE_API_KEY` | `worker` | API key for the configured Headscale server |
+| | `DOPUSK_SENTRY_TOKEN` | `worker` | Auth token of the Sentry internal integration, if configured |
 | | `DOPUSK_SSH_PROD_CA_KEY` | `worker` | Ed25519 CA private key (PEM) for a configured SSH CA (`secrets.caPrivateKeyEnv`) |
 | | `DOPUSK_NOTIFY_WEBHOOK_URL` | `worker` | Incoming webhook of a messenger or webhook channel; only when a channel in `notify.channels` names this variable. Without channels the Secret needs no webhook |
 | | `DOPUSK_SMTP_USER` | `worker` | Example variable name for the SMTP relay account when `notify.email.smtp.userEnv` is set and email is enabled |
@@ -118,7 +120,7 @@ For another OIDC issuer, set `auth.providers[].issuer`, `auth.providers[].client
 
 To require a Google Workspace domain, set `auth.providers[].hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
 
-Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
+An OIDC entry of `auth.providers[]` requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
 
 Optional `emailTrust` sets whether dopusk trusts email addresses from the provider (`claim` by default):
 
@@ -127,6 +129,8 @@ Optional `emailTrust` sets whether dopusk trusts email addresses from the provid
 - `never`: never trusts email for `person` matching, `domain` registration, `bootstrapAdmin`, or account linking (use for public services where users choose their own email).
 
 When a user with an existing `auth_user` signs in through a second provider whose `emailTrust` trusts the email (and the existing user's email is also verified), dopusk links the second provider account (`auth_account`) to the existing user and records `auth_account.linked` in the audit log. Keep `claim` or `always` limited to corporate identity providers: overall sign-in security depends on the weakest provider allowed to link by email.
+
+A provider whose email is never trusted (every `type: github` provider, or an OIDC provider with `emailTrust: never`) is not linked at sign-in. The person links it from the profile instead: **My sessions** → **Connect** next to the provider, then confirm the account with the provider. The live session that started the link decides who receives the method; the address is neither trusted nor compared, and a GitHub account already linked to another user is refused with `sign_in_method_in_use`. See [Sign-in methods](ADMIN.md#sign-in-methods).
 
 When upgrading an existing installation, move the old single-provider fields into the list and preserve the exact former `auth.providerId` as `id` (`keycloak` was the default). Stored sign-in accounts use this ID, so changing it prevents their owners from signing in. The old fields and `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` are rejected at startup. The API warns when stored sign-in accounts reference providers missing from the list.
 
@@ -204,6 +208,25 @@ Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`,
         anyOf: [dopusk.member]
   ```
 
+**GitHub sign-in.** A provider with `type: github` signs in through GitHub OAuth, for teams that live in GitHub. It requires `id`, `name`, `clientId` and `clientSecretEnv`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{id}` on a GitHub App or OAuth app of your own, separate from the App the GitHub connector uses (that App's private key belongs to `worker`). Allow API egress to `api.github.com`.
+
+```yaml
+    - id: github
+      name: GitHub
+      type: github
+      clientId: <client-id-of-the-sign-in-app>
+      clientSecretEnv: DOPUSK_GITHUB_OAUTH_SECRET
+      system: github
+      require:
+        org: example
+        teams: [platform]
+```
+
+- A person is matched by the numeric GitHub user ID alone. The login and the email address are never used for matching, registration or linking, so `emailTrust` is always `never` for this type and cannot be set to anything else.
+- Optional `system` connects the provider to the `github` system. With it, the first sign-in adopts the person whose account in that system carries this GitHub ID, when dopusk created that account link or a snapshot confirmed its address and the person has no sign-in user yet. Without `system` no account is matched, and the first sign-in needs the `open` registration mode.
+- Optional `require` limits sign-in to the organization (`org`) and to members of at least one of the `teams`, written as `org/team-slug` or as a bare `team-slug` when `org` is set. Membership must be active; a pending invitation does not count. dopusk asks the GitHub API on every sign-in and on every explicit link, and a failing or slow answer refuses with `membership_required`.
+- `baseUrl` is the API address of a GitHub Enterprise Server (for example `https://github.example.com/api/v3`); the default is `https://api.github.com`. `scopes` defaults to `read:org` and `user:email`.
+
 **Service client of the connector.** The recipe with every policy and permission is in [`adr/0002-keycloak-service-client.md`](adr/0002-keycloak-service-client.md); in short:
 
 - A confidential client (for example `dopusk-service`) with service accounts enabled, without the standard flow and without direct access grants, with full scope off, the `kc-admin-api` default client scope and only `realm-management:view-realm` on its service account.
@@ -234,15 +257,18 @@ systems:
 - **Accepted residual risks**: on unprotected accounts Keycloak 26.8.2 cannot separate changing the email (and sending the "set password" email to the new address) and resetting the password from disabling an account, so the service client can do both; the full list is in the ADR.
   The mitigations are the deny on the protected accounts, the read-only email in the profile, the secret on `worker` only, the audit of every operation and the expiry warnings on the secret. Revisit when Keycloak is upgraded.
 
-**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file and three variables:
+**Applying the recipe.** The image carries the command that applies it: `dopusk keycloak-setup` (in a checkout, `bun run keycloak:setup`). It signs in to the `master` realm as a Keycloak administrator or as a client created for the setup, writes the policies and permissions of the service client, then signs in as the service client and probes what it may do. It refuses before its first write while the service account holds a `realm-management` role beyond `view-realm`. `--dry-run` prints the plan and writes nothing; `--protect-only` re-syncs protected accounts and privileged groups and leaves the allow permissions as they are. Exit code: `0` done and verified, `1` a call failed, `2` refused and nothing written, `3` written but a probe found the service client less restricted than required. It reads a YAML file, the address of Keycloak and one pair of sign-in variables:
 
 | Variable | Value |
 |---|---|
 | `DOPUSK_KC_SETUP_CONFIG` | Path of the YAML file: `realm`, `serviceClientId`, `protectedUsernames` (the dopusk administrators and the break-glass account), `protectedGroups` (optional group paths), `forbiddenRealmRoles`, `forbiddenClientRoles` |
 | `DOPUSK_KC_SETUP_BASE_URL` | Address of Keycloak, without `/realms` |
 | `DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD` | An administrator of the `master` realm |
+| `DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET` | A client of the `master` realm with the rights of that administrator, for an installation that keeps no administrator account |
 
-The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The administrator credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
+Set exactly one pair: the command refuses before its first call (`2`) when both pairs are set, when only one variable of a pair is, or when neither is. The client is created in `master` for the setup: confidential, with service accounts enabled, its service account holding the `admin` role of `master` (or fine-grained admin permissions that cover the calls of the setup), and with the built-in `kc-admin-api` client scope assigned to it as a default scope. Without that scope Keycloak 26.8.2 answers `401 Unauthorized` to every call of its Admin REST API. The client secret goes to the Secret of the Job like the administrator credentials and never reaches the output of the command.
+
+The chart does not run it. In Kubernetes, run it as a one-off Job in the release namespace once the realm and the service client exist. The credentials go to a Secret of their own, never to the Secrets of `api`, `worker` or `migrate`; create it from a file as in [step 4](#4-secrets) and delete it after the run:
 
 ```sh
 kubectl -n dopusk create secret generic dopusk-keycloak-setup --from-env-file=keycloak-setup.env
@@ -294,7 +320,7 @@ spec:
               value: https://idp.example.com
           envFrom:
             - secretRef:
-                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD
+                name: dopusk-keycloak-setup    # DOPUSK_KC_SETUP_ADMIN_USER, DOPUSK_KC_SETUP_ADMIN_PASSWORD, or DOPUSK_KC_SETUP_CLIENT_ID, DOPUSK_KC_SETUP_CLIENT_SECRET
           volumeMounts:
             - name: config
               mountPath: /etc/dopusk
@@ -322,6 +348,7 @@ When a dopusk administrator is added or removed, update `protectedUsernames` and
 - Snapshot refresh marks accounts GitLab identifies as bots or internal users. Reconciliation skips their memberships.
 - **Protected accounts**: active dopusk administrators and accounts in `systems[].connection.protectedAccounts` are protected from account disabling and password emails; reconciliation and enforcement can change their ordinary memberships. GitLab `root` and each connector's own service account remain protected from membership changes. Disabled or banned administrators are not protected from account disabling so offboarding can complete.
 - Set `connection.oidcProvider` (and `connection.createAccounts: true` if dopusk should provision missing GitLab accounts).
+- GitLab stores the identifier of the identity provider in each linked account as `extern_uid`. By default that is the subject (`sub`) of the Keycloak account: dopusk creates GitLab accounts with it and links a snapshot account to a person by it. When the provider is configured with another `uid_field`, such as `preferred_username`, set `connection.oidcUidField: login`: dopusk then uses the login of the Keycloak account for both. The option requires `connection.oidcProvider`. A Keycloak account without a login fails the GitLab account creation with a reason; its subject is never used instead.
 
 ```yaml
 systems:
@@ -633,6 +660,32 @@ systems:
 
 The worker generates 15-minute SigV4 `rds-db:connect` tokens locally and refreshes them before expiry. Grant `rds-db:connect` in IAM for the worker principal (`dbuser:<dbi-resource-id>/dopusk_conn`) and for each person and their exact lowercase PostgreSQL login. dopusk adds the `rds_iam` SQL membership when it creates the account. Because dopusk's automated tests run without AWS network access, verify live RDS cluster connectivity and IAM policy enforcement in the target installation with **Test connection**. [AWS RDS database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/database-authentication.html)
 
+For Yandex Managed Service for PostgreSQL, SQL `CREATE ROLE`, `ALTER ROLE`, and persistent `GRANT` statements are managed by the Yandex Cloud control plane. Configure `connection.auth` with `provider: yandex_mdb` and `clusterId`, create the `NOLOGIN` access group roles in the cluster, give `dopusk_conn` the `mdb_admin` role in its Managed PostgreSQL user `grants` (which provides `pg_signal_backend` in Yandex Managed PostgreSQL; no `CREATEROLE` or `ADMIN OPTION` is required), and provide a worker-only Yandex Cloud service account authorized key JSON (`{ id, service_account_id, private_key }`) in `secrets.yandexSaKeyJsonEnv` with permissions to manage users on the cluster (`managed-postgresql.editor` or equivalent) alongside `secrets.urlEnv`:
+
+```yaml
+systems:
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them for cached IAM tokens, creates IAM-authenticated cluster users (`AUTH_METHOD_IAM`), manages `grants` and `login` via the Managed PostgreSQL v1 API and Operations API, and uses the SQL connection for catalog verification, per-account advisory locks, and session termination. When connecting through the pooler port `:6432` (Odyssey/PgBouncer), keep `dopusk_conn` in `SESSION` pool mode so per-account `pg_advisory_lock` calls remain session-scoped. When `urlEnv` omits a password, the worker authenticates to PostgreSQL using the same cached Yandex IAM token. Allow worker egress to both the PostgreSQL cluster and Yandex Cloud API endpoints in the installation's NetworkPolicy, and verify live cluster connectivity with **Test connection**.
+
 ## Connecting a Kubernetes cluster
 
 Configure this connector in the application's `config.yaml` on a deployment
@@ -801,6 +854,54 @@ the key named by its environment variable in `systems[].secrets`. Use
 name. When running without Helm, set the variables in the worker's
 environment. Run the normal migration step to register the systems, then
 check each connection and refresh its snapshot in the panel.
+
+## Connecting Sentry
+
+dopusk connects to one organization of a self-hosted Sentry (24.10 or newer) through the REST API. Under SAML or OIDC sign-in, Sentry adds a `member` at first login; dopusk manages the organization role and the team memberships of these members from there.
+
+Create a **Custom Internal Integration** of the organization (**Settings → Developer Settings → Custom Integrations**) and copy its token ([Sentry documentation](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Give it these permissions:
+
+| Permission | Scope | Used for |
+| --- | --- | --- |
+| **Organization: Read** | `org:read` | Connection check and the link to the organization |
+| **Team: Read** | `team:read` | Snapshot of the teams and their members |
+| **Team: Write** | `team:write` | Adding and removing team members |
+| **Member: Read** | `member:read` | Snapshot of the members and their pending invitations |
+| **Member: Write** | `member:write` | Inviting members and changing the organization role |
+| **Member: Admin** | `member:admin` | Removing members from the organization |
+
+- An **Organization Auth Token** carries `org:ci` for CI and cannot manage members. When Sentry refuses a role with `system_denied` ("You do not have permission to set that org-level role"), the token cannot grant it: use the user token of a dedicated service account that holds the `owner` role; list that account in `connection.protectedAccounts` and in `connection.import.excludeAccounts`, because its role stays outside dopusk.
+- `connection.baseUrl` is the root of the instance over HTTPS; an HTTP loopback address is allowed for a local check. The connector does not follow redirects. For Sentry SaaS, set the regional host (`https://us.sentry.io` or `https://de.sentry.io`). `connection.caCert` holds the PEM bundle of a private certificate authority.
+- A catalog item names the organization role (`object: "orgRole"`) or one team (`object: "team:<slug>"`). `orgRole` takes a default `level` and an optional `maxLevel`, from `member` through `admin` and `manager` to `owner`; without a role it grants `member`. Keep one catalog item per object, as for a GitLab group.
+- A team membership needs the base organization role. A grant of a team to a person outside the organization first adds them as `member`: with `connection.createAccounts: true` by invitation (`connection.sendInvite: false` creates the invitation without an email), otherwise the grant fails with `account_missing`. dopusk links people and members by their lowercased email. An invitation that is still pending is linked by its email too and is never invited again.
+- **Release and offboarding**: revoking an `orgRole` grant demotes the member to `member` while they keep a team, and removes them from the organization otherwise. Revoking the last team leaves the base role in place; the `orgRole` item removes it under `enforce` or after **Enforce** on the reported extra access. Offboarding removes the member from the organization together with every team, including teams without a catalog item; `offboardingUnmanagedAccess: keep` does not keep them.
+- **Protected accounts**: active dopusk administrators and `connection.protectedAccounts` (emails or member IDs) cannot be disabled through dopusk, and for `connection.protectedAccounts` the connector also refuses every change or removal of the organization role with `protected_account`; their team memberships stay grantable. Reconciliation does not skip these accounts. List in `connection.import.excludeAccounts` every account whose role is managed outside dopusk, such as the service account of a user token or an administrator without a grant: otherwise the `orgRole` item reports the account as extra access, and `enforce` on that item demotes or removes every reported account except those in `connection.protectedAccounts`, whose item stays open with `protected_account`. The connector never demotes or removes the last owner who accepted the invitation under an active user, in every reconciliation mode; such a change ends with `protected_account`.
+- `connection.import.excludeGroups` takes objects such as `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` and `externalAccounts` work as for GitLab.
+- Internal integration tokens do not expire by themselves. Put the rotation date into `secretExpiresAt`.
+
+```yaml
+systems:
+  - code: sentry
+    name: Sentry
+    type: sentry
+    connection:
+      baseUrl: https://sentry.example.com
+      organizationSlug: example-org
+      createAccounts: true
+      protectedAccounts:
+        - dopusk-sentry@example.com
+      import:
+        excludeGroups: [team:backend-core]
+        excludeAccounts: [dopusk-sentry@example.com]
+    secrets:
+      tokenEnv: DOPUSK_SENTRY_TOKEN
+    secretExpiresAt: "2027-06-01"
+    reconcileCeiling: observe
+```
+
+Secret key in `dopusk-worker-secrets` (`secrets.worker.existingSecret`, passed to `worker` only): `DOPUSK_SENTRY_TOKEN` (`secrets.tokenEnv`). Give `worker` HTTPS egress to the host of `connection.baseUrl` in `networkPolicy.worker.egress`.
+
+In the panel, run **Check connection**: it names a missing scope. Refresh the snapshot and open **Import**. The group import lists the teams and the organization role; an imported `orgRole` item starts with the role `member`. Set `level` and `maxLevel` through the admin API (`PATCH /api/admin/entitlements/:id`) before the membership import: the import stores the role of a member only when it lies within that range and lists the others as orphans. The catalog form does not offer the roles of Sentry yet. See [ADOPTION.md §5 (Sentry)](ADOPTION.md#sentry) for the access paths outside dopusk to review before enabling `enforce`.
 
 ## Connecting a VPN gateway (Compose)
 
@@ -1129,25 +1230,26 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `bootstrapAdmin` | empty | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | empty | Emergency switch of reconciliation: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems. `enforce` is rejected: it is set per system |
 | `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](TELEMETRY.md). Set it to `false` to disable reporting for the installation |
-| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`: issuer for sign-in |
+| `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`: API address of a GitHub Enterprise Server |
 | `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
 | `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider |
-| `auth.providers[].type` | `oidc` | Sign-in protocol; only `oidc` is supported |
+| `auth.providers[].type` | `oidc` | Sign-in protocol: `oidc` or `github` (GitHub OAuth) |
 | `auth.providers[].system` | unset | Optional system whose external accounts match the provider's subject identifiers |
 | `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
-| `auth.providers[].require` | unset | Sign-in condition checked on every sign-in: `claim` (a claim name in the verified ID token) and `anyOf` (the accepted string values). A token without a matching value is refused with `membership_required` (see [step 2](#2-keycloak-realm)) |
-| `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
-| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].require` | unset | Sign-in condition checked on every sign-in. `type: oidc`: `claim` (a claim name in the verified ID token) and `anyOf` (the accepted string values). `type: github`: `org` and `teams`. Without a match sign-in is refused with `membership_required` (see [step 2](#2-keycloak-realm)) |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested for sign-in; a `github` provider defaults to `[read:org, user:email]` |
+| `auth.providers[].clientId` | `dopusk-web` | Client of the sign-in provider |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
-| `auth.providers[].emailTrust` | `claim` | Whether the provider's email addresses count as verified: `claim` (only with `email_verified: true`), `always`, or `never` (see [step 2](#2-keycloak-realm)) |
+| `auth.providers[].emailTrust` | `claim` | Whether the provider's email addresses count as verified: `claim` (only with `email_verified: true`), `always`, or `never` (see [step 2](#2-keycloak-realm)). A `github` provider accepts only `never` |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding; must match a `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems[].code` | — | Code of the system, unique among the systems |
 | `systems[].name` | — | Name of the system in the panel |
-| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
-| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
+| `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)) |
+| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (the connector refuses a change or removal of the organization role for these accounts; reconciliation still lists them, `import.excludeAccounts` skips an account), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`; or `yandexSaKeyJsonEnv` when `connection.auth.provider` is `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, Sentry `tokenEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
 | `systems[].reconcileCeiling` | `observe` | Reconciliation mode ceiling of the system: `off`, `observe` or `enforce` |

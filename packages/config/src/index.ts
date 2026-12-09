@@ -537,7 +537,7 @@ function resolveProfileSecrets(
       if (entry.value === undefined) {
         issues.push({
           path: `auth.providers.${idx}.clientSecretEnv`,
-          message: `Missing required OIDC client secret in env var ${entry.provider.clientSecretEnv}`,
+          message: `Missing required sign-in provider client secret in env var ${entry.provider.clientSecretEnv}`,
         });
       } else {
         secrets.oidcClientSecrets[entry.provider.id] = entry.value;

@@ -181,6 +181,9 @@ export const reason = {
     "Your sign-in account is not linked to your profile. Contact an admin.",
   "reason.auth.membership_required":
     "Your sign-in account does not have the required membership. Contact an admin.",
+  "reason.auth.login_link_invalid":
+    "This sign-in link expired or was already used. Issue a new link from the server CLI.",
+  "reason.auth.rate_limited": "Too many attempts. Wait a minute and try again.",
   "reason.auth.own_request": "You cannot approve your own request: another approver decides",
   "reason.auth.own_role": "You cannot change your own role",
   "reason.auth.last_admin": "There is only one admin: add a second one",
@@ -225,6 +228,16 @@ export const reason = {
   "reason.auth.invalid_link":
     "Enter an HTTP or HTTPS link without credentials, up to 2048 characters.",
   "reason.auth.link_required": "Enter a link.",
+  "reason.auth.invalid_application_slug":
+    "Use 1–64 lowercase letters, digits, and hyphens. Start and end with a letter or digit.",
+  "reason.auth.invalid_application_name": "Enter a name of 1–120 characters on one line.",
+  "reason.auth.invalid_application_mark": "Use 1–32 lowercase letters, digits, and hyphens.",
+  "reason.auth.invalid_application_description":
+    "Use up to 1000 characters without control characters.",
+  "reason.auth.application_update_empty": "Change at least one field.",
+  "reason.auth.entitlements_required": "Select at least one access item.",
+  "reason.auth.application_slug_taken": "This slug is already taken.",
+  "reason.auth.invalid_application_id": "Choose an application from the list.",
   "reason.auth.confirmation_required": "Confirm removing the group roles: the access has holders",
   "reason.auth.already_retired": "The access is already retired",
   "reason.auth.not_retired": "The access is not retired",
@@ -296,5 +309,7 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "The merge would trust an unverified sign-in account link",
   "reason.auth.merge_person_disabled": "One of the two people is disabled",
+  "reason.auth.sign_in_method_in_use": "This sign-in method is already in use",
+  "reason.auth.last_sign_in_method": "Keep at least one sign-in method",
   "reason.auth.person_merged": "The person is merged into another person and cannot be restored",
 } as const;

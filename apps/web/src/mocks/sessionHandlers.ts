@@ -1,5 +1,5 @@
 import type { Locale, Theme } from "@dopusk/contract";
-import { createMeResponse } from "@dopusk/contract/testing";
+import { createErrorEnvelope, createMeResponse } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
 import { readDemoPersona, readMockLocale } from "../features/demo/demo";
 import { getMockScenario } from "./controller";
@@ -27,6 +27,55 @@ let sessions = [
     userAgent: "Mozilla/5.0 Firefox/120.0 Linux",
   },
 ];
+
+const SIGN_IN_PROVIDERS = {
+  "mock-oidc": { name: "Demo", type: "oidc" },
+  "mock-github": { name: "GitHub", type: "github" },
+} as const;
+
+interface MockSignInMethod {
+  id: string;
+  providerId: string;
+  linkedAt: string;
+}
+
+function signInProvider(providerId: string) {
+  return Object.entries(SIGN_IN_PROVIDERS).find(([id]) => id === providerId)?.[1];
+}
+
+const twoMethods = (): MockSignInMethod[] => [
+  { id: "account-1", providerId: "mock-oidc", linkedAt: "2026-11-20T08:00:00.000Z" },
+  { id: "account-2", providerId: "mock-github", linkedAt: "2026-11-25T08:00:00.000Z" },
+];
+
+let signInMethods: MockSignInMethod[] = [
+  { id: "account-1", providerId: "mock-oidc", linkedAt: "2026-11-20T08:00:00.000Z" },
+];
+const personSignInMethods = new Map<string, MockSignInMethod[]>();
+
+export function resetSignInMethodsMockState(): void {
+  signInMethods = [
+    { id: "account-1", providerId: "mock-oidc", linkedAt: "2026-11-20T08:00:00.000Z" },
+  ];
+  personSignInMethods.clear();
+}
+
+function signInMethodsResponse(methods: MockSignInMethod[]) {
+  return {
+    items: methods.map((method) => {
+      const provider = signInProvider(method.providerId);
+      return {
+        id: method.id,
+        providerId: method.providerId,
+        providerName: provider?.name ?? method.providerId,
+        ...(provider ? { type: provider.type } : {}),
+        linkedAt: method.linkedAt,
+        // The last method stays: without it the person could never sign in again.
+        canUnlink: methods.length > 1,
+      };
+    }),
+  };
+}
 
 function isSignedIn(): boolean {
   try {
@@ -102,7 +151,101 @@ export const sessionDevHandlers = [
     sessions = sessions.filter((session) => session.id !== params.id);
     return HttpResponse.json({ revoked: 1 });
   }),
+  http.get("*/api/auth/providers", () => {
+    if (getMockScenario() !== "default") return undefined;
+    return HttpResponse.json({
+      providers: Object.entries(SIGN_IN_PROVIDERS).map(([id, provider]) => ({
+        id,
+        name: provider.name,
+        type: provider.type,
+      })),
+    });
+  }),
+
+  http.get("*/api/me/sign-in-methods", () => {
+    if (getMockScenario() !== "default") return undefined;
+    return HttpResponse.json(signInMethodsResponse(signInMethods));
+  }),
+
+  http.post("*/api/me/sign-in-methods/:providerId/connect", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const providerId = String(params.providerId);
+    if (!signInProvider(providerId)) {
+      return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+    }
+    if (signInMethods.some((method) => method.providerId === providerId)) {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "sign_in_method_in_use"), {
+        status: 409,
+      });
+    }
+    signInMethods = [
+      ...signInMethods,
+      {
+        id: `account-${signInMethods.length + 1}`,
+        providerId,
+        linkedAt: "2026-12-01T08:00:00.000Z",
+      },
+    ];
+    // No provider takes part in the demo: the account counts as confirmed at once.
+    return HttpResponse.json({ url: "/?panel=sessions&signInMethod=linked" });
+  }),
+
+  http.delete("*/api/me/sign-in-methods/:id", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const method = signInMethods.find((item) => item.id === params.id);
+    if (!method) return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+    if (signInMethods.length === 1) {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "last_sign_in_method"), {
+        status: 409,
+      });
+    }
+    signInMethods = signInMethods.filter((item) => item.id !== method.id);
+    return HttpResponse.json({ id: method.id, unlinked: true });
+  }),
+
+  http.get("*/api/people/:id/sign-in-methods", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    if (getMockActor().role !== "admin") {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "admin_required" } }),
+        { status: 403 },
+      );
+    }
+    const methods = personSignInMethods.get(String(params.id)) ?? twoMethods();
+    return HttpResponse.json(signInMethodsResponse(methods));
+  }),
+
+  http.delete("*/api/people/:id/sign-in-methods/:accountId", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    if (getMockActor().role !== "admin") {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "admin_required" } }),
+        { status: 403 },
+      );
+    }
+    const personId = String(params.id);
+    const methods = personSignInMethods.get(personId) ?? twoMethods();
+    const method = methods.find((item) => item.id === params.accountId);
+    if (!method) return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
+    if (methods.length === 1) {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "last_sign_in_method"), {
+        status: 409,
+      });
+    }
+    personSignInMethods.set(
+      personId,
+      methods.filter((item) => item.id !== method.id),
+    );
+    return HttpResponse.json({ id: method.id, unlinked: true });
+  }),
+
   http.post("*/api/auth/sign-in/social", () => {
+    if (getMockScenario() !== "default") return undefined;
+    setSignedIn(true);
+    return HttpResponse.json({ ok: true });
+  }),
+
+  http.post("*/api/auth/login-link", () => {
     if (getMockScenario() !== "default") return undefined;
     setSignedIn(true);
     return HttpResponse.json({ ok: true });

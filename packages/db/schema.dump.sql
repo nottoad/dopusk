@@ -271,6 +271,25 @@ ALTER TABLE public.access_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY
 
 
 --
+-- Name: admin_login_token; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.admin_login_token (
+    id uuid NOT NULL,
+    user_id text NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_by text NOT NULL,
+    CONSTRAINT admin_login_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '01:00:00'::interval)))),
+    CONSTRAINT admin_login_token_check1 CHECK (((used_at IS NULL) OR (isfinite(used_at) AND (used_at >= created_at)))),
+    CONSTRAINT admin_login_token_created_by_check CHECK ((btrim(created_by) <> ''::text)),
+    CONSTRAINT admin_login_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_token; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -286,6 +305,23 @@ CREATE TABLE public.agent_token (
     CONSTRAINT agent_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '2160:00:00'::interval)))),
     CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 4)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text]))),
     CONSTRAINT agent_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: application; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.application (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    mark text,
+    description text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT application_mark_check CHECK (((mark IS NULL) OR (((char_length(mark) >= 1) AND (char_length(mark) <= 32)) AND (mark ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text)))),
+    CONSTRAINT application_slug_check CHECK ((((char_length(slug) >= 1) AND (char_length(slug) <= 64)) AND (slug ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text)))
 );
 
 
@@ -474,6 +510,7 @@ CREATE TABLE public.entitlement (
     tags text[] DEFAULT '{}'::text[] NOT NULL,
     link text,
     link_mode text DEFAULT 'auto'::text NOT NULL,
+    application_id uuid,
     CONSTRAINT entitlement_approval_class_check CHECK ((approval_class = ANY (ARRAY['standard'::text, 'privileged'::text]))),
     CONSTRAINT entitlement_approvals_required_check CHECK ((approvals_required = ANY (ARRAY[1, 2]))),
     CONSTRAINT entitlement_check CHECK (((term_policy = 'fixed'::text) = ((default_term_days IS NOT NULL) AND (max_term_days IS NOT NULL)))),
@@ -1037,6 +1074,22 @@ ALTER TABLE ONLY public.access_grant
 
 
 --
+-- Name: admin_login_token admin_login_token_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: admin_login_token admin_login_token_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: agent_token agent_token_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1050,6 +1103,22 @@ ALTER TABLE ONLY public.agent_token
 
 ALTER TABLE ONLY public.agent_token
     ADD CONSTRAINT agent_token_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: application application_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.application
+    ADD CONSTRAINT application_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: application application_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.application
+    ADD CONSTRAINT application_slug_key UNIQUE (slug);
 
 
 --
@@ -1410,6 +1479,20 @@ CREATE UNIQUE INDEX access_grant_open_uq ON public.access_grant USING btree (per
 
 
 --
+-- Name: admin_login_token_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_login_token_expires_idx ON public.admin_login_token USING btree (expires_at) WHERE (used_at IS NULL);
+
+
+--
+-- Name: admin_login_token_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_login_token_user_idx ON public.admin_login_token USING btree (user_id);
+
+
+--
 -- Name: agent_token_auth_user_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1498,6 +1581,13 @@ CREATE UNIQUE INDEX drift_event_open_missing_uq ON public.drift_event USING btre
 --
 
 CREATE UNIQUE INDEX drift_event_open_object_uq ON public.drift_event USING btree (entitlement_id) WHERE ((resolved_at IS NULL) AND (kind = 'object'::text));
+
+
+--
+-- Name: entitlement_application_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entitlement_application_id_idx ON public.entitlement USING btree (application_id) WHERE (application_id IS NOT NULL);
 
 
 --
@@ -1707,6 +1797,14 @@ ALTER TABLE ONLY public.access_grant
 
 
 --
+-- Name: admin_login_token admin_login_token_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admin_login_token
+    ADD CONSTRAINT admin_login_token_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.auth_user(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_token agent_token_auth_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1792,6 +1890,14 @@ ALTER TABLE ONLY public.drift_event
 
 ALTER TABLE ONLY public.drift_event
     ADD CONSTRAINT drift_event_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.reconcile_run(id);
+
+
+--
+-- Name: entitlement entitlement_application_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entitlement
+    ADD CONSTRAINT entitlement_application_id_fkey FOREIGN KEY (application_id) REFERENCES public.application(id) ON DELETE SET NULL;
 
 
 --
@@ -2123,6 +2229,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_grant TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.access_grant_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE admin_login_token; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.admin_login_token TO dopusk_app;
 
 
 --

@@ -49,21 +49,22 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `telemetry.enabled` | `true` | Allows anonymous usage reports. Set `false` to disable reporting throughout the installation. [Usage statistics](../../docs/TELEMETRY.md) |
 | `db.urlEnv` | `DOPUSK_DATABASE_URL` | Name of the variable that holds the connection string |
 | `db.maxConnections` | `10` | Connections each process opens to PostgreSQL |
-| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
-| `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
+| `auth.providers[].type` | `oidc` | Sign-in protocol of the provider: `oidc` or `github` (GitHub OAuth) |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `oidc`: issuer of the realm used for sign-in |
+| `auth.providers[].baseUrl` | unset | `github`: API address of a GitHub Enterprise Server; github.com when unset |
+| `auth.providers[].id` | `keycloak` | Stable sign-in provider ID used in the callback URL and stored account identity |
 | `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider, shown on the sign-in page |
-| `auth.providers[].type` | `oidc` | Sign-in protocol of the provider; only `oidc` is accepted |
-| `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
-| `auth.providers[].require` | unset | Optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in |
-| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
-| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].hostedDomain` | unset | `oidc`: required domain in the verified ID token's `hd` claim when configured |
+| `auth.providers[].require` | unset | `oidc`: optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in. `github`: optional `org` and `teams` membership requirement checked through the GitHub API on every sign-in; a team given as a bare slug needs `org` |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in; a `github` provider defaults to `[read:org, user:email]` |
+| `auth.providers[].clientId` | `dopusk-web` | OAuth client of the sign-in provider |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding |
 | `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
-| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never` |
+| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never`; a `github` provider accepts only `never` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
-| `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `ssh-ca`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`), `offboardingUnmanagedAccess` (`remove` or `keep`), `reconcileRestoreDeletedAccounts` (`true` by default); see [installation guide](../../docs/INSTALL.md) |
+| `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, `ssh-ca`, `vpn`, `kubernetes`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`), `offboardingUnmanagedAccess` (`remove` or `keep`), `reconcileRestoreDeletedAccounts` (`true` by default); see [installation guide](../../docs/INSTALL.md), [Sentry system](#sentry-system) and [VPN and Kubernetes systems](#vpn-and-kubernetes-systems) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |
 | `snapshot.interval` | `15m` | How often the snapshot of the external systems refreshes |
 | `outbox.retryLimit` | `10` | Maximum number of attempts |
@@ -72,10 +73,28 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `observability.otlpEndpoint` | `""` | OTLP endpoint for traces; empty turns the export off |
 | `observability.metricsPort` | `9464` | Port of `/metrics` on `api` and `worker` |
 
-The [chart schema](values.schema.json) rejects `kubernetes` and `vpn` in
-`systems`. Those types belong in application configuration managed outside
-this chart. See the [Kubernetes setup](../../docs/INSTALL.md#connecting-a-kubernetes-cluster)
-and [VPN gateway overview](../../docs/ADMIN.md#connecting-a-vpn-gateway).
+For GitLab, `connection.scope` narrows what dopusk manages: `groups` and `projects` name individual targets, `groupTrees` names a group with all its subgroups, and `treeProjects: true` adds the projects of those groups.
+
+### VPN and Kubernetes systems
+
+`type: vpn` connects a gateway that runs `dopusk-vpn-agent`; `type: kubernetes` connects one cluster through its API server. The chart validates `connection` of both against the schema of the connector and passes their secret variables to `worker` only, from `secrets.worker.existingSecret` or the Secret named for them in `secrets.worker.connectorKeys`.
+
+| Type | `connection` | `secrets` |
+|---|---|---|
+| `vpn` | `agentUrl` (HTTPS origin of the agent, without a path, query or credentials), `agentServerCertificates` (PEM certificate or bundle of the agent), `agentClientCertificate` (one PEM certificate of `worker`) and `endpoints`: at least one, keyed by endpoint ID, each with `protocol` `openvpn`, `wireguard` or `amneziawg` and the profile fields of the gateway | `agentClientKeyEnv` (required); with an OpenVPN endpoint also `openvpnCaKeyEnv` and `openvpnTlsCryptKeyEnv`, both required by `worker` at start, and the optional `openvpnCaKeyPassphraseEnv` |
+| `kubernetes` | `server` (HTTPS API URL, or an HTTP loopback or stub URL), `subject` (`prefix`, required, and `claim`), `scope` (`namespaces`, required, and `cluster`), `levels`, `clusterLevels`, `denyNamespaces`, `protectedSubjects` and `caCert` | `tokenEnv` (required) |
+
+Allow `worker` to reach the agent (`connection.agentUrl`) and the API server (`connection.server`) in `networkPolicy.worker.egress`. The [Kubernetes setup](../../docs/INSTALL.md#connecting-a-kubernetes-cluster) and the [VPN gateway overview](../../docs/ADMIN.md#connecting-a-vpn-gateway) describe the rest.
+
+### Sentry system
+
+`type: sentry` connects one Sentry organization through its REST API. The chart validates `connection` against the schema of the connector and passes the token to `worker` only, from `secrets.worker.existingSecret` or the Secret named for it in `secrets.worker.connectorKeys`.
+
+| `connection` | `secrets` |
+|---|---|
+| `baseUrl` (HTTPS root of the instance, or an HTTP loopback address), `organizationSlug` (both required), `createAccounts`, `sendInvite`, `caCert` (PEM bundle of a private CA), `protectedAccounts` and `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) | `tokenEnv` (required) |
+
+Allow `worker` to reach the host of `connection.baseUrl` in `networkPolicy.worker.egress`. The [Sentry setup](../../docs/INSTALL.md#connecting-sentry) describes the token permissions and the rest.
 
 ### Notification channels
 
@@ -174,7 +193,7 @@ Ingress and `HTTPRoute` are independent; enable the one the cluster has.
 | `networkPolicy.api.idp` | TCP 443, no peer | Peer of `api` in the IdP, for sign-in only; required, see below |
 | `networkPolicy.api.additionalIdps` | `[]` | Additional egress targets for sign-in providers |
 | `networkPolicy.worker.database` | TCP 5432, no peer | Peer of `worker` in the database; required, see below |
-| `networkPolicy.worker.egress` | TCP 443 | Peers of `worker` outside (Keycloak, GitLab, the messenger); add an entry for the SMTP relay of `notify.email` (commented example in `values.yaml`) |
+| `networkPolicy.worker.egress` | TCP 443 | Peers of `worker` outside (Keycloak, GitLab, the messenger, the VPN agent, the Kubernetes API server); add an entry for the SMTP relay of `notify.email` (commented example in `values.yaml`) |
 | `networkPolicy.migrate.database` | TCP 5432, no peer | Peer of `migrate` in the database; required, see below |
 
 With `networkPolicy.enabled: true` the four database and IdP targets each need a peer: a `podSelector` (with an optional `namespaceSelector`), a `namespaceSelector` or an `ipBlock`. Without one the chart refuses to render and names the key, because a rule with a port and no peer would allow any address on that port. Example: `networkPolicy.api.idp.ipBlock.cidr: 198.51.100.10/32`, or `podSelector.matchLabels` of the PostgreSQL pods for the database. A deliberately open rule is written out: `ipBlock.cidr: 0.0.0.0/0`. Set `networkPolicy.enabled: false` to render without policies.

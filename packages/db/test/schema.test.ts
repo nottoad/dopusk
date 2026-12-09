@@ -9,7 +9,9 @@ import { type Json, MIGRATION_NAMES, migrateToLatest } from "../src/index";
 
 const EXPECTED_TABLES = [
   "access_grant",
+  "admin_login_token",
   "agent_token",
+  "application",
   "approval",
   "audit_event",
   "auth_account",
@@ -527,6 +529,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
     `.execute(tdb.ownerDb);
 
     expect(secretColumns.rows).toEqual([
+      { table_name: "admin_login_token", column_name: "token_hash" },
       { table_name: "agent_token", column_name: "token_hash" },
       { table_name: "auth_account", column_name: "access_token" },
       { table_name: "auth_account", column_name: "access_token_expires_at" },

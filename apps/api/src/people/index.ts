@@ -4,12 +4,15 @@ import {
   type Actor,
   type Clock,
   changeManualAccountLink,
+  listPersonSignInMethods,
   lookupExternalAccounts,
   mergePersons,
   type OutboxService,
   previewPersonMerge,
   reactivatePerson,
   resendInvite,
+  type SignInProviderInfo,
+  unlinkPersonSignInMethod,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { getAuditCorrelationId } from "../audit";
@@ -24,6 +27,7 @@ export interface PeopleHandlersDeps {
   outbox: OutboxService;
   resolveRequestActor: (request: Request) => Promise<Actor | null>;
   secretValues?: readonly string[];
+  signInProviders?: ReadonlyArray<SignInProviderInfo>;
 }
 
 export type PeopleHandlerKeys =
@@ -33,7 +37,9 @@ export type PeopleHandlerKeys =
   | "people.merge"
   | "people.mergePreview"
   | "people.resendInvite"
-  | "people.reactivate";
+  | "people.reactivate"
+  | "people.signInMethods"
+  | "people.unlinkSignInMethod";
 
 export function createPeopleHandlers(
   deps: PeopleHandlersDeps,
@@ -71,6 +77,25 @@ export function createPeopleHandlers(
         query.personId,
         "unlink",
         manualLinkContext(),
+      ),
+    "people.signInMethods": async ({ request, params }) =>
+      listPersonSignInMethods(
+        deps.db,
+        await deps.resolveRequestActor(request),
+        params.id,
+        deps.signInProviders ?? [],
+      ),
+    "people.unlinkSignInMethod": async ({ request, params }) =>
+      unlinkPersonSignInMethod(
+        deps.db,
+        await deps.resolveRequestActor(request),
+        params.id,
+        params.accountId,
+        {
+          clock: deps.clock,
+          correlationId: getAuditCorrelationId(),
+          secretValues: deps.secretValues,
+        },
       ),
     "people.reactivate": async ({ request, params }) =>
       reactivatePerson(deps.db, await deps.resolveRequestActor(request), params.id, {

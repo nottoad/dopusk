@@ -3,7 +3,7 @@ import { formatDateTime } from "@dopusk/i18n";
 import { Button } from "@dopusk/ui";
 import { Link } from "@tanstack/react-router";
 import { useI18n } from "../../lib/i18n";
-import { type EntityLinkViewer, linkInText, PersonLink } from "../links";
+import { type EntityLinkViewer, linkInText, PersonLink, ResourceLink, SystemLink } from "../links";
 import {
   formatAuditFields,
   formatDetailValue,
@@ -31,7 +31,92 @@ const HANDLED_DETAIL_KEYS = new Set([
   "entitlementCode",
   "systemCode",
   "targetLogin",
+  "transferredSystemOwnerships",
+  "transferredEntitlementOwnerships",
 ]);
+
+interface SystemOwnershipTransferDetail {
+  systemId?: number;
+  systemCode?: string;
+  systemName?: string;
+  toPersonId?: number;
+  toPersonLogin?: string;
+  toPersonName?: string;
+}
+
+interface EntitlementOwnershipTransferDetail {
+  entitlementId?: number;
+  entitlementCode?: string;
+  entitlementName?: string;
+  toPersonId?: number;
+  toPersonLogin?: string;
+  toPersonName?: string;
+}
+
+function readOptionalPositiveId(value: unknown): number | undefined {
+  return positiveIdSchema.safeParse(
+    typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,
+  ).data;
+}
+
+function readSystemOwnershipTransfers(value: unknown): SystemOwnershipTransferDetail[] {
+  if (!Array.isArray(value)) return [];
+  const items: SystemOwnershipTransferDetail[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const systemId = readOptionalPositiveId(record.systemId);
+    const systemCode = readNonEmptyString(record.systemCode);
+    const systemName = readNonEmptyString(record.systemName);
+    const toPersonId = readOptionalPositiveId(record.toPersonId);
+    const toPersonLogin = readNonEmptyString(record.toPersonLogin);
+    const toPersonName = readNonEmptyString(record.toPersonName);
+    if (!systemCode && !systemName && systemId === undefined) continue;
+    if (toPersonId === undefined && !toPersonLogin && !toPersonName) continue;
+    items.push({ systemId, systemCode, systemName, toPersonId, toPersonLogin, toPersonName });
+  }
+  return items;
+}
+
+function readEntitlementOwnershipTransfers(value: unknown): EntitlementOwnershipTransferDetail[] {
+  if (!Array.isArray(value)) return [];
+  const items: EntitlementOwnershipTransferDetail[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entitlementId = readOptionalPositiveId(record.entitlementId);
+    const entitlementCode = readNonEmptyString(record.entitlementCode);
+    const entitlementName = readNonEmptyString(record.entitlementName);
+    const toPersonId = readOptionalPositiveId(record.toPersonId);
+    const toPersonLogin = readNonEmptyString(record.toPersonLogin);
+    const toPersonName = readNonEmptyString(record.toPersonName);
+    if (entitlementId === undefined && !entitlementName && !entitlementCode) continue;
+    if (toPersonId === undefined && !toPersonLogin && !toPersonName) continue;
+    items.push({
+      entitlementId,
+      entitlementCode,
+      entitlementName,
+      toPersonId,
+      toPersonLogin,
+      toPersonName,
+    });
+  }
+  return items;
+}
+
+function formatTransferRecipient(
+  item: { toPersonId?: number; toPersonLogin?: string; toPersonName?: string },
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  if (item.toPersonName && item.toPersonLogin) {
+    return `${item.toPersonName} (${item.toPersonLogin})`;
+  }
+  return (
+    item.toPersonName ??
+    item.toPersonLogin ??
+    (item.toPersonId !== undefined ? t("audit.object.numberPrefix", { id: item.toPersonId }) : "")
+  );
+}
 
 const SECRET_KEY_RE = /secret|token|password|credential|private|apikey|api_key/i;
 
@@ -82,6 +167,14 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
   const beforeVal = details.before !== undefined ? details.before : details.previousExpiry;
   const afterVal = details.after !== undefined ? details.after : details.newExpiry;
   const hasChange = beforeVal !== undefined || afterVal !== undefined;
+  const systemOwnershipTransfers = readSystemOwnershipTransfers(
+    details.transferredSystemOwnerships,
+  );
+  const entitlementOwnershipTransfers = readEntitlementOwnershipTransfers(
+    details.transferredEntitlementOwnerships,
+  );
+  const hasOwnershipTransfers =
+    systemOwnershipTransfers.length > 0 || entitlementOwnershipTransfers.length > 0;
 
   const extraEntries = Object.entries(details).filter(
     ([key, value]) =>
@@ -200,6 +293,70 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
           <div>
             <dt>{t("audit.detail.comment")}</dt>
             <dd>{commentText}</dd>
+          </div>
+        ) : null}
+
+        {hasOwnershipTransfers ? (
+          <div>
+            <dt>{t("offboarding.audit.ownershipTransferred")}</dt>
+            <dd className="col gap-ui-4">
+              {systemOwnershipTransfers.map((item) => {
+                const systemLabel =
+                  item.systemName ??
+                  item.systemCode ??
+                  (item.systemId !== undefined
+                    ? t("audit.object.numberPrefix", { id: item.systemId })
+                    : "");
+                const recipientLabel = formatTransferRecipient(item, t);
+                return (
+                  <div
+                    key={`sys-${item.systemCode ?? item.systemId ?? systemLabel}-${item.toPersonId ?? recipientLabel}`}
+                    className="row gap-ui-4 flex-wrap"
+                  >
+                    <span className="sm mu">{t("offboarding.audit.systemLabel")}</span>
+                    <SystemLink
+                      system={{ code: item.systemCode, name: systemLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                    <span>→</span>
+                    <PersonLink
+                      person={{ id: item.toPersonId, fullName: recipientLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                  </div>
+                );
+              })}
+              {entitlementOwnershipTransfers.map((item) => {
+                const resourceLabel =
+                  item.entitlementName ??
+                  item.entitlementCode ??
+                  (item.entitlementId !== undefined
+                    ? t("audit.object.numberPrefix", { id: item.entitlementId })
+                    : "");
+                const recipientLabel = formatTransferRecipient(item, t);
+                return (
+                  <div
+                    key={`ent-${item.entitlementId ?? resourceLabel}-${item.toPersonId ?? recipientLabel}`}
+                    className="row gap-ui-4 flex-wrap"
+                  >
+                    <span className="sm mu">{t("offboarding.audit.entitlementLabel")}</span>
+                    <ResourceLink
+                      resource={{ id: item.entitlementId, name: resourceLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                    <span>→</span>
+                    <PersonLink
+                      person={{ id: item.toPersonId, fullName: recipientLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                  </div>
+                );
+              })}
+            </dd>
           </div>
         ) : null}
 

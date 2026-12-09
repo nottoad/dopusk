@@ -5,6 +5,7 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dopusk.dev/ja/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
   </url>
   <url>
@@ -12,6 +13,7 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dopusk.dev/ja/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
   </url>
   <url>
@@ -19,6 +21,15 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dopusk.dev/ja/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
+  </url>
+  <url>
+    <loc>https://dopusk.dev/ja/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://dopusk.dev/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://dopusk.dev/ru/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://dopusk.dev/zh/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://dopusk.dev/ja/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://dopusk.dev/"/>
   </url>
 </urlset>

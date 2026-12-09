@@ -119,3 +119,81 @@ test("validates PostgreSQL AWS RDS IAM secrets fail-closed while preserving plai
     await db.destroy();
   }
 });
+
+test("validates PostgreSQL Yandex MDB secrets and auth fields fail-closed", async () => {
+  const dbUrl = "postgres://localhost/dopusk";
+  const env = {
+    DOPUSK_DATABASE_URL: dbUrl,
+    KC_SECRET: "kc-secret",
+    PG_URL: "postgresql://dopusk_conn:pass@example.com:6432/app",
+    YANDEX_SA_KEY_JSON: '{"id":"k","service_account_id":"sa","private_key":"pem"}',
+    AWS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",
+    AWS_SECRET: "aws-secret-value",
+  };
+  const db = createKysely(createServicePool({ connectionString: dbUrl }));
+
+  try {
+    const missingClusterId = loadConfig(env, {
+      profile: "worker",
+      yaml: buildYaml(
+        { roles: ["app_ro"], auth: { provider: "yandex_mdb" } },
+        { urlEnv: "PG_URL", yandexSaKeyJsonEnv: "YANDEX_SA_KEY_JSON" },
+      ),
+    });
+    expect(() => createWorker({ config: missingClusterId, db, clock: systemClock })).toThrow(
+      /systems\.1\.connection\.auth\.clusterId/,
+    );
+
+    const missingSaKeySecret = loadConfig(env, {
+      profile: "worker",
+      yaml: buildYaml(
+        { roles: ["app_ro"], auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" } },
+        { urlEnv: "PG_URL" },
+      ),
+    });
+    expect(() => createWorker({ config: missingSaKeySecret, db, clock: systemClock })).toThrow(
+      'systems.1.secrets: Missing required secret key "yandexSaKeyJsonEnv"',
+    );
+
+    const unexpectedYandexSecretOnPlain = loadConfig(env, {
+      profile: "worker",
+      yaml: buildYaml(
+        { roles: ["app_ro"] },
+        { urlEnv: "PG_URL", yandexSaKeyJsonEnv: "YANDEX_SA_KEY_JSON" },
+      ),
+    });
+    expect(() =>
+      createWorker({ config: unexpectedYandexSecretOnPlain, db, clock: systemClock }),
+    ).toThrow('systems.1.secrets.yandexSaKeyJsonEnv: Unexpected secret key "yandexSaKeyJsonEnv"');
+
+    const unexpectedAwsSecretOnYandex = loadConfig(env, {
+      profile: "worker",
+      yaml: buildYaml(
+        { roles: ["app_ro"], auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" } },
+        {
+          urlEnv: "PG_URL",
+          yandexSaKeyJsonEnv: "YANDEX_SA_KEY_JSON",
+          awsAccessKeyIdEnv: "AWS_KEY_ID",
+        },
+      ),
+    });
+    expect(() =>
+      createWorker({ config: unexpectedAwsSecretOnYandex, db, clock: systemClock }),
+    ).toThrow('systems.1.secrets.awsAccessKeyIdEnv: Unexpected secret key "awsAccessKeyIdEnv"');
+
+    const validYandexMdb = loadConfig(env, {
+      profile: "worker",
+      yaml: buildYaml(
+        {
+          accounts: "jit",
+          roles: ["app_ro"],
+          auth: { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" },
+        },
+        { urlEnv: "PG_URL", yandexSaKeyJsonEnv: "YANDEX_SA_KEY_JSON" },
+      ),
+    });
+    expect(() => createWorker({ config: validYandexMdb, db, clock: systemClock })).not.toThrow();
+  } finally {
+    await db.destroy();
+  }
+});

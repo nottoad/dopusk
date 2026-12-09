@@ -1,4 +1,9 @@
-import { type AppConfig, redactSecrets, scheduleIntervalToCron } from "@dopusk/config";
+import {
+  type AppConfig,
+  redactSecrets,
+  type SystemConfig,
+  scheduleIntervalToCron,
+} from "@dopusk/config";
 import {
   type ConnectionCheck,
   type Connector,
@@ -6,9 +11,11 @@ import {
   type ExternalMember,
   type ExternalObject,
 } from "@dopusk/connector-kit";
+import { SENTRY_CONNECTOR_TYPE, SENTRY_ORG_ROLE_OBJECT } from "@dopusk/connector-sentry/schema";
 import {
   applySystemSnapshot,
   enqueueOutboxTask,
+  type OutboxHandlerContext,
   type OutboxRegistry,
   type PersonNameFormat,
   saveSystemFavicon,
@@ -16,6 +23,7 @@ import {
   type WorkerScheduleRegistration,
 } from "@dopusk/core";
 import type { PgBoss } from "pg-boss";
+import { usesIdentityLogin } from "./accounts";
 import { resolveSystemAndConnector, toTaskError } from "./common";
 import { type FaviconFetchFn, fetchSystemFavicon } from "./favicon";
 
@@ -41,6 +49,62 @@ function connectionNameFormat(
   connection: Readonly<Record<string, unknown>> | undefined,
 ): PersonNameFormat {
   return connection?.nameFormat === "firstLast" ? "firstLast" : "lastFirst";
+}
+
+function connectionIdentityAccountField(system: SystemConfig | undefined): "externalId" | "login" {
+  return system && usesIdentityLogin(system) ? "login" : "externalId";
+}
+
+function externalRefObject(ref: unknown): string | undefined {
+  return typeof ref === "object" &&
+    ref !== null &&
+    "object" in ref &&
+    typeof ref.object === "string"
+    ? ref.object
+    : undefined;
+}
+
+// A Sentry team membership carries the base organization role: without an open grant on the role, a
+// `member` of a team holds it through the team. Reported as a holder of the role, they would be extra
+// access for a grant that only keeps what another grant requires.
+async function withoutTeamCarriedOrgRoles(
+  db: OutboxHandlerContext["db"],
+  systemId: string,
+  connectorType: string,
+  membersByGroup: Map<string, readonly ExternalMember[]>,
+): Promise<void> {
+  if (connectorType !== SENTRY_CONNECTOR_TYPE) return;
+  const holders = membersByGroup.get(SENTRY_ORG_ROLE_OBJECT);
+  if (!holders) return;
+  const inTeams = new Set(
+    [...membersByGroup].flatMap(([object, members]) =>
+      object.startsWith("team:") ? members.map(({ account }) => account.externalId) : [],
+    ),
+  );
+  const carried = ({ account, attrs }: ExternalMember) =>
+    attrs.level === "member" && inTeams.has(account.externalId);
+  if (!holders.some(carried)) return;
+
+  const grants = await db
+    .selectFrom("external_account")
+    .innerJoin("access_grant", "access_grant.person_id", "external_account.person_id")
+    .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+    .select(["external_account.external_id", "entitlement.external_ref"])
+    .where("external_account.system_id", "=", systemId)
+    .where("entitlement.system_id", "=", systemId)
+    .where("access_grant.status", "in", ["pending", "active", "revoking"])
+    .execute();
+  const granted = new Set(
+    grants.flatMap(({ external_id, external_ref }) =>
+      externalRefObject(external_ref) === SENTRY_ORG_ROLE_OBJECT ? [external_id] : [],
+    ),
+  );
+  membersByGroup.set(
+    SENTRY_ORG_ROLE_OBJECT,
+    holders.filter(
+      ({ account, attrs }) => !carried({ account, attrs }) || granted.has(account.externalId),
+    ),
+  );
 }
 
 export function registerSnapshotHandlers(
@@ -110,6 +174,12 @@ export function registerSnapshotHandlers(
             membersByGroup.set(obj.externalId, members);
           }
         }
+        await withoutTeamCarriedOrgRoles(
+          ctx.db,
+          systemId,
+          connector.describe().type,
+          membersByGroup,
+        );
       } catch (error) {
         await deps.onSecretRejected?.(systemCode, error);
         toTaskError(error, secretValues, systemCode);
@@ -123,6 +193,7 @@ export function registerSnapshotHandlers(
         objects,
         membersByGroup,
         nameFormat: connectionNameFormat(systemConfig?.connection),
+        identityAccountField: connectionIdentityAccountField(systemConfig),
         observedAt,
         clock: ctx.clock,
         logger: deps.logger,

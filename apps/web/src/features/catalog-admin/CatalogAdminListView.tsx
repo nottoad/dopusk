@@ -8,6 +8,7 @@ import { formatDate, selectPlural } from "@dopusk/i18n";
 import {
   Button,
   Checkbox,
+  ChevronDownIcon,
   ConfirmDialog,
   EmptyState,
   GroupHeader,
@@ -41,6 +42,7 @@ import {
   adminCatalogTagsQueryOptions,
   adminEntitlementQueryOptions,
   applyEntitlementMutationOptions,
+  catalogApplicationsQueryOptions,
   catalogKeys,
   deleteEntitlementMutationOptions,
   effectiveSettingsQueryOptions,
@@ -50,6 +52,7 @@ import {
   systemsQueryOptions,
   updateEntitlementMutationOptions,
 } from "../../services";
+import { AssignApplicationDialog } from "../applications/AssignApplicationDialog";
 import { CatalogItemSummary, type CatalogRowHeader } from "../catalog/CatalogItemSummary";
 import { CatalogTagFilter } from "../catalog/CatalogTagChips";
 import { selectedCatalogTags, toggleCatalogTag } from "../catalog/catalogTags";
@@ -89,6 +92,7 @@ interface CatalogAdminFilters {
   noTags?: boolean;
   notApplied?: boolean;
   retired?: boolean;
+  applicationId?: string;
 }
 
 export interface CatalogAdminListViewProps {
@@ -208,6 +212,7 @@ export function CatalogAdminListView({
       noDescription: filters.noDescription ? true : undefined,
       notApplied: filters.notApplied ? true : undefined,
       retired: filters.retired ? undefined : false,
+      applicationId: filters.applicationId || undefined,
     }),
     [filters],
   );
@@ -243,7 +248,8 @@ export function CatalogAdminListView({
       filters.noOwners ||
       filters.noDescription ||
       filters.notApplied ||
-      filters.retired,
+      filters.retired ||
+      filters.applicationId,
   );
 
   const summaryCatalog = useInfiniteList({
@@ -257,6 +263,10 @@ export function CatalogAdminListView({
     ...systemsQueryOptions(),
     enabled: canViewSection,
   });
+  const applications = useQuery({
+    ...catalogApplicationsQueryOptions(),
+    enabled: canViewSection,
+  }).data?.items;
 
   const applyMutation = useMutation(applyEntitlementMutationOptions());
   const retireMutation = useMutation(retireEntitlementMutationOptions());
@@ -281,15 +291,22 @@ export function CatalogAdminListView({
 
   const systems = systemsQuery.data?.items ?? [];
 
+  // An administrator selects any current access item, also to link it to an application;
+  // opening for requests applies to the closed items among them.
   const selectableItems = useMemo(
-    () => (isAdmin ? items.filter((item) => !item.isRequestable && !item.retired) : []),
+    () => (isAdmin ? items.filter((item) => !item.retired) : []),
     [isAdmin, items],
   );
   const selectedItems = useMemo(
     () => selectableItems.filter((item) => selectedIds.has(item.id)),
     [selectableItems, selectedIds],
   );
-  const withoutOwners = selectedItems.filter((item) => item.owners.length === 0);
+  const closedItems = selectedItems.filter((item) => !item.isRequestable);
+  const withoutOwners = closedItems.filter((item) => item.owners.length === 0);
+  const [assignTarget, setAssignTarget] = useState<{
+    ids: number[];
+    currentApplicationId?: string;
+  } | null>(null);
   const allSelected = selectableItems.length > 0 && selectedItems.length === selectableItems.length;
 
   useEffect(() => {
@@ -461,7 +478,7 @@ export function CatalogAdminListView({
   const handleBulkOpen = async () => {
     setBulkRunning(true);
     setBulkErrors({});
-    const result = await openItemsForRequests(selectedItems, (item) =>
+    const result = await openItemsForRequests(closedItems, (item) =>
       updateMutation.mutateAsync({
         id: item.id,
         body: { isRequestable: true, revision: item.revision },
@@ -503,7 +520,21 @@ export function CatalogAdminListView({
   ).length;
 
   const shouldGroup = items.length >= CATALOG_GROUP_THRESHOLD;
-  const rowHeader: CatalogRowHeader = shouldGroup ? groupMode : "none";
+  const groupedItems = useMemo(() => {
+    if (!shouldGroup) return [];
+    return groupCatalogRows(items, (item) => item, { mode: groupMode });
+  }, [shouldGroup, items, groupMode]);
+  const rowHeaders = useMemo(() => {
+    const kinds = new Map<number, CatalogRowHeader>();
+    const applicationsByRow = new Map<number, string>();
+    for (const group of groupedItems) {
+      for (const item of group.rows) {
+        kinds.set(item.id, group.groupKind);
+        if (group.application) applicationsByRow.set(item.id, group.application.id);
+      }
+    }
+    return { kinds, applicationsByRow };
+  }, [groupedItems]);
 
   const columns = useMemo(() => {
     const baseCols = [
@@ -526,7 +557,7 @@ export function CatalogAdminListView({
                 ) : null,
               cell: ({ row }) => {
                 const item = row.original;
-                if (item.isRequestable || item.retired) return null;
+                if (item.retired) return null;
                 return (
                   <TableCheckbox
                     ariaLabel={t("catalogAdmin.bulk.selectRowAria", { name: item.name })}
@@ -555,7 +586,8 @@ export function CatalogAdminListView({
                 />
                 <CatalogItemSummary
                   item={item}
-                  header={rowHeader}
+                  header={rowHeaders.kinds.get(item.id) ?? "none"}
+                  groupApplicationId={rowHeaders.applicationsByRow.get(item.id)}
                   selectedTags={selectedCatalogTags(filters.tag)}
                   onToggleTag={handleToggleTag}
                   className="cell-cut catalog-admin-cut catalog-admin-name flex-1 min-w-0 gap-ui-4"
@@ -737,6 +769,15 @@ export function CatalogAdminListView({
               });
             }
 
+            if (!item.retired) {
+              menuItems.push({
+                id: "assignApplication",
+                label: t("applications.actionAssign"),
+                onSelect: () =>
+                  setAssignTarget({ ids: [item.id], currentApplicationId: item.application?.id }),
+              });
+            }
+
             menuItems.push({
               id: "delete",
               label: t("catalogAdmin.actionDelete"),
@@ -795,7 +836,7 @@ export function CatalogAdminListView({
     locale,
     me,
     navigate,
-    rowHeader,
+    rowHeaders,
     selectableItems,
     selectedIds,
     selectedItems.length,
@@ -813,15 +854,18 @@ export function CatalogAdminListView({
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
 
   const tableRows = table.getCoreRowModel().rows;
-  const otherGroupLabel = t("catalogAdmin.groupOther");
 
   const groupedRows = useMemo(() => {
     if (!shouldGroup) return [];
-    return groupCatalogRows(tableRows, (row) => row.original, {
-      mode: groupMode,
-      otherLabel: otherGroupLabel,
-    });
-  }, [shouldGroup, tableRows, groupMode, otherGroupLabel]);
+    const rowById = new Map(tableRows.map((row) => [row.original.id, row]));
+    return groupedItems.map((group) => ({
+      ...group,
+      rows: group.rows.flatMap((item) => {
+        const row = rowById.get(item.id);
+        return row ? [row] : [];
+      }),
+    }));
+  }, [shouldGroup, tableRows, groupedItems]);
 
   const columnLabels: Record<string, string | undefined> = {
     externalObject: t("catalogAdmin.colExternalObject"),
@@ -942,10 +986,15 @@ export function CatalogAdminListView({
               }
             />
           </div>
-          <div className="fld c w-auto">
+          <div className="fld c fld-select w-auto">
             <select
               id="catalog-admin-system-filter"
               aria-label={t("catalogAdmin.filterSystemAria")}
+              title={
+                filters.system
+                  ? (systems.find((sys) => sys.code === filters.system)?.name ?? filters.system)
+                  : t("catalogAdmin.filterAllSystems")
+              }
               value={filters.system ?? ""}
               onChange={(e) => onFiltersChange({ ...filters, system: e.target.value || undefined })}
             >
@@ -956,7 +1005,38 @@ export function CatalogAdminListView({
                 </option>
               ))}
             </select>
+            <span className="fld-select-icon" aria-hidden="true">
+              <ChevronDownIcon />
+            </span>
           </div>
+          {applications && applications.length > 0 ? (
+            <div className="fld c fld-select w-auto">
+              <select
+                id="catalog-admin-application-filter"
+                aria-label={t("catalog.applicationFilterLabel")}
+                title={
+                  filters.applicationId
+                    ? (applications.find((item) => item.id === filters.applicationId)?.name ??
+                      filters.applicationId)
+                    : t("catalog.applicationFilterAll")
+                }
+                value={filters.applicationId ?? ""}
+                onChange={(e) =>
+                  onFiltersChange({ ...filters, applicationId: e.target.value || undefined })
+                }
+              >
+                <option value="">{t("catalog.applicationFilterAll")}</option>
+                {applications.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <span className="fld-select-icon" aria-hidden="true">
+                <ChevronDownIcon />
+              </span>
+            </div>
+          ) : null}
           <CatalogTagFilter
             options={tagsQuery.data?.items}
             selected={selectedCatalogTags(filters.tag)}
@@ -1139,24 +1219,40 @@ export function CatalogAdminListView({
             >
               {t("catalogAdmin.bulk.clear")}
             </Button>
+            {closedItems.length > 0 ? (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => setBulkOpenDialog(true)}
+              >
+                {t("catalogAdmin.bulk.open", { count: closedItems.length })}
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="primary"
+              variant="secondary"
               size="sm"
-              onClick={() => setBulkOpenDialog(true)}
+              onClick={() => setAssignTarget({ ids: selectedItems.map((item) => item.id) })}
             >
-              {t("catalogAdmin.bulk.open", { count: selectedItems.length })}
+              {t("applications.actionAssign")}
             </Button>
           </div>
         </section>
       ) : null}
+
+      <AssignApplicationDialog
+        entitlementIds={assignTarget?.ids ?? []}
+        currentApplicationId={assignTarget?.currentApplicationId}
+        onClose={() => setAssignTarget(null)}
+      />
 
       <ConfirmDialog
         open={bulkOpenDialog}
         onOpenChange={(open) => {
           if (!open && !bulkRunning) closeBulkDialog();
         }}
-        title={t("catalogAdmin.bulk.title", { count: selectedItems.length })}
+        title={t("catalogAdmin.bulk.title", { count: closedItems.length })}
         description={t("catalogAdmin.bulk.body")}
         confirmLabel={t("catalogAdmin.bulk.confirm")}
         cancelLabel={t("common.back")}
@@ -1182,7 +1278,7 @@ export function CatalogAdminListView({
               <span className="b">
                 {t("catalogAdmin.bulk.partialFailure", { count: Object.keys(bulkErrors).length })}
               </span>
-              {selectedItems
+              {closedItems
                 .filter((item) => bulkErrors[item.id] !== undefined)
                 .map((item) => (
                   <span key={item.id} className="sm st err">

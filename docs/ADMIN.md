@@ -44,10 +44,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` assigns or removes `admin` when the web panel cannot be used (for example, when no administrator is left).
 - `reactivate` restores a mistakenly offboarded person to `active`, unblocks dopusk sign-in, and queues a task that enables each external account dopusk disabled in Keycloak and GitLab (the same transaction as the status change; the disabled flag clears when the task succeeds). Systems whose connector cannot enable accounts only have the flag cleared in dopusk. A GitLab account blocked by LDAP or banned is not unblocked and its task fails with a reason. It does **not** restore revoked grants: submit new access requests.
+- `login-link` issues a short-lived, single-use emergency sign-in URL for an active, unblocked `admin` user when the only configured OIDC sign-in provider is unavailable (no local passwords are stored or used):
+  1. Run `dopusk admin login-link <email-or-login>` (optional `--ttl` from `1` to `60` minutes, default `10`; optional `--origin` to override `app.baseUrl`).
+  2. Open the printed `/login#login-link=...` URL in your browser (the token travels in the URL fragment so it stays out of HTTP server/proxy logs and `Referer` headers) and click **Sign in** to exchange the token via `POST /api/auth/login-link` for a regular panel session.
+  3. Issuing a new link invalidates any prior unused links for the same administrator. Both issuance (`admin.login_link_issued` + `cli.command`) and redemption or failure (`admin.login_link_used` + `admin.sign_in` or `admin.login_link_failed`) are recorded in the audit log without storing or logging the plaintext token.
 
 ## Initial setup
 
@@ -65,7 +70,7 @@ On the local stand, `bun run stand:seed` finishes setup after seeding so E2E sce
 
 ## Registration modes
 
-Who can create a dopusk account on first sign-in through OIDC is an admin setting: **Settings → Sign-in → Who can sign in for the first time**. It is stored in PostgreSQL, applies from the next sign-in attempt without a restart, and each change is recorded in the audit log.
+Who can create a dopusk account on first sign-in is an admin setting: **Settings → Sign-in → Who can sign in for the first time**. It is stored in PostgreSQL, applies from the next sign-in attempt without a restart, and each change is recorded in the audit log.
 
 | Mode | Who can sign in for the first time | Typical use |
 |---|---|---|
@@ -85,7 +90,9 @@ On sign-in, dopusk evaluates each provider's `emailTrust` policy (`claim` by def
 
 dopusk matches the user in this order: `(provider, sub)` -> linking a new provider to an existing `auth_user` when both the existing user and the incoming provider have a trusted verified email for the same address (writes a second `auth_account` row and an `auth_account.linked` audit event; blocked users and disabled people are denied, and a second `sub` for an already linked `provider` ID is rejected with `account_not_linked`) -> an `external_account` created or imported by dopusk in the provider's `system` -> a trusted email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified, untrusted, or unlisted domains in `domain` mode (`domain_not_allowed`), untrusted or unverified email collisions (`account_not_linked`), and tokens missing a provider's required claim value (`membership_required`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists, provided the provider's `emailTrust` is not `never` and the provider's `hostedDomain` and `require` checks pass.
 
-An OIDC provider's `require` condition (`claim` and `anyOf`) is only a sign-in gate, not access granting: groups or claims from an identity provider never grant `admin` or other roles in dopusk, and do not replace the registration mode on first sign-in. dopusk evaluates `require` from the verified ID token on every sign-in (first and repeat), so removing someone from the required group stops their next sign-in through that provider even if an existing `auth_account` link is present; other linked providers apply their own `require` condition. An already open session stays valid until `auth.sessionLifetime` expires (12 hours by default); to end access to the panel immediately across all providers, offboard the person or use **Block sign-in**.
+A provider's `require` condition (`claim` and `anyOf` for an OIDC provider, `org` and `teams` for a GitHub provider) is only a sign-in gate, not access granting: groups or claims from an identity provider never grant `admin` or other roles in dopusk, and do not replace the registration mode on first sign-in. dopusk evaluates `require` from the verified ID token on every sign-in (first and repeat), so removing someone from the required group stops their next sign-in through that provider even if an existing `auth_account` link is present; other linked providers apply their own `require` condition. An already open session stays valid until `auth.sessionLifetime` expires (12 hours by default); to end access to the panel immediately across all providers, offboard the person or use **Block sign-in**.
+
+A GitHub provider (`type: github`) matches people by the numeric GitHub user ID alone: its login and email address are never used for matching, registration or linking, and `emailTrust` is always `never`. Without a trusted `external_account` for that ID in the provider's `system`, a first sign-in through GitHub needs the mode **Everyone the sign-in service lets in**.
 
 ### Moving between sign-in providers
 
@@ -94,6 +101,18 @@ To migrate users from one OIDC provider or Keycloak realm to another without del
 1. Keep the old provider in `auth.providers[]` with its existing `id` and add the new provider alongside it with a distinct `id` and `emailTrust: claim` (with `email_verified: true`) or `emailTrust: always`.
 2. Let users sign in through the new provider while both entries are active. Matching trusted emails link a new `auth_account` row to each existing `auth_user` and record `auth_account.linked` in the audit log.
 3. After users have moved over, remove the old provider from `auth.providers[]`. Existing `auth_account` rows for the removed provider stay in PostgreSQL (the API logs a startup warning for unconfigured provider IDs without affecting sign-in). See [the realm-change runbook](runbooks/realm-change.md) for full cutover steps and fallback recovery if someone did not sign in during the overlap window.
+
+### Sign-in methods
+
+**My sessions** (the account menu) lists the methods linked to the sign-in account of the person, oldest first, with the date each was linked.
+
+- **Connect.** Every configured provider the person does not hold yet is offered with **Connect**. The browser goes to the provider, the person confirms the account there, and dopusk returns to the panel. The link is bound to the session that started it: it lives for ten minutes, works once, and ends with that session. The address of the provider account is neither trusted nor compared. This is the way to add a GitHub account or any other provider with `emailTrust: never`; linking at sign-in by trusted email is unchanged (see [Registration modes](#registration-modes)).
+- **Refusals.** The `require` condition of the provider is checked at the link and on every later sign-in (`membership_required`), and so is the hosted domain of an OIDC provider (`domain_not_allowed`). A blocked user (`sign_in_blocked`) and a disabled person (`person_disabled`) cannot link. A GitHub account that is already linked to another user is refused with `sign_in_method_in_use`, and nothing is moved between users. A provider the person already holds a method of is refused the same way: one method per provider.
+- **Unlink.** The person unlinks a method after a confirmation. The last remaining method cannot be unlinked (`last_sign_in_method`): without a method the person could never sign in again. Two unlinks of different methods sent in parallel leave one method.
+- **Administrators.** The **Sign-in** tab of a person and the sessions panel of a user in **Users and roles** list the methods of that person. An administrator unlinks one with the same last-method rule; only the person links new methods.
+- **Audit.** `auth_account.linked` and `auth_account.unlinked` record the user, the provider and the external account ID; an unlink also records whether the person or an administrator did it.
+
+When a provider is removed from the configuration, its methods stay listed (without a provider type) and can be unlinked.
 
 ## Admin settings
 
@@ -152,6 +171,21 @@ When creating (`/admin/catalog/new`) or editing (`/admin/catalog/:id`) a resourc
   - **Duration:** `Class default`, `Custom duration` (specify default days and maximum days), or **No expiry** (`perpetual`). Reminders and extensions apply only to access with an expiry date. The effective reconciliation mode determines what happens at expiry.
 - **Owners:** **System owners** are inherited from the system for read and oversight visibility, primary approval when no item-specific owners exist, and fallback approval; **Access-specific owners** can be added or removed per item and override system owners in the primary approval pool so that only eligible item owners decide when configured (any owner can still view and revoke grants for the item).
 - **Reconciliation mode:** `Off`, `Observe`, or `Enforce` (capped by the system ceiling and any global override).
+
+### Applications
+
+An application groups access items under one name in the catalog. It takes no part in approval and has no owners. Open the **Applications** tab of **Catalog** (`/catalog?tab=applications`) to manage the directory:
+
+- **Add application:** a unique **Slug** (lowercase letters, digits, and hyphens), a **Name**, an optional built-in **Mark**, and a **Description**. The number of access items opens the management tab filtered by that application.
+- **Edit application** changes the same fields; access items keep their link.
+- **Delete application** asks for confirmation and names how many access items lose the application. The access items stay.
+
+To link access items to an application:
+
+- **One access item:** on its access card, click **Change** (or **Assign application**) next to **Application** in the properties, or use **Assign application** in the row menu of the management tab.
+- **Several access items:** in the management tab, select the access items and click **Assign application** on the selection bar. Any current access item can be selected; **Open for requests** applies to the selected items that are closed to requests.
+
+The **Application** filter of **Catalog** and of the management tab shows the access items of one application. An import does not link applications on its own; the API can match an imported group to one application by its name and path ([API.md](API.md#applications)).
 
 ### Resource links
 
@@ -346,7 +380,7 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
-For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN`, and ends its sessions. To allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role.
+For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage
@@ -776,6 +810,14 @@ Follow the service client setup in [ADR-0002](adr/0002-keycloak-service-client.m
 
 > [!NOTE]
 > Rotating the OIDC sign-in client secret (`DOPUSK_OIDC_CLIENT_SECRET`) or session secret (`DOPUSK_AUTH_SECRET`) affects `api`, not `worker`: update the Secret and restart `api`.
+
+### Setup credentials of `keycloak-setup`
+
+`dopusk keycloak-setup` signs in to the `master` realm as an administrator (`DOPUSK_KC_SETUP_ADMIN_USER`, `DOPUSK_KC_SETUP_ADMIN_PASSWORD`) or as a client created for it (`DOPUSK_KC_SETUP_CLIENT_ID`, `DOPUSK_KC_SETUP_CLIENT_SECRET`), never both; the client and its rights are described in [Installing dopusk, step 2](INSTALL.md#2-keycloak-realm). These credentials go to the Secret of the Job alone, never to the Secrets of `api`, `worker` or `migrate`. To rotate the secret of the setup client:
+
+1. In the `master` realm of Keycloak, open the setup client -> **Credentials** and regenerate (or add a new) client secret. The client keeps the `admin` role on its service account and the `kc-admin-api` client scope; a new client needs both.
+2. Store the new secret under the key mapped to `DOPUSK_KC_SETUP_CLIENT_SECRET` and update the Secret of the Job.
+3. Delete the Job and apply it again with `--dry-run`: the plan prints only when the sign-in succeeded, and nothing is written.
 
 ### SSH CA key rotation
 

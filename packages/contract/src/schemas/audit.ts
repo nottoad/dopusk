@@ -38,7 +38,11 @@ export const AUDIT_ACTION = {
   FIRST_ADMIN_BOOTSTRAPPED: "admin.bootstrapped",
   CLI_COMMAND_EXECUTED: "cli.command",
   ADMIN_SIGNED_IN: "admin.sign_in",
+  ADMIN_LOGIN_LINK_ISSUED: "admin.login_link_issued",
+  ADMIN_LOGIN_LINK_USED: "admin.login_link_used",
+  ADMIN_LOGIN_LINK_FAILED: "admin.login_link_failed",
   AUTH_ACCOUNT_LINKED: "auth_account.linked",
+  AUTH_ACCOUNT_UNLINKED: "auth_account.unlinked",
   IMPORT_APPLIED: "import.applied",
   EXTERNAL_ACCOUNT_LINKED: "external_account.linked",
   EXTERNAL_ACCOUNT_UNLINKED: "external_account.unlinked",
@@ -51,6 +55,10 @@ export const AUDIT_ACTION = {
   CONNECTOR_SERVICE_ACCOUNT_OP: "connector.service_account",
   SSH_CERTIFICATE_ISSUED: "ssh_certificate.issued",
   VPN_PROFILE_ISSUED: "vpn_profile.issued",
+  APPLICATION_CREATED: "application.created",
+  APPLICATION_UPDATED: "application.updated",
+  APPLICATION_DELETED: "application.deleted",
+  APPLICATION_ASSIGNED: "application.assigned",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -83,7 +91,11 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.FIRST_ADMIN_BOOTSTRAPPED,
   AUDIT_ACTION.CLI_COMMAND_EXECUTED,
   AUDIT_ACTION.ADMIN_SIGNED_IN,
+  AUDIT_ACTION.ADMIN_LOGIN_LINK_ISSUED,
+  AUDIT_ACTION.ADMIN_LOGIN_LINK_USED,
+  AUDIT_ACTION.ADMIN_LOGIN_LINK_FAILED,
   AUDIT_ACTION.AUTH_ACCOUNT_LINKED,
+  AUDIT_ACTION.AUTH_ACCOUNT_UNLINKED,
   AUDIT_ACTION.IMPORT_APPLIED,
   AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED,
   AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
@@ -96,6 +108,10 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
   AUDIT_ACTION.SSH_CERTIFICATE_ISSUED,
   AUDIT_ACTION.VPN_PROFILE_ISSUED,
+  AUDIT_ACTION.APPLICATION_CREATED,
+  AUDIT_ACTION.APPLICATION_UPDATED,
+  AUDIT_ACTION.APPLICATION_DELETED,
+  AUDIT_ACTION.APPLICATION_ASSIGNED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
@@ -114,6 +130,7 @@ export const AUDIT_OBJECT_TYPE = {
   CLI: "cli",
   SSH_CERTIFICATE: "ssh_certificate",
   VPN_DEVICE: "vpn_device",
+  APPLICATION: "application",
 } as const;
 
 export type AuditObjectType = (typeof AUDIT_OBJECT_TYPE)[keyof typeof AUDIT_OBJECT_TYPE];
@@ -132,6 +149,7 @@ export const AUDIT_OBJECT_TYPES = [
   AUDIT_OBJECT_TYPE.CLI,
   AUDIT_OBJECT_TYPE.SSH_CERTIFICATE,
   AUDIT_OBJECT_TYPE.VPN_DEVICE,
+  AUDIT_OBJECT_TYPE.APPLICATION,
 ] as const;
 
 export const auditObjectTypeSchema = z.enum(AUDIT_OBJECT_TYPES);

@@ -6,6 +6,7 @@ import type {
   ImportGroupsPreviewQuery,
   ImportMembersApplyBody,
   ImportMembersPreviewQuery,
+  SignInMethodsResponse,
   UnbanUserBody,
 } from "@dopusk/contract";
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
@@ -15,6 +16,7 @@ import { unwrapEden } from "../lib/errors";
 export const adminKeys = {
   users: (query?: AdminUsersListQuery) => ["admin", "users", query ?? {}] as const,
   userSessions: (id: string) => ["admin", "userSessions", id] as const,
+  personSignInMethods: (id: number) => ["admin", "personSignInMethods", id] as const,
   importGroupsPreview: (query: ImportGroupsPreviewQuery) =>
     ["admin", "importGroupsPreview", query] as const,
   importMembersPreview: (query: ImportMembersPreviewQuery) =>
@@ -33,6 +35,21 @@ export function adminUserSessionsQueryOptions(id: string) {
   return queryOptions({
     queryKey: adminKeys.userSessions(id),
     queryFn: async () => unwrapEden(await api.api.admin.users({ id }).sessions.get()),
+  });
+}
+
+export function personSignInMethodsQueryOptions(personId: number) {
+  return queryOptions({
+    queryKey: adminKeys.personSignInMethods(personId),
+    queryFn: async (): Promise<SignInMethodsResponse> =>
+      unwrapEden(await api.api.people({ id: personId })["sign-in-methods"].get()),
+  });
+}
+
+export function adminUnlinkSignInMethodMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ personId, accountId }: { personId: number; accountId: string }) =>
+      unwrapEden(await api.api.people({ id: personId })["sign-in-methods"]({ accountId }).delete()),
   });
 }
 

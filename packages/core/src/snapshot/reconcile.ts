@@ -1,7 +1,7 @@
 import { normalizeEmail } from "@dopusk/config";
 import type { ExternalMember, ExternalObject } from "@dopusk/connector-kit";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -14,6 +14,9 @@ import {
   syncPersonProfiles,
 } from "../people/sync";
 
+// How an account of a system names an identity system account: by its external id or by its login.
+export type IdentityAccountField = "externalId" | "login";
+
 export interface ApplySystemSnapshotInput {
   systemId: string | number;
   systemCode: string;
@@ -22,6 +25,8 @@ export interface ApplySystemSnapshotInput {
   membersByGroup: ReadonlyMap<string, readonly ExternalMember[]>;
   // How the identity system writes a full name into first and last name; defaults to "lastFirst".
   nameFormat?: PersonNameFormat;
+  // Field of the identity system account that account extern_uid values carry; defaults to "externalId".
+  identityAccountField?: IdentityAccountField;
   // Timestamp captured before reading from the target system; defaults to clock.now().
   observedAt?: Date;
   clock: Clock;
@@ -264,6 +269,61 @@ async function resolveSubToPersonMap(
   return map;
 }
 
+function normalizeIdentityLogin(login: string): string {
+  return login.trim().toLowerCase();
+}
+
+// Match only a single active (disabled_at is null) identity account whose normalized login is
+// unique across all active identity accounts in that system (including unlinked ones).
+async function resolveLoginToPersonMap(
+  trx: Transaction<DB>,
+  identitySystemCode: string,
+  logins: readonly string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const normalizedLogins = [
+    ...new Set(logins.map(normalizeIdentityLogin).filter((login) => login.length > 0)),
+  ];
+  if (normalizedLogins.length === 0) {
+    return map;
+  }
+
+  const normalizedLoginExpr = sql<string>`lower(btrim(${sql.ref("external_account.login")}) collate "und-x-icu")`;
+  const rows = await trx
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .leftJoin("person", "person.id", "external_account.person_id")
+    .select([
+      normalizedLoginExpr.as("normalized_login"),
+      "external_account.person_id",
+      "person.status as person_status",
+    ])
+    .where("target_system.code", "=", identitySystemCode)
+    .where("external_account.disabled_at", "is", null)
+    .where("external_account.login", "is not", null)
+    .where(normalizedLoginExpr, "in", normalizedLogins)
+    .execute();
+
+  const rowsByLogin = new Map<
+    string,
+    Array<{ person_id: string | null; person_status: string | null }>
+  >();
+  for (const row of rows) {
+    const matches = rowsByLogin.get(row.normalized_login) ?? [];
+    matches.push({ person_id: row.person_id, person_status: row.person_status });
+    rowsByLogin.set(row.normalized_login, matches);
+  }
+  for (const [login, matches] of rowsByLogin) {
+    if (matches.length !== 1) continue;
+    const only = matches[0];
+    if (only && only.person_id !== null && only.person_status === "active") {
+      map.set(login, only.person_id);
+    }
+  }
+
+  return map;
+}
+
 async function resolveEmailToPersonsMap(
   trx: Transaction<DB>,
   emails: readonly string[],
@@ -303,6 +363,7 @@ interface ReconcileAccountsContext {
   identitySystemCode: string;
   isIdentitySystem: boolean;
   nameFormat: PersonNameFormat;
+  identityAccountField: IdentityAccountField;
   clock: Clock;
   correlationId: string;
   secretValues?: readonly string[];
@@ -331,6 +392,7 @@ async function readExistingAccounts(
 async function resolveAccountTargets(
   trx: Transaction<DB>,
   identitySystemCode: string,
+  identityAccountField: IdentityAccountField,
   parsed: readonly ParsedAccountSnapshot[],
   existingRows: readonly ExistingExternalAccountRow[],
 ): Promise<{
@@ -357,10 +419,13 @@ async function resolveAccountTargets(
     ),
   ];
 
-  const subToPersonId = await resolveSubToPersonMap(trx, identitySystemCode, subsToResolve);
+  const subToPersonId =
+    identityAccountField === "login"
+      ? await resolveLoginToPersonMap(trx, identitySystemCode, subsToResolve)
+      : await resolveSubToPersonMap(trx, identitySystemCode, subsToResolve);
   const resolvedPersonByExternalId = new Map<string, string | null>();
 
-  // Pass 1: preserve existing links and resolve new links by identity system sub first.
+  // Pass 1: preserve existing links and resolve new links by the identity system account first.
   const pass2Accounts: ParsedAccountSnapshot[] = [];
   for (const acc of parsed) {
     const existing = existingByExternalId.get(acc.externalId);
@@ -369,7 +434,13 @@ async function resolveAccountTargets(
       continue;
     }
 
-    const bySub = acc.sub !== null ? subToPersonId.get(acc.sub) : undefined;
+    const lookupKey =
+      acc.sub === null
+        ? null
+        : identityAccountField === "login"
+          ? normalizeIdentityLogin(acc.sub)
+          : acc.sub;
+    const bySub = lookupKey !== null ? subToPersonId.get(lookupKey) : undefined;
     if (bySub !== undefined && !linkedPersonIdsInSystem.has(bySub)) {
       linkedPersonIdsInSystem.add(bySub);
       resolvedPersonByExternalId.set(acc.externalId, bySub);
@@ -442,7 +513,7 @@ async function reconcileSnapshotAccounts(
   accountObjects: readonly ExternalObject[],
   forceLockPersonIds?: ReadonlySet<string>,
 ): Promise<ReconcileAccountsResult> {
-  const { systemId, identitySystemCode, isIdentitySystem } = ctx;
+  const { systemId, identitySystemCode, isIdentitySystem, identityAccountField } = ctx;
   if (accountObjects.length === 0) {
     return { accountsCreated: 0, accountsLinked: 0, peopleUpdated: 0, peopleEmailConflicts: 0 };
   }
@@ -458,6 +529,7 @@ async function reconcileSnapshotAccounts(
     const previewTargets = await resolveAccountTargets(
       trx,
       identitySystemCode,
+      identityAccountField,
       parsed,
       previewRows,
     );
@@ -480,6 +552,7 @@ async function reconcileSnapshotAccounts(
   const { existingByExternalId, resolvedPersonByExternalId } = await resolveAccountTargets(
     trx,
     identitySystemCode,
+    identityAccountField,
     parsed,
     existingRows,
   );
@@ -570,6 +643,7 @@ export async function applySystemSnapshot(
     identitySystemCode: input.identitySystemCode,
     isIdentitySystem,
     nameFormat: input.nameFormat ?? "lastFirst",
+    identityAccountField: input.identityAccountField ?? "externalId",
     clock: input.clock,
     correlationId: crypto.randomUUID(),
     secretValues: input.secretValues,

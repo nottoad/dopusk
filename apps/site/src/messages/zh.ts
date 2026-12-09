@@ -137,7 +137,7 @@ export const zh = {
       {
         art: "catalog",
         title: "权限目录与申请",
-        text: "集中配置目标系统、负责人、标签、审批类别、包含关系与有效期规则。单条申请可添加多个权限项，为本人或他人提交申请。",
+        text: "集中配置目标系统、负责人、应用程序、标签、审批类别、包含关系与有效期规则。单条申请可添加多个权限项，为本人或他人提交申请。",
       },
       {
         art: "approvals",
@@ -186,14 +186,14 @@ export const zh = {
         title: "Keycloak",
         badge: "已支持",
         text: "管理群组、Realm 与 Client 角色映射、成员关系、账号、群组设置漂移以及 OIDC 登录。",
-        link: { label: "配置指南", docs: "INSTALL#2-keycloak-realm" },
+        link: { label: "配置指南", docs: "zh/INSTALL#2-keycloak-realm" },
       },
       {
         kind: "gitlab",
         title: "GitLab",
         badge: "已支持",
         text: "限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入与可选账号配置。",
-        link: { label: "配置指南", docs: "INSTALL#3-gitlab-token" },
+        link: { label: "配置指南", docs: "zh/INSTALL#3-gitlab-令牌" },
       },
       {
         id: "github",
@@ -201,7 +201,7 @@ export const zh = {
         title: "GitHub",
         badge: "已支持",
         text: "通过 GitHub App 管理限定范围的团队成员及可选的组织直属成员，支持团队权限级别与目录导入。",
-        link: { label: "配置指南", docs: "INSTALL#github" },
+        link: { label: "配置指南", docs: "zh/INSTALL#github" },
       },
       {
         id: "google-workspace",
@@ -209,7 +209,7 @@ export const zh = {
         title: "Google Workspace",
         badge: "已支持",
         text: "支持 Google OIDC 登录，并通过 Directory API 管理限定范围的 Google Groups 直接成员。",
-        link: { label: "配置指南", docs: "INSTALL#google-workspace" },
+        link: { label: "配置指南", docs: "zh/INSTALL#google-workspace" },
       },
       {
         id: "postgres",
@@ -217,7 +217,7 @@ export const zh = {
         title: "PostgreSQL",
         badge: "已支持",
         text: "管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-a-postgresql-target" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-postgresql-目标库" },
       },
       {
         id: "kubernetes",
@@ -225,7 +225,7 @@ export const zh = {
         title: "Kubernetes",
         badge: "已支持",
         text: "按配置的 `ClusterRole` 阶梯为 OIDC 用户授予限定命名空间的 `RoleBinding`，并受 RBAC 与准入策略保护。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-a-kubernetes-cluster" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-kubernetes-集群" },
       },
       {
         id: "tailscale",
@@ -233,7 +233,7 @@ export const zh = {
         title: "Tailscale",
         badge: "已支持",
         text: "通过 OAuth 管理已有 tailnet 策略组中的受限成员，支持 ETag 安全更新与已关联用户导入。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-tailscale-and-headscale" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-tailscale-与-headscale" },
       },
       {
         id: "headscale",
@@ -241,7 +241,7 @@ export const zh = {
         title: "Headscale",
         badge: "已支持",
         text: "通过 API 密钥管理自托管 Headscale 策略组中的受限成员，支持版本检查与已关联用户导入。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-tailscale-and-headscale" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-tailscale-与-headscale" },
       },
       {
         id: "ssh-ca",
@@ -249,7 +249,7 @@ export const zh = {
         title: "SSH 证书",
         badge: "已支持",
         text: "由仅运行在 `worker` 中的 Ed25519 CA 为有效主机组授权签发短期 OpenSSH 用户证书。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-an-ssh-certificate-authority" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-ssh-证书颁发机构" },
       },
       {
         id: "vpn",
@@ -257,7 +257,7 @@ export const zh = {
         title: "WireGuard / AmneziaWG",
         badge: "已支持",
         text: "通过独立网关代理管理对等节点；支持邮件发送 `.conf` 文件与二维码，或由持有人在浏览器中一次性领取下载 `.conf` 或显示二维码。",
-        link: { label: "配置指南", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-vpn-网关-compose" },
       },
       {
         kind: "kit",
@@ -351,7 +351,7 @@ export const zh = {
           "  --version <version> \\",
           "  -f values.yaml",
         ],
-        link: { label: "Kubernetes 安装指南", docs: "INSTALL" },
+        link: { label: "Kubernetes 安装指南", docs: "zh/INSTALL" },
       },
     ],
   },
@@ -385,18 +385,18 @@ export const zh = {
       label: "初始设置",
       alt: "dopusk Web 面板：已完成四个步骤并展示配置总览的初始设置向导",
     },
-    link: { label: "初始设置指南", docs: "ADMIN#initial-setup" },
+    link: { label: "初始设置指南", docs: "zh/ADMIN#初始设置" },
   },
   docs: {
     title: "文档",
-    note: "文档站当前为英文；简体中文总览与规范术语表见仓库中的 README.zh.md 和 docs/zh/GLOSSARY.md。",
+    note: "用户指南、管理员指南与安装指南提供简体中文版本；架构说明与 API 规范为英文。",
     groups: [
-      { title: "使用", links: [{ label: "用户指南", docs: "USER" }] },
+      { title: "使用", links: [{ label: "用户指南", docs: "zh/USER" }] },
       {
         title: "运维",
         links: [
-          { label: "管理员指南", docs: "ADMIN" },
-          { label: "安装指南", docs: "INSTALL" },
+          { label: "管理员指南", docs: "zh/ADMIN" },
+          { label: "安装指南", docs: "zh/INSTALL" },
           { label: "使用统计", docs: "TELEMETRY" },
           { label: "接入迁移", docs: "ADOPTION" },
           { label: "运维手册", docs: "runbooks" },

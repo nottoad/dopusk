@@ -136,6 +136,18 @@
     max-width: var(--table-cell-max-width);
   }
 
+  .tbl.people-directory-table td.people-col-login > .cell-cut {
+    max-inline-size: var(--size-200);
+  }
+
+  .tbl.people-directory-table td.people-col-department > .cell-cut {
+    max-inline-size: var(--size-220);
+  }
+
+  .tbl.people-directory-table td.people-col-email > .cell-cut {
+    max-inline-size: var(--size-320);
+  }
+
   .tbl-meta {
     display: none;
     font-size: var(--size-12);
@@ -305,6 +317,12 @@
 
     .tbl td.col-fit {
       width: auto;
+    }
+
+    .tbl.people-directory-table td.people-col-login > .cell-cut,
+    .tbl.people-directory-table td.people-col-department > .cell-cut,
+    .tbl.people-directory-table td.people-col-email > .cell-cut {
+      max-inline-size: none;
     }
   }
 }

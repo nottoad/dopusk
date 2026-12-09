@@ -11,11 +11,15 @@ import {
   type DriftNotifier,
   getMe,
   listMySessions,
+  listSignInMethods,
   type OffboardingNotifier,
   type OutboxService,
   type RoleNotifier,
+  redeemAdminLoginLink,
   revokeMySessions,
   type SettingsChangedNotifier,
+  type SignInProviderInfo,
+  unlinkSignInMethod,
   updateMyProfile,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
@@ -25,6 +29,7 @@ import { staticPlugin } from "@elysiajs/static";
 import { Elysia } from "elysia";
 import type { PgBoss } from "pg-boss";
 import { createAdminSystemTaskHandlers } from "./admin-systems";
+import { createApplicationHandlers } from "./applications";
 import { createApprovalHandlers } from "./approvals";
 import {
   createAuditHandlers,
@@ -35,9 +40,11 @@ import {
 import {
   type ApiAuth,
   assertUserActor,
+  buildBetterAuthSessionCookie,
   createAuthSessionResolver,
   createBossReadyGuard,
   lazyBossStart,
+  startSignInMethodConnect,
 } from "./auth";
 import { createCatalogHandlers } from "./catalog";
 import { createCatalogReadHandlers } from "./catalog/read";
@@ -47,8 +54,10 @@ import { createDriftHandlers } from "./drift";
 import { createExtensionHandlers } from "./extension";
 import { createGrantHandlers } from "./grants";
 import { requireRouteRole } from "./http/access";
+import { extractClientIp, toRateLimitIpKey } from "./http/client-ip";
 import { type ErrorLogger, mapErrorToResponse } from "./http/errors";
 import { checkDatabaseReady } from "./http/probes";
+import { createSlidingWindowRateLimiter } from "./http/rate-limit";
 import {
   applySecurityHeaders,
   createCorsDeniedResponse,
@@ -99,6 +108,7 @@ interface ApiOptions {
   logger?: ErrorLogger;
   observability?: ObservabilityRuntime;
   adminCountCacheTtlMs?: number;
+  loginLinkRateLimit?: { maxAttempts?: number; windowMs?: number; maxKeys?: number };
 }
 
 type ActorResolver = (request: Request) => Promise<Actor | null>;
@@ -109,9 +119,13 @@ export type ApiDeps = ApiOptions &
     | { auth: Pick<ApiAuth, "handler">; resolveActor: ActorResolver }
   );
 
+export interface RequestIpSource {
+  requestIP: (request: Request) => { address: string } | null;
+}
+
 export interface ApiApp {
   readonly port: number | undefined;
-  handle: (request: Request) => Promise<Response>;
+  handle: (request: Request, server?: RequestIpSource) => Promise<Response>;
   start: () => Promise<void>;
   stop: () => Promise<void>;
 }
@@ -120,6 +134,14 @@ const DEFAULT_PORT = 3000;
 const DEFAULT_HOSTNAME = "0.0.0.0";
 const DEFAULT_STATIC_DIR = resolve(import.meta.dir, "../../web/dist");
 const DEFAULT_ADMIN_COUNT_CACHE_TTL_MS = 5_000;
+const DEFAULT_LOGIN_LINK_MAX_ATTEMPTS = 10;
+const DEFAULT_LOGIN_LINK_WINDOW_MS = 60_000;
+
+function isLoginLinkPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  // The router serves the route with and without a trailing slash
+  return /^\/api\/auth\/login-link\/?$/.test(pathname);
+}
 
 function isApiPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
@@ -142,10 +164,18 @@ function toApiApp(
   hostname: string,
   observability?: ObservabilityRuntime,
   lifecycle?: { onStart?: () => Promise<void>; onStop?: () => Promise<void> },
+  requestRemoteAddresses?: WeakMap<Request, string>,
 ): ApiApp {
   let server: ReturnType<typeof Bun.serve> | undefined;
 
-  const executeRequest = async (request: Request): Promise<Response> => {
+  const executeRequest = async (
+    request: Request,
+    ipSource?: RequestIpSource,
+  ): Promise<Response> => {
+    const remoteAddress = ipSource?.requestIP(request)?.address;
+    if (remoteAddress) {
+      requestRemoteAddresses?.set(request, remoteAddress);
+    }
     await elysia.modules;
     return traceHttpRequest(
       {
@@ -208,6 +238,17 @@ export function createApp(deps: ApiDeps): ApiApp {
     };
 
   const adminCountCacheTtlMs = deps.adminCountCacheTtlMs ?? DEFAULT_ADMIN_COUNT_CACHE_TTL_MS;
+  const loginLinkRateLimiter = createSlidingWindowRateLimiter(clock, {
+    maxAttempts: deps.loginLinkRateLimit?.maxAttempts ?? DEFAULT_LOGIN_LINK_MAX_ATTEMPTS,
+    windowMs: deps.loginLinkRateLimit?.windowMs ?? DEFAULT_LOGIN_LINK_WINDOW_MS,
+    ...(deps.loginLinkRateLimit?.maxKeys !== undefined
+      ? { maxKeys: deps.loginLinkRateLimit.maxKeys }
+      : {}),
+  });
+  const requestRemoteAddresses = new WeakMap<Request, string>();
+  const signInProviders: SignInProviderInfo[] = deps.config.auth.providers.map(
+    ({ id, name, type }) => ({ id, name, type }),
+  );
   let cachedAdminCount: number | undefined;
   let cachedAdminCountAtMs = -Infinity;
   let inFlightAdminCount: Promise<number> | undefined;
@@ -388,6 +429,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     outbox,
     resolveRequestActor,
     secretValues,
+    signInProviders,
   });
   const lifecycle = {
     onStart: async () => {
@@ -425,8 +467,68 @@ export function createApp(deps: ApiDeps): ApiApp {
   };
   const handlers: ContractHandlers = {
     "auth.providers": () => ({
-      providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
+      providers: deps.config.auth.providers.map(({ id, name, type }) => ({ id, name, type })),
     }),
+    "auth.redeemLoginLink": async ({ request, body }) => {
+      // onRequest refuses cross-origin requests before the body is parsed; this repeat keeps the
+      // handler safe on any path spelling the router accepts but isLoginLinkPath does not.
+      if (isCrossOriginUnsafeRequest(request, appOrigin)) {
+        return createCorsDeniedResponse();
+      }
+      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      const rateDecision = loginLinkRateLimiter.check(toRateLimitIpKey(clientIp));
+      if (!rateDecision.allowed) {
+        return new Response(
+          JSON.stringify({
+            code: "forbidden",
+            message: "Too many sign-in link attempts",
+            details: { reason: "rate_limited" },
+          }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              pragma: "no-cache",
+              "retry-after": String(rateDecision.retryAfterSeconds),
+              ...SECURITY_HEADERS,
+            },
+          },
+        );
+      }
+
+      try {
+        const redeemed = await redeemAdminLoginLink(deps.db, {
+          token: body.token,
+          sessionLifetimeMs: deps.config.auth.sessionLifetime,
+          ipAddress: clientIp,
+          userAgent: request.headers.get("user-agent"),
+          clock,
+          correlationId: getAuditCorrelationId(),
+          secretValues,
+        });
+        const setCookie = await buildBetterAuthSessionCookie(
+          deps.auth,
+          deps.config,
+          redeemed.sessionToken,
+        );
+        return new Response(JSON.stringify({ ok: true as const }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            pragma: "no-cache",
+            "set-cookie": setCookie,
+            ...SECURITY_HEADERS,
+          },
+        });
+      } catch (error) {
+        const res = mapErrorToResponse("UNKNOWN", error, logger);
+        res.headers.set("cache-control", "no-store");
+        res.headers.set("pragma", "no-cache");
+        return res;
+      }
+    },
     "auth.handler": ({ request }) => deps.auth.handler(request),
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));
@@ -456,8 +558,50 @@ export function createApp(deps: ApiDeps): ApiApp {
         secretValues,
         correlationId: getAuditCorrelationId(),
       }),
+    "me.connectSignInMethod": async ({ request, params }) => {
+      const actor = assertUserActor(await resolveRequestActor(request));
+      if (!("api" in deps.auth)) {
+        throw new AppError("internal", "Sign-in is not configured");
+      }
+      const { url, setCookies } = await startSignInMethodConnect({
+        auth: deps.auth,
+        config: deps.config,
+        db: deps.db,
+        headers: request.headers,
+        actor,
+        providerId: params.providerId,
+        clock,
+      });
+      const headers = new Headers({
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        pragma: "no-cache",
+        ...SECURITY_HEADERS,
+      });
+      for (const cookie of setCookies) headers.append("set-cookie", cookie);
+      return new Response(JSON.stringify({ url }), { status: 200, headers });
+    },
+    "me.signInMethods": async ({ request }) =>
+      listSignInMethods(
+        deps.db,
+        assertUserActor(await resolveRequestActor(request)).userId,
+        signInProviders,
+      ),
+    "me.unlinkSignInMethod": async ({ request, params }) =>
+      unlinkSignInMethod(deps.db, assertUserActor(await resolveRequestActor(request)), {
+        accountId: params.id,
+        clock,
+        secretValues,
+        correlationId: getAuditCorrelationId(),
+      }),
     ...adminSystemTaskHandlers,
     ...approvalHandlers,
+    ...createApplicationHandlers({
+      db: deps.db,
+      clock,
+      resolveRequestActor,
+      secretValues,
+    }),
     ...createAuditHandlers({ db: deps.db, resolveRequestActor }),
     ...catalogHandlers,
     ...onboardingHandlers,
@@ -580,6 +724,12 @@ export function createApp(deps: ApiDeps): ApiApp {
       if (request.method === "OPTIONS" && request.headers.has("origin")) {
         return createCorsDeniedResponse();
       }
+      if (isLoginLinkPath(request.url)) {
+        if (isCrossOriginUnsafeRequest(request, appOrigin)) {
+          return createCorsDeniedResponse();
+        }
+        return;
+      }
       if (!isApiPath(request.url) || isAuthPath(request.url)) {
         return;
       }
@@ -641,8 +791,9 @@ export function createApp(deps: ApiDeps): ApiApp {
       hostname,
       deps.observability,
       lifecycle,
+      requestRemoteAddresses,
     );
   }
 
-  return toApiApp(baseApp, port, hostname, deps.observability, lifecycle);
+  return toApiApp(baseApp, port, hostname, deps.observability, lifecycle, requestRemoteAddresses);
 }

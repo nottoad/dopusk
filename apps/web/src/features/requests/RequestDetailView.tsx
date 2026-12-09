@@ -95,7 +95,7 @@ function CurrentApprovers({ item, viewer }: { item: RequestItemDetail; viewer: E
       <PersonLink
         person={person}
         viewer={viewer}
-        avatarSize={index < 2 ? 32 : undefined}
+        avatarSize={index < 2 ? 24 : undefined}
         variant="inline"
       />
     </Fragment>
@@ -782,9 +782,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         who={
           <>
             <PersonLink person={detail.author} viewer={linkViewer} avatarSize={24} variant="who" />
-            {isSelfRequest ? (
-              <span>{t("requests.requestedForSelf")}</span>
-            ) : isRecipient ? (
+            {isSelfRequest ? null : isRecipient ? (
               <span>{t("requests.requestedForYou")}</span>
             ) : (
               <>

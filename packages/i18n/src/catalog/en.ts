@@ -1,4 +1,5 @@
 import { app } from "./en/app";
+import { applications } from "./en/applications";
 import { approvals } from "./en/approvals";
 import { audit } from "./en/audit";
 import { auth } from "./en/auth";
@@ -39,6 +40,7 @@ import { vpn } from "./en/vpn";
 
 export const en = {
   ...app,
+  ...applications,
   ...approvals,
   ...audit,
   ...auth,

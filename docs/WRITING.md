@@ -336,6 +336,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `domain_not_allowed` | Email is not from an allowed domain or is not verified. | Sign-in denial page when the registration domain check fails or the verified ID token lacks the configured hosted domain (`hd`) |
 | `account_not_linked` | Your sign-in account is not linked to your profile. Contact an admin. | Same |
 | `membership_required` | Your sign-in account does not have the required membership. Contact an admin. | Sign-in denial page when the verified ID token lacks a value required by `auth.providers[].require` |
+| `login_link_invalid` | This sign-in link expired or was already used. Issue a new link from the server CLI. | One-time admin sign-in confirmation on `/login` |
+| `rate_limited` | Too many attempts. Wait a minute and try again. | One-time admin sign-in confirmation on `/login` |
 | `own_request` | You cannot approve your own request: another approver decides | Approval queue, request progress |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
@@ -350,6 +352,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `owner_or_admin_required` | Available to resource owners and admins only | Same |
 | `session_required` | Available only in a person's session | Same |
 | `current_session` | Use sign out to end the current session | My sessions |
+| `sign_in_method_in_use` | This sign-in method is already in use | My sessions (connect a method), person card, Users and roles |
+| `last_sign_in_method` | Keep at least one sign-in method | My sessions (unlink a method), person card, Users and roles |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |
@@ -376,6 +380,14 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `too_many_catalog_tags` | Use up to 10 tags. | Catalog tag field (`validation` issue) |
 | `invalid_link` | Enter an HTTP or HTTPS link without credentials, up to 2048 characters. | Resource link field (`validation` issue) |
 | `link_required` | Enter a link. | Resource link field (`validation` issue) |
+| `invalid_application_slug` | Use 1–64 lowercase letters, digits, and hyphens. Start and end with a letter or digit. | Application form, slug field (`validation` issue) |
+| `invalid_application_name` | Enter a name of 1–120 characters on one line. | Application form, name field (`validation` issue) |
+| `invalid_application_mark` | Use 1–32 lowercase letters, digits, and hyphens. | Application form, mark field (`validation` issue) |
+| `invalid_application_description` | Use up to 1000 characters without control characters. | Application form, description field (`validation` issue) |
+| `application_update_empty` | Change at least one field. | Application form (`validation` issue) |
+| `entitlements_required` | Select at least one access item. | Assign application (`validation` issue) |
+| `application_slug_taken` | This slug is already taken. | Application form, slug field (`validation` issue) |
+| `invalid_application_id` | Choose an application from the list. | Catalog application filter, assign application (`validation` issue) |
 | `confirmation_required` | Confirm removing the group roles: the access has holders | Resource edit (opens confirmation dialog) |
 | `already_retired` | The access is already retired | Catalog management |
 | `not_retired` | The access is not retired | Same |
@@ -609,6 +621,8 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | «Шаблон именования» | Naming pattern | System detail | Ordered pattern, selected from presets or entered by the admin |
 | «Уровни ролей» | Role levels | Settings | Shared dictionary of role names by rank |
 | «Не распознано» | Not recognized | Hierarchy preview | List of skipped catalog items with reasons |
+| приложение | application | Catalog, Applications tab | Directory of applications that access items belong to; an application has no owners |
+| «Назначить приложение» | Assign application | Catalog management, access card | Links one or several access items to an application |
 | «Проверить влияние» | Check impact | Role levels | Preview of changes grouped by system |
 
 ### Statuses

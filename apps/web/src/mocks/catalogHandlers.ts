@@ -25,6 +25,7 @@ import {
   createSystemSummaryRef,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
+import { BILLING_APPLICATION, GRAFANA_APPLICATION, PLATFORM_APPLICATION } from "./applicationData";
 import { readTagFilter, tagCounts, tagValidationError } from "./catalogTags";
 import { getMockScenario } from "./controller";
 import { coverageEditorNameParts, coverageViewerPosition } from "./coverageHandlers";
@@ -140,9 +141,11 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   createCatalogItem({
     id: 10,
     system: KEYCLOAK_SYSTEM,
+    application: GRAFANA_APPLICATION,
     code: "grafana-editor",
     name: "Grafana Editor",
     description: "Create and edit observability dashboards",
+    location: { kind: "group", path: "observability / grafana-editor" },
     nameParts: coverageEditorNameParts,
     owners: [OWNER_OLEG, OWNER_MARIA],
     term: { perpetual: false, defaultDays: 90, maxDays: 180 },
@@ -150,13 +153,20 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     approvalsRequired: 1,
     holdersCount: 56,
   }),
-  createCatalogItem({ ...coverageViewerPosition, system: KEYCLOAK_SYSTEM, description: undefined }),
+  createCatalogItem({
+    ...coverageViewerPosition,
+    system: KEYCLOAK_SYSTEM,
+    application: GRAFANA_APPLICATION,
+    description: undefined,
+  }),
   createCatalogItem({
     id: 11,
     system: GITLAB_SYSTEM,
+    application: PLATFORM_APPLICATION,
     code: "platform-maintainers",
     name: "Platform Maintainer",
     description: "Maintainer role in platform repositories and CI settings",
+    location: { kind: "group", path: "platform / core" },
     owners: [OWNER_DMITRY],
     term: { perpetual: false, defaultDays: 30, maxDays: 90 },
     approvalClass: "privileged",
@@ -166,9 +176,11 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   createCatalogItem({
     id: 12,
     system: KEYCLOAK_SYSTEM,
+    application: GRAFANA_APPLICATION,
     code: "grafana-viewers",
     name: "Grafana Viewer",
     description: "Read-only access to Grafana dashboards",
+    location: { kind: "group", path: "observability / grafana-viewers" },
     owners: [OWNER_OLEG],
     term: { perpetual: true },
     approvalClass: "standard",
@@ -181,9 +193,11 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     managedBy: "leads",
     levels: ["developer"],
     defaultLevel: "developer",
+    application: PLATFORM_APPLICATION,
     code: "backend-developers",
     name: "Backend Developer",
     description: "Developer access to backend services group",
+    location: { kind: "group", path: "engineering / backend" },
     owners: [OWNER_DMITRY, OWNER_OLEG],
     term: { perpetual: false, defaultDays: 90, maxDays: 180 },
     approvalClass: "standard",
@@ -196,6 +210,7 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     code: "vpn-operators",
     name: "VPN Operator",
     description: "Privileged access to production VPN gateway",
+    location: { kind: "group", path: "security / vpn-operators" },
     owners: [OWNER_MARIA],
     term: { perpetual: false, defaultDays: 30, maxDays: 90 },
     approvalClass: "privileged",
@@ -223,6 +238,7 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     code: "release-approvers",
     name: "Release Approver",
     description: "Approve protected release tags and deployments",
+    location: { kind: "project", path: "platform / release-pipeline" },
     owners: [],
     term: { perpetual: false, defaultDays: 30, maxDays: 90 },
     approvalClass: "privileged",
@@ -244,9 +260,11 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   createCatalogItem({
     id: 18,
     system: KEYCLOAK_SYSTEM,
+    application: BILLING_APPLICATION,
     code: "billing-readers",
     name: "Billing Read-Only",
     description: "Read-only access to billing reports",
+    location: { kind: "group", path: "finance / billing-readers" },
     owners: [OWNER_OLEG],
     term: { perpetual: false, defaultDays: 90, maxDays: 180 },
     approvalClass: "standard",
@@ -259,6 +277,7 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     code: kubernetesMockEntitlement.code,
     name: kubernetesMockEntitlement.name,
     description: kubernetesMockEntitlement.description,
+    location: { path: "team-a" },
     term: kubernetesMockEntitlement.term,
     approvalClass: kubernetesMockEntitlement.approvalClass,
     approvalsRequired: kubernetesMockEntitlement.approvalsRequired,
@@ -418,6 +437,7 @@ export const createCatalogMockHandlers = (
     const tags = readTagFilter(search);
     const validatedTags = catalogTagsInputSchema.safeParse(tags);
     if (!validatedTags.success) return tagValidationError(validatedTags.error, "tag");
+    const applicationId = search.get("applicationId");
     const forRaw = search.get("for");
     const forPersonId =
       forRaw && Number.isInteger(Number(forRaw)) && Number(forRaw) > 0
@@ -441,6 +461,7 @@ export const createCatalogMockHandlers = (
       };
     }).filter((item) => {
       if (systemFilter && item.system.code !== systemFilter) return false;
+      if (applicationId && item.application?.id !== applicationId) return false;
       if (!tags.every((tag) => item.tags.includes(tag))) return false;
       if (queryFilter) {
         const externalObject = getAdminEntitlement(item.id)?.externalObject ?? "";

@@ -17,6 +17,8 @@ export const REJECTION_REASONS = [
   "domain_not_allowed",
   "account_not_linked",
   "membership_required",
+  "login_link_invalid",
+  "rate_limited",
   "own_request",
   "own_role",
   "last_admin",
@@ -110,6 +112,8 @@ export const REJECTION_REASONS = [
   "merge_identity_link_untrusted",
   "merge_person_disabled",
   "person_merged",
+  "sign_in_method_in_use",
+  "last_sign_in_method",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

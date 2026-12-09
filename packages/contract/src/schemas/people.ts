@@ -231,6 +231,7 @@ export const personCardSchema = z.object({
       inherited: z.boolean(),
     }),
   ),
+  ownedSystems: z.array(systemSummaryRefSchema).optional(),
   accessVisible: z.boolean(),
   grants: z.array(personGrantSchema),
   historyVisible: z.boolean(),
@@ -323,8 +324,63 @@ export const onboardingRetryParamsSchema = z.object({
   requestId: paramIdSchema,
 });
 
+export const offboardSystemTransferSchema = z.object({
+  systemCode: z.string().min(1),
+  toPersonId: positiveIdSchema,
+});
+export type OffboardSystemTransfer = z.infer<typeof offboardSystemTransferSchema>;
+
+export const offboardEntitlementTransferSchema = z.object({
+  entitlementId: positiveIdSchema,
+  toPersonId: positiveIdSchema,
+});
+export type OffboardEntitlementTransfer = z.infer<typeof offboardEntitlementTransferSchema>;
+
+export const offboardOwnershipTransferSchema = z
+  .object({
+    defaultToPersonId: positiveIdSchema.optional(),
+    systems: z.array(offboardSystemTransferSchema).optional(),
+    entitlements: z.array(offboardEntitlementTransferSchema).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.systems) {
+      const seenSystems = new Set<string>();
+      for (let i = 0; i < value.systems.length; i += 1) {
+        const entry = value.systems[i];
+        if (!entry) continue;
+        if (seenSystems.has(entry.systemCode)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["systems", i, "systemCode"],
+            message: "Duplicate systemCode in ownership transfer",
+          });
+        } else {
+          seenSystems.add(entry.systemCode);
+        }
+      }
+    }
+    if (value.entitlements) {
+      const seenEntitlements = new Set<number>();
+      for (let i = 0; i < value.entitlements.length; i += 1) {
+        const entry = value.entitlements[i];
+        if (!entry) continue;
+        if (seenEntitlements.has(entry.entitlementId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["entitlements", i, "entitlementId"],
+            message: "Duplicate entitlementId in ownership transfer",
+          });
+        } else {
+          seenEntitlements.add(entry.entitlementId);
+        }
+      }
+    }
+  });
+export type OffboardOwnershipTransfer = z.infer<typeof offboardOwnershipTransferSchema>;
+
 export const offboardBodySchema = z.object({
   justification: z.string().min(1),
+  ownershipTransfer: offboardOwnershipTransferSchema.optional(),
 });
 export type OffboardBody = z.infer<typeof offboardBodySchema>;
 

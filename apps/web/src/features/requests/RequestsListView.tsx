@@ -130,14 +130,12 @@ function RequestListTable({
             <div className="cell-cut">
               <div className="row gap-ui-8 min-w-0">
                 <PersonLink person={req.author} viewer={viewer} avatarSize={24} />
-                {isSelfRequest ? (
-                  <span className="cut">({t("requests.forThemselves")})</span>
-                ) : (
+                {!isSelfRequest ? (
                   <>
                     <span className="mu shrink-0">→</span>
                     <PersonLink person={req.beneficiary} viewer={viewer} />
                   </>
-                )}
+                ) : null}
               </div>
             </div>
           );

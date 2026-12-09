@@ -190,6 +190,9 @@ export const reason = {
     "Учётная запись входа не\u00a0привязана к\u00a0профилю. Обратитесь к\u00a0администратору.",
   "reason.auth.membership_required":
     "У\u00a0учётной записи входа нет нужного членства. Обратитесь к\u00a0администратору.",
+  "reason.auth.login_link_invalid":
+    "Эта ссылка для входа устарела или уже использована. Выпустите новую ссылку через CLI на\u00a0сервере.",
+  "reason.auth.rate_limited": "Слишком много попыток. Подождите минуту и\u00a0повторите.",
   "reason.auth.own_request": "Свою заявку согласовать нельзя: решает другой согласующий",
   "reason.auth.own_role": "Свою роль изменить нельзя",
   "reason.auth.last_admin": "Администратор один: назначьте второго",
@@ -237,6 +240,17 @@ export const reason = {
   "reason.auth.invalid_link":
     "Введите ссылку HTTP или HTTPS без логина и пароля, до 2048 символов.",
   "reason.auth.link_required": "Введите ссылку.",
+  "reason.auth.invalid_application_slug":
+    "Используйте 1–64 строчные латинские буквы, цифры и дефисы. Начните и закончите буквой или цифрой.",
+  "reason.auth.invalid_application_name": "Введите название длиной 1–120 знаков в одну строку.",
+  "reason.auth.invalid_application_mark":
+    "Используйте 1–32 строчные латинские буквы, цифры и дефисы.",
+  "reason.auth.invalid_application_description":
+    "Используйте до 1000 знаков без управляющих символов.",
+  "reason.auth.application_update_empty": "Измените хотя бы одно поле.",
+  "reason.auth.entitlements_required": "Выберите хотя бы один доступ.",
+  "reason.auth.application_slug_taken": "Такой слаг уже занят.",
+  "reason.auth.invalid_application_id": "Выберите приложение из списка.",
   "reason.auth.confirmation_required":
     "Подтвердите снятие ролей группы: у\u00a0доступа есть держатели",
   "reason.auth.already_retired": "Доступ уже выведен из\u00a0оборота",
@@ -317,6 +331,8 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "Объединение сделало бы доверенной неподтверждённую привязку учётной записи входа",
   "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
+  "reason.auth.sign_in_method_in_use": "Этот способ входа уже используется",
+  "reason.auth.last_sign_in_method": "Оставьте хотя бы один способ входа",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

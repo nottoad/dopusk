@@ -3,6 +3,33 @@ import { Elysia } from "elysia";
 import { z } from "zod";
 import { errorEnvelopeSchema, type TaskAccepted, taskAcceptedSchema } from "./common";
 import {
+  type ApplicationDetail,
+  type ApplicationListQuery,
+  type ApplicationListResponse,
+  type ApplicationMatchQuery,
+  type ApplicationMatchResponse,
+  applicationDetailSchema,
+  applicationListQuerySchema,
+  applicationListResponseSchema,
+  applicationMatchQuerySchema,
+  applicationMatchResponseSchema,
+  applicationParamsSchema,
+  type BulkAssignApplicationBody,
+  type BulkAssignApplicationResponse,
+  bulkAssignApplicationBodySchema,
+  bulkAssignApplicationResponseSchema,
+  type CatalogApplicationsResponse,
+  type CreateApplicationBody,
+  catalogApplicationsResponseSchema,
+  createApplicationBodySchema,
+  type DeleteApplicationResponse,
+  deleteApplicationResponseSchema,
+  type SetEntitlementApplicationBody,
+  setEntitlementApplicationBodySchema,
+  type UpdateApplicationBody,
+  updateApplicationBodySchema,
+} from "./schemas/applications";
+import {
   type AuditListQuery,
   type AuditListResponse,
   auditListQuerySchema,
@@ -15,8 +42,21 @@ import {
 import {
   type AuthProvidersResponse,
   authProvidersResponseSchema,
+  type ConnectSignInMethodResponse,
+  connectSignInMethodResponseSchema,
   type MeResponse,
   meResponseSchema,
+  personSignInMethodParamsSchema,
+  type RedeemLoginLinkBody,
+  type RedeemLoginLinkResponse,
+  redeemLoginLinkBodySchema,
+  redeemLoginLinkResponseSchema,
+  type SignInMethodsResponse,
+  type SignInMethodUnlinkResponse,
+  signInMethodIdParamsSchema,
+  signInMethodProviderParamsSchema,
+  signInMethodsResponseSchema,
+  signInMethodUnlinkResponseSchema,
   type TaskResponse,
   taskParamsSchema,
   taskResponseSchema,
@@ -283,6 +323,10 @@ type RouteHandlerWithRawResponse<TCtx extends HandlerBaseContext, TRes> = (
 
 export interface ContractHandlers {
   "auth.providers": RouteHandler<HandlerBaseContext, AuthProvidersResponse>;
+  "auth.redeemLoginLink": RouteHandlerWithRawResponse<
+    HandlerBaseContext & { body: RedeemLoginLinkBody },
+    RedeemLoginLinkResponse
+  >;
   "auth.handler": RouteHandler<HandlerBaseContext, Response>;
   "me.get": RouteHandler<HandlerBaseContext, MeResponse>;
   "me.update": RouteHandler<HandlerBaseContext & { body: UpdateMeBody }, MeResponse>;
@@ -292,6 +336,15 @@ export interface ContractHandlers {
     RevokeSessionsResponse
   >;
   "me.revokeOtherSessions": RouteHandler<HandlerBaseContext, RevokeSessionsResponse>;
+  "me.signInMethods": RouteHandler<HandlerBaseContext, SignInMethodsResponse>;
+  "me.connectSignInMethod": RouteHandlerWithRawResponse<
+    HandlerBaseContext & { params: { providerId: string } },
+    ConnectSignInMethodResponse
+  >;
+  "me.unlinkSignInMethod": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    SignInMethodUnlinkResponse
+  >;
   "tasks.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskResponse>;
   "ssh.create": RouteHandler<
     HandlerBaseContext & { body: RequestSshCertificateBody },
@@ -310,6 +363,7 @@ export interface ContractHandlers {
     HandlerBaseContext & { query: CatalogTagsQuery },
     CatalogTagsResponse
   >;
+  "catalog.applications": RouteHandler<HandlerBaseContext, CatalogApplicationsResponse>;
   "catalog.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, CatalogDetail>;
   "entitlements.holders": RouteHandler<
     HandlerBaseContext & {
@@ -361,6 +415,38 @@ export interface ContractHandlers {
   "adminEntitlements.setCovers": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: SetEntitlementCoversBody },
     SetEntitlementCoversResponse
+  >;
+  "applications.list": RouteHandler<
+    HandlerBaseContext & { query: ApplicationListQuery },
+    ApplicationListResponse
+  >;
+  "applications.get": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    ApplicationDetail
+  >;
+  "applications.create": RouteHandler<
+    HandlerBaseContext & { body: CreateApplicationBody },
+    ApplicationDetail
+  >;
+  "applications.update": RouteHandler<
+    HandlerBaseContext & { params: { id: string }; body: UpdateApplicationBody },
+    ApplicationDetail
+  >;
+  "applications.delete": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    DeleteApplicationResponse
+  >;
+  "applications.assign": RouteHandler<
+    HandlerBaseContext & { body: BulkAssignApplicationBody },
+    BulkAssignApplicationResponse
+  >;
+  "applications.match": RouteHandler<
+    HandlerBaseContext & { query: ApplicationMatchQuery },
+    ApplicationMatchResponse
+  >;
+  "adminEntitlements.setApplication": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: SetEntitlementApplicationBody },
+    BulkAssignApplicationResponse
   >;
   "adminSystems.setOwners": RouteHandler<
     HandlerBaseContext & { params: { code: string }; body: SetOwnersBody },
@@ -437,6 +523,14 @@ export interface ContractHandlers {
     PersonDirectoryItem
   >;
   "people.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, PersonCard>;
+  "people.signInMethods": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    SignInMethodsResponse
+  >;
+  "people.unlinkSignInMethod": RouteHandler<
+    HandlerBaseContext & { params: { id: number; accountId: string } },
+    SignInMethodUnlinkResponse
+  >;
   "people.reactivate": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
     ReactivatePersonResponse
@@ -630,6 +724,15 @@ function registerRoutes(
         response: withErrors(200, authProvidersResponseSchema),
       },
     )
+    .post(
+      "/auth/login-link",
+      ({ request, headers, body }) =>
+        getHandler("auth.redeemLoginLink")({ request, headers, body }),
+      {
+        body: redeemLoginLinkBodySchema,
+        response: withErrors(200, redeemLoginLinkResponseSchema),
+      },
+    )
     .all("/auth/*", ({ request, headers }) => getHandler("auth.handler")({ request, headers }), {
       detail: { responses: { default: { description: "Better Auth response" } } },
     })
@@ -659,6 +762,29 @@ function registerRoutes(
       ({ request, headers, params }) =>
         getHandler("me.revokeSession")({ request, headers, params }),
       { params: adminUserIdParamsSchema, response: withErrors(200, revokeSessionsResponseSchema) },
+    )
+    .get(
+      "/me/sign-in-methods",
+      ({ request, headers }) => getHandler("me.signInMethods")({ request, headers }),
+      { response: withErrors(200, signInMethodsResponseSchema) },
+    )
+    .post(
+      "/me/sign-in-methods/:providerId/connect",
+      ({ request, headers, params }) =>
+        getHandler("me.connectSignInMethod")({ request, headers, params }),
+      {
+        params: signInMethodProviderParamsSchema,
+        response: withErrors(200, connectSignInMethodResponseSchema),
+      },
+    )
+    .delete(
+      "/me/sign-in-methods/:id",
+      ({ request, headers, params }) =>
+        getHandler("me.unlinkSignInMethod")({ request, headers, params }),
+      {
+        params: signInMethodIdParamsSchema,
+        response: withErrors(200, signInMethodUnlinkResponseSchema),
+      },
     )
     .get(
       "/tasks/:id",
@@ -694,6 +820,11 @@ function registerRoutes(
       "/catalog/tags",
       ({ request, headers, query }) => getHandler("catalog.tags")({ request, headers, query }),
       { query: catalogTagsQuerySchema, response: withErrors(200, catalogTagsResponseSchema) },
+    )
+    .get(
+      "/catalog/applications",
+      ({ request, headers }) => getHandler("catalog.applications")({ request, headers }),
+      { response: withErrors(200, catalogApplicationsResponseSchema) },
     )
     .get(
       "/catalog/:id",
@@ -810,6 +941,78 @@ function registerRoutes(
         params: adminEntitlementParamsSchema,
         body: setEntitlementCoversBodySchema,
         response: withErrors(200, setEntitlementCoversResponseSchema),
+      },
+    )
+    .get(
+      "/admin/applications",
+      ({ request, headers, query }) => getHandler("applications.list")({ request, headers, query }),
+      {
+        query: applicationListQuerySchema,
+        response: withErrors(200, applicationListResponseSchema),
+      },
+    )
+    .get(
+      "/admin/applications/match",
+      ({ request, headers, query }) =>
+        getHandler("applications.match")({ request, headers, query }),
+      {
+        query: applicationMatchQuerySchema,
+        response: withErrors(200, applicationMatchResponseSchema),
+      },
+    )
+    .post(
+      "/admin/applications",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("applications.create")({ request, headers, body })),
+      {
+        body: createApplicationBodySchema,
+        response: withErrors(201, applicationDetailSchema),
+      },
+    )
+    .get(
+      "/admin/applications/:id",
+      ({ request, headers, params }) =>
+        getHandler("applications.get")({ request, headers, params }),
+      {
+        params: applicationParamsSchema,
+        response: withErrors(200, applicationDetailSchema),
+      },
+    )
+    .patch(
+      "/admin/applications/:id",
+      ({ request, headers, params, body }) =>
+        getHandler("applications.update")({ request, headers, params, body }),
+      {
+        params: applicationParamsSchema,
+        body: updateApplicationBodySchema,
+        response: withErrors(200, applicationDetailSchema),
+      },
+    )
+    .post(
+      "/admin/applications/assign",
+      ({ request, headers, body }) => getHandler("applications.assign")({ request, headers, body }),
+      {
+        body: bulkAssignApplicationBodySchema,
+        response: withErrors(200, bulkAssignApplicationResponseSchema),
+      },
+    )
+    .put(
+      "/admin/entitlements/:id/application",
+      ({ request, headers, params, body }) =>
+        getHandler("adminEntitlements.setApplication")({ request, headers, params, body }),
+      {
+        params: adminEntitlementParamsSchema,
+        body: setEntitlementApplicationBodySchema,
+        response: withErrors(200, bulkAssignApplicationResponseSchema),
+      },
+    )
+    .delete(
+      "/admin/applications/:id",
+      ({ request, headers, params }) =>
+        getHandler("applications.delete")({ request, headers, params }),
+      {
+        params: applicationParamsSchema,
+        response: withErrors(200, deleteApplicationResponseSchema),
       },
     )
     .put(
@@ -1042,6 +1245,24 @@ function registerRoutes(
       {
         params: personIdParamsSchema,
         response: withErrors(200, personCardSchema),
+      },
+    )
+    .get(
+      "/people/:id/sign-in-methods",
+      ({ request, headers, params }) =>
+        getHandler("people.signInMethods")({ request, headers, params }),
+      {
+        params: personIdParamsSchema,
+        response: withErrors(200, signInMethodsResponseSchema),
+      },
+    )
+    .delete(
+      "/people/:id/sign-in-methods/:accountId",
+      ({ request, headers, params }) =>
+        getHandler("people.unlinkSignInMethod")({ request, headers, params }),
+      {
+        params: personSignInMethodParamsSchema,
+        response: withErrors(200, signInMethodUnlinkResponseSchema),
       },
     )
     .post(
