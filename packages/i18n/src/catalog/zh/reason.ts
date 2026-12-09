@@ -278,5 +278,8 @@ export const reason = {
   "reason.auth.merge_person_disabled": "两位人员中有一位已停用",
   "reason.auth.sign_in_method_in_use": "该登录方式已被使用",
   "reason.auth.last_sign_in_method": "请至少保留一种登录方式",
+  "reason.auth.panel_systems_disabled": "部署配置中已停用面板系统",
+  "reason.auth.panel_system_unchecked": "启用前请先完成连接检查",
+  "reason.auth.system_code_taken": "该系统编码已被占用",
   "reason.auth.person_merged": "该人员已合并到另一位人员，且无法恢复",
 } as const;

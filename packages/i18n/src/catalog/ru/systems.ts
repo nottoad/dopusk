@@ -1,7 +1,7 @@
 export const systems = {
   "systems.title": "Системы",
   "systems.lead":
-    "Целевые системы из\u00a0конфигурации установки. Параметры подключения и\u00a0потолки сверки только для чтения.",
+    "Целевые системы из\u00a0конфигурации установки и\u00a0из\u00a0панели. Системы из\u00a0конфигурации доступны только для чтения.",
   "systems.searchPlaceholder": "Название или код системы",
   "systems.searchAria": "Фильтр систем",
   "systems.colSystem": "Система",
@@ -20,10 +20,11 @@ export const systems = {
   "systems.notConnected": "Нет связи",
   "systems.notChecked": "Не\u00a0проверялась",
   "systems.emptyTitle": "Системы не\u00a0настроены",
-  "systems.emptyBody": "Системы задаются в\u00a0конфигурации установки.",
+  "systems.emptyBody":
+    "Системы задаются в\u00a0конфигурации установки или подключаются из\u00a0панели.",
   "systems.footerCount": "Систем: {count}",
   "systems.footerNote":
-    "Адреса, ключи и\u00a0потолки сверки задаются в\u00a0конфигурации установки (только чтение).",
+    "Системы из\u00a0конфигурации доступны только для чтения; системы панели настраиваются здесь.",
   "systems.toastConnected": "{system}: подключена",
   "systems.toastRefreshed": "{system}: снимок обновлён",
   "systems.docsLink": "Документация",

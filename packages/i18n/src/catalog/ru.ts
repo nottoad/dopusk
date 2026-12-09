@@ -24,6 +24,7 @@ import { nav } from "./ru/nav";
 import { notify } from "./ru/notify";
 import { offboarding } from "./ru/offboarding";
 import { onboarding } from "./ru/onboarding";
+import { panelSystems } from "./ru/panelSystems";
 import { people } from "./ru/people";
 import { reason } from "./ru/reason";
 import { requestForm } from "./ru/requestForm";
@@ -63,6 +64,7 @@ export const ru = {
   ...myAccess,
   ...nav,
   ...notify,
+  ...panelSystems,
   ...offboarding,
   ...onboarding,
   ...people,

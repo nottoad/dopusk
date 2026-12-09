@@ -247,5 +247,8 @@ export const WRITING_REASON_CODES = {
     "person_merged",
     "sign_in_method_in_use",
     "last_sign_in_method",
+    "panel_systems_disabled",
+    "panel_system_unchecked",
+    "system_code_taken",
   ],
 } as const;

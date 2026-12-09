@@ -24,6 +24,7 @@ import { nav } from "./zh/nav";
 import { notify } from "./zh/notify";
 import { offboarding } from "./zh/offboarding";
 import { onboarding } from "./zh/onboarding";
+import { panelSystems } from "./zh/panelSystems";
 import { people } from "./zh/people";
 import { reason } from "./zh/reason";
 import { requestForm } from "./zh/requestForm";
@@ -63,6 +64,7 @@ export const zh = {
   ...myAccess,
   ...nav,
   ...notify,
+  ...panelSystems,
   ...offboarding,
   ...onboarding,
   ...people,

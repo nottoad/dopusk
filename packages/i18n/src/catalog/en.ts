@@ -22,6 +22,7 @@ import { nav } from "./en/nav";
 import { notify } from "./en/notify";
 import { offboarding } from "./en/offboarding";
 import { onboarding } from "./en/onboarding";
+import { panelSystems } from "./en/panelSystems";
 import { people } from "./en/people";
 import { reason } from "./en/reason";
 import { requestForm } from "./en/requestForm";
@@ -61,6 +62,7 @@ export const en = {
   ...myAccess,
   ...nav,
   ...notify,
+  ...panelSystems,
   ...offboarding,
   ...onboarding,
   ...people,
