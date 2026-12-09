@@ -110,10 +110,12 @@ export const catalogImport = {
   "catalogImport.step2.heldBack": "Отложено как возможные дубли",
   "catalogImport.step2.createDuplicates": "Создать отдельных сотрудников для возможных дублей",
   "catalogImport.step2.createDuplicatesHint":
-    "Каждый получит логин с\u00a0номером, например name-2. Чтобы остался один сотрудник, привяжите учётку на\u00a0карточке кандидата, а\u00a0для системы входа подтвердите её почту у\u00a0провайдера. Затем повторите импорт.",
-  "catalogImport.step2.loginTakenBy": "Логин занят:",
+    "Каждый получит отдельную карточку. Занятый логин получит номер, например name-2; участник VPN сохранит логин учётки на\u00a0шлюзе. Чтобы остался один сотрудник, привяжите учётку на\u00a0карточке кандидата, а\u00a0для системы входа подтвердите её почту у\u00a0провайдера, затем повторите импорт. VPN-учётка достаётся только сотруднику с\u00a0тем\u00a0же логином.",
+  "catalogImport.step2.matchedPerson": "Совпадение:",
   "catalogImport.step2.duplicatesNote":
-    "Возможный дубль: такой логин уже есть у\u00a0другого сотрудника. Привяжите учётку к\u00a0нему, а\u00a0для системы входа подтвердите почту у\u00a0провайдера, затем повторите импорт.",
+    "Возможный дубль: логин или почта совпадают с\u00a0данными другого сотрудника. Привяжите учётку к\u00a0нему, а\u00a0для системы входа подтвердите почту у\u00a0провайдера, затем повторите импорт. VPN-учётка достаётся только сотруднику с\u00a0тем\u00a0же логином.",
+  "catalogImport.step2.identityOrphansNote":
+    "Этим участникам нужна ровно одна активная непривязанная учётка с\u00a0их логином в\u00a0системе входа. Исправьте это там, обновите снимок этой системы и\u00a0повторите импорт.",
   "catalogImport.step2.colAccount": "Учётная запись",
   "catalogImport.step2.colReason": "Причина",
   "catalogImport.orphanReason.disabled": "Отключена в\u00a0источнике",
@@ -124,6 +126,10 @@ export const catalogImport = {
   "catalogImport.orphanReason.external_member": "Внешний участник",
   "catalogImport.orphanReason.level_not_allowed": "Недопустимый уровень доступа",
   "catalogImport.orphanReason.possible_duplicate": "Возможный дубль",
+  "catalogImport.orphanReason.idp_account_missing": "Нет в\u00a0системе входа",
+  "catalogImport.orphanReason.idp_account_disabled": "Отключена в\u00a0системе входа",
+  "catalogImport.orphanReason.idp_account_ambiguous": "Несколько учёток входа",
+  "catalogImport.orphanReason.idp_account_linked": "Учётка входа уже привязана",
   "catalogImport.step2.noSelectionTitle": "Ресурсы не\u00a0выбраны",
   "catalogImport.step2.noSelectionBody":
     "Выберите объекты на\u00a0шаге 1, чтобы посмотреть и\u00a0импортировать участников.",
