@@ -73,6 +73,21 @@ function storedTransfer(plan: PlanRow): OffboardOwnershipTransfer | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+// A run or a reschedule must not drop a handoff it cannot read back: it fails as an invalid
+// transfer, which holds a scheduled plan instead of offboarding without the handoff.
+function requireStoredTransfer(plan: PlanRow): OffboardOwnershipTransfer | undefined {
+  if (plan.ownership_transfer === null) {
+    return undefined;
+  }
+  const transfer = storedTransfer(plan);
+  if (transfer === undefined) {
+    throw new AppError("validation", "The planned ownership handoff is not valid", {
+      issues: [{ path: "ownershipTransfer", message: "The stored handoff cannot be read" }],
+    });
+  }
+  return transfer;
+}
+
 async function toPlanDto(db: DbOrTrx, plan: PlanRow): Promise<OffboardingPlan> {
   const ids = [plan.initiated_by, plan.approved_by, plan.blocked_person_id].filter(
     (id): id is string => id !== null,
@@ -451,64 +466,66 @@ async function closeOpenPlan(
   }
   const clock = options.clock ?? systemClock;
 
-  return auditedTransaction(
-    db,
-    {
-      actor: admin,
-      clock,
-      correlationId: options.correlationId,
-      logger: options.logger,
-      secretValues: options.secretValues,
-    },
-    async ({ trx, audit: record }) => {
-      const now = clock.now();
-      const person = await lockPersonRow(trx, targetPersonId);
-      const open = await findOpenPlan(trx, person.id);
-      if (!open) {
-        throw notOpen();
-      }
-      const plan = await lockPlan(trx, open.id);
-      if (kind === "rejected") {
-        assertStatus(plan, "pending_approval");
-        if (String(admin.personId) === plan.initiated_by) {
-          throw new AppError("forbidden", "Cannot reject your own offboarding request", {
-            reason: "own_request",
-          });
+  return withDeadlockRetry(() =>
+    auditedTransaction(
+      db,
+      {
+        actor: admin,
+        clock,
+        correlationId: options.correlationId,
+        logger: options.logger,
+        secretValues: options.secretValues,
+      },
+      async ({ trx, audit: record }) => {
+        const now = clock.now();
+        const person = await lockPersonRow(trx, targetPersonId);
+        const open = await findOpenPlan(trx, person.id);
+        if (!open) {
+          throw notOpen();
         }
-      } else if (plan.status !== "pending_approval" && plan.status !== "scheduled") {
-        throw notOpen();
-      }
+        const plan = await lockPlan(trx, open.id);
+        if (kind === "rejected") {
+          assertStatus(plan, "pending_approval");
+          if (String(admin.personId) === plan.initiated_by) {
+            throw new AppError("forbidden", "Cannot reject your own offboarding request", {
+              reason: "own_request",
+            });
+          }
+        } else if (plan.status !== "pending_approval" && plan.status !== "scheduled") {
+          throw notOpen();
+        }
 
-      const closed = await trx
-        .updateTable("offboarding_plan")
-        .set({
-          status: kind,
-          closed_by: String(admin.personId),
-          closed_at: now,
-          closing_note: body.note ?? null,
-          blocked_reason: null,
-          blocked_person_id: null,
-          blocked_at: null,
-          updated_at: now,
-        })
-        .where("id", "=", plan.id)
-        .returningAll()
-        .executeTakeFirstOrThrow();
-      const receipt = await record({
-        action:
-          kind === "rejected"
-            ? AUDIT_ACTION.PERSON_OFFBOARDING_REJECTED
-            : AUDIT_ACTION.PERSON_OFFBOARDING_CANCELLED,
-        objectType: AUDIT_OBJECT_TYPE.PERSON,
-        objectId: Number(person.id),
-        details: {
-          ...planAuditDetails(plan, person),
-          previousStatus: plan.status,
-          ...(body.note !== undefined ? { comment: body.note } : {}),
-        },
-      });
-      return { result: await toPlanDto(trx, closed), audit: receipt };
-    },
+        const closed = await trx
+          .updateTable("offboarding_plan")
+          .set({
+            status: kind,
+            closed_by: String(admin.personId),
+            closed_at: now,
+            closing_note: body.note ?? null,
+            blocked_reason: null,
+            blocked_person_id: null,
+            blocked_at: null,
+            updated_at: now,
+          })
+          .where("id", "=", plan.id)
+          .returningAll()
+          .executeTakeFirstOrThrow();
+        const receipt = await record({
+          action:
+            kind === "rejected"
+              ? AUDIT_ACTION.PERSON_OFFBOARDING_REJECTED
+              : AUDIT_ACTION.PERSON_OFFBOARDING_CANCELLED,
+          objectType: AUDIT_OBJECT_TYPE.PERSON,
+          objectId: Number(person.id),
+          details: {
+            ...planAuditDetails(plan, person),
+            previousStatus: plan.status,
+            ...(body.note !== undefined ? { comment: body.note } : {}),
+          },
+        });
+        return { result: await toPlanDto(trx, closed), audit: receipt };
+      },
+    ),
   );
 }
 
@@ -568,7 +585,9 @@ export async function rescheduleOffboarding(
           throw notOpen();
         }
         const rawTransfer =
-          body.ownershipTransfer !== undefined ? body.ownershipTransfer : storedTransfer(peek);
+          body.ownershipTransfer !== undefined
+            ? body.ownershipTransfer
+            : requireStoredTransfer(peek);
         const transfer = normalizeOwnershipTransfer(rawTransfer, targetPersonId);
         const target = await lockAndValidateOffboardingTarget(trx, targetPersonId, transfer, now);
         const plan = await lockPlan(trx, peek.id);
@@ -686,7 +705,7 @@ async function settleFailedExecution(
         }
         const person = await trx
           .selectFrom("person")
-          .select(["id", "login", "full_name"])
+          .select(["id", "login", "full_name", "merged_into"])
           .where("id", "=", plan.person_id)
           .executeTakeFirstOrThrow();
         if (outcome.kind === "cancelled") {
@@ -702,7 +721,7 @@ async function settleFailedExecution(
             details: {
               ...planAuditDetails(plan, person),
               previousStatus: plan.status,
-              reason: "person_disabled",
+              reason: person.merged_into !== null ? "person_merged" : "person_disabled",
             },
           });
           return { result: "cancelled" as const, audit: receipt };
@@ -767,9 +786,9 @@ export async function executeScheduledOffboarding(
     return "skipped";
   }
   const scheduledFor = peek.effective_at;
-  const transfer = normalizeOwnershipTransfer(storedTransfer(peek), peek.person_id);
 
   try {
+    const transfer = normalizeOwnershipTransfer(requireStoredTransfer(peek), peek.person_id);
     return await withDeadlockRetry(() =>
       auditedTransaction(
         db,
