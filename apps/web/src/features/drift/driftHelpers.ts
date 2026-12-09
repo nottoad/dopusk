@@ -276,7 +276,7 @@ export function getClosedResolutionText(
   if (resolution === "accepted") {
     if (item.kind === "missing" && item.level) {
       return getReasonText(locale, "drift", "level_accepted", {
-        actual: accessLevelLabel(item.level.actual, t),
+        level: accessLevelLabel(item.level.actual, t),
       });
     }
     return getReasonText(locale, "drift", "accepted");

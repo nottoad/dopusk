@@ -326,7 +326,7 @@ Source: `drift_event.kind`, `details`, `resolution`.
 | `settings_restored` | `resolution = enforced`, `object` | group restored to the catalog settings | Closed tab |
 | `level_restored` | `resolution = enforced`, `details.level` | level restored to {expected} | Closed tab, audit |
 | `accepted` | `resolution = accepted`, `extra` | accepted: imported access record created | Closed tab, audit, notification |
-| `level_accepted` | `resolution = accepted`, `missing` | accepted: access level set to {actual} | Closed tab |
+| `level_accepted` | `resolution = accepted`, `missing` | accepted: access level set to {level} | Closed tab, audit |
 | `disappeared` | `resolution = disappeared` | resolved on its own | Closed tab |
 
 Mode status lines: `Observe: drift is recorded, actions are manual`; `Enforce: extra access is removed, missing access is granted again`; `Reconciliation is off`.

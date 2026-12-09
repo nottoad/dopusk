@@ -11,6 +11,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { resolveAuditReason } from "../../src/features/audit/auditFormat";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
@@ -200,4 +201,16 @@ describe("accepting level-mismatch drift in Reconciliation", () => {
       expect(within(closedRow).getByText(closedText)).toBeTruthy();
     },
   );
+});
+
+describe("audit text for an accepted level mismatch", () => {
+  // Same shape as the audit details written by acceptDrift for a level mismatch.
+  const details = { reason: "level_accepted", previousLevel: "developer", level: "maintainer" };
+
+  it("says the level was set, with no placeholder left, instead of an imported record", () => {
+    expect(resolveAuditReason(details, "en")).toBe("accepted: access level set to maintainer");
+    const ru = resolveAuditReason(details, "ru");
+    expect(ru).toContain("maintainer");
+    expect(ru).not.toContain("{");
+  });
 });

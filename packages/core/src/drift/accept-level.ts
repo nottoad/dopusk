@@ -119,7 +119,7 @@ export async function acceptLevelMismatch(
     objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
     objectId: Number(drift.id),
     details: {
-      reason: "accepted",
+      reason: "level_accepted",
       grantId: Number(grant.id),
       entitlementId: Number(entitlement.id),
       entitlementCode: entitlement.code,

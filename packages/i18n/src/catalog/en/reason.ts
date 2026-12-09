@@ -170,7 +170,7 @@ export const reason = {
   "reason.drift.settings_restored": "group restored to the catalog settings",
   "reason.drift.level_restored": "level restored to {expected}",
   "reason.drift.accepted": "accepted: imported access record created",
-  "reason.drift.level_accepted": "accepted: access level set to {actual}",
+  "reason.drift.level_accepted": "accepted: access level set to {level}",
   "reason.drift.disappeared": "resolved on its own",
 
   "reason.auth.person_disabled": "Account is disabled. Contact an admin.",

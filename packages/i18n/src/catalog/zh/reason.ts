@@ -158,7 +158,7 @@ export const reason = {
   "reason.drift.settings_restored": "群组已恢复为权限目录设置",
   "reason.drift.level_restored": "级别已恢复为 {expected}",
   "reason.drift.accepted": "已纳管：已创建导入授权记录",
-  "reason.drift.level_accepted": "已纳管：权限级别已设为 {actual}",
+  "reason.drift.level_accepted": "已纳管：权限级别已设为 {level}",
   "reason.drift.disappeared": "已自行解决",
 
   "reason.auth.person_disabled": "账号已停用。联系管理员。",

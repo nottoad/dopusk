@@ -303,7 +303,7 @@ systems:
     expect(audit.object_type).toBe(AUDIT_OBJECT_TYPE.DRIFT_EVENT);
     expect(audit.actor_id).toBe(adminId);
     expect(audit.details).toMatchObject({
-      reason: "accepted",
+      reason: "level_accepted",
       grantId: Number(holder.grantId),
       previousLevel: "developer",
       level: "maintainer",

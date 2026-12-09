@@ -178,7 +178,7 @@ export const reason = {
   "reason.drift.settings_restored": "настройки группы восстановлены по\u00a0каталогу",
   "reason.drift.level_restored": "уровень возвращён к\u00a0{expected}",
   "reason.drift.accepted": "принято: создан доступ, происхождение\u00a0— импорт",
-  "reason.drift.level_accepted": "принято: уровень доступа\u00a0— {actual}",
+  "reason.drift.level_accepted": "принято: уровень доступа\u00a0— {level}",
   "reason.drift.disappeared": "исчезло само",
 
   "reason.auth.person_disabled": "Учётная запись отключена. Обратитесь к\u00a0администратору.",
