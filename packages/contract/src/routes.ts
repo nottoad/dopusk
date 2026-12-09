@@ -100,6 +100,24 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "me.agentCredentials": {
+    method: "GET",
+    path: "/api/me/agent-credentials",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.createAgentCredential": {
+    method: "POST",
+    path: "/api/me/agent-credentials",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.revokeAgentCredential": {
+    method: "DELETE",
+    path: "/api/me/agent-credentials/:id",
+    access: "authenticated",
+    caller: "all",
+  },
   "tasks.get": {
     method: "GET",
     path: "/api/tasks/:id",
@@ -525,6 +543,18 @@ export const ROUTES = {
     caller: "admin",
   },
 
+  "adminAgentCredentials.list": {
+    method: "GET",
+    path: "/api/admin/agent-credentials",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminAgentCredentials.revoke": {
+    method: "DELETE",
+    path: "/api/admin/agent-credentials/:id",
+    access: "admin",
+    caller: "admin",
+  },
   "adminUsers.list": {
     method: "GET",
     path: "/api/admin/users",

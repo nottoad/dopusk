@@ -87,3 +87,8 @@ export function readLeadsManagementEnabled(db: SettingsReader) {
     false,
   );
 }
+
+// Fails closed: an unreadable value keeps agent access off.
+export function readAgentsEnabled(db: SettingsReader) {
+  return readSettingKey(db, "agentsEnabled", adminSettingsSchema.shape.agentsEnabled, false);
+}

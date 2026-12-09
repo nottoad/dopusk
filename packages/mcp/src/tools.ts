@@ -1,5 +1,6 @@
 import { type AppConfig, getConfigSecretValues } from "@dopusk/config";
 import {
+  type AgentScope,
   createRequestBodySchema,
   driftListQuerySchema,
   grantsMineQuerySchema,
@@ -8,9 +9,9 @@ import {
 } from "@dopusk/contract";
 import {
   type AgentIdentity,
-  type AgentScope,
   AppError,
   acceptDrift,
+  agentScopeAllowedForRole,
   type Clock,
   createOutbox,
   createRequest,
@@ -51,7 +52,7 @@ function defineTool<Schema extends z.ZodObject>(
       annotations: { readOnlyHint },
     },
     canUse: ({ actor, scopes }: AgentIdentity) =>
-      scopes.includes(scope) && (scope !== "mcp:drift" || actor.role === "admin"),
+      scopes.includes(scope) && agentScopeAllowedForRole(scope, actor.role),
     execute: (actor: AgentIdentity["actor"], input: unknown) => {
       const parsed = schema.safeParse(input);
       if (!parsed.success) {

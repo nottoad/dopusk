@@ -344,6 +344,8 @@ export const reason = {
   "reason.auth.recertification_campaign_not_open": "Кампания уже закрыта",
   "reason.auth.recertification_peer_approval_required":
     "Доступ совладельца отзывается через запрос другому владельцу или администратору",
+  "reason.auth.agents_disabled": "Доступ агентов выключен в\u00a0настройках",
+  "reason.auth.scope_beyond_role": "Права токена шире вашей роли",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

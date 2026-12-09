@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
 import {
+  adminAgentCredentialsListResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
   adminSettingsResponseSchema,
@@ -29,6 +30,7 @@ import {
   type Locale,
   meResponseSchema,
   metricsReportResponseSchema,
+  myAgentCredentialsResponseSchema,
   mySessionsResponseSchema,
   onboardingCheckResponseSchema,
   type PersonSummary,
@@ -72,11 +74,13 @@ type GetRouteKey = {
 
 // null: probes and the system icon answer with no JSON DTO.
 const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
+  "adminAgentCredentials.list": adminAgentCredentialsListResponseSchema,
   "adminExternalAccounts.lookup": externalAccountLookupResponseSchema,
   "probes.healthz": null,
   "probes.readyz": null,
   "auth.providers": authProvidersResponseSchema,
   "me.get": meResponseSchema,
+  "me.agentCredentials": myAgentCredentialsResponseSchema,
   "me.sessions": mySessionsResponseSchema,
   "me.signInMethods": signInMethodsResponseSchema,
   "tasks.get": taskResponseSchema,

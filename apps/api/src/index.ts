@@ -29,6 +29,7 @@ import { staticPlugin } from "@elysiajs/static";
 import { Elysia } from "elysia";
 import type { PgBoss } from "pg-boss";
 import { createAdminSystemTaskHandlers } from "./admin-systems";
+import { createAgentCredentialHandlers } from "./agent-credentials";
 import { createApplicationHandlers } from "./applications";
 import { createApprovalHandlers } from "./approvals";
 import {
@@ -621,6 +622,12 @@ export function createApp(deps: ApiDeps): ApiApp {
         secretValues,
         correlationId: getAuditCorrelationId(),
       }),
+    ...createAgentCredentialHandlers({
+      db: deps.db,
+      clock,
+      resolveRequestActor,
+      secretValues,
+    }),
     ...adminSystemTaskHandlers,
     ...approvalHandlers,
     ...createApplicationHandlers({

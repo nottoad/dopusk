@@ -86,6 +86,8 @@ const BACKEND_AUDIT_ACTIONS = [
   "recertification.campaign_completed",
   "recertification.campaign_cancelled",
   "recertification.item_decided",
+  "agent_credential.issued",
+  "agent_credential.revoked",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -105,6 +107,7 @@ const BACKEND_OBJECT_TYPES = [
   "application",
   "recertification_campaign",
   "recertification_item",
+  "agent_credential",
 ] as const;
 
 const LOCALES: readonly Locale[] = ["ru", "en"];

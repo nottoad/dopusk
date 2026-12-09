@@ -256,5 +256,7 @@ export const WRITING_REASON_CODES = {
     "recertification_own_access",
     "recertification_campaign_not_open",
     "recertification_peer_approval_required",
+    "agents_disabled",
+    "scope_beyond_role",
   ],
 } as const;

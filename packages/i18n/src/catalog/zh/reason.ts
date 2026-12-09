@@ -288,5 +288,7 @@ export const reason = {
   "reason.auth.recertification_campaign_not_open": "该复核活动已结束",
   "reason.auth.recertification_peer_approval_required":
     "共同负责人的权限需通过向另一位负责人或管理员提交申请来回收",
+  "reason.auth.agents_disabled": "设置中已关闭智能体访问",
+  "reason.auth.scope_beyond_role": "权限范围超出你的角色",
   "reason.auth.person_merged": "该人员已合并到另一位人员，且无法恢复",
 } as const;
