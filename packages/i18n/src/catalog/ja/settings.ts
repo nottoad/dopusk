@@ -155,6 +155,13 @@ export const settings = {
   "settings.leadsManagement.enable": "リードによるアクセス管理を許可する",
   "settings.leadsManagement.on": "オン",
   "settings.leadsManagement.off": "オフ",
+  "settings.section.offboarding": "オフボーディング",
+  "settings.offboardingApproval.label": "2人目の管理者による承認",
+  "settings.offboardingApproval.desc":
+    "オンにすると、オフボーディングは2人目の管理者が承認するまで待機します。それまでメンバーは有効なままです。",
+  "settings.offboardingApproval.enable": "オフボーディングに2人目の管理者の承認を必須にする",
+  "settings.offboardingApproval.on": "オン",
+  "settings.offboardingApproval.off": "オフ",
   "settings.section.language": "言語",
   "settings.language.label": "デフォルトの言語",
   "settings.language.desc":

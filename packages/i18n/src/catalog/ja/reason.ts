@@ -193,7 +193,7 @@ export const reason = {
   "reason.auth.login_link_invalid":
     "このサインインリンクは期限切れか、既に使用されています。サーバーのCLIで新しいリンクを発行してください。",
   "reason.auth.rate_limited": "試行回数が多すぎます。1分ほど待ってからもう一度お試しください。",
-  "reason.auth.own_request": "自分の申請は承認できません。別の承認者が決定します",
+  "reason.auth.own_request": "自分の申請は承認も却下もできません。別の承認者が決定します",
   "reason.auth.own_role": "自分のロールは変更できません",
   "reason.auth.last_admin": "管理者が1人しかいません。2人目を追加してください",
   "reason.auth.own_account": "自分自身のアカウントです。別の管理者が決定します",
@@ -297,6 +297,12 @@ export const reason = {
   "reason.auth.not_retryable": "再試行できるのは、付与または取り上げに失敗したアクセスだけです",
   "reason.auth.not_failed": "クローズできるのは、付与に失敗したアクセスだけです",
   "reason.auth.not_offboarded": "このメンバーはオフボーディングされていません",
+  "reason.auth.offboarding_already_open":
+    "このメンバーのオフボーディングはすでに承認または実行日時を待っています",
+  "reason.auth.offboarding_not_open":
+    "このメンバーのオフボーディングで、承認または実行日時を待っているものはありません",
+  "reason.auth.offboarding_not_pending": "このオフボーディングはすでに承認されています",
+  "reason.auth.offboarding_not_scheduled": "このオフボーディングはまだ承認されていません",
   "reason.auth.account_exists": "このメンバーは既にアカウントを持っています",
   "reason.auth.no_approved_item": "承認された項目はまだありません",
   "reason.auth.account_not_failed": "アカウント作成の再試行は、失敗後にのみ可能です",
@@ -320,6 +326,8 @@ export const reason = {
   "reason.auth.merge_in_progress":
     "統合されるメンバーのアクセス変更が進行中です。しばらくしてから再試行してください。",
   "reason.auth.merge_open_request": "統合されるメンバーには未完了の申請があります",
+  "reason.auth.merge_open_offboarding":
+    "2人のどちらかに、承認または実行日時を待っているオフボーディングがあります",
   "reason.auth.merge_same_item_decision": "両方のメンバーが同じ申請項目を決定しています",
   "reason.auth.merge_derived_account_grant":
     "統合されるメンバーには、アカウントではなくメンバー名の付いたアクセスがあります",
