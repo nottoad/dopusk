@@ -1,0 +1,80 @@
+@layer components {
+  .pem {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-8);
+    min-width: 0;
+  }
+
+  .pem-cert {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4);
+    min-width: 0;
+  }
+
+  .pem-cert + .pem-cert {
+    padding-top: var(--size-8);
+    border-top: var(--line-thin) solid var(--line);
+  }
+
+  .pem-subject,
+  .pem-kind {
+    font-family: var(--fm);
+    font-size: var(--size-13);
+    line-height: var(--size-20);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .pem-line {
+    display: flex;
+    align-items: baseline;
+    gap: var(--size-8);
+    min-width: 0;
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+  }
+
+  .pem-name {
+    flex: none;
+    color: var(--muted);
+  }
+
+  .pem-digest {
+    min-width: 0;
+    font-family: var(--fm);
+  }
+
+  .pem-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-8);
+  }
+
+  .pem-text summary {
+    /* The padding grows the hit area without moving the line. */
+    margin-block: calc(-1 * var(--size-4));
+    padding-block: var(--size-4);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .pem-text[open] summary {
+    color: var(--ink2);
+  }
+
+  .pem-text pre {
+    margin: var(--size-4) 0 0;
+    padding: var(--size-12);
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    font-family: var(--fm);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
