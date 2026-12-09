@@ -71,7 +71,7 @@ Browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── work
 
 ### Package Layering
 
-Dependency direction is enforced bottom-up by `bun run layers:check` ([`scripts/check-layers.ts`](https://github.com/nottoad/dopusk/blob/main/scripts/check-layers.ts), [`scripts/package-layers.json`](https://github.com/nottoad/dopusk/blob/main/scripts/package-layers.json)):
+Dependency direction is enforced bottom-up by `bun run layers:check` ([`scripts/check-layers.ts`](../scripts/check-layers.ts), [`scripts/package-layers.json`](../scripts/package-layers.json)):
 
 1. **Tier 0:** `@dopusk/config`, `@dopusk/i18n` (only `@dopusk/config` reads `process.env` / `Bun.env`, alongside `apps/*/src/main.ts` composition roots).
 2. **Tier 1:** `@dopusk/observability`, `@dopusk/connector-kit`, `@dopusk/contract` (`createApp(handlers)`, zod DTOs, OpenAPI, `App` type for Eden Treaty).
@@ -86,27 +86,27 @@ Dependency direction is enforced bottom-up by `bun run layers:check` ([`scripts/
 
 ## 2. Data Model
 
-The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`packages/db/src/migrations/`](https://github.com/nottoad/dopusk/tree/main/packages/db/src/migrations/) and verified against [`packages/db/schema.dump.sql`](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql) via `bun run db:schema:check`:
+The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`packages/db/src/migrations/`](../packages/db/src/migrations/) and verified against [`packages/db/schema.dump.sql`](../packages/db/schema.dump.sql) via `bun run db:schema:check`:
 
-- [`001_domain_schema.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/001_domain_schema.ts) — 17 domain tables, constraints, indexes, and append-only audit triggers.
-- [`002_auth_schema.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/002_auth_schema.ts) — 4 `better-auth` tables (`auth_*`).
-- [`003_app_role_grants.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/003_app_role_grants.ts) — least-privilege grants for `dopusk_app`.
-- [`012_entitlement_managed_by.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/012_entitlement_managed_by.ts) — who manages each access item (`entitlement.managed_by` defaults to `dopusk`). PostgreSQL permits only `off` and `observe` reconciliation for items managed by `leads`.
-- [`013_entitlement_tags.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/013_entitlement_tags.ts) — bounded `entitlement.tags` array with an empty default and GIN index for containment queries.
+- [`001_domain_schema.ts`](../packages/db/src/migrations/001_domain_schema.ts) — 17 domain tables, constraints, indexes, and append-only audit triggers.
+- [`002_auth_schema.ts`](../packages/db/src/migrations/002_auth_schema.ts) — 4 `better-auth` tables (`auth_*`).
+- [`003_app_role_grants.ts`](../packages/db/src/migrations/003_app_role_grants.ts) — least-privilege grants for `dopusk_app`.
+- [`012_entitlement_managed_by.ts`](../packages/db/src/migrations/012_entitlement_managed_by.ts) — who manages each access item (`entitlement.managed_by` defaults to `dopusk`). PostgreSQL permits only `off` and `observe` reconciliation for items managed by `leads`.
+- [`013_entitlement_tags.ts`](../packages/db/src/migrations/013_entitlement_tags.ts) — bounded `entitlement.tags` array with an empty default and GIN index for containment queries.
 
-- [`014_grant_level_change.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/014_grant_level_change.ts) adds level-change and peer revocation items. The partial unique index allows one `pending` or `approved` change per grant.
-- [`016_vpn_device.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/016_vpn_device.ts) adds VPN devices and accepts `issue_vpn_profile` in the outbox with `grant_id` as its sole subject.
-- [`018_entitlement_link.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/018_entitlement_link.ts) adds `entitlement.link_mode` with default `auto` and the nullable manual address `entitlement.link`.
-- [`019_vpn_profile_pickup.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/019_vpn_profile_pickup.ts) allows `browser` as a peer device origin and creates the `UNLOGGED` pickup table.
-- [`020_enable_account_operation.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/020_enable_account_operation.ts) accepts `enable_account` in the outbox with `person_id` and `system_id` as its subject.
-- [`021_external_account_synced_email.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/021_external_account_synced_email.ts) adds the nullable `external_account.synced_email`, the address the profile sync wrote to the linked person.
-- [`022_auth_user_email_identity.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/022_auth_user_email_identity.ts) canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, lowercasing, and NFC again; it refuses canonical duplicates and adds no index, as `auth_user_email_key` from migration 002 already keeps the stored value unique.
-- [`023_person_merged_into.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/023_person_merged_into.ts) adds the nullable `person.merged_into`, the person a merged person was merged into; a check constraint allows the mark only on a disabled person and never on the person itself.
-- [`025_person_canonical_email.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/025_person_canonical_email.ts) canonicalizes stored `person.email` and `external_account.synced_email` values in code with `normalizeEmail` (mapping empty/whitespace-only addresses to `null`), refuses canonical duplicates among `employee` and `guest` rows, and replaces the `lower(email)` unique index `person_email_uq` with a direct index on `email`.
-- [`028_admin_login_tokens.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/028_admin_login_tokens.ts) adds `admin_login_token` for CLI-issued, short-lived, single-use break-glass administrator sign-in links stored only as SHA-256 hashes.
-- [`029_applications.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/029_applications.ts) adds the `application` directory and the nullable `entitlement.application_id` with `ON DELETE SET NULL` and a partial index.
-- [`030_panel_systems.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/030_panel_systems.ts) adds `target_system.source` (`config` or `panel`), the panel lifecycle columns (`panel_status`, `reconcile_ceiling`, `panel_connection_json`, `panel_scope_json`, `panel_secret_refs_json`, `last_checked_at`, `last_check_ok`) and the constraints that keep a configuration row free of panel fields and a panel row within the limits of [ADR-0016](adr/0016-panel-systems.md).
-- [`031_recertification.ts`](https://github.com/nottoad/dopusk/blob/main/packages/db/src/migrations/031_recertification.ts) adds `recertification_campaign` and `recertification_item`: a campaign owns the snapshot items of its scope, and one grant appears at most once per campaign.
+- [`014_grant_level_change.ts`](../packages/db/src/migrations/014_grant_level_change.ts) adds level-change and peer revocation items. The partial unique index allows one `pending` or `approved` change per grant.
+- [`016_vpn_device.ts`](../packages/db/src/migrations/016_vpn_device.ts) adds VPN devices and accepts `issue_vpn_profile` in the outbox with `grant_id` as its sole subject.
+- [`018_entitlement_link.ts`](../packages/db/src/migrations/018_entitlement_link.ts) adds `entitlement.link_mode` with default `auto` and the nullable manual address `entitlement.link`.
+- [`019_vpn_profile_pickup.ts`](../packages/db/src/migrations/019_vpn_profile_pickup.ts) allows `browser` as a peer device origin and creates the `UNLOGGED` pickup table.
+- [`020_enable_account_operation.ts`](../packages/db/src/migrations/020_enable_account_operation.ts) accepts `enable_account` in the outbox with `person_id` and `system_id` as its subject.
+- [`021_external_account_synced_email.ts`](../packages/db/src/migrations/021_external_account_synced_email.ts) adds the nullable `external_account.synced_email`, the address the profile sync wrote to the linked person.
+- [`022_auth_user_email_identity.ts`](../packages/db/src/migrations/022_auth_user_email_identity.ts) canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, lowercasing, and NFC again; it refuses canonical duplicates and adds no index, as `auth_user_email_key` from migration 002 already keeps the stored value unique.
+- [`023_person_merged_into.ts`](../packages/db/src/migrations/023_person_merged_into.ts) adds the nullable `person.merged_into`, the person a merged person was merged into; a check constraint allows the mark only on a disabled person and never on the person itself.
+- [`025_person_canonical_email.ts`](../packages/db/src/migrations/025_person_canonical_email.ts) canonicalizes stored `person.email` and `external_account.synced_email` values in code with `normalizeEmail` (mapping empty/whitespace-only addresses to `null`), refuses canonical duplicates among `employee` and `guest` rows, and replaces the `lower(email)` unique index `person_email_uq` with a direct index on `email`.
+- [`028_admin_login_tokens.ts`](../packages/db/src/migrations/028_admin_login_tokens.ts) adds `admin_login_token` for CLI-issued, short-lived, single-use break-glass administrator sign-in links stored only as SHA-256 hashes.
+- [`029_applications.ts`](../packages/db/src/migrations/029_applications.ts) adds the `application` directory and the nullable `entitlement.application_id` with `ON DELETE SET NULL` and a partial index.
+- [`030_panel_systems.ts`](../packages/db/src/migrations/030_panel_systems.ts) adds `target_system.source` (`config` or `panel`), the panel lifecycle columns (`panel_status`, `reconcile_ceiling`, `panel_connection_json`, `panel_scope_json`, `panel_secret_refs_json`, `last_checked_at`, `last_check_ok`) and the constraints that keep a configuration row free of panel fields and a panel row within the limits of [ADR-0016](adr/0016-panel-systems.md).
+- [`031_recertification.ts`](../packages/db/src/migrations/031_recertification.ts) adds `recertification_campaign` and `recertification_item`: a campaign owns the snapshot items of its scope, and one grant appears at most once per campaign.
 
 Assign each new migration its number when merging it into the delivery branch. Leave gaps below the latest applied migration unused.
 
@@ -141,8 +141,8 @@ Recertification asks the owners of access to confirm or revoke it. An administra
 
 `request.status` is computed by `core`, never set manually:
 
-- For `access` and `onboarding`: `recalculateRequestStatuses` ([`packages/core/src/catalog/request-status.ts`](https://github.com/nottoad/dopusk/blob/main/packages/core/src/catalog/request-status.ts)) derives status from item statuses (`pending` -> `in_progress` -> `completed` / `rejected` / `cancelled` / `failed`, or directly `pending` -> `completed` when all decided items provision immediately such as an approved extension), except `onboarding` stays `in_progress` (or enters `failed`) until `ensure_account` completes and `person.status` becomes `active`.
-- For `offboarding`: `recalculateOffboardingStatus` ([`packages/core/src/offboarding/service.ts`](https://github.com/nottoad/dopusk/blob/main/packages/core/src/offboarding/service.ts)) tracks requests without items. An `offboarding` request starts in `in_progress` (or `completed` directly if there are no open grants to revoke and no `disable_account` tasks to run), remains `in_progress` while any grant is in `revoking` or any `disable_account` task is not `done`, enters `failed` when no queued tasks remain (`queuedCount === 0`) and at least one `disable_account` or revocation `sync_grant` task has `failed`, and becomes `completed` once all revocations and `disable_account` tasks finish.
+- For `access` and `onboarding`: `recalculateRequestStatuses` ([`packages/core/src/catalog/request-status.ts`](../packages/core/src/catalog/request-status.ts)) derives status from item statuses (`pending` -> `in_progress` -> `completed` / `rejected` / `cancelled` / `failed`, or directly `pending` -> `completed` when all decided items provision immediately such as an approved extension), except `onboarding` stays `in_progress` (or enters `failed`) until `ensure_account` completes and `person.status` becomes `active`.
+- For `offboarding`: `recalculateOffboardingStatus` ([`packages/core/src/offboarding/service.ts`](../packages/core/src/offboarding/service.ts)) tracks requests without items. An `offboarding` request starts in `in_progress` (or `completed` directly if there are no open grants to revoke and no `disable_account` tasks to run), remains `in_progress` while any grant is in `revoking` or any `disable_account` task is not `done`, enters `failed` when no queued tasks remain (`queuedCount === 0`) and at least one `disable_account` or revocation `sync_grant` task has `failed`, and becomes `completed` once all revocations and `disable_account` tasks finish.
 
 ```mermaid
 stateDiagram-v2
@@ -272,7 +272,7 @@ stateDiagram-v2
 
 ## 5. Connectors and the Connector Kit
 
-[`@dopusk/connector-kit`](https://github.com/nottoad/dopusk/blob/main/packages/connector-kit/src/index.ts) defines the shared contract between `core`/`worker` and external systems:
+[`@dopusk/connector-kit`](../packages/connector-kit/src/index.ts) defines the shared contract between `core`/`worker` and external systems:
 
 - **Interface (`Connector`):**
   - Required: `describe`, `check`, `listObjects`, `listMembers`, `grant`, `revoke`.
