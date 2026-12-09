@@ -13,7 +13,7 @@ import {
   createWorkerBoss,
   grantAppRolePrivileges,
   migratePgBoss,
-  OUTBOX_OPERATIONS,
+  PGBOSS_QUEUES,
 } from "../src/index";
 
 describe("pg-boss schema migration and role grants", () => {
@@ -40,7 +40,7 @@ describe("pg-boss schema migration and role grants", () => {
     const queues = await sql<{ name: string }>`
       SELECT name FROM pgboss.queue ORDER BY name
     `.execute(tdb.ownerDb);
-    expect(queues.rows.map((r) => r.name)).toEqual([...OUTBOX_OPERATIONS].sort());
+    expect(queues.rows.map((r) => r.name)).toEqual([...PGBOSS_QUEUES].sort());
 
     const apiErrors: Error[] = [];
     const apiBoss = createApiBoss(tdb.appUrl);

@@ -10,8 +10,10 @@ export {
   createApiBoss,
   createWorkerBoss,
   migratePgBoss,
+  OFFBOARDING_EXECUTE_QUEUE,
   OUTBOX_OPERATIONS,
   type OutboxOperation,
+  PGBOSS_QUEUES,
 } from "./pgboss";
 export {
   createKysely,

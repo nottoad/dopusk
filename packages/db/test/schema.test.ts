@@ -25,6 +25,7 @@ const EXPECTED_TABLES = [
   "external_account",
   "external_object",
   "notification",
+  "offboarding_plan",
   "outbox_task",
   "person",
   "recertification_campaign",
