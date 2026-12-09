@@ -38,7 +38,7 @@ the gateway to reconstruct the peer list without reaching the worker.
   flag. The text view lists the endpoint, account, public key, address and last
   seen time.
   A new managed peer requires a PSK. Updates that omit it reuse the recorded
-  PSK. Following state loss, a worker can re-adopt an existing peer when its
+  PSK, and a recorded legacy peer without a PSK stays without one. Following state loss, a worker can re-adopt an existing peer when its
   address and PSK match.
 - **Browser reservations.** Each tunnel member `PUT` carries `credentials`
   and `preservePublicKeys`. The second list holds public keys of devices with
@@ -55,7 +55,7 @@ the gateway to reconstruct the peer list without reaching the worker.
   `account,publicKey`. The agent reads the live peers with `wg show` or
   `awg show` (`allowed-ips`, `latest-handshakes`, `preshared-keys`; never
   `dump`) and records each mapped peer as a managed member with its public
-  key, IPv4 address and PSK taken from the interface. It runs no `set` and
+  key, IPv4 address and, when it has one, PSK taken from the interface. It runs no `set` and
   no `remove`, so the interface is unchanged and the command works while
   the endpoint is in `readOnly`. Repeating the import with the same file
   against an unchanged interface changes nothing; a listed peer is read
@@ -64,7 +64,7 @@ the gateway to reconstruct the peer list without reaching the worker.
   drift.
 - **Peer import refusals.** The import refuses the whole file and leaves
   `state.json` unchanged when a listed key is revoked, already assigned to
-  another account, absent from the interface, without a PSK, sharing a PSK
+  another account, absent from the interface, sharing a PSK
   with another peer listed in the file or recorded on any tunnel endpoint
   of the agent ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without
   exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of
@@ -73,13 +73,13 @@ the gateway to reconstruct the peer list without reaching the worker.
   prints the numbers of managed, unmanaged and refused peers and one line
   per refused peer with its public key and the reason, then exits with an
   error. The output never contains a PSK.
-- **A peer without a PSK is refused, not adopted with a marker.** Agent
-  state requires a PSK to restore a peer, and an adopted peer without one
-  would be weaker than every peer `dopusk` issues, each of which gets a
-  fresh PSK. The trade-off is accepted: such a profile needs a PSK added
-  on the gateway and in the profile before adoption, which costs one
-  profile update for those holders. The agent cannot do this itself,
-  because the peer's profile must carry the same PSK.
+- **A peer without a PSK is adopted as a legacy peer, not refused.** This
+  revises the first version of this decision (#454). Refusing such peers
+  blocked adopting live gateways: a PSK added on the gateway alone breaks
+  the client profile, so every holder would need a profile update first.
+  The agent records the peer without a PSK, never adds one and restores it
+  as it is; only new peers that `dopusk` issues are required to carry a
+  fresh PSK. See [ADR-0009](0009-vpn-module.md#6-wireguard-and-amneziawg-adoption-full-import-single-writer-thereafter).
 
 ## Consequences
 
