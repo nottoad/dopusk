@@ -31,7 +31,7 @@
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>查看 <a href="docs/screens/en/light/">英文浅色</a>、<a href="docs/screens/en/dark/">英文深色</a>、<a href="docs/screens/">俄文浅色</a> 与 <a href="docs/screens/ru/dark/">俄文深色</a> 界面截图。使用 <code>bun run screens:readme</code> 重新生成面板截图，使用 <code>bun run --cwd apps/site readme-dial</code> 重新生成表盘图。</sub>
+<sub>查看 <a href="docs/screens/en/light/">英文浅色</a>、<a href="docs/screens/en/dark/">英文深色</a>、<a href="docs/screens/ru/light/">俄文浅色</a> 与 <a href="docs/screens/ru/dark/">俄文深色</a> 界面截图。使用 <code>bun run screens:readme</code> 重新生成面板截图，使用 <code>bun run --cwd apps/site readme-dial</code> 重新生成表盘图。</sub>
 
 </div>
 
@@ -194,4 +194,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)
+[//]: # (dopusk-en-source: 446c63b16defc8b1b92920fca0f95498f3b0eea1c008332f91ee3e98207dc5bf)

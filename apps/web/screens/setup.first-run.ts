@@ -1,10 +1,9 @@
 import type { SetupStateResponse } from "@dopusk/contract";
-import { createTranslator } from "@dopusk/i18n";
+import { createTranslator, LOCALES } from "@dopusk/i18n";
 import { expect, test } from "@playwright/test";
 import {
   apiJson,
   captureScreen,
-  LOCALES,
   newStandContext,
   type StandView,
   signInInBrowser,

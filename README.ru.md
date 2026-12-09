@@ -33,7 +33,7 @@ Self-hosted управление жизненным циклом доступо�
   <img alt="Веб-панель dopusk: заявка на доступ, ожидающая согласования, каталог доступов и отчёт сверки" src="docs/screens/readme/hero-ru-light.png" width="100%">
 </picture>
 
-<sub>Скриншоты на русском в <a href="docs/screens/">светлой</a> и <a href="docs/screens/ru/dark/">тёмной</a> темах и на английском в <a href="docs/screens/en/light/">светлой</a> и <a href="docs/screens/en/dark/">тёмной</a> темах. Картинку панели пересобирает <code>bun run screens:readme</code>, циферблат — <code>bun run --cwd apps/site readme-dial</code>.</sub>
+<sub>Скриншоты на русском в <a href="docs/screens/ru/light/">светлой</a> и <a href="docs/screens/ru/dark/">тёмной</a> темах и на английском в <a href="docs/screens/en/light/">светлой</a> и <a href="docs/screens/en/dark/">тёмной</a> темах. Картинку панели пересобирает <code>bun run screens:readme</code>, циферблат — <code>bun run --cwd apps/site readme-dial</code>.</sub>
 
 </div>
 
@@ -199,4 +199,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)
+[//]: # (dopusk-en-source: 446c63b16defc8b1b92920fca0f95498f3b0eea1c008332f91ee3e98207dc5bf)

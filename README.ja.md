@@ -31,7 +31,7 @@
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>スクリーンショット：<a href="docs/screens/en/light/">英語（ライト）</a>、<a href="docs/screens/en/dark/">英語（ダーク）</a>、<a href="docs/screens/">ロシア語（ライト）</a>、<a href="docs/screens/ru/dark/">ロシア語（ダーク）</a>。パネルの画像は<code>bun run screens:readme</code>、文字盤は<code>bun run --cwd apps/site readme-dial</code>で再生成します。</sub>
+<sub>スクリーンショット：<a href="docs/screens/en/light/">英語（ライト）</a>、<a href="docs/screens/en/dark/">英語（ダーク）</a>、<a href="docs/screens/ru/light/">ロシア語（ライト）</a>、<a href="docs/screens/ru/dark/">ロシア語（ダーク）</a>。パネルの画像は<code>bun run screens:readme</code>、文字盤は<code>bun run --cwd apps/site readme-dial</code>で再生成します。</sub>
 
 </div>
 
@@ -193,4 +193,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)
+[//]: # (dopusk-en-source: 446c63b16defc8b1b92920fca0f95498f3b0eea1c008332f91ee3e98207dc5bf)

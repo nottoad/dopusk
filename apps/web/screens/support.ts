@@ -13,7 +13,6 @@ import { createTranslator, type Locale } from "@dopusk/i18n";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-export const LOCALES: readonly Locale[] = ["en", "ru"];
 export const THEMES = ["light", "dark"] as const;
 const STAND_SSO_PROVIDER = "Keycloak";
 const STAND_USER_PASSWORD = "test-user-password";
@@ -195,11 +194,7 @@ export async function captureScreen(
 }
 
 export function docsScreensDir(view: StandView): string {
-  const root = resolve(screenshotRoot(), "docs/screens");
-  // Both user guides link to the original Russian light screenshots.
-  return view.locale === "ru" && view.theme === "light"
-    ? root
-    : resolve(root, view.locale, view.theme);
+  return resolve(screenshotRoot(), "docs/screens", view.locale, view.theme);
 }
 
 export async function openCatalog(page: Page, view: StandView) {

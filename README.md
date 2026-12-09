@@ -31,7 +31,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>Browse the <a href="docs/screens/en/light/">English light</a>, <a href="docs/screens/en/dark/">English dark</a>, <a href="docs/screens/">Russian light</a>, and <a href="docs/screens/ru/dark/">Russian dark</a> screenshots. Rebuild the panel picture with <code>bun run screens:readme</code>, the dial with <code>bun run --cwd apps/site readme-dial</code>.</sub>
+<sub>Browse the <a href="docs/screens/en/light/">English light</a>, <a href="docs/screens/en/dark/">English dark</a>, <a href="docs/screens/ru/light/">Russian light</a>, and <a href="docs/screens/ru/dark/">Russian dark</a> screenshots. Rebuild the panel picture with <code>bun run screens:readme</code>, the dial with <code>bun run --cwd apps/site readme-dial</code>.</sub>
 
 </div>
 

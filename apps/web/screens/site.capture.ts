@@ -1,9 +1,8 @@
 import { resolve } from "node:path";
-import { createTranslator } from "@dopusk/i18n";
+import { createTranslator, LOCALES } from "@dopusk/i18n";
 import { expect, type Page, test } from "@playwright/test";
 import {
   captureScreen,
-  LOCALES,
   newStandContext,
   openCatalog,
   openRequestTimeline,
