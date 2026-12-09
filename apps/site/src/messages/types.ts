@@ -91,6 +91,7 @@ export interface Messages {
   /** Link preview in `public/`, built by `scripts/social.ts`. */
   ogImage: string;
   languageName: string;
+  languageLabel: string;
   meta: { title: string; description: string };
   skip: string;
   theme: { label: string; system: string; light: string; dark: string };

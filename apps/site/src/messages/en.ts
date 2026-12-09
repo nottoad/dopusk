@@ -6,6 +6,7 @@ export const en = {
   ogLocale: "en_US",
   ogImage: "og.png",
   languageName: "English",
+  languageLabel: "Language",
   meta: {
     title: "dopusk — self-hosted access management (open source IGA)",
     description:

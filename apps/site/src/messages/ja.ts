@@ -6,6 +6,7 @@ export const ja = {
   ogLocale: "ja_JP",
   ogImage: "og.png",
   languageName: "日本語",
+  languageLabel: "言語",
   meta: {
     title: "dopusk — セルフホストのアクセス管理（オープンソースIGA）",
     description:
