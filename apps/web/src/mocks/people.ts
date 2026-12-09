@@ -1,5 +1,6 @@
 import type {
   LinkExternalAccountBody,
+  OffboardingPlan,
   OffboardingProgress,
   OffboardOwnershipTransfer,
   PersonCard,
@@ -9,6 +10,7 @@ import {
   createErrorEnvelope,
   createExternalAccount,
   createGitLabSystemRef,
+  createOffboardingPlan,
   createOffboardingProgress,
   createPersonCard,
   createPersonDirectoryItem,
@@ -20,6 +22,7 @@ import {
   createSystemSummaryRef,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
+import { getDevAdminSettings } from "./adminHandlers";
 import { getMockScenario } from "./controller";
 import { getDemoPersonById, matchesMockPersonSearch, withDemoDirectory } from "./demoPeople";
 import { githubMockSystem } from "./githubHandlers";
@@ -533,6 +536,8 @@ export function getLoadedPersonGrant(id: number) {
   }
 }
 const offboardPollStep = new Map<number, number>();
+const offboardingPlans = new Map<number, OffboardingPlan>();
+let nextOffboardingPlanId = 71;
 const revokingGrantPolls = new Map<number, number>();
 let nextOffboardRequestId = 310;
 let nextHistoryEntryId = 850;
@@ -554,6 +559,8 @@ export function getMockPersonEdits(
 export function resetPeopleMockState(): void {
   statefulCards.clear();
   offboardPollStep.clear();
+  offboardingPlans.clear();
+  nextOffboardingPlanId = 71;
   revokingGrantPolls.clear();
   nextOffboardRequestId = 310;
   nextHistoryEntryId = 850;
@@ -697,6 +704,92 @@ const mockAccount = createExternalAccount({
   createdByDopusk: false,
 });
 let mockAccountPersonId: number | undefined;
+
+function executeMockOffboarding(id: number, card: PersonCard, justification: string) {
+  const nowIso = new Date().toISOString();
+  const requestId = nextOffboardRequestId++;
+  const accounts = (card.accounts ?? []).map((acc) => ({
+    accountId: acc.id,
+    system: acc.system,
+    login: acc.login,
+    status: acc.disabledAt ? ("done" as const) : ("queued" as const),
+  }));
+  const activeOrPendingGrants = card.grants.filter((g) => g.status !== "revoked");
+  const grants = activeOrPendingGrants.map((g) => ({
+    grantId: g.id,
+    entitlementId: g.entitlement.id,
+    entitlementName: g.entitlement.name,
+    system: g.entitlement.system,
+    status: "revoking" as const,
+  }));
+
+  const offboarding: OffboardingProgress = {
+    requestId,
+    status: accounts.length === 0 && grants.length === 0 ? "completed" : "in_progress",
+    startedAt: nowIso,
+    ...(accounts.length === 0 && grants.length === 0 ? { closedAt: nowIso } : {}),
+    accounts,
+    grants,
+  };
+
+  offboardPollStep.set(id, 0);
+  statefulCards.set(id, {
+    ...card,
+    owns: [],
+    ownedSystems: [],
+    person: {
+      ...card.person,
+      status: "disabled",
+      disabledAt: nowIso,
+    },
+    authUser: card.authUser
+      ? {
+          ...card.authUser,
+          banned: true,
+          banReason: "Offboarded",
+        }
+      : undefined,
+    grants: card.grants.map((g) => (g.status === "revoked" ? g : { ...g, status: "revoking" })),
+    offboarding,
+  });
+
+  return createRequestDetail({
+    id: requestId,
+    kind: "offboarding",
+    beneficiary: card.person,
+    justification,
+    status: offboarding.status,
+    createdAt: nowIso,
+  });
+}
+
+function openPlanFor(id: number): OffboardingPlan | Response {
+  if (!isMockAdmin()) {
+    return HttpResponse.json(
+      createErrorEnvelope("forbidden", { details: { reason: "visibility" } }),
+      { status: 403 },
+    );
+  }
+  if (id === 1) {
+    return HttpResponse.json(
+      createErrorEnvelope("forbidden", { details: { reason: "own_account" } }),
+      { status: 403 },
+    );
+  }
+  return (
+    offboardingPlans.get(id) ??
+    HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_not_open"), { status: 409 })
+  );
+}
+
+function completeMockPlan(plan: OffboardingPlan): OffboardingPlan {
+  const card = getOrCreateCard(plan.personId);
+  offboardingPlans.delete(plan.personId);
+  const request = card
+    ? executeMockOffboarding(plan.personId, card, plan.justification)
+    : undefined;
+  return { ...plan, status: "completed", ...(request ? { requestId: request.id } : {}) };
+}
 
 export const devPeopleHandlers = [
   http.get("*/api/admin/external-accounts", ({ request }) => {
@@ -870,8 +963,10 @@ export const devPeopleHandlers = [
     }
 
     const state = advanceStatefulCard(id, card);
+    const plan = offboardingPlans.get(id);
     const updated = {
       ...state,
+      ...(plan ? { offboardingPlan: plan } : {}),
       grants: state.grants.map((grant) => ({
         ...grant,
         level: getMockGrantLevelChange(grant.id).level ?? grant.level,
@@ -889,6 +984,7 @@ export const devPeopleHandlers = [
       authUser: undefined,
       accounts: undefined,
       offboarding: undefined,
+      offboardingPlan: undefined,
     });
   }),
 
@@ -921,6 +1017,7 @@ export const devPeopleHandlers = [
     const body = (await request.json().catch(() => ({}))) as {
       justification?: string;
       ownershipTransfer?: OffboardOwnershipTransfer;
+      effectiveAt?: string;
     };
     const justification = body.justification?.trim() ?? "";
     if (!justification) {
@@ -1036,64 +1133,103 @@ export const devPeopleHandlers = [
       }
     }
 
-    const nowIso = new Date().toISOString();
-    const requestId = nextOffboardRequestId++;
-    const accounts = (card.accounts ?? []).map((acc) => ({
-      accountId: acc.id,
-      system: acc.system,
-      login: acc.login,
-      status: acc.disabledAt ? ("done" as const) : ("queued" as const),
-    }));
-    const activeOrPendingGrants = card.grants.filter((g) => g.status !== "revoked");
-    const grants = activeOrPendingGrants.map((g) => ({
-      grantId: g.id,
-      entitlementId: g.entitlement.id,
-      entitlementName: g.entitlement.name,
-      system: g.entitlement.system,
-      status: "revoking" as const,
-    }));
-
-    const offboarding: OffboardingProgress = {
-      requestId,
-      status: accounts.length === 0 && grants.length === 0 ? "completed" : "in_progress",
-      startedAt: nowIso,
-      ...(accounts.length === 0 && grants.length === 0 ? { closedAt: nowIso } : {}),
-      accounts,
-      grants,
-    };
-
-    offboardPollStep.set(id, 0);
-    statefulCards.set(id, {
-      ...card,
-      owns: [],
-      ownedSystems: [],
-      person: {
-        ...card.person,
-        status: "disabled",
-        disabledAt: nowIso,
-      },
-      authUser: card.authUser
-        ? {
-            ...card.authUser,
-            banned: true,
-            banReason: "Offboarded",
-          }
-        : undefined,
-      grants: card.grants.map((g) => (g.status === "revoked" ? g : { ...g, status: "revoking" })),
-      offboarding,
-    });
-
-    return HttpResponse.json(
-      createRequestDetail({
-        id: requestId,
-        kind: "offboarding",
-        beneficiary: card.person,
+    const effectiveAt = body.effectiveAt ? new Date(body.effectiveAt) : undefined;
+    const deferred = effectiveAt !== undefined && effectiveAt.getTime() > Date.now();
+    const requiresApproval = getDevAdminSettings().settings.offboardingRequiresApproval;
+    if (requiresApproval || deferred) {
+      if (offboardingPlans.has(id)) {
+        return HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_already_open"), {
+          status: 409,
+        });
+      }
+      // The mock plays the requesting admin as a second person so the signed-in admin can approve.
+      const second = createSecondPersonSummary();
+      const plan = createOffboardingPlan({
+        id: nextOffboardingPlanId++,
+        personId: id,
+        status: requiresApproval ? "pending_approval" : "scheduled",
         justification,
-        status: offboarding.status,
-        createdAt: nowIso,
-      }),
-      { status: 201 },
-    );
+        initiatedBy: { id: second.id, login: second.login, fullName: second.fullName },
+        createdAt: new Date().toISOString(),
+        ...(effectiveAt ? { effectiveAt: effectiveAt.toISOString() } : {}),
+        ...(transfer ? { ownershipTransfer: transfer } : {}),
+      });
+      offboardingPlans.set(id, plan);
+      return HttpResponse.json(plan, { status: 202 });
+    }
+
+    return HttpResponse.json(executeMockOffboarding(id, card, justification), { status: 201 });
+  }),
+
+  http.post("*/api/people/:id/offboard/approve", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const open = openPlanFor(Number(params.id));
+    if (open instanceof Response) return open;
+    if (open.status !== "pending_approval") {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_not_pending"), {
+        status: 409,
+      });
+    }
+    const me = createPersonSummary();
+    const approved: OffboardingPlan = {
+      ...open,
+      approvedBy: { id: me.id, login: me.login, fullName: me.fullName },
+      approvedAt: new Date().toISOString(),
+    };
+    const effectiveAt = approved.effectiveAt ? new Date(approved.effectiveAt) : undefined;
+    if (effectiveAt && effectiveAt.getTime() > Date.now()) {
+      const scheduled: OffboardingPlan = { ...approved, status: "scheduled" };
+      offboardingPlans.set(open.personId, scheduled);
+      return HttpResponse.json(scheduled, { status: 200 });
+    }
+    return HttpResponse.json(completeMockPlan(approved), { status: 200 });
+  }),
+
+  http.post("*/api/people/:id/offboard/reject", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const open = openPlanFor(Number(params.id));
+    if (open instanceof Response) return open;
+    if (open.status !== "pending_approval") {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_not_pending"), {
+        status: 409,
+      });
+    }
+    offboardingPlans.delete(open.personId);
+    return HttpResponse.json({ ...open, status: "rejected" }, { status: 200 });
+  }),
+
+  http.post("*/api/people/:id/offboard/cancel", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const open = openPlanFor(Number(params.id));
+    if (open instanceof Response) return open;
+    offboardingPlans.delete(open.personId);
+    return HttpResponse.json({ ...open, status: "cancelled" }, { status: 200 });
+  }),
+
+  http.post("*/api/people/:id/offboard/reschedule", async ({ params, request }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const open = openPlanFor(Number(params.id));
+    if (open instanceof Response) return open;
+    if (open.status !== "scheduled") {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_not_scheduled"), {
+        status: 409,
+      });
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      effectiveAt?: string;
+      ownershipTransfer?: OffboardOwnershipTransfer;
+    };
+    const { blockedReason: _reason, blockedPerson: _person, ...rest } = open;
+    const rescheduled: OffboardingPlan = {
+      ...rest,
+      ...(body.effectiveAt ? { effectiveAt: body.effectiveAt } : {}),
+      ...(body.ownershipTransfer ? { ownershipTransfer: body.ownershipTransfer } : {}),
+    };
+    if (rescheduled.effectiveAt && new Date(rescheduled.effectiveAt).getTime() <= Date.now()) {
+      return HttpResponse.json(completeMockPlan(rescheduled), { status: 200 });
+    }
+    offboardingPlans.set(open.personId, rescheduled);
+    return HttpResponse.json(rescheduled, { status: 200 });
   }),
 
   http.post("*/api/people/:id/offboard/retry", ({ params }) => {

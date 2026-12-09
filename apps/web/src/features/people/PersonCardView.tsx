@@ -73,6 +73,7 @@ import {
 import {
   EditPersonDialog,
   MergePersonPanel,
+  OffboardingPlanBanner,
   PersonAdminActions,
   ReactivatePersonDialog,
   RevokeGrantDialog,
@@ -1040,7 +1041,12 @@ export function PersonCardView({
   const isOwnPage = meQuery.data?.person.id === person.id;
   const isMerged = Boolean(person.mergedInto);
   const canMergePerson =
-    isAdmin && !isOwnPage && person.status !== "disabled" && !isMerged && !card.offboarding;
+    isAdmin &&
+    !isOwnPage &&
+    person.status !== "disabled" &&
+    !isMerged &&
+    !card.offboarding &&
+    !card.offboardingPlan;
   const firstName = getFirstName(person.fullName);
   const statusBadge = getPersonStatusBadge(person.status);
 
@@ -1248,6 +1254,15 @@ export function PersonCardView({
             <PersonLink person={person.mergedInto} viewer={viewer} variant="inline" />,
           )}
         </Banner>
+      ) : null}
+
+      {isAdmin && card.offboardingPlan ? (
+        <OffboardingPlanBanner
+          card={card}
+          plan={card.offboardingPlan}
+          me={meQuery.data}
+          isOwnPage={isOwnPage}
+        />
       ) : null}
 
       <div className="cols">
@@ -1483,7 +1498,12 @@ export function PersonCardView({
             ) : (
               <OffboardingProgressView
                 card={card}
-                canStartOffboard={!isOwnPage && !isMerged && !isLastAdminTarget(card, meQuery.data)}
+                canStartOffboard={
+                  !isOwnPage &&
+                  !isMerged &&
+                  !card.offboardingPlan &&
+                  !isLastAdminTarget(card, meQuery.data)
+                }
                 onOpenOffboardDialog={() => setOffboardOpen(true)}
                 canReactivate={!isOwnPage && !isMerged}
                 onOpenReactivateDialog={() => setReactivateOpen(true)}

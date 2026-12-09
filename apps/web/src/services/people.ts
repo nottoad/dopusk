@@ -1,6 +1,8 @@
 import type {
   ExternalAccountLookupQuery,
   OffboardBody,
+  OffboardDecisionBody,
+  OffboardRescheduleBody,
   OnboardingCheckQuery,
   OnboardingCreateBody,
   PeopleListQuery,
@@ -74,6 +76,34 @@ export function offboardPersonMutationOptions() {
   return mutationOptions({
     mutationFn: async ({ id, body }: { id: number; body: OffboardBody }) =>
       unwrapEden(await api.api.people({ id }).offboard.post(body)),
+  });
+}
+
+export function approveOffboardMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (id: number) =>
+      unwrapEden(await api.api.people({ id }).offboard.approve.post()),
+  });
+}
+
+export function rejectOffboardMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ id, body }: { id: number; body: OffboardDecisionBody }) =>
+      unwrapEden(await api.api.people({ id }).offboard.reject.post(body)),
+  });
+}
+
+export function cancelOffboardMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ id, body }: { id: number; body: OffboardDecisionBody }) =>
+      unwrapEden(await api.api.people({ id }).offboard.cancel.post(body)),
+  });
+}
+
+export function rescheduleOffboardMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ id, body }: { id: number; body: OffboardRescheduleBody }) =>
+      unwrapEden(await api.api.people({ id }).offboard.reschedule.post(body)),
   });
 }
 

@@ -144,6 +144,13 @@ export const settings = {
   "settings.leadsManagement.enable": "允许团队负责人管理权限",
   "settings.leadsManagement.on": "开",
   "settings.leadsManagement.off": "关",
+  "settings.section.offboarding": "离职回收",
+  "settings.offboardingApproval.label": "第二位管理员批准",
+  "settings.offboardingApproval.desc":
+    "开启后，离职回收需等待第二位管理员批准。在此之前该人员保持在职状态。",
+  "settings.offboardingApproval.enable": "离职回收需第二位管理员批准",
+  "settings.offboardingApproval.on": "开",
+  "settings.offboardingApproval.off": "关",
   "settings.section.language": "语言",
   "settings.language.label": "默认语言",
   "settings.language.desc":
