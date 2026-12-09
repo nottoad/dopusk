@@ -117,6 +117,10 @@ export const REJECTION_REASONS = [
   "panel_systems_disabled",
   "panel_system_unchecked",
   "system_code_taken",
+  "recertification_disabled",
+  "recertification_own_access",
+  "recertification_campaign_not_open",
+  "recertification_peer_approval_required",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

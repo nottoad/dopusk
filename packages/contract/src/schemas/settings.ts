@@ -13,6 +13,11 @@ import {
   standardApproverModeSchema,
   systemMarkSchema,
 } from "../common";
+import {
+  recertificationDueDaysSchema,
+  recertificationEnabledSchema,
+  recertificationPeriodDaysSchema,
+} from "./recertification";
 import { telemetryStatusSchema } from "./telemetry";
 
 export const telemetrySettingSchema = z.strictObject({ enabled: z.boolean() });
@@ -111,6 +116,9 @@ export const adminSettingsSchema = z.object({
   extensionWindowDays: extensionWindowDaysSchema,
   defaultLanguage: localeSchema,
   telemetry: telemetrySettingSchema,
+  recertificationEnabled: recertificationEnabledSchema,
+  recertificationPeriodDays: recertificationPeriodDaysSchema,
+  recertificationDueDays: recertificationDueDaysSchema,
 });
 export type AdminSettings = z.infer<typeof adminSettingsSchema>;
 
@@ -190,6 +198,9 @@ export const updateAdminSettingsBodySchema = z.object({
     extensionWindowDays: extensionWindowDaysSchema.optional(),
     defaultLanguage: localeSchema.optional(),
     telemetry: telemetrySettingSchema.optional(),
+    recertificationEnabled: recertificationEnabledSchema.optional(),
+    recertificationPeriodDays: recertificationPeriodDaysSchema.optional(),
+    recertificationDueDays: recertificationDueDaysSchema.optional(),
   }),
   revision: z.number().int().positive(),
 });

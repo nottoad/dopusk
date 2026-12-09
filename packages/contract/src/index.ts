@@ -22,6 +22,7 @@ export * from "./schemas/hierarchy";
 export * from "./schemas/import";
 export * from "./schemas/panel-systems";
 export * from "./schemas/people";
+export * from "./schemas/recertification";
 export * from "./schemas/requests";
 export * from "./schemas/settings";
 export * from "./schemas/setup";

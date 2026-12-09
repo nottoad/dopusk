@@ -359,6 +359,10 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `panel_systems_disabled` | Panel systems are disabled in the installation configuration | Systems (connect a system from the panel) |
 | `panel_system_unchecked` | Run the connection check before enabling | Systems (enable a panel system) |
 | `system_code_taken` | This system code is already taken | Systems (connect a system from the panel) |
+| `recertification_disabled` | Recertification is turned off in the settings | Recertification (create a campaign) |
+| `recertification_own_access` | Your own access: another owner decides | Recertification (review task) |
+| `recertification_campaign_not_open` | The campaign is already closed | Recertification (review task, cancel a campaign) |
+| `recertification_peer_approval_required` | A co-owner's access is revoked through a request to another owner or an admin | Recertification (review task) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |

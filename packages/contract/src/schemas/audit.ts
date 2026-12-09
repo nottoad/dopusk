@@ -63,6 +63,10 @@ export const AUDIT_ACTION = {
   PANEL_SYSTEM_CHANGED: "panel_system.changed",
   PANEL_SYSTEM_ENABLED: "panel_system.enabled",
   PANEL_SYSTEM_DISABLED: "panel_system.disabled",
+  RECERTIFICATION_CAMPAIGN_CREATED: "recertification.campaign_created",
+  RECERTIFICATION_CAMPAIGN_COMPLETED: "recertification.campaign_completed",
+  RECERTIFICATION_CAMPAIGN_CANCELLED: "recertification.campaign_cancelled",
+  RECERTIFICATION_ITEM_DECIDED: "recertification.item_decided",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -120,6 +124,10 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.PANEL_SYSTEM_CHANGED,
   AUDIT_ACTION.PANEL_SYSTEM_ENABLED,
   AUDIT_ACTION.PANEL_SYSTEM_DISABLED,
+  AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CREATED,
+  AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_COMPLETED,
+  AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CANCELLED,
+  AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
@@ -139,6 +147,8 @@ export const AUDIT_OBJECT_TYPE = {
   SSH_CERTIFICATE: "ssh_certificate",
   VPN_DEVICE: "vpn_device",
   APPLICATION: "application",
+  RECERTIFICATION_CAMPAIGN: "recertification_campaign",
+  RECERTIFICATION_ITEM: "recertification_item",
 } as const;
 
 export type AuditObjectType = (typeof AUDIT_OBJECT_TYPE)[keyof typeof AUDIT_OBJECT_TYPE];
@@ -158,6 +168,8 @@ export const AUDIT_OBJECT_TYPES = [
   AUDIT_OBJECT_TYPE.SSH_CERTIFICATE,
   AUDIT_OBJECT_TYPE.VPN_DEVICE,
   AUDIT_OBJECT_TYPE.APPLICATION,
+  AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
+  AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM,
 ] as const;
 
 export const auditObjectTypeSchema = z.enum(AUDIT_OBJECT_TYPES);

@@ -336,6 +336,11 @@ export const reason = {
   "reason.auth.panel_systems_disabled": "Системы панели отключены в\u00a0конфигурации установки",
   "reason.auth.panel_system_unchecked": "Перед включением пройдите проверку подключения",
   "reason.auth.system_code_taken": "Код системы уже занят",
+  "reason.auth.recertification_disabled": "Пересертификация отключена в\u00a0настройках",
+  "reason.auth.recertification_own_access": "Ваш собственный доступ: решает другой владелец",
+  "reason.auth.recertification_campaign_not_open": "Кампания уже закрыта",
+  "reason.auth.recertification_peer_approval_required":
+    "Доступ совладельца отзывается через запрос другому владельцу или администратору",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

@@ -281,5 +281,10 @@ export const reason = {
   "reason.auth.panel_systems_disabled": "部署配置中已停用面板系统",
   "reason.auth.panel_system_unchecked": "启用前请先完成连接检查",
   "reason.auth.system_code_taken": "该系统编码已被占用",
+  "reason.auth.recertification_disabled": "权限复核已在设置中关闭",
+  "reason.auth.recertification_own_access": "这是您自己的权限：由另一位负责人处理",
+  "reason.auth.recertification_campaign_not_open": "该复核活动已结束",
+  "reason.auth.recertification_peer_approval_required":
+    "共同负责人的权限需通过向另一位负责人或管理员提交申请来回收",
   "reason.auth.person_merged": "该人员已合并到另一位人员，且无法恢复",
 } as const;

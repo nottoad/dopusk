@@ -250,5 +250,9 @@ export const WRITING_REASON_CODES = {
     "panel_systems_disabled",
     "panel_system_unchecked",
     "system_code_taken",
+    "recertification_disabled",
+    "recertification_own_access",
+    "recertification_campaign_not_open",
+    "recertification_peer_approval_required",
   ],
 } as const;
