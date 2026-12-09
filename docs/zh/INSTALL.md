@@ -1159,7 +1159,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 从 2026.12.3 升级至 2026.12.4 请严格遵循下方的[从 2026.12.3 升级到 2026.12.4](#从-2026123-升级到-2026124)维护流程。每次版本升级前均请先查阅目标版本的发行说明（Release Notes），确认具体的升级与回滚要求。
 
-1. **先备份数据库。** 每次升级前必须执行 PostgreSQL 备份；日常需保持每日备份并完成恢复验证（见[运维手册要求](../runbooks/README.md#requirements)）。
+1. **先备份数据库。** 每次升级前必须执行 PostgreSQL 备份；日常需保持每日备份并完成恢复验证（见[运维手册要求](../runbooks/index.md#requirements)）。
 2. **校验 values。** 对照发行说明检查已移除或重命名的配置键（第 8 步），并使用目标版本的 chart 在本地渲染校验（`helm template ... -f values.yaml`，第 5 步）。
 3. **升级 Chart。** 提升 chart 版本号（执行 `helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`，或在 Argo CD 中更新 `targetRevision` 并执行 sync）。`migrate` Job 会作为 `pre-upgrade` hook 先行执行；只有当 `migrate` 成功后，新的 `api` 与 `worker` Pod 才会滚动更新。在 `pre-upgrade` 阶段保留旧 Pod 运行前，请先查阅对应版本的专项升级说明。若 `worker` 连接的数据库 Schema 落后于自身预期迁移版本，它会在开放健康探针前直接退出，而 `api` 的 `/readyz` 会返回 `503`。对于运行中的 `worker`，若 `pg-boss` 队列停止工作，`/healthz` 会返回 `503`。
 4. **验证升级结果。** 确认 `migrate` Job 已完成、`kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` 成功，且 `GET /readyz` 返回 `200`。
@@ -1203,7 +1203,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 ### 日常维护
 
 - **轮换密钥：** 在密钥管理系统中更新密钥值后，重启 `api` 与 `worker`（例如通过修改 `podAnnotations` 触发滚动更新）：运行中的 Pod 会继续沿用启动时的环境变量。若使用 `secrets.create`，修改 `stringData` 会在升级时自动触发重启。别忘了同步更新 `secretExpiresAt` 中的到期日期。
-- **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/README.md#requirements)。
+- **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
 [//]: # (dopusk-en-source: b7e86039644658e423ea92036b44931e5dc847fff855cc4e2f922d1d0ede1fc2)
