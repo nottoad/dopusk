@@ -742,6 +742,21 @@ async function moveRows(
     .set({ person_id: targetId })
     .where("person_id", "=", sourceId)
     .execute();
+  await trx
+    .updateTable("recertification_campaign")
+    .set({ created_by_person_id: targetId })
+    .where("created_by_person_id", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("recertification_item")
+    .set({ person_id: targetId })
+    .where("person_id", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("recertification_item")
+    .set({ decided_by_person_id: targetId })
+    .where("decided_by_person_id", "=", sourceId)
+    .execute();
 
   // The address goes first, so the kept person can take it under person_email_uq.
   await trx

@@ -232,6 +232,26 @@ import {
   updatePersonBodySchema,
 } from "./schemas/people";
 import {
+  type CreateRecertificationCampaignBody,
+  createRecertificationCampaignBodySchema,
+  type DecideRecertificationItemBody,
+  type DecideRecertificationItemResponse,
+  decideRecertificationItemBodySchema,
+  decideRecertificationItemResponseSchema,
+  type RecertificationCampaign,
+  type RecertificationCampaignsQuery,
+  type RecertificationCampaignsResponse,
+  type RecertificationTasksQuery,
+  type RecertificationTasksResponse,
+  recertificationCampaignIdParamsSchema,
+  recertificationCampaignSchema,
+  recertificationCampaignsQuerySchema,
+  recertificationCampaignsResponseSchema,
+  recertificationItemIdParamsSchema,
+  recertificationTasksQuerySchema,
+  recertificationTasksResponseSchema,
+} from "./schemas/recertification";
+import {
   type ApprovalsDecidedResponse,
   type ApprovalsListResponse,
   approvalsDecidedResponseSchema,
@@ -492,6 +512,26 @@ export interface ContractHandlers {
   "requestItems.decision": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: ItemDecisionBody },
     ItemDecisionResponse
+  >;
+  "recertificationTasks.list": RouteHandler<
+    HandlerBaseContext & { query: RecertificationTasksQuery },
+    RecertificationTasksResponse
+  >;
+  "recertificationItems.decide": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: DecideRecertificationItemBody },
+    DecideRecertificationItemResponse
+  >;
+  "recertificationCampaigns.list": RouteHandler<
+    HandlerBaseContext & { query: RecertificationCampaignsQuery },
+    RecertificationCampaignsResponse
+  >;
+  "recertificationCampaigns.create": RouteHandler<
+    HandlerBaseContext & { body: CreateRecertificationCampaignBody },
+    RecertificationCampaign
+  >;
+  "recertificationCampaigns.cancel": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    RecertificationCampaign
   >;
 
   "grants.mine": RouteHandler<HandlerBaseContext & { query: GrantsMineQuery }, GrantsMineResponse>;
@@ -1147,6 +1187,55 @@ function registerRoutes(
         params: requestItemIdParamsSchema,
         body: itemDecisionBodySchema,
         response: withErrors(200, itemDecisionResponseSchema),
+      },
+    )
+    .get(
+      "/recertification/tasks",
+      ({ request, headers, query }) =>
+        getHandler("recertificationTasks.list")({ request, headers, query }),
+      {
+        query: recertificationTasksQuerySchema,
+        response: withErrors(200, recertificationTasksResponseSchema),
+      },
+    )
+    .post(
+      "/recertification/items/:id/decide",
+      ({ request, headers, params, body }) =>
+        getHandler("recertificationItems.decide")({ request, headers, params, body }),
+      {
+        params: recertificationItemIdParamsSchema,
+        body: decideRecertificationItemBodySchema,
+        response: withErrors(200, decideRecertificationItemResponseSchema),
+      },
+    )
+    .get(
+      "/recertification/campaigns",
+      ({ request, headers, query }) =>
+        getHandler("recertificationCampaigns.list")({ request, headers, query }),
+      {
+        query: recertificationCampaignsQuerySchema,
+        response: withErrors(200, recertificationCampaignsResponseSchema),
+      },
+    )
+    .post(
+      "/recertification/campaigns",
+      async ({ request, headers, body, status }) =>
+        status(
+          201,
+          await getHandler("recertificationCampaigns.create")({ request, headers, body }),
+        ),
+      {
+        body: createRecertificationCampaignBodySchema,
+        response: withErrors(201, recertificationCampaignSchema),
+      },
+    )
+    .post(
+      "/recertification/campaigns/:id/cancel",
+      ({ request, headers, params }) =>
+        getHandler("recertificationCampaigns.cancel")({ request, headers, params }),
+      {
+        params: recertificationCampaignIdParamsSchema,
+        response: withErrors(200, recertificationCampaignSchema),
       },
     )
     .get(

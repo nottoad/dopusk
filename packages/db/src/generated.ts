@@ -280,6 +280,33 @@ export interface Person {
   title: string | null;
 }
 
+export interface RecertificationCampaign {
+  cancelled_at: Timestamp | null;
+  completed_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+  created_by_person_id: Int8 | null;
+  due_at: Timestamp;
+  entitlement_id: Int8 | null;
+  id: Generated<Int8>;
+  scope_kind: string;
+  status: Generated<string>;
+  system_id: Int8 | null;
+  title: string;
+}
+
+export interface RecertificationItem {
+  campaign_id: Int8;
+  created_at: Generated<Timestamp>;
+  decided_at: Timestamp | null;
+  decided_by_person_id: Int8 | null;
+  decision_note: string | null;
+  entitlement_id: Int8;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  person_id: Int8;
+  status: Generated<string>;
+}
+
 export interface ReconcileRun {
   account_found: Generated<number>;
   ceiling: string;
@@ -424,6 +451,8 @@ export interface DB {
   notification: Notification;
   outbox_task: OutboxTask;
   person: Person;
+  recertification_campaign: RecertificationCampaign;
+  recertification_item: RecertificationItem;
   reconcile_run: ReconcileRun;
   request: Request;
   request_item: RequestItem;

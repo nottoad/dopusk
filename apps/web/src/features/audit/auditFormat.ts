@@ -94,6 +94,12 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.PANEL_SYSTEM_CHANGED]: "audit.action.panelSystemChanged",
   [AUDIT_ACTION.PANEL_SYSTEM_ENABLED]: "audit.action.panelSystemEnabled",
   [AUDIT_ACTION.PANEL_SYSTEM_DISABLED]: "audit.action.panelSystemDisabled",
+  [AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CREATED]: "audit.action.recertificationCampaignCreated",
+  [AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_COMPLETED]:
+    "audit.action.recertificationCampaignCompleted",
+  [AUDIT_ACTION.RECERTIFICATION_CAMPAIGN_CANCELLED]:
+    "audit.action.recertificationCampaignCancelled",
+  [AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED]: "audit.action.recertificationItemDecided",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;
@@ -113,6 +119,8 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.SSH_CERTIFICATE]: "audit.object.sshCertificate",
   [AUDIT_OBJECT_TYPE.VPN_DEVICE]: "audit.object.vpnDevice",
   [AUDIT_OBJECT_TYPE.APPLICATION]: "audit.object.application",
+  [AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN]: "audit.object.recertificationCampaign",
+  [AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM]: "audit.object.recertificationItem",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;

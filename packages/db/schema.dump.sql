@@ -762,6 +762,79 @@ ALTER TABLE public.person ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 
 
 --
+-- Name: recertification_campaign; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recertification_campaign (
+    id bigint NOT NULL,
+    title text NOT NULL,
+    scope_kind text NOT NULL,
+    system_id bigint,
+    entitlement_id bigint,
+    status text DEFAULT 'open'::text NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    created_by_person_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    CONSTRAINT recertification_campaign_closing_check CHECK ((((status = 'open'::text) AND (completed_at IS NULL) AND (cancelled_at IS NULL)) OR ((status = 'completed'::text) AND (completed_at IS NOT NULL) AND (cancelled_at IS NULL)) OR ((status = 'cancelled'::text) AND (cancelled_at IS NOT NULL) AND (completed_at IS NULL)))),
+    CONSTRAINT recertification_campaign_scope_check CHECK ((((scope_kind = 'all'::text) AND (num_nonnulls(system_id, entitlement_id) = 0)) OR ((scope_kind = 'system'::text) AND (system_id IS NOT NULL) AND (entitlement_id IS NULL)) OR ((scope_kind = 'entitlement'::text) AND (entitlement_id IS NOT NULL) AND (system_id IS NULL)))),
+    CONSTRAINT recertification_campaign_scope_kind_check CHECK ((scope_kind = ANY (ARRAY['all'::text, 'system'::text, 'entitlement'::text]))),
+    CONSTRAINT recertification_campaign_status_check CHECK ((status = ANY (ARRAY['open'::text, 'completed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: recertification_campaign_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.recertification_campaign ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.recertification_campaign_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: recertification_item; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recertification_item (
+    id bigint NOT NULL,
+    campaign_id bigint NOT NULL,
+    grant_id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    entitlement_id bigint NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    decided_by_person_id bigint,
+    decided_at timestamp with time zone,
+    decision_note text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT recertification_item_decided_at_check CHECK (((status = 'pending'::text) = (decided_at IS NULL))),
+    CONSTRAINT recertification_item_decider_check CHECK (((status = ANY (ARRAY['confirmed'::text, 'revoked'::text])) = (decided_by_person_id IS NOT NULL))),
+    CONSTRAINT recertification_item_note_check CHECK (((decision_note IS NULL) OR (status = ANY (ARRAY['confirmed'::text, 'revoked'::text])))),
+    CONSTRAINT recertification_item_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'revoked'::text, 'skipped'::text])))
+);
+
+
+--
+-- Name: recertification_item_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.recertification_item ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.recertification_item_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: reconcile_run; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1367,6 +1440,30 @@ ALTER TABLE ONLY public.person
 
 
 --
+-- Name: recertification_campaign recertification_campaign_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_campaign
+    ADD CONSTRAINT recertification_campaign_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: recertification_item recertification_item_campaign_grant_uq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_campaign_grant_uq UNIQUE (campaign_id, grant_id);
+
+
+--
+-- Name: recertification_item recertification_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: reconcile_run reconcile_run_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1657,6 +1754,34 @@ CREATE INDEX outbox_task_person_idx ON public.outbox_task USING btree (person_id
 --
 
 CREATE UNIQUE INDEX person_email_uq ON public.person USING btree (email) WHERE ((email IS NOT NULL) AND (kind = ANY (ARRAY['employee'::text, 'guest'::text])));
+
+
+--
+-- Name: recertification_campaign_entitlement_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recertification_campaign_entitlement_idx ON public.recertification_campaign USING btree (entitlement_id);
+
+
+--
+-- Name: recertification_campaign_scope_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recertification_campaign_scope_created_idx ON public.recertification_campaign USING btree (scope_kind, created_at DESC);
+
+
+--
+-- Name: recertification_item_campaign_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recertification_item_campaign_status_idx ON public.recertification_item USING btree (campaign_id, status);
+
+
+--
+-- Name: recertification_item_entitlement_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recertification_item_entitlement_idx ON public.recertification_item USING btree (entitlement_id) WHERE (status = 'pending'::text);
 
 
 --
@@ -2058,6 +2183,70 @@ ALTER TABLE ONLY public.person
 
 
 --
+-- Name: recertification_campaign recertification_campaign_created_by_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_campaign
+    ADD CONSTRAINT recertification_campaign_created_by_person_id_fkey FOREIGN KEY (created_by_person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: recertification_campaign recertification_campaign_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_campaign
+    ADD CONSTRAINT recertification_campaign_entitlement_id_fkey FOREIGN KEY (entitlement_id) REFERENCES public.entitlement(id) ON DELETE CASCADE;
+
+
+--
+-- Name: recertification_campaign recertification_campaign_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_campaign
+    ADD CONSTRAINT recertification_campaign_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: recertification_item recertification_item_campaign_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_campaign_id_fkey FOREIGN KEY (campaign_id) REFERENCES public.recertification_campaign(id) ON DELETE CASCADE;
+
+
+--
+-- Name: recertification_item recertification_item_decided_by_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_decided_by_person_id_fkey FOREIGN KEY (decided_by_person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: recertification_item recertification_item_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_entitlement_id_fkey FOREIGN KEY (entitlement_id) REFERENCES public.entitlement(id);
+
+
+--
+-- Name: recertification_item recertification_item_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.access_grant(id);
+
+
+--
+-- Name: recertification_item recertification_item_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recertification_item
+    ADD CONSTRAINT recertification_item_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
 -- Name: reconcile_run reconcile_run_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2259,6 +2448,13 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_token TO dopusk_app;
 
 
 --
+-- Name: TABLE application; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.application TO dopusk_app;
+
+
+--
 -- Name: TABLE approval; Type: ACL; Schema: public; Owner: -
 --
 
@@ -2427,6 +2623,34 @@ GRANT USAGE ON SEQUENCE public.person_id_seq TO dopusk_app;
 
 
 --
+-- Name: TABLE recertification_campaign; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.recertification_campaign TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE recertification_campaign_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.recertification_campaign_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE recertification_item; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.recertification_item TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE recertification_item_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.recertification_item_id_seq TO dopusk_app;
+
+
+--
 -- Name: TABLE reconcile_run; Type: ACL; Schema: public; Owner: -
 --
 
@@ -2515,6 +2739,27 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.target_system TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.target_system_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE vpn_device; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.vpn_device TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE vpn_device_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.vpn_device_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE vpn_profile_pickup; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.vpn_profile_pickup TO dopusk_app;
 
 
 --

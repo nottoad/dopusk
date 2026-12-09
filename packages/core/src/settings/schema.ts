@@ -21,6 +21,9 @@ export const SETTING_KEYS = [
   "extensionWindowDays",
   "defaultLanguage",
   "telemetry",
+  "recertificationEnabled",
+  "recertificationPeriodDays",
+  "recertificationDueDays",
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -56,6 +59,9 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   extensionWindowDays: 14,
   defaultLanguage: "en",
   telemetry: { enabled: true },
+  recertificationEnabled: false,
+  recertificationPeriodDays: 90,
+  recertificationDueDays: 14,
 };
 
 function formatZodPath(prefix: string, path: readonly PropertyKey[]): string {
@@ -127,6 +133,9 @@ export function collectPatchedSettingKeys(
   if (patch.extensionWindowDays !== undefined) keys.push("extensionWindowDays");
   if (patch.defaultLanguage !== undefined) keys.push("defaultLanguage");
   if (patch.telemetry !== undefined) keys.push("telemetry");
+  if (patch.recertificationEnabled !== undefined) keys.push("recertificationEnabled");
+  if (patch.recertificationPeriodDays !== undefined) keys.push("recertificationPeriodDays");
+  if (patch.recertificationDueDays !== undefined) keys.push("recertificationDueDays");
   return keys;
 }
 
@@ -161,6 +170,9 @@ export function mergeAdminSettings(
     extensionWindowDays: patch.extensionWindowDays ?? current.extensionWindowDays,
     defaultLanguage: patch.defaultLanguage ?? current.defaultLanguage,
     telemetry: { enabled: patch.telemetry?.enabled ?? current.telemetry.enabled },
+    recertificationEnabled: patch.recertificationEnabled ?? current.recertificationEnabled,
+    recertificationPeriodDays: patch.recertificationPeriodDays ?? current.recertificationPeriodDays,
+    recertificationDueDays: patch.recertificationDueDays ?? current.recertificationDueDays,
   };
 }
 

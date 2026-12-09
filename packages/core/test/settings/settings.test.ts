@@ -296,6 +296,22 @@ describe("core settings", () => {
       "defaultLanguage",
     );
     await assertValidationPath(
+      { settings: { recertificationEnabled: "yes" }, revision: 2 },
+      "recertificationEnabled",
+    );
+    await assertValidationPath(
+      { settings: { recertificationPeriodDays: 0 }, revision: 2 },
+      "recertificationPeriodDays",
+    );
+    await assertValidationPath(
+      { settings: { recertificationPeriodDays: 3651 }, revision: 2 },
+      "recertificationPeriodDays",
+    );
+    await assertValidationPath(
+      { settings: { recertificationDueDays: 366 }, revision: 2 },
+      "recertificationDueDays",
+    );
+    await assertValidationPath(
       { settings: { terms: { privileged: { maxDays: 10 } } }, revision: 2 },
       "terms.privileged.maxDays",
     );
@@ -435,5 +451,52 @@ describe("core settings", () => {
     expect((await getSettingsState(db)).settings.defaultLanguage).toBe("ru");
     expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe("ru");
     expect(await readDefaultLanguage(db)).toBe("ru");
+  }, 60_000);
+
+  it("keeps recertification off by default and stores its switch and periods", async () => {
+    const defaults = {
+      recertificationEnabled: false,
+      recertificationPeriodDays: 90,
+      recertificationDueDays: 14,
+    };
+    await testDb.ownerDb.deleteFrom("setting").where("key", "in", Object.keys(defaults)).execute();
+    expect(await getSettings(db)).toMatchObject(defaults);
+
+    const { revision } = await getSettingsState(db);
+    const updated = await updateAdminSettings(
+      db,
+      adminActor,
+      {
+        settings: {
+          recertificationEnabled: true,
+          recertificationPeriodDays: 30,
+          recertificationDueDays: 7,
+        },
+        revision,
+      },
+      { clock },
+    );
+    expect(updated.settings).toMatchObject({
+      recertificationEnabled: true,
+      recertificationPeriodDays: 30,
+      recertificationDueDays: 7,
+    });
+    expect(await getSettings(db)).toMatchObject({
+      recertificationEnabled: true,
+      recertificationPeriodDays: 30,
+      recertificationDueDays: 7,
+    });
+    // Only the patched key is touched: the other two keep their stored values.
+    const next = await updateAdminSettings(
+      db,
+      adminActor,
+      { settings: { recertificationEnabled: false }, revision: updated.revision },
+      { clock },
+    );
+    expect(next.settings).toMatchObject({
+      recertificationEnabled: false,
+      recertificationPeriodDays: 30,
+      recertificationDueDays: 7,
+    });
   }, 60_000);
 });

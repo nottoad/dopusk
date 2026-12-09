@@ -316,4 +316,9 @@ export const reason = {
     "Panel systems are disabled in the installation configuration",
   "reason.auth.panel_system_unchecked": "Run the connection check before enabling",
   "reason.auth.system_code_taken": "This system code is already taken",
+  "reason.auth.recertification_disabled": "Recertification is turned off in the settings",
+  "reason.auth.recertification_own_access": "Your own access: another owner decides",
+  "reason.auth.recertification_campaign_not_open": "The campaign is already closed",
+  "reason.auth.recertification_peer_approval_required":
+    "A co-owner's access is revoked through a request to another owner or an admin",
 } as const;

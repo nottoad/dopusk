@@ -817,6 +817,42 @@ describe("Route access matrix over the contract", () => {
       await addGrant(`ssh-${role}`, role, "entSsh");
     }
 
+    // Recertification: the switch is on, one open campaign holds a task per grant a role may
+    // meet, and a second open campaign is left for the cancel probe.
+    await db
+      .insertInto("setting")
+      .values({ key: "recertificationEnabled", value: "true", revision: 1, updated_at: now })
+      .execute();
+    const dueAt = new Date(now.getTime() + 14 * DAY_MS);
+    const addCampaign = async (key: string, title: string) => {
+      const campaign = await db
+        .insertInto("recertification_campaign")
+        .values({ title, scope_kind: "all", due_at: dueAt, created_at: now })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = campaign.id;
+      return campaign.id;
+    };
+    const campaignId = await addCampaign("recertCampaign", "Routes review");
+    await addCampaign("recertCancel", "Routes review to cancel");
+    const addRecertificationItem = async (key: string, grant: string, entitlement: string) => {
+      const item = await db
+        .insertInto("recertification_item")
+        .values({
+          campaign_id: campaignId,
+          grant_id: ids[grant] ?? "",
+          person_id: ids[grant === "grantEmp" ? "employee" : "other"] ?? "",
+          entitlement_id: ids[entitlement] ?? "",
+          created_at: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = item.id;
+    };
+    await addRecertificationItem("recertItemForeign", "grantOtherForeign", "entForeign");
+    await addRecertificationItem("recertItemOwn", "grantOtherOwn", "entOwn");
+    await addRecertificationItem("recertItemAdmin", "grantEmp", "entForeign");
+
     const task = await db
       .insertInto("outbox_task")
       .values({
@@ -1227,6 +1263,43 @@ describe("Route access matrix over the contract", () => {
           },
         ],
       },
+      "recertificationTasks.list": any("/api/recertification/tasks"),
+      "recertificationItems.decide": {
+        employee: [
+          {
+            kind: "foreign",
+            path: `/api/recertification/items/${id("recertItemForeign")}/decide`,
+            body: { action: "confirm" },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/recertification/items/${id("recertItemForeign")}/decide`,
+            body: { action: "confirm" },
+          },
+          {
+            kind: "mine",
+            path: `/api/recertification/items/${id("recertItemOwn")}/decide`,
+            body: { action: "confirm" },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/recertification/items/${id("recertItemAdmin")}/decide`,
+            body: { action: "confirm" },
+          },
+        ],
+      },
+      "recertificationCampaigns.list": any("/api/recertification/campaigns"),
+      "recertificationCampaigns.create": any("/api/recertification/campaigns", {
+        title: "Routes probe",
+        scope: { kind: "system", systemId: Number(await systemId("gitlab")) },
+      }),
+      "recertificationCampaigns.cancel": any(
+        `/api/recertification/campaigns/${id("recertCancel")}/cancel`,
+      ),
 
       "grants.mine": any("/api/grants/mine"),
       "grants.revoke": {
