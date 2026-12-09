@@ -373,6 +373,17 @@ jobs:
             }
           '
 
+          # With GitLab, the token reaches worker alone and keeps its value.
+          GITLAB_ENV_FILE="${RUNNER_TEMP}/compose-minimal-gitlab.env"
+          { cat "${ENV_FILE}"; echo "GITLAB_ADMIN_TOKEN=ci-gitlab-token"; } > "${GITLAB_ENV_FILE}"
+          docker compose --env-file "${GITLAB_ENV_FILE}" config --format json | bun -e '
+            const services = JSON.parse(await Bun.stdin.text()).services;
+            const holders = Object.entries(services).filter(([, service]) => "GITLAB_ADMIN_TOKEN" in service.environment);
+            if (holders.length !== 1 || holders[0][0] !== "worker" || holders[0][1].environment.GITLAB_ADMIN_TOKEN !== "ci-gitlab-token") {
+              throw new Error("GITLAB_ADMIN_TOKEN must reach worker alone with its value, got " + holders.map(([name]) => name).join(", "));
+            }
+          '
+
       - name: Validate full Compose deployment
         working-directory: deploy/compose/full
         shell: bash

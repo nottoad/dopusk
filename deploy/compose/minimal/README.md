@@ -18,7 +18,7 @@ Docker Compose project for one host with PostgreSQL 18 and one dopusk image for 
 
 `migrate`, `api` and `worker` run with a read-only root filesystem, a `tmpfs` at `/tmp`, no Linux capabilities and `no-new-privileges`, like the pods of the chart. The three processes and PostgreSQL each have a 512 MiB memory limit (`mem_limit` in [compose.yaml](compose.yaml)).
 
-Run the commands in this directory. `DOPUSK_HTTP_PORT` in `.env` sets the host port of the panel (default `3000`).
+Run the commands in this directory. `DOPUSK_HTTP_PORT` in `.env` sets the host port of the panel (default `3000`). An installation started with the VPN overlay ([`compose.vpn.yaml`](compose.vpn.yaml)) gives every `docker compose` command in this README `-f compose.yaml -f compose.vpn.yaml`: `up` without the overlay recreates `worker` without the VPN and SMTP secrets, and it cannot start.
 
 The two database passwords are applied on the first start only. Changing one in `.env` later does not change the role in PostgreSQL and the services using it cannot connect: change the role password in PostgreSQL as well, or recreate the database volume with `docker compose down -v` and restore a backup.
 
@@ -58,7 +58,7 @@ GitLab is optional: the stack runs with Keycloak alone. To connect a GitLab inst
    GITLAB_ADMIN_TOKEN=<token>
    ```
 
-4. Run `docker compose config -q`, then `docker compose up -d --force-recreate api worker`: both start again and read the new `config.yaml`, and `worker` receives the token from `.env`.
+4. Run `docker compose config -q`, then `docker compose up -d --force-recreate api worker` (with `-f compose.yaml -f compose.vpn.yaml` on an installation with the VPN overlay). The two processes start again and read the new `config.yaml`, and `worker` receives the token from `.env`.
 5. In **Systems**, run **Test connection** on GitLab.
 
 With the GitLab system in `config.yaml` and no token in `.env`, `worker` exits at start and restarts until the token is set: `docker compose logs worker` shows `Missing required connector secret in env var GITLAB_ADMIN_TOKEN`. Add the token and repeat step 4.
