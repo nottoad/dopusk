@@ -142,6 +142,49 @@ async function dumpSchemaOnly(pg: StartedPostgres, connectionUrl: string): Promi
   return execResult.output;
 }
 
+// Restoring a dump and dumping it again is not a fixed point: PostgreSQL re-prints some
+// expressions (nested AND in a CHECK is flattened). Both sides of a comparison therefore
+// go through the same restore cycle, so only a real schema difference is left.
+async function dumpAfterRestoreCycle(
+  pg: StartedPostgres,
+  adminPool: ReturnType<typeof createServicePool>,
+  dump: string,
+  dbName: string,
+): Promise<string> {
+  await adminPool.query(`CREATE DATABASE ${dbName}`);
+  const url = new URL(pg.url);
+  url.pathname = `/${dbName}`;
+  const pool = createServicePool({ connectionString: url.toString() });
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query(normalizeDump(dump));
+    } finally {
+      client.release(true);
+    }
+    return await dumpSchemaOnly(pg, url.toString());
+  } finally {
+    await pool.end().catch(() => {});
+    await adminPool.query(`DROP DATABASE IF EXISTS ${dbName}`).catch(() => {});
+  }
+}
+
+async function assertSameSchemaAfterRestoreCycle(
+  pg: StartedPostgres,
+  adminPool: ReturnType<typeof createServicePool>,
+  actualDump: string,
+  committedDump: string,
+): Promise<void> {
+  const actual = await dumpAfterRestoreCycle(pg, adminPool, actualDump, "upgrade_cycle_actual");
+  const expected = await dumpAfterRestoreCycle(
+    pg,
+    adminPool,
+    committedDump,
+    "upgrade_cycle_committed",
+  );
+  assertMatchesCommittedDump(actual, expected);
+}
+
 describe("git release baseline lookup", () => {
   it("extracts non-empty migrations and schema dump from a git ref and fails on missing refs", () => {
     const baseline = readReleaseBaselineFromGitRef("HEAD");
@@ -217,13 +260,13 @@ describe("schema upgrade compatibility", () => {
 
       const actualDump = await dumpSchemaOnly(pg, targetUrl.toString());
       const committedDump = readFileSync(COMMITTED_DUMP_PATH, "utf8");
-      assertMatchesCommittedDump(actualDump, committedDump);
+      await assertSameSchemaAfterRestoreCycle(pg, adminPool, actualDump, committedDump);
     } finally {
       await db.destroy().catch(() => {});
       await adminPool.query(`DROP DATABASE IF EXISTS ${dbName}`).catch(() => {});
       await adminPool.end().catch(() => {});
     }
-  }, 60_000);
+  }, 120_000);
 
   it("applies only new migrations on top of a restored schema dump and fails comparison when dump differs", async () => {
     const adminPool = createServicePool({ connectionString: pg.url });
@@ -274,13 +317,50 @@ describe("schema upgrade compatibility", () => {
 
       const upgradedDump = await dumpSchemaOnly(pg, targetUrl.toString());
       expect(upgradedDump).toContain("upgrade_note text");
-      expect(() => assertMatchesCommittedDump(upgradedDump, committedDump)).toThrow(
-        /Schema dump mismatch/,
-      );
+      await expect(
+        assertSameSchemaAfterRestoreCycle(pg, adminPool, upgradedDump, committedDump),
+      ).rejects.toThrow(/Schema dump mismatch/);
     } finally {
       await db.destroy().catch(() => {});
       await adminPool.query(`DROP DATABASE IF EXISTS ${dbName}`).catch(() => {});
       await adminPool.end().catch(() => {});
     }
-  }, 60_000);
+  }, 120_000);
+
+  it("does not depend on how a dump round trip re-prints a CHECK expression", async () => {
+    const adminPool = createServicePool({ connectionString: pg.url });
+    const dbName = "upgrade_reprint_test";
+    await adminPool.query(`CREATE DATABASE ${dbName}`);
+
+    const targetUrl = new URL(pg.url);
+    targetUrl.pathname = `/${dbName}`;
+    const pool = createServicePool({ connectionString: targetUrl.toString() });
+
+    try {
+      await pool.query(
+        `CREATE TABLE reprint_probe (
+           note text,
+           CONSTRAINT reprint_probe_check CHECK (
+             note IS NULL OR (char_length(note) BETWEEN 1 AND 8 AND note ~ '^[a-z]+$')
+           )
+         )`,
+      );
+      const dump = await dumpSchemaOnly(pg, targetUrl.toString());
+      const restored = await dumpAfterRestoreCycle(pg, adminPool, dump, "upgrade_reprint_copy");
+
+      await assertSameSchemaAfterRestoreCycle(pg, adminPool, restored, dump);
+      await expect(
+        assertSameSchemaAfterRestoreCycle(
+          pg,
+          adminPool,
+          restored.replace("note text", "note character varying"),
+          dump,
+        ),
+      ).rejects.toThrow(/Schema dump mismatch/);
+    } finally {
+      await pool.end().catch(() => {});
+      await adminPool.query(`DROP DATABASE IF EXISTS ${dbName}`).catch(() => {});
+      await adminPool.end().catch(() => {});
+    }
+  }, 120_000);
 });
