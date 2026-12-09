@@ -46,7 +46,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 ## 功能特性
 
 - **首页** — 从已生效且带链接的授权记录中一键打开常用工作工具，在浏览器中置顶常用磁贴，并从 **当前待办** 快速跳转至待审批申请或即将到期的权限。
-- **权限目录与申请** — 集中维护目标系统、负责人、标签、审批类别、包含关系与有效期规则；可在单条申请中添加多个权限项，为本人或他人申请。
+- **权限目录与申请** — 集中维护目标系统、负责人、应用、标签、审批类别、包含关系与有效期规则；可在单条申请中添加多个权限项，为本人或他人申请。
 - **审批与自动审批** — 支持单步或双步审批及职责分离，配备邮件或即时通讯通知；可选开启当负责人为他人申请自己负责的标准权限项时自动批准第一步。
 - **有效期与回收** — 提供续期提醒、持有人主动放弃权限与权限级别变更；到期后在有效 `enforce`（强制执行）模式下排队执行外部系统回收，在 `observe`（仅观察）或 `off` 模式下仅在本地关闭授权记录；入职配置与离职回收均以单一流程执行。
 - **权限漂移对账** — 以 dopusk 为事实来源；定时检查会发现多余权限、缺失权限以及 Keycloak 群组设置偏差，在 `observe` 模式下仅记录漂移，在 `enforce` 模式下自动修正。
@@ -57,11 +57,11 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 ## 连接器
 
-连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。OIDC 登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[安装指南](docs/INSTALL.md)）。
+连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务，以及通过 OAuth 登录的 GitHub（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[安装指南](docs/zh/INSTALL.md)）。用户可在个人资料中关联更多登录方式；最后一种登录方式不能被取消关联。
 
 - **Keycloak** — 群组、Realm 与 Client 角色映射、成员关系、账号管理、群组设置漂移检测与 OIDC 登录。
 - **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
-- **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入。
+- **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入；面向团队以 GitHub 为中心的场景，另支持 OAuth 登录。
 - **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
 - **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。
 - **Kubernetes** — 按配置的 `ClusterRole` 权限阶梯为 OIDC 用户管理限定命名空间内的 `RoleBinding` 授权，并受 RBAC 与 `ValidatingAdmissionPolicy` 边界保护。
@@ -77,7 +77,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 | 进程 | 职责 |
 |---|---|
-| `dopusk api` | HTTP API、OIDC 登录、提供 Web 面板 |
+| `dopusk api` | HTTP API、OIDC 与 GitHub 登录、提供 Web 面板 |
 | `dopusk worker` | 任务队列、定时调度、权限对账、通知发送、连接器调用 |
 | `dopusk migrate` | 数据库迁移、队列初始化、首个管理员创建 |
 | `dopusk admin` | 应急维护命令 |
@@ -85,7 +85,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 ```
  browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                      │                                 └──────> notifications (email, messenger)
-                     └─OIDC──> IdP (sign-in only)
+                     └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api` 与 `worker` 仅通过数据库通信。
@@ -101,7 +101,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 | 运行时 | Bun、TypeScript、Bun workspaces |
 | API | Elysia + Eden Treaty、zod |
 | 数据存储 | PostgreSQL、Kysely、pg-boss |
-| 认证 | better-auth（OIDC、admin 插件） |
+| 认证 | better-auth（OIDC 与 GitHub OAuth、admin 插件） |
 | 前端 | React、Vite、TanStack Router / Query / Form / Table、Base UI、Tailwind CSS |
 | 可观测性 | LogTape、OpenTelemetry、Prometheus 指标 |
 | 交付 | GHCR 容器镜像、Helm chart、Docker Compose |
@@ -194,4 +194,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)
+[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)
