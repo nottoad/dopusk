@@ -1,6 +1,7 @@
-# Mistaken offboarding
-
-[Русский](../ru/runbooks/mistaken-offboarding.md)
+---
+title: "Mistaken offboarding"
+description: "Reactivate a person who was offboarded by mistake and restore their sign-in and external accounts."
+---
 
 ## Symptoms
 

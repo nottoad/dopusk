@@ -1,4 +1,7 @@
-# dopusk Tech Stack
+---
+title: "Tech stack"
+description: "Pinned runtime, database and library versions, and the one-job-one-library rule."
+---
 
 Version selection rules:
 

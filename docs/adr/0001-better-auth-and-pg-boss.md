@@ -1,4 +1,8 @@
-# ADR-0001: better-auth OIDC/Hooks and pg-boss Transactional Enqueue
+---
+title: "ADR-0001: better-auth OIDC/Hooks and pg-boss Transactional Enqueue"
+sidebarTitle: "ADR-0001: Auth and transactional outbox"
+description: "How the API signs people in with better-auth over OIDC and enqueues pg-boss jobs in the same transaction as state changes."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-11-29

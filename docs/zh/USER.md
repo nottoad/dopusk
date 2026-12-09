@@ -1,6 +1,7 @@
-[English](../USER.md) · [Русский](../ru/USER.md) · 简体中文 · [日本語](../ja/USER.md)
-
-# 使用 dopusk
+---
+title: "使用 dopusk"
+description: "登录、申请并跟踪权限、续期或放弃权限，以及以资源负责人身份审批申请。"
+---
 
 面向员工与资源负责人的简明使用指南。关于系统管理与权限目录配置，请参阅 [ADMIN.md](./ADMIN.md)。
 

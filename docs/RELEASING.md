@@ -1,4 +1,7 @@
-# Releasing dopusk
+---
+title: "Releasing dopusk"
+description: "How the maintainer cuts a release with the Release workflow, writes release notes and publishes the documentation site."
+---
 
 For the maintainer. A release is cut only by the maintainer, with the **Release** workflow (`.github/workflows/release.yml`). Nothing else publishes versions: pushes to `main` publish snapshot images, and tags never trigger a publish. A published release from `main` also publishes the site dopusk.dev: see [The site](#the-site).
 

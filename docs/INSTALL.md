@@ -1,4 +1,7 @@
-# Installing dopusk
+---
+title: "Installing dopusk"
+description: "Install dopusk with Helm or Compose, set up Keycloak and connectors, secrets and notifications, and verify the installation."
+---
 
 dopusk ships as one container image, one Helm chart and one PostgreSQL database. The installation keeps its own values (in its GitOps repository) and its own secrets (in its secret store): by default the chart takes no secret value, only references to existing Secrets; `secrets.create` is an exception for a trial ([step 4](#4-secrets)).
 

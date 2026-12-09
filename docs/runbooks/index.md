@@ -1,8 +1,7 @@
 ---
 title: "Runbooks"
+description: "Procedures for incidents, recovery and security maintenance in dopusk."
 ---
-
-# dopusk runbooks
 
 Operational procedures for incidents, recovery, and security maintenance in dopusk.
 

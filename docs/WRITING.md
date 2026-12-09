@@ -1,4 +1,8 @@
-# dopusk Copy and Terminology Guide
+---
+title: "Copy and terminology guide"
+sidebarTitle: "Copy and terminology"
+description: "Rules, templates and the reason catalog for system-generated copy, the RU to EN term table, and the link and frontmatter rules for these docs."
+---
 
 Rules, templates, system reason catalog, and RU → EN term table for all system-generated copy: cancellation/rejection/revocation/failure reasons, notifications, emails, toasts, banners, status lines, audit entries, confirmation dialogs, field hints, and validation errors. User-authored text (justifications, comments, entitlement names and descriptions) is displayed verbatim and never translated.
 

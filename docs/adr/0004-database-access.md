@@ -1,4 +1,8 @@
-# ADR-0004: Database Access Through Group Roles
+---
+title: "ADR-0004: Database Access Through Group Roles"
+sidebarTitle: "ADR-0004: Database access"
+description: "How dopusk grants PostgreSQL access through group roles that database administrators define, without handling database credentials."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

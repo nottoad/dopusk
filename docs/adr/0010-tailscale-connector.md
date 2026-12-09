@@ -1,4 +1,8 @@
-# ADR-0010: Tailscale and Headscale Policy Groups
+---
+title: "ADR-0010: Tailscale and Headscale Policy Groups"
+sidebarTitle: "ADR-0010: Tailscale and Headscale"
+description: "How dopusk ties Tailscale and Headscale network access to catalog grants through policy groups."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

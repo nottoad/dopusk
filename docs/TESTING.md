@@ -1,4 +1,7 @@
-# dopusk Testing Policy
+---
+title: "Testing policy"
+description: "The canonical testing policy: what needs an automated test, test levels, local check commands and non-goals."
+---
 
 `dopusk` aims to keep automated tests focused on what is expensive to break rather than chasing coverage thresholds. This document is the canonical testing policy and scope ("Tests — minimum").
 

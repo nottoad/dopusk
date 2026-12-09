@@ -1,6 +1,7 @@
-# Усиление защиты
-
-[English](../SECURITY-HARDENING.md) | [Русский](./SECURITY-HARDENING.md) | [简体中文](../zh/SECURITY-HARDENING.md)
+---
+title: "Усиление защиты"
+description: "Гибридный обмен ключами TLS 1.3 для PostgreSQL, ingress, Keycloak и SMTP-релея и проверка каждого соединения."
+---
 
 ## Гибридный TLS 1.3
 

@@ -1,4 +1,7 @@
-# dopusk UI Guide
+---
+title: "UI guide"
+description: "Color tokens, surfaces, typography, shared components, page templates and graphics for the web panel."
+---
 
 Contributor guide for the web panel (`apps/web`), shared component kit (`packages/ui`), and graphics generator (`dopusk-art`).
 

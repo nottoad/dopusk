@@ -1,4 +1,7 @@
-# Connector failure and job queue growth
+---
+title: "Connector failure and job queue growth"
+description: "Find out why requests stay in Granting or Revoking while the job queue grows, and recover."
+---
 
 ## Symptoms
 

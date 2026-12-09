@@ -1,10 +1,7 @@
 ---
 title: "dopusk 文档"
+description: "按读者角色整理的文档导航：用户与资源负责人、管理员与运维人员、开发贡献者。"
 ---
-
-[English](../index.md) · [Русский](../ru/index.md) · 简体中文 · [日本語](../ja/index.md)
-
-# dopusk 文档索引
 
 按读者角色整理的文档导航：普通用户与资源负责人、管理员与运维人员、以及开发贡献者。英文文档为单一事实来源；简体中文译本正在逐步补充，暂无中文译本的文档在下方标注“（英文）”。完整英文索引见 [docs/index.md](../index.md)；项目总览见 [README.zh.md](https://github.com/nottoad/dopusk/blob/main/README.zh.md)。
 

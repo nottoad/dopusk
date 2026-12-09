@@ -1,4 +1,7 @@
-# Usage statistics
+---
+title: "Usage statistics"
+description: "What the anonymous daily usage report contains, how to preview it and how to opt out."
+---
 
 The worker sends an anonymous usage report once a day by default. It helps the
 dopusk maintainers decide which releases, deployment types and connectors to

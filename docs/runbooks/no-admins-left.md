@@ -1,4 +1,7 @@
-# Not a single admin is left
+---
+title: "Not a single admin is left"
+description: "Regain administrator access when nobody holds the dopusk admin role."
+---
 
 ## Symptoms
 

@@ -1,12 +1,9 @@
 ---
 title: "dopusk documentation"
+description: "Documentation map by audience: users and resource owners, administrators and operators, and contributors."
 ---
 
-# dopusk Documentation
-
 Documentation map by audience: users and resource owners, administrators and operators, and contributors.
-
-English · [Русский](./ru/index.md) · [简体中文](./zh/index.md) · [日本語](./ja/index.md)
 
 ---
 

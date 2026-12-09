@@ -1,6 +1,7 @@
-[English](../RELEASING.md#one-time-cloudflare-setup) | Русский
-
-# Публикация сайта dopusk
+---
+title: "Публикация сайта dopusk"
+description: "Заметки к выпуску, разовая настройка Cloudflare и публикация сайта документации на Mintlify."
+---
 
 Порядок выпуска версий описан в [английском руководстве](../RELEASING.md). Перед слиянием pull request, который готовит выпуск, выполните `bun run docs:translations`, чтобы получить отчёт о переводах (`README.ru.md`, `README.zh.md`, `docs/ru/`, `docs/zh/` и будущих зеркалах `docs/<lang>/`), которые отстали от английского оригинала.
 

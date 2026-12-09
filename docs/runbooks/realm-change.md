@@ -1,4 +1,7 @@
-# Changing the sign-in realm
+---
+title: "Changing the sign-in realm"
+description: "Switch dopusk to another Keycloak realm without breaking sign-in or linking the wrong identities."
+---
 
 ## Symptoms
 

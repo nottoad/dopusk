@@ -1,4 +1,7 @@
-# 13. OIDC provider list
+---
+title: "ADR-0013: OIDC provider list"
+description: "How an installation configures several OIDC sign-in providers, each with its own issuer, client and secret reference."
+---
 
 ## Status
 

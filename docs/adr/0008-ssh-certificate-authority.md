@@ -1,4 +1,8 @@
-# ADR-0008: SSH Access Through a Built-In Certificate Authority
+---
+title: "ADR-0008: SSH Access Through a Built-In Certificate Authority"
+sidebarTitle: "ADR-0008: SSH certificate authority"
+description: "How dopusk issues approved, time-bound SSH certificates from a built-in certificate authority, without host agents or static user keys."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

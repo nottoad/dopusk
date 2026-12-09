@@ -1,4 +1,8 @@
-# ADR-0003: GitLab Admin Token Policy and Scope Guards
+---
+title: "ADR-0003: GitLab Admin Token Policy and Scope Guards"
+sidebarTitle: "ADR-0003: GitLab admin token"
+description: "How the worker uses a GitLab admin token for memberships and accounts, and the guards that limit its scope."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-11-30

@@ -1,6 +1,7 @@
-[English](../ADMIN.md) · [Русский](../ru/ADMIN.md) · 简体中文
-
-# 管理 dopusk
+---
+title: "管理 dopusk"
+description: "角色与访问控制、初始设置、权限目录、导入、对账与漂移、连接器密钥轮换和数据库备份。"
+---
 
 面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](./INSTALL.md)。
 

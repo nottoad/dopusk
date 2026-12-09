@@ -1,6 +1,7 @@
-# Security hardening
-
-[English](./SECURITY-HARDENING.md) | [Русский](./ru/SECURITY-HARDENING.md) | [简体中文](./zh/SECURITY-HARDENING.md)
+---
+title: "Security hardening"
+description: "Enable hybrid TLS 1.3 key exchange for PostgreSQL, ingress, Keycloak and the SMTP relay, and verify each endpoint."
+---
 
 ## Hybrid TLS 1.3
 

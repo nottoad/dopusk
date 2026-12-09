@@ -1,6 +1,7 @@
-[English](../INSTALL.md) · [Русский](../ru/INSTALL.md) · 简体中文
-
-# 安装 dopusk
+---
+title: "安装 dopusk"
+description: "通过 Helm 或 Compose 安装 dopusk，配置 Keycloak 与连接器、密钥和通知，并校验部署。"
+---
 
 `dopusk` 以单个容器镜像、一个 Helm chart 和一个 PostgreSQL 数据库的形式交付。实际部署方将自身的参数（`values`）保存在各自的 GitOps 仓库中，并将密钥保存在各自的密钥管理系统中：默认情况下，chart 不直接接收密钥明文，仅引用已有的 Kubernetes Secret；仅试用场景例外，可通过 `secrets.create` 生成（见[第 4 步](#4-密钥配置)）。
 

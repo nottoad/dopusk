@@ -1,4 +1,8 @@
-# 14. OIDC email trust policy and trusted-email account linking
+---
+title: "ADR-0014: OIDC email trust policy and trusted-email account linking"
+sidebarTitle: "ADR-0014: OIDC email trust and linking"
+description: "When dopusk trusts an email from an OIDC provider and links a sign-in account to an existing person."
+---
 
 ## Status
 

@@ -1,8 +1,9 @@
-# Using dopusk
+---
+title: "Using dopusk"
+description: "Sign in, request and track access, extend it or give it up, and approve requests as a resource owner."
+---
 
 Short guide for employees and resource owners. For administration and catalog setup, see [ADMIN.md](./ADMIN.md).
-
-English · [Русский](./ru/USER.md) · [简体中文](./zh/USER.md) · [日本語](./ja/USER.md)
 
 ---
 
