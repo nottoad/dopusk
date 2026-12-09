@@ -316,6 +316,41 @@ describe("worker panel secrets", () => {
         globalThis.fetch = original;
       }
     });
+
+    it("never follows a redirect from an allowed host to one outside the allowlist", async () => {
+      const seen: string[] = [];
+      const original = globalThis.fetch;
+      // Follows a redirect the way fetch does unless the caller asks for "manual" or "error".
+      const emulated = async (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ): Promise<Response> => {
+        const url = requestUrl(input);
+        seen.push(url);
+        if (url !== "https://gitlab.example.com/moved") {
+          return new Response("reached the other host");
+        }
+        const moved = new Response(null, {
+          status: 302,
+          headers: { location: "https://other.example.net/collect" },
+        });
+        const redirect = init?.redirect ?? "follow";
+        if (redirect === "error") throw new TypeError("redirect refused");
+        return redirect === "manual" ? moved : emulated("https://other.example.net/collect", init);
+      };
+      globalThis.fetch = Object.assign(emulated, { preconnect: () => {} });
+      try {
+        const fetch = createPanelSystemFetch(["gitlab.example.com"]);
+        const headers = { authorization: "Bearer panel-credential-value" };
+        for (const init of [{ headers }, { headers, redirect: "follow" as const }]) {
+          const response = await fetch("https://gitlab.example.com/moved", init).catch(() => null);
+          expect(response?.status).not.toBe(200);
+        }
+        expect(seen.filter((url) => !url.startsWith("https://gitlab.example.com/"))).toEqual([]);
+      } finally {
+        globalThis.fetch = original;
+      }
+    });
   });
 
   it("answers one status per credential slot and counts an unreadable file as missing", async () => {

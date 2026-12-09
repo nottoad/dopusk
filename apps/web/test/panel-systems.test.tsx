@@ -180,6 +180,59 @@ describe("panel systems on the Systems screen", () => {
     expect(stub.enabled).toEqual([]);
   });
 
+  it("shows no file status beside a renamed credential file until a check has looked at it", async () => {
+    let release = () => {};
+    const saved = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () =>
+        HttpResponse.json({ items: [createPanelSystem({ secretStatus: { tokenEnv: "found" } })] }),
+      ),
+      http.patch("*/api/admin/panel-systems/:id", async () => {
+        await saved;
+        return HttpResponse.json(
+          createPanelSystem({
+            status: "draft",
+            credentialRefs: { tokenEnv: "renamed.token" },
+            lastCheckedAt: null,
+            lastCheckOk: null,
+            secretStatus: {},
+          }),
+        );
+      }),
+      http.post("*/api/admin/panel-systems/:id/check", () =>
+        HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 }),
+      ),
+      http.get(`*/api/tasks/${CHECK_JOB_ID}`, () =>
+        HttpResponse.json({
+          id: CHECK_JOB_ID,
+          operation: "check_connection",
+          status: "running",
+          attempts: 1,
+          createdAt: "2026-12-09T10:00:00.000Z",
+          finishedAt: null,
+          result: null,
+        }),
+      ),
+    );
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByLabelText("GitLab token file"), {
+      target: { value: "renamed.token" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+
+    expect(await screen.findByText("renamed.token")).toBeDefined();
+    expect(screen.queryByText("Found")).toBeNull();
+    expect(screen.getByText("Not checked yet")).toBeDefined();
+    release();
+    await waitFor(() => expect(screen.getByText("Checking…")).toBeDefined());
+    expect(screen.queryByText("Found")).toBeNull();
+  });
+
   it("shows where each system comes from and keeps configuration systems on their guide", async () => {
     renderSystems();
 

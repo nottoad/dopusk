@@ -65,6 +65,8 @@ panelSystems:
   secretsDir: /run/dopusk/panel-secrets
   allowedHosts:
     - gitlab.example.com
+    - api.github.com
+    - headscale.example.com
 `;
 
 const START = "2026-09-01T08:00:00.000Z";
@@ -342,6 +344,64 @@ describe("Panel systems over HTTP", () => {
     expect(await auditRows(allowed.id)).toHaveLength(1);
   });
 
+  it("answers an address without a scheme with a field error, whichever type parses it itself", async () => {
+    const types = [
+      {
+        type: "github",
+        connection: { org: "example-org", appId: 12345 },
+        secretRefs: { privateKeyEnv: "github-panel.pem" },
+      },
+      {
+        type: "headscale",
+        connection: { baseUrl: "https://headscale.example.com" },
+        secretRefs: { apiKeyEnv: "headscale-panel.key" },
+      },
+    ] as const;
+    for (const { type, connection, secretRefs } of types) {
+      const body = { name: `${type} panel`, type, secretRefs, reconcileCeiling: "observe" };
+      const created = await call("POST", BASE, "admin", {
+        ...body,
+        code: `${type}-panel`,
+        connection,
+      });
+      expect([type, created.status]).toEqual([type, 201]);
+      const system = panelSystemSchema.parse(created.body);
+      const savedConnection = (await stored(system.id)).panel_connection_json;
+
+      for (const baseUrl of ["", "api.github.com", "//evil.example.net", "not a url"]) {
+        const attempts = {
+          POST: await call("POST", BASE, "admin", {
+            ...body,
+            code: `${type}-refused`,
+            connection: { ...connection, baseUrl },
+          }),
+          PATCH: await call("PATCH", systemPath(system.id), "admin", {
+            connection: { ...connection, baseUrl },
+          }),
+        };
+        for (const [method, response] of Object.entries(attempts)) {
+          const label = [type, method, baseUrl];
+          expect([...label, response.status]).toEqual([...label, 422]);
+          const envelope = errorEnvelopeSchema.parse(response.body);
+          expect([...label, envelope.code]).toEqual([...label, "validation"]);
+          const issues = (envelope.details?.issues as { path: string }[]) ?? [];
+          expect([...label, issues.some((issue) => issue.path === "connection.baseUrl")]).toEqual([
+            ...label,
+            true,
+          ]);
+        }
+      }
+      expect((await stored(system.id)).panel_connection_json).toEqual(savedConnection);
+    }
+    expect(
+      await db
+        .selectFrom("target_system")
+        .select("code")
+        .where("code", "like", "%-refused")
+        .execute(),
+    ).toEqual([]);
+  });
+
   it("accepts only the panel types and never the enforce ceiling", async () => {
     for (const [label, overrides] of [
       ["a configuration-only type", { code: "gitlab-type", type: "keycloak" }],
@@ -521,40 +581,92 @@ describe("Panel systems over HTTP", () => {
     });
   });
 
+  // The worker names the files it looked at; the rest of the result is whatever the check found.
+  const recordCheck = async (
+    systemId: number,
+    result: Json | null,
+    status: "done" | "failed" = "done",
+  ) => {
+    await db
+      .insertInto("outbox_task")
+      .values({
+        operation: "check_connection",
+        system_id: String(systemId),
+        idempotency_key: `check_connection:${systemId}:${status}:${JSON.stringify(result)}`,
+        status,
+        result,
+      })
+      .execute();
+  };
+
   it("reports each credential file as found or missing from the latest check", async () => {
     const system = await create({ code: "gitlab-secrets" });
     const path = systemPath(system.id);
+    const refs = GITLAB.secretRefs;
     expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({});
 
-    const recordCheck = async (result: Json) => {
-      await db
-        .insertInto("outbox_task")
-        .values({
-          operation: "check_connection",
-          system_id: String(system.id),
-          idempotency_key: `check_connection:${system.id}:${JSON.stringify(result)}`,
-          status: "done",
-          result,
-        })
-        .execute();
-    };
     // The file contents that the worker read must not travel with the status.
-    await recordCheck({
+    await recordCheck(system.id, {
       ok: false,
       checkedAt: START,
       secrets: { tokenEnv: "missing" },
+      credentialRefs: refs,
       token: TOKEN_VALUE,
     });
     expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({
       tokenEnv: "missing",
     });
-    await recordCheck({ ok: true, checkedAt: START, secrets: { tokenEnv: "found" } });
+    await recordCheck(system.id, {
+      ok: true,
+      checkedAt: START,
+      secrets: { tokenEnv: "found" },
+      credentialRefs: refs,
+    });
     expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({
       tokenEnv: "found",
     });
-    await recordCheck({ ok: false, checkedAt: START, stale: true });
+    await recordCheck(system.id, { ok: false, checkedAt: START, stale: true });
     expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({});
     expect(JSON.stringify((await call("GET", path)).body)).not.toContain(TOKEN_VALUE);
+  });
+
+  it("reports a credential file only under the name the check looked at", async () => {
+    const system = await create({ code: "gitlab-renamed" });
+    const path = systemPath(system.id);
+    await recordCheck(system.id, {
+      ok: true,
+      checkedAt: START,
+      secrets: { tokenEnv: "found" },
+      credentialRefs: GITLAB.secretRefs,
+    });
+    expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({
+      tokenEnv: "found",
+    });
+
+    const renamed = await call("PATCH", path, "admin", {
+      secretRefs: { tokenEnv: "another-file.token" },
+    });
+    expect(renamed.status).toBe(200);
+    const renamedSystem = panelSystemSchema.parse(renamed.body);
+    expect(renamedSystem.credentialRefs).toEqual({ tokenEnv: "another-file.token" });
+    expect(renamedSystem.secretStatus).toEqual({});
+    const listed = panelSystemsListResponseSchema
+      .parse((await call("GET", BASE)).body)
+      .items.find((item) => item.id === system.id);
+    expect(listed?.secretStatus).toEqual({});
+    // A check that never finished says nothing about the new name either.
+    await recordCheck(system.id, null, "failed");
+    expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({});
+
+    await recordCheck(system.id, {
+      ok: false,
+      checkedAt: START,
+      secrets: { tokenEnv: "missing" },
+      credentialRefs: { tokenEnv: "another-file.token" },
+    });
+    expect(panelSystemSchema.parse((await call("GET", path)).body).secretStatus).toEqual({
+      tokenEnv: "missing",
+    });
   });
 
   it("lists panel systems with the status of their credential files", async () => {

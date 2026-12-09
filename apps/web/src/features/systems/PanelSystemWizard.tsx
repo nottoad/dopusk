@@ -324,8 +324,10 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   }));
   const modeLabel = t(values.ceiling === "off" ? "systems.mode.off" : "systems.mode.observe");
   const errorText = error === null ? undefined : getErrorDisplay(error, locale).description;
+  // Only a finished check names the status of the file written above; a status kept from an earlier
+  // check may belong to another name.
   const secrets =
-    outcome?.kind === "ok" || outcome?.kind === "failed" ? outcome.secrets : draft?.secretStatus;
+    outcome?.kind === "ok" || outcome?.kind === "failed" ? outcome.secrets : undefined;
   const missing = Object.values(secrets ?? {}).some((status) => status === "missing");
   const fileLabel = t("panelSystems.field.credential", { credential: t(form.credential.label) });
   const typeOptions: readonly SelectOption<PanelSystemType>[] = PANEL_SYSTEM_TYPES.map((value) => ({

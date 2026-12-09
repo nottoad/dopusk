@@ -20,7 +20,7 @@ const MISSING_CREDENTIAL: ConnectionCheck = {
 
 // The check runs on the fields read before it started; a system changed meanwhile discards the
 // result and stays unchecked. The task result carries the status of each credential file, never
-// its contents.
+// its contents, and the file names the statuses belong to.
 export async function checkPanelSystemConnection(
   ctx: OutboxHandlerContext,
   systemId: string,
@@ -32,8 +32,14 @@ export async function checkPanelSystemConnection(
       code: "unknown",
     });
   }
-  const { system, secretStatus, connector, refusedRequests } = await resolve(systemId);
-  const secretValues = deps.secretValues ?? [];
+  const {
+    system,
+    secretStatus,
+    secretValues: fileValues,
+    connector,
+    refusedRequests,
+  } = await resolve(systemId);
+  const secretValues = [...(deps.secretValues ?? []), ...fileValues];
   const hostNotAllowed = () =>
     refusedRequests().length > 0
       ? new TaskError("permanent", "Panel system address is not in panelSystems.allowedHosts", {
@@ -87,5 +93,6 @@ export async function checkPanelSystemConnection(
     checkedAt,
     ...(error !== undefined ? { error } : {}),
     secrets: { ...secretStatus },
+    credentialRefs: { ...system.credentialRefs },
   };
 }

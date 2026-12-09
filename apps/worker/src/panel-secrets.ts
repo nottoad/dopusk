@@ -186,7 +186,8 @@ export function requestUrl(input: string | URL | Request): string {
 }
 
 // Every request of a panel system goes through here, so a credential is sent only to an allowed
-// host, whichever host the connector picked.
+// host, whichever host the connector picked. A redirect is handed back instead of followed: the
+// guard saw only the first address.
 // `onRefuse` sees every address the guard turned down: connectors report a refused request as an
 // ordinary failure, and the job still has to name the allowlist as the cause.
 export function createPanelSystemFetch(
@@ -205,7 +206,7 @@ export function createPanelSystemFetch(
   };
   const request = async (input: string | URL | Request, init?: RequestInit) => {
     guard(input);
-    return globalThis.fetch(input, init);
+    return globalThis.fetch(input, { ...init, redirect: "manual" });
   };
   return Object.assign(request, {
     preconnect: (url: string | URL) => {

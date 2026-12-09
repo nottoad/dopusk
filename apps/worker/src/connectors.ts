@@ -130,6 +130,8 @@ export interface PanelSystemConnector {
   readonly system: PanelSystemRecord;
   // By credential slot; the file contents stay in the worker.
   readonly secretStatus: Readonly<Record<string, PanelSecretStatus>>;
+  // The contents of the files read, for masking them in a failure message; they go nowhere else.
+  readonly secretValues: readonly string[];
   // null while a credential file is missing or cannot be read safely.
   readonly connector: Connector | null;
   // Addresses the connector asked for that the allowlist turned down.
@@ -189,7 +191,12 @@ export function createPanelSystemConnectorResolver(
       }
     }
     const refused: string[] = [];
-    const resolved = { system, secretStatus, refusedRequests: () => [...refused] };
+    const resolved = {
+      system,
+      secretStatus,
+      secretValues: Object.values(secrets),
+      refusedRequests: () => [...refused],
+    };
     const complete = Object.keys(secrets).length === Object.keys(system.credentialRefs).length;
     if (!complete) {
       return { ...resolved, connector: null };

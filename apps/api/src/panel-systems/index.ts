@@ -56,17 +56,14 @@ export function createPanelSystemHandlers(
   // nowhere but in the worker.
   const toPanelSystem = async (record: PanelSystemRecord): Promise<PanelSystem> => ({
     ...record,
-    secretStatus: (await panelSecretStatuses(db, [record.id])).get(record.id) ?? {},
+    secretStatus: (await panelSecretStatuses(db, [record])).get(record.id) ?? {},
   });
 
   return {
     "adminPanelSystems.list": async ({ request }) => {
       requireAdmin(await deps.resolveRequestActor(request));
       const records = await listPanelSystems(db);
-      const statuses = await panelSecretStatuses(
-        db,
-        records.map((record) => record.id),
-      );
+      const statuses = await panelSecretStatuses(db, records);
       return {
         items: records.map((record) => ({
           ...record,

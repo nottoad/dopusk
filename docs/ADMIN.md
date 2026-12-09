@@ -794,7 +794,7 @@ To revoke a single legacy certificate that `dopusk` does not manage, use `dopusk
 1. **Type.** Pick the system type.
 2. **Connection.** Choose a `code` (lowercase letters, digits, `-` or `_`) and a name. A code that another system uses is refused. Enter the address and the settings of the system and, for the credential, the **name of its file** in the credential directory of the worker. The credential value has no field in the panel and never reaches the database.
 3. **Scope.** Limit the system to groups, projects or teams, one per line; an empty field takes the whole system. Choose the mode ceiling, `Observe` or `Off`. Automatic enforcement stays in the configuration.
-4. **Connection check.** **Check connection** saves the system as a draft and runs the check in the worker. The screen shows each credential file as **Found** or **Missing** and the result of the check. For a missing file, create it in the directory on the worker host and check again.
+4. **Connection check.** **Check connection** saves the system as a draft and runs the check in the worker. The screen shows each credential file as **Found** or **Missing** and the result of the check; a file you renamed reads **Not checked yet** until a check has looked at the new name. For a missing file, create it in the directory on the worker host and check again.
 5. **Enable.** **Enable system** turns the draft on once its check passed. A failed check keeps the system a draft.
 
 - A panel system is a **Draft**, **Enabled** or **Disabled**. Changing the connection, the scope or a credential file name returns it to a draft and discards the check result: check again before enabling.

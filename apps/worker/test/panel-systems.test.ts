@@ -1,9 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import type { Connector, ConnectorContext } from "@dopusk/connector-kit";
+import type {
+  ConnectionCheck,
+  Connector,
+  ConnectorContext,
+  ConnectorRegistry,
+} from "@dopusk/connector-kit";
+import { FakeConnector } from "@dopusk/connector-kit/testing";
 import { createOutboxRegistry, getPanelSystem, TaskError } from "@dopusk/core";
 import type { DopuskDatabase, Json } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
@@ -104,13 +111,19 @@ describe("worker connection check of a panel system", () => {
     operation: "check_connection" | "refresh_snapshot",
     config: AppConfig,
     systemId: string,
+    connectors?: (options: ConnectorRegistryOptions) => ConnectorRegistry,
   ) => {
     const registry = registerSnapshotHandlers(createOutboxRegistry(), {
       config,
       resolveConnector: () => {
         throw new Error("A panel system must not be resolved from the configuration");
       },
-      resolvePanelConnector: createPanelSystemConnectorResolver({ db, config, clock }),
+      resolvePanelConnector: createPanelSystemConnectorResolver({
+        db,
+        config,
+        clock,
+        ...(connectors ? { registry: connectors } : {}),
+      }),
     });
     const handler = registry.getInternal(operation);
     if (!handler) throw new Error(`Missing ${operation} handler`);
@@ -230,6 +243,7 @@ describe("worker connection check of a panel system", () => {
       warnings: [],
       checkedAt: "2026-06-15T12:00:00.000Z",
       secrets: { tokenEnv: "found" },
+      credentialRefs: { tokenEnv: "gitlab-main.token" },
     });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
     expect(requests.map((request) => request.url)).toEqual([
@@ -263,6 +277,7 @@ describe("worker connection check of a panel system", () => {
       error: { code: "system_denied" },
       checkedAt: "2026-06-15T12:00:00.000Z",
       secrets: { tokenEnv: "missing" },
+      credentialRefs: { tokenEnv: "absent.token" },
     });
     expect(requests).toEqual([]);
     expect(await getPanelSystem(db, Number(systemId))).toMatchObject({
@@ -386,6 +401,52 @@ describe("worker connection check of a panel system", () => {
       ),
     ).rejects.toBeInstanceOf(PanelSystemHostNotAllowedError);
     expect(requests).toEqual([]);
+  });
+
+  it("names the allowlist when a connector fails after the guard turned its request down", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    await writeFile(join(secretsDir, "github-main.pem"), privateKey);
+    const systemId = await insertPanelSystem({
+      code: "github-main",
+      connector_type: "github",
+      panel_connection_json: {
+        baseUrl: "https://api.github.com",
+        org: "example-org",
+        appId: 12345,
+      },
+      panel_secret_refs_json: { privateKeyEnv: "github-main.pem" },
+    });
+
+    const error = await refusal(
+      run("check_connection", loadWorkerConfig(["gitlab.example.com"]), systemId),
+    );
+
+    expect(error).toMatchObject({ kind: "permanent", code: "system_denied", message: NOT_ALLOWED });
+    expect(requests).toEqual([]);
+    expect(await getPanelSystem(db, Number(systemId))).toMatchObject({ lastCheckOk: null });
+  });
+
+  it("masks the credential file values in the failure of a connection check", async () => {
+    const systemId = await insertPanelSystem(gitlab());
+    await writeFile(join(secretsDir, "gitlab-main.token"), TOKEN);
+    class LeakyConnector extends FakeConnector {
+      override async check(): Promise<ConnectionCheck> {
+        throw new Error(`upstream rejected ${TOKEN}`);
+      }
+    }
+
+    const error = await refusal(
+      run("check_connection", loadWorkerConfig(["gitlab.example.com"]), systemId, () => ({
+        gitlab: () => new LeakyConnector(),
+      })),
+    );
+
+    expect(error.message).toContain("upstream rejected");
+    expect(error.message).not.toContain(TOKEN);
   });
 
   it("runs no operation of a panel system but its connection check", async () => {

@@ -37,14 +37,17 @@ export const tailscaleConnectionSchema = z.strictObject({
 });
 
 export const headscaleConnectionSchema = z.strictObject({
+  // z.url reports an unparseable value, and the refinement still runs on it: it inspects only a URL
+  // that parses.
   baseUrl: z.url({ protocol: /^https?$/ }).refine((value) => {
-    const url = new URL(value);
+    const url = URL.parse(value);
     return (
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      (url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      url === null ||
+      (!url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        (url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
     );
   }, "Expected an HTTPS Headscale URL without credentials, query, or fragment, or a loopback HTTP URL"),
   ...sharedConnection,

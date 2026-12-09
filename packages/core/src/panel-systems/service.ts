@@ -10,6 +10,7 @@ import {
   type PanelSystemCeiling,
   type PanelSystemStatus,
   type PanelSystemType,
+  panelSecretRefsSchema,
   panelSecretStatusesSchema,
   type UpdatePanelSystemBody,
 } from "@dopusk/contract";
@@ -751,31 +752,44 @@ export async function listPanelSystems(db: DopuskDatabase): Promise<PanelSystemR
   return rows.map(toRecord);
 }
 
-// The worker reports whether each credential file exists in the result of its latest connection
-// check; the files themselves are read only by the worker.
+// The worker reports whether each credential file exists, with the names it looked at, in the
+// result of its latest connection check; the files themselves are read only by the worker. A status
+// is kept only for a slot whose file name is still the one that check looked at.
 export async function panelSecretStatuses(
   db: DopuskDatabase,
-  ids: readonly number[],
+  systems: readonly Pick<PanelSystemRecord, "id" | "credentialRefs">[],
 ): Promise<Map<number, PanelSecretStatuses>> {
   const statuses = new Map<number, PanelSecretStatuses>();
-  if (ids.length === 0) {
+  if (systems.length === 0) {
     return statuses;
   }
   const rows = await db
     .selectFrom("outbox_task")
     .distinctOn("system_id")
     .select(["system_id", "result"])
-    .where("system_id", "in", ids.map(String))
+    .where(
+      "system_id",
+      "in",
+      systems.map(({ id }) => String(id)),
+    )
     .where("operation", "=", "check_connection")
     .where("status", "=", "done")
     .orderBy("system_id", "asc")
     .orderBy("id", "desc")
     .execute();
+  const current = new Map(systems.map(({ id, credentialRefs }) => [id, credentialRefs]));
   for (const row of rows) {
-    const secrets = isPlainRecord(row.result) ? row.result.secrets : undefined;
-    const parsed = panelSecretStatusesSchema.safeParse(secrets);
-    if (row.system_id !== null && parsed.success) {
-      statuses.set(Number(row.system_id), parsed.data);
+    const result = isPlainRecord(row.result) ? row.result : {};
+    const reported = panelSecretStatusesSchema.safeParse(result.secrets);
+    const checked = panelSecretRefsSchema.safeParse(result.credentialRefs);
+    const refs = row.system_id === null ? undefined : current.get(Number(row.system_id));
+    if (refs !== undefined && reported.success && checked.success) {
+      statuses.set(
+        Number(row.system_id),
+        Object.fromEntries(
+          Object.entries(reported.data).filter(([slot]) => checked.data[slot] === refs[slot]),
+        ),
+      );
     }
   }
   return statuses;
