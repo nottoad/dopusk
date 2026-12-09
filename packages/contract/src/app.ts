@@ -42,12 +42,21 @@ import {
 import {
   type AuthProvidersResponse,
   authProvidersResponseSchema,
+  type ConnectSignInMethodResponse,
+  connectSignInMethodResponseSchema,
   type MeResponse,
   meResponseSchema,
+  personSignInMethodParamsSchema,
   type RedeemLoginLinkBody,
   type RedeemLoginLinkResponse,
   redeemLoginLinkBodySchema,
   redeemLoginLinkResponseSchema,
+  type SignInMethodsResponse,
+  type SignInMethodUnlinkResponse,
+  signInMethodIdParamsSchema,
+  signInMethodProviderParamsSchema,
+  signInMethodsResponseSchema,
+  signInMethodUnlinkResponseSchema,
   type TaskResponse,
   taskParamsSchema,
   taskResponseSchema,
@@ -327,6 +336,15 @@ export interface ContractHandlers {
     RevokeSessionsResponse
   >;
   "me.revokeOtherSessions": RouteHandler<HandlerBaseContext, RevokeSessionsResponse>;
+  "me.signInMethods": RouteHandler<HandlerBaseContext, SignInMethodsResponse>;
+  "me.connectSignInMethod": RouteHandlerWithRawResponse<
+    HandlerBaseContext & { params: { providerId: string } },
+    ConnectSignInMethodResponse
+  >;
+  "me.unlinkSignInMethod": RouteHandler<
+    HandlerBaseContext & { params: { id: string } },
+    SignInMethodUnlinkResponse
+  >;
   "tasks.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskResponse>;
   "ssh.create": RouteHandler<
     HandlerBaseContext & { body: RequestSshCertificateBody },
@@ -505,6 +523,14 @@ export interface ContractHandlers {
     PersonDirectoryItem
   >;
   "people.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, PersonCard>;
+  "people.signInMethods": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    SignInMethodsResponse
+  >;
+  "people.unlinkSignInMethod": RouteHandler<
+    HandlerBaseContext & { params: { id: number; accountId: string } },
+    SignInMethodUnlinkResponse
+  >;
   "people.reactivate": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
     ReactivatePersonResponse
@@ -736,6 +762,29 @@ function registerRoutes(
       ({ request, headers, params }) =>
         getHandler("me.revokeSession")({ request, headers, params }),
       { params: adminUserIdParamsSchema, response: withErrors(200, revokeSessionsResponseSchema) },
+    )
+    .get(
+      "/me/sign-in-methods",
+      ({ request, headers }) => getHandler("me.signInMethods")({ request, headers }),
+      { response: withErrors(200, signInMethodsResponseSchema) },
+    )
+    .post(
+      "/me/sign-in-methods/:providerId/connect",
+      ({ request, headers, params }) =>
+        getHandler("me.connectSignInMethod")({ request, headers, params }),
+      {
+        params: signInMethodProviderParamsSchema,
+        response: withErrors(200, connectSignInMethodResponseSchema),
+      },
+    )
+    .delete(
+      "/me/sign-in-methods/:id",
+      ({ request, headers, params }) =>
+        getHandler("me.unlinkSignInMethod")({ request, headers, params }),
+      {
+        params: signInMethodIdParamsSchema,
+        response: withErrors(200, signInMethodUnlinkResponseSchema),
+      },
     )
     .get(
       "/tasks/:id",
@@ -1196,6 +1245,24 @@ function registerRoutes(
       {
         params: personIdParamsSchema,
         response: withErrors(200, personCardSchema),
+      },
+    )
+    .get(
+      "/people/:id/sign-in-methods",
+      ({ request, headers, params }) =>
+        getHandler("people.signInMethods")({ request, headers, params }),
+      {
+        params: personIdParamsSchema,
+        response: withErrors(200, signInMethodsResponseSchema),
+      },
+    )
+    .delete(
+      "/people/:id/sign-in-methods/:accountId",
+      ({ request, headers, params }) =>
+        getHandler("people.unlinkSignInMethod")({ request, headers, params }),
+      {
+        params: personSignInMethodParamsSchema,
+        response: withErrors(200, signInMethodUnlinkResponseSchema),
       },
     )
     .post(

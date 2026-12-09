@@ -1,6 +1,7 @@
 export const auth = {
   "auth.tagline": "Access that is requested, approved, granted and revoked on time.",
   "auth.signInProvider": "Sign in with SSO ({provider})",
+  "auth.signInProviderNamed": "Sign in with {provider}",
   "auth.retryProvider": "Retry ({provider})",
   "auth.sessionExpiredTitle": "Session expired",
   "auth.sessionExpiredBody":

@@ -1,6 +1,7 @@
 export const auth = {
   "auth.tagline": "按时申请、审批、授予和回收的访问权限。",
   "auth.signInProvider": "通过 SSO 登录（{provider}）",
+  "auth.signInProviderNamed": "使用 {provider} 登录",
   "auth.retryProvider": "重试（{provider}）",
   "auth.sessionExpiredTitle": "会话已过期",
   "auth.sessionExpiredBody": "重新登录后即可返回此页面。您输入的内容已保存在此浏览器中。",

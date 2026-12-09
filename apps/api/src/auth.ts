@@ -15,6 +15,7 @@ import {
   DEFAULT_ADMIN_SETTINGS,
   ensureIdentityExternalAccount,
   evaluateOidcSignInWithBootstrap,
+  evaluateSignInMethodLink,
   getActorForSession,
   normalizeEmail,
   type PersonNameFormat,
@@ -29,7 +30,7 @@ import {
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, getOAuthState } from "better-auth/api";
 import {
   admin,
   type GenericOAuthConfig,
@@ -130,6 +131,18 @@ async function meetsGitHubRequirement(
 // refuse a profile that skipped or failed the check.
 const githubMembershipVerified = new WeakMap<object, true>();
 
+// The link better-auth is completing for this request. `link` is written by the library into the
+// one-time state of a link started from a live session and bound to that session; a request body
+// cannot set it. Outside a link callback there is none.
+async function currentAccountLink(): Promise<{ userId: string } | null> {
+  try {
+    const link = (await getOAuthState())?.link;
+    return link ? { userId: link.userId } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function getGitHubProfile(
   provider: GithubProvider,
   accessToken: string | undefined,
@@ -177,9 +190,12 @@ function githubOAuthConfig(provider: GithubProvider, clientSecret: string): Gene
     scopes: provider.scopes,
     pkce: true,
     getUserInfo: (tokens) => getGitHubProfile(provider, tokens.accessToken),
-    mapProfileToUser: (profile) => ({
+    // The library links an untrusted provider only on a verified address. An explicit link
+    // needs none, because the session that started it is the proof, so the address is reported
+    // as verified for the length of that callback alone. A sign-in never trusts it.
+    mapProfileToUser: async (profile) => ({
       ...(profile.email ? { email: normalizeEmail(profile.email) } : {}),
-      emailVerified: false,
+      emailVerified: (await currentAccountLink()) !== null,
     }),
   };
 }
@@ -586,6 +602,45 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         const emailVerified = data.user.emailVerified === true;
         const name = typeof profile?.name === "string" ? profile.name : null;
 
+        const link = await currentAccountLink();
+        if (link) {
+          // A method linked from the profile: the live session that started the link decides who
+          // receives it. The address is neither trusted nor compared, and nothing moves between
+          // users.
+          const linked = await evaluateSignInMethodLink(db, {
+            userId: link.userId,
+            providerId: provider.id,
+            accountId: sub,
+            requiredClaim: provider.type === "oidc" ? provider.require : undefined,
+            idTokenClaims:
+              provider.type === "oidc" && profile
+                ? (verifiedIdTokenClaims.get(profile) ?? null)
+                : null,
+            clock,
+          });
+          if (!linked.allowed) {
+            return { error: linked.reason };
+          }
+          if (ctx && typeof ctx === "object") {
+            // Read by the account hook, which writes the `auth_account.linked` event in the
+            // transaction of the insert.
+            pendingSignIns.set(ctx, {
+              action: "link-account",
+              providerId: provider.id,
+              emailTrust: provider.emailTrust,
+              sub,
+              email: null,
+              emailVerified: false,
+              givenName: profile?.given_name,
+              familyName: profile?.family_name,
+              name,
+              preferredUsername,
+              system: provider.system,
+            });
+          }
+          return;
+        }
+
         const decision = await evaluateOidcSignInWithBootstrap(db, {
           action: data.source.action,
           providerId: provider.id,
@@ -646,6 +701,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         enabled: true,
         disableImplicitLinking: false,
         requireLocalEmailVerified: true,
+        // Read by the explicit link only: there the live session, not a matching address, proves
+        // who is linking. Linking at sign-in stays gated by `validateUserInfo`.
+        allowDifferentEmails: true,
       },
     },
     verification: {
@@ -675,15 +733,17 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                   : undefined,
                 getUserInfo:
                   provider.hostedDomain || provider.require ? getIdTokenProfile : undefined,
-                mapProfileToUser: (profile) => {
+                mapProfileToUser: async (profile) => {
                   const email = normalizeOptionalEmail(profile.email);
+                  if (provider.emailTrust === "always" || (await currentAccountLink()) !== null) {
+                    return {
+                      ...(email !== undefined ? { email } : {}),
+                      emailVerified: true,
+                    };
+                  }
                   return {
                     ...(email !== undefined ? { email } : {}),
-                    ...(provider.emailTrust === "always"
-                      ? { emailVerified: true }
-                      : provider.emailTrust === "never"
-                        ? { emailVerified: false }
-                        : {}),
+                    ...(provider.emailTrust === "never" ? { emailVerified: false } : {}),
                   };
                 },
                 pkce: true,
@@ -940,6 +1000,61 @@ export function createApiAuth(options: CreateApiAuthOptions) {
 }
 
 export type ApiAuth = ReturnType<typeof createApiAuth>;
+
+// The panel shows the outcome of a link there: `signInMethod=linked`, or `error` with the reason.
+export const SIGN_IN_METHODS_RETURN_PATH = "/?panel=sessions";
+
+export async function startSignInMethodConnect(options: {
+  auth: Pick<ApiAuth, "api">;
+  config: AppConfig;
+  db: DopuskDatabase;
+  headers: Headers;
+  actor: UserActor;
+  providerId: string;
+  clock: Clock;
+}): Promise<{ url: string; setCookies: string[] }> {
+  const provider = options.config.auth.providers.find((item) => item.id === options.providerId);
+  if (!provider) {
+    throw new AppError("not_found", "Sign-in provider not found");
+  }
+  const decision = await evaluateSignInMethodLink(options.db, {
+    userId: options.actor.userId,
+    providerId: provider.id,
+    clock: options.clock,
+  });
+  if (!decision.allowed) {
+    throw new AppError(
+      decision.reason === "sign_in_method_in_use" ? "conflict" : "forbidden",
+      "The sign-in method cannot be connected",
+      { reason: decision.reason },
+    );
+  }
+
+  let started: { headers: Headers; response: { url?: string } };
+  try {
+    // The library's own HTTP route for this stays closed: a link starts only here, from the
+    // session dopusk has resolved, and the library ties its one-time state to that session.
+    started = await options.auth.api.linkSocialAccount({
+      body: {
+        provider: provider.id,
+        callbackURL: `${SIGN_IN_METHODS_RETURN_PATH}&signInMethod=linked`,
+        errorCallbackURL: SIGN_IN_METHODS_RETURN_PATH,
+        disableRedirect: true,
+      },
+      headers: options.headers,
+      returnHeaders: true,
+    });
+  } catch (error) {
+    if (error instanceof APIError && error.status === "UNAUTHORIZED") {
+      throw new AppError("unauthenticated", "Authentication required");
+    }
+    throw error;
+  }
+  if (!started.response.url) {
+    throw new AppError("internal", "The sign-in provider returned no authorization URL");
+  }
+  return { url: started.response.url, setCookies: started.headers.getSetCookie() };
+}
 
 export function createAuthSessionResolver(
   auth: ApiAuth,

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { z } from "zod";
 import { createApiAuth, createApp } from "../src/index";
 import { startHttpTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
@@ -15,6 +16,7 @@ const GITHUB_CLIENT_ID = "dopusk-github-test-client";
 const GITHUB_CLIENT_SECRET = "github-test-oauth-client-secret-value";
 const GITHUB_ORG = "example";
 const SESSION_COOKIE = "better-auth.session_token";
+const auditDetailsSchema = z.object({ userId: z.string().optional() });
 
 interface GithubStubUser {
   id: number;
@@ -171,6 +173,10 @@ class CookieJar {
   has(name: string): boolean {
     return this.cookies.has(name);
   }
+
+  set(name: string, value: string): void {
+    this.cookies.set(name, value);
+  }
 }
 
 interface SignInResult {
@@ -318,6 +324,117 @@ describe("GitHub sign-in and sign-in methods", () => {
         .execute(),
     ]);
     return { users, accounts };
+  }
+
+  // A person with a sign-in user, its methods and one live session, without a provider round trip.
+  async function seedSessionUser(
+    login: string,
+    accounts: Array<{ id: string; providerId: string; accountId: string }>,
+  ) {
+    const person = await db
+      .insertInto("person")
+      .values({
+        login,
+        full_name: login,
+        email: `${login}@example.com`,
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const user = await db
+      .insertInto("auth_user")
+      .values({
+        id: `au-${login}`,
+        name: login,
+        email: `${login}@example.com`,
+        email_verified: true,
+        role: "user",
+        person_id: person.id,
+        locale: "en",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    for (const account of accounts) {
+      await db
+        .insertInto("auth_account")
+        .values({
+          id: account.id,
+          provider_id: account.providerId,
+          account_id: account.accountId,
+          user_id: user.id,
+        })
+        .execute();
+    }
+    const token = `session-${crypto.randomUUID()}`;
+    await db
+      .insertInto("auth_session")
+      .values({
+        id: `as-${login}`,
+        user_id: user.id,
+        token,
+        expires_at: new Date("2099-01-01T00:00:00.000Z"),
+      })
+      .execute();
+    // better-auth signs the session cookie with the session secret.
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(TEST_SESSION_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = Buffer.from(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)),
+    ).toString("base64");
+    const signed = `${token}.${signature}`;
+    const jar = new CookieJar();
+    jar.set(SESSION_COOKIE, signed);
+    return { userId: user.id, personId: Number(person.id), token, signed, jar };
+  }
+
+  async function startConnect(
+    server: { baseUrl: string },
+    jar: CookieJar,
+    providerId = "github",
+  ): Promise<{ status: number; body: unknown; url: URL }> {
+    const res = await fetch(`${server.baseUrl}/api/me/sign-in-methods/${providerId}/connect`, {
+      method: "POST",
+      headers: { cookie: jar.header(), origin: server.baseUrl },
+      redirect: "manual",
+    });
+    jar.updateFromResponse(res);
+    const body: unknown = await res.json().catch(() => null);
+    const url =
+      typeof body === "object" && body !== null && "url" in body && typeof body.url === "string"
+        ? new URL(body.url)
+        : new URL("https://example.org/");
+    return { status: res.status, body, url };
+  }
+
+  async function completeConnect(
+    server: { baseUrl: string },
+    stub: ReturnType<typeof startGithubStub>,
+    jar: CookieJar,
+    authorizeUrl: URL,
+    token: string,
+  ): Promise<{ status: number; error: string | null }> {
+    const callback = await fetch(stub.callbackUrl(authorizeUrl, token), {
+      headers: { cookie: jar.header() },
+      redirect: "manual",
+    });
+    jar.updateFromResponse(callback);
+    const location = new URL(callback.headers.get("location") ?? "", server.baseUrl);
+    return { status: callback.status, error: location.searchParams.get("error") };
+  }
+
+  async function linkedEvents(userId: string) {
+    const rows = await db
+      .selectFrom("audit_event")
+      .select(["actor_login", "details"])
+      .where("action", "=", "auth_account.linked")
+      .execute();
+    return rows.filter((row) => auditDetailsSchema.parse(row.details).userId === userId);
   }
 
   beforeAll(async () => {
@@ -488,7 +605,7 @@ describe("GitHub sign-in and sign-in methods", () => {
       login,
       name: null,
       email: null,
-      emails: [{ email: `${login}@users.example.test`, primary: true, verified: true }],
+      emails: [{ email: `${login}@example.com`, primary: true, verified: true }],
     });
     stub.addUser(tokens.noTeam, profile(5001, "github-noteam"), { org: "active" });
     stub.addUser(tokens.pending, profile(5002, "github-pending"), {
@@ -516,7 +633,7 @@ describe("GitHub sign-in and sign-in methods", () => {
       expect(rows.users).toHaveLength(1);
       // `emailTrust` is fixed to never: the GitHub address is stored unverified and the person has none.
       expect(rows.users[0]).toMatchObject({
-        email: "github-member@users.example.test",
+        email: "github-member@example.com",
         email_verified: false,
         name: "github-member",
       });
@@ -619,6 +736,286 @@ describe("GitHub sign-in and sign-in methods", () => {
       const rows = await authRows();
       expect(rows.users.map((user) => user.id)).toEqual([existing.id]);
       expect(rows.accounts.map((account) => account.account_id)).toEqual(["kc-github-existing"]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  const keycloakMethod = (login: string) => ({
+    id: `aa-${login}-keycloak`,
+    providerId: "keycloak",
+    accountId: `kc-${login}`,
+  });
+
+  const methodKeys = async () =>
+    (
+      await db
+        .selectFrom("auth_account")
+        .select(["provider_id as provider", "account_id as account"])
+        .execute()
+    )
+      .map((row) => `${row.provider}:${row.account}`)
+      .sort();
+
+  it("links a GitHub account to the signed-in session without trusting its address", async () => {
+    const srv = await startServer({});
+    try {
+      const alice = await seedSessionUser("link.alice", [keycloakMethod("link.alice")]);
+      const accessToken = `gho_${crypto.randomUUID()}`;
+      // Another address than the user's, which the person does not hold either.
+      srv.stub.addUser(accessToken, {
+        id: 7001,
+        login: "link-octocat",
+        name: "Octo Cat",
+        email: null,
+        emails: [{ email: "octocat@example.org", primary: true, verified: true }],
+      });
+
+      const methods = async () =>
+        (await (
+          await fetch(`${srv.baseUrl}/api/me/sign-in-methods`, {
+            headers: { cookie: alice.jar.header() },
+          })
+        ).json()) as { items: Array<Record<string, unknown>> };
+      expect((await fetch(`${srv.baseUrl}/api/me/sign-in-methods`)).status).toBe(401);
+      expect(await methods()).toMatchObject({
+        items: [{ id: "aa-link.alice-keycloak", canUnlink: false }],
+      });
+
+      const started = await startConnect(srv, alice.jar);
+      expect(started.status).toBe(200);
+      expect(Object.keys(started.body as { url?: unknown })).toEqual(["url"]);
+      expect(started.url.origin).toBe(new URL(srv.stub.apiUrl).origin);
+      expect(started.url.searchParams.get("redirect_uri")).toBe(
+        `${srv.baseUrl}/api/auth/callback/github`,
+      );
+      expect(started.url.searchParams.get("state")).toHaveLength(32);
+
+      expect(await completeConnect(srv, srv.stub, alice.jar, started.url, accessToken)).toEqual({
+        status: 302,
+        error: null,
+      });
+
+      const rows = await authRows();
+      expect(rows.users).toHaveLength(1);
+      expect(rows.users[0]).toMatchObject({
+        id: alice.userId,
+        email: "link.alice@example.com",
+        email_verified: true,
+      });
+      expect(await methodKeys()).toEqual(["github:7001", "keycloak:kc-link.alice"]);
+      for (const account of rows.accounts) {
+        expect(account.access_token).toBeNull();
+        expect(account.refresh_token).toBeNull();
+        expect(account.id_token).toBeNull();
+      }
+      expect(await db.selectFrom("auth_verification").select("id").execute()).toEqual([]);
+
+      const events = await linkedEvents(alice.userId);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.actor_login).toBe("link.alice");
+      expect(events[0]?.details).toMatchObject({
+        userId: alice.userId,
+        personId: alice.personId,
+        providerId: "github",
+        accountId: "7001",
+      });
+
+      expect(await methods()).toMatchObject({
+        items: [
+          { providerId: "keycloak", providerName: "Keycloak", type: "oidc", canUnlink: true },
+          { providerId: "github", providerName: "GitHub", type: "github", canUnlink: true },
+        ],
+      });
+      const text = JSON.stringify(events) + srv.capturedLogs.join("\n");
+      expect(text.includes(accessToken)).toBe(false);
+      expect(text.includes(GITHUB_CLIENT_SECRET)).toBe(false);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("refuses an account that another user holds and a provider the caller already has", async () => {
+    const srv = await startServer({});
+    try {
+      const alice = await seedSessionUser("hold.alice", [keycloakMethod("hold.alice")]);
+      await seedSessionUser("hold.bob", [
+        { id: "aa-hold.bob-github", providerId: "github", accountId: "7100" },
+      ]);
+      const accessToken = `gho_${crypto.randomUUID()}`;
+      srv.stub.addUser(accessToken, {
+        id: 7100,
+        login: "held-octocat",
+        name: null,
+        email: null,
+        emails: [],
+      });
+
+      const started = await startConnect(srv, alice.jar);
+      expect(started.status).toBe(200);
+      expect(await completeConnect(srv, srv.stub, alice.jar, started.url, accessToken)).toEqual({
+        status: 302,
+        error: "sign_in_method_in_use",
+      });
+      const holders = await db
+        .selectFrom("auth_account")
+        .select(["account_id", "user_id"])
+        .where("provider_id", "=", "github")
+        .execute();
+      expect(holders.map((row) => row.user_id)).not.toContain(alice.userId);
+      expect(await linkedEvents(alice.userId)).toEqual([]);
+
+      await db
+        .insertInto("auth_account")
+        .values({
+          id: "aa-hold.alice-github",
+          provider_id: "github",
+          account_id: "7200",
+          user_id: alice.userId,
+        })
+        .execute();
+      const again = await startConnect(srv, alice.jar);
+      expect(again.status).toBe(409);
+      expect(again.body).toMatchObject({
+        code: "conflict",
+        details: { reason: "sign_in_method_in_use" },
+      });
+      expect((await startConnect(srv, alice.jar, "no-such-provider")).status).toBe(404);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("binds the link to the session that started it and accepts its callback once", async () => {
+    const srv = await startServer({});
+    try {
+      const alice = await seedSessionUser("bind.alice", [keycloakMethod("bind.alice")]);
+      const bob = await seedSessionUser("bind.bob", [keycloakMethod("bind.bob")]);
+      const tokens = {
+        noState: `gho_${crypto.randomUUID()}`,
+        gone: `gho_${crypto.randomUUID()}`,
+        ok: `gho_${crypto.randomUUID()}`,
+      };
+      const profile = (id: number, login: string): GithubStubUser => ({
+        id,
+        login,
+        name: null,
+        email: null,
+        emails: [],
+      });
+      srv.stub.addUser(tokens.noState, profile(7301, "bind-one"));
+      srv.stub.addUser(tokens.gone, profile(7302, "bind-two"));
+      srv.stub.addUser(tokens.ok, profile(7303, "bind-three"));
+      const keycloakOnly = ["keycloak:kc-bind.alice", "keycloak:kc-bind.bob"];
+
+      // Without the state cookie of the starting browser the callback is refused.
+      const first = await startConnect(srv, alice.jar);
+      const stranger = new CookieJar();
+      stranger.set(SESSION_COOKIE, bob.signed);
+      expect(await completeConnect(srv, srv.stub, stranger, first.url, tokens.noState)).toEqual({
+        status: 302,
+        error: "state_mismatch",
+      });
+
+      // Without the session that started the link it is refused as well, cookies or not.
+      const second = await startConnect(srv, alice.jar);
+      await db.deleteFrom("auth_session").where("token", "=", alice.token).execute();
+      expect(await completeConnect(srv, srv.stub, alice.jar, second.url, tokens.gone)).toEqual({
+        status: 302,
+        error: "unable_to_link_account",
+      });
+      expect(await methodKeys()).toEqual(keycloakOnly);
+
+      // Another session of the same user starts again, and another user's session completes
+      // it: the method lands on the user who started the link.
+      const restarted = await seedSessionUser("bind.carol", [keycloakMethod("bind.carol")]);
+      const third = await startConnect(srv, restarted.jar);
+      restarted.jar.set(SESSION_COOKIE, bob.signed);
+      expect(await completeConnect(srv, srv.stub, restarted.jar, third.url, tokens.ok)).toEqual({
+        status: 302,
+        error: null,
+      });
+      restarted.jar.set(SESSION_COOKIE, restarted.signed);
+
+      // The callback answers once: the state is spent.
+      const replay = await fetch(srv.stub.callbackUrl(third.url, tokens.ok), {
+        headers: { cookie: restarted.jar.header() },
+        redirect: "manual",
+      });
+      const replayLocation = new URL(replay.headers.get("location") ?? "", srv.baseUrl);
+      expect(replayLocation.searchParams.get("error")).toBe("state_mismatch");
+
+      expect(await methodKeys()).toEqual([
+        "github:7303",
+        ...keycloakOnly,
+        "keycloak:kc-bind.carol",
+      ]);
+      expect(await linkedEvents(bob.userId)).toEqual([]);
+      expect(await linkedEvents(restarted.userId)).toHaveLength(1);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("checks the provider requirement and the state of the user when the link completes", async () => {
+    const srv = await startServer({
+      require: { org: GITHUB_ORG, teams: ["example/platform"] },
+    });
+    try {
+      const alice = await seedSessionUser("gate.alice", [keycloakMethod("gate.alice")]);
+      const outsider = `gho_${crypto.randomUUID()}`;
+      srv.stub.addUser(
+        outsider,
+        { id: 7401, login: "gate-outsider", name: null, email: null, emails: [] },
+        { org: "active" },
+      );
+      const member = `gho_${crypto.randomUUID()}`;
+      srv.stub.addUser(
+        member,
+        { id: 7402, login: "gate-member", name: null, email: null, emails: [] },
+        {
+          org: "active",
+          teams: ["example/platform"],
+        },
+      );
+
+      const outsiderStart = await startConnect(srv, alice.jar);
+      expect(await completeConnect(srv, srv.stub, alice.jar, outsiderStart.url, outsider)).toEqual({
+        status: 302,
+        error: "membership_required",
+      });
+
+      // A user blocked after the link started cannot finish it.
+      const blockedStart = await startConnect(srv, alice.jar);
+      await db
+        .updateTable("auth_user")
+        .set({ banned: true, ban_reason: "Extended leave" })
+        .where("id", "=", alice.userId)
+        .execute();
+      expect(await completeConnect(srv, srv.stub, alice.jar, blockedStart.url, member)).toEqual({
+        status: 302,
+        error: "sign_in_blocked",
+      });
+      await db
+        .updateTable("auth_user")
+        .set({ banned: false, ban_reason: null })
+        .where("id", "=", alice.userId)
+        .execute();
+
+      // Nor can one whose person was disabled in the meantime.
+      const disabledStart = await startConnect(srv, alice.jar);
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", String(alice.personId))
+        .execute();
+      expect(await completeConnect(srv, srv.stub, alice.jar, disabledStart.url, member)).toEqual({
+        status: 302,
+        error: "person_disabled",
+      });
+
+      expect(await methodKeys()).toEqual(["keycloak:kc-gate.alice"]);
+      expect(await linkedEvents(alice.userId)).toEqual([]);
     } finally {
       await srv.stop();
     }

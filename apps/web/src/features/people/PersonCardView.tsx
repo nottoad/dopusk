@@ -63,6 +63,7 @@ import {
   summarizeOffboarding,
 } from "../offboarding";
 import { accessLevelLabel } from "../request-form/accessLevel";
+import { PersonSignInMethodsPanel } from "../sessions/PersonSignInMethodsPanel";
 import {
   BlockErrorState,
   LostConnectionBanner,
@@ -1430,40 +1431,47 @@ export function PersonCardView({
                   </PanelBody>
                 ) : (
                   <PanelBody pad>
-                    <dl className="dl flex flex-col gap-4 m-0">
-                      <div className="flex flex-col gap-1">
-                        <dt className="sm mu">{t("people.signInUserId")}</dt>
-                        <dd className="m-0 mono">{card.authUser.id}</dd>
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <dt className="sm mu">{t("people.colRole")}</dt>
-                        <dd className="m-0">
-                          {card.authUser.role === "admin"
-                            ? t("shell.role.admin")
-                            : t("shell.role.employee")}
-                        </dd>
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <dt className="sm mu">{t("people.signInStatus")}</dt>
-                        <dd className="m-0">
-                          {card.authUser.banned ? (
-                            <StatusBadge
-                              label={t("people.signInBlocked")}
-                              tone="err"
-                              shape="cross"
-                            />
-                          ) : (
-                            <StatusBadge label={t("status.active")} tone="default" shape="check" />
-                          )}
-                        </dd>
-                      </div>
-                      {card.authUser.banReason ? (
+                    <div className="col gap-ui-4">
+                      <dl className="dl flex flex-col gap-4 m-0">
                         <div className="flex flex-col gap-1">
-                          <dt className="sm mu">{t("people.signInBanReason")}</dt>
-                          <dd className="m-0">{card.authUser.banReason}</dd>
+                          <dt className="sm mu">{t("people.signInUserId")}</dt>
+                          <dd className="m-0 mono">{card.authUser.id}</dd>
                         </div>
-                      ) : null}
-                    </dl>
+                        <div className="flex flex-col gap-1">
+                          <dt className="sm mu">{t("people.colRole")}</dt>
+                          <dd className="m-0">
+                            {card.authUser.role === "admin"
+                              ? t("shell.role.admin")
+                              : t("shell.role.employee")}
+                          </dd>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <dt className="sm mu">{t("people.signInStatus")}</dt>
+                          <dd className="m-0">
+                            {card.authUser.banned ? (
+                              <StatusBadge
+                                label={t("people.signInBlocked")}
+                                tone="err"
+                                shape="cross"
+                              />
+                            ) : (
+                              <StatusBadge
+                                label={t("status.active")}
+                                tone="default"
+                                shape="check"
+                              />
+                            )}
+                          </dd>
+                        </div>
+                        {card.authUser.banReason ? (
+                          <div className="flex flex-col gap-1">
+                            <dt className="sm mu">{t("people.signInBanReason")}</dt>
+                            <dd className="m-0">{card.authUser.banReason}</dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                      <PersonSignInMethodsPanel personId={person.id} />
+                    </div>
                   </PanelBody>
                 )}
               </Panel>

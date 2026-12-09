@@ -73,6 +73,7 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.ADMIN_LOGIN_LINK_USED]: "audit.action.adminLoginLinkUsed",
   [AUDIT_ACTION.ADMIN_LOGIN_LINK_FAILED]: "audit.action.adminLoginLinkFailed",
   [AUDIT_ACTION.AUTH_ACCOUNT_LINKED]: "audit.action.authAccountLinked",
+  [AUDIT_ACTION.AUTH_ACCOUNT_UNLINKED]: "audit.action.authAccountUnlinked",
   [AUDIT_ACTION.IMPORT_APPLIED]: "audit.action.importApplied",
   [AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED]: "audit.action.externalAccountLinked",
   [AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED]: "audit.action.externalAccountUnlinked",

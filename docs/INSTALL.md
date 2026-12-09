@@ -39,7 +39,7 @@ To look around before installing, [open the repository in GitHub Codespaces](htt
 
 | Process | Command | What it does | Secrets |
 |---|---|---|---|
-| `api` | `dopusk api` | HTTP API, OIDC sign-in, serves the web panel | database URL of the application role, session secret, secret of the sign-in client |
+| `api` | `dopusk api` | HTTP API, OIDC and GitHub sign-in, serves the web panel | database URL of the application role, session secret, secret of the sign-in client |
 | `worker` | `dopusk worker` | job queue, schedules, reconciler, notifications, calls to the connectors | database URL of the application role, secrets of the connectors, webhooks of the notification channels, SMTP password |
 | `migrate` | `dopusk migrate` | migrations, queues, system rows, the first administrator; runs before install and upgrade | database URL of the schema owner |
 
@@ -66,6 +66,7 @@ The chart creates a dedicated ServiceAccount for `worker`, named after the worke
 | `dopusk-api-secrets` | `DOPUSK_DATABASE_URL` | `api` | Connection string of the application role |
 | | `DOPUSK_AUTH_SECRET` | `api` | Session secret: random, 32 characters or more (`openssl rand -base64 32`) |
 | | `DOPUSK_OIDC_CLIENT_SECRET` | `api` | Secret of the OIDC sign-in client |
+| | `DOPUSK_GITHUB_OAUTH_SECRET` | `api` | Secret of the GitHub sign-in app, when a `type: github` provider names this variable |
 | `dopusk-worker-secrets` | `DOPUSK_DATABASE_URL` | `worker` | The same connection string of the application role |
 | | `DOPUSK_KEYCLOAK_CLIENT_SECRET` | `worker` | Secret of the Keycloak service client |
 | | `GITLAB_ADMIN_TOKEN` | `worker` | Token of the dedicated GitLab administrator account |
@@ -119,7 +120,7 @@ For another OIDC issuer, set `auth.providers[].issuer`, `auth.providers[].client
 
 To require a Google Workspace domain, set `auth.providers[].hostedDomain` to that domain. The IdP must return a verified ID token with a matching `hd` claim, compared without regard to case. dopusk also sends `hd` as a hint in the authorization request. This check runs before bootstrap and registration rules.
 
-Each `auth.providers[]` entry requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
+An OIDC entry of `auth.providers[]` requires `id`, `name`, `type: oidc`, `issuer`, `clientId`, and `clientSecretEnv`. Optional `system` connects the provider to a matching `systems[].code`: only that system is searched and updated by the provider's `sub`. Omit `system` for an OIDC issuer without a connector. `auth.identitySystem` remains the primary system used for onboarding.
 
 Optional `emailTrust` sets whether dopusk trusts email addresses from the provider (`claim` by default):
 
@@ -128,6 +129,8 @@ Optional `emailTrust` sets whether dopusk trusts email addresses from the provid
 - `never`: never trusts email for `person` matching, `domain` registration, `bootstrapAdmin`, or account linking (use for public services where users choose their own email).
 
 When a user with an existing `auth_user` signs in through a second provider whose `emailTrust` trusts the email (and the existing user's email is also verified), dopusk links the second provider account (`auth_account`) to the existing user and records `auth_account.linked` in the audit log. Keep `claim` or `always` limited to corporate identity providers: overall sign-in security depends on the weakest provider allowed to link by email.
+
+A provider whose email is never trusted (every `type: github` provider, or an OIDC provider with `emailTrust: never`) is not linked at sign-in. The person links it from the profile instead: **My sessions** → **Connect** next to the provider, then confirm the account with the provider. The live session that started the link decides who receives the method; the address is neither trusted nor compared, and a GitHub account already linked to another user is refused with `sign_in_method_in_use`. See [Sign-in methods](ADMIN.md#sign-in-methods).
 
 When upgrading an existing installation, move the old single-provider fields into the list and preserve the exact former `auth.providerId` as `id` (`keycloak` was the default). Stored sign-in accounts use this ID, so changing it prevents their owners from signing in. The old fields and `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` are rejected at startup. The API warns when stored sign-in accounts reference providers missing from the list.
 
@@ -204,6 +207,25 @@ Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`,
         claim: roles # or `groups` (with group IDs) when below Entra's token group limit
         anyOf: [dopusk.member]
   ```
+
+**GitHub sign-in.** A provider with `type: github` signs in through GitHub OAuth, for teams that live in GitHub. It requires `id`, `name`, `clientId` and `clientSecretEnv`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{id}` on a GitHub App or OAuth app of your own, separate from the App the GitHub connector uses (that App's private key belongs to `worker`). Allow API egress to `api.github.com`.
+
+```yaml
+    - id: github
+      name: GitHub
+      type: github
+      clientId: <client-id-of-the-sign-in-app>
+      clientSecretEnv: DOPUSK_GITHUB_OAUTH_SECRET
+      system: github
+      require:
+        org: example
+        teams: [platform]
+```
+
+- A person is matched by the numeric GitHub user ID alone. The login and the email address are never used for matching, registration or linking, so `emailTrust` is always `never` for this type and cannot be set to anything else.
+- Optional `system` connects the provider to the `github` system. With it, the first sign-in adopts the person whose account in that system carries this GitHub ID, when dopusk created that account link or a snapshot confirmed its address and the person has no sign-in user yet. Without `system` no account is matched, and the first sign-in needs the `open` registration mode.
+- Optional `require` limits sign-in to the organization (`org`) and to members of at least one of the `teams`, written as `org/team-slug` or as a bare `team-slug` when `org` is set. Membership must be active; a pending invitation does not count. dopusk asks the GitHub API on every sign-in and on every explicit link, and a failing or slow answer refuses with `membership_required`.
+- `baseUrl` is the API address of a GitHub Enterprise Server (for example `https://github.example.com/api/v3`); the default is `https://api.github.com`. `scopes` defaults to `read:org` and `user:email`.
 
 **Service client of the connector.** The recipe with every policy and permission is in [`adr/0002-keycloak-service-client.md`](adr/0002-keycloak-service-client.md); in short:
 
@@ -1208,17 +1230,18 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](../deploy/char
 | `bootstrapAdmin` | empty | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | empty | Emergency switch of reconciliation: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems. `enforce` is rejected: it is set per system |
 | `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](TELEMETRY.md). Set it to `false` to disable reporting for the installation |
-| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer for sign-in |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`: issuer for sign-in |
+| `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`: API address of a GitHub Enterprise Server |
 | `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |
 | `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider |
-| `auth.providers[].type` | `oidc` | Sign-in protocol; only `oidc` is supported |
+| `auth.providers[].type` | `oidc` | Sign-in protocol: `oidc` or `github` (GitHub OAuth) |
 | `auth.providers[].system` | unset | Optional system whose external accounts match the provider's subject identifiers |
 | `auth.providers[].hostedDomain` | unset | Required hosted domain for sign-in when set. The verified ID token must include a matching `hd` claim |
-| `auth.providers[].require` | unset | Sign-in condition checked on every sign-in: `claim` (a claim name in the verified ID token) and `anyOf` (the accepted string values). A token without a matching value is refused with `membership_required` (see [step 2](#2-keycloak-realm)) |
-| `auth.providers[].scopes` | `[openid, profile, email]` | OIDC scopes requested for sign-in |
-| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].require` | unset | Sign-in condition checked on every sign-in. `type: oidc`: `claim` (a claim name in the verified ID token) and `anyOf` (the accepted string values). `type: github`: `org` and `teams`. Without a match sign-in is refused with `membership_required` (see [step 2](#2-keycloak-realm)) |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested for sign-in; a `github` provider defaults to `[read:org, user:email]` |
+| `auth.providers[].clientId` | `dopusk-web` | Client of the sign-in provider |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
-| `auth.providers[].emailTrust` | `claim` | Whether the provider's email addresses count as verified: `claim` (only with `email_verified: true`), `always`, or `never` (see [step 2](#2-keycloak-realm)) |
+| `auth.providers[].emailTrust` | `claim` | Whether the provider's email addresses count as verified: `claim` (only with `email_verified: true`), `always`, or `never` (see [step 2](#2-keycloak-realm)). A `github` provider accepts only `never` |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding; must match a `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |

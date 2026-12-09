@@ -113,38 +113,101 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "name", "type", "issuer", "clientId", "clientSecretEnv"],
-            "properties": {
-              "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
-              "name": { "type": "string", "minLength": 1 },
-              "type": { "const": "oidc" },
-              "issuer": { "type": "string", "pattern": "^https?://.+" },
-              "clientId": { "type": "string", "minLength": 1 },
-              "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
-              "system": { "type": "string", "minLength": 1 },
-              "emailTrust": { "type": "string", "enum": ["claim", "always", "never"] },
-              "hostedDomain": { "type": "string", "format": "hostname" },
-              "require": {
+            "oneOf": [
+              {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["claim", "anyOf"],
+                "required": ["id", "name", "type", "issuer", "clientId", "clientSecretEnv"],
                 "properties": {
-                  "claim": { "type": "string", "minLength": 1 },
-                  "anyOf": {
+                  "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+                  "name": { "type": "string", "minLength": 1 },
+                  "type": { "const": "oidc" },
+                  "issuer": { "type": "string", "pattern": "^https?://.+" },
+                  "clientId": { "type": "string", "minLength": 1 },
+                  "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                  "system": { "type": "string", "minLength": 1 },
+                  "emailTrust": { "type": "string", "enum": ["claim", "always", "never"] },
+                  "hostedDomain": { "type": "string", "format": "hostname" },
+                  "require": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["claim", "anyOf"],
+                    "properties": {
+                      "claim": { "type": "string", "minLength": 1 },
+                      "anyOf": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  },
+                  "scopes": {
                     "type": "array",
                     "minItems": 1,
-                    "items": { "type": "string", "minLength": 1 }
+                    "items": { "type": "string", "pattern": "^\\S+$" }
                   }
                 }
               },
-              "scopes": {
-                "type": "array",
-                "minItems": 1,
-                "items": { "type": "string", "pattern": "^\\S+$" }
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "type", "clientId", "clientSecretEnv"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+                  "name": { "type": "string", "minLength": 1 },
+                  "type": { "const": "github" },
+                  "clientId": { "type": "string", "minLength": 1 },
+                  "clientSecretEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+                  "system": { "type": "string", "minLength": 1 },
+                  "baseUrl": { "type": "string", "pattern": "^https?://.+" },
+                  "emailTrust": { "const": "never" },
+                  "require": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                      "org": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 39,
+                        "pattern": "^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$"
+                      },
+                      "teams": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*(?:/[a-zA-Z0-9_-]+)?$"
+                        }
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "required": ["teams"],
+                          "not": { "required": ["org"] }
+                        },
+                        "then": {
+                          "properties": {
+                            "teams": {
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*/[a-zA-Z0-9_-]+$"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "pattern": "^\\S+$" }
+                  }
+                }
               }
-            }
+            ]
           }
         },
         "sessionSecretEnv": {

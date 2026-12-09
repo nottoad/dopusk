@@ -49,19 +49,20 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `telemetry.enabled` | `true` | Allows anonymous usage reports. Set `false` to disable reporting throughout the installation. [Usage statistics](../../docs/TELEMETRY.md) |
 | `db.urlEnv` | `DOPUSK_DATABASE_URL` | Name of the variable that holds the connection string |
 | `db.maxConnections` | `10` | Connections each process opens to PostgreSQL |
-| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer of the realm used for sign-in |
-| `auth.providers[].id` | `keycloak` | Stable OIDC provider ID used in the callback URL and stored account identity |
+| `auth.providers[].type` | `oidc` | Sign-in protocol of the provider: `oidc` or `github` (GitHub OAuth) |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `oidc`: issuer of the realm used for sign-in |
+| `auth.providers[].baseUrl` | unset | `github`: API address of a GitHub Enterprise Server; github.com when unset |
+| `auth.providers[].id` | `keycloak` | Stable sign-in provider ID used in the callback URL and stored account identity |
 | `auth.providers[].name` | `Keycloak` | Display name of the sign-in provider, shown on the sign-in page |
-| `auth.providers[].type` | `oidc` | Sign-in protocol of the provider; only `oidc` is accepted |
-| `auth.providers[].hostedDomain` | unset | Required domain in the verified ID token's `hd` claim when configured |
-| `auth.providers[].require` | unset | Optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in |
-| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in |
-| `auth.providers[].clientId` | `dopusk-web` | OIDC sign-in client |
+| `auth.providers[].hostedDomain` | unset | `oidc`: required domain in the verified ID token's `hd` claim when configured |
+| `auth.providers[].require` | unset | `oidc`: optional verified ID-token claim condition (`claim` and `anyOf`) evaluated on every sign-in. `github`: optional `org` and `teams` membership requirement checked through the GitHub API on every sign-in; a team given as a bare slug needs `org` |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Scopes requested at sign-in; a `github` provider defaults to `[read:org, user:email]` |
+| `auth.providers[].clientId` | `dopusk-web` | OAuth client of the sign-in provider |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Name of the variable that holds the secret of the sign-in client |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Name of the variable that holds the session secret |
 | `auth.identitySystem` | `keycloak` | Primary identity system used for onboarding |
 | `auth.providers[].system` | unset | Optional system whose external accounts match this provider's subject |
-| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never` |
+| `auth.providers[].emailTrust` | `claim` | Email trust policy for matching and linking: `claim`, `always`, or `never`; a `github` provider accepts only `never` |
 | `auth.sessionLifetime` | `12h` | Lifetime of a session |
 | `systems` | `[]` | Connected systems: `code`, `name`, `type` (`keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, `ssh-ca`, `vpn`, `kubernetes`), `connection` (address and non-secret settings), `secrets` (names of the variables that hold the secrets), `secretExpiresAt`, `mark`, `reconcileCeiling` (`off`, `observe`, `enforce`), `offboardingUnmanagedAccess` (`remove` or `keep`), `reconcileRestoreDeletedAccounts` (`true` by default); see [installation guide](../../docs/INSTALL.md), [Sentry system](#sentry-system) and [VPN and Kubernetes systems](#vpn-and-kubernetes-systems) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked |

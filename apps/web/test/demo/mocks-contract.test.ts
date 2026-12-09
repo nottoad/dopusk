@@ -43,6 +43,7 @@ import {
   requestDetailSchema,
   requestsListResponseSchema,
   setupStateResponseSchema,
+  signInMethodsResponseSchema,
   sshCaResponseSchema,
   sshCertificateListResponseSchema,
   systemObjectsResponseSchema,
@@ -73,6 +74,7 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "auth.providers": authProvidersResponseSchema,
   "me.get": meResponseSchema,
   "me.sessions": mySessionsResponseSchema,
+  "me.signInMethods": signInMethodsResponseSchema,
   "tasks.get": taskResponseSchema,
   "ssh.list": sshCertificateListResponseSchema,
   "catalog.list": catalogListResponseSchema,
@@ -99,6 +101,7 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "people.list": peopleListResponseSchema,
   "people.duplicates": peopleDuplicatesResponseSchema,
   "people.get": personCardSchema,
+  "people.signInMethods": signInMethodsResponseSchema,
   "people.mergePreview": personMergePreviewResponseSchema,
   "onboarding.check": onboardingCheckResponseSchema,
   "adminUsers.list": adminUsersListResponseSchema,
@@ -175,6 +178,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     "vpn.grantDevices": grantId,
     "vpn.personDevices": personId,
     "people.get": personId,
+    "people.signInMethods": personId,
     "adminUsers.sessions": userId,
     "adminSystems.objects": systemCode,
   };
@@ -210,7 +214,8 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "systems.sshCa" ||
       key === "vpn.personDevices" ||
       key === "adminExternalAccounts.lookup" ||
-      key === "people.duplicates";
+      key === "people.duplicates" ||
+      key === "people.signInMethods";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {
       violations.push(`${key} ${paths[key]}: status ${status}`);

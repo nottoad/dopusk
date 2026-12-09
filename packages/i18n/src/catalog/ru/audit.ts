@@ -131,6 +131,7 @@ export const audit = {
   "audit.action.adminLoginLinkUsed": "Использована ссылка входа администратора",
   "audit.action.adminLoginLinkFailed": "Отклонена ссылка входа администратора",
   "audit.action.authAccountLinked": "Учётная запись входа привязана",
+  "audit.action.authAccountUnlinked": "Учётная запись входа отвязана",
   "audit.action.importApplied": "Импорт каталога",
   "audit.action.externalAccountLinked": "Учётная запись привязана",
   "audit.action.externalAccountUnlinked": "Учётная запись отвязана",

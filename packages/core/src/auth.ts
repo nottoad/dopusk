@@ -2,7 +2,17 @@ import { type EmailTrust, normalizeEmail, type OidcClaimRequirement } from "@dop
 
 export { normalizeEmail } from "@dopusk/config";
 
-import type { Locale, MeResponse, PersonKind, PersonStatus, UpdateMeBody } from "@dopusk/contract";
+import type {
+  Locale,
+  MeResponse,
+  PersonKind,
+  PersonStatus,
+  SignInMethod,
+  SignInMethodsResponse,
+  SignInMethodUnlinkResponse,
+  SignInProviderType,
+  UpdateMeBody,
+} from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import {
   type Expression,
@@ -12,7 +22,16 @@ import {
   type Transaction,
 } from "kysely";
 import type { Actor, UserRole } from "./actor";
-import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "./audit";
+import {
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
+  type AuditedTransactionContext,
+  type AuditLogger,
+  type AuditReceipt,
+  auditedTransaction,
+  discardTransactionAuditLogs,
+  flushTransactionAuditLogs,
+} from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
 import {
@@ -1026,4 +1045,243 @@ export async function updateMyProfile(
     .execute();
 
   return getMe(db, actor);
+}
+
+export interface SignInProviderInfo {
+  id: string;
+  name: string;
+  type: SignInProviderType;
+}
+
+function toSignInMethods(
+  rows: ReadonlyArray<{ id: string; provider_id: string; created_at: Date }>,
+  providers: ReadonlyArray<SignInProviderInfo>,
+): SignInMethod[] {
+  const byId = new Map(providers.map((provider) => [provider.id, provider]));
+  // The last method stays: without it the person could never sign in again.
+  const canUnlink = rows.length > 1;
+  return rows.map((row) => {
+    const provider = byId.get(row.provider_id);
+    return {
+      id: row.id,
+      providerId: row.provider_id,
+      providerName: provider?.name ?? row.provider_id,
+      ...(provider ? { type: provider.type } : {}),
+      linkedAt: new Date(row.created_at).toISOString(),
+      canUnlink,
+    };
+  });
+}
+
+function signInMethodRows(db: DopuskDatabase, userId: string) {
+  return db
+    .selectFrom("auth_account")
+    .select(["id", "provider_id", "created_at"])
+    .where("user_id", "=", userId)
+    .orderBy("created_at", "asc")
+    .orderBy("id", "asc")
+    .execute();
+}
+
+export async function listSignInMethods(
+  db: DopuskDatabase,
+  userId: string,
+  providers: ReadonlyArray<SignInProviderInfo>,
+): Promise<SignInMethodsResponse> {
+  return { items: toSignInMethods(await signInMethodRows(db, userId), providers) };
+}
+
+export async function listPersonSignInMethods(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  personId: number,
+  providers: ReadonlyArray<SignInProviderInfo>,
+): Promise<SignInMethodsResponse> {
+  requireAdmin(actor);
+  const id = String(personId);
+  const person = await db.selectFrom("person").select("id").where("id", "=", id).executeTakeFirst();
+  if (!person) throw new AppError("not_found", "Person not found");
+  const user = await db
+    .selectFrom("auth_user")
+    .select("id")
+    .where("person_id", "=", id)
+    .executeTakeFirst();
+  return { items: user ? toSignInMethods(await signInMethodRows(db, user.id), providers) : [] };
+}
+
+// The user row serializes unlinks of one user: a second caller counts the methods only after
+// the first one has committed, so two parallel unlinks cannot both pass the last-method check.
+async function removeSignInMethod(
+  trx: Transaction<DB>,
+  audit: AuditedTransactionContext["audit"],
+  target: { userId: string; personId: number; by: "self" | "admin" },
+  accountId: string,
+): Promise<{ result: SignInMethodUnlinkResponse; audit: AuditReceipt }> {
+  const user = await trx
+    .selectFrom("auth_user")
+    .select(["id", "email"])
+    .where("id", "=", target.userId)
+    .forUpdate()
+    .executeTakeFirst();
+  const methods = await trx
+    .selectFrom("auth_account")
+    .select(["id", "provider_id", "account_id"])
+    .where("user_id", "=", target.userId)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  const method = methods.find((item) => item.id === accountId);
+  if (!user || !method) throw new AppError("not_found", "Sign-in method not found");
+  if (methods.length === 1) {
+    throw new AppError("conflict", "The last sign-in method cannot be unlinked", {
+      reason: "last_sign_in_method",
+    });
+  }
+  await trx.deleteFrom("auth_account").where("id", "=", method.id).execute();
+  const receipt = await audit({
+    action: AUDIT_ACTION.AUTH_ACCOUNT_UNLINKED,
+    objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
+    details: {
+      userId: target.userId,
+      personId: target.personId,
+      userEmail: user.email,
+      providerId: method.provider_id,
+      accountId: method.account_id,
+      by: target.by,
+    },
+  });
+  return { result: { id: method.id, unlinked: true }, audit: receipt };
+}
+
+export async function unlinkSignInMethod(
+  db: DopuskDatabase,
+  actor: UserActor,
+  options: {
+    accountId: string;
+    clock: Clock;
+    correlationId?: string;
+    secretValues?: readonly string[];
+  },
+): Promise<SignInMethodUnlinkResponse> {
+  return auditedTransaction(
+    db,
+    {
+      actor,
+      clock: options.clock,
+      correlationId: options.correlationId,
+      secretValues: options.secretValues,
+    },
+    ({ trx, audit }) =>
+      removeSignInMethod(
+        trx,
+        audit,
+        { userId: actor.userId, personId: actor.personId, by: "self" },
+        options.accountId,
+      ),
+  );
+}
+
+export async function unlinkPersonSignInMethod(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  personId: number,
+  accountId: string,
+  options: {
+    clock: Clock;
+    correlationId?: string;
+    secretValues?: readonly string[];
+  },
+): Promise<SignInMethodUnlinkResponse> {
+  const admin = requireAdmin(actor);
+  return auditedTransaction(
+    db,
+    {
+      actor: admin,
+      clock: options.clock,
+      correlationId: options.correlationId,
+      secretValues: options.secretValues,
+    },
+    async ({ trx, audit }) => {
+      // person -> auth_user -> auth_account, the order sign-in and offboarding take.
+      const id = String(personId);
+      const person = await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "=", id)
+        .forUpdate()
+        .executeTakeFirst();
+      const user = person
+        ? await trx
+            .selectFrom("auth_user")
+            .select("id")
+            .where("person_id", "=", id)
+            .executeTakeFirst()
+        : undefined;
+      if (!person || !user) throw new AppError("not_found", "Person has no sign-in account");
+      return removeSignInMethod(
+        trx,
+        audit,
+        { userId: user.id, personId: Number(person.id), by: "admin" },
+        accountId,
+      );
+    },
+  );
+}
+
+export type SignInMethodLinkRejection =
+  | "membership_required"
+  | "sign_in_blocked"
+  | "person_disabled"
+  | "sign_in_method_in_use";
+
+export interface SignInMethodLinkParams {
+  userId: string;
+  providerId: string;
+  // Known once the provider answered; absent when the link only starts.
+  accountId?: string | null;
+  requiredClaim?: OidcClaimRequirement;
+  idTokenClaims?: Readonly<Record<string, unknown>> | null;
+  clock: Clock;
+}
+
+// Decision for linking a sign-in method to a live session. The session is the proof of who is
+// linking, so no address is compared: the provider's own requirement, the state of the user and
+// the uniqueness of the method decide. Another holder of the external account, or a method of
+// the same provider the user already holds, refuses the link; nothing is moved between users.
+export async function evaluateSignInMethodLink(
+  db: DopuskDatabase,
+  params: SignInMethodLinkParams,
+): Promise<{ allowed: true } | { allowed: false; reason: SignInMethodLinkRejection }> {
+  if (params.requiredClaim && !matchesRequiredClaim(params.idTokenClaims, params.requiredClaim)) {
+    return { allowed: false, reason: "membership_required" };
+  }
+  const user = await db
+    .selectFrom("auth_user")
+    .leftJoin("person", "person.id", "auth_user.person_id")
+    .select(["auth_user.banned", "auth_user.ban_expires", "person.status as person_status"])
+    .where("auth_user.id", "=", params.userId)
+    .executeTakeFirst();
+
+  if (!user || isUserBanned(user.banned, user.ban_expires, params.clock.now())) {
+    return { allowed: false, reason: "sign_in_blocked" };
+  }
+  if (user.person_status === "disabled") {
+    return { allowed: false, reason: "person_disabled" };
+  }
+
+  const accountId = params.accountId?.trim() || null;
+  const held = await db
+    .selectFrom("auth_account")
+    .select("id")
+    .where("provider_id", "=", params.providerId)
+    .where((eb) =>
+      eb.or([
+        eb("user_id", "=", params.userId),
+        ...(accountId ? [eb("account_id", "=", accountId)] : []),
+      ]),
+    )
+    .limit(1)
+    .executeTakeFirst();
+
+  return held ? { allowed: false, reason: "sign_in_method_in_use" } : { allowed: true };
 }

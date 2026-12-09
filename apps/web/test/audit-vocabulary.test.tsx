@@ -61,6 +61,7 @@ const BACKEND_AUDIT_ACTIONS = [
   "admin.login_link_used",
   "admin.login_link_failed",
   "auth_account.linked",
+  "auth_account.unlinked",
   "import.applied",
   "external_account.linked",
   "external_account.unlinked",

@@ -1,6 +1,6 @@
 import type { RejectionReason } from "@dopusk/contract";
 import { getReasonText } from "@dopusk/i18n";
-import { Button, Panel, SignMark, Wordmark } from "@dopusk/ui";
+import { Button, GitCompareIcon, Panel, SignMark, Wordmark } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -290,11 +290,14 @@ export function LoginView({ productName, returnTo, reason, expired = false }: Lo
                       busyLabel={t("common.sending")}
                       onClick={() => handleSignIn(provider.id)}
                     >
+                      {provider.type === "github" ? <GitCompareIcon /> : null}
                       {signInMutation.isError &&
                       !deniedReason &&
                       signInMutation.variables?.providerId === provider.id
                         ? t("auth.retryProvider", { provider: provider.name })
-                        : t("auth.signInProvider", { provider: provider.name })}
+                        : provider.type === "github"
+                          ? t("auth.signInProviderNamed", { provider: provider.name })
+                          : t("auth.signInProvider", { provider: provider.name })}
                     </Button>
                   ))
                 )}

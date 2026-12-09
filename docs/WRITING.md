@@ -352,6 +352,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `owner_or_admin_required` | Available to resource owners and admins only | Same |
 | `session_required` | Available only in a person's session | Same |
 | `current_session` | Use sign out to end the current session | My sessions |
+| `sign_in_method_in_use` | This sign-in method is already in use | My sessions (connect a method), person card, Users and roles |
+| `last_sign_in_method` | Keep at least one sign-in method | My sessions (unlink a method), person card, Users and roles |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |

@@ -276,5 +276,7 @@ export const reason = {
   "reason.auth.merge_owner_request_conflict": "被合并的人员负责的资源正被保留的人员申请",
   "reason.auth.merge_identity_link_untrusted": "合并后将信任一条未经验证的登录账号关联",
   "reason.auth.merge_person_disabled": "两位人员中有一位已停用",
+  "reason.auth.sign_in_method_in_use": "该登录方式已被使用",
+  "reason.auth.last_sign_in_method": "请至少保留一种登录方式",
   "reason.auth.person_merged": "该人员已合并到另一位人员，且无法恢复",
 } as const;

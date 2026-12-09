@@ -450,6 +450,30 @@ describe("check-layers", () => {
     expect(errors.some((e) => e.includes("apps/api/test/api.test.ts"))).toBe(false);
   });
 
+  it("allows fetch only in apps/api/src/auth.ts", () => {
+    const files = baseCleanFiles();
+    files["apps/api/src/auth.ts"] = 'export const r = fetch("https://example.com");\n';
+
+    expect(checkLayers(makeTempTree(files))).toEqual([]);
+  });
+
+  it("rejects fetch outside apps/api/src/auth.ts and other network clients inside it", () => {
+    const files = baseCleanFiles();
+    files["apps/api/src/other.ts"] = 'export const r = fetch("https://example.com");\n';
+    files["apps/api/src/auth.ts"] = [
+      'import { request } from "node:https";',
+      'export const ws = new WebSocket("wss://example.com");',
+      "export const socket = Bun.connect({});",
+      'export const r = fetch("https://example.com");',
+    ].join("\n");
+
+    expect(checkLayers(makeTempTree(files))).toEqual([
+      "apps/api/src/auth.ts: outbound network call is forbidden in @dopusk/api",
+      'apps/api/src/auth.ts: network module "node:https" is forbidden in @dopusk/api',
+      "apps/api/src/other.ts: outbound network call is forbidden in @dopusk/api",
+    ]);
+  });
+
   it("allows ./testing in test files and apps/web/src/mocks/** while rejecting other non-test imports and wrong targets", () => {
     const files = baseCleanFiles();
     files["packages/contract/package.json"] = pkgJson("@dopusk/contract", {
