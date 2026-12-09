@@ -29,5 +29,6 @@ worker:
       mountPath: /etc/ssl/extra
       readOnly: true
     - name: panel-secrets
-      mountPath: /run/dopusk/panel-secrets
+      mountPath: /run/dopusk/panel-secrets/gitlab-admin-token
+      subPath: gitlab-admin-token
       readOnly: true
