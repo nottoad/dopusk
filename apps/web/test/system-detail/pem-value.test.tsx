@@ -143,7 +143,7 @@ describe("PemValue", () => {
     );
 
     expect(await screen.findByText("NL, Example, dopusk-worker.example.com")).toBeTruthy();
-    expect(screen.getByText(FINGERPRINT_PATTERN)).toBeTruthy();
+    expect(await screen.findByText(FINGERPRINT_PATTERN)).toBeTruthy();
   });
 
   it("reads a date before 1950 and refuses an impossible one", async () => {
