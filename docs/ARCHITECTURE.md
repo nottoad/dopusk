@@ -105,6 +105,7 @@ The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`
 - [`028_admin_login_tokens.ts`](../packages/db/src/migrations/028_admin_login_tokens.ts) adds `admin_login_token` for CLI-issued, short-lived, single-use break-glass administrator sign-in links stored only as SHA-256 hashes.
 - [`029_applications.ts`](../packages/db/src/migrations/029_applications.ts) adds the `application` directory and the nullable `entitlement.application_id` with `ON DELETE SET NULL` and a partial index.
 - [`030_panel_systems.ts`](../packages/db/src/migrations/030_panel_systems.ts) adds `target_system.source` (`config` or `panel`), the panel lifecycle columns (`panel_status`, `reconcile_ceiling`, `panel_connection_json`, `panel_scope_json`, `panel_secret_refs_json`, `last_checked_at`, `last_check_ok`) and the constraints that keep a configuration row free of panel fields and a panel row within the limits of [ADR-0016](adr/0016-panel-systems.md).
+- [`031_recertification.ts`](../packages/db/src/migrations/031_recertification.ts) adds `recertification_campaign` and `recertification_item`: a campaign owns the snapshot items of its scope, and one grant appears at most once per campaign.
 
 Assign each new migration its number when merging it into the delivery branch. Leave gaps below the latest applied migration unused.
 
@@ -118,6 +119,7 @@ Assign each new migration its number when merging it into the delivery branch. L
 | **VPN devices** | `vpn_device` | Each device belongs to one grant for one endpoint. Rows hold public credentials, addresses, certificate metadata, `origin` (`browser`, `own_key`, `emailed`, `imported`), and delivery and revocation timestamps. Addresses and public keys are unique among active devices on an endpoint. Certificate issuer and serial pairs are unique across device history. |
 | **VPN profile pickup** | `vpn_profile_pickup` | The `UNLOGGED` table defines one row per device, with a recipient, sealed profile remainder, and expiry for one-time browser pickup. |
 | **Snapshot, Drift & Outbox** | `external_object`, `reconcile_run`, `drift_event`, `notification`, `outbox_task` | `external_object` caches `group`, `role`, `account`, and `membership` snapshots. `reconcile_run` records effective system `ceiling` and counts, including `object_found` and `account_found`. `drift_event` stores `details` and `last_error` (with nullable `entitlement_id` for `account` rows) and enforces at most one open `extra` per `(entitlement_id, external_account_id)`, one open `missing` per `grant_id`, one open `object` per entitlement, and one open `account` per `external_account_id`. Object drift has no account or grant and records `group_missing` or `roles.missing` and `roles.extra`. `notification` enforces unique `dedupe_key`. `outbox_task` accepts `sync_grant`, `issue_vpn_profile`, `ensure_account`, `disable_account`, `enable_account`, `issue_ssh_certificate`, `apply_entitlement`, `refresh_snapshot`, `check_connection`, `notify`, and `resolve_drift`, with partial uniqueness on `idempotency_key` where `status = 'queued'`. |
+| **Recertification** | `recertification_campaign`, `recertification_item` | `recertification_campaign` stores a `title`, the scope (`scope_kind` `all`, `system` or `entitlement`, with the matching `system_id` or `entitlement_id` and no other), `status` (`open`, `completed`, `cancelled`), `due_at`, and the person who opened it (`NULL` for the periodic campaign of the worker); a check ties each status to its closing timestamp. `recertification_item` is the snapshot of one active grant: `campaign_id`, `grant_id`, `person_id` and `entitlement_id`, unique per `(campaign_id, grant_id)`, with `status` (`pending`, `confirmed`, `revoked`, `skipped`). A decider and the decision time are set exactly for decided items, and a note only for `confirmed` and `revoked`. Items are deleted with their campaign. |
 | **Audit** | `audit_event` | Append-only log (`actor_kind`: `user`, `system`, `agent`, `action`, `object_type`, `object_id`, `correlation_id`, `details`). No foreign keys so history outlives deleted rows. |
 
 WireGuard and AmneziaWG profiles are issued by email or prepared for browser pickup through the API. Their devices require a public key and tunnel address. The schema accepts `emailed`, `imported`, and `browser` as peer device origins. Every WireGuard and AmneziaWG device uses a preshared key (PSK). For browser delivery, PostgreSQL holds the PSK inside the sealed profile remainder in `vpn_profile_pickup`. Active imported OpenVPN devices require the certificate serial, expiration, and issuer. They can omit the public key and certificate PEM. Device writers derive the holder, system, and endpoint from the grant and its entitlement.
@@ -127,6 +129,8 @@ Resource links resolve when core reads a catalog card or a person's own grants. 
 An application of the directory groups access items for display and filters only: it has no owners and takes no part in approval. Catalog lists and cards carry the application of an access item, and both catalog lists accept `applicationId`. An administrator manages the directory and links access items one by one or in bulk ([API.md](API.md#applications)); every change writes one audit event, and linking or unlinking raises the revision of each affected access item. Assignment locks the application row (`FOR KEY SHARE`) and then the access item rows in ID order; deleting an application takes the same order, so the two wait for each other instead of deadlocking, and the foreign key detaches the access items. An imported group can be matched to one application by its name and path: the whole name or the last path segment equal to the slug or name of one application, the application part of an `<application>-<role>` name with a role from the role dictionary, or the parent path segment.
 
 For standard access, when an entitlement has active `entitlement_owner` rows, only eligible item owners enter its primary owner pool (`system_owner` rows are not included in the primary pool); when an entitlement has no active `entitlement_owner` rows, eligible `system_owner` rows form its primary owner pool. Whenever no primary item owner is eligible (unavailable or excluded), the owner pool falls back to eligible `system_owner` rows and then to eligible admins (recording `escalationReason: "no_other_owner"` in owner-only and owner-then-admin modes). In owner-or-admin mode, the pool combines effective owners (primary, or fallback system owners when all primary item owners are excluded) with eligible admins. In owner-only mode, both step 1 and step 2 follow the same primary -> system owner -> admin fallback chain. In owner-then-admin mode, step 1 follows that chain and step 2 is admins only. The author, beneficiary and previous approvers are excluded from every pool, while system owners retain read/oversight visibility over items and requests of their system. Privileged access increases remain admin-only, and a two-step item requires different approvers. An owner's downgrade or revocation of a co-owner's access has one step with a third owner or an admin. The holder and applicant are excluded. The decision audit records the escalation reason.
+
+Recertification asks the owners of access to confirm or revoke it. An administrator opens a campaign over everything, one system or one catalog item, and the worker opens one over everything every `recertificationPeriodDays` days when the setting `recertificationEnabled` is on (it is off by default). Opening a campaign snapshots the active grants of its scope as items in one transaction with its audit event. Who may decide an item follows the owner pool of standard access: the item owners other than the holder, the system owners when the item has no other owner, and an admin for every item except their own access; nobody decides their own access. These rights are checked before the state of the item, so a caller without them learns nothing about it. A revocation moves the grant to `revoking` with reason `manual` and queues `sync_grant` in the decision transaction, the same path as a manual revocation. A non-admin owner cannot revoke a co-owner's access this way; the peer revocation request keeps its third-owner step ([API.md](API.md#recertification)).
 
 ---
 
@@ -208,6 +212,31 @@ stateDiagram-v2
     revoked --> [*]
 ```
 
+### Recertification Campaign (`recertification_campaign.status`) and Item (`recertification_item.status`)
+
+A campaign is `open` until its last `pending` item is decided (`completed`) or an admin cancels it (`cancelled`). A scope without active grants yields a campaign that is `completed` at once. Cancelling turns the `pending` items into `skipped` and leaves decided items as they are. An item is `confirmed` or `revoked` by its decider; a pending item whose grant is no longer active or has expired becomes `skipped` with no decider and no event.
+
+```mermaid
+stateDiagram-v2
+    [*] --> open : campaign created over a snapshot of active grants
+    [*] --> completed : scope has no active grants
+    open --> completed : last pending item decided or skipped
+    open --> cancelled : admin cancelled
+    completed --> [*]
+    cancelled --> [*]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> confirmed : owner or admin confirmed / grant stays active
+    pending --> revoked : owner or admin revoked / grant revoking, queue sync_grant
+    pending --> skipped : grant no longer active, or campaign cancelled
+    confirmed --> [*]
+    revoked --> [*]
+    skipped --> [*]
+```
+
 ---
 
 ## 4. Reliability Guarantees
@@ -218,6 +247,7 @@ stateDiagram-v2
 - When a grant becomes `revoked`, the same transaction stamps its active devices with the grant's `revoked_at`. This includes local closure on expiry in `observe` and `off`. Previously revoked devices retain their original timestamps.
 - **Retries and error classification.** `retryable` connector errors retry with exponential backoff (up to 10 retries, `outbox.retryLimit`; delay from 30s to 10m, `outbox.retryDelay` and `outbox.retryDelayMax`) before marking `failed` and notifying admins; `permanent` errors fail immediately without retries.
 - **Strict expiry.** Scheduled expiry checks run every 5 minutes (configurable). Expiry revokes membership through the connector only in effective `enforce` mode. In `observe` and `off`, dopusk closes expired grants locally. The same rule applies when a pending grant expires before sync or a queued expiry revocation executes. In `observe`, the next reconciliation reports any remaining membership as extra access. In `off`, reconciliation is disabled for the entitlement. Perpetual grants (`expires_at IS NULL`) are revoked only manually, by holder `giveUp`, or by offboarding (reconciliation never revokes grants in `dopusk`).
+- **One periodic campaign.** The daily `recertification.check` schedule takes an advisory lock, reads the settings and opens a campaign over everything only when none is `open` and none was created within `recertificationPeriodDays`, so two workers running the check together open one campaign. The campaign, its items and its `recertification.campaign_created` event (actor `system`) commit in one transaction. Campaign completion, cancellation and each decision write their own audit event in the transaction of the change.
 - **At-least-once email and deduped notifications.** `notification.dedupe_key` prevents duplicate notifications after restarts. When `notify.email.enabled` is true, participant emails are written in the same transaction as the domain change and sent by `worker`: people without an email or not `active` receive none, shared lowercase mailboxes collapse to one email, panel visibility (`canPersonSee`) is re-checked at send time, and SMTP delivery is at-least-once (preserving `Message-ID` on crash recovery). SMTP `4xx`/network/timeout errors retry; `5xx`/auth errors fail as `permanent`, recording only the error class and reply code (never raw server responses).
   - `request.submitted` -> `author` only (email-only event; never sent to a channel)
   - `vpn.device_created` -> `holder` only (email-only event)
