@@ -1,0 +1,21 @@
+export const nav = {
+  // Shell & navigation
+  "nav.primaryAria": "主要ナビゲーション",
+  "nav.home": "ホーム",
+  "nav.myAccess": "マイアクセス",
+  "nav.catalog": "カタログ",
+  "nav.requests": "申請",
+  "nav.people": "メンバー",
+  "nav.group.owners": "オーナー向け",
+  "nav.approvals": "承認",
+  "nav.group.admin": "管理",
+  "nav.setup": "初期設定",
+  "nav.onboarding": "オンボーディング",
+  "nav.reconciliation": "リコンサイル",
+  "nav.auditLog": "監査ログ",
+  "nav.catalogAdmin": "カタログ管理",
+  "nav.usersRoles": "ユーザーとロール",
+  "nav.systems": "システム",
+  "nav.settings": "設定",
+  "nav.metrics": "メトリクス",
+} as const;
