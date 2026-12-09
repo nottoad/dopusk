@@ -1,3 +1,7 @@
+---
+title: "dopusk: документация"
+---
+
 [English](../index.md) | Русский | [简体中文](../zh/index.md) | [日本語](../ja/index.md)
 
 # Документация dopusk
@@ -48,4 +52,4 @@
 
 Сайт документации `https://docs.dopusk.dev` описан в [`docs/docs.json`](https://github.com/nottoad/dopusk/blob/main/docs/docs.json) (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) и [AGENTS.md](https://github.com/nottoad/dopusk/blob/main/AGENTS.md) (англ.).
 
-[//]: # (dopusk-en-source: 9efff8a9d21df7cb471c52fa8afb428e99ebef40e86fa59368d60393604a35ed)
+[//]: # (dopusk-en-source: 6f0776334f33f3713e4db12a3567a152e153bec92b7b435756080d40fad9cec1)

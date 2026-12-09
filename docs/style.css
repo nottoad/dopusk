@@ -1,0 +1,79 @@
+/* Product look for the documentation site (Mintlify).
+   The values below are copies of packages/ui/src/styles/tokens.css and fonts.css:
+   same names, same hex values, same IBM Plex files (see docs/fonts/LICENSE.txt).
+   Mintlify serves only docs/, so the tokens cannot be imported from the package. */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/IBMPlexMono-Regular.woff2") format("woff2");
+}
+
+:root {
+  --sunken: #ece8df;
+  --ink: #111113;
+  --ink2: #2f2d2a;
+  --line: #e2ddd3;
+  --fm: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  /* Mintlify takes the code font from this variable. */
+  --font-paper-mono: var(--fm);
+}
+
+html.dark {
+  --sunken: #323130;
+  --ink: #f0ede8;
+  --ink2: #d8d3cc;
+  --line: #45423f;
+}
+
+#page-title,
+#content-area :is(h1, h2, h3, h4, h5, h6),
+#content-area th {
+  color: var(--ink);
+}
+
+#content-area :is(p, li, td) {
+  color: var(--ink2);
+}
+
+#content-area :is(th, td) {
+  border-color: var(--line);
+}
+
+#content-area :not(pre) > code {
+  background-color: var(--sunken);
+}

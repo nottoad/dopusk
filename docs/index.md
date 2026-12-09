@@ -1,3 +1,7 @@
+---
+title: "dopusk documentation"
+---
+
 # dopusk Documentation
 
 Documentation map by audience: users and resource owners, administrators and operators, and contributors.
