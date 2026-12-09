@@ -1,0 +1,22 @@
+export const coverage = {
+  "coverage.grantedVia": "「{name}」経由で付与済み",
+  "coverage.alsoVia": "「{name}」経由でも付与済み",
+  "coverage.until": "{label} · {date}まで",
+  "coverage.level": "{label} · {level}",
+  "coverage.source.structure": "GitLabの継承",
+  "coverage.source.name": "命名パターンから推定",
+  "coverage.source.admin": "管理者が設定",
+  "coverage.inheritedHint": "別の付与にするには、{level}以上を選択してください。",
+  "coverage.justificationRequired":
+    "既に包含されているアクセスを申請するには、申請理由を入力してください。",
+  "coverage.links": "包含関係",
+  "coverage.includes": "包含する項目",
+  "coverage.includedIn": "包含される項目",
+  "coverage.removed": "手動で削除済み",
+  "coverage.removeLink": "{name}へのリンクを削除",
+  "coverage.restoreLink": "復元",
+  "coverage.restoreLinkAria": "{name}へのリンクを復元",
+  "coverage.addLink": "包含関係を追加",
+  "coverage.selectLink": "包含するアクセス",
+  "coverage.noCandidates": "このシステムで追加できる他のアクセス項目はありません。",
+} as const;
