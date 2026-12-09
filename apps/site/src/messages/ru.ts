@@ -6,6 +6,7 @@ export const ru = {
   ogLocale: "ru_RU",
   ogImage: "og-ru.png",
   languageName: "Русский",
+  languageLabel: "Язык",
   meta: {
     title: "dopusk\u00a0— self-hosted управление доступами (open source IGA)",
     description:
@@ -21,6 +22,7 @@ export const ru = {
     runs: "Архитектура",
     install: "Установка",
     setup: "Настройка",
+    docs: "Документация",
     star: "Поставить звезду на\u00a0GitHub",
   },
   hero: {

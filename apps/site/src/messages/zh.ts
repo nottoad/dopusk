@@ -6,6 +6,7 @@ export const zh = {
   ogLocale: "zh_CN",
   ogImage: "og.png",
   languageName: "简体中文",
+  languageLabel: "语言",
   meta: {
     title: "dopusk — 自托管权限生命周期管理（开源 IGA）",
     description:
@@ -21,6 +22,7 @@ export const zh = {
     runs: "架构",
     install: "安装",
     setup: "初始化",
+    docs: "文档",
     star: "GitHub Star",
   },
   hero: {

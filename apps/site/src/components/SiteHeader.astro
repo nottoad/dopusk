@@ -1,7 +1,7 @@
 ---
 import { LOCALES } from "../messages/locales.ts";
 import type { Messages } from "../messages/types.ts";
-import { REPO_URL } from "../site.ts";
+import { DOCS_URL, REPO_URL } from "../site.ts";
 import Icon from "./Icon.astro";
 import Wordmark from "./Wordmark.astro";
 
@@ -30,18 +30,28 @@ const themes = ["system", "light", "dark"] as const;
       {nav.map(([id, label]) => <a href={`#${id}`}>{label}</a>)}
     </nav>
     <div class="site-acts">
-      <div class="site-langs">
-        <Icon name="globe" />
-        {alternates.map((locale, index) => (
-          <>
-            {index > 0 && <span class="site-lang-sep" aria-hidden="true">·</span>}
-            <a class="site-lang" href={locale.path} hreflang={locale.locale} lang={locale.locale}>{locale.languageName}</a>
-          </>
+      <noscript>
+        <div class="site-langs">
+          <Icon name="globe" />
+          {alternates.map((locale, index) => (
+            <>
+              {index > 0 && <span class="site-lang-sep" aria-hidden="true">·</span>}
+              <a class="site-lang" href={locale.path} hreflang={locale.locale} lang={locale.locale}>{locale.languageName}</a>
+            </>
+          ))}
+        </div>
+      </noscript>
+      <select id="site-lang" class="site-theme" aria-label={m.languageLabel} autocomplete="off" hidden>
+        {LOCALES.map((locale) => (
+          <option value={locale.path} lang={locale.locale} selected={locale.locale === m.locale}>
+            {locale.languageName}
+          </option>
         ))}
-      </div>
+      </select>
       <select id="site-theme" class="site-theme" aria-label={m.theme.label} autocomplete="off" hidden>
         {themes.map((theme) => <option value={theme}>{m.theme[theme]}</option>)}
       </select>
+      <a class="btn s" href={DOCS_URL}>{m.nav.docs}</a>
       <a class="btn s" href={REPO_URL}><Icon name="star" size={14} />{" "}{m.nav.star}</a>
     </div>
   </div>

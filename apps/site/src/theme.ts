@@ -20,6 +20,22 @@ export const themeScript = `(() => {
   restore();
 
   document.addEventListener("DOMContentLoaded", () => {
+    const lang = document.getElementById("site-lang");
+    if (lang) {
+      const selected = lang.querySelector("option[selected]");
+      const current = selected ? selected.getAttribute("value") || "" : lang.value;
+      if (current) lang.value = current;
+      window.addEventListener("pageshow", () => {
+        if (current) lang.value = current;
+      });
+      lang.addEventListener("change", () => {
+        if (lang.value && lang.value !== current) {
+          window.location.assign(lang.value);
+        }
+      });
+      lang.hidden = false;
+    }
+
     const select = document.getElementById("site-theme");
     window.addEventListener("pageshow", () => {
       restore();
