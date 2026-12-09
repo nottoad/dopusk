@@ -40,6 +40,8 @@ import {
   personMergePreviewResponseSchema,
   ROUTES,
   type RouteKey,
+  recertificationCampaignsResponseSchema,
+  recertificationTasksResponseSchema,
   reconcileRunsResponseSchema,
   reconcileSummaryResponseSchema,
   requestDetailSchema,
@@ -123,6 +125,8 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "setup.get": setupStateResponseSchema,
   "audit.list": auditListResponseSchema,
   "metrics.report": metricsReportResponseSchema,
+  "recertificationTasks.list": recertificationTasksResponseSchema,
+  "recertificationCampaigns.list": recertificationCampaignsResponseSchema,
 };
 
 const TASK_ID = 901;

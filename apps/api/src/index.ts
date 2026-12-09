@@ -69,6 +69,7 @@ import { createOffboardingHandlers } from "./offboarding";
 import { createOnboardingHandlers } from "./onboarding";
 import { createPanelSystemHandlers, panelSystemsSettings } from "./panel-systems";
 import { createPeopleHandlers, createPeopleReadHandlers } from "./people";
+import { createRecertificationHandlers } from "./recertification";
 import { createRequestHandlers } from "./requests";
 import { createAdminUserHandlers } from "./roles";
 import { createSettingsHandlers } from "./settings";
@@ -648,6 +649,15 @@ export function createApp(deps: ApiDeps): ApiApp {
       outbox,
     }),
     ...grantHandlers,
+    ...createRecertificationHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      resolveRequestActor,
+      secretValues,
+      boss,
+      bossReady,
+    }),
     ...extensionHandlers,
     ...offboardingHandlers,
     ...createAdminUserHandlers({

@@ -55,6 +55,8 @@ import type {
   PersonMergePreviewResponse,
   PersonSummary,
   ReadonlyConfigSummary,
+  RecertificationCampaign,
+  RecertificationItem,
   ReconcileRun,
   ReconcileSummaryResponse,
   RejectionReason,
@@ -1150,6 +1152,9 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     extensionWindowDays: 14,
     defaultLanguage: "en",
     telemetry: { enabled: true },
+    recertificationEnabled: false,
+    recertificationPeriodDays: 90,
+    recertificationDueDays: 14,
     ...overrides,
   };
 }
@@ -1338,6 +1343,45 @@ export function createErrorEnvelope(
     code,
     message: code === "internal" ? "Internal server error" : `Mock ${code} error`,
     ...(reason ? { details: { reason } } : {}),
+    ...overrides,
+  };
+}
+
+export function createRecertificationCampaign(
+  overrides: Partial<RecertificationCampaign> = {},
+): RecertificationCampaign {
+  return {
+    id: 71,
+    title: "Quarterly access review",
+    scope: { kind: "all" },
+    status: "open",
+    dueAt: "2026-12-11T12:40:00Z",
+    createdBy: { id: 2, login: "oleg.kuznetsov", fullName: "Oleg Kuznetsov" },
+    createdAt: MOCK_NOW,
+    counts: { total: 12, pending: 9, confirmed: 2, revoked: 1, skipped: 0 },
+    ...overrides,
+  };
+}
+
+export function createRecertificationItem(
+  overrides: Partial<RecertificationItem> = {},
+): RecertificationItem {
+  return {
+    id: 801,
+    campaignId: 71,
+    campaignTitle: "Quarterly access review",
+    campaignDueAt: "2026-12-11T12:40:00Z",
+    status: "pending",
+    grant: {
+      id: 101,
+      status: "active",
+      level: "developer",
+      validFrom: "2026-09-01T09:00:00Z",
+    },
+    person: createPersonSummary(),
+    entitlement: { id: 10, code: "grafana-editor", name: "Grafana Editor" },
+    system: { id: 1, ...createSystemSummaryRef() },
+    createdAt: MOCK_NOW,
     ...overrides,
   };
 }

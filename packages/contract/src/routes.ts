@@ -336,6 +336,36 @@ export const ROUTES = {
     access: "approver",
     caller: "current step approver (not author, not beneficiary, not prior step)",
   },
+  "recertificationTasks.list": {
+    method: "GET",
+    path: "/api/recertification/tasks",
+    access: "authenticated",
+    caller: "all",
+  },
+  "recertificationItems.decide": {
+    method: "POST",
+    path: "/api/recertification/items/:id/decide",
+    access: "owner_or_admin",
+    caller: "owner, admin",
+  },
+  "recertificationCampaigns.list": {
+    method: "GET",
+    path: "/api/recertification/campaigns",
+    access: "admin",
+    caller: "admin",
+  },
+  "recertificationCampaigns.create": {
+    method: "POST",
+    path: "/api/recertification/campaigns",
+    access: "admin",
+    caller: "admin",
+  },
+  "recertificationCampaigns.cancel": {
+    method: "POST",
+    path: "/api/recertification/campaigns/:id/cancel",
+    access: "admin",
+    caller: "admin",
+  },
 
   "grants.mine": {
     method: "GET",

@@ -25,6 +25,7 @@ import {
   catalogTagsResponseSchema,
   completeSetupResponseSchema,
   connectSignInMethodResponseSchema,
+  decideRecertificationItemResponseSchema,
   deleteApplicationResponseSchema,
   deleteEntitlementResponseSchema,
   driftAcceptResponseSchema,
@@ -60,6 +61,9 @@ import {
   ROUTES,
   type RouteKey,
   reactivatePersonResponseSchema,
+  recertificationCampaignSchema,
+  recertificationCampaignsResponseSchema,
+  recertificationTasksResponseSchema,
   reconcileRunsResponseSchema,
   reconcileSummaryResponseSchema,
   redeemLoginLinkResponseSchema,
@@ -149,6 +153,11 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "approvals.list": { status: 200, schema: approvalsListResponseSchema },
   "approvals.decided": { status: 200, schema: approvalsDecidedResponseSchema },
   "requestItems.decision": { status: 200, schema: itemDecisionResponseSchema },
+  "recertificationTasks.list": { status: 200, schema: recertificationTasksResponseSchema },
+  "recertificationItems.decide": { status: 200, schema: decideRecertificationItemResponseSchema },
+  "recertificationCampaigns.list": { status: 200, schema: recertificationCampaignsResponseSchema },
+  "recertificationCampaigns.create": { status: 201, schema: recertificationCampaignSchema },
+  "recertificationCampaigns.cancel": { status: 200, schema: recertificationCampaignSchema },
   "grants.mine": { status: 200, schema: grantsMineResponseSchema },
   "grants.revoke": { status: 200, schema: revokeGrantResponseSchema },
   "grants.changeLevel": { status: 201, schema: requestDetailSchema },
@@ -293,6 +302,10 @@ function defaultBody(method: string, path: string): unknown {
       return {};
     case "/api/request-items/:id/decision":
       return { decision: "approved" };
+    case "/api/recertification/items/:id/decide":
+      return { action: "confirm" };
+    case "/api/recertification/campaigns":
+      return { title: "Quarterly access review", scope: { kind: "all" } };
     case "/api/grants/:id/extend":
       return { requestedUntil: "2027-02-25T00:00:00Z" };
     case "/api/admin/people/:id":
