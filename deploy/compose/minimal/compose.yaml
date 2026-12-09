@@ -106,7 +106,8 @@ services:
       DOPUSK_WORKER_PORT: "3001"
       DOPUSK_DATABASE_URL: postgres://dopusk_app:${DOPUSK_DB_APP_PASSWORD:?}@postgres:5432/dopusk
       DOPUSK_KEYCLOAK_CLIENT_SECRET: ${DOPUSK_KEYCLOAK_CLIENT_SECRET:?}
-      GITLAB_ADMIN_TOKEN: ${GITLAB_ADMIN_TOKEN:?}
+      # Optional: only a gitlab system in config.yaml needs it, and worker refuses to start without it.
+      GITLAB_ADMIN_TOKEN: ${GITLAB_ADMIN_TOKEN:-}
     configs:
       - source: dopusk-config
         target: /etc/dopusk/config.yaml

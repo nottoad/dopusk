@@ -21,10 +21,12 @@ systems:
       clientId: dopusk-service
     secrets:
       clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
-  - code: gitlab
-    name: GitLab
-    type: gitlab
-    connection:
-      baseUrl: https://git.example.com
-    secrets:
-      tokenEnv: GITLAB_ADMIN_TOKEN
+  # GitLab is optional. To connect it, uncomment this block, set its URL and add
+  # GITLAB_ADMIN_TOKEN to .env: see "Add GitLab" in README.md.
+  # - code: gitlab
+  #   name: GitLab
+  #   type: gitlab
+  #   connection:
+  #     baseUrl: https://git.example.com
+  #   secrets:
+  #     tokenEnv: GITLAB_ADMIN_TOKEN

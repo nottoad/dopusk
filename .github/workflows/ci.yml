@@ -315,6 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           # CI-only values: the committed example keeps placeholders and no secret.
+          # GitLab is optional: GITLAB_ADMIN_TOKEN stays out of the file, so every check below runs without it.
           ENV_FILE="${RUNNER_TEMP}/compose-minimal.env"
           cat > "${ENV_FILE}" <<'EOF'
           DOPUSK_VERSION=ci
@@ -322,7 +323,6 @@ jobs:
           DOPUSK_AUTH_SECRET=ci-session-secret
           DOPUSK_OIDC_CLIENT_SECRET=ci-oidc-secret
           DOPUSK_KEYCLOAK_CLIENT_SECRET=ci-keycloak-secret
-          GITLAB_ADMIN_TOKEN=ci-gitlab-token
           DOPUSK_DB_OWNER_PASSWORD=ci-owner-password
           DOPUSK_DB_APP_PASSWORD=ci-app-password
           EOF
@@ -370,6 +370,17 @@ jobs:
               if (got.join(",") !== want.join(",")) {
                 throw new Error(name + " must have exactly [" + want.join(", ") + "], got [" + got.join(", ") + "]");
               }
+            }
+          '
+
+          # With GitLab, the token reaches worker alone and keeps its value.
+          GITLAB_ENV_FILE="${RUNNER_TEMP}/compose-minimal-gitlab.env"
+          { cat "${ENV_FILE}"; echo "GITLAB_ADMIN_TOKEN=ci-gitlab-token"; } > "${GITLAB_ENV_FILE}"
+          docker compose --env-file "${GITLAB_ENV_FILE}" config --format json | bun -e '
+            const services = JSON.parse(await Bun.stdin.text()).services;
+            const holders = Object.entries(services).filter(([, service]) => "GITLAB_ADMIN_TOKEN" in service.environment);
+            if (holders.length !== 1 || holders[0][0] !== "worker" || holders[0][1].environment.GITLAB_ADMIN_TOKEN !== "ci-gitlab-token") {
+              throw new Error("GITLAB_ADMIN_TOKEN must reach worker alone with its value, got " + holders.map(([name]) => name).join(", "));
             }
           '
 
