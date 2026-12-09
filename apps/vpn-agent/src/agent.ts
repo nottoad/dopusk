@@ -612,6 +612,14 @@ export function createAgent(
             publicKey,
             reason: `not present on interface "${endpoint.interface}"`,
           });
+        } else if (
+          peer.presharedKey === undefined &&
+          membersByAccount.get(account)?.get(publicKey)?.presharedKey !== undefined
+        ) {
+          rejectedPeers.push({
+            publicKey,
+            reason: "recorded with a preshared key that is missing on the interface",
+          });
         } else if (!address) {
           rejectedPeers.push({
             publicKey,

@@ -368,7 +368,7 @@ describe("VPN tunnel agent", () => {
       expect(f.peers.get(fresh.publicKey)?.presharedKey === fresh.presharedKey).toBe(true);
       expect(f.peers.get(legacy.publicKey)?.presharedKey).toBeUndefined();
 
-      // Re-issuing the legacy device replaces it with one that has a fresh PSK.
+      // Once the holder revokes the legacy device, the set sent to the agent omits it and the re-issued device keeps its own fresh PSK.
       const reissued = peer("192.0.2.12");
       await expect(
         f.agent.replace("wg", "alice", {
@@ -378,6 +378,29 @@ describe("VPN tunnel agent", () => {
       ).resolves.toEqual({ result: "changed" });
       expect(f.peers.has(legacy.publicKey)).toBe(false);
       expect(f.peers.get(reissued.publicKey)?.presharedKey === reissued.presharedKey).toBe(true);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("keeps a recorded legacy peer without a PSK in state when an operator adds one on the interface", async () => {
+    const f = await fixture();
+    try {
+      const legacy = legacyPeer(f, "192.0.2.10");
+      await f.agent.importTunnelPeers("wg", { peersContent: `alice,${legacy.publicKey}\n` });
+      const stateBefore = await readFile(f.stateFile, "utf8");
+      f.peers.set(legacy.publicKey, {
+        publicKey: legacy.publicKey,
+        allowedIps: [`${legacy.address}/32`],
+        presharedKey: key(),
+      });
+      f.calls.length = 0;
+
+      await expect(
+        f.agent.replace("wg", "alice", { credentials: [legacy], preservePublicKeys: [] }),
+      ).resolves.toEqual({ result: "already" });
+      expect(f.setCalls()).toEqual([]);
+      expect(await readFile(f.stateFile, "utf8")).toBe(stateBefore);
     } finally {
       await f.close();
     }

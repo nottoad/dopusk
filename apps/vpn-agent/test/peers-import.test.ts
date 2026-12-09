@@ -580,6 +580,43 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
     }
   });
 
+  test("refuses a peer recorded with a preshared key that the interface no longer shows", async () => {
+    const f = await setup("readOnly");
+    try {
+      const device = live(f, "192.0.2.10");
+      await f.run(`alice,${device.publicKey}\n`);
+      const before = await readState(f.stateFile);
+      f.peers.set(device.publicKey, {
+        publicKey: device.publicKey,
+        allowedIps: [`${device.address}/32`],
+      });
+
+      await refuse(
+        f,
+        `alice,${device.publicKey}\n`,
+        "wg: managed=1 unmanaged=0 rejected=1 withoutPsk=0",
+        `  ${device.publicKey}: recorded with a preshared key that is missing on the interface`,
+      );
+      expect(await readState(f.stateFile)).toBe(before);
+
+      // A PSK changed on the interface still replaces the recorded one.
+      const rotated = key();
+      f.peers.set(device.publicKey, {
+        publicKey: device.publicKey,
+        allowedIps: [`${device.address}/32`],
+        presharedKey: rotated,
+      });
+      expect(await f.run(`alice,${device.publicKey}\n`)).toEqual({
+        lines: ["wg: managed=1 unmanaged=0 rejected=0 withoutPsk=0"],
+        logs: [],
+        failure: undefined,
+      });
+      expect(await readState(f.stateFile)).toContain(rotated);
+    } finally {
+      await f.close();
+    }
+  });
+
   test("refuses a preshared key shared with an adopted or previously imported peer", async () => {
     const f = await setup("readOnly");
     try {
