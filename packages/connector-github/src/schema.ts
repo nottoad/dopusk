@@ -70,9 +70,11 @@ export const githubExternalRefSchema = z
 export type GitHubExternalRef = z.output<typeof githubExternalRefSchema>;
 
 const idSchema = z.number().int().positive();
+// z.url reports an unparseable value, and the refinement still runs on it: it inspects only a URL
+// that parses.
 const baseUrlSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
-  const url = new URL(value);
-  return !url.username && !url.password && !url.search && !url.hash;
+  const url = URL.parse(value);
+  return url === null || (!url.username && !url.password && !url.search && !url.hash);
 }, "Expected a GitHub API URL without credentials, query, or fragment");
 const accountKey = z.string().trim().min(1).toLowerCase();
 

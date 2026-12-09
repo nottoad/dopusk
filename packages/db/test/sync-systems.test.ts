@@ -67,6 +67,49 @@ describe("syncTargetSystems", () => {
     expect(afterRename.icon_at?.toISOString()).toBe(savedAt.toISOString());
   });
 
+  it("lets the configuration take over the row of a panel system that shares its code", async () => {
+    await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "takeover",
+        name: "Panel GitLab",
+        connector_type: "gitlab",
+        mark: 5,
+        source: "panel",
+        panel_status: "enabled",
+        reconcile_ceiling: "observe",
+        panel_connection_json: { baseUrl: "https://gitlab.example.com" },
+        panel_scope_json: { groups: ["platform"] },
+        panel_secret_refs_json: { tokenEnv: "panel-gitlab.token" },
+        last_checked_at: new Date("2026-11-29T10:00:00.000Z"),
+        last_check_ok: true,
+      })
+      .execute();
+
+    // A configuration-only type is accepted because the row is no longer a panel system.
+    await syncTargetSystems(tdb.ownerDb, [makeSystem("takeover", "Configured IdP", "keycloak")]);
+
+    const row = await tdb.ownerDb
+      .selectFrom("target_system")
+      .selectAll()
+      .where("code", "=", "takeover")
+      .executeTakeFirstOrThrow();
+    expect(row).toMatchObject({
+      code: "takeover",
+      name: "Configured IdP",
+      connector_type: "keycloak",
+      mark: 5,
+      source: "config",
+      panel_status: null,
+      reconcile_ceiling: null,
+      panel_connection_json: null,
+      panel_scope_json: null,
+      panel_secret_refs_json: null,
+      last_checked_at: null,
+      last_check_ok: null,
+    });
+  });
+
   it("stores explicit mark indexes even when colliding and keeps auto-picked marks stable across renames", async () => {
     await syncTargetSystems(tdb.ownerDb, [
       makeSystem("exp-a", "Explicit Alpha", "gitlab", 3),

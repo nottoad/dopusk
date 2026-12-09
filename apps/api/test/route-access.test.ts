@@ -186,6 +186,11 @@ systems:
           routes: [198.51.100.0/24]
     secrets:
       agentClientKeyEnv: VPN_ROUTES_MTLS_KEY
+panelSystems:
+  enabled: true
+  secretsDir: /run/dopusk/panel-secrets
+  allowedHosts:
+    - gitlab.example.com
 notify:
   channels:
     - name: test-log
@@ -826,6 +831,27 @@ describe("Route access matrix over the contract", () => {
       .executeTakeFirstOrThrow();
     ids.taskEmp = task.id;
 
+    // A checked panel system: the enable and disable probes succeed in any order.
+    const panel = await db
+      .insertInto("target_system")
+      .values({
+        code: "routes-panel",
+        name: "Routes panel",
+        connector_type: "gitlab",
+        mark: 2,
+        source: "panel",
+        panel_status: "enabled",
+        reconcile_ceiling: "observe",
+        panel_connection_json: { baseUrl: "https://gitlab.example.com" },
+        panel_scope_json: null,
+        panel_secret_refs_json: { tokenEnv: "routes-panel.token" },
+        last_checked_at: clock.now(),
+        last_check_ok: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    ids.panel = panel.id;
+
     const addAccount = async (
       key: string,
       person: string | null,
@@ -1361,6 +1387,23 @@ describe("Route access matrix over the contract", () => {
       "adminSystems.refresh": any("/api/admin/systems/keycloak/refresh"),
       "adminSystems.check": any("/api/admin/systems/keycloak/check"),
       "adminSystems.objects": any("/api/admin/systems/keycloak/objects?kind=group"),
+
+      "adminPanelSystems.list": any("/api/admin/panel-systems"),
+      "adminPanelSystems.create": any("/api/admin/panel-systems", {
+        code: "routes-panel-new",
+        name: "Routes panel new",
+        type: "gitlab",
+        connection: { baseUrl: "https://gitlab.example.com" },
+        secretRefs: { tokenEnv: "routes-panel-new.token" },
+        reconcileCeiling: "observe",
+      }),
+      "adminPanelSystems.get": any(`/api/admin/panel-systems/${id("panel")}`),
+      "adminPanelSystems.update": any(`/api/admin/panel-systems/${id("panel")}`, {
+        name: "Routes panel renamed",
+      }),
+      "adminPanelSystems.check": any(`/api/admin/panel-systems/${id("panel")}/check`),
+      "adminPanelSystems.enable": any(`/api/admin/panel-systems/${id("panel")}/enable`),
+      "adminPanelSystems.disable": any(`/api/admin/panel-systems/${id("panel")}/disable`),
 
       "import.groupsPreview": any("/api/admin/catalog/import/preview?system=keycloak"),
       "import.groupsApply": any("/api/admin/catalog/import/apply", {

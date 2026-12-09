@@ -1,0 +1,306 @@
+import { createMeResponse, createPanelSystem, createTaskAccepted } from "@dopusk/contract/testing";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  PANEL_SYSTEM_FORMS,
+  panelConnectionPayload,
+  panelScopePayload,
+} from "../src/features/systems/panelSystemForm";
+import { I18nProvider } from "../src/lib/i18n";
+import { createQueryClient } from "../src/lib/query";
+import { resetMockState } from "../src/mocks/controller";
+import { mockServer } from "../src/mocks/server";
+import { routeTree } from "../src/routeTree.gen";
+
+const CHECK_JOB_ID = 950;
+// Looks like a credential typed into the panel; nothing of it may leave the browser.
+const TYPED_SECRET = "glpat-typed-secret-value-0123456789abcdef"; // gitleaks:allow
+
+beforeAll(() => {
+  mockServer.listen({ onUnhandledFrame: "error" });
+});
+
+afterEach(() => {
+  cleanup();
+  mockServer.resetHandlers();
+  resetMockState();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+afterAll(() => {
+  mockServer.close();
+});
+
+function renderSystems() {
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/admin/systems"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+interface CheckStub {
+  created: unknown[];
+  enabled: number[];
+  disabled: number[];
+}
+
+// Answers the wizard the way the API and the worker do; `check` is the task result of the worker.
+function stubWizard(check: Record<string, unknown>): CheckStub {
+  const stub = { created: [] as unknown[], enabled: [] as number[], disabled: [] as number[] };
+  const draft = createPanelSystem({
+    id: 77,
+    code: "gitlab-second",
+    name: "GitLab second",
+    status: "draft",
+    lastCheckedAt: null,
+    lastCheckOk: null,
+    secretStatus: {},
+  });
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+    http.post("*/api/admin/panel-systems", async ({ request }) => {
+      stub.created.push(await request.json());
+      return HttpResponse.json(draft, { status: 201 });
+    }),
+    http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+      stub.created.push(await request.json());
+      return HttpResponse.json(draft);
+    }),
+    http.post("*/api/admin/panel-systems/:id/check", () =>
+      HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 }),
+    ),
+    http.get(`*/api/tasks/${CHECK_JOB_ID}`, () =>
+      HttpResponse.json({
+        id: CHECK_JOB_ID,
+        operation: "check_connection",
+        status: "done",
+        attempts: 1,
+        createdAt: "2026-12-09T10:00:00.000Z",
+        finishedAt: "2026-12-09T10:00:01.000Z",
+        result: check,
+      }),
+    ),
+    http.post("*/api/admin/panel-systems/:id/enable", ({ params }) => {
+      stub.enabled.push(Number(params.id));
+      return HttpResponse.json({ ...draft, status: "enabled" });
+    }),
+    http.post("*/api/admin/panel-systems/:id/disable", ({ params }) => {
+      stub.disabled.push(Number(params.id));
+      return HttpResponse.json({ ...draft, status: "disabled" });
+    }),
+  );
+  return stub;
+}
+
+async function fillConnection() {
+  fireEvent.click(await screen.findByRole("button", { name: "Connect a system" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+  fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "gitlab-second" } });
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "GitLab second" } });
+  fireEvent.change(screen.getByLabelText("Base URL"), {
+    target: { value: "https://gitlab.example.com" },
+  });
+  fireEvent.change(screen.getByLabelText("GitLab token file"), {
+    target: { value: "gitlab-second.token" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("button", { name: "Check connection" });
+}
+
+describe("panel systems on the Systems screen", () => {
+  it("submits one credential file name and no field that could carry a secret", async () => {
+    const stub = stubWizard({ ok: true, secrets: { tokenEnv: "found" } });
+    renderSystems();
+    await fillConnection();
+
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Groups"), {
+      target: { value: "platform\n  releases  \n\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+
+    await waitFor(() => expect(stub.created).toHaveLength(1));
+    const [body] = stub.created as [Record<string, unknown>];
+    expect(body).toEqual({
+      code: "gitlab-second",
+      name: "GitLab second",
+      type: "gitlab",
+      connection: { baseUrl: "https://gitlab.example.com" },
+      scope: { groups: ["platform", "releases"] },
+      reconcileCeiling: "observe",
+      secretRefs: { tokenEnv: "gitlab-second.token" },
+    });
+    // The form has no field for a credential value, so nothing else could carry one.
+    expect(JSON.stringify(body)).not.toContain(TYPED_SECRET);
+  });
+
+  it("offers enabling only after a passed check and enables the checked system", async () => {
+    const stub = stubWizard({ ok: true, secrets: { tokenEnv: "found" } });
+    renderSystems();
+    await fillConnection();
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+
+    const next = await screen.findByRole("button", { name: "Continue" });
+    await waitFor(() => expect(next).toHaveProperty("disabled", false));
+    expect(screen.getByText("Found")).toBeDefined();
+    expect(stub.enabled).toEqual([]);
+
+    fireEvent.click(next);
+    fireEvent.click(await screen.findByRole("button", { name: "Enable system" }));
+    await waitFor(() => expect(stub.enabled).toEqual([77]));
+  });
+
+  it("keeps a system with a missing credential file out of the enabling step", async () => {
+    const stub = stubWizard({
+      ok: false,
+      error: { code: "system_denied" },
+      secrets: { tokenEnv: "missing" },
+    });
+    renderSystems();
+    await fillConnection();
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+
+    expect(await screen.findByText("Missing")).toBeDefined();
+    expect(screen.getByText("Check failed")).toBeDefined();
+    const next = screen.getByRole("button", { name: "Continue" });
+    await waitFor(() => expect(next).toHaveProperty("disabled", true));
+    expect(screen.getByText(/Create the missing files/)).toBeDefined();
+    expect(stub.enabled).toEqual([]);
+  });
+
+  it("shows no file status beside a renamed credential file until a check has looked at it", async () => {
+    let release = () => {};
+    const saved = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () =>
+        HttpResponse.json({ items: [createPanelSystem({ secretStatus: { tokenEnv: "found" } })] }),
+      ),
+      http.patch("*/api/admin/panel-systems/:id", async () => {
+        await saved;
+        return HttpResponse.json(
+          createPanelSystem({
+            status: "draft",
+            credentialRefs: { tokenEnv: "renamed.token" },
+            lastCheckedAt: null,
+            lastCheckOk: null,
+            secretStatus: {},
+          }),
+        );
+      }),
+      http.post("*/api/admin/panel-systems/:id/check", () =>
+        HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 }),
+      ),
+      http.get(`*/api/tasks/${CHECK_JOB_ID}`, () =>
+        HttpResponse.json({
+          id: CHECK_JOB_ID,
+          operation: "check_connection",
+          status: "running",
+          attempts: 1,
+          createdAt: "2026-12-09T10:00:00.000Z",
+          finishedAt: null,
+          result: null,
+        }),
+      ),
+    );
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByLabelText("GitLab token file"), {
+      target: { value: "renamed.token" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+
+    expect(await screen.findByText("renamed.token")).toBeDefined();
+    expect(screen.queryByText("Found")).toBeNull();
+    expect(screen.getByText("Not checked yet")).toBeDefined();
+    release();
+    await waitFor(() => expect(screen.getByText("Checking…")).toBeDefined());
+    expect(screen.queryByText("Found")).toBeNull();
+  });
+
+  it("shows where each system comes from and keeps configuration systems on their guide", async () => {
+    renderSystems();
+
+    const connect = await screen.findByRole("button", { name: "Connect a system" });
+    expect(connect).toBeDefined();
+    expect(await screen.findByText("Panel")).toBeDefined();
+    expect(screen.getByText("Configuration")).toBeDefined();
+
+    const panelRow = screen.getByRole("row", { name: /GitLab panel/ });
+    expect(within(panelRow).getByRole("button", { name: "Edit" })).toBeDefined();
+    expect(within(panelRow).queryByRole("button", { name: "Test connection" })).toBeNull();
+
+    const configRow = screen.getByRole("row", { name: /Keycloak/ });
+    expect(
+      within(configRow).getByRole("link", { name: "Configuration guide for Keycloak" }),
+    ).toBeDefined();
+    expect(within(configRow).getByRole("button", { name: "Test connection" })).toBeDefined();
+  });
+
+  it("sends the type step to the configuration guide for the types the panel cannot connect", async () => {
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a system" }));
+    const guide = await screen.findByRole("link", { name: "Configuration guide" });
+    expect(guide.getAttribute("href")).toBe("https://docs.dopusk.dev/INSTALL");
+    expect(guide.getAttribute("target")).toBe("_blank");
+    for (const type of ["GitLab", "GitHub App", "Google Workspace", "Tailscale", "Headscale"]) {
+      expect(screen.getByText(type)).toBeDefined();
+    }
+  });
+});
+
+describe("panel system form payload", () => {
+  it("keeps settings the form does not show and drops a field that was cleared", () => {
+    const form = PANEL_SYSTEM_FORMS.gitlab;
+    const values = {
+      code: "gitlab-main",
+      name: "GitLab main",
+      ceiling: "observe" as const,
+      connection: { baseUrl: " https://team.example.com " },
+      scope: { groups: "platform", projects: "" },
+      secretRefs: { tokenEnv: "gitlab-main.token" },
+    };
+    expect(
+      panelConnectionPayload(form, values, {
+        baseUrl: "https://gitlab.example.com",
+        protectedAccounts: ["root"],
+      }),
+    ).toEqual({
+      baseUrl: "https://team.example.com",
+      protectedAccounts: ["root"],
+    });
+    expect(panelScopePayload(form, values, { groups: ["old"], groupTrees: ["legacy"] })).toEqual({
+      groups: ["platform"],
+      groupTrees: ["legacy"],
+    });
+  });
+
+  it("reads numbers as numbers and leaves an empty scope out", () => {
+    const form = PANEL_SYSTEM_FORMS.github;
+    const values = {
+      code: "github",
+      name: "GitHub",
+      ceiling: "off" as const,
+      connection: { org: "acme", appId: "123456", clientId: "" },
+      scope: { teams: "\n  \n" },
+      secretRefs: { privateKeyEnv: "github.key" },
+    };
+    expect(panelConnectionPayload(form, values, {})).toEqual({ org: "acme", appId: 123456 });
+    expect(panelScopePayload(form, values, null)).toBeNull();
+  });
+});

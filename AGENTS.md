@@ -43,7 +43,7 @@ Enforced by `bun run layers:check` (`scripts/check-layers.ts` + `scripts/package
 - Tier order, bottom-up: `packages/contract` → `packages/db` → `packages/core`; `core` imports both `contract` and `db`. `packages/connector-kit` sits at tier 1, `connector-*` and `notify` at tier 4, above `core`. Imports go top-down only (a package imports only its own or lower tiers), no cycles, another package only through its public entry.
 - `apps/api`, `apps/worker`, `apps/cli`, `apps/web` are thin adapters over `core`; business rules live in `core`.
 - `core`, `apps/api`, and `apps/web` import from `connector-*` only the `/schema` subpath. `api` never calls external systems (except the IdP for sign-in). External work is a `worker` job via "task + poll".
-- Only `worker` receives connector secrets. The database holds no secrets.
+- Only `worker` receives connector secrets. The database holds no secrets. A system connected from the panel stores a file name per credential slot, read only by `worker` from `panelSystems.secretsDir`; `panelSystems.allowedHosts` is checked in `core` when a system is saved or enabled and in `worker` before each request (`docs/adr/0016-panel-systems.md`).
 - Environment is read only in `packages/config`; time only through `Clock` — no `Date.now()` or `new Date()` in use cases.
 
 **Transactions.** State change, audit record and job enqueue happen in one transaction (`boss.send(..., { db })`). Connectors are idempotent: `changed` / `already`; errors are `retryable` or `permanent`.

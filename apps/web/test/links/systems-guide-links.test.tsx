@@ -41,6 +41,7 @@ function renderSystemsRoute(pathname: string, locale: Locale) {
   mockServer.use(
     http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin", locale }))),
     http.get("*/api/admin/systems", () => HttpResponse.json({ items: TEST_SYSTEMS })),
+    http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [] })),
   );
 
   const router = createRouter({

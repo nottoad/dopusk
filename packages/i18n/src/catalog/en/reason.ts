@@ -312,4 +312,8 @@ export const reason = {
   "reason.auth.sign_in_method_in_use": "This sign-in method is already in use",
   "reason.auth.last_sign_in_method": "Keep at least one sign-in method",
   "reason.auth.person_merged": "The person is merged into another person and cannot be restored",
+  "reason.auth.panel_systems_disabled":
+    "Panel systems are disabled in the installation configuration",
+  "reason.auth.panel_system_unchecked": "Run the connection check before enabling",
+  "reason.auth.system_code_taken": "This system code is already taken",
 } as const;

@@ -356,6 +356,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `current_session` | Use sign out to end the current session | My sessions |
 | `sign_in_method_in_use` | This sign-in method is already in use | My sessions (connect a method), person card, Users and roles |
 | `last_sign_in_method` | Keep at least one sign-in method | My sessions (unlink a method), person card, Users and roles |
+| `panel_systems_disabled` | Panel systems are disabled in the installation configuration | Systems (connect a system from the panel) |
+| `panel_system_unchecked` | Run the connection check before enabling | Systems (enable a panel system) |
+| `system_code_taken` | This system code is already taken | Systems (connect a system from the panel) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |

@@ -33,6 +33,7 @@ import type { AppLogger, ObservabilityRuntime } from "@dopusk/observability";
 import type { PgBoss } from "pg-boss";
 import {
   createDefaultConnectorRegistry,
+  createPanelSystemConnectorResolver,
   createSystemConnectorResolver,
   validateConfiguredConnectorTypes,
 } from "./connectors";
@@ -319,6 +320,13 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
     registerSnapshotHandlers(registry, {
       config: deps.config,
       resolveConnector,
+      resolvePanelConnector: createPanelSystemConnectorResolver({
+        db: deps.db,
+        config: deps.config,
+        clock: deps.clock,
+        version: deps.config.version,
+        secretValues,
+      }),
       secretValues,
       logger,
       onSecretRejected: (systemCode, error) =>

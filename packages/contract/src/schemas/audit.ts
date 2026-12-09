@@ -59,6 +59,10 @@ export const AUDIT_ACTION = {
   APPLICATION_UPDATED: "application.updated",
   APPLICATION_DELETED: "application.deleted",
   APPLICATION_ASSIGNED: "application.assigned",
+  PANEL_SYSTEM_CREATED: "panel_system.created",
+  PANEL_SYSTEM_CHANGED: "panel_system.changed",
+  PANEL_SYSTEM_ENABLED: "panel_system.enabled",
+  PANEL_SYSTEM_DISABLED: "panel_system.disabled",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -112,6 +116,10 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.APPLICATION_UPDATED,
   AUDIT_ACTION.APPLICATION_DELETED,
   AUDIT_ACTION.APPLICATION_ASSIGNED,
+  AUDIT_ACTION.PANEL_SYSTEM_CREATED,
+  AUDIT_ACTION.PANEL_SYSTEM_CHANGED,
+  AUDIT_ACTION.PANEL_SYSTEM_ENABLED,
+  AUDIT_ACTION.PANEL_SYSTEM_DISABLED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);

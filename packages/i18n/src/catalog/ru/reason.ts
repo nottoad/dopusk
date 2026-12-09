@@ -333,6 +333,9 @@ export const reason = {
   "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
   "reason.auth.sign_in_method_in_use": "Этот способ входа уже используется",
   "reason.auth.last_sign_in_method": "Оставьте хотя бы один способ входа",
+  "reason.auth.panel_systems_disabled": "Системы панели отключены в\u00a0конфигурации установки",
+  "reason.auth.panel_system_unchecked": "Перед включением пройдите проверку подключения",
+  "reason.auth.system_code_taken": "Код системы уже занят",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

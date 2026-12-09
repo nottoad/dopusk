@@ -49,6 +49,8 @@ import {
   mySessionsResponseSchema,
   offboardRetryResponseSchema,
   onboardingCheckResponseSchema,
+  panelSystemSchema,
+  panelSystemsListResponseSchema,
   peopleDuplicatesResponseSchema,
   peopleListResponseSchema,
   personCardSchema,
@@ -184,6 +186,13 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "adminSystems.refresh": { status: 202, schema: taskAcceptedSchema },
   "adminSystems.check": { status: 202, schema: taskAcceptedSchema },
   "adminSystems.objects": { status: 200, schema: systemObjectsResponseSchema },
+  "adminPanelSystems.list": { status: 200, schema: panelSystemsListResponseSchema },
+  "adminPanelSystems.create": { status: 201, schema: panelSystemSchema },
+  "adminPanelSystems.get": { status: 200, schema: panelSystemSchema },
+  "adminPanelSystems.update": { status: 200, schema: panelSystemSchema },
+  "adminPanelSystems.check": { status: 202, schema: taskAcceptedSchema },
+  "adminPanelSystems.enable": { status: 200, schema: panelSystemSchema },
+  "adminPanelSystems.disable": { status: 200, schema: panelSystemSchema },
   "import.groupsPreview": { status: 200, schema: importGroupsPreviewResponseSchema },
   "import.groupsApply": { status: 200, schema: importGroupsApplyResponseSchema },
   "import.membersPreview": { status: 200, schema: importMembersPreviewResponseSchema },
@@ -216,6 +225,7 @@ function materializePath(path: string): string {
   if (path === ROUTES["systems.sshCa"].path) return path.replace(":code", "ssh-lab");
   if (path === ROUTES["applications.get"].path) return path.replace(":id", MOCK_APPLICATION_ID);
   if (path === ROUTES["applications.update"].path) return path.replace(":id", MOCK_APPLICATION_ID);
+  if (path.startsWith(ROUTES["adminPanelSystems.get"].path)) return path.replace(":id", "41");
   return path
     .replaceAll(":code", "keycloak")
     .replaceAll(":requestId", "220")
@@ -261,6 +271,17 @@ function defaultBody(method: string, path: string): unknown {
       return { name: "Grafana Dashboards" };
     case "/api/admin/applications/assign":
       return { entitlementIds: [10], applicationId: MOCK_APPLICATION_ID };
+    case "/api/admin/panel-systems":
+      return {
+        code: "gitlab-extra",
+        name: "GitLab extra",
+        type: "gitlab",
+        connection: { baseUrl: "https://gitlab.example.com" },
+        secretRefs: { tokenEnv: "gitlab-extra.token" },
+        reconcileCeiling: "observe",
+      };
+    case "/api/admin/panel-systems/:id":
+      return { name: "GitLab panel" };
     case "/api/admin/entitlements/:id/application":
       return { applicationId: MOCK_APPLICATION_ID };
     case "/api/requests":

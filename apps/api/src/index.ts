@@ -67,6 +67,7 @@ import {
 import { createMetricsReportHandlers } from "./metrics-report";
 import { createOffboardingHandlers } from "./offboarding";
 import { createOnboardingHandlers } from "./onboarding";
+import { createPanelSystemHandlers, panelSystemsSettings } from "./panel-systems";
 import { createPeopleHandlers, createPeopleReadHandlers } from "./people";
 import { createRequestHandlers } from "./requests";
 import { createAdminUserHandlers } from "./roles";
@@ -364,6 +365,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     resolveRequestActor,
     boss,
     bossReady,
+    panelSystems: panelSystemsSettings(deps.config),
   });
   const catalogHandlers = createCatalogHandlers({
     db: deps.db,
@@ -695,6 +697,13 @@ export function createApp(deps: ApiDeps): ApiApp {
       resolveRequestActor,
     }),
     ...createSystemHandlers({ db: deps.db, resolveRequestActor }),
+    ...createPanelSystemHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      resolveRequestActor,
+      secretValues,
+    }),
     ...createSshHandlers({
       db: deps.db,
       systems: deps.config.systems,

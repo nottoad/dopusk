@@ -43,6 +43,7 @@ import type {
   OffboardRetryResponse,
   OnboardingCheckResponse,
   OwnerPerson,
+  PanelSystem,
   PeopleDuplicatesResponse,
   PersonCard,
   PersonDirectoryItem,
@@ -873,6 +874,24 @@ export function createAdminSystemSummary(
     mark: 0,
     iconAt: "2026-11-27T12:00:00Z",
     owners: [createOwnerPerson()],
+    ...overrides,
+  };
+}
+
+export function createPanelSystem(overrides: Partial<PanelSystem> = {}): PanelSystem {
+  return {
+    id: 41,
+    code: "gitlab-panel",
+    name: "GitLab panel",
+    type: "gitlab",
+    status: "enabled",
+    reconcileCeiling: "observe",
+    connection: { baseUrl: "https://gitlab.example.com" },
+    scope: { groups: ["platform"] },
+    credentialRefs: { tokenEnv: "gitlab-panel.token" },
+    lastCheckedAt: MOCK_NOW,
+    lastCheckOk: true,
+    secretStatus: { tokenEnv: "found" },
     ...overrides,
   };
 }

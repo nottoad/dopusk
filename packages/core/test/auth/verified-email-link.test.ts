@@ -1090,12 +1090,12 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
         }),
       });
       expect((await migrator.migrateTo("024_drift_account_state")).error).toBeUndefined();
-      await syncTargetSystems(upgradeDb, config.systems);
 
+      // syncTargetSystems writes columns that later migrations add, so it cannot seed schema 024.
       const kcSystem = await upgradeDb
-        .selectFrom("target_system")
-        .select("id")
-        .where("code", "=", "keycloak")
+        .insertInto("target_system")
+        .values({ code: "keycloak", name: "Keycloak", connector_type: "keycloak", mark: 1 })
+        .returning("id")
         .executeTakeFirstOrThrow();
       const kcEnt = await upgradeDb
         .insertInto("entitlement")

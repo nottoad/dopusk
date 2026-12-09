@@ -1,7 +1,7 @@
 export const systems = {
   "systems.title": "Systems",
   "systems.lead":
-    "Target systems from installation configuration. Connection parameters and mode ceilings are read-only.",
+    "Target systems from the installation configuration and from the panel. Configuration systems are read-only.",
   "systems.searchPlaceholder": "System name or code",
   "systems.searchAria": "Filter systems",
   "systems.colSystem": "System",
@@ -20,10 +20,11 @@ export const systems = {
   "systems.notConnected": "Not connected",
   "systems.notChecked": "Not checked yet",
   "systems.emptyTitle": "No systems configured",
-  "systems.emptyBody": "Systems are added in the installation configuration.",
+  "systems.emptyBody":
+    "Systems come from the installation configuration or are connected from the panel.",
   "systems.footerCount": "Systems: {count}",
   "systems.footerNote":
-    "Addresses, keys and mode ceilings are set in the installation configuration (read-only).",
+    "Systems from the configuration are read-only; panel systems are managed here.",
   "systems.toastConnected": "{system}: connected",
   "systems.toastRefreshed": "{system}: snapshot updated",
   "systems.docsLink": "Documentation",

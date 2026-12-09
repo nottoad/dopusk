@@ -54,6 +54,7 @@ function renderCheck(path: string, locale: Locale, lastCheck: SystemLastCheck) {
     http.get("*/api/admin/systems", () =>
       HttpResponse.json({ items: [createAdminSystemSummary({ lastCheck })] }),
     ),
+    http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [] })),
     http.post("*/api/admin/systems/keycloak/check", () =>
       HttpResponse.json(createTaskAccepted(), { status: 202 }),
     ),
@@ -134,6 +135,7 @@ describe("connection check request on the systems list", () => {
       http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
       http.get("*/api/admin/setup", () => HttpResponse.json(createSetupState())),
       http.get("*/api/admin/systems", () => HttpResponse.json({ items: systems })),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [] })),
       ...handlers,
       // The default job stays queued, so the list keeps polling it.
       http.get("*/api/tasks/901", () =>

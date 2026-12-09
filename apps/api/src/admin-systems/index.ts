@@ -1,6 +1,13 @@
 import type { AppConfig } from "@dopusk/config";
 import type { ContractHandlers } from "@dopusk/contract";
-import { type Actor, AppError, requestSystemCheck, requestSystemRefresh } from "@dopusk/core";
+import {
+  type Actor,
+  AppError,
+  type PanelSystemsSettings,
+  requestPanelSystemCheck,
+  requestSystemCheck,
+  requestSystemRefresh,
+} from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import type { PgBoss } from "pg-boss";
 
@@ -12,7 +19,10 @@ export interface AdminSystemTaskHandlersDeps {
   bossReady: () => Promise<boolean>;
 }
 
-export type AdminSystemTaskHandlerKeys = "adminSystems.check" | "adminSystems.refresh";
+export type AdminSystemTaskHandlerKeys =
+  | "adminSystems.check"
+  | "adminSystems.refresh"
+  | "adminPanelSystems.check";
 
 function wrapBossForLazyStart(boss: PgBoss, bossReady: () => Promise<boolean>): PgBoss {
   // Start the queue only when a task row is actually inserted and enqueued.
@@ -35,7 +45,7 @@ function wrapBossForLazyStart(boss: PgBoss, bossReady: () => Promise<boolean>): 
 }
 
 export function createAdminSystemTaskHandlers(
-  deps: AdminSystemTaskHandlersDeps,
+  deps: AdminSystemTaskHandlersDeps & { panelSystems: PanelSystemsSettings },
 ): Pick<ContractHandlers, AdminSystemTaskHandlerKeys> {
   const boss = wrapBossForLazyStart(deps.boss, deps.bossReady);
   return {
@@ -48,6 +58,12 @@ export function createAdminSystemTaskHandlers(
     "adminSystems.refresh": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);
       return requestSystemRefresh(deps.db, boss, actor, params.code, {
+        outboxConfig: deps.config.outbox,
+      });
+    },
+    "adminPanelSystems.check": async ({ request, params }) => {
+      const actor = await deps.resolveRequestActor(request);
+      return requestPanelSystemCheck(deps.db, boss, actor, deps.panelSystems, params.id, {
         outboxConfig: deps.config.outbox,
       });
     },

@@ -78,6 +78,10 @@ const BACKEND_AUDIT_ACTIONS = [
   "application.updated",
   "application.deleted",
   "application.assigned",
+  "panel_system.created",
+  "panel_system.changed",
+  "panel_system.enabled",
+  "panel_system.disabled",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [

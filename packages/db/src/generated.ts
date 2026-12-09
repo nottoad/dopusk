@@ -364,8 +364,16 @@ export interface TargetSystem {
   icon_at: Timestamp | null;
   icon_type: string | null;
   id: Generated<Int8>;
+  last_check_ok: boolean | null;
+  last_checked_at: Timestamp | null;
   mark: number;
   name: string;
+  panel_connection_json: Json | null;
+  panel_scope_json: Json | null;
+  panel_secret_refs_json: Json | null;
+  panel_status: string | null;
+  reconcile_ceiling: string | null;
+  source: Generated<string>;
 }
 
 export interface VpnDevice {

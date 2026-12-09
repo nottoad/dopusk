@@ -248,6 +248,20 @@ export {
   type WorkerScheduleRegistration,
 } from "./outbox";
 export {
+  createPanelSystem,
+  disablePanelSystem,
+  enablePanelSystem,
+  getPanelSystem,
+  listPanelSystems,
+  type PanelSystemOptions,
+  type PanelSystemRecord,
+  type PanelSystemsSettings,
+  panelSecretStatuses,
+  recordPanelSystemCheck,
+  requestPanelSystemCheck,
+  updatePanelSystem,
+} from "./panel-systems";
+export {
   getPersonCard,
   listDuplicatePersonSuggestions,
   listEntitlementHolders,

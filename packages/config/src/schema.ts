@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENV_PREFIX } from "./name";
+import { panelSystemsConfigSchema } from "./panel-systems";
 
 const RUNTIME_ENVS = ["production", "stand", "test"] as const;
 
@@ -582,6 +583,7 @@ export const rawConfigSchema = z
       })
       .strict(),
     systems: z.array(systemConfigSchema).default([]),
+    panelSystems: panelSystemsConfigSchema.optional(),
     lifecycle: z
       .object({
         expiryEvery: scheduleIntervalMsSchema.default(DEFAULT_EXPIRY_EVERY_MS),
