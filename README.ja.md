@@ -46,7 +46,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 ## 機能
 
 - **ホーム** — リンクを持つ有効な付与からワークツールを1つのランチャーで開けます。よく使うタイルをブラウザに固定したり、**Now**から承認待ちの申請や期限が近いアクセスへ直接移動したりできます。
-- **アクセスカタログと申請** — システム、オーナー、タグ、承認クラス、包含関係、有効期限のルールを1か所に集約します。1件の申請に複数の項目を追加でき、自分にも他の人にも申請できます。
+- **アクセスカタログと申請** — システム、オーナー、アプリケーション、タグ、承認クラス、包含関係、有効期限のルールを1か所に集約します。1件の申請に複数の項目を追加でき、自分にも他の人にも申請できます。
 - **承認と自動承認** — 職務分離を備えた1段階または2段階の承認と、メールやメッセンジャーへの通知。オプションで、オーナーが自分の標準アクセスを他の人のために申請したときに、第1段階を自動で承認できます。
 - **有効期限と取り上げ** — 延長のリマインダー、期限前の返却、付与のレベル変更。期限が切れると、実効的な`enforce`では外部システムへの取り上げをキューに入れ、`observe`または`off`ではdopusk内で付与を閉じます。オンボーディングとオフボーディングは1つのフローで実行されます。
 - **ドリフトのリコンサイル** — dopuskを情報源として、定期チェックが過剰なアクセス、不足しているアクセス、Keycloakのグループ設定のずれを検出します。`observe`ではドリフトを記録し、`enforce`では修正します。
@@ -57,11 +57,11 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 ## コネクタ
 
-コネクタは冪等（べきとう）で、`worker`の中に隔離されています。そのため、申請、承認、監査のロジックを変えずに、コネクタキット経由で新しい対象システムを追加できます。OIDCサインインは、Keycloak、Google Workspace、その他のOIDC発行者から選べる設定可能なプロバイダー一覧に対応します（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[インストールガイド](docs/INSTALL.md)）。
+コネクタは冪等（べきとう）で、`worker`の中に隔離されています。そのため、申請、承認、監査のロジックを変えずに、コネクタキット経由で新しい対象システムを追加できます。サインインは、Keycloak、Google Workspace、その他のOIDC発行者に加え、OAuth経由のGitHubから選べる設定可能なプロバイダー一覧に対応します（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[インストールガイド](docs/INSTALL.md)）。ユーザーはプロフィールから別のサインイン方法を紐付けられます。最後の1つは紐付けを解除できません。
 
 - **Keycloak** — グループ、realmとクライアントのロールマッピング、メンバーシップ、アカウント、グループ設定のドリフト、OIDCサインイン。
 - **GitLab** — 付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。
-- **GitHub** — GitHub App経由の、スコープを限定したチームメンバーシップと、オプションで組織への直接メンバーシップ。チームのレベルとカタログのインポートに対応。
+- **GitHub** — GitHub App経由の、スコープを限定したチームメンバーシップと、オプションで組織への直接メンバーシップ。チームのレベルとカタログのインポートに対応。GitHubを拠点とするチーム向けに、OAuthサインインも提供。
 - **Google Workspace** — GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。
 - **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。
 - **Kubernetes** — 設定済みの`ClusterRole`の段階に沿って、OIDCユーザーにスコープを限定した名前空間の`RoleBinding`を付与。RBACと`ValidatingAdmissionPolicy`で保護されます。
@@ -77,7 +77,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 | プロセス | 役割 |
 |---|---|
-| `dopusk api` | HTTP API、OIDCサインイン、Webパネルの配信 |
+| `dopusk api` | HTTP API、OIDCとGitHubのサインイン、Webパネルの配信 |
 | `dopusk worker` | ジョブキュー、スケジュール、リコンサイル、通知、コネクタの呼び出し |
 | `dopusk migrate` | マイグレーション、キューの初期化、最初の管理者の作成 |
 | `dopusk admin` | 緊急時用のメンテナンスコマンド |
@@ -85,7 +85,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 ```
   browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                       │                                 └──────> notifications (email, messenger)
-                      └─OIDC──> IdP (sign-in only)
+                      └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api`と`worker`が通信するのは、データベースを通してだけです。
@@ -101,7 +101,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 | ランタイム | Bun、TypeScript、Bun workspaces |
 | API | Elysia + Eden Treaty、zod |
 | データ | PostgreSQL、Kysely、pg-boss |
-| 認証 | better-auth（OIDC、adminプラグイン） |
+| 認証 | better-auth（OIDCとGitHub OAuth、adminプラグイン） |
 | Web | React、Vite、TanStack Router / Query / Form / Table、Base UI、Tailwind CSS |
 | オブザーバビリティ | LogTape、OpenTelemetry、Prometheusメトリクス |
 | デリバリー | GHCRのコンテナイメージ、Helmチャート、Docker Compose |
@@ -193,4 +193,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)
+[//]: # (dopusk-en-source: 404bdaba85d7e4b4ffdd31fb20f67d4af9e7c8e70321effa07460ec8db43bc86)
