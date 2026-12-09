@@ -16,6 +16,7 @@ export const vpn = {
   "vpn.devices.origin.emailed": "メール送信",
   "vpn.devices.origin.imported": "インポート",
   "vpn.devices.psk": "PSK",
+  "vpn.devices.noPsk": "PSKなし",
   "vpn.devices.created": "作成：{date}",
   "vpn.devices.lastSeen": "最終接続：{date}",
   "vpn.devices.certUntil": "証明書の有効期限：{date}",

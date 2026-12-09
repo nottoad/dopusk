@@ -16,6 +16,7 @@ export const vpn = {
   "vpn.devices.origin.emailed": "通过电子邮件发送",
   "vpn.devices.origin.imported": "导入",
   "vpn.devices.psk": "PSK",
+  "vpn.devices.noPsk": "无 PSK",
   "vpn.devices.created": "创建于 {date}",
   "vpn.devices.lastSeen": "最近活动于 {date}",
   "vpn.devices.certUntil": "证书有效期至 {date}",

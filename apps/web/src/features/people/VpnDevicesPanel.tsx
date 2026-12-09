@@ -92,6 +92,11 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
                 {details.join("\u00a0· ")}
               </span>
             ) : null}
+            {row.hasPsk === false ? (
+              <span>
+                <Tag tone="warn">{t("vpn.devices.noPsk")}</Tag>
+              </span>
+            ) : null}
           </div>
         );
       },
