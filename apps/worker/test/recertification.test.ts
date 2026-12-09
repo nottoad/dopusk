@@ -3,10 +3,7 @@ import { type AppConfig, loadConfig } from "@dopusk/config";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
 import { grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import {
-  createRecertificationSchedule,
-  type RecertificationCheck,
-} from "../src/handlers/recertification";
+import { createRecertificationSchedule } from "../src/handlers/recertification";
 import { createWorker } from "../src/index";
 
 function makeConfig(dbUrl: string): AppConfig {
@@ -65,11 +62,22 @@ describe("worker recertification schedule", () => {
     await tdb?.stop();
   }, 60_000);
 
+  const campaigns = () =>
+    tdb.ownerDb
+      .selectFrom("recertification_campaign")
+      .select(["title", "status", "created_by_person_id", "due_at"])
+      .orderBy("id")
+      .execute();
+
+  const setSetting = (key: string, value: unknown) =>
+    tdb.ownerDb
+      .insertInto("setting")
+      .values({ key, value: JSON.stringify(value), revision: 1, updated_at: clock.now() })
+      .onConflict((oc) => oc.column("key").doUpdateSet({ value: JSON.stringify(value) }))
+      .execute();
+
   it("registers the daily check with the worker", async () => {
-    const schedule = createRecertificationSchedule({
-      runRecertificationCheck: async () => undefined,
-      logger: silentLogger,
-    });
+    const schedule = createRecertificationSchedule({ logger: silentLogger });
     expect(schedule.name).toBe("recertification.check");
     expect(schedule.cron).toBe("0 3 * * *");
 
@@ -96,62 +104,56 @@ describe("worker recertification schedule", () => {
     }
   });
 
-  it("hands the worker's database handle and clock to the use case", async () => {
-    const seen: Array<{
-      clockNow: string;
-      logger: unknown;
-      secretValues: readonly string[] | undefined;
-      enabled: unknown;
-    }> = [];
-    // The use case reads the settings on the worker's connection, inside its own transaction.
-    const runRecertificationCheck: RecertificationCheck = async (db, options) => {
-      const enabled = await db.transaction().execute(async (trx) => {
-        const settings = await trx
-          .selectFrom("setting")
-          .select("value")
-          .where("key", "=", "recertificationEnabled")
-          .execute();
-        return settings[0]?.value;
-      });
-      seen.push({
-        clockNow: options.clock.now().toISOString(),
-        logger: options.logger,
-        secretValues: options.secretValues,
-        enabled,
-      });
+  it("runs the check on the worker's database handle and clock and logs through the worker", async () => {
+    const infos: Array<{ message: string; details: unknown }> = [];
+    const logger = {
+      ...silentLogger,
+      info: (message: string, details?: unknown) => infos.push({ message, details }),
     };
+    const schedule = createRecertificationSchedule({ logger });
 
-    const schedule = createRecertificationSchedule({
-      runRecertificationCheck,
-      logger: silentLogger,
-      secretValues: ["worker-recertification-secret"],
-    });
     await schedule.handler(context());
-    await schedule.handler(context());
-
-    expect(seen).toEqual([
+    // The campaign is dated by the worker's clock, not by the wall clock.
+    expect(await campaigns()).toEqual([
       {
-        clockNow: "2026-12-08T03:00:00.000Z",
-        logger: silentLogger,
-        secretValues: ["worker-recertification-secret"],
-        enabled: true,
-      },
-      {
-        clockNow: "2026-12-08T03:00:00.000Z",
-        logger: silentLogger,
-        secretValues: ["worker-recertification-secret"],
-        enabled: true,
+        title: "2026-12-08",
+        status: "completed",
+        created_by_person_id: null,
+        due_at: new Date("2026-12-22T03:00:00.000Z"),
       },
     ]);
+    expect(
+      infos.map((entry) => [
+        entry.message,
+        (entry.details as { action?: string } | undefined)?.action,
+      ]),
+    ).toEqual([
+      ["audit.event", "recertification.campaign_created"],
+      ["audit.event", "recertification.campaign_completed"],
+    ]);
+
+    // A second run in the same period creates nothing.
+    await schedule.handler(context());
+    expect(await campaigns()).toHaveLength(1);
   });
 
-  it("fails the run when the use case fails", async () => {
+  it("keeps the worker's secrets out of the audit details", async () => {
+    await tdb.ownerDb.deleteFrom("recertification_campaign").execute();
     const schedule = createRecertificationSchedule({
-      runRecertificationCheck: async () => {
-        throw new Error("database unavailable");
-      },
       logger: silentLogger,
+      secretValues: ["2026-12-22T03"],
     });
-    await expect(schedule.handler(context())).rejects.toThrow("database unavailable");
+    await expect(schedule.handler(context())).rejects.toThrow(
+      "Audit details must not contain secret values",
+    );
+    expect(await campaigns()).toEqual([]);
+  });
+
+  it("fails the run when the check fails", async () => {
+    await setSetting("recertificationPeriodDays", 3651);
+    const schedule = createRecertificationSchedule({ logger: silentLogger });
+    await expect(schedule.handler(context())).rejects.toMatchObject({ code: "validation" });
+    expect(await campaigns()).toEqual([]);
+    await setSetting("recertificationPeriodDays", 90);
   });
 });
