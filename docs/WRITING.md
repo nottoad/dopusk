@@ -704,3 +704,37 @@ as plain link labels.
 - [Atlassian Design · Voice and tone](https://atlassian.design/foundations/content/voice-tone)
 - [Primer · Content](https://primer.style/product/getting-started/foundations/content/)
 - [Nielsen Norman Group · Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/)
+
+---
+
+## 7. Documentation Pages
+
+Rules for the Markdown files that `docs/docs.json` lists. GitHub and the Mintlify site (`docs.dopusk.dev`) read the same files, so a page must work in both.
+
+### 7.1. Frontmatter and Title
+
+- Every page starts with frontmatter holding `title` and `description` (one sentence, plain text, no Markdown). Add `sidebarTitle` only when the title is too long for the sidebar.
+- The body has no `# H1`: Mintlify draws the title from `title`. Sections start at `##`.
+- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` only (the **Release** workflow also publishes the file as the GitHub Release body).
+- Do not add a language selector line (`English | Русский | …`) to a page: the language switcher of the site replaces it.
+
+```md
+---
+title: "Request and track access"
+description: "Request access from the catalog, follow its approval and cancel a request."
+---
+
+## Requesting access
+```
+
+### 7.2. Links
+
+- A link to another page is relative and starts with `./` or `../`, keeps the `.md` extension and may end with an anchor: `[Install](./INSTALL.md#4-secrets)`, `[ADR-0013](../adr/0013-oidc-provider-list.md)`. GitHub opens the file; Mintlify drops the extension and resolves the path from the current file, so `./USER.md` on a Russian page opens the Russian page. A bare `INSTALL.md` is forbidden: GitHub resolves it, Mintlify does not and opens the raw Markdown file.
+- A link to anything that is not a page — repository files, directories, `docs.json` — is an absolute `https://github.com/nottoad/dopusk/blob/main/<path>` (`tree` for a directory). A relative `../deploy/…` link is a 404 on the site. Guides for users and administrators link to the source code only when the reader needs the file itself.
+- Check before a pull request: `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing outside `docs/releases/` (historical notes keep their links).
+
+### 7.3. Screenshots
+
+- Screenshots live in `docs/screens/<locale>/<theme>/NN-name.png` and are linked relative to the page, for example `![My access](screens/en/light/02-my-access.png)`.
+- A page shows screenshots in its own language. English pages and the Chinese and Japanese pages (the panel has no zh or ja locale) use `screens/en/light/`; Russian pages use the Russian set, which still lives directly in `docs/screens/`.
+- Documentation pages use the light theme only.
