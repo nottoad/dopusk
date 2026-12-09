@@ -21,6 +21,7 @@ import {
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { FileMigrationProvider, Migrator } from "kysely/migration";
+import { z } from "zod";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
 import { startHttpTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
@@ -39,7 +40,10 @@ it("normalizes the configured OIDC issuer while preserving the realm path", () =
     },
   );
 
-  expect(config.auth.providers[0]?.issuer).toBe("https://idp.example.test/keycloak/realms/main");
+  expect(config.auth.providers[0]).toMatchObject({
+    type: "oidc",
+    issuer: "https://idp.example.test/keycloak/realms/main",
+  });
 });
 
 const EXPECTED_DISABLED_ADMIN_PATHS = [
@@ -179,6 +183,77 @@ async function signInViaKeycloak(opts: {
   };
 }
 
+// Connects a provider from an existing panel session and answers the provider callback with the
+// cookies of the browser that started the link.
+async function linkViaKeycloak(opts: {
+  appBaseUrl: string;
+  cookieHeader: string;
+  provider: string;
+  username: string;
+  password: string;
+}): Promise<{
+  startStatus: number;
+  callbackStatus: number;
+  redirectLocation: string | null;
+  cookieHeader: string;
+}> {
+  const appJar = new CookieJar();
+  for (const pair of opts.cookieHeader.split(";")) {
+    if (pair.includes("=")) {
+      appJar.updateFromResponse(new Response(null, { headers: { "set-cookie": pair.trim() } }));
+    }
+  }
+  const kcJar = new CookieJar();
+  const startRes = await fetch(
+    `${opts.appBaseUrl}/api/me/sign-in-methods/${opts.provider}/connect`,
+    {
+      method: "POST",
+      headers: { cookie: opts.cookieHeader, origin: opts.appBaseUrl },
+      redirect: "manual",
+    },
+  );
+  appJar.updateFromResponse(startRes);
+  const startJson = (await startRes.json().catch(() => null)) as { url?: string } | null;
+  if (!startJson?.url) {
+    return {
+      startStatus: startRes.status,
+      callbackStatus: 0,
+      redirectLocation: null,
+      cookieHeader: appJar.header(),
+    };
+  }
+
+  const authPageRes = await fetch(startJson.url, { redirect: "manual" });
+  kcJar.updateFromResponse(authPageRes);
+  const actionUrl = extractFormAction(await authPageRes.text());
+  const kcLoginRes = await fetch(actionUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      cookie: kcJar.header(),
+    },
+    body: new URLSearchParams({ username: opts.username, password: opts.password }).toString(),
+    redirect: "manual",
+  });
+  const callbackUrl = kcLoginRes.headers.get("location");
+  if (!callbackUrl) {
+    throw new Error(
+      `Keycloak login did not redirect (${kcLoginRes.status}): ${await kcLoginRes.text()}`,
+    );
+  }
+  const callbackRes = await fetch(callbackUrl, {
+    headers: { cookie: appJar.header() },
+    redirect: "manual",
+  });
+  appJar.updateFromResponse(callbackRes);
+  return {
+    startStatus: startRes.status,
+    callbackStatus: callbackRes.status,
+    redirectLocation: callbackRes.headers.get("location"),
+    cookieHeader: appJar.header(),
+  };
+}
+
 function requireValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) {
     throw new Error(`Expected ${label} to be present`);
@@ -187,6 +262,10 @@ function requireValue<T>(value: T | null | undefined, label: string): T {
 }
 
 const TEST_USER_PASSWORD = "test-user-password";
+const linkAuditDetailsSchema = z.object({
+  userId: z.string().optional(),
+  providerId: z.string().optional(),
+});
 const TEST_SESSION_SECRET = "test-session-secret-32-bytes-minimum";
 const WORKSPACE_CLIENT_ID = "workspace-test-client";
 
@@ -1031,8 +1110,8 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         providers: [
-          { id: "keycloak", name: "Keycloak" },
-          { id: "second", name: "Second" },
+          { id: "keycloak", name: "Keycloak", type: "oidc" },
+          { id: "second", name: "Second", type: "oidc" },
         ],
       });
       expect((await fetch(`${srv.baseUrl}/api/auth/provider`)).status).toBe(404);
@@ -1049,6 +1128,100 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         expect(result.hasSessionCookie).toBe(true);
         expect(result.redirectLocation).toBe("/");
       }
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("links a second OIDC provider from the profile by the session, whatever its address", async () => {
+    // An identity of the second realm that no other test has signed in with.
+    await createKeycloakUser(secondKc, {
+      username: "linkprofile",
+      email: "linkprofile@example.com",
+      emailVerified: true,
+      firstName: "Multi",
+      lastName: "Link",
+    });
+    const srv = await startTestServer({ registration: "open", multiple: true });
+    try {
+      const signedIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username: "firstmulti",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(signedIn.hasSessionCookie).toBe(true);
+      const userBefore = requireValue(
+        await appDb
+          .selectFrom("auth_user")
+          .select(["id", "email", "email_verified"])
+          .where("email", "=", "firstmulti@example.com")
+          .executeTakeFirst(),
+        "signed-in user",
+      );
+      const accountsOf = () =>
+        appDb
+          .selectFrom("auth_account")
+          .select(["provider_id", "account_id", "access_token", "refresh_token", "id_token"])
+          .where("user_id", "=", userBefore.id)
+          .execute();
+      const linkedEvents = async () =>
+        (
+          await appDb
+            .selectFrom("audit_event")
+            .select("details")
+            .where("action", "=", "auth_account.linked")
+            .execute()
+        ).filter(
+          (row) =>
+            linkAuditDetailsSchema.parse(row.details).providerId === "second" &&
+            linkAuditDetailsSchema.parse(row.details).userId === userBefore.id,
+        );
+      const eventsBefore = (await linkedEvents()).length;
+
+      // Another identity with another address: the session decides, not the address.
+      const linked = await linkViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        cookieHeader: signedIn.cookieHeader,
+        provider: "second",
+        username: "linkprofile",
+        password: TEST_USER_PASSWORD,
+      });
+      expect(linked.startStatus).toBe(200);
+      expect(linked.redirectLocation).toBe("/?panel=sessions&signInMethod=linked");
+
+      const userAfter = requireValue(
+        await appDb
+          .selectFrom("auth_user")
+          .select(["id", "email", "email_verified"])
+          .where("id", "=", userBefore.id)
+          .executeTakeFirst(),
+        "linked user",
+      );
+      expect(userAfter).toEqual(userBefore);
+      const accounts = await accountsOf();
+      expect(accounts.map((account) => account.provider_id).sort()).toEqual(["keycloak", "second"]);
+      for (const account of accounts) {
+        expect(account.access_token).toBeNull();
+        expect(account.refresh_token).toBeNull();
+        expect(account.id_token).toBeNull();
+      }
+      expect(await linkedEvents()).toHaveLength(eventsBefore + 1);
+
+      const methods = (await (
+        await fetch(`${srv.baseUrl}/api/me/sign-in-methods`, {
+          headers: { cookie: linked.cookieHeader },
+        })
+      ).json()) as {
+        items: Array<{ providerId: string; providerName: string; canUnlink: boolean }>;
+      };
+      expect(methods.items).toEqual([
+        expect.objectContaining({
+          providerId: "keycloak",
+          providerName: "Keycloak",
+          canUnlink: true,
+        }),
+        expect.objectContaining({ providerId: "second", providerName: "Second", canUnlink: true }),
+      ]);
     } finally {
       await srv.stop();
     }
@@ -1224,9 +1397,11 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         const providerResponse = await fetch(`${srv.baseUrl}/api/auth/providers`);
         expect(providerResponse.status).toBe(200);
         const providerConfig = (await providerResponse.json()) as {
-          providers: Array<{ id: string; name: string }>;
+          providers: Array<{ id: string; name: string; type: string }>;
         };
-        expect(providerConfig).toEqual({ providers: [{ id: "google", name: "Google" }] });
+        expect(providerConfig).toEqual({
+          providers: [{ id: "google", name: "Google", type: "oidc" }],
+        });
 
         const signIn = async (profile: WorkspaceProfile | null) => {
           const jar = new CookieJar();

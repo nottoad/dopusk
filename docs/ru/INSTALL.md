@@ -41,7 +41,7 @@ CI рендерит и валидирует все три файла вмест�
 
 | Процесс | Команда | Что делает | Секреты |
 |---|---|---|---|
-| `api` | `dopusk api` | HTTP API, вход через OIDC, отдача веб-панели | строка подключения роли приложения, секрет сессии, секрет клиента входа |
+| `api` | `dopusk api` | HTTP API, вход через OIDC и GitHub, отдача веб-панели | строка подключения роли приложения, секрет сессии, секрет клиента входа |
 | `worker` | `dopusk worker` | очередь заданий, расписания, сверка, уведомления, вызовы коннекторов | строка подключения роли приложения, секреты коннекторов, webhook каналов уведомлений, пароль SMTP |
 | `migrate` | `dopusk migrate` | миграции, очереди, системные строки, первый администратор; запускается перед установкой и обновлением | строка подключения владельца схемы |
 
@@ -68,6 +68,7 @@ Chart создаёт для `worker` отдельный ServiceAccount с име
 | `dopusk-api-secrets` | `DOPUSK_DATABASE_URL` | `api` | Строка подключения роли приложения |
 | | `DOPUSK_AUTH_SECRET` | `api` | Секрет сессии: случайный, 32 символа и более (`openssl rand -base64 32`) |
 | | `DOPUSK_OIDC_CLIENT_SECRET` | `api` | Секрет клиента входа OIDC |
+| | `DOPUSK_GITHUB_OAUTH_SECRET` | `api` | Секрет приложения GitHub для входа, когда провайдер с `type: github` называет эту переменную |
 | `dopusk-worker-secrets` | `DOPUSK_DATABASE_URL` | `worker` | Та же строка подключения роли приложения |
 | | `DOPUSK_KEYCLOAK_CLIENT_SECRET` | `worker` | Секрет служебного клиента Keycloak |
 | | `GITLAB_ADMIN_TOKEN` | `worker` | Токен выделенной учётной записи администратора GitLab |
@@ -129,6 +130,8 @@ Keycloak 26.8.2 или новее: служебный клиент настра�
 
 Если у пользователя уже есть `auth_user` с подтверждённой почтой и он входит через другой провайдер с доверенным email, dopusk привязывает новую учётную запись входа (`auth_account`) к существующему пользователю и пишет событие `auth_account.linked` в журнал аудита. Оставляйте `claim` и `always` только для доверенных каталогов организации: стойкость входа определяется самым слабым из провайдеров, которым разрешено связывание.
 
+Провайдер, чья почта не доверяется никогда (любой провайдер `type: github` и OIDC-провайдер с `emailTrust: never`), при входе не привязывается. Человек привязывает его в профиле: **Мои сеансы** → **Привязать** рядом с провайдером, затем подтверждает аккаунт у провайдера. Кому достанется способ, решает сеанс, запустивший привязку: адрес не доверяется и не сравнивается, а аккаунт GitHub, уже привязанный к другому пользователю, отклоняется с `sign_in_method_in_use`. См. [Способы входа](ADMIN.md#способы-входа).
+
 При обновлении перенесите прежние поля единственного провайдера в список и сохраните точное значение старого `auth.providerId` в `id` (по умолчанию было `keycloak`). Этот идентификатор используется в сохранённых аккаунтах входа; его изменение лишит пользователей входа. Старые поля и `DOPUSK_AUTH_ISSUER` / `DOPUSK_AUTH_CLIENT_ID` отклоняются при запуске. API предупреждает, если в сохранённых аккаунтах указан отсутствующий в списке провайдер.
 
 GitLab или другую систему с OIDC можно добавить рядом с Keycloak: укажите отдельные `id: gitlab`, `name: GitLab`, `type: oidc`, `issuer: https://git.example.com`, `clientId`, `clientSecretEnv` и при необходимости `system: gitlab`. Зарегистрируйте `{app.baseUrl}/api/auth/callback/gitlab`, области `openid`, `profile`, `email` и передайте секрет только API. Для дополнительных направлений используйте `networkPolicy.api.additionalIdps`.
@@ -180,6 +183,25 @@ GitLab или другую систему с OIDC можно добавить р
         claim: roles # или `groups` (ID групп), пока число групп ниже лимита токена Entra ID
         anyOf: [dopusk.member]
   ```
+
+**Вход через GitHub.** Провайдер с `type: github` выполняет вход через OAuth GitHub — для команд, которые живут в GitHub. Обязательны `id`, `name`, `clientId` и `clientSecretEnv`. Зарегистрируйте точный redirect URI `{app.baseUrl}/api/auth/callback/{id}` в собственном GitHub App или OAuth-приложении, отдельном от App коннектора GitHub (закрытый ключ того App принадлежит `worker`). Разрешите исходящие запросы API к `api.github.com`.
+
+```yaml
+    - id: github
+      name: GitHub
+      type: github
+      clientId: <client-id приложения для входа>
+      clientSecretEnv: DOPUSK_GITHUB_OAUTH_SECRET
+      system: github
+      require:
+        org: example
+        teams: [platform]
+```
+
+- Человек сопоставляется только по числовому ID пользователя GitHub. Логин и адрес почты никогда не используются для сопоставления, регистрации и привязки, поэтому `emailTrust` для этого типа всегда `never` и другого значения не принимает.
+- Необязательный `system` связывает провайдер с системой `github`. С ним первый вход принимает человека, у которого в этой системе уже есть аккаунт с таким ID GitHub, если dopusk создала эту привязку или снимок подтвердил её адрес и у человека ещё нет учётной записи входа. Без `system` аккаунты не сопоставляются, и для первого входа нужен режим регистрации `open`.
+- Необязательный `require` ограничивает вход организацией (`org`) и участниками хотя бы одной из `teams`, записанных как `org/team-slug` или как короткий `team-slug`, когда задан `org`. Членство должно быть активным: ожидающее приглашение не считается. dopusk спрашивает API GitHub при каждом входе и при каждой явной привязке; ошибка или задержка ответа отклоняет с `membership_required`.
+- `baseUrl` — адрес API GitHub Enterprise Server (например, `https://github.example.com/api/v3`); по умолчанию `https://api.github.com`. `scopes` по умолчанию `read:org` и `user:email`.
 
 **Служебный клиент коннектора.** Рецепт со всеми политиками и разрешениями — в [`adr/0002-keycloak-service-client.md`](../adr/0002-keycloak-service-client.md); коротко:
 
@@ -1190,17 +1212,18 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `bootstrapAdmin` | пусто | Почта первого администратора; пусто или адрес почты |
 | `reconcileCeiling` | пусто | Аварийный выключатель сверки: понижает каждую систему максимум до этого режима. `observe` или `off`; пусто сохраняет потолки систем. `enforce` отклоняется: он задаётся на систему |
 | `telemetry.enabled` | `true` | Разрешает worker отправлять [анонимные отчёты](../TELEMETRY.md) (англ.). Чтобы отключить отправку для инсталляции, задайте `false` |
-| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | OIDC issuer для входа |
+| `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`: issuer для входа |
+| `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`: адрес API GitHub Enterprise Server |
 | `auth.providers[].id` | `keycloak` | Постоянный идентификатор провайдера входа в callback URL и сохранённой привязке аккаунта |
 | `auth.providers[].name` | `Keycloak` | Название провайдера входа на экране |
-| `auth.providers[].type` | `oidc` | Протокол входа; поддерживается только `oidc` |
+| `auth.providers[].type` | `oidc` | Протокол входа: `oidc` или `github` (OAuth GitHub) |
 | `auth.providers[].system` | не задано | Необязательная система, чьи внешние аккаунты соответствуют идентификаторам пользователей провайдера |
 | `auth.providers[].hostedDomain` | не задано | Если указан домен для входа, проверенный ID-токен должен содержать совпадающий claim `hd` |
-| `auth.providers[].require` | не задано | Условие входа, проверяемое при каждом входе: `claim` (имя claim в проверенном ID-токене) и `anyOf` (допустимые строковые значения). Токен без подходящего значения отклоняется с `membership_required` (см. [шаг 2](#2-realm-keycloak)) |
-| `auth.providers[].scopes` | `[openid, profile, email]` | Области доступа OIDC, которые запрашиваются при входе |
-| `auth.providers[].clientId` | `dopusk-web` | Клиент входа OIDC |
+| `auth.providers[].require` | не задано | Условие входа, проверяемое при каждом входе. `type: oidc`: `claim` (имя claim в проверенном ID-токене) и `anyOf` (допустимые строковые значения). `type: github`: `org` и `teams`. Без подходящего значения вход отклоняется с `membership_required` (см. [шаг 2](#2-realm-keycloak)) |
+| `auth.providers[].scopes` | `[openid, profile, email]` | Области доступа, которые запрашиваются при входе; для провайдера `github` по умолчанию `[read:org, user:email]` |
+| `auth.providers[].clientId` | `dopusk-web` | Клиент провайдера входа |
 | `auth.providers[].clientSecretEnv` | `DOPUSK_OIDC_CLIENT_SECRET` | Имя переменной, которая держит секрет клиента входа |
-| `auth.providers[].emailTrust` | `claim` | Считаются ли адреса почты провайдера подтверждёнными: `claim` (только при `email_verified: true`), `always` или `never` (см. [шаг 2](#2-realm-keycloak)) |
+| `auth.providers[].emailTrust` | `claim` | Считаются ли адреса почты провайдера подтверждёнными: `claim` (только при `email_verified: true`), `always` или `never` (см. [шаг 2](#2-realm-keycloak)). Провайдер `github` принимает только `never` |
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | Имя переменной, которая держит секрет сессии |
 | `auth.identitySystem` | `keycloak` | Основная система для онбординга; должна совпадать с одним из `systems[].code` |
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
@@ -1312,4 +1335,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/README.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: ca38cde71b19f824d17369adc7c4e1add15a5ab8f3d715bfe7ad86404108c793)
+[//]: # (dopusk-en-source: 7e1b0d8ce9792baa2f626a09403893d7b2a84b0aa068385c7834408fce8fdcdc)

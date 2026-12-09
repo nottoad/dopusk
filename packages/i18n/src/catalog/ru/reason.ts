@@ -331,6 +331,8 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "Объединение сделало бы доверенной неподтверждённую привязку учётной записи входа",
   "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
+  "reason.auth.sign_in_method_in_use": "Этот способ входа уже используется",
+  "reason.auth.last_sign_in_method": "Оставьте хотя бы один способ входа",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

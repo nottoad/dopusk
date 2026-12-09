@@ -10,10 +10,12 @@ import type {
   ApprovalQueueItem,
   ApprovalsListResponse,
   AuditEvent,
+  AuthProvidersResponse,
   CatalogDetail,
   CatalogItem,
   CatalogTerm,
   CompleteSetupResponse,
+  ConnectSignInMethodResponse,
   CurrentApprovers,
   DecidedApprovalItem,
   DeleteEntitlementResponse,
@@ -62,6 +64,9 @@ import type {
   RevokeGrantResponse,
   RevokeSessionsResponse,
   SetupStateResponse,
+  SignInMethod,
+  SignInMethodsResponse,
+  SignInMethodUnlinkResponse,
   SnapshotObject,
   SystemObjectsResponse,
   SystemOwnersResponse,
@@ -743,6 +748,64 @@ export function createRevokeSessionsResponse(
 ): RevokeSessionsResponse {
   return {
     revoked: 1,
+    ...overrides,
+  };
+}
+
+export function createAuthProvidersResponse(
+  overrides: Partial<AuthProvidersResponse> = {},
+): AuthProvidersResponse {
+  return {
+    providers: [{ id: "mock-oidc", name: "Demo", type: "oidc" }],
+    ...overrides,
+  };
+}
+
+export function createSignInMethod(overrides: Partial<SignInMethod> = {}): SignInMethod {
+  return {
+    id: "account-1",
+    providerId: "mock-oidc",
+    providerName: "Demo",
+    type: "oidc",
+    linkedAt: "2026-11-20T08:00:00Z",
+    canUnlink: true,
+    ...overrides,
+  };
+}
+
+export function createSignInMethodsResponse(
+  overrides: Partial<SignInMethodsResponse> = {},
+): SignInMethodsResponse {
+  return {
+    items: [
+      createSignInMethod(),
+      createSignInMethod({
+        id: "account-2",
+        providerId: "mock-github",
+        providerName: "GitHub",
+        type: "github",
+        linkedAt: "2026-11-25T08:00:00Z",
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function createSignInMethodUnlinkResponse(
+  overrides: Partial<SignInMethodUnlinkResponse> = {},
+): SignInMethodUnlinkResponse {
+  return {
+    id: "account-1",
+    unlinked: true,
+    ...overrides,
+  };
+}
+
+export function createConnectSignInMethodResponse(
+  overrides: Partial<ConnectSignInMethodResponse> = {},
+): ConnectSignInMethodResponse {
+  return {
+    url: "https://idp.example.test/authorize?state=mock-state",
     ...overrides,
   };
 }

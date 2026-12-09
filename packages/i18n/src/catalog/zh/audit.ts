@@ -131,6 +131,7 @@ export const audit = {
   "audit.action.adminLoginLinkUsed": "管理员登录链接已使用",
   "audit.action.adminLoginLinkFailed": "管理员登录链接被拒绝",
   "audit.action.authAccountLinked": "登录账号已关联",
+  "audit.action.authAccountUnlinked": "登录账号已解除关联",
   "audit.action.importApplied": "权限目录已导入",
   "audit.action.externalAccountLinked": "账号已关联",
   "audit.action.externalAccountUnlinked": "账号已解除关联",

@@ -11,12 +11,15 @@ import {
   type DriftNotifier,
   getMe,
   listMySessions,
+  listSignInMethods,
   type OffboardingNotifier,
   type OutboxService,
   type RoleNotifier,
   redeemAdminLoginLink,
   revokeMySessions,
   type SettingsChangedNotifier,
+  type SignInProviderInfo,
+  unlinkSignInMethod,
   updateMyProfile,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
@@ -41,6 +44,7 @@ import {
   createAuthSessionResolver,
   createBossReadyGuard,
   lazyBossStart,
+  startSignInMethodConnect,
 } from "./auth";
 import { createCatalogHandlers } from "./catalog";
 import { createCatalogReadHandlers } from "./catalog/read";
@@ -242,6 +246,9 @@ export function createApp(deps: ApiDeps): ApiApp {
       : {}),
   });
   const requestRemoteAddresses = new WeakMap<Request, string>();
+  const signInProviders: SignInProviderInfo[] = deps.config.auth.providers.map(
+    ({ id, name, type }) => ({ id, name, type }),
+  );
   let cachedAdminCount: number | undefined;
   let cachedAdminCountAtMs = -Infinity;
   let inFlightAdminCount: Promise<number> | undefined;
@@ -422,6 +429,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     outbox,
     resolveRequestActor,
     secretValues,
+    signInProviders,
   });
   const lifecycle = {
     onStart: async () => {
@@ -459,7 +467,7 @@ export function createApp(deps: ApiDeps): ApiApp {
   };
   const handlers: ContractHandlers = {
     "auth.providers": () => ({
-      providers: deps.config.auth.providers.map(({ id, name }) => ({ id, name })),
+      providers: deps.config.auth.providers.map(({ id, name, type }) => ({ id, name, type })),
     }),
     "auth.redeemLoginLink": async ({ request, body }) => {
       // onRequest refuses cross-origin requests before the body is parsed; this repeat keeps the
@@ -546,6 +554,42 @@ export function createApp(deps: ApiDeps): ApiApp {
       }),
     "me.revokeOtherSessions": async ({ request }) =>
       revokeMySessions(deps.db, assertUserActor(await resolveRequestActor(request)), {
+        clock,
+        secretValues,
+        correlationId: getAuditCorrelationId(),
+      }),
+    "me.connectSignInMethod": async ({ request, params }) => {
+      const actor = assertUserActor(await resolveRequestActor(request));
+      if (!("api" in deps.auth)) {
+        throw new AppError("internal", "Sign-in is not configured");
+      }
+      const { url, setCookies } = await startSignInMethodConnect({
+        auth: deps.auth,
+        config: deps.config,
+        db: deps.db,
+        headers: request.headers,
+        actor,
+        providerId: params.providerId,
+        clock,
+      });
+      const headers = new Headers({
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        pragma: "no-cache",
+        ...SECURITY_HEADERS,
+      });
+      for (const cookie of setCookies) headers.append("set-cookie", cookie);
+      return new Response(JSON.stringify({ url }), { status: 200, headers });
+    },
+    "me.signInMethods": async ({ request }) =>
+      listSignInMethods(
+        deps.db,
+        assertUserActor(await resolveRequestActor(request)).userId,
+        signInProviders,
+      ),
+    "me.unlinkSignInMethod": async ({ request, params }) =>
+      unlinkSignInMethod(deps.db, assertUserActor(await resolveRequestActor(request)), {
+        accountId: params.id,
         clock,
         secretValues,
         correlationId: getAuditCorrelationId(),

@@ -25,8 +25,10 @@ import {
   createApplicationSummary,
   createApprovalsListResponse,
   createAuditEvent,
+  createAuthProvidersResponse,
   createCatalogDetail,
   createCatalogItem,
+  createConnectSignInMethodResponse,
   createDecidedApprovalItem,
   createDeleteEntitlementResponse,
   createDriftAcceptResponse,
@@ -61,6 +63,9 @@ import {
   createSecondPersonSummary,
   createSetupCompletion,
   createSetupState,
+  createSignInMethod,
+  createSignInMethodsResponse,
+  createSignInMethodUnlinkResponse,
   createSnapshotObject,
   createSystemObjectsResponse,
   createSystemOwnersResponse,
@@ -171,6 +176,11 @@ function conflictReasonFor(routeKey: RouteKey): RejectionReason {
     case "adminUsers.ban":
     case "people.offboard":
       return "last_admin";
+    case "me.connectSignInMethod":
+      return "sign_in_method_in_use";
+    case "me.unlinkSignInMethod":
+    case "people.unlinkSignInMethod":
+      return "last_sign_in_method";
     default:
       return "stale_revision";
   }
@@ -255,7 +265,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
 
     "auth.providers": http.get(url("auth.providers"), () => {
       const err = maybeScenarioError("auth.providers");
-      return err ?? HttpResponse.json({ providers: [{ id: "mock-oidc", name: "Demo" }] });
+      return err ?? HttpResponse.json(createAuthProvidersResponse());
     }),
 
     "auth.redeemLoginLink": http.post(url("auth.redeemLoginLink"), () => {
@@ -299,6 +309,24 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
     "me.revokeOtherSessions": http.post(url("me.revokeOtherSessions"), () => {
       const err = maybeScenarioError("me.revokeOtherSessions");
       return err ?? HttpResponse.json(createRevokeSessionsResponse());
+    }),
+    "me.signInMethods": http.get(url("me.signInMethods"), () => {
+      const err = maybeScenarioError("me.signInMethods");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodsResponse(getScenario() === "empty" ? { items: [] } : {}),
+      );
+    }),
+    "me.connectSignInMethod": http.post(url("me.connectSignInMethod"), () => {
+      const err = maybeScenarioError("me.connectSignInMethod");
+      return err ?? HttpResponse.json(createConnectSignInMethodResponse());
+    }),
+    "me.unlinkSignInMethod": http.delete(url("me.unlinkSignInMethod"), ({ params }) => {
+      const err = maybeScenarioError("me.unlinkSignInMethod");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodUnlinkResponse({ id: parseStringParam(params.id, "account-1") }),
+      );
     }),
 
     "tasks.get": http.get(url("tasks.get"), ({ params }) => {
@@ -1026,6 +1054,22 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       );
     }),
 
+    "people.signInMethods": http.get(url("people.signInMethods"), () => {
+      const err = maybeScenarioError("people.signInMethods");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodsResponse({ items: [createSignInMethod({ canUnlink: false })] }),
+      );
+    }),
+    "people.unlinkSignInMethod": http.delete(url("people.unlinkSignInMethod"), ({ params }) => {
+      const err = maybeScenarioError("people.unlinkSignInMethod");
+      if (err) return err;
+      return HttpResponse.json(
+        createSignInMethodUnlinkResponse({
+          id: parseStringParam(params.accountId, "account-1"),
+        }),
+      );
+    }),
     "people.get": http.get(url("people.get"), ({ params }) => {
       const err = maybeScenarioError("people.get");
       if (err) return err;

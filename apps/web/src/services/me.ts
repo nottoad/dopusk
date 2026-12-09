@@ -1,5 +1,13 @@
-import type { RedeemLoginLinkBody, RedeemLoginLinkResponse, UpdateMeBody } from "@dopusk/contract";
+import {
+  connectSignInMethodResponseSchema,
+  type RedeemLoginLinkBody,
+  type RedeemLoginLinkResponse,
+  type SignInMethodsResponse,
+  signInMethodUnlinkResponseSchema,
+  type UpdateMeBody,
+} from "@dopusk/contract";
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
+import type { z } from "zod";
 import { api } from "../lib/api";
 import { parseApiError, unwrapEden } from "../lib/errors";
 
@@ -8,6 +16,7 @@ const SIGN_IN_ERROR_CALLBACK_URL = "/login";
 export const meKeys = {
   all: ["me"] as const,
   sessions: ["me", "sessions"] as const,
+  signInMethods: ["me", "signInMethods"] as const,
 };
 
 export function mySessionsQueryOptions() {
@@ -20,6 +29,59 @@ export function mySessionsQueryOptions() {
 export function revokeMySessionMutationOptions() {
   return mutationOptions({
     mutationFn: async (id: string) => unwrapEden(await api.api.me.sessions({ id }).revoke.post()),
+  });
+}
+
+export function mySignInMethodsQueryOptions(enabled = true) {
+  return queryOptions({
+    queryKey: meKeys.signInMethods,
+    queryFn: async (): Promise<SignInMethodsResponse> =>
+      unwrapEden(await api.api.me["sign-in-methods"].get()),
+    enabled,
+  });
+}
+
+// Eden types one parameter name per path segment. The two routes below share
+// `/api/me/sign-in-methods/` with different names (`:providerId/connect` and `:id`), so they are
+// called directly and their answers are checked against the contract schemas.
+async function callSignInMethodRoute<T>(
+  schema: z.ZodType<T>,
+  path: string,
+  method: "POST" | "DELETE",
+): Promise<T> {
+  const response = await fetch(`/api/me/sign-in-methods${path}`, {
+    method,
+    credentials: "include",
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw parseApiError(payload, response.status);
+  }
+  return schema.parse(payload);
+}
+
+export function unlinkSignInMethodMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (id: string) =>
+      callSignInMethodRoute(
+        signInMethodUnlinkResponseSchema,
+        `/${encodeURIComponent(id)}`,
+        "DELETE",
+      ),
+  });
+}
+
+// Resolves to the authorization URL of the provider; the browser goes there to confirm the account.
+export function connectSignInMethodMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (providerId: string): Promise<string> =>
+      (
+        await callSignInMethodRoute(
+          connectSignInMethodResponseSchema,
+          `/${encodeURIComponent(providerId)}/connect`,
+          "POST",
+        )
+      ).url,
   });
 }
 

@@ -70,7 +70,7 @@ On the local stand, `bun run stand:seed` finishes setup after seeding so E2E sce
 
 ## Registration modes
 
-Who can create a dopusk account on first sign-in through OIDC is an admin setting: **Settings → Sign-in → Who can sign in for the first time**. It is stored in PostgreSQL, applies from the next sign-in attempt without a restart, and each change is recorded in the audit log.
+Who can create a dopusk account on first sign-in is an admin setting: **Settings → Sign-in → Who can sign in for the first time**. It is stored in PostgreSQL, applies from the next sign-in attempt without a restart, and each change is recorded in the audit log.
 
 | Mode | Who can sign in for the first time | Typical use |
 |---|---|---|
@@ -90,7 +90,9 @@ On sign-in, dopusk evaluates each provider's `emailTrust` policy (`claim` by def
 
 dopusk matches the user in this order: `(provider, sub)` -> linking a new provider to an existing `auth_user` when both the existing user and the incoming provider have a trusted verified email for the same address (writes a second `auth_account` row and an `auth_account.linked` audit event; blocked users and disabled people are denied, and a second `sub` for an already linked `provider` ID is rejected with `account_not_linked`) -> an `external_account` created or imported by dopusk in the provider's `system` -> a trusted email matching an existing `person` without a sign-in user -> the registration mode. Disabled people (`person_disabled`), blocked users (`sign_in_blocked`), uninvited users in `closed` mode (`registration_closed`), unverified, untrusted, or unlisted domains in `domain` mode (`domain_not_allowed`), untrusted or unverified email collisions (`account_not_linked`), and tokens missing a provider's required claim value (`membership_required`) are denied at sign-in with distinct messages. The first administrator from `bootstrapAdmin` signs in in any mode while no administrator exists, provided the provider's `emailTrust` is not `never` and the provider's `hostedDomain` and `require` checks pass.
 
-An OIDC provider's `require` condition (`claim` and `anyOf`) is only a sign-in gate, not access granting: groups or claims from an identity provider never grant `admin` or other roles in dopusk, and do not replace the registration mode on first sign-in. dopusk evaluates `require` from the verified ID token on every sign-in (first and repeat), so removing someone from the required group stops their next sign-in through that provider even if an existing `auth_account` link is present; other linked providers apply their own `require` condition. An already open session stays valid until `auth.sessionLifetime` expires (12 hours by default); to end access to the panel immediately across all providers, offboard the person or use **Block sign-in**.
+A provider's `require` condition (`claim` and `anyOf` for an OIDC provider, `org` and `teams` for a GitHub provider) is only a sign-in gate, not access granting: groups or claims from an identity provider never grant `admin` or other roles in dopusk, and do not replace the registration mode on first sign-in. dopusk evaluates `require` from the verified ID token on every sign-in (first and repeat), so removing someone from the required group stops their next sign-in through that provider even if an existing `auth_account` link is present; other linked providers apply their own `require` condition. An already open session stays valid until `auth.sessionLifetime` expires (12 hours by default); to end access to the panel immediately across all providers, offboard the person or use **Block sign-in**.
+
+A GitHub provider (`type: github`) matches people by the numeric GitHub user ID alone: its login and email address are never used for matching, registration or linking, and `emailTrust` is always `never`. Without a trusted `external_account` for that ID in the provider's `system`, a first sign-in through GitHub needs the mode **Everyone the sign-in service lets in**.
 
 ### Moving between sign-in providers
 
@@ -99,6 +101,18 @@ To migrate users from one OIDC provider or Keycloak realm to another without del
 1. Keep the old provider in `auth.providers[]` with its existing `id` and add the new provider alongside it with a distinct `id` and `emailTrust: claim` (with `email_verified: true`) or `emailTrust: always`.
 2. Let users sign in through the new provider while both entries are active. Matching trusted emails link a new `auth_account` row to each existing `auth_user` and record `auth_account.linked` in the audit log.
 3. After users have moved over, remove the old provider from `auth.providers[]`. Existing `auth_account` rows for the removed provider stay in PostgreSQL (the API logs a startup warning for unconfigured provider IDs without affecting sign-in). See [the realm-change runbook](runbooks/realm-change.md) for full cutover steps and fallback recovery if someone did not sign in during the overlap window.
+
+### Sign-in methods
+
+**My sessions** (the account menu) lists the methods linked to the sign-in account of the person, oldest first, with the date each was linked.
+
+- **Connect.** Every configured provider the person does not hold yet is offered with **Connect**. The browser goes to the provider, the person confirms the account there, and dopusk returns to the panel. The link is bound to the session that started it: it lives for ten minutes, works once, and ends with that session. The address of the provider account is neither trusted nor compared. This is the way to add a GitHub account or any other provider with `emailTrust: never`; linking at sign-in by trusted email is unchanged (see [Registration modes](#registration-modes)).
+- **Refusals.** The `require` condition of the provider is checked at the link and on every later sign-in (`membership_required`), and so is the hosted domain of an OIDC provider (`domain_not_allowed`). A blocked user (`sign_in_blocked`) and a disabled person (`person_disabled`) cannot link. A GitHub account that is already linked to another user is refused with `sign_in_method_in_use`, and nothing is moved between users. A provider the person already holds a method of is refused the same way: one method per provider.
+- **Unlink.** The person unlinks a method after a confirmation. The last remaining method cannot be unlinked (`last_sign_in_method`): without a method the person could never sign in again. Two unlinks of different methods sent in parallel leave one method.
+- **Administrators.** The **Sign-in** tab of a person and the sessions panel of a user in **Users and roles** list the methods of that person. An administrator unlinks one with the same last-method rule; only the person links new methods.
+- **Audit.** `auth_account.linked` and `auth_account.unlinked` record the user, the provider and the external account ID; an unlink also records whether the person or an administrator did it.
+
+When a provider is removed from the configuration, its methods stay listed (without a provider type) and can be unlinked.
 
 ## Admin settings
 

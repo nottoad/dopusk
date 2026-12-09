@@ -131,6 +131,7 @@ export const audit = {
   "audit.action.adminLoginLinkUsed": "Admin sign-in link used",
   "audit.action.adminLoginLinkFailed": "Admin sign-in link rejected",
   "audit.action.authAccountLinked": "Sign-in account linked",
+  "audit.action.authAccountUnlinked": "Sign-in account unlinked",
   "audit.action.importApplied": "Catalog imported",
   "audit.action.externalAccountLinked": "Account linked",
   "audit.action.externalAccountUnlinked": "Account unlinked",

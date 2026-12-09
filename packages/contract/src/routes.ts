@@ -82,6 +82,24 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "me.signInMethods": {
+    method: "GET",
+    path: "/api/me/sign-in-methods",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.connectSignInMethod": {
+    method: "POST",
+    path: "/api/me/sign-in-methods/:providerId/connect",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.unlinkSignInMethod": {
+    method: "DELETE",
+    path: "/api/me/sign-in-methods/:id",
+    access: "authenticated",
+    caller: "all",
+  },
   "tasks.get": {
     method: "GET",
     path: "/api/tasks/:id",
@@ -427,6 +445,18 @@ export const ROUTES = {
     path: "/api/people/:id",
     access: "authenticated",
     caller: "all (grants/history per visibility settings; self and admin always)",
+  },
+  "people.signInMethods": {
+    method: "GET",
+    path: "/api/people/:id/sign-in-methods",
+    access: "admin",
+    caller: "admin",
+  },
+  "people.unlinkSignInMethod": {
+    method: "DELETE",
+    path: "/api/people/:id/sign-in-methods/:accountId",
+    access: "admin",
+    caller: "admin",
   },
   "onboarding.create": {
     method: "POST",

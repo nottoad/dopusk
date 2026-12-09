@@ -101,6 +101,7 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/dopusk",
   DOPUSK_AUTH_SECRET: "api-route-access-session-secret-32b",
   DOPUSK_OIDC_CLIENT_SECRET: "api-route-access-oidc-secret",
+  DOPUSK_GITHUB_OAUTH_SECRET: "api-route-access-github-secret",
   KC_ROUTES_SECRET: "",
   GL_ROUTES_TOKEN: "",
   KUBERNETES_ROUTES_TOKEN: "kubernetes-route-access-fixture",
@@ -122,6 +123,11 @@ auth:
       issuer: https://idp.example.com/realms/main
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+    - id: github
+      name: GitHub
+      type: github
+      clientId: dopusk-github-test-client
+      clientSecretEnv: DOPUSK_GITHUB_OAUTH_SECRET
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -571,6 +577,23 @@ describe("Route access matrix over the contract", () => {
     await addPerson("admin2", { role: "admin" });
     await addPerson("admin3", { role: "admin" });
     await addPerson("other", { role: "user" });
+    await db
+      .insertInto("auth_account")
+      .values([
+        {
+          id: "aa-other-keycloak",
+          user_id: "au-other",
+          provider_id: "keycloak",
+          account_id: "kc-routes.other",
+        },
+        {
+          id: "aa-other-retired",
+          user_id: "au-other",
+          provider_id: "retired-idp",
+          account_id: "retired-routes.other",
+        },
+      ])
+      .execute();
     await addPerson("target", { role: "user" });
     await addPerson("banTarget", { role: "user" });
     await addPerson("banned", { role: "user", banned: true });
@@ -920,6 +943,24 @@ describe("Route access matrix over the contract", () => {
           expires_at: new Date("2099-01-01T00:00:00.000Z"),
         })
         .execute();
+      // Two methods, neither from GitHub, which the connect probe then offers.
+      await db
+        .insertInto("auth_account")
+        .values([
+          {
+            id: `matrix-${role}-keycloak`,
+            user_id: `au-${role}`,
+            provider_id: "keycloak",
+            account_id: `kc-matrix-${role}`,
+          },
+          {
+            id: `matrix-${role}-retired`,
+            user_id: `au-${role}`,
+            provider_id: "retired-idp",
+            account_id: `retired-matrix-${role}`,
+          },
+        ])
+        .execute();
       const signature = Buffer.from(
         await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)),
       ).toString("base64");
@@ -1001,6 +1042,13 @@ describe("Route access matrix over the contract", () => {
         admin: [{ kind: "any", path: "/api/me/sessions/matrix-admin/revoke" }],
       },
       "me.revokeOtherSessions": any("/api/me/sessions/revoke-others"),
+      "me.signInMethods": any("/api/me/sign-in-methods"),
+      "me.connectSignInMethod": any("/api/me/sign-in-methods/github/connect"),
+      "me.unlinkSignInMethod": {
+        employee: [{ kind: "any", path: "/api/me/sign-in-methods/matrix-employee-retired" }],
+        owner: [{ kind: "any", path: "/api/me/sign-in-methods/matrix-owner-retired" }],
+        admin: [{ kind: "any", path: "/api/me/sign-in-methods/matrix-admin-retired" }],
+      },
       "tasks.get": {
         employee: [{ kind: "mine", path: `/api/tasks/${id("taskEmp")}` }],
         owner: [{ kind: "foreign", path: `/api/tasks/${id("taskEmp")}` }],
@@ -1277,6 +1325,10 @@ describe("Route access matrix over the contract", () => {
       "people.reactivate": any(`/api/people/${id("other")}/reactivate`),
       "people.mergePreview": any(
         `/api/people/${id("mergeTarget")}/merge-preview?sourceId=${id("mergeSource")}`,
+      ),
+      "people.signInMethods": any(`/api/people/${id("other")}/sign-in-methods`),
+      "people.unlinkSignInMethod": any(
+        `/api/people/${id("other")}/sign-in-methods/aa-other-retired`,
       ),
       "people.merge": any(`/api/people/${id("mergeTarget")}/merge`, {
         sourceId: Number(id("mergeSource")),

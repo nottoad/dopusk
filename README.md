@@ -57,11 +57,11 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 
 ## Connectors
 
-Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. OIDC sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [Installation](docs/INSTALL.md)).
+Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. Sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer, and GitHub through OAuth ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md), [Installation](docs/INSTALL.md)). A person links a further sign-in method from the profile; the last one is never unlinked.
 
 - **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
 - **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
-- **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import.
+- **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import; OAuth sign-in for teams that live in GitHub.
 - **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
 - **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked.
 - **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
@@ -77,7 +77,7 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 
 | Process | Responsibility |
 |---|---|
-| `dopusk api` | HTTP API, OIDC sign-in, serves the web panel |
+| `dopusk api` | HTTP API, OIDC and GitHub sign-in, serves the web panel |
 | `dopusk worker` | job queue, schedules, reconciler, notifications, connector calls |
 | `dopusk migrate` | migrations, queues, first administrator |
 | `dopusk admin` | break-glass commands |
@@ -85,7 +85,7 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 ```
  browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                      │                                 └──────> notifications (email, messenger)
-                     └─OIDC──> IdP (sign-in only)
+                     └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api` and `worker` talk only through the database.
@@ -101,7 +101,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Runtime | Bun, TypeScript, Bun workspaces |
 | API | Elysia + Eden Treaty, zod |
 | Data | PostgreSQL, Kysely, pg-boss |
-| Auth | better-auth (OIDC, admin plugin) |
+| Auth | better-auth (OIDC and GitHub OAuth, admin plugin) |
 | Web | React, Vite, TanStack Router / Query / Form / Table, Base UI, Tailwind CSS |
 | Observability | LogTape, OpenTelemetry, Prometheus metrics |
 | Delivery | container image on GHCR, Helm chart, Docker Compose |

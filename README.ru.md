@@ -59,11 +59,11 @@ dopusk никогда не стоит на пути входа в ваши ин�
 
 ## Коннекторы
 
-Коннекторы идемпотентны и изолированы внутри `worker`, поэтому новые целевые системы добавляются через connector kit без изменения логики заявок, согласования и аудита. Для входа по OIDC настраивается список провайдеров: Keycloak, Google Workspace или другая система с OIDC ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [Установка](docs/ru/INSTALL.md)).
+Коннекторы идемпотентны и изолированы внутри `worker`, поэтому новые целевые системы добавляются через connector kit без изменения логики заявок, согласования и аудита. Для входа настраивается список провайдеров: Keycloak, Google Workspace или другая система с OIDC, а также GitHub через OAuth ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md), [Установка](docs/ru/INSTALL.md)). Человек привязывает дополнительный способ входа в профиле; последний способ отвязать нельзя.
 
 - **Keycloak** — группы, роли групп (realm и client), членство, учётные записи, сверка настроек групп и вход по OIDC.
 - **GitLab** — членство в группах и проектах с уровнем доступа на выдаче и сроком, импорт дерева групп и опциональное управление учётными записями.
-- **GitHub** — членство в командах и опционально напрямую в организации через GitHub App, уровни в командах и импорт в каталог.
+- **GitHub** — членство в командах и опционально напрямую в организации через GitHub App, уровни в командах и импорт в каталог; вход через OAuth для команд, которые живут в GitHub.
 - **Google Workspace** — вход через Google OIDC и прямое членство в выделенных группах Google через Directory API.
 - **PostgreSQL** — членство в настроенных групповых ролях с беспарольными личными или JIT-учётками; для JIT вход отключается и сессии завершаются после отзыва последнего управляемого доступа.
 - **Kubernetes** — `RoleBinding` в выделенных namespace по настроенной лестнице `ClusterRole` для пользователей OIDC, с ограничением через RBAC и `ValidatingAdmissionPolicy`.
@@ -79,7 +79,7 @@ dopusk никогда не стоит на пути входа в ваши ин�
 
 | Процесс | Ответственность |
 |---|---|
-| `dopusk api` | HTTP API, вход через OIDC, отдача веб-панели |
+| `dopusk api` | HTTP API, вход через OIDC и GitHub, отдача веб-панели |
 | `dopusk worker` | очередь заданий, расписания, сверка, уведомления, вызовы коннекторов |
 | `dopusk migrate` | миграции, очереди, первый администратор |
 | `dopusk admin` | аварийные команды |
@@ -87,7 +87,7 @@ dopusk никогда не стоит на пути входа в ваши ин�
 ```
  browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> целевые системы (через коннекторы)
                      │                                 └──────> уведомления (почта, мессенджер)
-                     └─OIDC──> IdP (только вход)
+                     └─вход──> IdP, GitHub (только вход)
 ```
 
 - `api` и `worker` общаются только через базу.
@@ -103,7 +103,7 @@ dopusk никогда не стоит на пути входа в ваши ин�
 | Runtime | Bun, TypeScript, Bun workspaces |
 | API | Elysia + Eden Treaty, zod |
 | Данные | PostgreSQL 18, Kysely, pg-boss |
-| Аутентификация | better-auth (OIDC, плагин admin) |
+| Аутентификация | better-auth (OIDC и OAuth GitHub, плагин admin) |
 | Веб | React 19, Vite, TanStack Router / Query / Form / Table, Base UI, Tailwind CSS 4 |
 | Наблюдаемость | LogTape, OpenTelemetry, метрики Prometheus |
 | Доставка | образ контейнера на GHCR, Helm chart, Docker Compose |
@@ -199,4 +199,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)
+[//]: # (dopusk-en-source: 5117f18b4db7b09174c273828c32d65aad9563c363b6764e49ad9cd464c40012)

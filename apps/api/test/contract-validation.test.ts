@@ -165,7 +165,7 @@ describe("API contract authentication and validation", () => {
           if (route.path === "/api/auth/providers") {
             expect(res.status).toBe(200);
             expect(authProvidersResponseSchema.parse(await res.json())).toEqual({
-              providers: config.auth.providers.map(({ id, name }) => ({ id, name })),
+              providers: config.auth.providers.map(({ id, name, type }) => ({ id, name, type })),
             });
             continue;
           }

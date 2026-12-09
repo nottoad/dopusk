@@ -1316,3 +1316,137 @@ describe("chart: Sentry system", () => {
     expect(res.stderr).toContain(error);
   });
 });
+
+describe("chart: sign-in providers", () => {
+  const oidcProvider = {
+    id: "keycloak",
+    name: "Keycloak",
+    type: "oidc",
+    issuer: "https://idp.example.com/realms/main",
+    clientId: "dopusk-web",
+    clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+  };
+  const githubProvider = {
+    id: "github",
+    name: "GitHub",
+    type: "github",
+    clientId: "github-sign-in-client",
+    clientSecretEnv: "DOPUSK_GITHUB_OAUTH_SECRET",
+    system: "github",
+    require: { org: "example", teams: ["example/core", "sre"] },
+  };
+  const auth = (providers: Values[]): Values => ({
+    auth: {
+      providers,
+      sessionSecretEnv: "DOPUSK_AUTH_SECRET",
+      identitySystem: "keycloak",
+      sessionLifetime: "12h",
+    },
+  });
+
+  it("renders OIDC and GitHub providers, keeps their values in the config and gives their secrets to the api only", () => {
+    const github = {
+      ...githubProvider,
+      baseUrl: "https://github.example.com",
+      scopes: ["read:org"],
+    };
+    const manifests = render(auth([oidcProvider, github]));
+    const rendered = manifests.find((m) => m.kind === "ConfigMap" && m.metadata.name === "dopusk")
+      ?.data?.["config.yaml"];
+    if (!rendered) throw new Error("ConfigMap/dopusk has no config.yaml");
+    const config = Bun.YAML.parse(rendered) as { auth: Values };
+
+    expect(config.auth).toEqual({
+      providers: [oidcProvider, github],
+      sessionSecretEnv: "DOPUSK_AUTH_SECRET",
+      identitySystem: "keycloak",
+      sessionLifetime: "12h",
+    });
+    for (const provider of [oidcProvider, github]) {
+      expect(envOf(manifests, "dopusk-api")).toContainEqual({
+        name: provider.clientSecretEnv,
+        valueFrom: {
+          secretKeyRef: { name: "dopusk-api-secrets", key: provider.clientSecretEnv },
+        },
+      });
+      expect(envOf(manifests, "dopusk-worker").map((env) => env.name)).not.toContain(
+        provider.clientSecretEnv,
+      );
+    }
+  });
+
+  it("accepts a GitHub provider with an organization, with teams, or without a requirement", () => {
+    for (const require of [{ org: "example" }, { teams: ["example/core"] }, undefined]) {
+      const providers = [{ ...githubProvider, require, system: undefined }];
+      expect(render(auth(providers)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    [
+      "an email trust other than never",
+      { emailTrust: "claim" },
+      "/auth/providers/0/emailTrust': value must be 'never'",
+    ],
+    ["an OIDC issuer", { issuer: "https://idp.example.com" }, "'issuer' not allowed"],
+    // Helm lists the extra properties of a require in no fixed order.
+    [
+      "an OIDC claim requirement",
+      { require: { claim: "groups", anyOf: ["staff"] } },
+      "/auth/providers/0/require': additional properties 'anyOf', 'claim' not allowed",
+      /\/auth\/providers\/0\/require': additional properties 'claim', 'anyOf' not allowed/,
+    ],
+    ["an empty requirement", { require: {} }, "minProperties: got 0, want 1"],
+    [
+      "a team slug without an organization",
+      { require: { teams: ["sre"] } },
+      "'sre' does not match pattern",
+    ],
+    ["an empty team list", { require: { teams: [] } }, "minItems: got 0, want 1"],
+    [
+      "a malformed team",
+      { require: { org: "example", teams: ["Example Core"] } },
+      "'Example Core' does not match pattern",
+    ],
+    [
+      "an unknown key",
+      { discoveryUrl: "https://github.example.com" },
+      "additional properties 'discoveryUrl' not allowed",
+    ],
+    [
+      "a missing client secret variable",
+      { clientSecretEnv: undefined },
+      "/auth/providers/0': missing property 'clientSecretEnv'",
+    ],
+  ] as const)("rejects a GitHub provider with %s", (_case, provider, ...errors) => {
+    const res = helm(auth([{ ...githubProvider, ...provider }]));
+    expect(res.code).not.toBe(0);
+    expect(
+      errors.some((error) =>
+        typeof error === "string" ? res.stderr.includes(error) : error.test(res.stderr),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      "a GitHub address",
+      { ...oidcProvider, baseUrl: "https://api.github.com" },
+      "additional properties 'baseUrl' not allowed",
+    ],
+    [
+      "a GitHub organization requirement",
+      { ...oidcProvider, require: { org: "example" } },
+      "/auth/providers/0/require': additional properties 'org' not allowed",
+    ],
+    [
+      "no issuer",
+      { ...oidcProvider, issuer: undefined },
+      "/auth/providers/0': missing property 'issuer'",
+    ],
+  ])("rejects an OIDC provider with %s", (_case, provider, error) => {
+    const res = helm(auth([provider]));
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain(error);
+  });
+});

@@ -245,5 +245,7 @@ export const WRITING_REASON_CODES = {
     "merge_identity_link_untrusted",
     "merge_person_disabled",
     "person_merged",
+    "sign_in_method_in_use",
+    "last_sign_in_method",
   ],
 } as const;

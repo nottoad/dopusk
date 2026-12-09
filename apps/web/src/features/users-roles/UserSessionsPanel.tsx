@@ -12,6 +12,7 @@ import {
   revokeUserSessionsMutationOptions,
 } from "../../services";
 import { PersonLink } from "../links";
+import { PersonSignInMethodsPanel } from "../sessions/PersonSignInMethodsPanel";
 import { BlockErrorState } from "../shell/StateScreens";
 
 export interface UserSessionsPanelProps {
@@ -180,6 +181,11 @@ export function UserSessionsPanel({ userId, user, onClose }: UserSessionsPanelPr
             })}
           </div>
         )}
+        {user?.person ? (
+          <div className="li">
+            <PersonSignInMethodsPanel personId={user.person.id} />
+          </div>
+        ) : null}
       </SidePanel>
 
       <ConfirmDialog
