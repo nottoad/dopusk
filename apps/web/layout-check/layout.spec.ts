@@ -123,6 +123,10 @@ async function measureLayout(page: Page) {
         const label = node.textContent?.trim();
         const parent = node.parentElement;
         if (!label || !parent || getComputedStyle(parent).visibility !== "visible") continue;
+        // Chromium lays out the hidden content of a closed <details>; only its summary is shown.
+        const closedDetails = parent.closest("details:not([open])");
+        const ownSummary = closedDetails?.querySelector(":scope > summary");
+        if (closedDetails && !ownSummary?.contains(parent)) continue;
         const clips: { box: DOMRect; x: boolean; y: boolean }[] = [];
         let hidden = false;
         for (
