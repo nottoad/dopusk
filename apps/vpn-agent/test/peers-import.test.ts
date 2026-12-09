@@ -5,9 +5,8 @@ import { agentMembersSchema } from "@dopusk/connector-vpn/schema";
 import { createAgent } from "../src/agent";
 import { runCli } from "../src/cli";
 import type { Endpoint } from "../src/config";
-import type { LivePeer } from "../src/drivers/tunnel";
 import { createStateStore } from "../src/state";
-import { fixture, key, peer } from "./fixture";
+import { type FixturePeer, fixture, key, peer } from "./fixture";
 
 const readState = (path: string) =>
   readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -63,7 +62,7 @@ async function setup(
 function live(
   f: Awaited<ReturnType<typeof setup>>,
   address = "192.0.2.10",
-  overrides: Partial<LivePeer> = {},
+  overrides: Partial<FixturePeer> = {},
 ) {
   const credential = peer(address);
   f.peers.set(credential.publicKey, {
@@ -446,16 +445,20 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
   test("refuses a preshared key shared with a peer imported earlier on another tunnel endpoint", async () => {
     const f = await setup("readOnly");
     try {
-      const imported = live(f, "192.0.2.10");
+      const imported = live(f, "192.0.2.10", { interfaces: ["wg0"] });
       await f.run(`alice,${imported.publicKey}\n`);
       const before = await readState(f.stateFile);
-      const elsewhere = live(f, "198.51.100.10", { presharedKey: imported.presharedKey });
+      // The first peer is not live on awg0: only the PSK recorded for wg0 can refuse this import.
+      const elsewhere = live(f, "198.51.100.10", {
+        presharedKey: imported.presharedKey,
+        interfaces: ["awg0"],
+      });
 
       const outcome = await refuseOn(
         f,
         "awg",
         `bob,${elsewhere.publicKey}\n`,
-        "awg: managed=0 unmanaged=2 rejected=1",
+        "awg: managed=0 unmanaged=1 rejected=1",
         `  ${elsewhere.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
       );
       expect(await readState(f.stateFile)).toBe(before);
@@ -485,6 +488,29 @@ describe("dopusk-vpn-agent WireGuard and AmneziaWG peer import", () => {
         `  ${imported.publicKey}: already assigned to account "alice"`,
         `  ${samePsk.publicKey}: preshared key is shared with peer ${imported.publicKey}`,
         `  ${sameAddress.publicKey}: address 192.0.2.10 is already used by peer ${imported.publicKey}`,
+      );
+      expect(await readState(f.stateFile)).toBe(before);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test("reports a peer that repeats the recorded preshared key of a listed peer missing from the interface", async () => {
+    const f = await setup("readOnly");
+    try {
+      const missing = live(f, "192.0.2.10");
+      await f.run(`alice,${missing.publicKey}\n`);
+      // Gone from the interface while still recorded for the endpoint.
+      f.peers.delete(missing.publicKey);
+      const before = await readState(f.stateFile);
+      const echo = live(f, "192.0.2.11", { presharedKey: missing.presharedKey });
+
+      await refuse(
+        f,
+        [`alice,${missing.publicKey}`, `bob,${echo.publicKey}`].join("\n"),
+        "wg: managed=0 unmanaged=1 rejected=2",
+        `  ${missing.publicKey}: not present on interface "wg0"`,
+        `  ${echo.publicKey}: preshared key is shared with peer ${missing.publicKey}`,
       );
       expect(await readState(f.stateFile)).toBe(before);
     } finally {

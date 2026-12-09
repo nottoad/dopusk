@@ -68,9 +68,11 @@ the gateway to reconstruct the peer list without reaching the worker.
   with another peer listed in the file or recorded on any tunnel endpoint
   of the agent ([ADR-0009](0009-vpn-module.md#8-post-quantum)), or without
   exactly one IPv4 `/32` in `allowed-ips` that no other managed peer of
-  the endpoint uses. It prints the numbers of managed, unmanaged and
-  refused peers and one line per refused peer with its public key and the
-  reason, then exits with an error. The output never contains a PSK.
+  the endpoint uses. A peer is identified by its public key: the same key
+  recorded on another endpoint is the same peer, not a collision. It
+  prints the numbers of managed, unmanaged and refused peers and one line
+  per refused peer with its public key and the reason, then exits with an
+  error. The output never contains a PSK.
 - **A peer without a PSK is refused, not adopted with a marker.** Agent
   state requires a PSK to restore a peer, and an adopted peer without one
   would be weaker than every peer `dopusk` issues, each of which gets a

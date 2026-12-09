@@ -631,9 +631,10 @@ export function createAgent(
             ]
           : [];
       });
+      // A listed peer that is no longer live is compared by its recorded values.
       const recordedHere = saved.members
         .flatMap(({ credentials }) => credentials)
-        .filter(({ publicKey }) => !accounts.has(publicKey));
+        .filter(({ publicKey }) => !accounts.has(publicKey) || !liveByKey.has(publicKey));
       const recordedElsewhere = state.endpoints.flatMap((other) =>
         other.protocol === "openvpn" || other.interface === endpoint.interface
           ? []
