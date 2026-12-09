@@ -26,6 +26,7 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import { derivedAccount, derivesAccountFromLogin } from "../grants/derived-account";
 import {
   type ImportedVpnDevice,
   type ImportedVpnProtocol,
@@ -80,6 +81,8 @@ interface ImportRules {
   external: ReadonlySet<string>;
   linkedAccountsOnly: boolean;
   materializeImportedGrants: boolean;
+  // The snapshot holds no account objects: a member belongs to the person whose login it carries.
+  derivedLogins: boolean;
 }
 
 interface PlannedMember {
@@ -87,6 +90,7 @@ interface PlannedMember {
   login: string | null;
   email: string | null;
   linkByEmail: boolean;
+  linkByLogin: boolean;
   fullName: string | null;
   title: string | null;
   team: string | null;
@@ -142,6 +146,7 @@ interface PersonRef {
 // access items keeps its first person.
 interface PeopleContext {
   byEmail: Map<string, PersonRef[]>;
+  byLogin: Map<string, PersonRef>;
   byId: Map<string, PersonRef>;
   accountOwner: Map<string, string | null>;
   withAccount: Set<string>;
@@ -234,6 +239,7 @@ function importRules(accesses: LoadedAccesses, config: AppConfig): ImportRules {
     external: parseImportAccountList(system?.connection, "externalAccounts"),
     linkedAccountsOnly: linkedScope !== undefined,
     materializeImportedGrants: schema?.materializeImportedGrants === true,
+    derivedLogins: schema !== undefined && derivesAccountFromLogin(schema),
   };
 }
 
@@ -608,8 +614,11 @@ async function loadPlans(
         }
         continue;
       }
-      if (personId === null && (rules.linkedAccountsOnly || email === null)) {
-        orphan(rules.materializeImportedGrants ? "unlinked_account" : "no_email");
+      const linkByLogin = rules.derivedLogins && personId === null && login !== null;
+      if (personId === null && !linkByLogin && (rules.linkedAccountsOnly || email === null)) {
+        orphan(
+          rules.materializeImportedGrants || rules.derivedLogins ? "unlinked_account" : "no_email",
+        );
         continue;
       }
       const openGrant = personId === null ? undefined : openPairs.get(`${personId}:${row.id}`);
@@ -642,6 +651,7 @@ async function loadPlans(
         login,
         email,
         linkByEmail: email !== null && (!isIdentitySystem || attrs.emailVerified === true),
+        linkByLogin,
         fullName: nonEmpty(attrs.fullName) ?? (names.length > 0 ? names : null),
         title: nonEmpty(attrs.title),
         team: nonEmpty(attrs.team),
@@ -674,6 +684,7 @@ async function loadPlans(
 function emptyPeople(): PeopleContext {
   return {
     byEmail: new Map(),
+    byLogin: new Map(),
     byId: new Map(),
     accountOwner: new Map(),
     withAccount: new Set(),
@@ -705,14 +716,24 @@ async function loadPeople(
         .filter((id): id is string => id !== null),
     ),
   ];
+  const accountLogins = [
+    ...new Set(
+      members.flatMap((member) =>
+        member.linkByLogin && member.login !== null ? [member.login] : [],
+      ),
+    ),
+  ];
   const personColumns = ["id", "login", "kind", "email", "status"] as const;
-  const [emailOwners, linkedPersons, linkedAccounts, loginRows] = await Promise.all([
+  const [emailOwners, linkedPersons, loginOwners, linkedAccounts, loginRows] = await Promise.all([
     emails.length === 0
       ? []
       : db.selectFrom("person").select(personColumns).where("email", "in", emails).execute(),
     linkedIds.length === 0
       ? []
       : db.selectFrom("person").select(personColumns).where("id", "in", linkedIds).execute(),
+    accountLogins.length === 0
+      ? []
+      : db.selectFrom("person").select(personColumns).where("login", "in", accountLogins).execute(),
     db
       .selectFrom("external_account")
       .select("person_id")
@@ -735,6 +756,16 @@ async function loadPeople(
         people.byEmail.set(key, [...(people.byEmail.get(key) ?? []), person]);
       }
     }
+  }
+  for (const row of loginOwners) {
+    const person = people.byId.get(row.id) ?? {
+      id: row.id,
+      login: row.login,
+      kind: row.kind,
+      status: row.status,
+    };
+    people.byId.set(person.id, person);
+    people.byLogin.set(derivedAccount(person).login, person);
   }
   for (const row of linkedAccounts) {
     if (row.person_id !== null) {
@@ -817,7 +848,7 @@ async function attachAccountToPerson(
 function matchExistingPerson(
   member: PlannedMember,
   people: PeopleContext,
-): { kind: "linked" | "email"; person: PersonRef } | null {
+): { kind: "linked" | "email" | "login"; person: PersonRef } | null {
   const linkedId = people.accountOwner.get(member.externalId) ?? null;
   if (linkedId !== null) {
     const linked = people.byId.get(linkedId);
@@ -825,6 +856,13 @@ function matchExistingPerson(
       throw new AppError("internal", `Person ${linkedId} of an account not found`);
     }
     return { kind: "linked", person: linked };
+  }
+
+  if (member.linkByLogin) {
+    const person = member.login === null ? undefined : people.byLogin.get(member.login);
+    return person && person.status !== "disabled" && !people.withAccount.has(person.id)
+      ? { kind: "login", person }
+      : null;
   }
 
   if (!member.linkByEmail || member.email === null) {
@@ -917,7 +955,7 @@ function previewAccess(
       if (matched.person.status === "disabled") {
         continue;
       }
-      if (matched.kind === "email") {
+      if (matched.kind !== "linked") {
         people.withAccount.add(matched.person.id);
         people.accountOwner.set(member.externalId, matched.person.id);
       }
@@ -925,7 +963,10 @@ function previewAccess(
         continue;
       }
     } else {
-      if (member.email === null) continue;
+      if (member.email === null) {
+        recordPlannedOrphan(access, member, "unlinked_account");
+        continue;
+      }
       const draft = draftPerson(member, member.email, rules, people);
       if (draft.candidate) {
         recordPlannedOrphan(access, member, "possible_duplicate", draft.candidate);
@@ -959,13 +1000,18 @@ async function resolvePerson(
   rules: ImportRules,
   people: PeopleContext,
   createPossibleDuplicates: boolean,
-): Promise<{ person: PersonRef; created: boolean } | { candidate: ImportMemberCandidate } | null> {
+): Promise<
+  | { person: PersonRef; created: boolean }
+  | { candidate: ImportMemberCandidate }
+  | { unlinked: true }
+  | null
+> {
   const matched = matchExistingPerson(member, people);
   if (matched) {
     if (matched.person.status === "disabled") {
       return null;
     }
-    if (matched.kind === "email") {
+    if (matched.kind !== "linked") {
       await attachAccountToPerson(trx, systemId, member, matched.person.id);
       people.withAccount.add(matched.person.id);
       people.accountOwner.set(member.externalId, matched.person.id);
@@ -973,7 +1019,7 @@ async function resolvePerson(
     return { person: matched.person, created: false };
   }
 
-  if (member.email === null) return null;
+  if (member.email === null) return { unlinked: true };
   const draft = draftPerson(member, member.email, rules, people);
   if (draft.candidate && !createPossibleDuplicates) {
     return { candidate: draft.candidate };
@@ -1207,6 +1253,10 @@ async function applyMemberImportAttempt(
           );
           if (resolved === null) {
             skippedCount += 1;
+            continue;
+          }
+          if ("unlinked" in resolved) {
+            recordPlannedOrphan(access, member, "unlinked_account");
             continue;
           }
           if ("candidate" in resolved) {
