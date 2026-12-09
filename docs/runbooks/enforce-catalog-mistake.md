@@ -1,4 +1,8 @@
-# Reconciler in `enforce` revoked extra access because of a catalog mistake
+---
+title: "Reconciler in enforce revoked extra access because of a catalog mistake"
+sidebarTitle: "Catalog mistake in enforce"
+description: "Restore access that the reconciler removed in enforce mode after a catalog or import mistake, and fix the catalog."
+---
 
 ## Symptoms
 

@@ -1,10 +1,11 @@
-[English](../INSTALL.md) · [Русский](../ru/INSTALL.md) · 简体中文
-
-# 安装 dopusk
+---
+title: "安装 dopusk"
+description: "通过 Helm 或 Compose 安装 dopusk，配置 Keycloak 与连接器、密钥和通知，并校验部署。"
+---
 
 `dopusk` 以单个容器镜像、一个 Helm chart 和一个 PostgreSQL 数据库的形式交付。实际部署方将自身的参数（`values`）保存在各自的 GitOps 仓库中，并将密钥保存在各自的密钥管理系统中：默认情况下，chart 不直接接收密钥明文，仅引用已有的 Kubernetes Secret；仅试用场景例外，可通过 `secrets.create` 生成（见[第 4 步](#4-密钥配置)）。
 
-[`deploy/examples/`](../../deploy/examples/) 中的示例可作为配置起点：
+[`deploy/examples/`](https://github.com/nottoad/dopusk/tree/main/deploy/examples) 中的示例可作为配置起点：
 
 | 文件 | 用途说明 |
 |---|---|
@@ -14,11 +15,11 @@
 
 CI 会将这三个示例文件与 Helm chart 一同渲染并校验；`bun run neutral:check` 确保其中不包含真实部署环境的名称、地址与密钥。
 
-在不使用 Kubernetes 的场景下，[`deploy/compose/minimal`](../../deploy/compose/minimal/README.md) 可通过 Docker Compose 在单台主机上运行相同的三个进程——PostgreSQL、一次性 `migrate`、`api` 与 `worker`——公开地址与客户端 ID 配置在 `config.yaml` 中，密钥保存在 `.env` 中。如需接入 WireGuard、AmneziaWG 或 OpenVPN 网关，请使用 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)（详见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)）；Helm chart 目前仍拒绝 `type: vpn`。下文第 [2 步](#2-keycloak-realm)、第 [3 步](#3-gitlab-令牌) 与第 [8 步](#8-首次登录) 同时适用于 Helm 与 Compose 部署；本页其余内容主要介绍 Helm chart 部署方式。[`deploy/compose/full`](../../deploy/compose/full/README.md) 额外包含带演示 Realm 的 Keycloak、Mailpit、Prometheus 与 Grafana，便于在单机完整体验功能，但仅限演示用途，不可用于生产。
+在不使用 Kubernetes 的场景下，[`deploy/compose/minimal`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/README.md) 可通过 Docker Compose 在单台主机上运行相同的三个进程——PostgreSQL、一次性 `migrate`、`api` 与 `worker`——公开地址与客户端 ID 配置在 `config.yaml` 中，密钥保存在 `.env` 中。如需接入 WireGuard、AmneziaWG 或 OpenVPN 网关，请使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)（详见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)）；Helm chart 目前仍拒绝 `type: vpn`。下文第 [2 步](#2-keycloak-realm)、第 [3 步](#3-gitlab-令牌) 与第 [8 步](#8-首次登录) 同时适用于 Helm 与 Compose 部署；本页其余内容主要介绍 Helm chart 部署方式。[`deploy/compose/full`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/full/README.md) 额外包含带演示 Realm 的 Keycloak、Mailpit、Prometheus 与 Grafana，便于在单机完整体验功能，但仅限演示用途，不可用于生产。
 
 ## 在 GitHub Codespaces 中体验
 
-如需在正式安装前先体验界面与流程，可[在 GitHub Codespaces 中打开仓库](https://codespaces.new/Nottoad/dopusk?quickstart=1)（即 [README](../../README.zh.md) 中的按钮）。每次启动 codespace 时，[dev container](../../.devcontainer/devcontainer.json) 会拉取 `ghcr.io/nottoad/dopusk:latest`，启动本地体验环境并导入示例权限目录。该镜像标签跟随 `main` 分支的最新正式发布版本。可参照[快速开始](../../README.zh.md#快速开始)中的测试账号与操作流程进行体验。
+如需在正式安装前先体验界面与流程，可[在 GitHub Codespaces 中打开仓库](https://codespaces.new/Nottoad/dopusk?quickstart=1)（即 [README](https://github.com/nottoad/dopusk/blob/main/README.zh.md) 中的按钮）。每次启动 codespace 时，[dev container](https://github.com/nottoad/dopusk/blob/main/.devcontainer/devcontainer.json) 会拉取 `ghcr.io/nottoad/dopusk:latest`，启动本地体验环境并导入示例权限目录。该镜像标签跟随 `main` 分支的最新正式发布版本。可参照[快速开始](https://github.com/nottoad/dopusk/blob/main/README.zh.md#快速开始)中的测试账号与操作流程进行体验。
 
 - 首次启动需要数分钟：系统会创建 codespace、执行 `bun install`、拉取体验环境镜像并导入 Keycloak Realm。当 3000 端口就绪后，浏览器新标签页会自动打开 Web 面板；创建日志末尾会输出访问地址及测试账号。
 - 在 codespace 内部，体验环境通过端口转发地址而非 `localhost` 提供服务：Web 面板为 `https://<codespace>-3000.app.github.dev`，Keycloak 为 `-8080`，Mailpit 为 `-8025`。登录回调、邮件内链接以及 `stand:seed` 均使用上述地址，您也可以在 **Ports** 标签页查看这三个地址。执行快速开始步骤时，请用它们替换 `http://localhost:<port>`。
@@ -80,7 +81,7 @@ Helm chart 会为 `worker` 创建专用的 ServiceAccount（名称与 `worker` D
 
 Secret 名称、键名以及连接器环境变量名均可在配置中自定义（`secrets.*`、`systems[].secrets`）；上表展示的是示例配置所采用的默认值。数据库本身不存储任何密钥。
 
-禁止在 `systems[].connection` 中直接填入明文密钥（诸如 `agentClientKey`、`openvpnCaKey`、`openvpnTlsCryptKey`、`presharedKey`、`tlsCryptKey` 或 `passphrase` 等键会在加载配置时被拒绝）；`systems[].secrets` 仅保存环境变量名称。只有 `worker` 会读取并校验 `systems[].secrets` 中列出的每一个环境变量——若在 `api` 环境中设置连接器密钥会在启动时触发告警，而 `migrate` 完全不读取这些变量。关于 VPN 网关（含 OpenVPN）的密钥配置，见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)与 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml)。
+禁止在 `systems[].connection` 中直接填入明文密钥（诸如 `agentClientKey`、`openvpnCaKey`、`openvpnTlsCryptKey`、`presharedKey`、`tlsCryptKey` 或 `passphrase` 等键会在加载配置时被拒绝）；`systems[].secrets` 仅保存环境变量名称。只有 `worker` 会读取并校验 `systems[].secrets` 中列出的每一个环境变量——若在 `api` 环境中设置连接器密钥会在启动时触发告警，而 `migrate` 完全不读取这些变量。关于 VPN 网关（含 OpenVPN）的密钥配置，见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)与 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml)。
 
 ## 安装顺序
 
@@ -637,9 +638,9 @@ systems:
 
 请在直接管理应用 `config.yaml` 的部署方式中配置该连接器。Helm chart 的 `systems` 校验目前拒绝 `type: kubernetes`。以下步骤基于应用配置文件及由部署方管理的 `worker` 环境变量。
 
-每个目标集群对应一条独立的 `kubernetes` 系统，要求 Kubernetes 1.30 或更高版本。请确保集群人类用户通过与 `dopusk` 相同的 OIDC 签发方认证，并在授予权限前先核实用户名映射关系。详见 [Kubernetes 访问权限](ADMIN.md#kubernetes-访问权限)。
+每个目标集群对应一条独立的 `kubernetes` 系统，要求 Kubernetes 1.30 或更高版本。请确保集群人类用户通过与 `dopusk` 相同的 OIDC 签发方认证，并在授予权限前先核实用户名映射关系。详见 [Kubernetes 访问权限](./ADMIN.md#kubernetes-访问权限)。
 
-1. 在目标集群中确定需纳管的命名空间，并按需为连接器 ServiceAccount 创建命名空间。协同调整 [rbac.yaml](../../deploy/kubernetes/rbac.yaml) 与 [fence.yaml](../../deploy/kubernetes/fence.yaml)：ServiceAccount 的名称和命名空间必须与 `fence.yaml` 中的身份完全匹配。请将连接器自身所在命名空间及所有基础设施命名空间排除在纳管集合之外。在每个受管命名空间中创建独立的命名空间 RoleBinding，并将 `bind` 权限严格限定在列出的 ClusterRole 名称范围内。
+1. 在目标集群中确定需纳管的命名空间，并按需为连接器 ServiceAccount 创建命名空间。协同调整 [rbac.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/rbac.yaml) 与 [fence.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/fence.yaml)：ServiceAccount 的名称和命名空间必须与 `fence.yaml` 中的身份完全匹配。请将连接器自身所在命名空间及所有基础设施命名空间排除在纳管集合之外。在每个受管命名空间中创建独立的命名空间 RoleBinding，并将 `bind` 权限严格限定在列出的 ClusterRole 名称范围内。
 2. 将 `connection.scope.namespaces` 设为上述受管命名空间列表，将 `connection.levels` 设为按权限由低到高排列的 ClusterRole 列表，并将 `connection.subject.prefix` 设为与准入策略及 API Server OIDC 映射一致的前缀。请将该前缀专门保留给已配置签发方下的人类用户。请仔细审查每个 ClusterRole 的实际权限（包括聚合规则 aggregated rules），将基础设施命名空间加入 `connection.denyNamespaces`，并将应急账号用户名加入 `connection.protectedSubjects`。
 3. 使用集群管理员 context 应用准入策略及其绑定，再应用 RBAC 清单。准入策略采用 `Deny` 动作校验该 ServiceAccount 的写操作（包括删除时对现有绑定的校验）。请保留示例中的策略与绑定名称，以便连接检查能够准确识别拒绝行为。
 4. 通过 `kubectl create token dopusk-connector -n dopusk --duration=24h` 为专用 ServiceAccount 申请有期限的 API 令牌，并将输出直接管道写入密钥管理系统。请根据 API Server 实际签发的到期时间安排令牌轮换。将 `systems[].secrets.tokenEnv` 映射为 `DOPUSK_KUBERNETES_TOKEN` 并仅注入 `worker` 环境；轮换后重启 `worker` 以加载新令牌。
@@ -667,7 +668,7 @@ systems:
 
 密钥变量（仅存于 `worker` 环境中）：`DOPUSK_KUBERNETES_TOKEN`（`secrets.tokenEnv`）。
 
-6. 在 **Systems** 中测试连接并消除所有权限告警。刷新快照，核查纳管的命名空间、集群对象（若启用）及其权限级别。初期请保持 `reconcileCeiling: observe`，在开启强制执行前按照[权限对账与漂移](ADMIN.md#权限对账与漂移)的上线步骤推进。
+6. 在 **Systems** 中测试连接并消除所有权限告警。刷新快照，核查纳管的命名空间、集群对象（若启用）及其权限级别。初期请保持 `reconcileCeiling: observe`，在开启强制执行前按照[权限对账与漂移](./ADMIN.md#权限对账与漂移)的上线步骤推进。
 
 ### 启用集群级权限
 
@@ -727,7 +728,7 @@ systems:
 
 运行常规迁移步骤注册系统后，在 **Systems** 中打开该系统，执行 **Test connection** 并刷新快照。连接检查会验证 `worker` 中的 Ed25519 私钥是否与 `caPublicKey` 匹配。将快照导入权限目录后，会为 `hostGroups` 中的每个主机组与本地登录名组合生成一条草稿权限项（本例中对应的 principal 为 `web-prod.deploy` 与 `web-prod.audit`）。请通过您的基础设施配置管理工具维护各主机组包含的具体主机。
 
-配置 OpenSSH 时可参考系统详情页上的 **Server setup** 区块。[示例文件](../../deploy/examples/ssh/)展示了配置片段与 principals 文件模板。请通过基础设施管理工具将其部署到信任域内由 `sshd` 加载 `/etc/ssh/sshd_config.d/*.conf` 的主机上：
+配置 OpenSSH 时可参考系统详情页上的 **Server setup** 区块。[示例文件](https://github.com/nottoad/dopusk/tree/main/deploy/examples/ssh)展示了配置片段与 principals 文件模板。请通过基础设施管理工具将其部署到信任域内由 `sshd` 加载 `/etc/ssh/sshd_config.d/*.conf` 的主机上：
 
 ```text
 # /etc/ssh/sshd_config.d/40-dopusk.conf
@@ -737,13 +738,13 @@ AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
 
 将 `caPublicKey` 与所有 `additionalTrustedKeys` 写入 `/etc/ssh/dopusk_user_ca.pub`（每行一个公钥），并为每个本地账号创建属主为 `root:root`、权限为 `0644` 的 principals 文件。例如在 `web-prod` 组的主机上，向 `/etc/ssh/auth_principals/deploy` 写入 `web-prod.deploy`。本地系统账号及其 `sudo` 规则由基础设施管理工具负责创建。重新加载 `sshd` 前，请使用 `sshd -t` 校验语法并使用 `sshd -T` 确认两项配置均已生效。同时请保留一个由 `dopusk` 之外管理的应急 SSH 账号或公钥，以确保在证书签发不可用时运维人员仍能登录主机。
 
-持有有效授权后，用户可进入 **My access → Get SSH certificate**，提交公钥并下载签发后的证书；管理员可在 **People** 中查看成员的证书记录。目录项与审计详情参见 [SSH 权限项](ADMIN.md#ssh-权限项)。
+持有有效授权后，用户可进入 **My access → Get SSH certificate**，提交公钥并下载签发后的证书；管理员可在 **People** 中查看成员的证书记录。目录项与审计详情参见 [SSH 权限项](./ADMIN.md#ssh-权限项)。
 
 密钥轮换及泄露时的信任撤销流程，见 [ADR-0008](../adr/0008-ssh-certificate-authority.md) 与[凭据泄露应急手册](../runbooks/credential-compromise.md#compromised-ssh-certificate-authority)。
 
 ## 接入 Tailscale 与 Headscale
 
-请先按照[管理员配置说明](ADMIN.md#tailscale-与-headscale)创建所需凭据并声明策略群组，随后在 `systems` 中添加对应条目：
+请先按照[管理员配置说明](./ADMIN.md#tailscale-与-headscale)创建所需凭据并声明策略群组，随后在 `systems` 中添加对应条目：
 
 ```yaml
 systems:
@@ -776,7 +777,7 @@ systems:
 
 ## 接入 VPN 网关（Compose）
 
-Helm chart 尚不支持 VPN：[`deploy/chart/values.schema.json`](../../deploy/chart/values.schema.json) 中的 `systems[].type` 仍拒绝 `vpn`。请通过 Docker Compose 配合 [`deploy/compose/minimal/compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`deploy/compose/minimal/config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)（或直接向 `worker` 传递 `config.yaml` 与环境变量的其他部署方式）来部署 VPN 网关（WireGuard、AmneziaWG 与 OpenVPN）。
+Helm chart 尚不支持 VPN：[`deploy/chart/values.schema.json`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.schema.json) 中的 `systems[].type` 仍拒绝 `vpn`。请通过 Docker Compose 配合 [`deploy/compose/minimal/compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`deploy/compose/minimal/config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)（或直接向 `worker` 传递 `config.yaml` 与环境变量的其他部署方式）来部署 VPN 网关（WireGuard、AmneziaWG 与 OpenVPN）。
 
 在 `deploy/compose/minimal/` 目录下执行：
 
@@ -830,7 +831,7 @@ systems:
 
 在 `.env` 中，多行 PEM 密钥请格式化为使用 `\n` 转义的单行双引号字符串（例如 `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`）。除非 `openvpnCaKeyEnv` 已加密且 `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` 非空，否则请在 `config.yaml` 中将 `openvpnCaKeyPassphraseEnv` 保持注释：`worker` 在启动时会要求 `systems[].secrets` 中列出的每个变量均已设置且非空。在 `compose.vpn.yaml` 中，三个 OpenVPN 变量默认为空（`:-`），以便仅部署 WireGuard/AmneziaWG 的 Compose 环境直接省略；而默认的 `compose.vpn.yaml` 通过 `:?` 强制要求 `DOPUSK_SMTP_USER` 与 `DOPUSK_SMTP_PASSWORD`，若未设置或为空则 Compose 变量替换会直接报错。若使用的 SMTP 中继无需认证，请从 `config.yaml` 中删除 `userEnv` 与 `passwordEnv`，并从 `compose.vpn.yaml` 中移除这两行。
 
-关于编译与安装 `dopusk-vpn-agent`、生成专用 OpenVPN 客户端 CA（`dopusk vpn-ca init`）、配置 `server.conf` 以及验证签发与回收，请参阅[接入 VPN 网关](ADMIN.md#接入-vpn-网关)。如需纳管现有的 OpenVPN PKI，请参阅[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
+关于编译与安装 `dopusk-vpn-agent`、生成专用 OpenVPN 客户端 CA（`dopusk vpn-ca init`）、配置 `server.conf` 以及验证签发与回收，请参阅[接入 VPN 网关](./ADMIN.md#接入-vpn-网关)。如需纳管现有的 OpenVPN PKI，请参阅[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
 
 ## 公开面板
 
@@ -1072,9 +1073,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ## 配置参考
 
-关于 VPN 网关连接与当前代理的作用域，请参阅[接入 VPN 网关（Compose）](#接入-vpn-网关compose)、[接入 VPN 网关](ADMIN.md#接入-vpn-网关)以及[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
+关于 VPN 网关连接与当前代理的作用域，请参阅[接入 VPN 网关（Compose）](#接入-vpn-网关compose)、[接入 VPN 网关](./ADMIN.md#接入-vpn-网关)以及[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
 
-下表列出 [`deploy/chart/values.yaml`](../../deploy/chart/values.yaml) 中控制行为与密钥的关键配置及其默认值；其余完整配置项参见 [Helm chart README](../../deploy/chart/README.md#values)。时长字符串格式支持 `30s`、`10m`、`12h`、`14d`。
+下表列出 [`deploy/chart/values.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.yaml) 中控制行为与密钥的关键配置及其默认值；其余完整配置项参见 [Helm chart README](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values)。时长字符串格式支持 `30s`、`10m`、`12h`、`14d`。
 
 ### 行为配置
 
@@ -1100,7 +1101,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.sessionLifetime` | `12h` | 会话有效期 |
 | `systems[].code` | — | 系统唯一编码 |
 | `systems[].name` | — | 面板中显示的系统名称 |
-| `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml)） |
+| `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)） |
 | `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；当 `createAccounts` 为 `true` 或设置了 `oidcUidField` 时必填）、`oidcUidField`（默认为 `sub`，或设为 `login`：GitLab 用作身份 `extern_uid` 的 Keycloak 账号字段）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
 | `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`（当 `connection.auth.provider` 为 `aws_rds_iam` 时另加 `awsAccessKeyIdEnv`、`awsSecretAccessKeyEnv` 及可选 `awsSessionTokenEnv`；当 `connection.auth.provider` 为 `yandex_mdb` 时另加 `yandexSaKeyJsonEnv`）、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | 密钥到期日期；提前 30 天与 7 天发出告警 |
@@ -1144,7 +1145,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### 镜像、工作负载、网络与指标
 
-关于容器镜像、ServiceAccount、工作负载（副本数、端口、探针、资源配额、调度约束、`extraEnv`）、服务暴露（Service、Ingress、`HTTPRoute`）、PodDisruptionBudget、NetworkPolicy 及指标采集对象的完整配置键与默认值，均列于 [Helm chart README](../../deploy/chart/README.md#values)。重点选项的行为说明见[公开面板](#公开面板)与[额外环境变量与卷挂载](#额外环境变量与卷挂载)。
+关于容器镜像、ServiceAccount、工作负载（副本数、端口、探针、资源配额、调度约束、`extraEnv`）、服务暴露（Service、Ingress、`HTTPRoute`）、PodDisruptionBudget、NetworkPolicy 及指标采集对象的完整配置键与默认值，均列于 [Helm chart README](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values)。重点选项的行为说明见[公开面板](#公开面板)与[额外环境变量与卷挂载](#额外环境变量与卷挂载)。
 
 ### 名称覆盖
 
@@ -1171,12 +1172,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### 从 2026.12.3 升级到 2026.12.4
 
-本次升级会应用迁移 007–019。包含 GitLab 集成的部署必须安排停机维护窗口：迁移 010 会将 GitLab 权限目录与成员关系 JSON 字段中的 `accessLevel` 重命名为 `level`，旧版 `api` 与 `worker` 无法兼容新字段名。单机 Compose 部署请参照 [Compose 升级流程](../../deploy/compose/README.md#upgrade-from-2026123-to-2026124-with-compose)。
+本次升级会应用迁移 007–019。包含 GitLab 集成的部署必须安排停机维护窗口：迁移 010 会将 GitLab 权限目录与成员关系 JSON 字段中的 `accessLevel` 重命名为 `level`，旧版 `api` 与 `worker` 无法兼容新字段名。单机 Compose 部署请参照 [Compose 升级流程](https://github.com/nottoad/dopusk/blob/main/deploy/compose/README.md#upgrade-from-2026123-to-2026124-with-compose)。
 
 本流程中的 PostgreSQL 检查均需使用 Schema 拥有者身份执行（即 `migrate` 配置的数据库凭据）。
 
 1. **准备维护窗口。** 保留好 2026.12.3 版本的 chart、容器镜像（含摘要 digest）、values 与 Secret 引用以备恢复。使用 2026.12.4 版本 chart 渲染您的 values 并配置对应的 2026.12.4 镜像。在窗口期内将全局 `reconcileCeiling` 设为 `observe`，并将各系统高于 `observe` 的 `reconcileCeiling` 下调至 `observe`。虽然该上限能限制自动对账，但在窗口期内仍请暂停 API 客户端与人工操作，因为显式操作与队列任务仍可能修改权限。同时通知外部 GitLab API 客户端改造为提交 `externalRef.level`（及可选 `maxLevel`）并读取单条授权上的 `level` 字段。
-2. **在副本库预演。** 备份包含应用表与 `pgboss` Schema 的完整 PostgreSQL 数据库，恢复至具备相应角色的隔离测试库，确认 2026.12.3 的迁移历史、审计记录与队列任务均已就位。在预演升级前先执行下方第 4 步的前置 SQL 检查。请为迁移 007 预留充足时间——它在回填哈希链期间会锁定 `audit_event` 表。若此前曾运行过开发构建并在 `kysely_migration` 中记录了迁移 016，请在继续前将库中实际的 VPN 约束与索引同发布版的 [Schema 转储文件](../../packages/db/schema.dump.sql) 进行比对，并先解决任何差异。
+2. **在副本库预演。** 备份包含应用表与 `pgboss` Schema 的完整 PostgreSQL 数据库，恢复至具备相应角色的隔离测试库，确认 2026.12.3 的迁移历史、审计记录与队列任务均已就位。在预演升级前先执行下方第 4 步的前置 SQL 检查。请为迁移 007 预留充足时间——它在回填哈希链期间会锁定 `audit_event` 表。若此前曾运行过开发构建并在 `kysely_migration` 中记录了迁移 016，请在继续前将库中实际的 VPN 约束与索引同发布版的 [Schema 转储文件](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql) 进行比对，并先解决任何差异。
 3. **停止旧进程并获取回滚备份。** 若启用了 GitLab，请在启动迁移 Job 前先将 `api` 与 `worker` 副本数缩容至零，并暂停自动同步或任何会自动拉起旧 Pod 的控制器。若使用默认命名空间与 release 名称：
 
    ```sh
@@ -1196,7 +1197,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
    ```
 
 5. **执行升级。** 运行 `helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version 2026.12.4 --namespace dopusk -f values.yaml`，或在确认旧 Deployment 已完全停止后手动同步 2026.12.4 的 Argo CD 版本。确认 `pre-upgrade` 阶段 `migrate` Job 完成后再启动新进程；若迁移失败，请保持旧 GitLab 进程处于停止状态，排查日志后再决定重试或恢复备份。
-6. **在恢复变更前全面核验。** 检查 Deployment 发布状态、`api` 的 `GET /readyz` 与 `worker` 的 `GET /healthz`（均需返回 `200`），并测试现有用户登录。从可访问 PostgreSQL 的运维环境中，使用 2026.12.4 版本 CLI、`migrate` 配置及 `secrets.migrate` 对应的 Schema 拥有者凭据运行 `dopusk audit verify`，确认退出码为 `0`（详见[校验审计日志](ADMIN.md#校验审计日志)）。将当前 `queued` 与 `failed` 任务数量同升级前记录进行比对，确认队列正常消化并回落至常规水平（详见[队列积压应急手册](../runbooks/connector-failure-queue-backlog.md#2-inspect-the-outbox-queue-and-unrevoked-expired-grants)）。在 `observe` 模式下测试 GitLab 与 Keycloak 连接并刷新快照，核查 GitLab 直接与继承级别、作用范围及受保护角色无误后，再恢复常规对账上限并重新开启自动同步与写入操作。
+6. **在恢复变更前全面核验。** 检查 Deployment 发布状态、`api` 的 `GET /readyz` 与 `worker` 的 `GET /healthz`（均需返回 `200`），并测试现有用户登录。从可访问 PostgreSQL 的运维环境中，使用 2026.12.4 版本 CLI、`migrate` 配置及 `secrets.migrate` 对应的 Schema 拥有者凭据运行 `dopusk audit verify`，确认退出码为 `0`（详见[校验审计日志](./ADMIN.md#校验审计日志)）。将当前 `queued` 与 `failed` 任务数量同升级前记录进行比对，确认队列正常消化并回落至常规水平（详见[队列积压应急手册](../runbooks/connector-failure-queue-backlog.md#2-inspect-the-outbox-queue-and-unrevoked-expired-grants)）。在 `observe` 模式下测试 GitLab 与 Keycloak 连接并刷新快照，核查 GitLab 直接与继承级别、作用范围及受保护角色无误后，再恢复常规对账上限并重新开启自动同步与写入操作。
 
 **无恢复回滚（Rollback without restore）：否。** 如需回滚，请先停止 `api` 与 `worker`，随后还原升级前的最终 PostgreSQL 备份，并在 `worker.replicas: 0` 与 `reconcileCeiling: observe` 配置下重新部署对应的 2026.12.3 chart 与镜像。重启 `worker`（保持 `observe`）前，请先检查队列任务、已到期授权以及备份之后对各接入系统已产生的变更。外部授权、SSH 证书及 VPN 对等节点需在数据库恢复之外单独核查。确认服务健康且漂移清零后，再恢复原有对账模式上限。完整步骤请参阅[数据库恢复手册](../runbooks/database-restore.md)。
 

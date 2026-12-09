@@ -209,6 +209,18 @@ function hasBalancedDetails(notes: string): boolean {
   return depth === 0;
 }
 
+// The notes file is also a documentation page; its frontmatter must not reach the release body.
+function withoutFrontmatter(path: string, notes: string): string {
+  if (!/^---[ \t]*\r?\n/.test(notes)) return notes;
+  const block = notes.match(/^---[ \t]*\r?\n(?:[A-Za-z][\w-]*:[^\n]*\n)+---[ \t]*(?:\r?\n|$)/);
+  if (!block) {
+    throw new ReleaseRefused(
+      `${path} opens frontmatter with --- but never closes it with --- after key: value lines.`,
+    );
+  }
+  return notes.slice(block[0].length).replace(/^(?:[ \t]*\r?\n)+/, "");
+}
+
 function readWrittenNotes(cwd: string, sha: string, version: string): string {
   const path = `docs/releases/${version}.md`;
   const result = git(cwd, "show", `${sha}:${path}`);
@@ -217,13 +229,14 @@ function readWrittenNotes(cwd: string, sha: string, version: string): string {
       `Missing ${path} at the release commit. Add it in the release pull request.`,
     );
   }
+  const notes = withoutFrontmatter(path, result.out);
   const required = ["Release notes", "Upgrade notes"];
   const boundary = `Release artifacts ${crypto.randomUUID()}`;
   const recognized = [...required, boundary];
   const omit = () => "";
   const headings = new Set(
     Bun.markdown
-      .render(`${result.out.trimEnd()}\n\n## ${boundary}\n`, {
+      .render(`${notes.trimEnd()}\n\n## ${boundary}\n`, {
         heading(text, { level }) {
           return level === 2 && recognized.includes(text) ? `${text}\n` : "";
         },
@@ -239,7 +252,7 @@ function readWrittenNotes(cwd: string, sha: string, version: string): string {
   if (!headings.has(boundary)) {
     throw new ReleaseRefused(`${path} leaves a Markdown or HTML block open before Artifacts.`);
   }
-  if (!hasBalancedDetails(result.out)) {
+  if (!hasBalancedDetails(notes)) {
     throw new ReleaseRefused(`${path} has unbalanced <details> tags.`);
   }
   for (const heading of required) {
@@ -247,7 +260,7 @@ function readWrittenNotes(cwd: string, sha: string, version: string): string {
       throw new ReleaseRefused(`${path} is missing the ## ${heading} heading.`);
     }
   }
-  return result.out;
+  return notes;
 }
 
 export function planRelease(

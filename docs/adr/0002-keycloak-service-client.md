@@ -1,4 +1,8 @@
-# ADR-0002: Keycloak Service Client Permissions (FGAP v2)
+---
+title: "ADR-0002: Keycloak Service Client Permissions (FGAP v2)"
+sidebarTitle: "ADR-0002: Keycloak service client"
+description: "The fine-grained admin permissions the worker's Keycloak service client needs, and the accepted residual risk."
+---
 
 - **Status:** Accepted; reset-password on unprotected accounts — accepted residual risk (owner, 2026-11-29)
 - **Date:** 2026-11-29

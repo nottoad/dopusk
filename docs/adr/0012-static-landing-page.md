@@ -1,4 +1,8 @@
-# ADR-0012: Static Astro Build for the Landing Page
+---
+title: "ADR-0012: Static Astro Build for the Landing Page"
+sidebarTitle: "ADR-0012: Static landing page"
+description: "Why the landing page is pre-rendered with Astro layouts and components instead of a custom Vite plugin."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-05

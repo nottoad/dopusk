@@ -1,4 +1,8 @@
-# ADR-0010: Tailscale and Headscale Policy Groups
+---
+title: "ADR-0010: Tailscale and Headscale Policy Groups"
+sidebarTitle: "ADR-0010: Tailscale and Headscale"
+description: "How dopusk ties Tailscale and Headscale network access to catalog grants through policy groups."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
@@ -49,7 +53,7 @@ the policy, including the rules that reference its groups.
 
 ## Consequences
 
-The [native VPN module](0009-vpn-module.md) covers installations that need
+The [native VPN module](./0009-vpn-module.md) covers installations that need
 dopusk to manage gateway peers and profiles. This connector covers existing
 control planes. Tailscale and Headscale distribute access policy, handle
 device authentication and keep the data path independent of dopusk. The

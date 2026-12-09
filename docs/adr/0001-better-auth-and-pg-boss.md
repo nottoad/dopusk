@@ -1,4 +1,8 @@
-# ADR-0001: better-auth OIDC/Hooks and pg-boss Transactional Enqueue
+---
+title: "ADR-0001: better-auth OIDC/Hooks and pg-boss Transactional Enqueue"
+sidebarTitle: "ADR-0001: Auth and transactional outbox"
+description: "How the API signs people in with better-auth over OIDC and enqueues pg-boss jobs in the same transaction as state changes."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-11-29
@@ -26,4 +30,4 @@
 - Mutating `admin` plugin routes return `404`, while role grants, revocations, and sign-in blocks commit atomically with `audit_event` records.
 - `api` creates a dedicated `pg.Pool` for `apiBoss` (default `max: 10`) alongside `appPool` and keeps two lightweight `Manager` timers (`queueCacheInterval` 60s read-only refresh and `wipInterval` 2s in-memory no-op) with no DDL, supervision, or scheduling; PostgreSQL `max_connections` sizing must account for both pools per `api` replica.
 - Using `pg` under TypeScript `strict: true` requires `@types/pg` in dependencies.
-- The resulting schema matches [`packages/db/schema.dump.sql`](../../packages/db/schema.dump.sql) and is documented in [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).
+- The resulting schema matches [`packages/db/schema.dump.sql`](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql) and is documented in [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).

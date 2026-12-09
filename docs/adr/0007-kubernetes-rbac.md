@@ -1,4 +1,8 @@
-# ADR-0007: Kubernetes Access Through RoleBindings and ClusterRoleBindings
+---
+title: "ADR-0007: Kubernetes Access Through RoleBindings and ClusterRoleBindings"
+sidebarTitle: "ADR-0007: Kubernetes RBAC"
+description: "How dopusk observes, provisions and revokes Kubernetes access with RoleBindings and ClusterRoleBindings."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

@@ -1,4 +1,8 @@
-# A dopusk admin is assigned or removed
+---
+title: "A dopusk admin is assigned or removed"
+sidebarTitle: "Admin assigned or removed"
+description: "Keep the Keycloak targeted deny policy in step when someone gains or loses the dopusk admin role."
+---
 
 ## Symptoms
 

@@ -1,4 +1,7 @@
-# Connector failure and job queue growth
+---
+title: "Connector failure and job queue growth"
+description: "Find out why requests stay in Granting or Revoking while the job queue grows, and recover."
+---
 
 ## Symptoms
 
@@ -17,7 +20,7 @@ kubectl -n dopusk logs deploy/dopusk-worker --tail=200
 
 In the web panel, open **Systems** and run **Test connection** on each system:
 
-- `401` / `authentication` failure (`secret.rejected`): the connector secret expired or was revoked — follow [credential-compromise.md](credential-compromise.md) to rotate it.
+- `401` / `authentication` failure (`secret.rejected`): the connector secret expired or was revoked — follow [credential-compromise.md](./credential-compromise.md) to rotate it.
 - Network timeout / DNS / `5xx`: check `networkPolicy.worker.egress`, DNS, and target system (Keycloak / GitLab) availability.
 - `403` / missing permission (`system_denied`): verify Keycloak FGAP v2 permissions ([ADR-0002](../adr/0002-keycloak-service-client.md)) or GitLab token scopes (`api`, `admin_mode`) and `connection.scope`.
 
