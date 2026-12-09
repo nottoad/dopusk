@@ -422,8 +422,10 @@
                     "locale": {
                       "type": "string",
                       "enum": [
+                        "en",
                         "ru",
-                        "en"
+                        "zh",
+                        "ja"
                       ]
                     },
                     "theme": {
@@ -548,8 +550,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -577,8 +581,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -613,8 +619,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -642,8 +650,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -678,8 +688,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -707,8 +719,10 @@
                       "locale": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "theme": {
@@ -807,8 +821,10 @@
                     "locale": {
                       "type": "string",
                       "enum": [
+                        "en",
                         "ru",
-                        "en"
+                        "zh",
+                        "ja"
                       ]
                     },
                     "theme": {
@@ -43751,8 +43767,10 @@
                         "defaultLanguage": {
                           "type": "string",
                           "enum": [
+                            "en",
                             "ru",
-                            "en"
+                            "zh",
+                            "ja"
                           ]
                         },
                         "telemetry": {
@@ -44425,8 +44443,10 @@
                       "defaultLanguage": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "telemetry": {
@@ -44647,8 +44667,10 @@
                       "defaultLanguage": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "telemetry": {
@@ -44869,8 +44891,10 @@
                       "defaultLanguage": {
                         "type": "string",
                         "enum": [
+                          "en",
                           "ru",
-                          "en"
+                          "zh",
+                          "ja"
                         ]
                       },
                       "telemetry": {
@@ -45113,8 +45137,10 @@
                         "defaultLanguage": {
                           "type": "string",
                           "enum": [
+                            "en",
                             "ru",
-                            "en"
+                            "zh",
+                            "ja"
                           ]
                         },
                         "telemetry": {

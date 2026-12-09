@@ -72,15 +72,15 @@ function renderBody(
 ): string {
   let template: string = getCatalog(locale)[key];
   if ("action" in params && params.action === undefined) {
-    template = template.replace(/\s*\{action\}\.?/g, "");
+    template = template.replace(/\s*\{action\}[.。]?/g, "");
   }
-  return template.replace(/\{([A-Za-z0-9_]+)\}(\.?)/g, (full, name: string, dot: string) => {
+  return template.replace(/\{([A-Za-z0-9_]+)\}([.。]?)/g, (full, name: string, dot: string) => {
     const val = params[name];
     if (val === undefined) {
       return full;
     }
     const text = String(val);
-    if (dot === "." && SYSTEM_PERIOD_PARAMS.has(name) && text.endsWith(".")) {
+    if (dot && SYSTEM_PERIOD_PARAMS.has(name) && text.endsWith(dot)) {
       return text;
     }
     return `${text}${dot}`;

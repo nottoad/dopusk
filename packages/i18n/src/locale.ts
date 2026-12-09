@@ -1,15 +1,15 @@
-import type { Locale } from "./types";
+import { type Locale, SUPPORTED_LOCALES } from "./types";
 
+export function isSupportedLocale(value: unknown): value is Locale {
+  return typeof value === "string" && (SUPPORTED_LOCALES as readonly string[]).includes(value);
+}
+
+// Each supported language has one catalog, so the language subtag alone picks it: "zh-Hans-CN"
+// and "zh_Hant" lead to the same text as "zh".
 export function parseLocale(value: string | null | undefined): Locale | undefined {
   if (!value) return undefined;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "ru" || normalized.startsWith("ru-") || normalized.startsWith("ru_")) {
-    return "ru";
-  }
-  if (normalized === "en" || normalized.startsWith("en-") || normalized.startsWith("en_")) {
-    return "en";
-  }
-  return undefined;
+  const [language] = value.trim().toLowerCase().split(/[-_]/);
+  return isSupportedLocale(language) ? language : undefined;
 }
 
 export interface ResolveLocaleInput {

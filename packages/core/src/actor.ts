@@ -1,3 +1,5 @@
+import type { Locale } from "@dopusk/contract";
+
 export type ActorKind = "user" | "system" | "agent";
 
 export type UserRole = "admin" | "user";
@@ -10,7 +12,7 @@ export type Actor =
       personId: number;
       login: string;
       role: UserRole;
-      locale?: "ru" | "en";
+      locale?: Locale;
     }
   | {
       kind: "system";

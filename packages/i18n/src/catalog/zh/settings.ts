@@ -157,6 +157,8 @@ export const settings = {
     "浏览器未提供受支持语言时新用户的界面语言，以及渠道通知使用的语言。默认：英语。",
   "settings.language.ru": "俄语",
   "settings.language.en": "英语",
+  "settings.language.zh": "简体中文",
+  "settings.language.ja": "日语",
 
   "settings.section.requests": "申请与自动撤回",
   "settings.requestForOthers.label": "谁可以为他人申请",

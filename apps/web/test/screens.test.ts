@@ -1,9 +1,8 @@
 // @vitest-environment node
-import { LOCALES } from "@dopusk/i18n";
 import type { Browser } from "@playwright/test";
 import { describe, expect, it, vi } from "vitest";
 import screensConfig from "../playwright.screens.config";
-import { newStandContext } from "../screens/support";
+import { newStandContext, SCREENSHOT_LOCALES } from "../screens/support";
 
 describe("documentation screenshot capture configuration", () => {
   it("defaults to English browser locale in Playwright screens config", () => {
@@ -13,10 +12,11 @@ describe("documentation screenshot capture configuration", () => {
     expect(screensProject?.use?.locale ?? screensConfig.use?.locale).toBe("en-US");
   });
 
-  it("uses the matching browser locale for each stand screenshot language", async () => {
+  it("keeps screenshots to English and Russian and uses the matching browser locale", async () => {
+    expect(SCREENSHOT_LOCALES).toEqual(["en", "ru"]);
     const newContext = vi.fn<Browser["newContext"]>();
     const browserLocales = [];
-    for (const locale of LOCALES) {
+    for (const locale of SCREENSHOT_LOCALES) {
       await newStandContext({ newContext }, { locale, theme: "light" });
       browserLocales.push([locale, newContext.mock.lastCall?.[0]?.locale]);
     }

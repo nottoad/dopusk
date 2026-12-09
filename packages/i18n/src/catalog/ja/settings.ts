@@ -168,6 +168,8 @@ export const settings = {
     "ブラウザがサポート対象の言語を送らない場合の新規ユーザーの表示言語と、チャネル通知の言語です。デフォルト：英語。",
   "settings.language.ru": "ロシア語",
   "settings.language.en": "英語",
+  "settings.language.zh": "簡体字中国語",
+  "settings.language.ja": "日本語",
 
   "settings.section.requests": "申請と自動キャンセル",
   "settings.requestForOthers.label": "他の人のために申請できる人",

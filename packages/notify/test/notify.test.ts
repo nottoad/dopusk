@@ -608,6 +608,30 @@ describe("@dopusk/notify templates and adapters", () => {
     expect(unknownFailureEn.body).not.toContain("raw_internal_sql_error");
   });
 
+  it("renders all notification events in ZH and JA in their own text", () => {
+    for (const sample of makeSampleEvents()) {
+      for (const locale of ["zh", "ja"] as const) {
+        const input = {
+          event: sample.event,
+          payload: sample.payload,
+          channel: "access-ops",
+          baseUrl: "https://dopusk.example.com",
+          occurredAt: new Date(SAMPLE_DATE),
+        };
+        const rendered = renderNotification({ ...input, locale });
+        const english = renderNotification({ ...input, locale: "en" });
+        expect(rendered.title).not.toBe(english.title);
+        expect(rendered.body).not.toBe(english.body);
+        expect(rendered.title).not.toMatch(/\{[A-Za-z0-9_]+\}/);
+        expect(rendered.body).not.toMatch(/\{[A-Za-z0-9_]+\}/);
+        expect(`${rendered.title}${rendered.body}`).not.toMatch(/。。|\.。|。\./);
+        expect(rendered.title).not.toContain("..");
+        expect(rendered.linkLabel.length).toBeGreaterThan(0);
+        expect(rendered.link).toStartWith("https://dopusk.example.com/");
+      }
+    }
+  });
+
   it("renders drift.account_enabled, drift.account_disabled, and drift.account_failed in EN and RU", () => {
     for (const locale of ["en", "ru"] as const) {
       const enabled = renderNotification({

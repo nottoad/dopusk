@@ -32,6 +32,8 @@ it("sends the profile and tunnel QR as MIME attachments and preserves notificati
     const cases = [
       { locale: "en", protocol: "wg", name: "WireGuard", filename: "vpn.conf", profile: PROFILE },
       { locale: "ru", protocol: "awg", name: "AmneziaWG", filename: "vpn.conf", profile: PROFILE },
+      { locale: "zh", protocol: "wg", name: "WireGuard", filename: "vpn.conf", profile: PROFILE },
+      { locale: "ja", protocol: "awg", name: "AmneziaWG", filename: "vpn.conf", profile: PROFILE },
       {
         locale: "ru",
         protocol: "ovpn",

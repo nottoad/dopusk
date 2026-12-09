@@ -2,6 +2,7 @@ import { type HttpHandler, HttpResponse, http } from "msw";
 import type {
   CurrentApprovers,
   HierarchyResponse,
+  Locale,
   OutboxStatus,
   PanelSystem,
   RejectionReason,
@@ -11,6 +12,7 @@ import type {
 } from "../src/index";
 import {
   DEFAULT_ROLE_LEVELS,
+  localeSchema,
   NAMING_PATTERN_PRESETS,
   panelSystemTypeSchema,
   ROUTES,
@@ -258,7 +260,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
   const sshTaskIds = new Set<number>();
   const vpnProfileTaskIds = new Set<number>();
   let nextTaskId = 901;
-  let profileLocale: "ru" | "en" = "en";
+  let profileLocale: Locale = "en";
   let profileTheme: "light" | "dark" | "system" = "system";
   let hierarchy: HierarchyResponse = {
     levels: DEFAULT_ROLE_LEVELS.map((words) => [...words]),
@@ -345,7 +347,8 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const err = maybeScenarioError("me.update");
       if (err) return err;
       const body = await readJsonRecord(request);
-      if (body.locale === "ru" || body.locale === "en") profileLocale = body.locale;
+      const locale = localeSchema.safeParse(body.locale);
+      if (locale.success) profileLocale = locale.data;
       if (body.theme === "light" || body.theme === "dark" || body.theme === "system")
         profileTheme = body.theme;
       return HttpResponse.json(createMeResponse({ locale: profileLocale, theme: profileTheme }));

@@ -14,6 +14,7 @@
     "openapi:update": "bun run scripts/contract-check.ts --update"
   },
   "dependencies": {
+    "@dopusk/i18n": "workspace:*",
     "@elysiajs/openapi": "catalog:",
     "elysia": "catalog:",
     "zod": "catalog:"

@@ -452,6 +452,21 @@ describe("core settings", () => {
     expect((await getSettingsState(db)).settings.defaultLanguage).toBe("ru");
     expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe("ru");
     expect(await readDefaultLanguage(db)).toBe("ru");
+
+    for (const locale of ["zh", "ja"] as const) {
+      const { revision } = await getSettingsState(db);
+      await updateAdminSettings(
+        db,
+        adminActor,
+        { settings: { defaultLanguage: locale }, revision },
+        { clock },
+      );
+      expect((await getSettings(db)).defaultLanguage).toBe(locale);
+      expect((await getAdminSettings(db, adminActor, config)).settings.defaultLanguage).toBe(
+        locale,
+      );
+      expect(await readDefaultLanguage(db)).toBe(locale);
+    }
   }, 60_000);
 
   it("keeps agents off by default and stores the switch", async () => {

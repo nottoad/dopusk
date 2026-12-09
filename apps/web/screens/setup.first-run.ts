@@ -1,17 +1,18 @@
 import type { SetupStateResponse } from "@dopusk/contract";
-import { createTranslator, LOCALES } from "@dopusk/i18n";
+import { createTranslator } from "@dopusk/i18n";
 import { expect, test } from "@playwright/test";
 import {
   apiJson,
   captureScreen,
   newStandContext,
+  SCREENSHOT_LOCALES,
   type StandView,
   signInInBrowser,
   THEMES,
 } from "./support";
 
 test("capture the first-run setup wizard before stand:seed", async ({ browser }, testInfo) => {
-  for (const locale of LOCALES) {
+  for (const locale of SCREENSHOT_LOCALES) {
     const t = createTranslator(locale);
     for (const theme of THEMES) {
       const view: StandView = { locale, theme };

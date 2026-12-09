@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCatalogs, runI18nCheck } from "../scripts/check";
+import { checkCatalogAgainstEnglish, checkCatalogs, runI18nCheck } from "../scripts/check";
 import {
   en,
   formatDate,
@@ -11,10 +11,12 @@ import {
   formatRelativeTime,
   formatUnitDays,
   getReasonText,
+  ja,
   resolveLocale,
   ru,
   selectPlural,
   translate,
+  zh,
 } from "../src/index";
 
 const tempDirs: string[] = [];
@@ -41,8 +43,6 @@ describe("@dopusk/i18n", () => {
     expect(resolveLocale({ browserLocales: ["de-DE"], defaultLocale: "ru" })).toBe("ru");
 
     // Without defaultLocale, unknown or empty browser locales fall back to English; Russian still matches.
-    expect(resolveLocale({ browserLocales: ["zh-CN"] })).toBe("en");
-    expect(resolveLocale({ browserLocales: ["ja"] })).toBe("en");
     expect(resolveLocale({ browserLocales: ["de-DE"] })).toBe("en");
     expect(resolveLocale({ browserLocales: ["fr-FR"] })).toBe("en");
     expect(resolveLocale({ browserLocales: [] })).toBe("en");
@@ -85,6 +85,24 @@ describe("@dopusk/i18n", () => {
 
   it("passes check on the real catalogs", () => {
     expect(checkCatalogs(ru, en)).toEqual([]);
+    expect(runI18nCheck({ scanDirs: [] })).toEqual([]);
+  });
+
+  it("fails i18n:check when another language misses, empties or breaks a key", () => {
+    const withoutKey: Record<string, string> = { ...zh };
+    delete withoutKey["common.cancel"];
+    const errors = checkCatalogAgainstEnglish(
+      "zh",
+      { ...withoutKey, "common.save": "", "common.open": "{count}" },
+      en,
+    );
+    expect(errors.some((e) => e.includes('Missing ZH translation for key "common.cancel"'))).toBe(
+      true,
+    );
+    expect(errors.some((e) => e.includes('Empty ZH value for key "common.save"'))).toBe(true);
+    expect(errors.some((e) => e.includes('Slot mismatch for key "common.open"'))).toBe(true);
+    expect(checkCatalogAgainstEnglish("zh", zh, en)).toEqual([]);
+    expect(checkCatalogAgainstEnglish("ja", ja, en)).toEqual([]);
   });
 
   it("fails i18n:check on missing keys, stop words, missing NBSP and JSX strings", () => {

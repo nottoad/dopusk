@@ -3,6 +3,8 @@ import { join, relative, resolve } from "node:path";
 import { en } from "../src/catalog/en";
 import { ru } from "../src/catalog/ru";
 import { WRITING_REASON_CODES } from "../src/reasons";
+import { getCatalog } from "../src/translate";
+import { SUPPORTED_LOCALES } from "../src/types";
 
 const RU_STOP_WORDS = [
   "был произведён",
@@ -280,20 +282,21 @@ function checkJsxFile(filePath: string, rootDir: string): string[] {
   return errors;
 }
 
-export function checkCatalogs(
-  ruCatalog: Record<string, string>,
-  enCatalog: Record<string, string>,
+export function checkCatalogAgainstEnglish(
+  language: string,
+  catalog: Readonly<Record<string, string>>,
+  enCatalog: Readonly<Record<string, string>>,
 ): string[] {
   const errors: string[] = [];
-  const ruKeys = new Set(Object.keys(ruCatalog));
+  const tag = language.toUpperCase();
   const enKeys = new Set(Object.keys(enCatalog));
 
   for (const key of enKeys) {
-    if (!ruKeys.has(key)) {
-      errors.push(`Missing RU translation for key "${key}"`);
+    if (!(key in catalog)) {
+      errors.push(`Missing ${tag} translation for key "${key}"`);
     }
   }
-  for (const key of ruKeys) {
+  for (const key of Object.keys(catalog)) {
     if (!enKeys.has(key)) {
       errors.push(`Missing EN translation for key "${key}"`);
     }
@@ -302,20 +305,48 @@ export function checkCatalogs(
   for (const [group, codes] of Object.entries(WRITING_REASON_CODES)) {
     for (const code of codes) {
       const key = `reason.${group}.${code}`;
-      if (!ruKeys.has(key)) {
-        errors.push(`Missing RU reason code key "${key}"`);
+      if (!(key in catalog)) {
+        errors.push(`Missing ${tag} reason code key "${key}"`);
       }
-      if (!enKeys.has(key)) {
+    }
+  }
+
+  for (const [key, value] of Object.entries(catalog)) {
+    if (value.trim().length === 0) {
+      errors.push(`Empty ${tag} value for key "${key}"`);
+      continue;
+    }
+    const enValue = enCatalog[key];
+    if (
+      enValue !== undefined &&
+      extractPlaceholders(value).join(",") !== extractPlaceholders(enValue).join(",")
+    ) {
+      errors.push(
+        `Slot mismatch for key "${key}": ${tag}=[${extractPlaceholders(value).join(",")}] vs EN=[${extractPlaceholders(enValue).join(",")}]`,
+      );
+    }
+  }
+
+  return errors;
+}
+
+export function checkCatalogs(
+  ruCatalog: Record<string, string>,
+  enCatalog: Record<string, string>,
+): string[] {
+  const errors = checkCatalogAgainstEnglish("ru", ruCatalog, enCatalog);
+
+  for (const [group, codes] of Object.entries(WRITING_REASON_CODES)) {
+    for (const code of codes) {
+      const key = `reason.${group}.${code}`;
+      if (!(key in enCatalog)) {
         errors.push(`Missing EN reason code key "${key}"`);
       }
     }
   }
 
   for (const [key, value] of Object.entries(ruCatalog)) {
-    if (value.trim().length === 0) {
-      errors.push(`Empty RU value for key "${key}"`);
-      continue;
-    }
+    if (value.trim().length === 0) continue;
     const normalized = value.replaceAll("\u00a0", " ").toLowerCase();
     for (const stop of RU_STOP_WORDS) {
       if (normalized.includes(stop)) {
@@ -336,16 +367,6 @@ export function checkCatalogs(
     }
     if (value.includes("...") || value.includes('"')) {
       errors.push(`RU typography rule violated (... or straight quote) in key "${key}"`);
-    }
-    const enValue = enCatalog[key];
-    if (enValue !== undefined) {
-      const ruSlots = extractPlaceholders(value);
-      const enSlots = extractPlaceholders(enValue);
-      if (ruSlots.join(",") !== enSlots.join(",")) {
-        errors.push(
-          `Slot mismatch for key "${key}": RU=[${ruSlots.join(",")}] vs EN=[${enSlots.join(",")}]`,
-        );
-      }
     }
   }
 
@@ -380,6 +401,10 @@ export function runI18nCheck(options: I18nCheckOptions = {}): string[] {
   ];
 
   const errors = checkCatalogs(ruCatalog, enCatalog);
+  for (const locale of SUPPORTED_LOCALES) {
+    if (locale === "en" || locale === "ru") continue;
+    errors.push(...checkCatalogAgainstEnglish(locale, getCatalog(locale), enCatalog));
+  }
   for (const dir of scanDirs) {
     for (const file of collectSourceFiles(dir)) {
       errors.push(...checkJsxFile(file, rootDir));

@@ -331,6 +331,7 @@
       "name": "@dopusk/contract",
       "version": "0.0.0",
       "dependencies": {
+        "@dopusk/i18n": "workspace:*",
         "@elysiajs/openapi": "catalog:",
         "elysia": "catalog:",
         "zod": "catalog:",

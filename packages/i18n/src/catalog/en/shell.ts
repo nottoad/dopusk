@@ -17,6 +17,11 @@ export const shell = {
   "shell.searchCatalog": "Catalog",
   "shell.userMenuAria": "Account menu",
   "shell.myProfile": "My profile",
+  // Language names stay in their own language in every catalog.
+  "shell.language.en": "English",
+  "shell.language.ru": "Русский",
+  "shell.language.zh": "简体中文",
+  "shell.language.ja": "日本語",
   "shell.themeSwitch": "Switch theme: {mode}",
   "shell.themeShort.light": "Light",
   "shell.themeShort.dark": "Dark",
