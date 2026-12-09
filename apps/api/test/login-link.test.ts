@@ -52,7 +52,8 @@ describe("POST /api/auth/login-link", () => {
   let testDb: TestDatabase;
   let db: DopuskDatabase;
   let config: AppConfig;
-  const clock = new ManualClock("2026-12-08T12:00:00.000Z");
+  // Start near wall time because Better Auth validates auth_session.expires_at against real time.
+  const clock = new ManualClock(new Date());
 
   beforeAll(async () => {
     testDb = await createTestDatabase();

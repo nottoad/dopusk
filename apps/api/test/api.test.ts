@@ -61,8 +61,7 @@ function createStaticFixture(): string {
   writeFileSync(join(dir, "app-icon-32.png"), pngHeader);
   writeFileSync(join(dir, "apple-touch-icon.png"), pngHeader);
   const svgIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"></svg>\n';
-  writeFileSync(join(dir, "app-icon.svg"), svgIcon);
-  writeFileSync(join(dir, "app-icon-dark.svg"), svgIcon);
+  writeFileSync(join(dir, "favicon.svg"), svgIcon);
   return dir;
 }
 
@@ -374,8 +373,7 @@ describe("API scaffold", () => {
       for (const [iconPath, expectedContentType] of [
         ["/favicon.ico", "image/x-icon"],
         ["/app-icon-32.png", "image/png"],
-        ["/app-icon.svg", "image/svg+xml"],
-        ["/app-icon-dark.svg", "image/svg+xml"],
+        ["/favicon.svg", "image/svg+xml"],
         ["/apple-touch-icon.png", "image/png"],
       ] as const) {
         const iconRes = await app.handle(new Request(`http://localhost${iconPath}`));
