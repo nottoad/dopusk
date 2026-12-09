@@ -1,4 +1,7 @@
-# Not a single admin is left
+---
+title: "Not a single admin is left"
+description: "Regain administrator access when nobody holds the dopusk admin role."
+---
 
 ## Symptoms
 
@@ -23,7 +26,7 @@ The output prints `role<TAB>email<TAB>login<TAB>active|banned` for every row in 
 
 #### Case A: At least one user exists in `dopusk admin list`
 
-1. If the chosen person was offboarded (`person.status = 'disabled'` / `banned`), reactivate them first (see [mistaken-offboarding.md](mistaken-offboarding.md)):
+1. If the chosen person was offboarded (`person.status = 'disabled'` / `banned`), reactivate them first (see [mistaken-offboarding.md](./mistaken-offboarding.md)):
    ```sh
    kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
    ```
@@ -42,7 +45,7 @@ The output prints `role<TAB>email<TAB>login<TAB>active|banned` for every row in 
 ### 3. Assign a second admin and update Keycloak protection
 
 1. Sign in to dopusk as the restored admin, open **Users and roles**, and assign a **second admin** (**Make admin**).
-2. Add every new `admin` account to `dopusk-users-deny-protected` in Keycloak per [admin-role-change.md](admin-role-change.md) and [ADR-0002](../adr/0002-keycloak-service-client.md#4-fgap-v2-scope-permissions-admin-permissions-decisionstrategy-unanimous).
+2. Add every new `admin` account to `dopusk-users-deny-protected` in Keycloak per [admin-role-change.md](./admin-role-change.md) and [ADR-0002](../adr/0002-keycloak-service-client.md#4-fgap-v2-scope-permissions-admin-permissions-decisionstrategy-unanimous).
 3. If the previous admin left the organization, ensure their account is offboarded on their **People** card (**Offboard person**).
 
 ## Expected result

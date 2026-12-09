@@ -1,4 +1,8 @@
-# ADR-0006: GitHub App for Organization and Team Membership
+---
+title: "ADR-0006: GitHub App for Organization and Team Membership"
+sidebarTitle: "ADR-0006: GitHub App"
+description: "Why dopusk manages GitHub organization and team membership through a GitHub App instead of a personal access token."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

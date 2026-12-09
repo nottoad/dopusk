@@ -1,4 +1,7 @@
-# ADR-0005: Google Workspace Service Account
+---
+title: "ADR-0005: Google Workspace Service Account"
+description: "How the worker reads directory users and groups and manages Google Group memberships through a dedicated service account."
+---
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

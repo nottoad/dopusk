@@ -54,7 +54,7 @@ export function createDispatcher(options: McpToolsOptions) {
   const usage = new Map<string, { read: number; write: number }>();
   let minute = -1;
 
-  return async (text: string, agent: AgentIdentity | null | undefined): Promise<Result | null> => {
+  return async (text: string, agent: AgentIdentity): Promise<Result | null> => {
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -72,12 +72,6 @@ export function createDispatcher(options: McpToolsOptions) {
     }
     if (typeof id === "string" && id !== redactAgentTokens(id)) {
       return rpcError(null, -32600, "Invalid Request");
-    }
-    if (agent === undefined) {
-      return rpcError(id, -32603, "Internal error");
-    }
-    if (agent === null) {
-      return rpcError(id, -32001, "Authentication required");
     }
 
     switch (method) {
@@ -128,6 +122,9 @@ export function createDispatcher(options: McpToolsOptions) {
           const serialized = JSON.stringify(args);
           if (serialized !== redactAgentTokens(serialized)) {
             return rpcResult(id, toolResult({ code: "validation" }, true));
+          }
+          if (!tool.definition.annotations.readOnlyHint) {
+            await options.queueReady();
           }
           return rpcResult(id, toolResult(await tool.execute(agent.actor, args)));
         } catch (error) {

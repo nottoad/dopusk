@@ -1,4 +1,8 @@
-# ADR 0015: Account Enabled State in Reconciliation and Drift
+---
+title: "ADR-0015: Account Enabled State in Reconciliation and Drift"
+sidebarTitle: "ADR-0015: Account state"
+description: "How reconciliation and drift track whether linked external accounts are enabled or disabled."
+---
 
 - Status: Accepted
 - Date: 2026-12-07

@@ -1,4 +1,7 @@
-# dopusk is unavailable
+---
+title: "dopusk is unavailable"
+description: "What keeps working while dopusk is down, and how to handle urgent requests and bring the service back."
+---
 
 ## Symptoms
 

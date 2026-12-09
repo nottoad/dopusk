@@ -31,7 +31,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>Browse the <a href="docs/screens/en/light/">English light</a>, <a href="docs/screens/en/dark/">English dark</a>, <a href="docs/screens/">Russian light</a>, and <a href="docs/screens/ru/dark/">Russian dark</a> screenshots. Rebuild the panel picture with <code>bun run screens:readme</code>, the dial with <code>bun run --cwd apps/site readme-dial</code>.</sub>
+<sub>Browse the <a href="docs/screens/en/light/">English light</a>, <a href="docs/screens/en/dark/">English dark</a>, <a href="docs/screens/ru/light/">Russian light</a>, and <a href="docs/screens/ru/dark/">Russian dark</a> screenshots. Rebuild the panel picture with <code>bun run screens:readme</code>, the dial with <code>bun run --cwd apps/site readme-dial</code>.</sub>
 
 </div>
 
@@ -52,7 +52,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 - **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.
 - **Catalog & member import** — import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then roll out from `observe` to `enforce`.
 - **Hash-chained audit log** — each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.
-- **MCP adapter** — optional stdio and HTTP server with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit ([MCP server](docs/MCP.md)).
+- **MCP endpoint** — `POST /mcp` on the panel address, with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit ([MCP endpoint](docs/MCP.md)).
 - **Out of the SSO path** — if dopusk is down, granted access keeps working; connector secrets stay isolated in `worker` and never enter the database.
 
 ## Connectors
@@ -169,7 +169,7 @@ Full documentation index by audience: [docs/index.md](docs/index.md).
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | system architecture, data model, state machines, reliability, connectors, risks |
 | [adr/](docs/adr/) | architecture decision records |
 | [API.md](docs/API.md) | canonical HTTP routes and error envelope |
-| [MCP.md](docs/MCP.md) | optional stdio and HTTP MCP adapter, scoped credentials and tools |
+| [MCP.md](docs/MCP.md) | MCP endpoint at `/mcp`, scoped credentials and tools |
 | [STACK.md](docs/STACK.md) | stack and pinned versions |
 | [TESTING.md](docs/TESTING.md) | test policy and minimum automated test scope |
 | [UI.md](docs/UI.md) | web panel tokens, surfaces, components, page templates, screen behavior, graphics |

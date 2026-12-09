@@ -791,7 +791,9 @@ export function createDriftDevHandlers(): HttpHandler[] {
           { status: 403 },
         );
       }
-      if (current.kind !== "extra" || !current.person) {
+      const isLevelMismatch =
+        current.kind === "missing" && current.level !== undefined && current.grantId !== undefined;
+      if ((current.kind !== "extra" && !isLevelMismatch) || !current.person) {
         return HttpResponse.json(
           {
             code: "conflict",
@@ -815,6 +817,7 @@ export function createDriftDevHandlers(): HttpHandler[] {
         resolvedAt: new Date().toISOString(),
         resolution: "accepted",
         grantId: current.grantId ?? 900 + id,
+        ...(current.level !== undefined ? { actualLevel: current.level.actual } : {}),
       };
       driftItems = driftItems.map((item) => (item.id === id ? updated : item));
       return HttpResponse.json(

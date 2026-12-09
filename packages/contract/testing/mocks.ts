@@ -55,6 +55,8 @@ import {
   createPeopleDuplicatesResponse,
   createPersonCard,
   createPersonDirectoryItem,
+  createRecertificationCampaign,
+  createRecertificationItem,
   createReconcileRun,
   createReconcileSummaryResponse,
   createRequestDetail,
@@ -178,6 +180,8 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
   switch (routeKey) {
     case "requestItems.decision":
       return "own_request";
+    case "recertificationItems.decide":
+      return "recertification_own_access";
     case "requests.cancel":
     case "requestItems.cancel":
       return "author_only";
@@ -205,6 +209,12 @@ function conflictReasonFor(routeKey: RouteKey): RejectionReason {
   switch (routeKey) {
     case "requestItems.decision":
       return "already_decided";
+    case "recertificationItems.decide":
+      return "item_not_pending";
+    case "recertificationCampaigns.create":
+      return "recertification_disabled";
+    case "recertificationCampaigns.cancel":
+      return "recertification_campaign_not_open";
     case "adminUsers.revokeAdmin":
     case "adminUsers.ban":
     case "people.offboard":
@@ -989,6 +999,113 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
             status: decision,
           },
         });
+      },
+    ),
+
+    "recertificationTasks.list": http.get(url("recertificationTasks.list"), () => {
+      const err = maybeScenarioError("recertificationTasks.list");
+      if (err) return err;
+      if (getScenario() === "empty") {
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }
+      return HttpResponse.json({
+        items: [
+          createRecertificationItem(),
+          createRecertificationItem({
+            id: 802,
+            status: "confirmed",
+            person: createSecondPersonSummary(),
+            decidedBy: { id: 2, login: "oleg.kuznetsov", fullName: "Oleg Kuznetsov" },
+            decidedAt: MOCK_NOW,
+          }),
+        ],
+        nextCursor: null,
+      });
+    }),
+
+    "recertificationItems.decide": http.post(
+      url("recertificationItems.decide"),
+      async ({ params, request }) => {
+        const err = maybeScenarioError("recertificationItems.decide");
+        if (err) return err;
+        const id = parsePositiveParam(params.id, 801);
+        const body = await readJsonRecord(request);
+        const revoked = body.action === "revoke";
+        const base = createRecertificationItem();
+        return HttpResponse.json({
+          item: {
+            ...base,
+            id,
+            status: revoked ? "revoked" : "confirmed",
+            grant: { ...base.grant, status: revoked ? "revoking" : "active" },
+            decidedBy: { id: 2, login: "oleg.kuznetsov", fullName: "Oleg Kuznetsov" },
+            decidedAt: MOCK_NOW,
+            ...(typeof body.note === "string" ? { decisionNote: body.note } : {}),
+          },
+        });
+      },
+    ),
+
+    "recertificationCampaigns.list": http.get(url("recertificationCampaigns.list"), () => {
+      const err = maybeScenarioError("recertificationCampaigns.list");
+      if (err) return err;
+      if (getScenario() === "empty") {
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }
+      return HttpResponse.json({
+        items: [
+          createRecertificationCampaign(),
+          createRecertificationCampaign({
+            id: 70,
+            title: "Grafana review",
+            scope: {
+              kind: "entitlement",
+              entitlementId: 10,
+              entitlementCode: "grafana-editor",
+              entitlementName: "Grafana Editor",
+              systemId: 1,
+              systemCode: "keycloak",
+              systemName: "Keycloak",
+            },
+            status: "completed",
+            completedAt: MOCK_NOW,
+            counts: { total: 3, pending: 0, confirmed: 3, revoked: 0, skipped: 0 },
+          }),
+        ],
+        nextCursor: null,
+      });
+    }),
+
+    "recertificationCampaigns.create": http.post(
+      url("recertificationCampaigns.create"),
+      async ({ request }) => {
+        const err = maybeScenarioError("recertificationCampaigns.create");
+        if (err) return err;
+        const body = await readJsonRecord(request);
+        return HttpResponse.json(
+          createRecertificationCampaign({
+            id: 72,
+            title: typeof body.title === "string" ? body.title : "Quarterly access review",
+            counts: { total: 0, pending: 0, confirmed: 0, revoked: 0, skipped: 0 },
+          }),
+          { status: 201 },
+        );
+      },
+    ),
+
+    "recertificationCampaigns.cancel": http.post(
+      url("recertificationCampaigns.cancel"),
+      ({ params }) => {
+        const err = maybeScenarioError("recertificationCampaigns.cancel");
+        if (err) return err;
+        return HttpResponse.json(
+          createRecertificationCampaign({
+            id: parsePositiveParam(params.id, 71),
+            status: "cancelled",
+            cancelledAt: MOCK_NOW,
+            counts: { total: 12, pending: 0, confirmed: 2, revoked: 1, skipped: 9 },
+          }),
+        );
       },
     ),
 

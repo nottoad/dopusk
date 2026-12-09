@@ -109,6 +109,11 @@ export const drift = {
     "权限 {code} 将保留在 {system} 中的账号 {account} 上。dopusk 会创建一条使用默认有效期的导入授权记录。该漂移项将被关闭。",
   "drift.accept.confirm": "纳管并创建权限",
   "drift.accept.toast": "已纳管：已创建导入授权记录",
+  "drift.acceptLevel.title": "为 {person} 纳管 {access} 中的 {actual} 级别？",
+  "drift.acceptLevel.description":
+    "dopusk 中的授权级别将由 {expected} 改为 {actual}，与 {system} 中账号 {account} 的级别一致。该漂移项将被关闭。",
+  "drift.acceptLevel.confirm": "纳管级别",
+  "drift.acceptLevel.toast": "已纳管：权限级别已设为 {actual}",
 
   "drift.enforceExtra.title": "从 {target} 移除 {access}？",
   "drift.enforceExtra.description":

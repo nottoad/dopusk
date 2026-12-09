@@ -149,6 +149,19 @@ const httpUrlSchema = z
     message: "Expected an http or https URL",
   });
 
+const exactOriginSchema = z.string().refine(
+  (value) => {
+    const parsed = URL.parse(value);
+    return (
+      parsed !== null && ["http:", "https:"].includes(parsed.protocol) && parsed.origin === value
+    );
+  },
+  {
+    message:
+      "Expected an exact http or https origin without a path, such as https://app.example.com",
+  },
+);
+
 export const httpBaseUrlSchema = httpUrlSchema.transform((url) => {
   let end = url.length;
   while (url[end - 1] === "/") {
@@ -623,6 +636,7 @@ export const rawConfigSchema = z
       }),
     notify: notifyConfigSchema,
     telemetry: z.strictObject({ enabled: z.boolean().default(true) }).prefault({}),
+    mcp: z.strictObject({ allowedOrigins: z.array(exactOriginSchema).default([]) }).prefault({}),
     bootstrapAdmin: z.email({ message: "Expected a valid email address" }).optional(),
     reconcileCeiling: z.enum(RECONCILE_OVERRIDES).optional(),
     clockFile: z.string().trim().min(1).optional(),

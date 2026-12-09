@@ -1,14 +1,15 @@
-[English](../USER.md) · [Русский](../ru/USER.md) · 简体中文 · [日本語](../ja/USER.md)
+---
+title: "使用 dopusk"
+description: "登录、申请并跟踪权限、续期或放弃权限，以及以资源负责人身份审批申请。"
+---
 
-# 使用 dopusk
-
-面向员工与资源负责人的简明使用指南。关于系统管理与权限目录配置，请参阅 [ADMIN.md](ADMIN.md)。
+面向员工与资源负责人的简明使用指南。关于系统管理与权限目录配置，请参阅 [ADMIN.md](./ADMIN.md)。
 
 ## 登录与个人设置
 
 通过所在组织的身份提供方（**Sign in with SSO**）登录：`dopusk` 本身不保存任何密码。首次登录时，界面语言取自浏览器（`Accept-Language`）或部署默认设置；可通过侧边栏底部的控件在 `RU` 与 `EN` 之间切换界面语言，并选择浅色（Light）、深色（Dark）或跟随系统（System）主题。相关偏好会保存在您的个人资料中。
 
-![登录界面](../screens/01-login.png)
+![登录界面](../screens/en/light/01-login.png)
 
 打开页面顶栏的账号菜单并选择 **My sessions**，即可查看已登录设备、IP 地址、登录时间及会话到期时间。您可以终止单个会话，或在确认后终止除当前会话外的其他全部会话；当前会话会保持有效。
 
@@ -27,7 +28,7 @@
 - **主动放弃权限（Give up access）：** 打开有效权限项右侧的 `⋯` 菜单即可提前交还权限。交还后，该授权记录会移至 **History** 标签页。
 - **历史记录（History）：** 展示已回收、已到期及主动放弃的权限及其回收原因。已被回收的权限只能通过提交新申请重新获取。
 
-![我的权限](../screens/02-my-access.png)
+![我的权限](../screens/en/light/02-my-access.png)
 
 对于包含多个级别的权限项，可在有效授权上申请变更级别。普通持有人申请升级或降级均需经过审批。目标系统确认变更后，`dopusk` 会记录新的权限级别。若授权在变更生效前到期，`dopusk` 会自动取消该级别变更，结果可在申请历史中查看。
 
@@ -71,29 +72,31 @@
 
 打开 **Catalog**（`/catalog`）浏览已接入系统中的可申请权限项。点击权限项名称可打开权限卡片，查看属性、负责人以及（在可见性允许时）当前持有人列表。
 
+权限项可以归属于某个应用。权限目录会按应用名称归类展示这些权限项，**Application** 筛选器会显示某个应用下的权限项，权限卡片也会注明该权限项所属的应用。
+
 负责人和管理员可在 **Relationships** 中查看权限项之间的包含关系链路。管理员还可在该页面基于命名模式或手动规则添加、移除或恢复包含关系。GitLab 权限的继承关系遵循 GitLab 群组层级结构。
 
-![权限卡片](../screens/12-resource-card.png)
+![权限卡片](../screens/en/light/12-resource-card.png)
 
 提交申请分为三个步骤，在正式发送前，浏览器会为您保留当前草稿：
 
 1. **选择人员与权限（`/catalog`）：** 搜索或按目标系统筛选，在一个或多个权限项上点击 **Add**，随后点击底部选择栏中的 **Continue to request**。在申请清单（cart）中选择 **For me**（为本人申请）或 **For someone else**（为他人申请，需系统设置已启用）。已有直接授权或处于待审批状态的项目会被标记并从本次提交中排除。当您有权查看其他权限项的持有人时，页面会通过 **Already granted via** 提示已覆盖该权限的另一项；若所需级别可用，您仍可单独申请一条独立授权。
 
-![权限目录与申请清单](../screens/03-catalog.png)
+![权限目录与申请清单](../screens/en/light/03-catalog.png)
 
 2. **有效期与申请理由（`/requests/new`）：** 设置有效期（通过快捷选项或 **Until date**，不超过该权限项允许的上限；长期有效权限不显示有效期输入），并按要求填写申请理由。如果可见的已有覆盖权限在所申请的整个期限内均已达到申请级别，则单独申请时必须填写申请理由。对于 GitLab，可选择继承的权限级别或更高一级。
 
-![申请第二步：有效期与申请理由](../screens/04-request-new.png)
+![申请第二步：有效期与申请理由](../screens/en/light/04-request-new.png)
 
 3. **确认提交（`/requests/new/review`）：** 核对接收人、申请项、审批人及申请理由，确认无误后点击 **Send request**。
 
-![申请第三步：确认提交](../screens/05-request-review.png)
+![申请第三步：确认提交](../screens/en/light/05-request-review.png)
 
 ## 跟踪与撤回申请
 
 打开 **Requests**（`/requests`），可在 **Sent by me**（我发起的）、**For me**（为我申请的）和 **All**（全部，他人申请的可见性取决于系统设置）视图中查看申请状态。
 
-![申请列表](../screens/06-requests.png)
+![申请列表](../screens/en/light/06-requests.png)
 
 点开一条申请（`/requests/:id`），即可查看每个申请项的申请进度：已提交（submitted）-> 等待审批（awaiting approval，第 1 步或第 2 步）-> 已批准或已驳回（附审批意见）-> 正在授予（granting）-> 已授予（granted）。
 
@@ -101,24 +104,24 @@
 - 如果是他人为您提交的申请，仅原申请人可在审批前撤回待审批申请；一旦授予生效，您可在 **My access** 中通过 **Give up access** 主动放弃该权限。
 - 对于已被驳回的申请项，点击 **Request again** 即可将该权限项重新加入申请清单。
 
-![申请详情与进度](../screens/07-request-detail.png)
+![申请详情与进度](../screens/en/light/07-request-detail.png)
 
 ## 人员
 
 打开 **People**（`/people`），可按姓名或登录账号搜索员工与外部访客（已执行离职回收的人员默认隐藏）。
 
-![人员目录](../screens/09-people.png)
+![人员目录](../screens/en/light/09-people.png)
 
 打开人员详情页（`/people/:id`），可查看该人员的详细信息、其负责的资源，以及（取决于可见性设置）其有效授权与申请历史。您始终可以查看自己的完整人员页面。当系统允许为他人申请权限时，可在某位成员的详情页点击 **Request access**，系统会以该成员作为预选接收人打开权限目录。
 
-![人员详情页](../screens/10-person-detail.png)
+![人员详情页](../screens/en/light/10-person-detail.png)
 
 ## 资源负责人指南
 
 如果您负责某个目标系统或特定权限项，导航栏中会出现 **Approvals**，且 **Catalog** 会新增 **My resources** 标签页（`/catalog?tab=manage`），以只读方式列出您负责的所有权限。打开 **Approvals**（`/approvals`）即可批准或驳回待审批申请项（驳回必须填写原因）。对于人工审批，只有申请人与接收人之外的合资格人员才能作出审批决定。若管理员启用了“负责人申请自动审批”，当您为他人申请自己负责的标准（standard）权限时，`dopusk` 可自动记录第一步批准。高权限（privileged）授权与升级申请由管理员负责审批。
 
-![审批队列](../screens/08-approvals.png)
+![审批队列](../screens/en/light/08-approvals.png)
 
 资源负责人可以直接发起权限回收或降级操作，包括对本人持有的权限执行该操作。如果持有人是该资源的另一位负责人，则变更必须由管理员或第三位负责人审批（高权限类别同样适用）。管理员可直接发起上述变更。
 
-[//]: # (dopusk-en-source: b31fd9b5922bb07967fefd66bf98a54ff66edc5b591d47956e9db40d3394fe41)
+[//]: # (dopusk-en-source: e6167c1f174c29486437f48ae672aec6013510f804f6f475a203584b95e51e23)

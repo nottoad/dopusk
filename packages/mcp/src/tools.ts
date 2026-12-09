@@ -31,6 +31,8 @@ export interface McpToolsOptions {
   config: AppConfig;
   clock: Clock;
   boss: PgBoss;
+  // Resolves once `boss` accepts jobs; mutating tools enqueue inside their write transaction.
+  queueReady: () => Promise<void>;
 }
 
 function defineTool<Schema extends z.ZodObject>(
@@ -129,7 +131,7 @@ export function createTools({ db, config, clock, boss }: McpToolsOptions) {
     ),
     defineTool(
       "accept_drift",
-      "Record an existing excess grant in dopusk by accepting its drift item. Requires an administrator.",
+      "Accept a drift item. For extra access, record the existing excess grant in dopusk as an imported grant; for a level difference on an active grant, set the grant level to the level observed in the system. Requires an administrator.",
       "mcp:drift",
       id,
       (actor, { id }) =>

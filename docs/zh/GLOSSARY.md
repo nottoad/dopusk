@@ -1,4 +1,7 @@
-# 简体中文术语表（Glossary）
+---
+title: "简体中文术语表"
+description: "dopusk 简体中文文档与官网的规范译法和排版约定。"
+---
 
 本文档定义了 `dopusk` 简体中文文档（`README.zh.md`、`docs/zh/`）与官网（`/zh/`）的规范译法与排版约定。所有简体中文翻译均应遵循本表，保持全文术语一致。
 
@@ -21,6 +24,7 @@
 | access / entitlement | 访问权限 / 权限 / 权限项 | 泛指或界面列表称“权限”或“访问权限”；代码/API 中对应 `entitlement`，目录中的单个条目称“权限项” |
 | resource | 资源 | 权限目录管理及资源卡片语境下的受控对象（“资源负责人”等） |
 | catalog / access catalog | 权限目录 | 可申请和管理的权限列表 |
+| application | 应用 | 在权限目录中将多个权限项归集到同一名称下的目录条目；不参与审批、没有负责人（区别于动词“应用”，后者指 apply） |
 | grant (`access_grant`) | 授权 / 授权记录 | 技术与 API 语境下指已批准并生效的授权记录；作动词时译为“授予” |
 | request (`access request`) | 申请 / 权限申请 | 向系统提交访问需求；对应动词为“申请” |
 | request item / item | 申请项 | 单条申请中包含的具体权限条目 |

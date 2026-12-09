@@ -1,4 +1,7 @@
-# Credential compromise
+---
+title: "Credential compromise"
+description: "Contain the exposure, rotate secrets and certificate authorities, and audit the exposure window after a leak."
+---
 
 ## Symptoms
 
@@ -63,16 +66,12 @@ kubectl -n dopusk rollout status deploy/dopusk-worker deploy/dopusk-api
 
 ## Compromised SSH certificate authority
 
-[Русский](../ru/runbooks/credential-compromise.md)
-
 1. Remove the compromised public key from `TrustedUserCAKeys` on every affected host through infrastructure configuration. Verify with `sshd -t` and reload `sshd`. New sign-ins with certificates signed by that CA fail after trust is removed. Identify and terminate unauthorized active SSH sessions separately.
 2. Pause issuance in the affected installation until the CA can be replaced. Generate a fresh Ed25519 CA for the zone. Store the new private key in the secret store and place its public key in the hosts' trust file. Use the emergency SSH access managed outside dopusk if needed.
 3. Set the fresh `caPublicKey`, remove the compromised key from `additionalTrustedKeys`, and update the worker's `caPrivateKeyEnv` secret. Redeploy dopusk and check the connection on the SSH system.
 4. Ask holders with active grants to obtain fresh certificates. Check host authentication logs for the old CA fingerprint during the exposure window. Compare recorded serials with dopusk's certificate history and `ssh_certificate.issued` audit events. A stolen CA key can produce certificates outside dopusk, so the host logs are essential.
 
 ## Compromised or rotating OpenVPN CA
-
-[Русский](../ru/runbooks/credential-compromise.md#компрометация-и-ротация-уц-openvpn)
 
 Use the immediate path when the OpenVPN CA key (`secrets.openvpnCaKeyEnv`, for example `DOPUSK_VPN_OPENVPN_CA_KEY`) is exposed, or the two-CA bundle path for planned rotation before expiry. Because `connection.endpoints.<id>.caCertificate` holds one signing CA certificate (`parseCertificateBundle` length 1), `dopusk` always signs with one active CA at a time, while OpenVPN `server.conf` `ca` accepts a PEM bundle.
 

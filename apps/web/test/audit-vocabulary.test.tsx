@@ -82,6 +82,10 @@ const BACKEND_AUDIT_ACTIONS = [
   "panel_system.changed",
   "panel_system.enabled",
   "panel_system.disabled",
+  "recertification.campaign_created",
+  "recertification.campaign_completed",
+  "recertification.campaign_cancelled",
+  "recertification.item_decided",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -99,6 +103,8 @@ const BACKEND_OBJECT_TYPES = [
   "ssh_certificate",
   "vpn_device",
   "application",
+  "recertification_campaign",
+  "recertification_item",
 ] as const;
 
 const LOCALES: readonly Locale[] = ["ru", "en"];

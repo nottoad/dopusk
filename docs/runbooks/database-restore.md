@@ -1,4 +1,7 @@
-# Restoring the database from a backup
+---
+title: "Restoring the database from a backup"
+description: "Restore PostgreSQL from a backup without letting the worker run stale grants and revocations."
+---
 
 ## Symptoms
 

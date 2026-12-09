@@ -1,10 +1,14 @@
-# dopusk Copy and Terminology Guide
+---
+title: "Copy and terminology guide"
+sidebarTitle: "Copy and terminology"
+description: "Rules, templates and the reason catalog for system-generated copy, the RU to EN term table, and the link and frontmatter rules for these docs."
+---
 
 Rules, templates, system reason catalog, and RU → EN term table for all system-generated copy: cancellation/rejection/revocation/failure reasons, notifications, emails, toasts, banners, status lines, audit entries, confirmation dialogs, field hints, and validation errors. User-authored text (justifications, comments, entitlement names and descriptions) is displayed verbatim and never translated.
 
-Related docs: [UI.md](UI.md) (tokens, layout, screen behaviour), [API.md](API.md) (routes and error envelopes), [ARCHITECTURE.md](ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](../packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
+Related docs: [UI.md](./UI.md) (tokens, layout, screen behaviour), [API.md](./API.md) (routes and error envelopes), [ARCHITECTURE.md](./ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
 
-For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](../CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](zh/GLOSSARY.md).
+For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](./zh/GLOSSARY.md).
 
 The landing page of a directory under `docs/` is a regular `index.md` and nothing else: no `README.md` and no symlinks, because Mintlify ignores both. Link to `index.md` directly; opening a `docs/` subdirectory on GitHub shows the file list, not a rendered page.
 
@@ -29,9 +33,9 @@ One event uses the same wording across toasts, notifications, request timelines,
 
 ## 2. Verification and Stop-Words
 
-- Run `bun run i18n:check` ([`packages/i18n/scripts/check.ts`](../packages/i18n/scripts/check.ts)): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
+- Run `bun run i18n:check` ([`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts)): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
 - **EN stop-words:** `"please"`, `"sorry"`, `"oops"`, `"successfully"`, `"invalid"`, `"an error occurred"`, `"has been"`, `"in order to"`, `"kindly"`.
-- **RU stop-words and RU typography checks:** enforced in [`packages/i18n/scripts/check.ts`](../packages/i18n/scripts/check.ts) (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
+- **RU stop-words and RU typography checks:** enforced in [`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts) (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
 - **Review checklist:** copy follows §3 templates, words match §5, and every error states an action or makes clear none exists.
 
 ---
@@ -85,7 +89,7 @@ Titles are a single line without a trailing period, always `{Event}: {object}` (
 Sent automatically: you take part in a request or hold access in dopusk. No reply is needed.
 ```
 
-`request.submitted` is email-only (sent to the requester, never to channels). See [ARCHITECTURE.md](ARCHITECTURE.md) §4 for recipient rules per event.
+`request.submitted` is email-only (sent to the requester, never to channels). See [ARCHITECTURE.md](./ARCHITECTURE.md) §4 for recipient rules per event.
 
 The access-granted email for GitHub includes a reminder for the holder to accept any pending invitation in GitHub. The active grant in **My access** includes the same instruction.
 
@@ -150,7 +154,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 ### 3.9. Buttons, Menu Items, and Tabs
 
 - **No ellipsis on resting labels.** Never add `…` to buttons, menus, tabs, or pills even when they open a dialog (`Extend`, `Reject`, `Remove role`). The only button ellipsis is an in-flight busy label (`Sending…`, `Sending 1 of 3…`).
-- **Complete, single-line labels.** Never abbreviate or truncate UI labels (`Extend both access items`, `End all 3 sessions`, `Max: 180 days`). Omit the object only when the row or dialog title already names it (`Extend` in a grant row, `Remove` in an owner row). Keep buttons `<= 4` words (`<= 28` chars in RU); if a label does not fit, adapt layout ([UI.md](UI.md) §3).
+- **Complete, single-line labels.** Never abbreviate or truncate UI labels (`Extend both access items`, `End all 3 sessions`, `Max: 180 days`). Omit the object only when the row or dialog title already names it (`Extend` in a grant row, `Remove` in an owner row). Keep buttons `<= 4` words (`<= 28` chars in RU); if a label does not fit, adapt layout ([UI.md](./UI.md) §3).
 - **Sentence case.** Capitalize only the first word and proper nouns / GitLab role names (`Request access`, `Audit log`, `My access`).
 - **Data truncation only.** Only data values (resource names, person names, logins, paths) may truncate with `…` via `.cut` and a full `title`.
 
@@ -165,7 +169,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 
 ## 4. System Reason Catalog
 
-Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](../packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](../packages/i18n/src/catalog/ru/reason.ts).
+Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/catalog/ru/reason.ts).
 
 Approval reasons (`reason.approval.<code>`): `no_other_owner` — no other resource owner can decide; the request is escalated to admins. `owner_request_auto_approved` — approved automatically: owner request (`request_item.decided` audit `details.reason` when `settings.approvals.autoApproveOwnerRequests` approves step 1).
 
@@ -321,14 +325,15 @@ Source: `drift_event.kind`, `details`, `resolution`.
 | `reconcile_regranted` | `resolution = enforced`, `missing` | granted again | Closed tab, audit |
 | `settings_restored` | `resolution = enforced`, `object` | group restored to the catalog settings | Closed tab |
 | `level_restored` | `resolution = enforced`, `details.level` | level restored to {expected} | Closed tab, audit |
-| `accepted` | `resolution = accepted` | accepted: imported access record created | Closed tab, audit, notification |
+| `accepted` | `resolution = accepted`, `extra` | accepted: imported access record created | Closed tab, audit, notification |
+| `level_accepted` | `resolution = accepted`, `missing` | accepted: access level set to {level} | Closed tab, audit |
 | `disappeared` | `resolution = disappeared` | resolved on its own | Closed tab |
 
 Mode status lines: `Observe: drift is recorded, actions are manual`; `Enforce: extra access is removed, missing access is granted again`; `Reconciliation is off`.
 
 ### 4.6. Sign-in Denial and Action Rejection
 
-Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses, or `details.issues[].message` for coded `validation` issues ([API.md](API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](ARCHITECTURE.md) §1).
+Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` responses, or `details.issues[].message` for coded `validation` issues ([API.md](./API.md)). `message` is for logs/developers only and never shown in the UI. Conflict items that the caller is not allowed to inspect are masked behind `request_unavailable` (and non-admin requests for others under `participants` visibility return `403 request_for_others_closed` before checking items; [ARCHITECTURE.md](./ARCHITECTURE.md) §1).
 
 | Code | EN text | Where shown |
 |---|---|---|
@@ -359,6 +364,10 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `panel_systems_disabled` | Panel systems are disabled in the installation configuration | Systems (connect a system from the panel) |
 | `panel_system_unchecked` | Run the connection check before enabling | Systems (enable a panel system) |
 | `system_code_taken` | This system code is already taken | Systems (connect a system from the panel) |
+| `recertification_disabled` | Recertification is turned off in the settings | Recertification (create a campaign) |
+| `recertification_own_access` | Your own access: another owner decides | Recertification (review task) |
+| `recertification_campaign_not_open` | The campaign is already closed | Recertification (review task, cancel a campaign) |
+| `recertification_peer_approval_required` | A co-owner's access is revoked through a request to another owner or an admin | Recertification (review task) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |
@@ -404,8 +413,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `direct_role_not_acceptable` | Direct role drift cannot be accepted. | Reconciliation |
 | `account_action_not_supported` | The system does not support this account action. | Reconciliation |
 | `apply_not_supported` | The system does not support applying catalog settings. | Reconciliation |
-| `missing_not_acceptable` | Only extra access can be accepted | Same |
+| `missing_not_acceptable` | Only extra access or a level difference can be accepted | Same |
 | `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |
+| `level_changed` | The access level changed after this item was detected. Reload the list. | Reconciliation (accept) |
 | `open_grant_exists` | The person already has this access | Request step 3, reconciliation, retry |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
@@ -700,3 +710,37 @@ as plain link labels.
 - [Atlassian Design · Voice and tone](https://atlassian.design/foundations/content/voice-tone)
 - [Primer · Content](https://primer.style/product/getting-started/foundations/content/)
 - [Nielsen Norman Group · Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/)
+
+---
+
+## 7. Documentation Pages
+
+Rules for the Markdown files that `docs/docs.json` lists. GitHub and the Mintlify site (`docs.dopusk.dev`) read the same files, so a page must work in both.
+
+### 7.1. Frontmatter and Title
+
+- Every page starts with frontmatter holding `title` and `description` (one sentence, plain text, no Markdown). Add `sidebarTitle` only when the title is too long for the sidebar.
+- The body has no `# H1`: Mintlify draws the title from `title`. Sections start at `##`.
+- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` only (the **Release** workflow drops the frontmatter before it publishes the file as the GitHub Release body).
+- Do not add a language selector line (`English | Русский | …`) to a page: the language switcher of the site replaces it.
+
+```md
+---
+title: "Request and track access"
+description: "Request access from the catalog, follow its approval and cancel a request."
+---
+
+## Requesting access
+```
+
+### 7.2. Links
+
+- A link to another page is relative and starts with `./` or `../`, keeps the `.md` extension and may end with an anchor: `[Install](./INSTALL.md#4-secrets)`, `[ADR-0013](../adr/0013-oidc-provider-list.md)`. GitHub opens the file; Mintlify drops the extension and resolves the path from the current file, so `./USER.md` on a Russian page opens the Russian page. A bare `INSTALL.md` is forbidden: GitHub resolves it, Mintlify does not and opens the raw Markdown file.
+- A link to anything that is not a page — repository files, directories, `docs.json` — is an absolute `https://github.com/nottoad/dopusk/blob/main/<path>` (`tree` for a directory). A relative `../deploy/…` link is a 404 on the site. Guides for users and administrators link to the source code only when the reader needs the file itself.
+- Check before a pull request: `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing outside `docs/releases/` (historical notes keep their links).
+
+### 7.3. Screenshots
+
+- Screenshots live in `docs/screens/<locale>/<theme>/NN-name.png` and are linked relative to the page, for example `![My access](screens/en/light/02-my-access.png)`.
+- A page shows screenshots in its own language. English pages and the Chinese and Japanese pages (the panel has no zh or ja locale) use `screens/en/light/`; Russian pages use the Russian set, which still lives directly in `docs/screens/`.
+- Documentation pages use the light theme only.

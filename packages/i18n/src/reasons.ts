@@ -128,6 +128,7 @@ export const WRITING_REASON_CODES = {
     "settings_restored",
     "level_restored",
     "accepted",
+    "level_accepted",
     "disappeared",
   ],
   auth: [
@@ -197,6 +198,7 @@ export const WRITING_REASON_CODES = {
     "apply_not_supported",
     "account_action_not_supported",
     "level_not_allowed",
+    "level_changed",
     "level_below_inherited",
     "cover_self",
     "cover_other_system",
@@ -250,5 +252,9 @@ export const WRITING_REASON_CODES = {
     "panel_systems_disabled",
     "panel_system_unchecked",
     "system_code_taken",
+    "recertification_disabled",
+    "recertification_own_access",
+    "recertification_campaign_not_open",
+    "recertification_peer_approval_required",
   ],
 } as const;

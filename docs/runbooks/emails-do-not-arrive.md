@@ -1,4 +1,7 @@
-# Emails do not arrive
+---
+title: "Emails do not arrive"
+description: "Diagnose missing notification emails: SMTP relay, outbox retries and failed notification rows."
+---
 
 ## Symptoms
 

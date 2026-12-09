@@ -31,8 +31,10 @@ import {
   loadActiveAdminProtection,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
+  parseDriftDetails,
 } from "../reconcile";
 import { getSettings } from "../settings";
+import { acceptLevelMismatch } from "./accept-level";
 import { requireDriftAdmin } from "./access";
 import {
   extractSnapshotEmail,
@@ -273,13 +275,13 @@ async function acceptDriftAttempt(
     },
     async ({ trx, audit: record, clock: trxClock }) => {
       const now = trxClock.now();
+      const previewDrift = await trx
+        .selectFrom("drift_event")
+        .select(["external_account_id", "grant_id"])
+        .where("id", "=", id)
+        .executeTakeFirst();
       let candidatePersonId = forceLockPersonId;
       if (candidatePersonId === null) {
-        const previewDrift = await trx
-          .selectFrom("drift_event")
-          .select("external_account_id")
-          .where("id", "=", id)
-          .executeTakeFirst();
         if (previewDrift?.external_account_id != null) {
           const previewAccount = await trx
             .selectFrom("external_account")
@@ -287,6 +289,13 @@ async function acceptDriftAttempt(
             .where("id", "=", previewDrift.external_account_id)
             .executeTakeFirst();
           candidatePersonId = previewAccount?.person_id ?? null;
+        } else if (previewDrift?.grant_id != null) {
+          const previewGrant = await trx
+            .selectFrom("access_grant")
+            .select("person_id")
+            .where("id", "=", previewDrift.grant_id)
+            .executeTakeFirst();
+          candidatePersonId = previewGrant?.person_id ?? null;
         }
       }
 
@@ -301,6 +310,21 @@ async function acceptDriftAttempt(
               .executeTakeFirst()
           : undefined;
 
+      // sync_grant and enforceDrift lock access_grant before drift_event; level-mismatch drift
+      // follows the same order so a concurrent revoke or sync cannot deadlock with the accept.
+      const grant =
+        previewDrift?.grant_id != null
+          ? await trx
+              .selectFrom("access_grant")
+              .select(["id", "person_id", "status", "level"])
+              .where("id", "=", previewDrift.grant_id)
+              .forUpdate()
+              .executeTakeFirst()
+          : undefined;
+      if (grant !== undefined && grant.person_id !== candidatePersonId) {
+        throw new RetryDriftWithPersonError(grant.person_id);
+      }
+
       const drift = await trx
         .selectFrom("drift_event")
         .selectAll()
@@ -312,23 +336,15 @@ async function acceptDriftAttempt(
         throw new AppError("not_found", "Drift item not found");
       }
 
-      const [grant, entitlement] = await Promise.all([
-        drift.grant_id !== null
-          ? trx
-              .selectFrom("access_grant")
-              .select(["id", "person_id"])
-              .where("id", "=", drift.grant_id)
-              .executeTakeFirst()
-          : Promise.resolve(undefined),
+      const entitlement =
         drift.entitlement_id !== null
-          ? trx
+          ? await trx
               .selectFrom("entitlement")
               .selectAll()
               .where("id", "=", drift.entitlement_id)
               .forShare()
               .executeTakeFirstOrThrow()
-          : Promise.resolve(undefined),
-      ]);
+          : undefined;
 
       const account =
         drift.external_account_id !== null
@@ -365,6 +381,25 @@ async function acceptDriftAttempt(
       if (drift.kind === "direct_role") {
         throw new AppError("conflict", "Direct role drift cannot be accepted", {
           reason: "direct_role_not_acceptable",
+        });
+      }
+      const levelMismatch =
+        drift.kind === "missing" ? parseDriftDetails(drift.details).level : undefined;
+      if (levelMismatch !== undefined && grant !== undefined && entitlement) {
+        if (!lockedPerson) {
+          throw new AppError("not_found", "Person not found");
+        }
+        return acceptLevelMismatch({
+          trx,
+          record,
+          config: options.config,
+          adminPersonId: admin.personId,
+          now,
+          drift,
+          level: levelMismatch,
+          grant,
+          entitlement,
+          person: lockedPerson,
         });
       }
       if (drift.kind !== "extra" || !entitlement) {

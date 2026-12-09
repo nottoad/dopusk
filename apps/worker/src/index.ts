@@ -43,6 +43,7 @@ import type { FaviconFetchFn } from "./handlers/favicon";
 import { registerGrantHandlers } from "./handlers/grants";
 import { wrapRegistryWithOffboardingHooks } from "./handlers/offboarding";
 import { registerOnboardingAccountHandlers } from "./handlers/onboarding";
+import { createRecertificationSchedule } from "./handlers/recertification";
 import { withReconcileAfterSnapshot } from "./handlers/reconcile";
 import { createRemindersSchedule } from "./handlers/reminders";
 import { registerResolveDriftHandler } from "./handlers/resolve-drift";
@@ -77,6 +78,7 @@ export {
   fetchSystemFavicon,
 } from "./handlers/favicon";
 
+export { RECERTIFICATION_SCHEDULE } from "./handlers/recertification";
 export { REMINDERS_SCHEDULE } from "./handlers/reminders";
 
 export {
@@ -400,6 +402,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
       ? [createSnapshotRefreshSchedule(deps.config, boss)]
       : []),
     createSecretExpirySchedule({ ...secretAlerts, resolveConnector }),
+    createRecertificationSchedule({ logger, secretValues }),
   ];
 
   const telemetrySchedule =

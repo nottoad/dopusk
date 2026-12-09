@@ -54,6 +54,9 @@ const NO_REFERENCES = {
   sshCertificates: 0,
   vpnDevices: 0,
   vpnPickups: 0,
+  recertificationCampaigns: 0,
+  recertificationHolders: 0,
+  recertificationDeciders: 0,
 };
 
 async function refusalOf(run: () => Promise<unknown>): Promise<AppError> {
@@ -360,6 +363,9 @@ describe("admin merges one person into another", () => {
       sshCertificates,
       vpnDevices,
       vpnPickups,
+      recertificationCampaigns,
+      recertificationHolders,
+      recertificationDeciders,
     ] = await Promise.all([
       count("external_account", "person_id"),
       count("access_grant", "person_id"),
@@ -376,6 +382,9 @@ describe("admin merges one person into another", () => {
       count("ssh_certificate", "person_id"),
       count("vpn_device", "person_id"),
       count("vpn_profile_pickup", "person_id"),
+      count("recertification_campaign", "created_by_person_id"),
+      count("recertification_item", "person_id"),
+      count("recertification_item", "decided_by_person_id"),
     ]);
     return {
       accounts,
@@ -393,6 +402,9 @@ describe("admin merges one person into another", () => {
       sshCertificates,
       vpnDevices,
       vpnPickups,
+      recertificationCampaigns,
+      recertificationHolders,
+      recertificationDeciders,
     };
   }
 
@@ -633,6 +645,40 @@ describe("admin merges one person into another", () => {
       })
       .execute();
 
+    // Recertification history: a campaign of the source, the task of its own grant and a decision
+    // on a closed grant of a third person.
+    const thirdWrite = await seedGrant(third, write, "revoked");
+    const campaign = await db
+      .insertInto("recertification_campaign")
+      .values({
+        title: "merge.all",
+        scope_kind: "all",
+        due_at: clock.now(),
+        created_by_person_id: source,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("recertification_item")
+      .values([
+        {
+          campaign_id: campaign.id,
+          grant_id: sourceRead,
+          person_id: source,
+          entitlement_id: read,
+        },
+        {
+          campaign_id: campaign.id,
+          grant_id: thirdWrite,
+          person_id: third,
+          entitlement_id: write,
+          status: "confirmed",
+          decided_by_person_id: source,
+          decided_at: clock.now(),
+        },
+      ])
+      .execute();
+
     expect(await reconcile(systems.extA)).toMatchObject({
       status: "done",
       extraFound: 0,
@@ -665,6 +711,9 @@ describe("admin merges one person into another", () => {
       covers: 1,
       vpnDevices: 1,
       vpnPickups: 1,
+      recertificationCampaigns: 1,
+      recertificationHolders: 1,
+      recertificationDeciders: 1,
     });
     expect(await personRow(source)).toMatchObject({
       status: "disabled",

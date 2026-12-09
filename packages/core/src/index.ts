@@ -274,6 +274,17 @@ export {
   updatePerson,
 } from "./people";
 export {
+  cancelRecertificationCampaign,
+  createRecertificationCampaign,
+  decideRecertificationItem,
+  listRecertificationCampaigns,
+  listRecertificationTasks,
+  type RecertificationDecisionOptions,
+  type RecertificationOptions,
+  type RecertificationRunResult,
+  runRecertificationCheck,
+} from "./recertification";
+export {
   type ActiveAdminProtection,
   loadActiveAdminProtection,
   loadCatalogRoleCarriers,

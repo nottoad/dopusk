@@ -1,10 +1,9 @@
-import { createTranslator } from "@dopusk/i18n";
+import { createTranslator, LOCALES } from "@dopusk/i18n";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   apiJson,
   captureScreen,
   docsScreensDir,
-  LOCALES,
   newStandContext,
   openCatalog,
   openCatalogCart,

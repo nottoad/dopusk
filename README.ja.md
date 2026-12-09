@@ -31,7 +31,7 @@
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
 
-<sub>スクリーンショット：<a href="docs/screens/en/light/">英語（ライト）</a>、<a href="docs/screens/en/dark/">英語（ダーク）</a>、<a href="docs/screens/">ロシア語（ライト）</a>、<a href="docs/screens/ru/dark/">ロシア語（ダーク）</a>。パネルの画像は<code>bun run screens:readme</code>、文字盤は<code>bun run --cwd apps/site readme-dial</code>で再生成します。</sub>
+<sub>スクリーンショット：<a href="docs/screens/en/light/">英語（ライト）</a>、<a href="docs/screens/en/dark/">英語（ダーク）</a>、<a href="docs/screens/ru/light/">ロシア語（ライト）</a>、<a href="docs/screens/ru/dark/">ロシア語（ダーク）</a>。パネルの画像は<code>bun run screens:readme</code>、文字盤は<code>bun run --cwd apps/site readme-dial</code>で再生成します。</sub>
 
 </div>
 
@@ -46,22 +46,22 @@ dopuskがツールのサインイン経路に介在することはありませ�
 ## 機能
 
 - **ホーム** — リンクを持つ有効な付与からワークツールを1つのランチャーで開けます。よく使うタイルをブラウザに固定したり、**Now**から承認待ちの申請や期限が近いアクセスへ直接移動したりできます。
-- **アクセスカタログと申請** — システム、オーナー、タグ、承認クラス、包含関係、有効期限のルールを1か所に集約します。1件の申請に複数の項目を追加でき、自分にも他の人にも申請できます。
+- **アクセスカタログと申請** — システム、オーナー、アプリケーション、タグ、承認クラス、包含関係、有効期限のルールを1か所に集約します。1件の申請に複数の項目を追加でき、自分にも他の人にも申請できます。
 - **承認と自動承認** — 職務分離を備えた1段階または2段階の承認と、メールやメッセンジャーへの通知。オプションで、オーナーが自分の標準アクセスを他の人のために申請したときに、第1段階を自動で承認できます。
 - **有効期限と取り上げ** — 延長のリマインダー、期限前の返却、付与のレベル変更。期限が切れると、実効的な`enforce`では外部システムへの取り上げをキューに入れ、`observe`または`off`ではdopusk内で付与を閉じます。オンボーディングとオフボーディングは1つのフローで実行されます。
 - **ドリフトのリコンサイル** — dopuskを情報源として、定期チェックが過剰なアクセス、不足しているアクセス、Keycloakのグループ設定のずれを検出します。`observe`ではドリフトを記録し、`enforce`では修正します。
 - **カタログとメンバーのインポート** — スナップショットから既存のグループ、チーム、ロールをカタログの下書きとしてインポートし、稼働中のアクセスを止めることなく、現在のメンバーを有効な付与として記録します。その後、`observe`から`enforce`へ移行できます。
 - **ハッシュチェーン監査ログ** — 各申請、決定、付与、取り上げは、状態変更と同じトランザクションで監査レコードを書き込みます。データベースロールとトリガーが追記専用のストレージを強制し、`dopusk audit verify`がハッシュチェーンの完全性を検証します。
-- **MCPアダプター** — スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、申請の送信、標準項目の承認、ドリフトの解消を行える、オプションのstdioおよびHTTPサーバーです（[MCPドキュメント](docs/MCP.md)）。
+- **MCPエンドポイント** — `api` が `https://<panel>/mcp` で提供し、別プロセスは不要です。スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、申請の送信、標準項目の承認、ドリフトの解消を行えます（[MCPドキュメント](docs/MCP.md)）。
 - **SSOの経路から独立** — dopuskが止まっても、付与済みのアクセスはそのまま使えます。コネクタのシークレットは`worker`に隔離され、データベースには入りません。
 
 ## コネクタ
 
-コネクタは冪等（べきとう）で、`worker`の中に隔離されています。そのため、申請、承認、監査のロジックを変えずに、コネクタキット経由で新しい対象システムを追加できます。OIDCサインインは、Keycloak、Google Workspace、その他のOIDC発行者から選べる設定可能なプロバイダー一覧に対応します（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[インストールガイド](docs/INSTALL.md)）。
+コネクタは冪等（べきとう）で、`worker`の中に隔離されています。そのため、申請、承認、監査のロジックを変えずに、コネクタキット経由で新しい対象システムを追加できます。サインインは、Keycloak、Google Workspace、その他のOIDC発行者に加え、OAuth経由のGitHubから選べる設定可能なプロバイダー一覧に対応します（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[インストールガイド](docs/INSTALL.md)）。ユーザーはプロフィールから別のサインイン方法を紐付けられます。最後の1つは紐付けを解除できません。
 
 - **Keycloak** — グループ、realmとクライアントのロールマッピング、メンバーシップ、アカウント、グループ設定のドリフト、OIDCサインイン。
 - **GitLab** — 付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。
-- **GitHub** — GitHub App経由の、スコープを限定したチームメンバーシップと、オプションで組織への直接メンバーシップ。チームのレベルとカタログのインポートに対応。
+- **GitHub** — GitHub App経由の、スコープを限定したチームメンバーシップと、オプションで組織への直接メンバーシップ。チームのレベルとカタログのインポートに対応。GitHubを拠点とするチーム向けに、OAuthサインインも提供。
 - **Google Workspace** — GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。
 - **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。
 - **Kubernetes** — 設定済みの`ClusterRole`の段階に沿って、OIDCユーザーにスコープを限定した名前空間の`RoleBinding`を付与。RBACと`ValidatingAdmissionPolicy`で保護されます。
@@ -77,7 +77,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 | プロセス | 役割 |
 |---|---|
-| `dopusk api` | HTTP API、OIDCサインイン、Webパネルの配信 |
+| `dopusk api` | HTTP API、OIDCとGitHubのサインイン、Webパネルの配信 |
 | `dopusk worker` | ジョブキュー、スケジュール、リコンサイル、通知、コネクタの呼び出し |
 | `dopusk migrate` | マイグレーション、キューの初期化、最初の管理者の作成 |
 | `dopusk admin` | 緊急時用のメンテナンスコマンド |
@@ -85,7 +85,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 ```
   browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── worker ──> target systems (via connectors)
                       │                                 └──────> notifications (email, messenger)
-                      └─OIDC──> IdP (sign-in only)
+                      └─sign-in──> IdP, GitHub (sign-in only)
 ```
 
 - `api`と`worker`が通信するのは、データベースを通してだけです。
@@ -101,7 +101,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 | ランタイム | Bun、TypeScript、Bun workspaces |
 | API | Elysia + Eden Treaty、zod |
 | データ | PostgreSQL、Kysely、pg-boss |
-| 認証 | better-auth（OIDC、adminプラグイン） |
+| 認証 | better-auth（OIDCとGitHub OAuth、adminプラグイン） |
 | Web | React、Vite、TanStack Router / Query / Form / Table、Base UI、Tailwind CSS |
 | オブザーバビリティ | LogTape、OpenTelemetry、Prometheusメトリクス |
 | デリバリー | GHCRのコンテナイメージ、Helmチャート、Docker Compose |
@@ -169,7 +169,7 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md)（英語） | システムアーキテクチャ、データモデル、ステートマシン、信頼性、コネクタ、リスク |
 | [adr/](docs/adr/)（英語） | アーキテクチャ決定記録（ADR） |
 | [API.md](docs/API.md)（英語） | 正規のHTTPルート一覧とエラーレスポンスの形式 |
-| [MCP.md](docs/MCP.md)（英語） | オプションのstdio / HTTP MCPアダプター、スコープを限定した認証情報、ツール一覧 |
+| [MCP.md](docs/MCP.md)（英語） | `/mcp` のMCPエンドポイント、スコープを限定した認証情報、ツール一覧 |
 | [STACK.md](docs/STACK.md)（英語） | 技術スタックと固定バージョン |
 | [TESTING.md](docs/TESTING.md)（英語） | テストの方針と、自動テストの最小範囲 |
 | [UI.md](docs/UI.md)（英語） | Webパネルのトークン、サーフェス、コンポーネント、ページテンプレート、画面の挙動、グラフィック |
@@ -193,4 +193,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: b3cb9e4d737c5880d90a0157d04b5375ff91db3c9b6fc18726570c5e7c723da8)
+[//]: # (dopusk-en-source: 446c63b16defc8b1b92920fca0f95498f3b0eea1c008332f91ee3e98207dc5bf)

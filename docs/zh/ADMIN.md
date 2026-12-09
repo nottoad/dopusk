@@ -1,8 +1,9 @@
-[English](../ADMIN.md) · [Русский](../ru/ADMIN.md) · 简体中文
+---
+title: "管理 dopusk"
+description: "角色与访问控制、初始设置、权限目录、导入、对账与漂移、连接器密钥轮换和数据库备份。"
+---
 
-# 管理 dopusk
-
-面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](INSTALL.md)。
+面向 `dopusk` 管理员与运维人员的操作指南。关于 Kubernetes 初始安装、Helm chart values 以及连接器校验，请参阅 [INSTALL.md](./INSTALL.md)。
 
 ## 角色与访问控制
 
@@ -72,7 +73,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 ## 注册模式
 
-决定哪些用户可以在首次通过 OIDC 登录时创建 `dopusk` 账号属于管理员设置：**Settings → Sign-in → Who can sign in for the first time**。该设置保存在 PostgreSQL 中，保存后从下一次登录尝试起立即生效（无需重启），且每次变更均记入审计日志。
+决定哪些用户可以在首次登录时创建 `dopusk` 账号属于管理员设置：**Settings → Sign-in → Who can sign in for the first time**。该设置保存在 PostgreSQL 中，保存后从下一次登录尝试起立即生效（无需重启），且每次变更均记入审计日志。
 
 | 模式 | 允许首次登录的人员 | 典型用途 |
 |---|---|---|
@@ -92,7 +93,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 `dopusk` 按以下顺序匹配用户：`(provider, sub)` -> 当现有用户与新登录提供方对同一地址均拥有受信任的已验证邮箱时关联新提供方至现有 `auth_user`（写入第二条 `auth_account` 记录及 `auth_account.linked` 审计事件；已被封禁的用户和已禁用人员会被拒绝，对已关联的 `provider` ID 使用第二个 `sub` 会被以 `account_not_linked` 拒绝）-> 在提供方绑定的 `system` 中由 `dopusk` 创建或导入的 `external_account` -> 通过受信任邮箱匹配尚无登录用户的已有 `person` -> 按注册模式处理。已禁用人员（`person_disabled`）、被封禁用户（`sign_in_blocked`）、`closed` 模式下未受邀用户（`registration_closed`）、`domain` 模式下未验证/不受信任或未在列表中的域名（`domain_not_allowed`）、不受信任或未验证邮箱冲突（`account_not_linked`）以及令牌缺少提供方 `require` 声明值（`membership_required`）均会在登录时以各自独立的提示被拒绝。当系统尚无管理员时，`bootstrapAdmin` 指定的首位管理员在任何注册模式下均可登录，前提是提供方的 `emailTrust` 不为 `never` 且通过了 `hostedDomain` 与 `require` 校验。
 
-OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
+提供方的 `require` 条件（OIDC 提供方为 `claim` 与 `anyOf`，GitHub 提供方为 `org` 与 `teams`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
+
+GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。
 
 ### 在登录提供方之间迁移
 
@@ -101,6 +104,18 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
 1. 在 `auth.providers[]` 中保留旧提供方及其原有 `id`，并在旁边添加拥有不同 `id` 且配置了 `emailTrust: claim`（配合 `email_verified: true`）或 `emailTrust: always` 的新提供方。
 2. 在两个提供方同时生效的过渡期间，让用户通过新提供方登录。受信任的匹配邮箱会自动为每位现有 `auth_user` 关联一条新的 `auth_account` 记录，并在审计日志中记下 `auth_account.linked`。
 3. 用户迁移完成后，从 `auth.providers[]` 中移除旧提供方。PostgreSQL 中保留的旧提供方 `auth_account` 记录不会影响登录（`api` 仅会在启动时针对未配置的提供方 ID 输出一条告警）。完整切换步骤与未在过渡窗口内登录人员的回退恢复方式见 [Realm 切换手册](../runbooks/realm-change.md)。
+
+### 登录方式
+
+**My sessions**（账号菜单）按关联时间由早到晚列出已关联到该人员登录账号的登录方式，并显示每种方式的关联日期。
+
+- **Connect：** 该人员尚未持有的每个已配置提供方都会提供 **Connect**。浏览器会跳转到提供方，由本人在那里确认账号，之后 `dopusk` 返回面板。该关联绑定到发起它的会话：有效期十分钟、只能使用一次，并随该会话结束而失效。提供方账号的邮箱地址既不被信任，也不参与比对。添加 GitHub 账号或其他 `emailTrust: never` 的提供方只能通过这种方式；登录时按受信任邮箱关联的方式保持不变（见[注册模式](#注册模式)）。
+- **拒绝情形：** 提供方的 `require` 条件会在关联时以及此后每次登录时检查（`membership_required`），OIDC 提供方的托管域（`hostedDomain`）同理（`domain_not_allowed`）。被封禁的用户（`sign_in_blocked`）与已禁用的人员（`person_disabled`）无法关联。已关联到其他用户的 GitHub 账号会以 `sign_in_method_in_use` 拒绝，且不会在用户之间转移任何内容。若本人已持有该提供方的登录方式，也会以同样方式拒绝：每个提供方只能有一种登录方式。
+- **取消关联：** 本人在确认后取消关联登录方式。最后一种登录方式无法取消关联（`last_sign_in_method`）：没有登录方式，该人员将再也无法登录。并行发出的两次针对不同登录方式的取消关联会保留其中一种。
+- **管理员：** 人员的 **Sign-in** 标签页以及 **Users and roles** 中用户的会话面板会列出该人员的登录方式。管理员取消关联时适用同样的“最后一种方式”规则；只有本人可以关联新的登录方式。
+- **审计：** `auth_account.linked` 与 `auth_account.unlinked` 记录用户、提供方及外部账号 ID；取消关联还会记录是本人还是管理员执行的。
+
+从配置中移除某个提供方后，其登录方式仍会列出（不显示提供方类型），并且可以取消关联。
 
 ## 管理员设置
 
@@ -160,6 +175,21 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
 - **负责人：** **System owners** 自动继承自所属系统，提供只读与监督可见性，并在未配置权限项专属负责人时担任主要审批人及在专属负责人不可用或被排除时担任回退审批人；也可为单个权限项额外增删 **Access-specific owners**，配置后将在主要负责人审批池中覆盖系统负责人，使该权限项仅由合资格的权限项专属负责人进行主要审批（任一负责人仍可查看与回收该权限项的授权）。
 - **对账模式：** `Off`、`Observe` 或 `Enforce`（受限于所属系统的对账上限及全局对账限制）。
 
+### 应用
+
+应用（Application）在权限目录中将多个权限项归集到同一个名称下。它不参与审批，也没有负责人。打开 **Catalog** 的 **Applications** 标签页（`/catalog?tab=applications`）管理该目录：
+
+- **Add application：** 唯一的 **Slug**（小写字母、数字与连字符）、**Name**、可选的内置 **Mark** 以及 **Description**。权限项数量会打开按该应用筛选的管理标签页。
+- **Edit application** 修改同样的字段；权限项保留其关联。
+- **Delete application** 会要求确认，并指明有多少权限项将失去该应用。权限项本身会保留。
+
+将权限项关联到应用：
+
+- **单个权限项：** 在其权限卡片的属性中，点击 **Application** 旁的 **Change**（或 **Assign application**），或在管理标签页的行菜单中使用 **Assign application**。
+- **多个权限项：** 在管理标签页中选中权限项，并在选择栏上点击 **Assign application**。任何当前有效的权限项都可选；**Open for requests** 适用于所选权限项中尚未开放申请的那些。
+
+**Catalog** 与管理标签页的 **Application** 筛选器会显示某个应用下的权限项。导入本身不会关联应用；API 可按名称与路径把导入的群组匹配到某个应用（[API.md](../API.md#applications)）。
+
 ### 资源链接
 
 资源属性中的 **Link** 字段控制资源卡片与 **Home** 磁贴上显示的访问地址：
@@ -175,13 +205,13 @@ OIDC 提供方的 `require` 条件（`claim` 与 `anyOf`）仅是一道登录门
   - 一旦资源拥有有效授权，其群组路径将被锁定，但仍可编辑角色。从拥有有效成员的群组中移除角色需要二次确认，并会提示受影响人数。
   - 如需提供自动应用链接，请在 Keycloak Realm 中打开 **Clients**，选择该群组所分配角色对应的客户端，并在 **Settings** 下设置其 **Home URL**（填写完整的 HTTP(S) URL 如 `https://tools.example.com/dashboard`，或搭配完整 **Root URL** 填写以 `/` 开头的路径）。`dopusk` 会在下一次刷新快照时采集变更。若群组本身未直接关联客户端角色，则沿用最近的上级群组；若群组及上级均无客户端角色，或最佳候选指向了多个不同地址，请手动配置链接。
 - **GitLab：** 指定已存在的目标对象（`group:<path>` 或 `project:<path>`）与 **Access level**（`guest`、`reporter`、`developer`、`maintainer`、`owner`）。一个群组或项目对应一个目录项。可通过管理员 API 设置 `externalRef.maxLevel`，以允许申请人从最低支持级别到该上限之间自由选择；否则只能申请目录项设定的固定级别。
-- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](INSTALL.md#接入-postgresql-目标库)。
+- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](./INSTALL.md#接入-postgresql-目标库)。
 
 对于处于 `jit` 模式的 PostgreSQL 目标库，请设置固定的有效天数。首次授权会启用登录；当回收访问角色列表中的最后一条直接成员关系时，连接器会禁用登录并终止活动会话，而个人角色本身及其 `accountRoles` 认证角色成员关系会保留供下次授权复用。
 
 ### SSH 权限项
 
-每个 `ssh-ca` 系统代表一个信任域。在 **Catalog management** 中为希望成员申请的每个主机组与本地账号组合创建权限项：选择对应的 SSH 系统，并将目标对象设为精确的 principal（例如 `web-prod.deploy`），同时在主机上 `deploy` 账号的 `AuthorizedPrincipalsFile` 中配置相同的 principal。本地账号、主机组与 `sudo` 规则通过基础设施配置工具管理。详见 [SSH CA 安装指南](INSTALL.md#接入-ssh-证书颁发机构)。
+每个 `ssh-ca` 系统代表一个信任域。在 **Catalog management** 中为希望成员申请的每个主机组与本地账号组合创建权限项：选择对应的 SSH 系统，并将目标对象设为精确的 principal（例如 `web-prod.deploy`），同时在主机上 `deploy` 账号的 `AuthorizedPrincipalsFile` 中配置相同的 principal。本地账号、主机组与 `sudo` 规则通过基础设施配置工具管理。详见 [SSH CA 安装指南](./INSTALL.md#接入-ssh-证书颁发机构)。
 
 按常规权限项配置负责人、审批流程与有效期。对于特权本地账号，请使用 `privileged` 审批类别。`forbiddenLogins` 默认为 `[root]`。手动回收或离职回收会立即停止签发新证书；已签发的证书在其有效期内仍可继续使用。
 
@@ -266,7 +296,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 ## Tailscale 与 Headscale
 
-1. 将目标系统添加至 `dopusk` 并提供 `worker` 凭据。对于 Tailscale，创建一个专用 OAuth 客户端，授予 `policy_file`（用于更新策略）与 `users`（用于停用用户），并一并勾选 [Tailscale 权限范围文档](https://tailscale.com/docs/reference/trust-credentials)中列出的 `policy_file` 前置权限 `devices:core:read` 与 `devices:posture_attributes`。对于 Headscale，请使用 0.29.5 或更高版本，设置 `policy.mode: database`，并使用 `headscale apikeys create --expiration 90d` 创建带有过期时间的专用 API 密钥（该密钥拥有服务端全局管理权限）。配置示例参见 [INSTALL.md](INSTALL.md#接入-tailscale-与-headscale)。
+1. 将目标系统添加至 `dopusk` 并提供 `worker` 凭据。对于 Tailscale，创建一个专用 OAuth 客户端，授予 `policy_file`（用于更新策略）与 `users`（用于停用用户），并一并勾选 [Tailscale 权限范围文档](https://tailscale.com/docs/reference/trust-credentials)中列出的 `policy_file` 前置权限 `devices:core:read` 与 `devices:posture_attributes`。对于 Headscale，请使用 0.29.5 或更高版本，设置 `policy.mode: database`，并使用 `headscale apikeys create --expiration 90d` 创建带有过期时间的专用 API 密钥（该密钥拥有服务端全局管理权限）。配置示例参见 [INSTALL.md](./INSTALL.md#接入-tailscale-与-headscale)。
 2. 在 HuJSON 策略文件中声明每个受管群组（例如 `"groups": {"group:staff": []}`），并在管理员维护的 `grants` 或 `acls` 中引用 `group:staff`。配置 `connection.scope.groups: [staff]`，在权限目录中使用 `externalRef: { object: "group:staff", level: "member" }`。连接器仅会修改所列群组的成员关系。请使用 `protectedAccounts` 保护服务账号或应急账号免遭离职回收。
 3. 保留用于验证预期连通性与拒绝非预期访问的策略测试。若控制面拒绝某次策略更新，请检查失败任务日志与策略测试，修正策略或申请的权限后重试；被拒绝的更新会保留原有策略不变。
 4. 在 **Systems** 中点击 **Test connection**、检查告警并刷新快照。在 **Import** 中核对群组及其直接成员，并在导入成员前检查 **Unlinked accounts**。可通过 `connection.import.excludeAccounts` 跳过指定地址的导入与对账。Tailscale 使用标准化登录邮箱地址，Headscale 同时支持本地用户的 `<name>@` 形式。自动推导账号需要人员档案中存在邮箱。
@@ -382,7 +412,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 ## Kubernetes 访问权限
 
-每个 Kubernetes 权限目录项对应一个命名空间（`externalRef.object: ns:team-a`）或整个集群（`externalRef.object: cluster`，需启用 `connection.scope.cluster: true` 时可选 **Entire cluster**）。Kubernetes 使用与 `dopusk` 登录相同的 OIDC 签发方验证用户身份，`dopusk` 则通过命名空间 RoleBinding 或集群 ClusterRoleBinding 将权限授予映射后的用户名。ServiceAccount 与准入策略的配置见 [INSTALL.md](INSTALL.md#接入-kubernetes-集群)。
+每个 Kubernetes 权限目录项对应一个命名空间（`externalRef.object: ns:team-a`）或整个集群（`externalRef.object: cluster`，需启用 `connection.scope.cluster: true` 时可选 **Entire cluster**）。Kubernetes 使用与 `dopusk` 登录相同的 OIDC 签发方验证用户身份，`dopusk` 则通过命名空间 RoleBinding 或集群 ClusterRoleBinding 将权限授予映射后的用户名。ServiceAccount 与准入策略的配置见 [INSTALL.md](./INSTALL.md#接入-kubernetes-集群)。
 
 命名空间级别的 `level` 与可选 `maxLevel` 取自 `connection.levels`（默认 `[view, edit, admin]`），全集群级别的则取自 `connection.clusterLevels`（默认 `[view]`）。该顺序由集群运维人员定义并负责：请审查包含聚合规则在内的实际权限，确保每个更高级别的 ClusterRole 都包含低级别的角色权限，`dopusk` 严格按声明顺序使用。在内置命名空间阶梯中，建议将普通申请上限设为 `maxLevel: edit`，并将 `admin` 放入需要高权限（`privileged`）审批的独立目录项中。在全集群作用域下，内置的 `edit`、`admin` 以及任何可读取 Secret 或创建 Pod 的角色均等效于集群管理员，务必将可授予这些角色的目录项全部设为高权限审批类别。在从任一阶梯移除级别或关闭集群作用域前，请先回收或迁移现有有效授权。
 
@@ -416,7 +446,7 @@ jwt:
 
 ## 接入 VPN 网关
 
-`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](../../deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](../../deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
+`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
 
 ### 从发行版源码构建 `dopusk-vpn-agent`
 
@@ -623,7 +653,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### 配置 Compose 并运行首次同步
 
-对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](../../deploy/compose/minimal/) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
+对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](https://github.com/nottoad/dopusk/tree/main/deploy/compose/minimal) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
 
 1. 进入 `deploy/compose/minimal` 并从 VPN 示例复制生成 `config.yaml`：
 
@@ -659,6 +689,27 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 如需吊销单个不由 `dopusk` 管理的遗留证书，请在网关上执行 `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>`；端点处于 `readOnly` 模式时该命令会被拒绝（见[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)）。相关参考：[VPN 设备 API](../API.md#vpn-devices) · [OpenVPN CA 纳管](../adr/0009-vpn-module.md#7-openvpn-pki-revocation-and-one-restart-migration) · [配置文件分发](../adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download)
 
+## 从面板接入系统
+
+**Systems** 列出每个目标系统及其来源：**Configuration** 表示来自部署配置的系统，**Panel** 表示由管理员在此接入的系统。GitLab、GitHub App、Google Workspace、Tailscale 与 Headscale 可以从面板接入；其他类型仍保留在配置中，并在界面上保留其指南链接。运维人员需先开启该路径并挂载凭据目录（见 [INSTALL.md](./INSTALL.md#从面板接入系统)）。
+
+**Connect a system** 共分五步：
+
+1. **Type。** 选择系统类型。
+2. **Connection。** 选择 `code`（小写字母、数字、`-` 或 `_`）与名称。已被其他系统使用的 code 会被拒绝。填写系统地址与设置，并为凭据填写其在 `worker` 凭据目录中的**文件名**。凭据值在面板中没有输入框，也绝不会进入数据库。
+3. **Scope。** 将系统限定到群组、项目或团队，每行一个；留空则覆盖整个系统。选择模式上限 `Observe` 或 `Off`。自动强制执行仍由配置控制。
+4. **Connection check。** **Check connection** 会将系统保存为草稿并在 `worker` 中运行检查。界面会将每个凭据文件显示为 **Found** 或 **Missing**，并给出检查结果；已重命名的文件在检查查看新名称之前显示为 **Not checked yet**。对于缺失的文件，请在 `worker` 主机的该目录中创建后再次检查。
+5. **Enable。** 检查通过后，**Enable system** 才会启用该草稿。检查失败则系统保持草稿状态。
+
+- 面板系统有 **Draft**、**Enabled** 或 **Disabled** 三种状态。修改连接、范围或凭据文件名会使其回到草稿并丢弃检查结果：启用前请重新检查。
+- **Edit** 会带着已保存的值回到第 2 步。如需回退变更，请重新输入之前的值。
+- 如需断开某个系统，请打开它并选择 **Disable**。系统会保留其记录与历史，之后可再次启用；面板不会删除系统。
+- 在系统发生变更之前启动的检查会被丢弃：请重新运行。
+- 当配置中的 `panelSystems.enabled` 为 `false` 时，面板拒绝接入、修改或启用系统；查看与停用仍然可用。
+- 接入、修改、启用与停用会向审计日志写入 `panel_system.created`、`panel_system.changed`、`panel_system.enabled` 与 `panel_system.disabled`，其中包含变更前后的值，不含凭据。
+
+此后若某个面板系统在配置的 `systems[]` 中以相同的 code 出现，它会在下一次 `dopusk migrate` 时变为配置系统。在本版本中，面板系统只能在面板中接入、检查、启用与停用；其快照、目录与授权尚未接通。
+
 ## 连接器密钥轮换
 
 连接器密钥保存在部署方的密钥管理系统中，且**仅**注入 `worker`（`api` 与 PostgreSQL 从不持有连接器密钥）。请配置 `systems[].secretExpiresAt`（`YYYY-MM-DD`），以便 `dopusk` 在到期前 30 天与 7 天发出告警。
@@ -689,7 +740,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### `keycloak-setup` 配置凭据
 
-`dopusk keycloak-setup` 使用管理员账号（`DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD`）或为其创建的专用客户端（`DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET`）登录 `master` Realm，二者不可同时设置；该客户端及其权限要求见[安装 dopusk 第 2 步](INSTALL.md#2-keycloak-realm)。这些凭据仅放入配置 Job 的 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret。轮换配置客户端密钥的步骤如下：
+`dopusk keycloak-setup` 使用管理员账号（`DOPUSK_KC_SETUP_ADMIN_USER`、`DOPUSK_KC_SETUP_ADMIN_PASSWORD`）或为其创建的专用客户端（`DOPUSK_KC_SETUP_CLIENT_ID`、`DOPUSK_KC_SETUP_CLIENT_SECRET`）登录 `master` Realm，二者不可同时设置；该客户端及其权限要求见[安装 dopusk 第 2 步](./INSTALL.md#2-keycloak-realm)。这些凭据仅放入配置 Job 的 Secret 中，切勿写入 `api`、`worker` 或 `migrate` 的 Secret。轮换配置客户端密钥的步骤如下：
 
 1. 在 Keycloak 的 `master` Realm 中打开配置客户端 -> **Credentials**，重新生成（或新增）客户端密钥。该客户端需保持其服务账号上的 `admin` 角色以及 `kc-admin-api` 客户端作用域；新建客户端必须同时配置这两项。
 2. 将新密钥存入映射至 `DOPUSK_KC_SETUP_CLIENT_SECRET` 的键下，并更新 Job 的 Secret。
@@ -751,7 +802,7 @@ curl -fsS -X PATCH -b cookies.txt \
 
 任何生产或试点部署**必须**配置每日自动 **PostgreSQL 备份**，并在上线前完成**至少一次经过验证的恢复演练**。
 
-从备份恢复时，请严格遵循 [INSTALL.md](INSTALL.md#运维操作) 中的安全恢复流程：先设置 `DOPUSK_RECONCILE_CEILING=observe` 与 `worker.replicas: 0`，在仅运行 `api` 的状态下检查排队中的 `outbox_task` 任务与已到期的授权，随后启动 `worker`、审查权限漂移，并在全部漂移处理完毕后再移除全局限制。
+从备份恢复时，请严格遵循 [INSTALL.md](./INSTALL.md#运维操作) 中的安全恢复流程：先设置 `DOPUSK_RECONCILE_CEILING=observe` 与 `worker.replicas: 0`，在仅运行 `api` 的状态下检查排队中的 `outbox_task` 任务与已到期的授权，随后启动 `worker`、审查权限漂移，并在全部漂移处理完毕后再移除全局限制。
 
 ## 校验审计日志
 
@@ -763,4 +814,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 6b5c32d90c3dab902110f0db27f8d79c189f225eb3c1d5b5961b580b275c38f8)
+[//]: # (dopusk-en-source: c9771393bcef4147b21174b49786e7d063e72c874393c20087d2914449f0c5ad)

@@ -174,8 +174,8 @@ export const ja = {
       },
       {
         icon: "terminal",
-        title: "MCPアダプター",
-        text: "スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、申請の送信、標準項目の承認、ドリフトの解消を行える、オプションのstdioおよびHTTPサーバーです。",
+        title: "MCPエンドポイント",
+        text: "`api` が `https://<panel>/mcp` で提供し、スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、申請の送信、標準項目の承認、ドリフトの解消を行えます。別プロセスは不要です。",
       },
       {
         art: "isolated",
@@ -415,7 +415,7 @@ export const ja = {
         links: [
           { label: "アーキテクチャ", docs: "ARCHITECTURE" },
           { label: "API", docs: "API" },
-          { label: "MCPアダプター", docs: "MCP" },
+          { label: "MCPエンドポイント", docs: "MCP" },
           { label: "コントリビュート", path: "CONTRIBUTING.md" },
         ],
       },

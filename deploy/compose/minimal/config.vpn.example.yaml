@@ -38,13 +38,14 @@ systems:
       clientId: dopusk-service
     secrets:
       clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
-  - code: gitlab
-    name: GitLab
-    type: gitlab
-    connection:
-      baseUrl: https://git.example.com
-    secrets:
-      tokenEnv: GITLAB_ADMIN_TOKEN
+  # Optional GitLab system (also add GITLAB_ADMIN_TOKEN to .env, see "Add GitLab" in README.md):
+  # - code: gitlab
+  #   name: GitLab
+  #   type: gitlab
+  #   connection:
+  #     baseUrl: https://git.example.com
+  #   secrets:
+  #     tokenEnv: GITLAB_ADMIN_TOKEN
   - code: vpn-eu
     name: VPN EU
     type: vpn

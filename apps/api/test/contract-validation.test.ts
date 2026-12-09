@@ -89,6 +89,10 @@ function defaultBodyFor(method: string, path: string): unknown {
       return {};
     case "/api/request-items/:id/decision":
       return { decision: "rejected", comment: "Not needed" };
+    case "/api/recertification/items/:id/decide":
+      return { action: "confirm" };
+    case "/api/recertification/campaigns":
+      return { title: "Review", scope: { kind: "all" } };
     case "/api/grants/:id/extend":
       return { requestedUntil: "2027-02-01T00:00:00Z" };
     case "/api/admin/people/:id":
@@ -289,6 +293,30 @@ describe("API contract authentication and validation", () => {
       );
       expect(badOnboardingEmail.status).toBe(422);
       expect(errorEnvelopeSchema.parse(await badOnboardingEmail.json()).code).toBe("validation");
+
+      const badRecertificationDecision = await app.handle(
+        new Request("http://localhost/api/recertification/items/1/decide", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "approve" }),
+        }),
+      );
+      expect(badRecertificationDecision.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await badRecertificationDecision.json()).code).toBe(
+        "validation",
+      );
+
+      const badRecertificationScope = await app.handle(
+        new Request("http://localhost/api/recertification/campaigns", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: "Review", scope: { kind: "team" } }),
+        }),
+      );
+      expect(badRecertificationScope.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await badRecertificationScope.json()).code).toBe(
+        "validation",
+      );
 
       const missingPreviewSystem = await app.handle(
         new Request("http://localhost/api/admin/catalog/import/preview"),

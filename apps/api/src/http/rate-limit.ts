@@ -10,6 +10,8 @@ export type RateLimitDecision = { allowed: true } | { allowed: false; retryAfter
 
 export interface RateLimiter {
   check: (key: string) => RateLimitDecision;
+  // Reports the decision `check` would give without recording an attempt.
+  peek: (key: string) => RateLimitDecision;
 }
 
 const DEFAULT_MAX_KEYS = 10_000;
@@ -47,6 +49,15 @@ export function createSlidingWindowRateLimiter(
   };
 
   return {
+    peek(key: string): RateLimitDecision {
+      const nowMs = clock.now().getTime();
+      const recent = (buckets.get(key) ?? []).filter((ts) => ts > nowMs - windowMs);
+      if (recent.length < maxAttempts) {
+        return { allowed: true };
+      }
+      const retryAfterMs = Math.max(1_000, (recent[0] ?? nowMs) + windowMs - nowMs);
+      return { allowed: false, retryAfterSeconds: Math.ceil(retryAfterMs / 1_000) };
+    },
     check(key: string): RateLimitDecision {
       const nowMs = clock.now().getTime();
       const cutoff = nowMs - windowMs;

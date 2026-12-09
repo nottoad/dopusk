@@ -170,6 +170,7 @@ export const reason = {
   "reason.drift.settings_restored": "group restored to the catalog settings",
   "reason.drift.level_restored": "level restored to {expected}",
   "reason.drift.accepted": "accepted: imported access record created",
+  "reason.drift.level_accepted": "accepted: access level set to {level}",
   "reason.drift.disappeared": "resolved on its own",
 
   "reason.auth.person_disabled": "Account is disabled. Contact an admin.",
@@ -246,13 +247,15 @@ export const reason = {
   "reason.auth.apply_running":
     "Cannot delete: changes to the access are still being applied. Retry later.",
   "reason.auth.already_resolved": "The drift item is already closed",
-  "reason.auth.missing_not_acceptable": "Only extra access can be accepted",
+  "reason.auth.missing_not_acceptable": "Only extra access or a level difference can be accepted",
   "reason.auth.object_not_acceptable": "Restore group settings or edit them in the catalog.",
   "reason.auth.account_not_acceptable": "Account state drift cannot be accepted.",
   "reason.auth.direct_role_not_acceptable": "Direct role drift cannot be accepted.",
   "reason.auth.apply_not_supported": "The system does not support applying catalog settings.",
   "reason.auth.account_action_not_supported": "The system does not support this account action.",
   "reason.auth.level_not_allowed": "This access level is outside the allowed range.",
+  "reason.auth.level_changed":
+    "The access level changed after this item was detected. Reload the list.",
   "reason.auth.level_below_inherited": "The level is below the one inherited from a parent group.",
   "reason.auth.cover_self": "An access item cannot include itself.",
   "reason.auth.cover_other_system": "Choose an access item from the same system.",
@@ -316,4 +319,9 @@ export const reason = {
     "Panel systems are disabled in the installation configuration",
   "reason.auth.panel_system_unchecked": "Run the connection check before enabling",
   "reason.auth.system_code_taken": "This system code is already taken",
+  "reason.auth.recertification_disabled": "Recertification is turned off in the settings",
+  "reason.auth.recertification_own_access": "Your own access: another owner decides",
+  "reason.auth.recertification_campaign_not_open": "The campaign is already closed",
+  "reason.auth.recertification_peer_approval_required":
+    "A co-owner's access is revoked through a request to another owner or an admin",
 } as const;
