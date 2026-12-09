@@ -16,15 +16,15 @@
 
 @layer components {
   .site-top {
-    gap: var(--size-24);
+    gap: var(--size-16);
   }
 
   .site-nav {
-    gap: var(--size-4) var(--size-18);
+    gap: var(--size-4) var(--size-12);
   }
 
   .site-acts {
-    gap: var(--size-12);
+    gap: var(--size-10);
   }
 
   .site-langs {
@@ -122,6 +122,14 @@
 
     .site-acts {
       flex: 1 1 0%;
+    }
+
+    .site-nav {
+      gap: var(--size-4) var(--size-10);
+    }
+
+    .site-nav a {
+      font-size: var(--size-13);
     }
   }
 
