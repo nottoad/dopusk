@@ -130,6 +130,25 @@ describe("worker offboarding execution schedule", () => {
     expect(schedule.cron).toBe(OFFBOARDING_EXECUTE_CRON);
   });
 
+  it("builds the schedule for a configuration whose connection its connector rejects", () => {
+    const config = makeConfig(tdb.url);
+    const rejected = {
+      ...config,
+      systems: [
+        {
+          code: "ssh-rejected",
+          name: "ssh-rejected",
+          type: "ssh-ca",
+          reconcileCeiling: "off" as const,
+          connection: { caAlgorithm: "ssh-mldsa44-ed25519" },
+          secrets: {},
+        },
+      ],
+    };
+
+    expect(() => createOffboardingExecuteSchedule({ config: rejected, boss })).not.toThrow();
+  });
+
   it("sweeps due plans on a cron run and leaves the ones not yet due", async () => {
     const schedule = createOffboardingExecuteSchedule({ config: makeConfig(tdb.url), boss });
     const due = await scheduledLeaver();

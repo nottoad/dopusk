@@ -165,10 +165,20 @@ export interface OffboardingExecuteScheduleDeps {
   logger?: WorkerLogger;
 }
 
+// A connection its connector rejects is reported where it is used. Building the schedule must not
+// fail the worker start over it, so offboarding falls back to the connector's static schema.
+function schemaOf(system: SystemConfig): ConnectorSchema | undefined {
+  try {
+    return getConnectorSchema(system.type, system.connection);
+  } catch {
+    return getConnectorSchema(system.type);
+  }
+}
+
 function buildConnectorSchemaMap(systems: readonly SystemConfig[]): ConnectorSchemaMap {
   const entries: [string, ConnectorSchema][] = [];
   for (const system of systems) {
-    const schema = getConnectorSchema(system.type, system.connection);
+    const schema = schemaOf(system);
     if (schema) {
       entries.push([system.code, schema]);
     }
