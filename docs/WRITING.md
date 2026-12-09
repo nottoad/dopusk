@@ -325,7 +325,8 @@ Source: `drift_event.kind`, `details`, `resolution`.
 | `reconcile_regranted` | `resolution = enforced`, `missing` | granted again | Closed tab, audit |
 | `settings_restored` | `resolution = enforced`, `object` | group restored to the catalog settings | Closed tab |
 | `level_restored` | `resolution = enforced`, `details.level` | level restored to {expected} | Closed tab, audit |
-| `accepted` | `resolution = accepted` | accepted: imported access record created | Closed tab, audit, notification |
+| `accepted` | `resolution = accepted`, `extra` | accepted: imported access record created | Closed tab, audit, notification |
+| `level_accepted` | `resolution = accepted`, `missing` | accepted: access level set to {actual} | Closed tab |
 | `disappeared` | `resolution = disappeared` | resolved on its own | Closed tab |
 
 Mode status lines: `Observe: drift is recorded, actions are manual`; `Enforce: extra access is removed, missing access is granted again`; `Reconciliation is off`.
@@ -412,8 +413,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `direct_role_not_acceptable` | Direct role drift cannot be accepted. | Reconciliation |
 | `account_action_not_supported` | The system does not support this account action. | Reconciliation |
 | `apply_not_supported` | The system does not support applying catalog settings. | Reconciliation |
-| `missing_not_acceptable` | Only extra access can be accepted | Same |
+| `missing_not_acceptable` | Only extra access or a level difference can be accepted | Same |
 | `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |
+| `level_changed` | The access level changed after this item was detected. Reload the list. | Reconciliation (accept) |
 | `open_grant_exists` | The person already has this access | Request step 3, reconciliation, retry |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
