@@ -150,6 +150,14 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 **Settings** 页面底部的 **From configuration** 区块以只读方式展示部署配置文件中的参数（目标系统及其对账上限、全局对账限制以及通知渠道）。修改这些配置需要更新部署配置并重启相应进程。
 
+## 智能体访问
+
+智能体通过 `https://<panel>/mcp` 连接，使用的是人员为自己签发的凭据（[MCP.md](../MCP.md)，英文）。设置项 **Allow agents**（`agentsEnabled`）在每套部署中均为 `Off`，直到管理员将其开启。**Settings** 页面暂未显示该项：请按[管理员设置](#管理员设置)的说明，通过 `GET` 和 `PUT /api/admin/settings`（`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`）读取并修改。
+
+该项关闭时，`/mcp` 对所有请求返回 `404`，签发凭据会被拒绝（`agents_disabled`），已存在的凭据也无法使用。查看和吊销凭据的功能仍然可用。重新开启后，既未吊销也未过期的凭据会恢复有效，因此请在开启前先吊销不希望恢复的凭据。
+
+管理员可通过 `GET /api/admin/agent-credentials` 查看每位人员的凭据，并通过 `DELETE /api/admin/agent-credentials/:id` 吊销其中任意一个。凭据列表暂不显示标签和最近使用时间。审计日志记录每次签发（`agent_credential.issued`）和吊销（`agent_credential.revoked`），但从不记录令牌本身。封禁登录或禁用人员会永久吊销该人员的凭据。
+
 ## 默认语言
 
 默认语言对应管理员设置 **Settings → Language → Default language**（未显式保存任何 `defaultLanguage` 值时默认为 `English`；已在 **Settings → Language** 中显式保存过语言的部署会保留其已保存设置）。该设置无需重启，自下次生效：
@@ -384,7 +392,8 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
   - **Enforce（强制移除）：** 从目标系统中移除该成员关系（入队任务执行，并将漂移项标记为 `enforced` 关闭）。即使在 `observe` 模式下也可手动点击执行。
   - **账号状态与批量移除全部权限：** 漂移列表行会标记账号状态：**Disabled in `<system>`**（快照中 `enabled: false` 且非 `dopusk` 离职回收所致；PostgreSQL JIT 模式下无离职记录的 `NOLOGIN` 属于正常状态，不会显示此徽章）、**Disabled by dopusk**（由离职回收禁用；当在其禁用之后开始拉取的快照报告该账号恢复启用——即 Keycloak/GitLab/GitHub 中 `enabled: true`、PostgreSQL 中 `canLogin: true` 或 Tailscale 中 `status` 不再为 `suspended` 时清除；Headscale 快照不含启用状态，故徽章保留），或 **Not in system**（在拥有账号目录的系统如 Keycloak 或 GitLab 的最新快照中，该账号既不在账号列表也不在成员列表中；VPN 或 Kubernetes 等无账号目录的系统不显示）。对于已禁用的未关联账号（显示 **Disabled in `<system>`** 或 **Disabled by dopusk** 且未关联人员），**Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）会入队一条 `remove_account_access` 任务，在无需关联人员的前提下移除该账号在快照中位于系统作用域内的全部成员关系（包括目录外成员关系），将匹配的未决多余权限漂移标记为 `enforced` 关闭，适用于所有对账模式并写入审计事件，同时拒绝受保护/管理员/排除/机器人/令牌账号（`409 protected_account`）、已关联账号（`409 account_linked`）、未禁用账号（`409 account_not_disabled`）以及操作者本人账号（`403 own_account`）。对于已关联账号、活跃账号以及标记为 **Not in system** 的账号，**Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`，带状态徽章时显示为主行按钮，活跃账号下即使 `N = 1` 也位于行操作菜单 `⋯` 中）会在无需关联人员的前提下排队移除该账号在该系统中的全部未决多余权限项，适用于所有对账模式（没有独立的自动规则；`observe` 模式下 `dopusk` 不会自行移除权限），写入一条包含行数的汇总审计事件，并拒绝受保护/排除账号（`409 protected_account`，含最新快照中的机器人账号）及操作者本人账号（`403 own_account`）。对于带有状态徽章和邮箱的未关联账号，行操作菜单 `⋯` 中仍保留 **Link to person**。
 - **缺失权限（`missing`）：** `dopusk` 中存在有效授权，但用户缺少目标系统中的成员关系，或其级别不符合当前管理模式下的预期。
-  - **Grant again（重新授予）：** 入队 `sync_grant` 任务恢复成员关系（或在 GitLab 中恢复至授权记录上的级别——可能会将偏低级别提升或将人工调高级别降回）。**Reconciliation** 中不提供 **Accept** 或 **Revoke**：若不再需要该权限，请在人员页面或权限页面执行回收。
+  - **Grant again（重新授予）：** 入队 `sync_grant` 任务恢复成员关系（或在 GitLab 中恢复至授权记录上的级别——可能会将偏低级别提升或将人工调高级别降回）。
+  - **Accept（接受当前级别）：** 仅当该行显示级别差异时（例如 `level Owner, expected Maintainer`），在行操作菜单 `⋯` 中提供。它保留该人员在目标系统中的现有级别：`dopusk` 将有效授权的级别设为该级别，把该漂移项标记为已接受并关闭，并写入一条包含两个级别的审计事件。必须由另一位管理员操作：处理自己的账号会返回 `403 own_account`。若成员关系或授权级别在漂移项检测之后发生了变化（请重新加载列表），`dopusk` 以 `409 level_changed` 拒绝；若该级别超出目录项的允许范围，以 `409 level_not_allowed` 拒绝；若授权已不再有效，以 `409 grant_not_active` 拒绝。没有级别差异的漂移项（缺少成员关系、账号或群组）不提供 **Accept**（`409 missing_not_acceptable`）。**Reconciliation** 中不提供 **Revoke**：若不再需要该权限，请在人员页面或权限页面执行回收。
 - **组设置（`object`）：** 群组在目标系统中不存在，或其直接角色与权限目录配置不一致。对账会为每个目录项记录一条漂移并在后续快照恢复一致时关闭，新漂移项计入漂移通知。点击 **Enforce** 可在支持的系统上应用目录设置：在 Keycloak 中可重建缺失群组并增删直接角色分配；若目录中引用了缺失或被禁止的角色，会显示为应用错误。
 - **直接角色（`direct_role`）：** 在 Keycloak 中（除非 `connection.directRoles.mode` 为 `ignore`），对账会为每个持有直接分配目录角色的账号记录一条漂移——包括嵌套在直接分配复合角色内的目录角色——但排除 `default-roles-<realm>`、`connection.directRoles.keep`、在职 `dopusk` 管理员以及受保护/排除/令牌/机器人账号。直接角色漂移无法被纳管（`409 direct_role_not_acceptable`）。执行 **Enforce**（生效 `enforce` 下自动执行、受 `DOPUSK_RECONCILE_CEILING=observe` 暂停，且在 `observe` 模式下可手动触发）仅移除这些命中目录的直接角色，保留不相关的非目录角色、`default-roles-<realm>` 及 `connection.directRoles.keep` 原样不动。批量操作 **Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`）会将未决 `direct_role` 行与 `extra` 行一并包含在内，而针对已禁用未关联 Keycloak 账号的 **Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）也会移除直接角色并关闭对应的未决 `direct_role` 漂移。当任一有效目录角色与 `default-roles-<realm>` 相同或嵌套于其中时，**Reconciliation** 会在 **Mode by system** 上方显示警告横幅。
 - **未授予成功（`lastError`）：** 当重新授予永久失败（或耗尽重试次数）时，授权保持 `active`，漂移项保持未决并显示具体原因（如 `Not granted: group not found in the system` 或 `Not granted: no account in the system`）以及 **Retry** 按钮，自动重试会在快照更新前暂停。若提示群组缺失，请在 **Catalog management** 修复资源后点击 **Retry**；若为非身份系统中已删除的外部账号（人员卡片 **Accounts** 标签页及漂移行上标记为 **Not in system**），请在人员卡片点击 **Unlink account**，随后通过 **Grant again** / **Retry** 重新创建账号（在支持建号的系统中）或等待下次快照自动关联重建的账号——若不再需要该权限，请直接回收授权或离职回收该人员。登录系统（`auth.identitySystem`）中的账号无法通过该按钮解绑，需先恢复登录/身份提供方账号再重试。
@@ -814,4 +823,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: c9771393bcef4147b21174b49786e7d063e72c874393c20087d2914449f0c5ad)
+[//]: # (dopusk-en-source: 6837a137edf15f2aced34f9f65f5e9c40ed35f8d1b4df62ed00a6ae177639003)
