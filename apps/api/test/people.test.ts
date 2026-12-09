@@ -323,7 +323,7 @@ describe("People directory, person cards and access holders API", () => {
       .insertInto("entitlement_owner")
       .values([
         { entitlement_id: String(entitlements.glCore), person_id: String(people.entowner) },
-        // sysowner is also added directly to kcOps to verify deduplication (inherited: true wins)
+        // sysowner is also added directly to kcOps to verify deduplication (the direct row wins)
         { entitlement_id: String(entitlements.kcOps), person_id: String(people.sysowner) },
         { entitlement_id: String(entitlements.kcDev), person_id: String(people.alice) },
       ])
@@ -648,7 +648,7 @@ describe("People directory, person cards and access holders API", () => {
       actor: { login: "alice.sokolova" },
     });
 
-    // sysowner owns kcOps both via system_owner and entitlement_owner -> deduplicated with inherited: true
+    // sysowner owns kcOps both via system_owner and entitlement_owner -> one row, inherited: false
     const sysownerCard = personCardSchema.parse(
       (await call("GET", `/api/people/${people.sysowner}`, "bob")).body,
     );
@@ -665,7 +665,7 @@ describe("People directory, person cards and access holders API", () => {
         code: "kc-ops",
         name: "KC Operations",
         system: { code: "keycloak", name: "Keycloak", mark: expect.any(Number) },
-        inherited: true,
+        inherited: false,
       },
     ]);
 

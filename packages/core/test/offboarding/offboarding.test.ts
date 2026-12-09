@@ -2115,6 +2115,178 @@ systems:
     expect(details.transferredEntitlementOwnerships).toHaveLength(1);
   });
 
+  async function createOwnershipSystem(code: string): Promise<{ id: string; code: string }> {
+    const row = await db
+      .insertInto("target_system")
+      .values({ code, name: `Name ${code}`, connector_type: "gitlab", mark: 1 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return { id: row.id, code };
+  }
+
+  async function createOwnershipEntitlement(systemId: string, code: string): Promise<string> {
+    const row = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId,
+        code,
+        name: `Name ${code}`,
+        external_ref: { object: `group:${code}` },
+        approval_class: "standard",
+        term_policy: "perpetual",
+        reconcile_mode: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  async function readItemOwnerIds(entitlementId: string): Promise<string[]> {
+    const rows = await db
+      .selectFrom("entitlement_owner")
+      .select("person_id")
+      .where("entitlement_id", "=", entitlementId)
+      .orderBy("person_id", "asc")
+      .execute();
+    return rows.map((r) => r.person_id);
+  }
+
+  it("hands a directly owned item to the chosen successor when the leaver also owns its system", async () => {
+    const leaver = await createPersonWithUser({
+      login: "handoff.dual.leaver",
+      fullName: "Handoff Dual Leaver",
+      email: "handoff.dual.leaver@example.com",
+    });
+    const coOwner = await createPersonWithUser({
+      login: "handoff.dual.coowner",
+      fullName: "Handoff Dual Coowner",
+      email: "handoff.dual.coowner@example.com",
+    });
+    const successor = await createPersonWithUser({
+      login: "handoff.dual.next",
+      fullName: "Handoff Dual Next",
+      email: "handoff.dual.next@example.com",
+    });
+    const system = await createOwnershipSystem("handoff-sys-dual");
+    const itemId = await createOwnershipEntitlement(system.id, "handoff-dual-item");
+    await db
+      .insertInto("system_owner")
+      .values([
+        { system_id: system.id, person_id: leaver.personId },
+        { system_id: system.id, person_id: coOwner.personId },
+      ])
+      .execute();
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: itemId, person_id: leaver.personId })
+      .execute();
+
+    const card = await getPersonCard(db, adminActor, Number(leaver.personId), { clock });
+    // The offboarding dialog lists a successor selector for every owned system and for every
+    // `owns` row that is not inherited; the admin picks the same successor everywhere here.
+    const toPersonId = Number(successor.personId);
+    const selected = {
+      systems: (card.ownedSystems ?? []).map((s) => ({ systemCode: s.code, toPersonId })),
+      entitlements: card.owns
+        .filter((o) => !o.inherited)
+        .map((o) => ({ entitlementId: o.id, toPersonId })),
+    };
+    expect(selected.entitlements.map((e) => e.entitlementId)).toEqual([Number(itemId)]);
+
+    await offboardPerson(
+      db,
+      adminActor,
+      Number(leaver.personId),
+      { justification: "Dual ownership handoff", ownershipTransfer: selected },
+      { clock, outbox, connectorSchemas },
+    );
+
+    expect(await readItemOwnerIds(itemId)).toEqual([successor.personId]);
+    const systemOwners = await db
+      .selectFrom("system_owner")
+      .select("person_id")
+      .where("system_id", "=", system.id)
+      .orderBy("person_id", "asc")
+      .execute();
+    expect(systemOwners.map((r) => r.person_id)).toEqual(
+      [coOwner.personId, successor.personId].sort((a, b) => Number(a) - Number(b)),
+    );
+  });
+
+  it("records a direct item ownership removed without a successor as a fallback to the system owners", async () => {
+    const leaver = await createPersonWithUser({
+      login: "handoff.fallback.leaver",
+      fullName: "Handoff Fallback Leaver",
+      email: "handoff.fallback.leaver@example.com",
+    });
+    const coOwner = await createPersonWithUser({
+      login: "handoff.fallback.coowner",
+      fullName: "Handoff Fallback Coowner",
+      email: "handoff.fallback.coowner@example.com",
+    });
+    const itemCoOwner = await createPersonWithUser({
+      login: "handoff.fallback.itemco",
+      fullName: "Handoff Fallback Item Coowner",
+      email: "handoff.fallback.itemco@example.com",
+    });
+    const successor = await createPersonWithUser({
+      login: "handoff.fallback.next",
+      fullName: "Handoff Fallback Next",
+      email: "handoff.fallback.next@example.com",
+    });
+    const sharedSystem = await createOwnershipSystem("handoff-sys-fallback");
+    const bareSystem = await createOwnershipSystem("handoff-sys-bare");
+    const fallbackItem = await createOwnershipEntitlement(sharedSystem.id, "handoff-fb-dual");
+    const handedItem = await createOwnershipEntitlement(sharedSystem.id, "handoff-fb-handed");
+    const keptItem = await createOwnershipEntitlement(sharedSystem.id, "handoff-fb-kept");
+    const ownerlessItem = await createOwnershipEntitlement(bareSystem.id, "handoff-fb-bare");
+    await db
+      .insertInto("system_owner")
+      .values([
+        { system_id: sharedSystem.id, person_id: leaver.personId },
+        { system_id: sharedSystem.id, person_id: coOwner.personId },
+      ])
+      .execute();
+    await db
+      .insertInto("entitlement_owner")
+      .values([
+        { entitlement_id: fallbackItem, person_id: leaver.personId },
+        { entitlement_id: handedItem, person_id: leaver.personId },
+        { entitlement_id: keptItem, person_id: leaver.personId },
+        { entitlement_id: keptItem, person_id: itemCoOwner.personId },
+        { entitlement_id: ownerlessItem, person_id: leaver.personId },
+      ])
+      .execute();
+
+    await offboardPerson(
+      db,
+      adminActor,
+      Number(leaver.personId),
+      {
+        justification: "Partial dual ownership handoff",
+        ownershipTransfer: {
+          entitlements: [
+            { entitlementId: Number(handedItem), toPersonId: Number(successor.personId) },
+          ],
+        },
+      },
+      { clock, outbox, connectorSchemas },
+    );
+
+    expect(await readItemOwnerIds(handedItem)).toEqual([successor.personId]);
+    expect(await readItemOwnerIds(fallbackItem)).toEqual([]);
+
+    const auditEvent = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+      .where("object_id", "=", leaver.personId)
+      .executeTakeFirstOrThrow();
+    const details = auditEvent.details as Record<string, unknown>;
+    expect(details.systemOwnerFallbackEntitlementIds).toEqual([Number(fallbackItem)]);
+    expect(details.ownerlessEntitlementIds).toEqual([Number(ownerlessItem)]);
+  });
+
   it("fails closed on invalid ownership transfer recipients, duplicates, and non-owned resources without mutating state", async () => {
     const leaver = await createPersonWithUser({
       login: "handoff.fail.leaver",

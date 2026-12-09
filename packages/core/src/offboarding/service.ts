@@ -1359,6 +1359,41 @@ export async function offboardPerson(
           ownerlessEntitlementIds = ownerlessRows.map((r) => Number(r.id));
         }
 
+        // A direct item ownership removed without a successor makes the item follow its system owners;
+        // the audit event names those items so the fallback is explicit.
+        let systemOwnerFallbackEntitlementIds: number[] = [];
+        if (removedDirect.length > 0) {
+          const fallbackRows = await trx
+            .selectFrom("entitlement")
+            .select("id")
+            .where(
+              "id",
+              "in",
+              removedDirect.map((r) => r.entitlement_id),
+            )
+            .where((eb) =>
+              eb.and([
+                eb.not(
+                  eb.exists(
+                    eb
+                      .selectFrom("entitlement_owner")
+                      .select("entitlement_owner.person_id")
+                      .whereRef("entitlement_owner.entitlement_id", "=", "entitlement.id"),
+                  ),
+                ),
+                eb.exists(
+                  eb
+                    .selectFrom("system_owner")
+                    .select("system_owner.person_id")
+                    .whereRef("system_owner.system_id", "=", "entitlement.system_id"),
+                ),
+              ]),
+            )
+            .orderBy("id", "asc")
+            .execute();
+          systemOwnerFallbackEntitlementIds = fallbackRows.map((r) => Number(r.id));
+        }
+
         let finalStatus: RequestStatus = "in_progress";
         let finalClosedAt: Date | null = null;
         if (disableAccountTaskIds.length === 0 && revokingGrantIds.length === 0) {
@@ -1390,6 +1425,9 @@ export async function offboardPerson(
             removedEntitlementOwnershipIds: removedDirect.map((r) => Number(r.entitlement_id)),
             removedSystemOwnershipIds: removedSystem.map((r) => Number(r.system_id)),
             ownerlessEntitlementIds,
+            ...(systemOwnerFallbackEntitlementIds.length > 0
+              ? { systemOwnerFallbackEntitlementIds }
+              : {}),
             ...(transferredSystemOwnerships.length > 0 ? { transferredSystemOwnerships } : {}),
             ...(transferredEntitlementOwnerships.length > 0
               ? { transferredEntitlementOwnerships }
