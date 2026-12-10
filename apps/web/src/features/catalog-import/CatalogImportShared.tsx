@@ -95,7 +95,7 @@ function renderOrphanReason(reason: ImportOrphanReason, t: TranslateFn): ReactEl
     <StatusBadge
       label={t(orphanReasonKeys[reason])}
       tone="warn"
-      shape={reason === "disabled" || reason === "idp_account_disabled" ? "cross" : "circle"}
+      shape={reason === "disabled" ? "cross" : "circle"}
     />
   );
 }
@@ -107,23 +107,12 @@ const orphanReasonKeys = {
   level_not_allowed: "catalogImport.orphanReason.level_not_allowed",
   external_member: "catalogImport.orphanReason.external_member",
   possible_duplicate: "catalogImport.orphanReason.possible_duplicate",
-  idp_account_missing: "catalogImport.orphanReason.idp_account_missing",
-  idp_account_disabled: "catalogImport.orphanReason.idp_account_disabled",
-  idp_account_ambiguous: "catalogImport.orphanReason.idp_account_ambiguous",
-  idp_account_linked: "catalogImport.orphanReason.idp_account_linked",
 } as const;
 
 function orphansNote(orphans: readonly ImportMemberOrphan[], t: TranslateFn): string {
   const reasons = new Set(orphans.map(({ reason }) => reason));
   const hasDuplicates = reasons.delete("possible_duplicate");
-  let hasIdentityRefusals = false;
-  for (const reason of reasons) {
-    if (reason.startsWith("idp_account_")) {
-      hasIdentityRefusals = reasons.delete(reason);
-    }
-  }
   return [
-    hasIdentityRefusals ? t("catalogImport.step2.identityOrphansNote") : null,
     reasons.has("unlinked_account")
       ? t("catalogImport.step2.kubernetesOrphansNote")
       : reasons.size > 0
@@ -301,7 +290,7 @@ export function OrphansPanel({
                   ) : null}
                   {orphan.candidate ? (
                     <span className="sm mu">
-                      {t("catalogImport.step2.matchedPerson")}{" "}
+                      {t("catalogImport.step2.loginTakenBy")}{" "}
                       <PersonLink person={orphan.candidate} viewer={{ me }} variant="inline" />
                     </span>
                   ) : null}

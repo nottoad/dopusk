@@ -278,17 +278,7 @@ Import stores each GitLab member’s actual level on the grant when it is within
 
 **Accept** records extra GitLab access with its actual level when allowed by the catalog item. If the level is outside the allowed range, dopusk returns `level_not_allowed`.
 
-VPN snapshots hold no account objects and no email, so import matches each member to the person whose login equals the member's login. The comparison is exact, including case, because the gateway account of a person is their login. The import links the account to the person in the same transaction as the grant and its devices. A member whose login belongs to a disabled person, or to a person who already has another account in the system, appears under **Unlinked accounts** as **No linked person**. Reactivate the person, then import again. Certificates without an account (`unmanaged`) stay under **Unlinked accounts** as **No email**.
-
-When no person has the member's login, import creates the person from the account with that username in the latest snapshot of the sign-in system (`auth.identitySystem`). The preview counts them under **People to create**. The person takes the member's login and the account's name, title and team, and its email only when the identity provider has confirmed it. The new person, the link to the sign-in account, the VPN account, the grant and its devices are written in one transaction, and the audit event of the grant records `personCreated`. Refresh the snapshot of the sign-in system before the import: only its latest snapshot counts, and `connection.import.excludeAccounts` of that system applies. The member stays under **Unlinked accounts** with one of these reasons:
-
-- **No account in sign-in system**: the snapshot has no account with exactly this username, including case.
-- **Disabled in sign-in system**: the account is disabled there or by dopusk.
-- **Several sign-in accounts**: more than one active account has this username, ignoring case.
-- **Sign-in account already linked**: the account belongs to another person.
-- **No email**: the account has no email address.
-
-Sign-in with an account whose address is not confirmed does not reach the new person. Confirm the address in the identity provider and refresh its snapshot before that person signs in.
+VPN snapshots hold no account objects and no email, so import matches each member to the person whose login equals the member's login. The comparison is exact, including case, because the gateway account of a person is their login. The import links the account to the person in the same transaction as the grant and its devices. A member whose login belongs to nobody, differs in case, or belongs to a disabled person appears under **Unlinked accounts** as **No linked person**. Fix the person's login or reactivate the person, then import again. Certificates without an account (`unmanaged`) stay under **Unlinked accounts** as **No email**.
 
 For PostgreSQL targets in `personal` mode, import uses the current `connection.roles` list and direct memberships from the latest snapshot. It skips `NOLOGIN` roles, protected accounts and the connector account. A linked PostgreSQL account can be imported without email. Accounts without a person link appear under **Unlinked accounts** with the existing missing-email reason. Import requires the existing link even when an account and a person share a login.
 
@@ -302,15 +292,11 @@ To open many imported items at once, use the **Not open for requests** filter in
 
 Member import finds the person behind a member by the account link, then by email. When neither does, and the new person would need a login that already belongs to someone, the import creates neither a person nor a grant. The account appears under **Unlinked accounts** as **Possible duplicate**, with a link to the person who has the login.
 
-A VPN member is matched by login only, so its possible duplicate is found differently: the confirmed email of its sign-in account belongs to another person who is not a service account, or another person's login differs only in letter case.
-
 Step 2 shows **People to create** and **Held back as possible duplicates** for the selected access items. For each held-back account, decide whether it belongs to the person shown:
 
 - **The same person.** Open their card, [link the account by login](#link-an-external-account-by-login), and import the members again. The grant goes to that person.
 - **The same person, with an account in the sign-in system** (`auth.identitySystem`). Manual linking is unavailable there. Confirm the email address in the identity provider, refresh the snapshot, and import again. The address links the account only when it equals the person's email in dopusk.
-- **A different person**, or a second account in a system where the person already has one. Select **Create separate people for possible duplicates**, then import. Each account gets its own person; a taken login gets a number, such as `name-2`.
-
-A VPN account can only belong to the person with the same login, because the gateway account of a person is their login: linking it to the person shown is not possible. Selecting the checkbox creates a separate person with the member's login, of kind `legacy` when an employee or guest already has the email.
+- **A different person**, or a second account in a system where the person already has one. Select **Create separate people for possible duplicates**, then import. Each account gets its own person with a numbered login, such as `name-2`.
 
 The checkbox applies to every held-back account of the selected access items, so link the accounts of existing people first.
 

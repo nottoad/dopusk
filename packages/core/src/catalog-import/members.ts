@@ -41,12 +41,6 @@ import { getSystemSnapshotMeta } from "../snapshot";
 import { parseImportAccountList } from "./account-lists";
 import { forbiddenGroupNames, isForbiddenGroup } from "./group-policy";
 import { linkedMemberImportScope } from "./groups";
-import {
-  type IdentityLookup,
-  type IdentitySource,
-  linkIdentityAccount,
-  lookupIdentityAccounts,
-} from "./identity-accounts";
 
 type ImportDb = DopuskDatabase | Transaction<DB>;
 
@@ -72,7 +66,7 @@ export interface MemberImportOptions {
   clock?: Clock;
   correlationId?: string;
   secretValues?: readonly string[];
-  // Creates a separate person instead of holding the account back.
+  // Creates a person under a numbered login instead of holding the account back.
   createPossibleDuplicates?: boolean;
 }
 
@@ -89,7 +83,6 @@ interface ImportRules {
   materializeImportedGrants: boolean;
   // The snapshot holds no account objects: a member belongs to the person whose login it carries.
   derivedLogins: boolean;
-  identity: IdentitySource;
 }
 
 interface PlannedMember {
@@ -105,8 +98,6 @@ interface PlannedMember {
   level: string | null;
   memberAttrs: Json | undefined;
   orphanReason?: ImportMemberOrphan["reason"];
-  // Set for a derived member whose login no person has.
-  identity?: IdentityLookup;
 }
 
 interface OpenGrant {
@@ -160,7 +151,6 @@ interface PeopleContext {
   accountOwner: Map<string, string | null>;
   withAccount: Set<string>;
   loginOwners: Map<string, ImportMemberCandidate>;
-  foldedLogins: Map<string, ImportMemberCandidate>;
 }
 
 interface LoadedAccesses {
@@ -194,18 +184,6 @@ function normalizedEmail(value: unknown): string | null {
 
 function normalizeIdentifier(value: string): string {
   return normalizeEmail(value);
-}
-
-function accountProfile(attrs: Record<string, unknown>) {
-  const names = [nonEmpty(attrs.firstName), nonEmpty(attrs.lastName)]
-    .filter((part): part is string => part !== null)
-    .join(" ");
-  return {
-    email: normalizedEmail(attrs.email),
-    fullName: nonEmpty(attrs.fullName) ?? (names.length > 0 ? names : null),
-    title: nonEmpty(attrs.title),
-    team: nonEmpty(attrs.team),
-  };
 }
 
 function auditOptions(
@@ -262,13 +240,6 @@ function importRules(accesses: LoadedAccesses, config: AppConfig): ImportRules {
     linkedAccountsOnly: linkedScope !== undefined,
     materializeImportedGrants: schema?.materializeImportedGrants === true,
     derivedLogins: schema !== undefined && derivesAccountFromLogin(schema),
-    identity: {
-      system: config.auth.identitySystem,
-      excluded: parseImportAccountList(
-        config.systems.find((entry) => entry.code === config.auth.identitySystem)?.connection,
-        "excludeAccounts",
-      ),
-    },
   };
 }
 
@@ -672,13 +643,18 @@ async function loadPlans(
         orphan("level_not_allowed");
         continue;
       }
+      const names = [nonEmpty(attrs.firstName), nonEmpty(attrs.lastName)]
+        .filter((part): part is string => part !== null)
+        .join(" ");
       toImport.push({
-        ...accountProfile(attrs),
         externalId: member.external_id,
         login,
         email,
         linkByEmail: email !== null && (!isIdentitySystem || attrs.emailVerified === true),
         linkByLogin,
+        fullName: nonEmpty(attrs.fullName) ?? (names.length > 0 ? names : null),
+        title: nonEmpty(attrs.title),
+        team: nonEmpty(attrs.team),
         accountId: account?.id ?? null,
         level: policy !== undefined ? actualLevel : null,
         memberAttrs: member.member_attrs,
@@ -702,40 +678,7 @@ async function loadPlans(
     };
   });
 
-  await attachIdentityAccounts(db, rules, plans, lockAccounts);
   return { plans, accounts: accountByExternalId, openPairs };
-}
-
-// A derived member whose login nobody has may become a person from the sign-in account of that name.
-async function attachIdentityAccounts(
-  db: ImportDb,
-  rules: ImportRules,
-  plans: readonly AccessPlan[],
-  lock: boolean,
-): Promise<void> {
-  const members = plans.flatMap((access) => access.toImport).filter((member) => member.linkByLogin);
-  const logins = [...new Set(members.flatMap((member) => member.login ?? []))];
-  if (logins.length === 0) return;
-  const taken = new Set(
-    (await db.selectFrom("person").select("login").where("login", "in", logins).execute()).map(
-      (row) => row.login,
-    ),
-  );
-  const lookups = await lookupIdentityAccounts(
-    db,
-    rules.identity,
-    logins.filter((login) => !taken.has(login)),
-    lock,
-  );
-  for (const member of members) {
-    const found = member.login === null ? undefined : lookups.get(member.login);
-    if (!found) continue;
-    member.identity = found;
-    if ("account" in found) {
-      Object.assign(member, accountProfile(found.account.attrs));
-      member.linkByEmail = member.email !== null && found.account.attrs.emailVerified === true;
-    }
-  }
 }
 
 function emptyPeople(): PeopleContext {
@@ -746,7 +689,6 @@ function emptyPeople(): PeopleContext {
     accountOwner: new Map(),
     withAccount: new Set(),
     loginOwners: new Map(),
-    foldedLogins: new Map(),
   };
 }
 
@@ -831,17 +773,16 @@ async function loadPeople(
     }
   }
   for (const row of loginRows) {
-    rememberLogin(people, { id: Number(row.id), login: row.login, fullName: row.full_name });
+    people.loginOwners.set(row.login, {
+      id: Number(row.id),
+      login: row.login,
+      fullName: row.full_name,
+    });
   }
   for (const [externalId, account] of plan.accounts) {
     people.accountOwner.set(externalId, account.person_id);
   }
   return people;
-}
-
-function rememberLogin(people: PeopleContext, owner: ImportMemberCandidate): void {
-  people.loginOwners.set(owner.login, owner);
-  people.foldedLogins.set(owner.login.toLowerCase(), owner);
 }
 
 class RetryImportWithPeopleError extends Error {
@@ -968,45 +909,6 @@ function draftPerson(
   };
 }
 
-// A derived login must stay equal to the gateway account, so it is never numbered. A duplicate
-// shows by a confirmed address or by a login that differs only in letter case.
-function derivedDuplicate(
-  member: PlannedMember,
-  login: string,
-  people: PeopleContext,
-): ImportMemberCandidate | undefined {
-  const holder =
-    member.linkByEmail && member.email !== null
-      ? people.byEmail.get(member.email)?.find((person) => person.kind !== "service")
-      : undefined;
-  return (
-    (holder && people.loginOwners.get(holder.login)) ?? people.foldedLogins.get(login.toLowerCase())
-  );
-}
-
-// What an import does with a member nobody matches: report it, or create the drafted person.
-function planNewPerson(
-  member: PlannedMember,
-  rules: ImportRules,
-  people: PeopleContext,
-): { orphan: ImportMemberOrphan["reason"] } | ReturnType<typeof draftPerson> {
-  if (!member.linkByLogin) {
-    return member.email === null
-      ? { orphan: "unlinked_account" }
-      : draftPerson(member, member.email, rules, people);
-  }
-  const { identity, login } = member;
-  if (identity === undefined || login === null || people.loginOwners.has(login)) {
-    return { orphan: "unlinked_account" };
-  }
-  if ("refusal" in identity) return { orphan: identity.refusal };
-  if (member.email === null) return { orphan: "no_email" };
-  return {
-    ...draftPerson(member, member.email, rules, people),
-    candidate: derivedDuplicate(member, login, people),
-  };
-}
-
 function registerPerson(
   people: PeopleContext,
   member: PlannedMember,
@@ -1019,7 +921,7 @@ function registerPerson(
   }
   people.withAccount.add(person.id);
   people.accountOwner.set(member.externalId, person.id);
-  rememberLogin(people, owner);
+  people.loginOwners.set(person.login, owner);
 }
 
 // Mirrors the apply loop without writing. `confirmedHierarchy` tracks the levels of the import
@@ -1061,11 +963,11 @@ function previewAccess(
         continue;
       }
     } else {
-      const draft = planNewPerson(member, rules, people);
-      if ("orphan" in draft) {
-        recordPlannedOrphan(access, member, draft.orphan);
+      if (member.email === null) {
+        recordPlannedOrphan(access, member, "unlinked_account");
         continue;
       }
+      const draft = draftPerson(member, member.email, rules, people);
       if (draft.candidate) {
         recordPlannedOrphan(access, member, "possible_duplicate", draft.candidate);
         if (!isCovered(confirmedHierarchy, access, member, undefined)) {
@@ -1101,7 +1003,7 @@ async function resolvePerson(
 ): Promise<
   | { person: PersonRef; created: boolean }
   | { candidate: ImportMemberCandidate }
-  | { orphan: ImportMemberOrphan["reason"] }
+  | { unlinked: true }
   | null
 > {
   const matched = matchExistingPerson(member, people);
@@ -1117,8 +1019,8 @@ async function resolvePerson(
     return { person: matched.person, created: false };
   }
 
-  const draft = planNewPerson(member, rules, people);
-  if ("orphan" in draft) return draft;
+  if (member.email === null) return { unlinked: true };
+  const draft = draftPerson(member, member.email, rules, people);
   if (draft.candidate && !createPossibleDuplicates) {
     return { candidate: draft.candidate };
   }
@@ -1148,9 +1050,6 @@ async function resolvePerson(
     fullName: draft.fullName,
   });
   await attachAccountToPerson(trx, systemId, member, person.id);
-  if (member.identity && "account" in member.identity) {
-    await linkIdentityAccount(trx, member.identity.account, person.id);
-  }
   return { person, created: true };
 }
 
@@ -1356,8 +1255,8 @@ async function applyMemberImportAttempt(
             skippedCount += 1;
             continue;
           }
-          if ("orphan" in resolved) {
-            recordPlannedOrphan(access, member, resolved.orphan);
+          if ("unlinked" in resolved) {
+            recordPlannedOrphan(access, member, "unlinked_account");
             continue;
           }
           if ("candidate" in resolved) {

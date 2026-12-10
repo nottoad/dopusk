@@ -40274,11 +40274,7 @@
                               "unlinked_account",
                               "level_not_allowed",
                               "external_member",
-                              "possible_duplicate",
-                              "idp_account_missing",
-                              "idp_account_disabled",
-                              "idp_account_ambiguous",
-                              "idp_account_linked"
+                              "possible_duplicate"
                             ]
                           },
                           "candidate": {
@@ -40600,11 +40596,7 @@
                               "unlinked_account",
                               "level_not_allowed",
                               "external_member",
-                              "possible_duplicate",
-                              "idp_account_missing",
-                              "idp_account_disabled",
-                              "idp_account_ambiguous",
-                              "idp_account_linked"
+                              "possible_duplicate"
                             ]
                           },
                           "candidate": {
