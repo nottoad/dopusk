@@ -66,7 +66,7 @@ export const common = {
   "common.awaitingAccount": "アカウント待ち",
   "common.alreadyGranted": "付与済み",
   "common.needsYourDecision": "あなたの決定が必要",
-  "common.snapshotOlder": "スナップショットは1時間以上前のものです",
+  "common.snapshotOlder": "1時間以上前",
   "common.dataAsOf": "{time}時点のデータ",
   "common.noDataYet": "データはまだありません",
   "common.ofItemsOne": "{count}件のアクセス項目",
