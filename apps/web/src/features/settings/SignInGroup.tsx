@@ -1,4 +1,5 @@
 import type { Locale, RegistrationMode } from "@dopusk/contract";
+import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import {
   Button,
   InlineSelect,
@@ -7,10 +8,12 @@ import {
   PanelBody,
   PanelFooter,
   PanelHeader,
+  type SelectOption,
   SettingRow,
 } from "@dopusk/ui";
 import { type ReactNode, useState } from "react";
 import { useI18n } from "../../lib/i18n";
+import { LANGUAGE_LABEL_KEY } from "../../lib/language";
 import { type DomainDraftResult, parseDomainDraft, type SettingsWarning } from "./settingsModel";
 
 type DomainDraftErrorCode = Extract<DomainDraftResult, { ok: false }>["error"];
@@ -52,8 +55,11 @@ export function useSignInLabels() {
           return t("settings.registration.mode.open");
       }
     },
-    languageLabel: (value: Locale): string =>
-      value === "ru" ? t("settings.language.ru") : t("settings.language.en"),
+    languageLabel: (value: Locale): string => t(LANGUAGE_LABEL_KEY[value]),
+    languageOptions: SUPPORTED_LOCALES.map((value) => ({
+      value,
+      label: t(LANGUAGE_LABEL_KEY[value]),
+    })) satisfies readonly SelectOption<Locale>[],
     formatDomains: (domains: readonly string[]): string =>
       domains.length > 0
         ? domains.map((domain) => `@${domain}`).join(", ")

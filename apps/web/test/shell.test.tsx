@@ -1,5 +1,6 @@
 import type { MeResponse } from "@dopusk/contract";
 import { createMeResponse } from "@dopusk/contract/testing";
+import { type Locale, translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -7,6 +8,7 @@ import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildSignInUrl } from "../src/lib/authRedirect";
 import { I18nProvider } from "../src/lib/i18n";
+import { LANGUAGE_NAME_KEY } from "../src/lib/language";
 import { createQueryClient } from "../src/lib/query";
 import { resetMockState } from "../src/mocks/controller";
 import { mockServer } from "../src/mocks/server";
@@ -354,31 +356,38 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     });
   });
 
-  it("saves language choice via PATCH /api/me and updates navigation labels", async () => {
-    let savedLocale: "ru" | "en" = "en";
-    mockServer.use(
-      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ locale: savedLocale }))),
-      http.patch("*/api/me", async ({ request }) => {
-        const body = (await request.json()) as { locale: "ru" | "en" };
-        savedLocale = body.locale;
-        return HttpResponse.json(createMeResponse({ locale: savedLocale }));
-      }),
-    );
+  it.each(["ru", "zh", "ja"] as const)(
+    "saves the %s language choice via PATCH /api/me and updates navigation labels",
+    async (locale) => {
+      let savedLocale: Locale = "en";
+      mockServer.use(
+        http.get("*/api/me", () => HttpResponse.json(createMeResponse({ locale: savedLocale }))),
+        http.patch("*/api/me", async ({ request }) => {
+          const body = (await request.json()) as { locale: Locale };
+          savedLocale = body.locale;
+          return HttpResponse.json(createMeResponse({ locale: savedLocale }));
+        }),
+      );
 
-    renderShellApp("/");
-    const nav = await screen.findByRole("navigation", { name: "Primary navigation" });
-    await waitFor(() => {
-      expect(within(nav).getByText("My access")).toBeDefined();
-    });
+      renderShellApp("/");
+      const nav = await screen.findByRole("navigation", { name: "Primary navigation" });
+      await waitFor(() => {
+        expect(within(nav).getByText("My access")).toBeDefined();
+      });
 
-    fireEvent.click(screen.getByRole("button", { name: "Language: English" }));
+      fireEvent.click(screen.getByRole("button", { name: "Language: English" }));
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: translate(locale, LANGUAGE_NAME_KEY[locale]) }),
+      );
 
-    await waitFor(() => {
-      expect(savedLocale).toBe("ru");
-      expect(within(nav).getByText("Мои доступы")).toBeDefined();
-      expect(within(nav).getByText("Системы")).toBeDefined();
-    });
-  });
+      await waitFor(() => {
+        expect(savedLocale).toBe(locale);
+        for (const key of ["nav.myAccess", "nav.systems"] as const) {
+          expect(within(nav).getByRole("link", { name: translate(locale, key) })).toBeDefined();
+        }
+      });
+    },
+  );
 
   it("runs Test connection and Refresh snapshot on Systems page via task + poll without reload", async () => {
     mockMe(createMeResponse({ role: "admin", adminCount: 2 }));

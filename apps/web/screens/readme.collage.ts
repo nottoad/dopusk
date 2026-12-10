@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { LOCALES } from "@dopusk/i18n";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   newStandContext,
@@ -8,6 +7,7 @@ import {
   openRequestTimeline,
   prepareStand,
   REPO_ROOT,
+  SCREENSHOT_LOCALES,
   type StandFixture,
   type StandView,
   screenshotRoot,
@@ -87,7 +87,7 @@ test("build the README collage in English and Russian, light and dark", async ({
 
   let stand: StandFixture | undefined;
 
-  for (const locale of LOCALES) {
+  for (const locale of SCREENSHOT_LOCALES) {
     for (const theme of THEMES) {
       const view: StandView = { locale, theme };
       await test.step(`${locale} / ${theme}`, async () => {

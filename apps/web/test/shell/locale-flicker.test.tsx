@@ -8,6 +8,7 @@ import { HttpResponse, http } from "msw";
 import { type ReactNode, useEffect } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { I18nProvider, useI18n } from "../../src/lib/i18n";
+import { LANGUAGE_NAME_KEY } from "../../src/lib/language";
 import { createQueryClient } from "../../src/lib/query";
 import { resetMockState } from "../../src/mocks/controller";
 import { mockServer } from "../../src/mocks/server";
@@ -28,6 +29,15 @@ afterEach(() => {
 afterAll(() => {
   mockServer.close();
 });
+
+const RUSSIAN = translate("ru", LANGUAGE_NAME_KEY.ru);
+const ENGLISH = translate("en", LANGUAGE_NAME_KEY.en);
+
+// The sidebar button opens the language menu; a language is chosen from its items.
+async function chooseLanguage(container: HTMLElement, name: string) {
+  fireEvent.click(within(container).getByRole("button", { name: /^Language: |^Язык: / }));
+  fireEvent.click(await screen.findByRole("menuitem", { name }));
+}
 
 function LocaleRenderRecorder({
   onCommittedLocale,
@@ -136,10 +146,10 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("My access")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchCount).toBe(1));
     if (scenario === "logout with queued save") {
-      fireEvent.click(within(sidebar).getByRole("button", { name: "Язык: русский" }));
+      await chooseLanguage(sidebar, ENGLISH);
     }
     fireEvent.click(screen.getByRole("button", { name: /Account menu|Меню профиля/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Sign out|Выйти/ }));
@@ -192,11 +202,11 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("My access")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchCount).toBe(1));
     queryClient.setQueryData(["me"], newUser);
     await waitFor(() => expect(document.documentElement.lang).toBe("en"));
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchCount).toBe(2));
     await waitFor(() =>
       expect(queryClient.getQueryData(["me"])).toEqual({ ...newUser, locale: "ru" }),
@@ -240,7 +250,7 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("My access")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchStarted).toBe(true));
     void queryClient.invalidateQueries({ queryKey: ["me"] });
     await waitFor(() => expect(getCount).toBe(2));
@@ -287,9 +297,9 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("My access")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchCount).toBe(1));
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Язык: русский" }));
+    await chooseLanguage(sidebar, ENGLISH);
     await new Promise((resolve) => setTimeout(resolve, 30));
     releaseFirst();
     await waitFor(() => expect(patchCount).toBe(2));
@@ -336,11 +346,7 @@ describe("language switch without flicker (#56)", () => {
       attributeFilter: ["lang"],
     });
 
-    const toggleButton = screen.getAllByRole("button", { name: "Language: English" })[0];
-    expect(toggleButton).toBeDefined();
-    if (!toggleButton) return;
-
-    fireEvent.click(toggleButton);
+    await chooseLanguage(document.body, RUSSIAN);
 
     try {
       // While PATCH /api/me is still pending, locale must already be "ru" and stay "ru".
@@ -401,10 +407,7 @@ describe("language switch without flicker (#56)", () => {
       expect(getCount).toBe(2);
     });
 
-    const toggleButton = screen.getAllByRole("button", { name: "Language: English" })[0];
-    expect(toggleButton).toBeDefined();
-    if (!toggleButton) return;
-    fireEvent.click(toggleButton);
+    await chooseLanguage(document.body, RUSSIAN);
 
     await waitFor(() => {
       expect(savedLocale).toBe("ru");
@@ -438,12 +441,12 @@ describe("language switch without flicker (#56)", () => {
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     expect(await within(sidebar).findByText("Не сохранено в профиле")).toBeDefined();
     expect(document.documentElement.lang).toBe("ru");
     expect(within(nav).getByText("Мои доступы")).toBeDefined();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Язык: русский" }));
+    await chooseLanguage(sidebar, ENGLISH);
     await waitFor(() => expect(patches).toEqual(["ru", "en"]));
     expect(await within(sidebar).findByText("Not saved to your profile")).toBeDefined();
     expect(document.documentElement.lang).toBe("en");
@@ -475,10 +478,7 @@ describe("language switch without flicker (#56)", () => {
       expect(within(nav1).getByText("My access")).toBeDefined();
     });
 
-    const toggleButton = screen.getAllByRole("button", { name: "Language: English" })[0];
-    expect(toggleButton).toBeDefined();
-    if (!toggleButton) return;
-    fireEvent.click(toggleButton);
+    await chooseLanguage(document.body, RUSSIAN);
 
     await waitFor(() => {
       expect(savedLocale).toBe("ru");
@@ -532,7 +532,7 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("Users and roles")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(patchStarted).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: /Account menu|Меню профиля/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Sign out|Выйти/ }));
@@ -575,7 +575,7 @@ describe("language switch without flicker (#56)", () => {
     const loadingNav = await screen.findByRole("navigation", { name: "Primary navigation" });
     const sidebar = loadingNav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
     expect(patches).toEqual([]);
 
@@ -616,9 +616,9 @@ describe("language switch without flicker (#56)", () => {
     await waitFor(() => expect(within(nav).getByText("My access")).toBeDefined());
     const sidebar = nav.closest("aside");
     if (!sidebar) throw new Error("Missing sidebar");
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+    await chooseLanguage(sidebar, RUSSIAN);
     await waitFor(() => expect(writes).toHaveLength(1));
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Язык: русский" }));
+    await chooseLanguage(sidebar, ENGLISH);
     await router.navigate({ to: "/login" });
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     queryClient.removeQueries({ queryKey: ["me"] });
@@ -655,7 +655,7 @@ describe("language switch without flicker (#56)", () => {
     if (!sidebar) throw new Error("Missing sidebar");
     try {
       onlineManager.setOnline(false);
-      fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+      await chooseLanguage(sidebar, RUSSIAN);
       await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
       await waitFor(() =>
         expect(queryClient.getMutationCache().getAll()[0]?.state.isPaused).toBe(true),
@@ -708,7 +708,7 @@ describe("language switch without flicker (#56)", () => {
     if (!sidebar) throw new Error("Missing sidebar");
     try {
       onlineManager.setOnline(false);
-      fireEvent.click(within(sidebar).getByRole("button", { name: "Language: English" }));
+      await chooseLanguage(sidebar, RUSSIAN);
       await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
       await waitFor(() =>
         expect(queryClient.getMutationCache().getAll()[0]?.state.isPaused).toBe(true),

@@ -169,6 +169,8 @@ export const settings = {
     "Язык интерфейса нового пользователя, если браузер не\u00a0передал поддерживаемый язык, и\u00a0язык уведомлений в\u00a0канал. По\u00a0умолчанию\u00a0— английский.",
   "settings.language.ru": "Русский",
   "settings.language.en": "Английский",
+  "settings.language.zh": "Китайский (упрощённый)",
+  "settings.language.ja": "Японский",
 
   "settings.section.requests": "Заявки и\u00a0автоотмена",
   "settings.requestForOthers.label": "Кто может запросить для другого",

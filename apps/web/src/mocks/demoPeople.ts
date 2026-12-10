@@ -2,7 +2,13 @@ import type { PersonDirectoryItem } from "@dopusk/contract";
 import type { Locale } from "@dopusk/i18n";
 import { readMockLocale } from "../features/demo/demo";
 
-type LocalizedText = Record<Locale, string>;
+// The demo staff has English and Russian names; the other panel languages show the English ones.
+type DemoLanguage = "en" | "ru";
+type LocalizedText = Record<DemoLanguage, string>;
+
+function demoLanguage(locale: Locale): DemoLanguage {
+  return locale === "ru" ? "ru" : "en";
+}
 
 interface DemoPerson {
   id: number;
@@ -244,8 +250,8 @@ function demoPerson(login: string): DemoPerson | undefined {
   return PEOPLE_BY_LOGIN.get(LOGIN_ALIASES.get(login) ?? login);
 }
 
-function getIdentity(person: DemoPerson, locale: Locale): { login: string; name: string } {
-  return locale === "en"
+function getIdentity(person: DemoPerson, language: DemoLanguage): { login: string; name: string } {
+  return language === "en"
     ? person.english
     : { login: person.russian.login ?? person.login, name: person.russian.name };
 }
@@ -294,19 +300,19 @@ const NAME_FIELDS = new Set([
   "person",
 ]);
 
-function localizeField(key: string, value: string, locale: Locale): string {
+function localizeField(key: string, value: string, language: DemoLanguage): string {
   if (LOGIN_FIELDS.has(key)) {
     const person = demoPerson(value);
-    return person ? getIdentity(person, locale).login : value;
+    return person ? getIdentity(person, language).login : value;
   }
   if (NAME_FIELDS.has(key)) {
     const person = PEOPLE_BY_NAME.get(NAME_ALIASES.get(value) ?? value);
-    return person ? getIdentity(person, locale).name : value;
+    return person ? getIdentity(person, language).name : value;
   }
   if (key === "email") {
     const [login, domain] = value.split("@");
     const person = login && demoPerson(login);
-    if (person && domain) return `${getIdentity(person, locale).login}@${domain}`;
+    if (person && domain) return `${getIdentity(person, language).login}@${domain}`;
   }
   return value;
 }
@@ -314,17 +320,18 @@ function localizeField(key: string, value: string, locale: Locale): string {
 export function localizeDemoPerson(record: Record<string, unknown>, locale: Locale): void {
   const login = record.login ?? record.personLogin;
   const person = typeof login === "string" ? demoPerson(login) : undefined;
+  const language = demoLanguage(locale);
   if (person) {
     if (typeof record.id === "number" && typeof record.fullName === "string") record.id = person.id;
     if (typeof record.personId === "number") record.personId = person.id;
-    if (typeof record.title === "string") record.title = person.title[locale];
-    if (typeof record.team === "string") record.team = person.team[locale];
+    if (typeof record.title === "string") record.title = person.title[language];
+    if (typeof record.team === "string") record.team = person.team[language];
   }
   if (typeof record.actorId === "number" && typeof record.actorLogin === "string") {
     record.actorId = demoPerson(record.actorLogin)?.id ?? record.actorId;
   }
   for (const [key, value] of Object.entries(record)) {
-    if (typeof value === "string") record[key] = localizeField(key, value, locale);
+    if (typeof value === "string") record[key] = localizeField(key, value, language);
   }
 }
 
@@ -339,11 +346,11 @@ export function matchesMockPersonSearch(
     actorName?: string;
   },
 ): boolean {
-  const locale = getDemoLocale();
+  const language = getDemoLanguage();
   const { fullName, login, email, name, actorLogin, actorName } = fields;
   const values = { fullName, login, email, name, actorLogin, actorName };
   return Object.entries(values)
-    .map(([key, value]) => (locale && value ? localizeField(key, value, locale) : value))
+    .map(([key, value]) => (language && value ? localizeField(key, value, language) : value))
     .filter(Boolean)
     .join(" ")
     .toLowerCase()
@@ -351,15 +358,15 @@ export function matchesMockPersonSearch(
 }
 
 export function mockPersonLogin(login: string): string {
-  const locale = getDemoLocale();
-  return locale ? localizeField("login", login, locale) : login;
+  const language = getDemoLanguage();
+  return language ? localizeField("login", login, language) : login;
 }
 
 export function mockPersonEmail(email: string | undefined): string | undefined {
-  const locale = getDemoLocale();
-  return locale && email ? localizeField("email", email, locale) : email;
+  const language = getDemoLanguage();
+  return language && email ? localizeField("email", email, language) : email;
 }
 
-function getDemoLocale(): Locale | undefined {
-  return import.meta.env.MODE === "demo" ? (readMockLocale() ?? "en") : undefined;
+function getDemoLanguage(): DemoLanguage | undefined {
+  return import.meta.env.MODE === "demo" ? demoLanguage(readMockLocale() ?? "en") : undefined;
 }

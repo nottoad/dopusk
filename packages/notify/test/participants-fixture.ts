@@ -1,5 +1,6 @@
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import type { Actor } from "@dopusk/core";
+import type { Locale } from "@dopusk/i18n";
 import type { TestDatabase } from "@dopusk/testing";
 
 export type UserActor = Extract<Actor, { kind: "user" }>;
@@ -11,7 +12,7 @@ export interface PersonInput {
   readonly status?: "pending" | "active" | "disabled";
   readonly kind?: "employee" | "service";
   readonly role?: "admin" | "user";
-  readonly locale?: "ru" | "en";
+  readonly locale?: Locale;
 }
 
 export function makeConfig(options: { port: number; email: boolean; routed: boolean }): AppConfig {

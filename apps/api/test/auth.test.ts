@@ -887,6 +887,9 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       "settingsexisting",
       "settingsnewcomer",
       "settingslocale",
+      "localezh",
+      "localeja",
+      "localefallback",
     ]) {
       extraUsers[username] = await createKeycloakUser(kc, {
         username,
@@ -2005,6 +2008,82 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       await srv.stop();
     }
   }, 90_000);
+
+  it("keeps Chinese and Japanese from the browser, the profile and the default language", async () => {
+    const srv = await startTestServer({
+      registration: "domain",
+      allowedDomains: ["example.com"],
+    });
+    const signIn = (username: string, acceptLanguage: string) =>
+      signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username,
+        password: TEST_USER_PASSWORD,
+        acceptLanguage,
+      });
+    const profileOf = async (cookieHeader: string) => {
+      const res = await fetch(`${srv.baseUrl}/api/me`, { headers: { cookie: cookieHeader } });
+      expect(res.status).toBe(200);
+      return meResponseSchema.parse(await res.json());
+    };
+    const setDefaultLanguage = async (cookieHeader: string, defaultLanguage: string) => {
+      const current = await fetch(`${srv.baseUrl}/api/admin/settings`, {
+        headers: { cookie: cookieHeader },
+      });
+      const { revision } = z.object({ revision: z.number() }).parse(await current.json());
+      const res = await fetch(`${srv.baseUrl}/api/admin/settings`, {
+        method: "PUT",
+        headers: {
+          cookie: cookieHeader,
+          "content-type": "application/json",
+          origin: srv.baseUrl,
+        },
+        body: JSON.stringify({ settings: { defaultLanguage }, revision }),
+      });
+      expect(res.status).toBe(200);
+    };
+    let adminCookie = "";
+    try {
+      const fromBrowser = await signIn("localezh", "zh-CN,zh;q=0.9,en;q=0.8");
+      expect(fromBrowser.hasSessionCookie).toBe(true);
+      expect((await profileOf(fromBrowser.cookieHeader)).locale).toBe("zh");
+
+      const patch = await fetch(`${srv.baseUrl}/api/me`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: fromBrowser.cookieHeader,
+        },
+        body: JSON.stringify({ locale: "ja" }),
+      });
+      expect(patch.status).toBe(200);
+      expect(meResponseSchema.parse(await patch.json()).locale).toBe("ja");
+      expect((await profileOf(fromBrowser.cookieHeader)).locale).toBe("ja");
+
+      const admin = await signIn("settingsadmin", "en-US");
+      adminCookie = admin.cookieHeader;
+      await ownerDb
+        .updateTable("auth_user")
+        .set({ role: "admin" })
+        .where("email", "=", "settingsadmin@example.com")
+        .execute();
+      await setDefaultLanguage(admin.cookieHeader, "zh");
+
+      // The browser language wins over the default language; an unsupported one takes it.
+      const japaneseBrowser = await signIn("localeja", "ja-JP,ja;q=0.9");
+      expect((await profileOf(japaneseBrowser.cookieHeader)).locale).toBe("ja");
+      const unsupportedBrowser = await signIn("localefallback", "fr-FR,fr;q=0.9");
+      expect((await profileOf(unsupportedBrowser.cookieHeader)).locale).toBe("zh");
+    } finally {
+      if (adminCookie) await setDefaultLanguage(adminCookie, "en");
+      await ownerDb
+        .updateTable("auth_user")
+        .set({ role: "user" })
+        .where("email", "=", "settingsadmin@example.com")
+        .execute();
+      await srv.stop();
+    }
+  }, 120_000);
 
   it("checks roles live per request, blocks banned/disabled users, enforces unauthenticated guard, and disables mutating admin routes", async () => {
     const seedSrv = await startTestServer({

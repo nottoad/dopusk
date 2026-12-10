@@ -3,6 +3,8 @@ import type { Locale } from "./types";
 const INTL_LOCALE: Record<Locale, string> = {
   ru: "ru-RU",
   en: "en-GB",
+  zh: "zh-Hans",
+  ja: "ja-JP",
 };
 
 function toDate(value: Date | string | number): Date {

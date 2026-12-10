@@ -167,6 +167,8 @@ export const settings = {
     "Interface language of a new user when the browser sends no supported language, and the language of channel notifications. Default: English.",
   "settings.language.ru": "Russian",
   "settings.language.en": "English",
+  "settings.language.zh": "Simplified Chinese",
+  "settings.language.ja": "Japanese",
 
   "settings.section.requests": "Requests and auto-cancel",
   "settings.requestForOthers.label": "Who can request for someone else",

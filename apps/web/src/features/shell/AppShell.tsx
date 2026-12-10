@@ -1,4 +1,5 @@
 import type { Locale, MeResponse, Theme } from "@dopusk/contract";
+import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import {
   Avatar,
   Button,
@@ -14,7 +15,9 @@ import {
   LogOutIcon,
   MenuIcon,
   MoonIcon,
+  PillGroup,
   PopoverMenu,
+  type PopoverMenuItem,
   SearchIcon,
   SearchModal,
   ServerIcon,
@@ -36,6 +39,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
+import { LANGUAGE_NAME_KEY } from "../../lib/language";
 import { createProfilePreference, type ProfilePreference } from "../../lib/profilePreference";
 import {
   approvalsListQueryOptions,
@@ -411,9 +415,13 @@ export function AppShell({ productName, children }: AppShellProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const handleToggleLocale = () => {
-    localePreference?.choose(locale === "ru" ? "en" : "ru");
+  const chooseLocale = (next: Locale) => {
+    if (next !== locale) localePreference?.choose(next);
   };
+  const languageOptions = SUPPORTED_LOCALES.map((value) => ({
+    value,
+    label: t(LANGUAGE_NAME_KEY[value]),
+  }));
 
   const handleSignOut = () => {
     localePreference?.end();
@@ -426,6 +434,21 @@ export function AppShell({ productName, children }: AppShellProps) {
       },
     });
   };
+
+  const languageItems: readonly PopoverMenuItem[] = languageOptions.map((option) => ({
+    id: option.value,
+    label: option.label,
+    onSelect: () => chooseLocale(option.value),
+  }));
+  // The drawer sits above the menu layer, so its footer lists the languages in place.
+  const drawerLanguageControl = (
+    <PillGroup<Locale>
+      label={t("app.language.aria")}
+      value={locale}
+      onValueChange={chooseLocale}
+      options={languageOptions}
+    />
+  );
 
   const navGroups = useMemo(
     () => (me ? getNavGroups(me, approvalsCount, setupOpenSteps) : []),
@@ -502,7 +525,7 @@ export function AppShell({ productName, children }: AppShellProps) {
     );
   };
 
-  const renderSideFoot = () => (
+  const renderSideFoot = (languageControl: ReactNode) => (
     <>
       {localeSaveFailed ? (
         <div className="row sm mu gap-ui-8 px-ui-12 flex-wrap" role="status">
@@ -521,16 +544,7 @@ export function AppShell({ productName, children }: AppShellProps) {
         </div>
       ) : null}
       <div className="side-foot">
-        <Button
-          className="side-foot-btn"
-          variant="secondary"
-          size="sm"
-          aria-label={t("app.language.aria")}
-          onClick={handleToggleLocale}
-        >
-          <GlobeIcon />
-          <span>{locale.toUpperCase()}</span>
-        </Button>
+        {languageControl}
         <Button
           className="side-foot-btn"
           variant="secondary"
@@ -585,7 +599,20 @@ export function AppShell({ productName, children }: AppShellProps) {
             </div>
           )}
         </nav>
-        {renderSideFoot()}
+        {renderSideFoot(
+          <PopoverMenu
+            triggerLabel={t("app.language.aria")}
+            triggerClassName="btn s side-foot-btn"
+            align="start"
+            trigger={
+              <>
+                <GlobeIcon />
+                <span>{t(LANGUAGE_NAME_KEY[locale])}</span>
+              </>
+            }
+            items={languageItems}
+          />,
+        )}
       </aside>
 
       <div className="app-main">
@@ -720,7 +747,7 @@ export function AppShell({ productName, children }: AppShellProps) {
                   <span className="sm mu">{me.email}</span>
                 </div>
               </div>
-              {renderSideFoot()}
+              {renderSideFoot(drawerLanguageControl)}
               {profileHref ? (
                 <Button variant="secondary" size="md" onClick={openProfile}>
                   {t("shell.myProfile")}
@@ -735,7 +762,7 @@ export function AppShell({ productName, children }: AppShellProps) {
               </Button>
             </>
           ) : (
-            renderSideFoot()
+            renderSideFoot(drawerLanguageControl)
           )
         }
       >

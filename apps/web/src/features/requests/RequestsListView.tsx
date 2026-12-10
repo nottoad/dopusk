@@ -1,5 +1,5 @@
 import type { RequestListItem, RequestsListQuery } from "@dopusk/contract";
-import { formatDateTime } from "@dopusk/i18n";
+import { formatDateTime, type Locale } from "@dopusk/i18n";
 import {
   Button,
   EmptyState,
@@ -72,7 +72,7 @@ function RequestListTable({
 }: {
   rows: readonly RequestListItem[];
   tab: RequestsTab;
-  locale: "ru" | "en";
+  locale: Locale;
   t: ReturnType<typeof useI18n>["t"];
   viewer: EntityLinkViewer;
 }) {

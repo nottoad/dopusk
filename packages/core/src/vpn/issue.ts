@@ -12,6 +12,7 @@ import {
   vpnExternalRefSchema,
   vpnProfileSnapshotSchema,
 } from "@dopusk/connector-vpn/schema";
+import type { Locale } from "@dopusk/contract";
 import type { DB } from "@dopusk/db";
 import { sql, type Transaction } from "kysely";
 import {
@@ -24,6 +25,7 @@ import {
 } from "../audit";
 import type { Clock } from "../clock";
 import { readActiveGrantDevices } from "../grants/devices";
+import { supportedLocale } from "../locale";
 import {
   type OutboxHandlerContext,
   type OutboxService,
@@ -50,7 +52,7 @@ interface ProfileKeys {
 
 export interface VpnProfileDelivery {
   to: string;
-  locale: "en" | "ru";
+  locale: Locale;
   protocol: VpnProfileEndpoint["protocol"];
   profile: string;
   deviceId: string;
@@ -872,10 +874,7 @@ export async function issueVpnProfile(
           .select("locale")
           .where("person_id", "=", person.id)
           .executeTakeFirst();
-        const locale =
-          auth?.locale === "ru" || auth?.locale === "en"
-            ? auth.locale
-            : await readDefaultLanguage(trx);
+        const locale = supportedLocale(auth?.locale) ?? (await readDefaultLanguage(trx));
         try {
           signal.throwIfAborted();
           await options.send(

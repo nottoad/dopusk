@@ -1,5 +1,6 @@
-import type { Locale, Theme } from "@dopusk/contract";
+import type { Theme } from "@dopusk/contract";
 import { createErrorEnvelope, createMeResponse } from "@dopusk/contract/testing";
+import { isSupportedLocale, type Locale } from "@dopusk/i18n";
 import { HttpResponse, http } from "msw";
 import { readDemoPersona, readMockLocale } from "../features/demo/demo";
 import { getMockScenario } from "./controller";
@@ -287,8 +288,9 @@ export const sessionDevHandlers = [
       );
     }
     const body = (await request.json().catch(() => ({}))) as { locale?: unknown; theme?: unknown };
-    const locale: Locale =
-      body.locale === "ru" || body.locale === "en" ? body.locale : (readMockLocale() ?? "en");
+    const locale: Locale = isSupportedLocale(body.locale)
+      ? body.locale
+      : (readMockLocale() ?? "en");
     if (body.theme === "light" || body.theme === "dark" || body.theme === "system")
       mockTheme = body.theme;
     setStoredLocale(locale);

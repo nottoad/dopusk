@@ -79,7 +79,6 @@ export const requests = {
   "requests.detailTitleAccessOther": "Request for {count} access items",
   "requests.detailTitleOnboarding": "Onboarding: {person}",
   "requests.detailTitleOffboarding": "Offboarding: {person}",
-  "requests.requestedForSelf": "requested for themselves",
   "requests.requestedForYou": "requested for you",
   "requests.requestedForPerson": "requested for",
   "requests.summaryGrantedUnitOne": "of {total} granted",

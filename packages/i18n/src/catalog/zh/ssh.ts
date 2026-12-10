@@ -22,7 +22,7 @@ export const ssh = {
   "ssh.historyError": "无法加载 SSH 证书",
   "ssh.serial": "序列号",
   "ssh.system": "系统",
-  "ssh.principals": "principal",
+  "ssh.principals": "Principals",
   "ssh.validAfter": "生效时间",
   "ssh.validBefore": "到期时间",
   "ssh.keyFingerprint": "密钥指纹",

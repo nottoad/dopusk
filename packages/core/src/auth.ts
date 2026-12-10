@@ -34,6 +34,7 @@ import {
 } from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import { supportedLocale } from "./locale";
 import {
   composeFullName,
   lockSyncPeople,
@@ -193,8 +194,9 @@ export function pickLocaleFromAcceptLanguage(
 
   for (const item of parsed) {
     if (item.q <= 0) continue;
-    if (item.primary === "ru" || item.primary === "en") {
-      return item.primary;
+    const supported = supportedLocale(item.primary);
+    if (supported) {
+      return supported;
     }
   }
 
@@ -870,7 +872,7 @@ export async function getActorForSession(
   }
 
   const role: UserRole = row.role === "admin" ? "admin" : "user";
-  const locale: Locale = row.locale === "en" ? "en" : "ru";
+  const locale: Locale = supportedLocale(row.locale) ?? "en";
 
   return {
     kind: "user",
@@ -1016,7 +1018,7 @@ export async function getMe(db: DopuskDatabase, actor: UserActor): Promise<MeRes
       ...(userRow.team !== null ? { team: userRow.team } : {}),
     },
     role,
-    locale: userRow.locale === "en" ? "en" : "ru",
+    locale: supportedLocale(userRow.locale) ?? "en",
     theme: userRow.theme === "light" || userRow.theme === "dark" ? userRow.theme : "system",
     owns: ownedRows.map((row) => Number(row.id)),
     ...(adminCount !== undefined ? { adminCount } : {}),

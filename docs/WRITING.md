@@ -169,7 +169,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 
 ## 4. System Reason Catalog
 
-Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/reasons.ts)). Adding a code requires updating this section and both `en`/`ru` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/catalog/ru/reason.ts).
+Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/reasons.ts)). Adding a code requires updating this section and the `en`, `ru`, `zh` and `ja` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/catalog/ru/reason.ts).
 
 Approval reasons (`reason.approval.<code>`): `no_other_owner` — no other resource owner can decide; the request is escalated to admins. `owner_request_auto_approved` — approved automatically: owner request (`request_item.decided` audit `details.reason` when `settings.approvals.autoApproveOwnerRequests` approves step 1).
 
@@ -756,5 +756,5 @@ description: "Request access from the catalog, follow its approval and cancel a 
 ### 7.3. Screenshots
 
 - Screenshots live in `docs/screens/<locale>/<theme>/NN-name.png` and are linked relative to the page, for example `![My access](screens/en/light/02-my-access.png)`.
-- A page shows screenshots in its own language. English pages and the Chinese and Japanese pages (the panel has no zh or ja locale) use `screens/en/light/`; Russian pages use the Russian set, which still lives directly in `docs/screens/`.
+- A page shows screenshots in its own language. English pages and the Chinese and Japanese pages (screenshots exist for the English and Russian panel only) use `screens/en/light/`; Russian pages use the Russian set, which still lives directly in `docs/screens/`.
 - Documentation pages use the light theme only.

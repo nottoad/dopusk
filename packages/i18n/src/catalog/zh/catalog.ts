@@ -45,7 +45,7 @@ export const catalog = {
   "catalog.durationMaxOnly": "最长 {maxDays}",
   "catalog.alreadyGrantedUntil": "已授予，至 {date}",
   "catalog.removeFromRequestAria": "从申请清单移除：{resource}",
-  "catalog.inRequestBtn": "已在申请清单",
+  "catalog.inRequestBtn": "已添加",
   "catalog.mine.expires": "{date} 到期",
   "catalog.openRequest": "打开申请",
   "catalog.labelsForBar": "标签显示的是 {person} 的状态",

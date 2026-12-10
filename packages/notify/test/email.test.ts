@@ -8,6 +8,7 @@ import {
   type WorkerLogger,
 } from "@dopusk/core";
 import { createApiBoss, createWorkerBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import type { Locale } from "@dopusk/i18n";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { createNotifyOutboxHandler, type NotifyMetricLabels } from "../src/index";
@@ -90,6 +91,8 @@ function makeTask(notificationId: string): NotifyTask {
 
 const RU_BODY = "Получатель: Elena Sokolova, срок: бессрочно. Проверьте в\u00a0«Моих доступах».";
 const EN_BODY = "Recipient: Elena Sokolova, duration: no expiry. Check it in My access.";
+const ZH_BODY = "接收人：Elena Sokolova，有效期：长期有效。";
+const JA_BODY = "対象者：Elena Sokolova、期間：無期限。";
 
 const GRANT_PAYLOAD = {
   resource: "Grafana Editor",
@@ -145,7 +148,7 @@ describe("@dopusk/notify email delivery over SMTP", () => {
     input: {
       email?: string | null;
       status?: "pending" | "active" | "disabled";
-      locale?: "ru" | "en";
+      locale?: Locale;
       name?: string;
     } = {},
   ): Promise<string> {
@@ -363,6 +366,44 @@ describe("@dopusk/notify email delivery over SMTP", () => {
     const ruMail = parseMail(smtp.mails[1]?.data ?? "");
     expect(ruMail.subject).toBe("Доступ выдан: Grafana Editor");
     expect(ruMail.parts[0]?.text).toContain(RU_BODY);
+
+    await tdb.ownerDb
+      .updateTable("setting")
+      .set({ value: JSON.stringify("zh") })
+      .where("key", "=", "defaultLanguage")
+      .execute();
+    await run.execute(await addNotification(person));
+    expect(smtp.mails).toHaveLength(3);
+    const zhMail = parseMail(smtp.mails[2]?.data ?? "");
+    expect(zhMail.subject).toBe("已授予权限：Grafana Editor");
+    expect(zhMail.parts[0]?.text).toContain(ZH_BODY);
+    expect(zhMail.parts[1]?.text).toContain('<html lang="zh">');
+  });
+
+  it("delivers in Chinese and Japanese with the language of the profile in the HTML root", async () => {
+    smtp = await startFakeSmtp();
+    const run = runHandler(makeConfig({ port: smtp.port }));
+    const zh = await addPerson({ locale: "zh", email: "ming@example.com" });
+    const ja = await addPerson({ locale: "ja", email: "sakura@example.com" });
+
+    expect(await run.execute(await addNotification(zh))).toEqual({
+      status: "sent",
+      channel: "email",
+      adapter: "smtp",
+    });
+    await run.execute(await addNotification(ja));
+
+    const [zhMail, jaMail] = smtp.mails.map((mail) => parseMail(mail.data));
+    expect(zhMail?.subject).toBe("已授予权限：Grafana Editor");
+    expect(zhMail?.parts[0]?.text).toContain(ZH_BODY);
+    expect(zhMail?.parts[0]?.text).not.toContain("Recipient:");
+    expect(zhMail?.parts[1]?.text).toContain(ZH_BODY);
+    expect(zhMail?.parts[1]?.text).toContain('<html lang="zh">');
+    expect(jaMail?.subject).toBe("アクセスを付与しました：Grafana Editor");
+    expect(jaMail?.parts[0]?.text).toContain(JA_BODY);
+    expect(jaMail?.parts[0]?.text).not.toContain("Recipient:");
+    expect(jaMail?.parts[1]?.text).toContain(JA_BODY);
+    expect(jaMail?.parts[1]?.text).toContain('<html lang="ja">');
   });
 
   it("escapes every slot in the HTML and keeps the subject on one line", async () => {

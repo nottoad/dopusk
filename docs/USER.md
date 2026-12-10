@@ -9,7 +9,7 @@ Short guide for employees and resource owners. For administration and catalog se
 
 ## Sign in and profile
 
-Sign in through your organization's identity provider (**Sign in with SSO**): dopusk stores no passwords of its own. On first sign-in your UI language comes from your browser (`Accept-Language`) or the installation default; use the controls at the bottom of the sidebar to switch between `RU` and `EN` and choose the light, dark, or system theme. Your choices are saved in your profile.
+Sign in through your organization's identity provider (**Sign in with SSO**): dopusk stores no passwords of its own. On first sign-in your UI language comes from your browser (`Accept-Language`) or the installation default; use the controls at the bottom of the sidebar to choose English, Russian, Simplified Chinese or Japanese (each is named in its own language) and the light, dark, or system theme. Your choices are saved in your profile, and emails to you use the same language.
 
 ![Sign-in screen](screens/en/light/01-login.png)
 

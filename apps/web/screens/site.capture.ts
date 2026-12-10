@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { createTranslator, LOCALES } from "@dopusk/i18n";
+import { createTranslator } from "@dopusk/i18n";
 import { expect, type Page, test } from "@playwright/test";
 import {
   captureScreen,
@@ -8,6 +8,7 @@ import {
   openRequestTimeline,
   openResourceCard,
   prepareStand,
+  SCREENSHOT_LOCALES,
   type StandFixture,
   type StandView,
   screenshotRoot,
@@ -72,7 +73,7 @@ test("capture localized light and dark landing screenshots", async ({ browser })
   test.setTimeout(600_000);
   let stand: StandFixture | undefined;
 
-  for (const locale of LOCALES) {
+  for (const locale of SCREENSHOT_LOCALES) {
     for (const theme of THEMES) {
       const view: StandView = { locale, theme };
       await test.step(`${locale} / ${theme}`, async () => {

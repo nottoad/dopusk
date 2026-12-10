@@ -1,3 +1,4 @@
+import { translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -49,8 +50,6 @@ function renderLoginWithoutInitialLocale() {
 
 describe("LoginView pre-sign-in browser language fallback", () => {
   it.each([
-    [["zh-CN"], "zh-CN"],
-    [["ja"], "ja"],
     [["de-DE"], "de-DE"],
     [["fr-FR"], "fr-FR"],
     [[], ""],
@@ -65,6 +64,24 @@ describe("LoginView pre-sign-in browser language fallback", () => {
         ).toBeDefined();
       });
       expect(document.documentElement.lang).toBe("en");
+    },
+  );
+
+  it.each([
+    [["zh-CN"], "zh-CN", "zh", "zh-Hans"],
+    [["ja"], "ja", "ja", "ja"],
+  ] as const)(
+    "picks the language of browser locales %j before sign-in and marks the document as %s",
+    async (languages, language, locale, documentLanguage) => {
+      mockBrowserLanguages(languages, language);
+      renderLoginWithoutInitialLocale();
+      await waitFor(() => {
+        expect(screen.getByText(translate(locale, "auth.tagline"))).toBeDefined();
+      });
+      expect(
+        screen.queryByText("Access that is requested, approved, granted and revoked on time."),
+      ).toBeNull();
+      expect(document.documentElement.lang).toBe(documentLanguage);
     },
   );
 

@@ -1,5 +1,5 @@
 import { createAdminSystemSummary, createMeResponse } from "@dopusk/contract/testing";
-import { type Locale, translate } from "@dopusk/i18n";
+import { type Locale, SUPPORTED_LOCALES, translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -59,7 +59,7 @@ function renderSystemsRoute(pathname: string, locale: Locale) {
   );
 }
 
-describe.each(["en", "ru"] as const)("Systems guide links (%s)", (locale) => {
+describe.each(SUPPORTED_LOCALES)("Systems guide links (%s)", (locale) => {
   it("links the Systems header and every connector row to its matching docs.dopusk.dev guide", async () => {
     renderSystemsRoute("/admin/systems", locale);
 

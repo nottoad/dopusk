@@ -81,7 +81,6 @@ export const requests = {
   "requests.detailTitleAccessOther": "Заявка на\u00a0{count}\u00a0доступов",
   "requests.detailTitleOnboarding": "Онбординг: {person}",
   "requests.detailTitleOffboarding": "Отключение: {person}",
-  "requests.requestedForSelf": "запросил для себя",
   "requests.requestedForYou": "запросил для Вас",
   "requests.requestedForPerson": "запросил для",
   "requests.summaryGrantedUnitOne": "из\u00a0{total} выдан",

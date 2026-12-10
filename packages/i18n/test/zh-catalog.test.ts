@@ -5,7 +5,7 @@ import { zh } from "../src/catalog/zh";
 type Key = keyof typeof en;
 
 // The only keys whose value stays identical to EN: symbols, placeholders, brands,
-// technical identifiers and sample data.
+// technical identifiers, sample data and the names of the languages in the selector.
 const KEPT_AS_EN = new Set<Key>([
   "audit.object.cli",
   "audit.object.numberMark",
@@ -49,7 +49,12 @@ const KEPT_AS_EN = new Set<Key>([
   "settings.telemetry.report.deployment.helm",
   "setup.summary.signInFacts",
   "setup.summary.starLink",
+  "shell.language.en",
+  "shell.language.ja",
+  "shell.language.ru",
+  "shell.language.zh",
   "shell.projectLink",
+  "ssh.principals",
   "systemDetail.connection.connectorGitlab",
   "systemDetail.connection.connectorGoogleWorkspace",
   "systemDetail.connection.connectorKeycloak",

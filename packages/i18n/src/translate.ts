@@ -1,10 +1,14 @@
 import { en, type TranslationKey } from "./catalog/en";
+import { ja } from "./catalog/ja";
 import { ru } from "./catalog/ru";
+import { zh } from "./catalog/zh";
 import type { Locale, ReasonGroup, TranslationParams } from "./types";
 
 const CATALOGS: Record<Locale, Record<TranslationKey, string>> = {
   en,
   ru,
+  zh,
+  ja,
 };
 
 export function getCatalog(locale: Locale): Record<TranslationKey, string> {

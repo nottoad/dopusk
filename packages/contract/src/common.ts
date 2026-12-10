@@ -1,3 +1,4 @@
+import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import { z } from "zod";
 
 const MAX_RESOURCE_LINK_LENGTH = 2048;
@@ -258,7 +259,7 @@ export const taskAcceptedSchema = z.object({
 
 export type TaskAccepted = z.infer<typeof taskAcceptedSchema>;
 
-export const localeSchema = z.enum(["ru", "en"]);
+export const localeSchema = z.enum(SUPPORTED_LOCALES);
 export type Locale = z.infer<typeof localeSchema>;
 
 export const userRoleSchema = z.enum(["admin", "user"]);

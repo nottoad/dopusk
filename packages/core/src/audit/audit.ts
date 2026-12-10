@@ -7,6 +7,7 @@ import type { Actor, ActorKind } from "../actor";
 import { getActorForSession } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { supportedLocale } from "../locale";
 import {
   AUDIT_ACTION,
   AUDIT_ACTION_SET,
@@ -434,7 +435,7 @@ export async function recordAuthAccountLinked<T = void>(
               personId,
               login: row.login,
               role: row.role === "admin" ? "admin" : "user",
-              locale: row.locale === "en" ? "en" : "ru",
+              locale: supportedLocale(row.locale) ?? "en",
             }
           : { kind: "system", login: "system" };
 

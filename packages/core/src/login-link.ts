@@ -14,6 +14,7 @@ import {
 import { isUserBanned, normalizeEmail } from "./auth";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import { supportedLocale } from "./locale";
 
 export const ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES = 10;
 export const ADMIN_LOGIN_LINK_MIN_TTL_MINUTES = 1;
@@ -696,7 +697,7 @@ export async function redeemAdminLoginLink(
           personId,
           login: person.login,
           role: "admin",
-          locale: user.locale === "en" ? "en" : "ru",
+          locale: supportedLocale(user.locale) ?? "en",
         };
         const successSecrets = [...baseSecretValues, sessionToken];
 

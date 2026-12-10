@@ -2,7 +2,9 @@ export {
   en,
   type TranslationKey,
 } from "./catalog/en";
+export { ja } from "./catalog/ja";
 export { ru } from "./catalog/ru";
+export { zh } from "./catalog/zh";
 export {
   formatDate,
   formatDateTime,
@@ -14,6 +16,7 @@ export {
   selectPlural,
 } from "./intl";
 export {
+  isSupportedLocale,
   parseLocale,
   resolveLocale,
 } from "./locale";
@@ -26,8 +29,8 @@ export {
   translate,
 } from "./translate";
 export {
-  LOCALES,
   type Locale,
   type ReasonGroup,
+  SUPPORTED_LOCALES,
   type TranslationParams,
 } from "./types";

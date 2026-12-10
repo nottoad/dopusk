@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { SUPPORTED_LOCALES, translate } from "@dopusk/i18n";
 import {
   ConfirmDialog,
   EmptyState,
@@ -137,15 +138,17 @@ describe("@dopusk/web kit and lint", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("switches language between RU and EN via I18nProvider", () => {
+  it("switches to every supported language through I18nProvider", () => {
     function Probe() {
-      const { t, toggleLocale } = useI18n();
+      const { t, setLocale } = useI18n();
       return (
         <div>
           <span data-testid="msg">{t("common.dataAsOf", { time: "12:00" })}</span>
-          <button type="button" onClick={toggleLocale}>
-            switch
-          </button>
+          {SUPPORTED_LOCALES.map((locale) => (
+            <button key={locale} type="button" onClick={() => setLocale(locale)}>
+              {locale}
+            </button>
+          ))}
         </div>
       );
     }
@@ -155,9 +158,15 @@ describe("@dopusk/web kit and lint", () => {
         <Probe />
       </I18nProvider>,
     );
-    expect(screen.getByTestId("msg").textContent).toBe("Data as of 12:00");
-    fireEvent.click(screen.getByRole("button", { name: "switch" }));
-    expect(screen.getByTestId("msg").textContent).toBe("данные на\u00a012:00");
+    const message = () => screen.getByTestId("msg").textContent;
+    expect(message()).toBe("Data as of 12:00");
+    const messages = new Set<string | null>([message()]);
+    for (const locale of SUPPORTED_LOCALES) {
+      fireEvent.click(screen.getByRole("button", { name: locale }));
+      expect(message()).toBe(translate(locale, "common.dataAsOf", { time: "12:00" }));
+      messages.add(message());
+    }
+    expect(messages.size).toBe(SUPPORTED_LOCALES.length);
   });
 
   it("renders EmptyState art classes without inline display override and without nested panel-b", () => {

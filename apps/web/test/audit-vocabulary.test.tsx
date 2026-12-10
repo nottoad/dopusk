@@ -1,6 +1,6 @@
 import { AUDIT_ACTIONS, AUDIT_OBJECT_TYPES, auditEventSchema } from "@dopusk/contract";
 import { createAuditEvent, createMeResponse } from "@dopusk/contract/testing";
-import { getCatalog, type Locale, type TranslationKey, translate } from "@dopusk/i18n";
+import { getCatalog, SUPPORTED_LOCALES, type TranslationKey, translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -116,8 +116,6 @@ const BACKEND_OBJECT_TYPES = [
   "agent_credential",
 ] as const;
 
-const LOCALES: readonly Locale[] = ["ru", "en"];
-
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
 });
@@ -132,14 +130,14 @@ afterAll(() => {
 });
 
 describe("audit vocabulary alignment", () => {
-  it("maps and translates every backend audit action in RU and EN without raw code fallback", () => {
+  it("maps and translates every backend audit action in every supported language without raw code fallback", () => {
     expect([...AUDIT_ACTIONS]).toEqual([...BACKEND_AUDIT_ACTIONS]);
     expect(findMissingAuditLabels()).toEqual([]);
 
     for (const action of AUDIT_ACTIONS) {
       const key = AUDIT_ACTION_KEYS[action];
       expect(key).toBeDefined();
-      for (const locale of LOCALES) {
+      for (const locale of SUPPORTED_LOCALES) {
         const catalog: Readonly<Record<string, string>> = getCatalog(locale);
         const text = key ? catalog[key] : undefined;
         expect(typeof text).toBe("string");
@@ -160,10 +158,9 @@ describe("audit vocabulary alignment", () => {
       "broken.action": "nonexistent.audit.key" as TranslationKey,
     };
     const missingTextErrors = findMissingAuditLabels(["broken.action"], [], brokenMap);
-    expect(missingTextErrors).toEqual([
-      "action:broken.action:ru:nonexistent.audit.key",
-      "action:broken.action:en:nonexistent.audit.key",
-    ]);
+    expect(missingTextErrors).toEqual(
+      SUPPORTED_LOCALES.map((locale) => `action:broken.action:${locale}:nonexistent.audit.key`),
+    );
   });
 
   it("maps and translates every backend object type and resolves links for target_system and auth_user", () => {
@@ -171,7 +168,7 @@ describe("audit vocabulary alignment", () => {
     for (const objectType of AUDIT_OBJECT_TYPES) {
       const key = AUDIT_OBJECT_TYPE_KEYS[objectType];
       expect(key).toBeDefined();
-      for (const locale of LOCALES) {
+      for (const locale of SUPPORTED_LOCALES) {
         const catalog: Readonly<Record<string, string>> = getCatalog(locale);
         const text = key ? catalog[key] : undefined;
         expect(typeof text).toBe("string");

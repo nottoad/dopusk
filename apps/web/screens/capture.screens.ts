@@ -1,4 +1,4 @@
-import { createTranslator, LOCALES } from "@dopusk/i18n";
+import { createTranslator } from "@dopusk/i18n";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   apiJson,
@@ -11,6 +11,7 @@ import {
   openResourceCard,
   openSignIn,
   prepareStand,
+  SCREENSHOT_LOCALES,
   type StandFixture,
   type StandView,
   signInInBrowser,
@@ -192,7 +193,7 @@ test("capture all stand screenshots for documentation", async ({ browser }) => {
   test.setTimeout(600_000);
   let stand: StandFixture | undefined;
 
-  for (const locale of LOCALES) {
+  for (const locale of SCREENSHOT_LOCALES) {
     for (const theme of THEMES) {
       const view: StandView = { locale, theme };
       await test.step(`${locale} / ${theme}`, async () => {

@@ -17,6 +17,10 @@ describe("core auth helpers", () => {
     expect(pickLocaleFromAcceptLanguage("de-DE,fr;q=0.9", "en")).toBe("en");
     expect(pickLocaleFromAcceptLanguage(null, "ru")).toBe("ru");
     expect(pickLocaleFromAcceptLanguage("en;q=0.8,ru;q=0.8", "ru")).toBe("en");
+    expect(pickLocaleFromAcceptLanguage("zh-CN,zh;q=0.9,en;q=0.8", "en")).toBe("zh");
+    expect(pickLocaleFromAcceptLanguage("ja-JP,ja;q=0.9,zh;q=0.8", "ru")).toBe("ja");
+    expect(pickLocaleFromAcceptLanguage("fr-FR,de;q=0.9", "ja")).toBe("ja");
+    expect(pickLocaleFromAcceptLanguage("zh;q=0,en;q=0.5", "zh")).toBe("en");
   });
 
   it("evaluates ban status with optional expiry", () => {

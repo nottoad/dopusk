@@ -5,7 +5,8 @@ import { ja } from "./src/catalog/ja";
 type Key = keyof typeof en;
 
 // The only keys whose value stays identical to EN: symbols, patterns, brands,
-// technical identifiers, sample data and the "Now" block name (docs/ja/GLOSSARY.md).
+// technical identifiers, sample data, the names of the languages in the selector
+// and the "Now" block name (docs/ja/GLOSSARY.md).
 const KEPT_AS_EN = new Set<Key>([
   "audit.object.cli",
   "audit.object.numberMark",
@@ -50,6 +51,10 @@ const KEPT_AS_EN = new Set<Key>([
   "settings.telemetry.report.deployment.helm",
   "setup.summary.signInFacts",
   "setup.summary.starLink",
+  "shell.language.en",
+  "shell.language.ja",
+  "shell.language.ru",
+  "shell.language.zh",
   "shell.projectLink",
   "systemDetail.connection.connectorGitlab",
   "systemDetail.connection.connectorGoogleWorkspace",

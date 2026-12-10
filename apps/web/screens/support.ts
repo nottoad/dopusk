@@ -14,6 +14,8 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const THEMES = ["light", "dark"] as const;
+// The docs and the landing page carry screenshots in these two languages only.
+export const SCREENSHOT_LOCALES: readonly Locale[] = ["en", "ru"];
 const STAND_SSO_PROVIDER = "Keycloak";
 const STAND_USER_PASSWORD = "test-user-password";
 const ALICE_JUSTIFICATION = "Access to develop and maintain the team's services";
