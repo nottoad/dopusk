@@ -26,6 +26,7 @@ import { offboarding } from "./zh/offboarding";
 import { onboarding } from "./zh/onboarding";
 import { panelSystems } from "./zh/panelSystems";
 import { people } from "./zh/people";
+import { peopleImport } from "./zh/peopleImport";
 import { reason } from "./zh/reason";
 import { requestForm } from "./zh/requestForm";
 import { requests } from "./zh/requests";
@@ -68,6 +69,7 @@ export const zh = {
   ...offboarding,
   ...onboarding,
   ...people,
+  ...peopleImport,
   ...reason,
   ...requestForm,
   ...requests,

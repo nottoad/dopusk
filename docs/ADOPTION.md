@@ -44,6 +44,8 @@ Keep `systems[].reconcileCeiling: observe` (the default) in configuration and le
 
 ### Step 2: Import Existing Groups and Memberships
 
+Before importing memberships, open **Import people** (`/people/import`), choose a system with an account directory and review its snapshot. Employee and guest accounts to create or link are selected by default; review service accounts, legacy accounts and possible duplicates separately. Creating possible duplicates also requires the corresponding checkbox. The import creates or links people without sending email or creating access grants. Review skipped accounts and their reasons in the result.
+
 Open **Import groups and memberships** (`/admin/import`):
 
 1. **Import groups** from the latest snapshot. Imported entitlements start as drafts (`isRequestable: false`, `reconcileMode: off`) without modifying target systems. Groups carrying forbidden roles are excluded automatically.

@@ -39,6 +39,7 @@ import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useSta
 import { systemDocsUrl } from "../../lib/docs";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
+import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
   adminCatalogQueryOptions,
   adminSystemsQueryOptions,
@@ -52,6 +53,7 @@ import {
 } from "../../services";
 import { isInheritedOnlyOwner } from "../catalog/owners";
 import { PersonLink, ResourceLink } from "../links";
+import { supportsPeopleImport } from "../people-import/PeopleImportView";
 import {
   BlockErrorState,
   LostConnectionBanner,
@@ -600,6 +602,14 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
         }
         actions={
           <>
+            {supportsPeopleImport(system.type) ? (
+              <SpaHrefLink
+                href={`/people/import?system=${encodeURIComponent(system.code)}`}
+                className="btn t"
+              >
+                {t("peopleImport.title")}
+              </SpaHrefLink>
+            ) : null}
             <a
               href={systemDocsUrl(locale, system.type)}
               target="_blank"

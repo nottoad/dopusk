@@ -23,6 +23,7 @@ const routes = {
   "/onboarding": "/onboarding",
   "/people": "/people",
   "/people/$id": "/people/1",
+  "/people/import": "/people/import?system=keycloak",
   "/requests": "/requests",
   "/requests/$id": "/requests/214",
   "/requests/new": "/requests/new",

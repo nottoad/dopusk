@@ -14,11 +14,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
+import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
   adminSystemsQueryOptions,
   importGroupsPreviewQueryOptions,
   setupStateQueryOptions,
 } from "../../services";
+import { supportsPeopleImport } from "../people-import/PeopleImportView";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { HelpPanel, StepActions, StepFrame } from "./SetupLayout";
@@ -110,6 +112,14 @@ function ImportRow({ system, inCatalog }: { system: AdminSystemSummary; inCatalo
           {t("setup.import.inCatalog", { count: formatNumber(inCatalog, locale) })}
         </span>
       </div>
+      {supportsPeopleImport(system.type) ? (
+        <SpaHrefLink
+          href={`/people/import?system=${encodeURIComponent(system.code)}`}
+          className="btn s"
+        >
+          {t("peopleImport.title")}
+        </SpaHrefLink>
+      ) : null}
       {!system.snapshotMissing && importable.length > 0 ? (
         <div className="setup-sys-act">
           <Link

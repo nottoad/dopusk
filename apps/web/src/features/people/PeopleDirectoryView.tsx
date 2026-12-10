@@ -387,6 +387,13 @@ export function PeopleDirectoryView({
         title={t("people.title")}
         lead={t(getDirectoryLeadKey(settingsQuery.data))}
         summary={summary}
+        actions={
+          isAdmin ? (
+            <SpaHrefLink href="/people/import" className="btn s">
+              {t("peopleImport.title")}
+            </SpaHrefLink>
+          ) : undefined
+        }
       />
 
       {peopleQuery.isError && peopleQuery.data ? (

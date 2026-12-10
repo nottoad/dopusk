@@ -24,6 +24,7 @@ import { offboarding } from "./en/offboarding";
 import { onboarding } from "./en/onboarding";
 import { panelSystems } from "./en/panelSystems";
 import { people } from "./en/people";
+import { peopleImport } from "./en/peopleImport";
 import { reason } from "./en/reason";
 import { requestForm } from "./en/requestForm";
 import { requests } from "./en/requests";
@@ -66,6 +67,7 @@ export const en = {
   ...offboarding,
   ...onboarding,
   ...people,
+  ...peopleImport,
   ...reason,
   ...requestForm,
   ...requests,
