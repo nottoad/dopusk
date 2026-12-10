@@ -1,4 +1,4 @@
-import { en, ru, type TranslationKey } from "@dopusk/i18n";
+import { en, ja, type Locale, ru, SUPPORTED_LOCALES, type TranslationKey, zh } from "@dopusk/i18n";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FileRouteTypes } from "../src/routeTree.gen";
 
@@ -43,6 +43,40 @@ const recordRoutes = {
 // `openssl x509 -fingerprint -sha256` of the demo worker certificate.
 const workerCertificateFingerprint =
   "B3:19:7F:43:C3:F3:C4:2F:7F:C9:2D:C5:28:00:FB:3A:1E:17:01:A4:AD:D6:D3:A0:FC:21:71:8D:5B:43:69:C6";
+
+const CATALOGS: Record<Locale, Readonly<Record<TranslationKey, string>>> = { en, ru, zh, ja };
+// The browser locale that selects each language before sign-in.
+const BROWSER_LOCALES: Record<Locale, string> = {
+  en: "en-US",
+  ru: "ru-RU",
+  zh: "zh-CN",
+  ja: "ja",
+};
+// The panel marks a Chinese document with its script, so the browser picks Simplified glyphs (docs/UI.md).
+const DOCUMENT_LANGUAGES: Record<Locale, string> = {
+  en: "en",
+  ru: "ru",
+  zh: "zh-Hans",
+  ja: "ja",
+};
+const LANGUAGE_NAME_KEYS: Record<Locale, TranslationKey> = {
+  en: "shell.language.en",
+  ru: "shell.language.ru",
+  zh: "shell.language.zh",
+  ja: "shell.language.ja",
+};
+const LANGUAGE_LABEL_KEYS: Record<Locale, TranslationKey> = {
+  en: "settings.language.en",
+  ru: "settings.language.ru",
+  zh: "settings.language.zh",
+  ja: "settings.language.ja",
+};
+const LANGUAGES = SUPPORTED_LOCALES.map((locale) => ({
+  locale,
+  browserLocale: BROWSER_LOCALES[locale],
+  documentLanguage: DOCUMENT_LANGUAGES[locale],
+  catalog: CATALOGS[locale],
+}));
 
 const checkedRoutes: string[] = [
   ...Object.values(routes),
@@ -215,38 +249,47 @@ async function measureSummaryGeometry(page: Page, width: number) {
   expect(Math.abs(metrics.height - expectedHeight), "summary height").toBeLessThanOrEqual(1);
 }
 
-for (const width of [360, 768, 1280]) {
-  for (const path of checkedRoutes) {
-    if (width === 768 && path !== "/admin/settings") continue;
-    test(`${width}px ${path}`, async ({ page }) => {
-      await openDemoPage(page, path, width);
-      await measureSummaryGeometry(page, width);
-      if (path === "/admin/settings") {
-        await expect(
-          page.getByRole("button", { name: en["settings.telemetry.preview"] }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("heading", { name: en["hierarchy.levels.title"] }),
-        ).toBeVisible();
-      }
-      expect(await measureLayout(page)).toEqual([]);
-      if (path === "/admin/settings") {
-        await page.getByRole("button", { name: en["settings.telemetry.preview"] }).click();
-        const dialog = page.getByRole("dialog", { name: en["settings.telemetry.preview"] });
-        await expect(dialog.getByText(en["settings.telemetry.report.version"])).toBeVisible();
-        const pre = dialog.locator("pre");
-        await expect(pre).toHaveText(/\n {2}"schema":/);
-        const overflow = await dialog.evaluate((panel) => {
-          const surfaces = [
-            document.documentElement,
-            panel,
-            ...panel.querySelectorAll(".pnl-b, pre"),
-          ];
-          return surfaces.filter((surface) => surface.scrollWidth > surface.clientWidth + 1).length;
-        });
-        expect(overflow, "Usage report has no horizontal overflow").toBe(0);
-      }
-    });
+// Every panel route of the demo in one language: nothing leaves its card and the page does not scroll sideways.
+function registerRouteChecks(language: (typeof LANGUAGES)[number]) {
+  const { catalog } = language;
+  for (const width of [360, 768, 1280]) {
+    for (const path of checkedRoutes) {
+      if (width === 768 && path !== "/admin/settings") continue;
+      test(`${width}px ${path}`, async ({ page }) => {
+        await openDemoPage(page, path, width, catalog);
+        await measureSummaryGeometry(page, width);
+        if (path === "/admin/settings") {
+          await expect(
+            page.getByRole("button", { name: catalog["settings.telemetry.preview"] }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("heading", { name: catalog["hierarchy.levels.title"] }),
+          ).toBeVisible();
+        }
+        expect(await measureLayout(page)).toEqual([]);
+        if (path === "/admin/settings") {
+          await page.getByRole("button", { name: catalog["settings.telemetry.preview"] }).click();
+          const dialog = page.getByRole("dialog", {
+            name: catalog["settings.telemetry.preview"],
+          });
+          await expect(
+            dialog.getByText(catalog["settings.telemetry.report.version"]),
+          ).toBeVisible();
+          const pre = dialog.locator("pre");
+          await expect(pre).toHaveText(/\n {2}"schema":/);
+          const overflow = await dialog.evaluate((panel) => {
+            const surfaces = [
+              document.documentElement,
+              panel,
+              ...panel.querySelectorAll(".pnl-b, pre"),
+            ];
+            return surfaces.filter((surface) => surface.scrollWidth > surface.clientWidth + 1)
+              .length;
+          });
+          expect(overflow, "Usage report has no horizontal overflow").toBe(0);
+        }
+      });
+    }
   }
 }
 
@@ -463,12 +506,87 @@ async function findFirstAddRowIndex(page: Page, addLabel: string) {
   }, addLabel);
 }
 
-for (const [locale, catalog] of [
-  ["en-US", en],
-  ["ru-RU", ru],
-] as const) {
-  test.describe(locale, () => {
-    test.use({ locale });
+// The controls of the block must fit their box: nothing scrolls sideways and no control leaves it.
+function measureControlOverflow(scope: Locator) {
+  return scope.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const controls = [...element.querySelectorAll("button")];
+    const outside = controls.filter((control) => {
+      const bounds = control.getBoundingClientRect();
+      return bounds.width > 0 && (bounds.left < box.left - 1 || bounds.right > box.right + 1);
+    }).length;
+    return { scroll: element.scrollWidth > element.clientWidth + 1, outside };
+  });
+}
+
+for (const language of LANGUAGES) {
+  const { catalog } = language;
+  const russian = language.locale === "ru";
+  const names = SUPPORTED_LOCALES.map((locale) => catalog[LANGUAGE_NAME_KEYS[locale]]);
+  const currentName = catalog[LANGUAGE_NAME_KEYS[language.locale]];
+
+  test.describe(language.locale, () => {
+    test.use({ locale: language.browserLocale });
+
+    registerRouteChecks(language);
+
+    for (const width of [1024, 1280]) {
+      test(`${width}px sidebar opens the language menu with every language inside the viewport`, async ({
+        page,
+      }) => {
+        await openDemoPage(page, "/", width, catalog);
+        await expect(page.locator("html")).toHaveAttribute("lang", language.documentLanguage);
+
+        const foot = page.locator("aside.app-side .side-foot");
+        expect(await measureControlOverflow(foot)).toEqual({ scroll: false, outside: 0 });
+        const languageButton = foot.locator("button[aria-haspopup]");
+        await expect(languageButton).toHaveText(currentName);
+
+        await languageButton.click();
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        await expect(menu.getByRole("menuitem")).toHaveText(names);
+        const box = await menu.boundingBox();
+        if (!box) throw new Error("Language menu has no bounds");
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+      });
+    }
+
+    test("360px drawer lists every language as pills inside the drawer", async ({ page }) => {
+      await openDemoPage(page, "/", 360, catalog);
+      await page.locator("header.app-top .app-menu-btn").click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer).toBeVisible();
+
+      const foot = drawer.locator(".side-foot");
+      await expect(foot.locator(".pill")).toHaveText(names);
+      await expect(foot.locator(".pill[aria-pressed=true]")).toHaveText(currentName);
+      expect(await measureControlOverflow(foot)).toEqual({ scroll: false, outside: 0 });
+    });
+
+    test("360px settings offer every default language inside the viewport", async ({ page }) => {
+      await openDemoPage(page, "/admin/settings", 360, catalog);
+      const trigger = page.locator('main [role="combobox"][id$="-language"]');
+      await trigger.click();
+      const listbox = page.getByRole("listbox");
+      await expect(listbox).toBeVisible();
+      const options = listbox.getByRole("option");
+      await expect(options).toHaveText(
+        SUPPORTED_LOCALES.map((locale) => catalog[LANGUAGE_LABEL_KEYS[locale]]),
+      );
+      const box = await listbox.boundingBox();
+      if (!box) throw new Error("Language list has no bounds");
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+      expect(
+        await options.evaluateAll(
+          (items) => items.filter((item) => item.scrollWidth > item.clientWidth + 1).length,
+        ),
+      ).toBe(0);
+    });
 
     test("1280px /catalog adding and removing item keeps table columns and header stable", async ({
       page,
@@ -727,7 +845,7 @@ for (const [locale, catalog] of [
           .click();
         await dialog
           .getByPlaceholder(catalog["people.searchPlaceholder"])
-          .fill(locale === "ru-RU" ? "svetlana" : "ines");
+          .fill(russian ? "svetlana" : "ines");
         await dialog.locator("button.picker-opt").first().click();
         await expect(dialog.getByText(catalog["reason.auth.merge_blocked"])).toBeVisible();
         await expect(
@@ -743,7 +861,7 @@ for (const [locale, catalog] of [
         await openDemoPage(page, "/people/16", width, catalog);
         const banner = page.locator("main .ban.warn");
         await expect(banner).toBeVisible();
-        const targetName = locale === "ru-RU" ? "Олег Кузнецов" : "Theo Georgiou";
+        const targetName = russian ? "Олег Кузнецов" : "Theo Georgiou";
         await expect(banner.getByRole("link", { name: targetName })).toBeVisible();
         expect(await measureLayout(page)).toEqual([]);
         const bannerOverflow = await banner.evaluate((el) => {
@@ -868,7 +986,7 @@ for (const [locale, catalog] of [
       });
     }
 
-    if (locale === "ru-RU") {
+    if (russian) {
       test("1440px Russian admin settings, catalog and drift values fit without clipping", async ({
         page,
       }) => {
