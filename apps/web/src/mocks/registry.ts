@@ -14,6 +14,7 @@ import { createMetricsMockHandlers } from "./metrics";
 import { createMyAccessMock } from "./myAccessHandlers";
 import { panelSystemAccess } from "./panelSystems";
 import { devPeopleHandlers } from "./people";
+import { peopleImportHandlers } from "./peopleImportHandlers";
 import { requestsDevHandlers, saveCreatedRequest } from "./requestsHandlers";
 import { createResourceCardDevHandlers } from "./resourceCardHandlers";
 import { sessionDevHandlers } from "./sessionHandlers";
@@ -41,6 +42,7 @@ export const browserMockHandlers = [
   ...adminDevHandlers,
   ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
   ...devPeopleHandlers,
+  ...peopleImportHandlers,
   ...createCatalogMockHandlers(
     catalogAdminMock.getEntitlement,
     saveCreatedRequest,
