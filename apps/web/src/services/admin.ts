@@ -100,6 +100,8 @@ export function peopleImportPreviewQueryOptions(system: string) {
   return queryOptions({
     queryKey: ["peopleImport", "preview", system] as const,
     staleTime: Infinity,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       unwrapEden(await api.api.admin.people.import.preview.get({ query: { system } })),
   });

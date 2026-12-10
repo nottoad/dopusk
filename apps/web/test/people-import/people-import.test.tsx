@@ -19,16 +19,18 @@ afterAll(() => mockServer.close());
 
 it("sends only selected accounts and the duplicate decision", async () => {
   let received: PeopleImportApplyBody | undefined;
+  let previewSystem: string | null = null;
   mockServer.use(
     http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
     http.get("*/api/admin/systems", () =>
       HttpResponse.json({
-        items: [createAdminSystemSummary({ code: "keycloak", type: "keycloak" })],
+        items: [createAdminSystemSummary({ code: "42", name: "Identity 42", type: "keycloak" })],
       }),
     ),
-    http.get("*/api/admin/people/import/preview", () =>
-      HttpResponse.json({
-        system: "keycloak",
+    http.get("*/api/admin/people/import/preview", ({ request }) => {
+      previewSystem = new URL(request.url).searchParams.get("system");
+      return HttpResponse.json({
+        system: "42",
         snapshotAt: null,
         snapshotMissing: false,
         candidates: [
@@ -69,8 +71,8 @@ it("sends only selected accounts and the duplicate decision", async () => {
           },
         ],
         skipped: [],
-      }),
-    ),
+      });
+    }),
     http.post("*/api/admin/people/import/apply", async ({ request }) => {
       received = (await request.json()) as PeopleImportApplyBody;
       return HttpResponse.json({ created: 2, linked: 0, skipped: [] });
@@ -78,7 +80,7 @@ it("sends only selected accounts and the duplicate decision", async () => {
   );
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ["/people/import?system=keycloak"] }),
+    history: createMemoryHistory({ initialEntries: ["/people/import?system=42"] }),
     context: { productName: "dopusk" },
   });
   render(
@@ -88,7 +90,9 @@ it("sends only selected accounts and the duplicate decision", async () => {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  expect((await screen.findByRole("combobox", { name: "System" })).textContent).toBe("Identity 42");
   const employee = await screen.findByRole("checkbox", { name: "Employee One" });
+  expect(previewSystem).toBe("42");
   const guest = screen.getByRole("checkbox", { name: "Guest Two" });
   const service = screen.getByRole("checkbox", { name: "Service Three" });
   const legacy = screen.getByRole("checkbox", { name: "Legacy Four" });
@@ -104,7 +108,7 @@ it("sends only selected accounts and the duplicate decision", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Import selected (2)" }));
   await waitFor(() =>
     expect(received).toEqual({
-      system: "keycloak",
+      system: "42",
       externalIds: ["guest", "duplicate"],
       createPossibleDuplicates: true,
     }),

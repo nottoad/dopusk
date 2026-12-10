@@ -4,6 +4,7 @@ export const peopleImport = {
   "peopleImport.signInNote": "从登录系统导入的人员可以登录 dopusk。",
   "peopleImport.system": "系统",
   "peopleImport.chooseSystem": "选择系统",
+  "peopleImport.validationError": "无法导入该系统或所选账号。请检查选择后重试。",
   "peopleImport.preview": "预览",
   "peopleImport.result": "导入结果",
   "peopleImport.resultCounts": "已创建：{created} · 已关联：{linked} · 已跳过：{skipped}",

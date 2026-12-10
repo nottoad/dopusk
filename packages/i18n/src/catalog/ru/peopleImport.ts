@@ -5,6 +5,8 @@ export const peopleImport = {
   "peopleImport.signInNote": "Люди, импортированные из системы входа, смогут войти в dopusk.",
   "peopleImport.system": "Система",
   "peopleImport.chooseSystem": "Выберите систему",
+  "peopleImport.validationError":
+    "Не удалось импортировать систему или выбранные учётки. Проверьте выбор и повторите попытку.",
   "peopleImport.preview": "Предпросмотр",
   "peopleImport.result": "Результат импорта",
   "peopleImport.resultCounts": "Создано: {created} · Связано: {linked} · Пропущено: {skipped}",

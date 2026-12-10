@@ -5,6 +5,8 @@ export const peopleImport = {
   "peopleImport.signInNote": "People imported from the sign-in system can sign in to dopusk.",
   "peopleImport.system": "System",
   "peopleImport.chooseSystem": "Choose a system",
+  "peopleImport.validationError":
+    "The system or selected accounts cannot be imported. Check the selection and try again.",
   "peopleImport.preview": "Preview",
   "peopleImport.result": "Import result",
   "peopleImport.resultCounts": "Created: {created} · Linked: {linked} · Skipped: {skipped}",

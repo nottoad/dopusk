@@ -1,11 +1,13 @@
 export const peopleImport = {
-  "peopleImport.title": "ユーザーをインポート",
+  "peopleImport.title": "メンバーをインポート",
   "peopleImport.lead":
-    "システムのスナップショットからユーザーを作成または関連付けます。メール送信やアクセス付与は行いません。",
+    "システムのスナップショットからメンバーを作成または関連付けます。メール送信やアクセス付与は行いません。",
   "peopleImport.signInNote":
-    "サインインシステムからインポートされたユーザーは dopusk にサインインできます。",
+    "サインインシステムからインポートされたメンバーは dopusk にサインインできます。",
   "peopleImport.system": "システム",
   "peopleImport.chooseSystem": "システムを選択",
+  "peopleImport.validationError":
+    "システムまたは選択したアカウントをインポートできません。選択内容を確認して再試行してください。",
   "peopleImport.preview": "プレビュー",
   "peopleImport.result": "インポート結果",
   "peopleImport.resultCounts": "作成: {created} · 関連付け: {linked} · スキップ: {skipped}",
@@ -15,7 +17,7 @@ export const peopleImport = {
   "peopleImport.account": "アカウント",
   "peopleImport.kind": "種類",
   "peopleImport.action": "操作",
-  "peopleImport.allowDuplicates": "重複の可能性があるユーザーを作成",
+  "peopleImport.allowDuplicates": "重複の可能性があるメンバーを作成",
   "peopleImport.tooMany": "一度に選択できるのは 1,000 アカウントまでです。",
   "peopleImport.apply": "選択したアカウントをインポート（{count}）",
   "peopleImport.skipped": "スキップしたアカウント",

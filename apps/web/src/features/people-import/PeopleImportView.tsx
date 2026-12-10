@@ -1,4 +1,5 @@
 import type { PeopleImportPreviewResponse } from "@dopusk/contract";
+import { formatNumber } from "@dopusk/i18n";
 import {
   Button,
   Checkbox,
@@ -12,7 +13,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { getErrorDisplay } from "../../lib/errors";
+import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   adminSystemsQueryOptions,
@@ -119,7 +120,7 @@ function ImportPreview({ system }: { system: string }) {
     setSelected((previous) =>
       checked ? [...previous, id] : previous.filter((item) => item !== id),
     );
-  if (preview.isLoading)
+  if (preview.isFetching)
     return (
       <Panel>
         <PanelBody>
@@ -131,7 +132,11 @@ function ImportPreview({ system }: { system: string }) {
     return (
       <Panel>
         <BlockErrorState
-          description={getErrorDisplay(preview.error, locale).description}
+          description={
+            preview.error instanceof ApiError && preview.error.is("validation")
+              ? t("peopleImport.validationError")
+              : getErrorDisplay(preview.error, locale).description
+          }
           onRetry={() => void preview.refetch()}
         />
       </Panel>
@@ -145,9 +150,9 @@ function ImportPreview({ system }: { system: string }) {
           <div className="stack">
             <p>
               {t("peopleImport.resultCounts", {
-                created: apply.data.created,
-                linked: apply.data.linked,
-                skipped: apply.data.skipped.length,
+                created: formatNumber(apply.data.created, locale),
+                linked: formatNumber(apply.data.linked, locale),
+                skipped: formatNumber(apply.data.skipped.length, locale),
               })}
             </p>
             <Skipped rows={apply.data.skipped} />
@@ -164,6 +169,16 @@ function ImportPreview({ system }: { system: string }) {
         ) : (
           <div className="stack">
             <SnapshotData snapshotAt={data.snapshotAt} snapshotMissing={data.snapshotMissing} />
+            <div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={apply.isPending}
+                onClick={() => void preview.refetch()}
+              >
+                {t("peopleImport.refresh")}
+              </Button>
+            </div>
             <p>{t("peopleImport.signInNote")}</p>
             {data.snapshotMissing ? <p>{t("peopleImport.snapshotMissing")}</p> : null}
             {data.candidates.length === 0 ? (
@@ -192,8 +207,10 @@ function ImportPreview({ system }: { system: string }) {
                             {[row.login, row.email].filter(Boolean).join(" · ")}
                           </div>
                         </td>
-                        <td>{t(`peopleImport.kind.${row.kind}`)}</td>
-                        <td>
+                        <td data-label={t("peopleImport.kind")}>
+                          {t(`peopleImport.kind.${row.kind}`)}
+                        </td>
+                        <td data-label={t("peopleImport.action")}>
                           {t(`peopleImport.state.${row.state}`)}
                           {row.person
                             ? ` · ${row.person.fullName}`
@@ -216,7 +233,11 @@ function ImportPreview({ system }: { system: string }) {
             />
             {selected.length > 1000 ? <p>{t("peopleImport.tooMany")}</p> : null}
             {apply.isError ? (
-              <p role="alert">{getErrorDisplay(apply.error, locale).description}</p>
+              <p role="alert">
+                {apply.error instanceof ApiError && apply.error.is("validation")
+                  ? t("peopleImport.validationError")
+                  : getErrorDisplay(apply.error, locale).description}
+              </p>
             ) : null}
             <div>
               <Button
@@ -229,7 +250,7 @@ function ImportPreview({ system }: { system: string }) {
                   })
                 }
               >
-                {t("peopleImport.apply", { count: selected.length })}
+                {t("peopleImport.apply", { count: formatNumber(selected.length, locale) })}
               </Button>
             </div>
           </div>
@@ -247,7 +268,7 @@ function Skipped({ rows }: { rows: PeopleImportPreviewResponse["skipped"] }) {
       <p>{t("peopleImport.skipped")}</p>
       <ul>
         {rows.map((row) => (
-          <li key={`${row.externalId}-${row.reason}`}>
+          <li className="wrap-anywhere" key={`${row.externalId}-${row.reason}`}>
             {row.login || row.externalId}: {t(`peopleImport.reason.${row.reason}`)}
           </li>
         ))}
