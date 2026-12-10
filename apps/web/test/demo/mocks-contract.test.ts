@@ -66,6 +66,7 @@ import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import { getResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
+import { resolveAuditObjectLink } from "../../src/features/audit/auditFormat";
 import { chooseDemoPersona, DEMO_PERSONAS, type DemoPersona } from "../../src/features/demo/demo";
 import { createVpnDownloadKeys, openVpnDownload } from "../../src/lib/vpn/keys";
 import {
@@ -329,6 +330,13 @@ describe("browser mocks shipped in the demo", () => {
       ...decisions.items.map((entry) => entry.item),
     ];
     const referenceIds = new Set<number>();
+    const referencePairs = new Set<string>();
+    const positiveId = (value: unknown): number | undefined => {
+      const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+      return typeof number === "number" && Number.isInteger(number) && number > 0
+        ? number
+        : undefined;
+    };
     const collectReferences = (value: unknown): void => {
       if (Array.isArray(value)) {
         value.forEach(collectReferences);
@@ -337,18 +345,30 @@ describe("browser mocks shipped in the demo", () => {
         if (record.action === "request.archived") return;
         if (
           (record.objectType === "request" || record.objectType === "request_item") &&
-          typeof record.objectId === "number"
+          positiveId(record.objectId) !== undefined
         ) {
-          referenceIds.add(record.objectId);
+          const id = positiveId(record.objectId);
+          if (id !== undefined) referenceIds.add(id);
         }
+        const requestId = positiveId(
+          record.requestId ?? record.pendingExtensionRequestId ?? record.pendingLevelRequestId,
+        );
+        const itemId = positiveId(
+          record.requestItemId ??
+            record.itemId ??
+            record.pendingExtensionItemId ??
+            record.pendingLevelItemId,
+        );
+        if (requestId !== undefined && itemId !== undefined)
+          referencePairs.add(`${requestId}:${itemId}`);
         for (const [key, nested] of Object.entries(record)) {
           if (
             /^(requestId|requestItemId|itemId|pending(?:Extension|Level)(?:Request|Item)Id)$/.test(
               key,
-            ) &&
-            typeof nested === "number"
+            )
           ) {
-            referenceIds.add(nested);
+            const id = positiveId(nested);
+            if (id !== undefined) referenceIds.add(id);
           }
           collectReferences(nested);
         }
@@ -379,6 +399,11 @@ describe("browser mocks shipped in the demo", () => {
     const audit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
     expect(audit.nextCursor).toBeFalsy();
     collectReferences(audit);
+    for (const event of audit.items) {
+      if (event.action === "request.archived") continue;
+      const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);
+      if (match?.[1]) referenceIds.add(Number(match[1]));
+    }
 
     const seedList = requestsListResponseSchema.parse(
       (await call("/api/requests?scope=all&limit=100")).body,
@@ -422,6 +447,31 @@ describe("browser mocks shipped in the demo", () => {
     expect(approvalMismatches.filter((mismatch) => !preExistingMismatches.has(mismatch))).toEqual(
       [],
     );
+    const pairMismatches: string[] = [];
+    for (const pair of referencePairs) {
+      const [requestId, itemId] = pair.split(":").map(Number);
+      const detail = seedDetails.find((entry) => entry.id === requestId);
+      if (detail && !detail.items.some((item) => item.id === itemId)) pairMismatches.push(pair);
+    }
+    expect(pairMismatches.filter((pair) => !preExistingMismatches.has(`${pair}:item`))).toEqual([]);
+    const auditMismatches: string[] = [];
+    for (const event of audit.items) {
+      const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);
+      if (!match?.[1]) continue;
+      const detail = seedDetails.find((entry) => entry.id === Number(match[1]));
+      if (!detail) continue;
+      const itemIds = [
+        event.objectType === "request_item" ? event.objectId : undefined,
+        event.details.requestItemId,
+        event.details.itemId,
+      ];
+      for (const value of itemIds) {
+        const itemId = positiveId(value);
+        if (itemId && !detail.items.some((item) => item.id === itemId))
+          auditMismatches.push(`${event.id}:${detail.id}:${itemId}`);
+      }
+    }
+    expect(auditMismatches).toEqual([]);
     const beforeAudit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
     expect(beforeAudit.nextCursor).toBeFalsy();
 
