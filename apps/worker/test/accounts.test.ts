@@ -430,6 +430,7 @@ describe("worker ensure_account and disable_account handlers", () => {
       port: 0,
       hostname: "127.0.0.1",
       pollingIntervalSeconds: 0.5,
+      schedules: [],
     });
 
     apiBoss = createApiBoss(tdb.appUrl);
