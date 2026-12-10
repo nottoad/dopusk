@@ -268,6 +268,7 @@ export async function decideGovernanceRequest(
             objectId: Number(request.id),
             details: {
               kind: request.kind,
+              scope: request.summary,
               initiatedBy: Number(request.initiated_by),
               decidedBy: admin.personId,
               ...(request.entitlement_id !== null

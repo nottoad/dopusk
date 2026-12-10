@@ -1586,6 +1586,7 @@ systems:
       )
       .execute();
     const requested = await applyMemberImport(db, ADMIN, [entitlementId], options);
+    expect(requested).toHaveProperty("requestId");
     if (!("requestId" in requested)) throw new Error("Expected a pending request");
     const grants = await db
       .selectFrom("access_grant")
@@ -1629,6 +1630,17 @@ systems:
       (await decideGovernanceRequest(db, reviewer, requested.requestId, "approve", {}, governance))
         .status,
     ).toBe("approved");
+    const decisionAudit = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "governance.approved")
+      .where("object_id", "=", String(requested.requestId))
+      .executeTakeFirstOrThrow();
+    expect(decisionAudit.details).toMatchObject({
+      initiatedBy: ADMIN.personId,
+      decidedBy: reviewer.personId,
+      scope: { system: "keycloak", entitlementIds: [entitlementId], memberCount: 1 },
+    });
     const applied = await db
       .selectFrom("access_grant")
       .select("id")
@@ -1680,6 +1692,7 @@ systems:
     const otherResult = await applyMemberImport(db, ADMIN, [otherId], options);
     expect(otherResult.created).toBe(1);
     const ownResult = await applyMemberImport(db, ADMIN, [ownId], options);
+    expect(ownResult).toHaveProperty("requestId");
     if (!("requestId" in ownResult)) throw new Error("Expected own-account approval");
     const ownPending = await db
       .selectFrom("governance_request")
@@ -1707,6 +1720,7 @@ systems:
         .status,
     ).toBe("cancelled");
     const ownAgain = await applyMemberImport(db, ADMIN, [ownId], options);
+    expect(ownAgain).toHaveProperty("requestId");
     if (!("requestId" in ownAgain)) throw new Error("Expected own-account approval");
     expect(
       (await decideGovernanceRequest(db, reviewer, ownAgain.requestId, "approve", {}, governance))

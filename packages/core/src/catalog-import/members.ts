@@ -905,7 +905,11 @@ function assertSnapshotPresent(
 function canonicalImportValue(value: unknown): string {
   if (value instanceof Map) {
     return canonicalImportValue(
-      [...value.entries()].sort(([a], [b]) => String(a).localeCompare(String(b))),
+      [...value.entries()].sort(([a], [b]) => {
+        const left = String(a);
+        const right = String(b);
+        return left < right ? -1 : left > right ? 1 : 0;
+      }),
     );
   }
   if (value instanceof Set) return canonicalImportValue([...value].sort());

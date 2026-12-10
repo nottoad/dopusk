@@ -187,6 +187,7 @@ it("applies directly while disabled but leaves an enabled mode change pending", 
     { revision: initial.revision, reconcileMode: "off" },
     options,
   );
+  expect(requested).toHaveProperty("requestId");
   if (!("requestId" in requested)) throw new Error("Expected a pending request");
   const stored = await db
     .selectFrom("entitlement")
@@ -253,6 +254,7 @@ it("applies directly while disabled but leaves an enabled mode change pending", 
   expect(event.details).toMatchObject({
     before: "observe",
     after: "off",
+    scope: { code: "item", system: "identity" },
     initiatedBy: admin.personId,
     decidedBy: reviewer.personId,
   });
@@ -263,6 +265,7 @@ it("applies directly while disabled but leaves an enabled mode change pending", 
     { revision: after.revision, reconcileMode: "observe" },
     options,
   );
+  expect(stale).toHaveProperty("requestId");
   if (!("requestId" in stale)) throw new Error("Expected a pending request");
   await db
     .updateTable("entitlement")
@@ -310,6 +313,7 @@ it("keeps pending changes decidable after governance is disabled", async () => {
       { revision: 1, reconcileMode: "observe" },
       options,
     );
+    expect(pending).toHaveProperty("requestId");
     if (!("requestId" in pending)) throw new Error("Expected a pending request");
     requestIds.push(pending.requestId);
     itemIds.push(item.id);
@@ -389,6 +393,7 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     { reconcileCeiling: "observe" },
     { clock },
   );
+  expect(pending).toHaveProperty("requestId");
   if (!("requestId" in pending)) throw new Error("Expected a pending request");
   expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
   const governance = {
@@ -418,6 +423,7 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     { reconcileCeiling: "observe" },
     { clock },
   );
+  expect(next).toHaveProperty("requestId");
   if (!("requestId" in next)) throw new Error("Expected a pending request");
   expect(
     (await decideGovernanceRequest(db, reviewer, next.requestId, "approve", {}, governance)).status,

@@ -65,6 +65,7 @@ export async function createGovernanceRequest(
     details: {
       kind: input.kind,
       initiatedBy: admin.personId,
+      scope: input.summary,
       ...(input.entitlementId ? { entitlementId: Number(input.entitlementId) } : {}),
       ...(input.systemId ? { systemId: Number(input.systemId) } : {}),
       ...(input.previousMode ? { before: input.previousMode } : {}),
