@@ -532,6 +532,31 @@ OpenVPN. Настройте коннектор в `config.yaml` приложен
 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)).
 Helm chart отклоняет `type: vpn` в `systems`.
 
+### Загрузка и проверка `dopusk-vpn-agent`
+
+Выберите релиз версии worker и архитектуру шлюза (`x64` или `arm64`). Релиз содержит бинарные файлы Linux для glibc. Выполните команды в пустом каталоге с Git, GitHub CLI и `sha256sum`, заменив версию и архитектуру. Аннотированный тег задаёт ожидаемый коммит.
+
+```sh
+set -eu
+version=YYYY.M.MICRO
+arch=x64
+tag="v${version}"
+asset="dopusk-vpn-agent-${version}-linux-${arch}"
+sha=$(git ls-remote https://github.com/nottoad/dopusk.git "refs/tags/${tag}^{}" | cut -f1)
+test -n "$sha"
+gh release download "$tag" -R nottoad/dopusk -p "$asset" -p SHA256SUMS
+for file in "$asset" SHA256SUMS; do
+  gh attestation verify "$file" -R nottoad/dopusk \
+    --signer-workflow nottoad/dopusk/.github/workflows/release.yml --source-digest "$sha"
+done
+awk -v name="$asset" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
+sha256sum -c selected.sha256
+install -m 0755 "$asset" /usr/local/bin/dopusk-vpn-agent
+test "$(/usr/local/bin/dopusk-vpn-agent --version)" = "$version"
+```
+
+Если скачаны оба бинарных файла, `sha256sum -c SHA256SUMS` проверит оба; сначала проверьте происхождение каждого. Для старых релизов без файлов используйте сборку из исходников ниже.
+
 ### Сборка `dopusk-vpn-agent` из релизного тега
 
 Соберите бинарный файл агента из того же релизного тега, что и образ `worker`, чтобы проверка версии проходила без предупреждения `vpn_agent_version_mismatch`. Замените `<release tag>` ниже на этот тег: `v` с версией CalVer (`YYYY.M.MICRO`) из списка релизов GitHub Releases.
@@ -607,7 +632,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### Установка агента и systemd-юнита на шлюз
 
-1. Установите бинарный файл на шлюз из пути, полученного на этапе сборки, и проверьте вкомпилированную версию:
+1. Если собирали из исходников, установите бинарный файл на шлюз из пути, полученного на этапе сборки, и проверьте версию. Проверенный файл релиза уже установлен предыдущей процедурой загрузки:
 
    ```sh
    # При сборке непосредственно на шлюзе из клона репозитория:
@@ -927,4 +952,4 @@ dopusk audit verify
 
 Команда читает согласованный снимок журнала и сохранённой вершины цепочки. Если цепочка цела, код выхода — 0. При разрыве команда выводит ID из `audit_event` в stderr и завершается с кодом 1. Если пропала одна запись, команда выводит её ID. Сверьте указанный ID со структурированными логами аудита и резервными копиями. Тот, кто может переписать и журнал, и сохранённую вершину, может подменить цепочку, поэтому храните внешние логи и резервные копии.
 
-[//]: # (dopusk-en-source: bb9c48f45b43201f4f5b1c4f1142f1d36ba678c336577782da01bdd51e325045)
+[//]: # (dopusk-en-source: da2593333816bbc910436c9e319b85bc7ae76d7c3b362917ba041aad6a9fe111)

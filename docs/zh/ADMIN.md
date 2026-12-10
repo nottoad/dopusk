@@ -467,6 +467,31 @@ jwt:
 
 `worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
 
+### 下载并验证 `dopusk-vpn-agent`
+
+选择与 worker 相同的发行版本和网关架构（`x64` 或 `arm64`）。发行版提供适用于 glibc 的 Linux 二进制文件。在安装了 Git、GitHub CLI 和 `sha256sum` 的空目录中运行以下命令，替换版本和架构。附注标签确定预期的提交。
+
+```sh
+set -eu
+version=YYYY.M.MICRO
+arch=x64
+tag="v${version}"
+asset="dopusk-vpn-agent-${version}-linux-${arch}"
+sha=$(git ls-remote https://github.com/nottoad/dopusk.git "refs/tags/${tag}^{}" | cut -f1)
+test -n "$sha"
+gh release download "$tag" -R nottoad/dopusk -p "$asset" -p SHA256SUMS
+for file in "$asset" SHA256SUMS; do
+  gh attestation verify "$file" -R nottoad/dopusk \
+    --signer-workflow nottoad/dopusk/.github/workflows/release.yml --source-digest "$sha"
+done
+awk -v name="$asset" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
+sha256sum -c selected.sha256
+install -m 0755 "$asset" /usr/local/bin/dopusk-vpn-agent
+test "$(/usr/local/bin/dopusk-vpn-agent --version)" = "$version"
+```
+
+如果已下载两个二进制文件，`sha256sum -c SHA256SUMS` 会检查两者；请先验证每个文件的来源。旧发行版没有附件时，可按下文从源码构建。
+
 ### 从发行版源码构建 `dopusk-vpn-agent`
 
 请使用与 `dopusk` worker 镜像完全相同的发布标签构建网关二进制文件，以使 `worker` 的版本校验通过且不产生 `vpn_agent_version_mismatch` 告警。将下方 `<release tag>` 替换为 GitHub Releases 中列出的对应标签（即 `v` 加 CalVer 版本号 `YYYY.M.MICRO`）。
@@ -542,7 +567,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### 在网关上安装代理与 systemd 服务
 
-1. 将上述步骤产出的二进制文件安装到网关主机，并确认其编译版本号：
+1. 若从源码构建，请将上述步骤产出的二进制文件安装到网关主机，并确认其编译版本号。经过验证的发行版二进制文件已在上面的下载步骤中安装：
 
    ```sh
    # 若直接在网关的仓库检出目录中构建：
@@ -833,4 +858,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: bb9c48f45b43201f4f5b1c4f1142f1d36ba678c336577782da01bdd51e325045)
+[//]: # (dopusk-en-source: da2593333816bbc910436c9e319b85bc7ae76d7c3b362917ba041aad6a9fe111)

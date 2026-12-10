@@ -2,7 +2,9 @@
 
 Standalone WireGuard, AmneziaWG and OpenVPN gateway agent for dopusk. For gateway installation, certificates, systemd unit, configuration, version verification, and first sync, see [Connecting a VPN gateway](../../docs/ADMIN.md#connecting-a-vpn-gateway) and [ADR-0011](../../docs/adr/0011-vpn-agent-on-gateway.md).
 
-## Reproducible build from a release checkout
+Linux x64 and arm64 binaries for glibc, checksums and provenance are provided with releases. Follow the [download and verification procedure](../../docs/ADMIN.md#download-and-verify-dopusk-vpn-agent) before installation.
+
+## Build from a release checkout
 
 Check out the release tag that matches the `dopusk` worker image (`vYYYY.M.MICRO`), install frozen dependencies, and build the standalone binary:
 
