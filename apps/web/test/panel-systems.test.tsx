@@ -137,6 +137,7 @@ describe("panel systems on the Systems screen", () => {
                 url: "https://vpn.example.com",
                 certificate: "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----",
                 notes: "first\nsecond",
+                display: "https://vpn.example.com/line\u2028separator",
               },
             }),
           ],
@@ -148,6 +149,8 @@ describe("panel systems on the Systems screen", () => {
     expect(row.textContent).toContain("https://vpn.example.com");
     expect(row.textContent).not.toContain("BEGIN CERTIFICATE");
     expect(row.textContent).not.toContain("first");
+    expect(row.textContent).not.toContain("separator");
+    expect(row.querySelector('[title*="separator"]')).toBeNull();
   });
   it("submits one credential file name and no field that could carry a secret", async () => {
     const stub = stubWizard({ ok: true, secrets: { tokenEnv: "found" } });

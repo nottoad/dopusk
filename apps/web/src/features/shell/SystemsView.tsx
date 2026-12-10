@@ -71,7 +71,11 @@ function formatSafeConnection(connection: Record<string, unknown>): string {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(connection)) {
     if (SECRET_KEY_RE.test(key)) continue;
-    if (typeof value !== "string" || [...value].some((char) => char.charCodeAt(0) < 32)) continue;
+    if (
+      typeof value !== "string" ||
+      [...value].some((char) => char.charCodeAt(0) < 32 || char === "\u2028" || char === "\u2029")
+    )
+      continue;
     const text = value.trim();
     if (!text || text.length > 80 || /-----BEGIN |-----END /i.test(text)) continue;
     if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) {
@@ -278,14 +282,19 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
           source === "panel" ? (
             <button
               type="button"
-              className="b cut row-link"
+              className="b cut row-link systems-summary-name"
               title={name}
               onClick={() => setWizard({ system: panel })}
             >
               {name}
             </button>
           ) : (
-            <Link to="/systems/$code" params={{ code }} className="b cut row-link" title={name}>
+            <Link
+              to="/systems/$code"
+              params={{ code }}
+              className="b cut row-link systems-summary-name"
+              title={name}
+            >
               {name}
             </Link>
           );
@@ -303,19 +312,15 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
                   size={32}
                 />
               )}
-              <div className="col flex-1 min-w-0">
+              <div className="flex flex-1 min-w-0 items-baseline gap-ui-8">
                 {nameLink}
-                <span className="row gap-ui-8 sm mu min-w-0">
-                  <Tag>
-                    {t(
-                      source === "panel"
-                        ? "panelSystems.source.panel"
-                        : "panelSystems.source.config",
-                    )}
-                  </Tag>
-                  <span className="mono cut" title={conn || type}>
-                    {conn || type}
-                  </span>
+                <Tag>
+                  {t(
+                    source === "panel" ? "panelSystems.source.panel" : "panelSystems.source.config",
+                  )}
+                </Tag>
+                <span className="sm mu mono cut flex-1" title={conn || type}>
+                  {conn || type}
                 </span>
               </div>
             </div>
@@ -585,7 +590,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
             />
           ) : (
             <div className="tbl-scroll">
-              <table className="tbl">
+              <table className="tbl systems-table">
                 <thead>
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id}>
