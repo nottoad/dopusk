@@ -492,15 +492,18 @@ describe("GitLab connector", () => {
     const target = stub.state.users.get(101);
     if (!target) throw new Error("Missing test user");
     target.bot = false;
-    const fetchWithBadPage: typeof fetch = async (input, init) => {
-      const response = await fetch(input, init);
-      if (String(input).includes("/groups/platform/members?") && response.ok) {
-        const headers = new Headers(response.headers);
-        headers.set("x-next-page", "invalid");
-        return new Response(response.body, { status: response.status, headers });
-      }
-      return response;
-    };
+    const fetchWithBadPage: typeof fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        const response = await fetch(input, init);
+        if (String(input).includes("/groups/platform/members?") && response.ok) {
+          const headers = new Headers(response.headers);
+          headers.set("x-next-page", "invalid");
+          return new Response(response.body, { status: response.status, headers });
+        }
+        return response;
+      },
+      { preconnect: fetch.preconnect },
+    );
     const connector = createGitLabConnector(
       { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
       { perPage: 1, fetch: fetchWithBadPage },
