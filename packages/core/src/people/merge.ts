@@ -23,8 +23,8 @@ export interface MergePersonOptions {
   // Connector schemas by system code: a merge refuses a grant of the source in a system whose
   // connector derives the account from the person.
   connectorSchemas: ConnectorSchemaMap;
-  // Code of the sign-in system from `auth.identitySystem`.
-  identitySystem: string;
+  // Codes of all configured sign-in systems.
+  signInSystems: readonly string[];
   clock?: Clock;
   correlationId?: string;
   logger?: AuditLogger;
@@ -98,9 +98,9 @@ async function evaluate(
   actor: UserActor,
   target: MergePerson,
   source: MergePerson,
-  options: Pick<MergePersonOptions, "connectorSchemas" | "identitySystem">,
+  options: Pick<MergePersonOptions, "connectorSchemas" | "signInSystems">,
 ): Promise<MergeEvaluation> {
-  const { connectorSchemas, identitySystem } = options;
+  const { connectorSchemas, signInSystems } = options;
   const targetId = target.id;
   const sourceId = source.id;
   const blockers: PersonMergeBlocker[] = [];
@@ -296,7 +296,7 @@ async function evaluate(
     .innerJoin("person", "person.id", "external_account.person_id")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select("external_account.id")
-    .where("target_system.code", "=", identitySystem)
+    .where("target_system.code", "in", [...signInSystems])
     .where("external_account.person_id", "in", [targetId, sourceId])
     .where((eb) =>
       eb.and([
@@ -488,20 +488,19 @@ async function resolveKeptEmail(
   return null;
 }
 
-// The identity account that will belong to the kept person and whose sign-in trust rests on the
-// address of its current holder. Read before any row moves so `synced_email` follows A's address.
-async function trustedIdentityLink(
+// Read trusted sign-in links before row moves so each mark follows the kept address.
+async function trustedIdentityLinks(
   trx: Transaction<DB>,
-  identitySystem: string,
+  signInSystems: readonly string[],
   targetId: string,
   sourceId: string,
-): Promise<{ id: string; synced_email: string | null } | undefined> {
+): Promise<{ id: string; synced_email: string | null }[]> {
   return trx
     .selectFrom("external_account")
     .innerJoin("person", "person.id", "external_account.person_id")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select(["external_account.id", "external_account.synced_email"])
-    .where("target_system.code", "=", identitySystem)
+    .where("target_system.code", "in", [...signInSystems])
     .where("external_account.person_id", "in", [targetId, sourceId])
     .where((eb) =>
       addressKeepsIdentityLinkTrusted(eb, {
@@ -509,7 +508,7 @@ async function trustedIdentityLink(
         email: sql.ref("person.email"),
       }),
     )
-    .executeTakeFirst();
+    .execute();
 }
 
 export async function previewPersonMerge(
@@ -572,7 +571,7 @@ export async function mergePersons(
           blockers,
         });
       }
-      const link = await trustedIdentityLink(trx, options.identitySystem, target.id, source.id);
+      const links = await trustedIdentityLinks(trx, options.signInSystems, target.id, source.id);
       const moved = await moveRows(trx, target, source, clock.now());
 
       const profile: Partial<Record<ProfileField, string>> = {};
@@ -592,12 +591,14 @@ export async function mergePersons(
       }
 
       // The kept person now holds another address than the one the link was trusted with.
-      if (link && keptEmail !== null && keptEmail !== link.synced_email) {
-        await trx
-          .updateTable("external_account")
-          .set({ synced_email: keptEmail })
-          .where("id", "=", link.id)
-          .execute();
+      for (const link of links) {
+        if (keptEmail !== null && keptEmail !== link.synced_email) {
+          await trx
+            .updateTable("external_account")
+            .set({ synced_email: keptEmail })
+            .where("id", "=", link.id)
+            .execute();
+        }
       }
 
       const receipt = await record({
