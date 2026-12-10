@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { verifyAgentAssets } from "./agent-assets";
 
 interface Asset {
+  id: number;
   name: string;
   size: number;
   digest: string | null;
@@ -18,16 +19,29 @@ interface Release {
   body: string | null;
 }
 
-export function missingAssets(
+export function planAssets(
   directory: string,
   names: readonly string[],
   remote: Asset[],
-): string[] {
+  allowStarter = false,
+): { missing: string[]; starters: number[] } {
   if (new Set(remote.map((asset) => asset.name)).size !== remote.length) {
     throw new Error("Duplicate remote asset");
   }
+  const starters: number[] = [];
   for (const asset of remote) {
     if (!names.includes(asset.name)) throw new Error(`Unexpected remote asset: ${asset.name}`);
+    if (
+      allowStarter &&
+      asset.state === "starter" &&
+      asset.size === 0 &&
+      asset.digest === null &&
+      Number.isSafeInteger(asset.id) &&
+      asset.id > 0
+    ) {
+      starters.push(asset.id);
+      continue;
+    }
     const path = join(directory, asset.name);
     const digest = createHash("sha256").update(readFileSync(path)).digest("hex");
     if (
@@ -38,7 +52,12 @@ export function missingAssets(
       throw new Error(`Remote asset differs: ${asset.name}`);
     }
   }
-  return names.filter((name) => !remote.some((asset) => asset.name === name));
+  return {
+    missing: names.filter(
+      (name) => !remote.some((asset) => asset.name === name && asset.state === "uploaded"),
+    ),
+    starters,
+  };
 }
 
 function gh(...args: string[]): string {
@@ -98,10 +117,11 @@ function main(): void {
   if (release.draft && !release.body?.includes(marker))
     throw new Error("Draft belongs to another run");
   const assets = () => pages<Asset>(`repos/${repo}/releases/${release.id}/assets?per_page=100`);
-  const missing = missingAssets(directory, names, assets());
+  const { missing, starters } = planAssets(directory, names, assets(), release.draft);
   if (!release.draft && missing.length) throw new Error("Published release is incomplete");
+  for (const id of starters) gh("api", "--method", "DELETE", `repos/${repo}/releases/assets/${id}`);
   for (const name of missing) gh("release", "upload", tag, join(directory, name), "--repo", repo);
-  if (missingAssets(directory, names, assets()).length)
+  if (planAssets(directory, names, assets()).missing.length)
     throw new Error("Release assets are incomplete");
   if (release.draft)
     gh("release", "edit", tag, "--repo", repo, "--draft=false", `--latest=${latest}`);

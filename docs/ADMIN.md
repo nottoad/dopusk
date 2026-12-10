@@ -537,7 +537,7 @@ The Helm chart rejects `type: vpn` in `systems`.
 
 ### Download and verify `dopusk-vpn-agent`
 
-Choose the release matching the worker and the gateway architecture (`x64` or `arm64`). Releases provide Linux binaries for glibc. Run the following in an empty directory with Git, GitHub CLI and `sha256sum` installed; replace the example version and architecture. The annotated tag identifies the expected commit.
+Choose the release matching the worker and the gateway architecture (`x64` or `arm64`). Releases provide Linux binaries for glibc. Run the following in an empty directory with Git, GitHub CLI and `sha256sum` installed; replace the example version and architecture. Authenticate GitHub CLI first with `gh auth login` or a `GH_TOKEN` provided securely. The annotated tag identifies the expected commit.
 
 ```sh
 set -eu

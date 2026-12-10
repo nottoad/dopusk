@@ -46,7 +46,7 @@ const artifacts = [
   `  --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/release.yml`,
   "```",
   "",
-  "Download and verify the VPN agent as described in the [administrator guide](https://github.com/nottoad/dopusk/blob/main/docs/ADMIN.md#download-and-verify-dopusk-vpn-agent):",
+  "Authenticate GitHub CLI with `gh auth login` or a securely supplied `GH_TOKEN`, then download and verify the VPN agent as described in the [administrator guide](https://github.com/nottoad/dopusk/blob/main/docs/ADMIN.md#download-and-verify-dopusk-vpn-agent):",
   "",
   "```sh",
   "set -eu",

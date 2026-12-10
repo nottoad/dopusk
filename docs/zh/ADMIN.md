@@ -469,7 +469,7 @@ jwt:
 
 ### 下载并验证 `dopusk-vpn-agent`
 
-选择与 worker 相同的发行版本和网关架构（`x64` 或 `arm64`）。发行版提供适用于 glibc 的 Linux 二进制文件。在安装了 Git、GitHub CLI 和 `sha256sum` 的空目录中运行以下命令，替换版本和架构。附注标签确定预期的提交。
+选择与 worker 相同的发行版本和网关架构（`x64` 或 `arm64`）。发行版提供适用于 glibc 的 Linux 二进制文件。在安装了 Git、GitHub CLI 和 `sha256sum` 的空目录中运行以下命令，替换版本和架构。先通过 `gh auth login` 或安全提供的 `GH_TOKEN` 登录 GitHub CLI。附注标签确定预期的提交。
 
 ```sh
 set -eu
@@ -858,4 +858,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: da2593333816bbc910436c9e319b85bc7ae76d7c3b362917ba041aad6a9fe111)
+[//]: # (dopusk-en-source: 571b28d471f69d41856918b2d8c2b3245d38f847860dd86fb181247bf212e618)

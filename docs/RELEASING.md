@@ -108,7 +108,7 @@ Supported series: the latest release. A fix to a past series is the maintainer's
   - the tag step accepts a tag that already points at the same commit and refuses one that points elsewhere;
   - the image is tagged again with the same digest;
   - the chart is packaged and pushed again under the same version.
-  - a draft from the same run is resumed using the retained bytes; matching assets are reused and mismatched or unexpected assets stop publication.
+  - a draft from the same run is resumed using the retained bytes; matching assets are reused, empty `starter` records left by failed uploads are removed and retried, and mismatched or unexpected assets stop publication.
 - A version taken by a tag without a published release is not reused: the next run takes the next `MICRO`. A gap in the numbers is fine.
 
 ## The site
