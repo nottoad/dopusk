@@ -1150,11 +1150,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   private async fetchAllPages<TSchema extends z.ZodType>(
     basePath: string,
     itemSchema: TSchema,
-    options: {
-      notFoundReason?: ConnectorErrorReason;
-      objectLabel?: string;
-      strictPagination?: boolean;
-    } = {},
+    options: { notFoundReason?: ConnectorErrorReason; objectLabel?: string } = {},
   ): Promise<z.output<TSchema>[]> {
     const items: z.output<TSchema>[] = [];
     const listSchema = z.array(itemSchema);
@@ -1185,9 +1181,6 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
         }
         const nextPage = Number(nextRaw);
         if (!Number.isInteger(nextPage) || nextPage <= page) {
-          if (options.strictPagination) {
-            throw new ConnectorError("permanent", "unknown", "GitLab returned invalid pagination");
-          }
           break;
         }
         page = nextPage;
@@ -1228,6 +1221,80 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return parsed.data;
   }
 
+  private async fetchCompleteGroupMembers(
+    group: string,
+  ): Promise<z.output<typeof gitlabMemberSchema>[]> {
+    const members: z.output<typeof gitlabMemberSchema>[] = [];
+    const ids = new Set<number>();
+    let total: number | undefined;
+    let totalPages: number | undefined;
+    let hasTotalOnEveryPage = true;
+    let hasPageProofOnEveryPage = true;
+    let page = 1;
+    while (true) {
+      const response = await this.rawRequest(
+        "GET",
+        `/groups/${group}/members?per_page=${this.perPage}&page=${page}`,
+      );
+      const pageItems = this.parseJson(
+        response.bodyText,
+        z.array(gitlabMemberSchema),
+        "GET group members",
+      );
+      for (const member of pageItems) {
+        if (ids.has(member.id)) throw new Error("Duplicate group member");
+        ids.add(member.id);
+        members.push(member);
+      }
+      for (const [header, previous] of [
+        ["x-total", total],
+        ["x-total-pages", totalPages],
+      ] as const) {
+        const value = response.headers.get(header);
+        if (value === null || value.trim() === "") continue;
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+          throw new Error("Invalid pagination total");
+        const parsed = Number(value);
+        if (previous !== undefined && previous !== parsed)
+          throw new Error("Inconsistent pagination total");
+        if (header === "x-total") total = parsed;
+        else totalPages = parsed;
+      }
+      const next = response.headers.get("x-next-page");
+      hasTotalOnEveryPage &&= Boolean(response.headers.get("x-total")?.trim());
+      hasPageProofOnEveryPage &&=
+        Boolean(response.headers.get("x-total-pages")?.trim()) && next !== null;
+      if (next !== null && next.trim() !== "") {
+        if (
+          next.trim() !== String(page + 1) ||
+          pageItems.length === 0 ||
+          (total !== undefined && members.length >= total) ||
+          (totalPages !== undefined && page >= totalPages)
+        ) {
+          throw new Error("Invalid next page");
+        }
+        page += 1;
+        continue;
+      }
+      if (next === null && total === undefined) throw new Error("Unverifiable pagination");
+      if (total !== undefined && members.length > total) throw new Error("Invalid member count");
+      if (next === null && pageItems.length === this.perPage && members.length < (total ?? 0)) {
+        page += 1;
+        continue;
+      }
+      if (total !== undefined && total !== members.length)
+        throw new Error("Incomplete member count");
+      if (totalPages !== undefined && totalPages !== page) throw new Error("Incomplete page count");
+      if (
+        !(hasTotalOnEveryPage && total !== undefined) &&
+        !(hasPageProofOnEveryPage && totalPages !== undefined && next === "")
+      ) {
+        throw new Error("Unverifiable pagination");
+      }
+      return members;
+    }
+  }
+
   private async isLastRootGroupOwner(group: string, userId: string): Promise<boolean> {
     try {
       if (/^\d+$/.test(group)) {
@@ -1239,9 +1306,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
         );
         if (String(resolved.id) !== group || resolved.full_path.includes("/")) return false;
       }
-      const members = await this.fetchAllPages(`/groups/${group}/members`, gitlabMemberSchema, {
-        strictPagination: true,
-      });
+      const members = await this.fetchCompleteGroupMembers(group);
       if (!members.some((member) => String(member.id) === userId && member.access_level === 50)) {
         return false;
       }

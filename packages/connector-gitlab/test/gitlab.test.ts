@@ -480,46 +480,109 @@ describe("GitLab connector", () => {
     });
   });
 
-  it("retains the denial when pagination headers cannot identify the next page", async () => {
-    const stub = makeStub({
-      groupMembers: {
-        platform: [
-          { userId: 101, level: 50, expiresAt: null },
-          { userId: 102, level: 50, expiresAt: null },
-        ],
-      },
+  for (const badHeaders of ["invalid", "skip", "early", "missing", "wrong-total"] as const) {
+    it(`retains the denial for incomplete pagination: ${badHeaders}`, async () => {
+      const stub = makeStub({
+        groupMembers: {
+          platform: [
+            { userId: 101, level: 50, expiresAt: null },
+            ...(badHeaders === "missing" || badHeaders === "wrong-total"
+              ? []
+              : [{ userId: 102, level: 50, expiresAt: null }]),
+          ],
+        },
+      });
+      const target = stub.state.users.get(101);
+      if (!target) throw new Error("Missing test user");
+      target.bot = false;
+      const fetchWithBadPage: typeof fetch = Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const response = await fetch(input, init);
+          if (String(input).includes("/groups/platform/members?") && response.ok) {
+            const headers = new Headers(response.headers);
+            if (badHeaders === "missing") {
+              headers.delete("x-next-page");
+              headers.delete("x-total");
+              headers.delete("x-total-pages");
+            } else if (badHeaders === "wrong-total") {
+              headers.set("x-total", "3");
+            } else if (new URL(String(input)).searchParams.get("page") === "1") {
+              headers.set(
+                "x-next-page",
+                badHeaders === "skip" ? "3" : badHeaders === "early" ? "" : "invalid",
+              );
+            }
+            return new Response(response.body, { status: response.status, headers });
+          }
+          return response;
+        },
+        { preconnect: fetch.preconnect },
+      );
+      const connector = createGitLabConnector(
+        { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
+        { perPage: 1, fetch: fetchWithBadPage },
+      );
+      stub.queueFault({
+        method: "DELETE",
+        pathPrefix: "/api/v4/groups/platform/members/101",
+        status: 403,
+      });
+      await expect(
+        connector.revoke(
+          { externalId: "101", login: "alice" },
+          { object: "group:platform", level: "maintainer" },
+        ),
+      ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
     });
-    const target = stub.state.users.get(101);
-    if (!target) throw new Error("Missing test user");
-    target.bot = false;
-    const fetchWithBadPage: typeof fetch = Object.assign(
-      async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-        const response = await fetch(input, init);
-        if (String(input).includes("/groups/platform/members?") && response.ok) {
-          const headers = new Headers(response.headers);
-          headers.set("x-next-page", "invalid");
-          return new Response(response.body, { status: response.status, headers });
-        }
-        return response;
-      },
-      { preconnect: fetch.preconnect },
-    );
-    const connector = createGitLabConnector(
-      { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
-      { perPage: 1, fetch: fetchWithBadPage },
-    );
-    stub.queueFault({
-      method: "DELETE",
-      pathPrefix: "/api/v4/groups/platform/members/101",
-      status: 403,
+  }
+
+  for (const proof of ["total", "pages"] as const) {
+    it(`accepts a complete member list proved by ${proof}`, async () => {
+      const stub = makeStub({
+        groupMembers: {
+          platform: [
+            { userId: 101, level: 50, expiresAt: null },
+            { userId: 102, level: 30, expiresAt: null },
+          ],
+        },
+      });
+      const target = stub.state.users.get(101);
+      if (!target) throw new Error("Missing test user");
+      target.bot = false;
+      const fetchWithProof: typeof fetch = Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const response = await fetch(input, init);
+          if (String(input).includes("/groups/platform/members?") && response.ok) {
+            const headers = new Headers(response.headers);
+            if (proof === "total") {
+              headers.delete("x-next-page");
+              headers.delete("x-total-pages");
+            } else {
+              headers.delete("x-total");
+            }
+            return new Response(response.body, { status: response.status, headers });
+          }
+          return response;
+        },
+        { preconnect: fetch.preconnect },
+      );
+      const connector = createGitLabConnector(
+        { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
+        { perPage: 1, fetch: fetchWithProof },
+      );
+      stub.queueFault({
+        method: "DELETE",
+        pathPrefix: "/api/v4/groups/platform/members/101",
+        status: 403,
+      });
+      await expect(
+        connector.revoke(
+          { externalId: "101", login: "alice" },
+          { object: "group:platform", level: "maintainer" },
+        ),
+      ).rejects.toMatchObject({ kind: "permanent", reason: "last_group_owner" });
     });
-    await expect(
-      connector.revoke(
-        { externalId: "101", login: "alice" },
-        { object: "group:platform", level: "maintainer" },
-      ),
-    ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
-  });
+  }
 
   it("limits diagnosis to denied membership mutations and verifies owner identities", async () => {
     const stub = makeStub({
@@ -586,6 +649,89 @@ describe("GitLab connector", () => {
       status: 403,
     });
     await expect(connector.revoke(account, ref)).rejects.toMatchObject({ reason: "system_denied" });
+  });
+
+  it("diagnoses a denied PUT after a membership creation conflict", async () => {
+    const stub = makeStub({
+      groupMembers: { platform: [{ userId: 101, level: 50, expiresAt: null }] },
+    });
+    const target = stub.state.users.get(101);
+    if (!target) throw new Error("Missing test user");
+    target.bot = false;
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+    stub.queueFault({
+      method: "GET",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 404,
+    });
+    stub.queueFault({ method: "POST", pathPrefix: "/api/v4/groups/platform/members", status: 409 });
+    stub.queueFault({
+      method: "PUT",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(
+      connector.grant(
+        { externalId: "101", login: "alice" },
+        { object: "group:platform", level: "maintainer" },
+      ),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "last_group_owner" });
+  });
+
+  it("does not diagnose mismatched target or group identities or numeric projects", async () => {
+    const stub = makeStub({
+      groupMembers: { platform: [{ userId: 101, level: 50, expiresAt: null }] },
+      projectMembers: { "platform/api": [{ userId: 101, level: 50, expiresAt: null }] },
+    });
+    const target = stub.state.users.get(101);
+    if (!target) throw new Error("Missing test user");
+    target.bot = false;
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+    const account = { externalId: "101", login: "alice" };
+    const revoke = (object: string) => connector.revoke(account, { object, level: "maintainer" });
+    stub.queueFault({
+      method: "GET",
+      pathPrefix: "/api/v4/users/101",
+      status: 200,
+      body: { id: 102, username: "bob", name: "Bob", state: "active", bot: false },
+    });
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(revoke("group:platform")).rejects.toMatchObject({ reason: "system_denied" });
+    expect(stub.requests.filter((r) => r.path === "/api/v4/groups/platform/members")).toHaveLength(
+      0,
+    );
+    stub.clearRequests();
+    stub.queueFault({
+      method: "GET",
+      pathPrefix: "/api/v4/groups/10",
+      status: 200,
+      body: { id: 11, name: "Platform", full_path: "platform" },
+    });
+    stub.queueFault({ method: "DELETE", pathPrefix: "/api/v4/groups/10/members/101", status: 403 });
+    await expect(revoke("group:10")).rejects.toMatchObject({ reason: "system_denied" });
+    expect(stub.requests.filter((r) => r.path === "/api/v4/groups/10/members")).toHaveLength(0);
+    stub.clearRequests();
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/projects/20/members/101",
+      status: 403,
+    });
+    await expect(revoke("project:20")).rejects.toMatchObject({ reason: "system_denied" });
+    expect(
+      stub.requests.filter(
+        (r) => r.path === "/api/v4/groups/20" || r.path === "/api/v4/groups/20/members",
+      ),
+    ).toHaveLength(0);
   });
 
   it("marks a rejected token (401) as GitLabSecretRejectedError while 403 stays a plain denial", async () => {
