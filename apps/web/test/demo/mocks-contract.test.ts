@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
 import {
+  AUDIT_OBJECT_TYPES,
   adminAgentCredentialsListResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
@@ -331,62 +332,94 @@ describe("browser mocks shipped in the demo", () => {
     ];
     const referenceIds = new Set<number>();
     const referencePairs = new Set<string>();
+    const countsBySource = new Map<string, number>();
+    const countsByKind = new Map<string, number>();
+    const nonReferences: Readonly<Record<string, string>> = {
+      id: "Primary identifier of the containing record, rather than a link",
+      externalId: "Opaque identifier in an external system",
+    };
+    const idKinds: Readonly<Record<string, string>> = {
+      accountId: "account",
+      actorId: "actor",
+      appId: "application",
+      campaignId: "campaign",
+      entitlementId: "entitlement",
+      grantId: "grant",
+      installationId: "installation",
+      personId: "person",
+      runId: "reconciliation run",
+      systemId: "system",
+    };
     const positiveId = (value: unknown): number | undefined => {
       const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
       return typeof number === "number" && Number.isInteger(number) && number > 0
         ? number
         : undefined;
     };
-    const collectReferences = (value: unknown): void => {
+    const numericId = (value: unknown): number | undefined => {
+      const number =
+        typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : value;
+      return typeof number === "number" && Number.isFinite(number) ? number : undefined;
+    };
+    const collectReferences = (value: unknown, source: string): void => {
       if (Array.isArray(value)) {
-        value.forEach(collectReferences);
+        value.forEach((entry) => {
+          collectReferences(entry, source);
+        });
       } else if (value !== null && typeof value === "object") {
         const record = Object.fromEntries(Object.entries(value));
-        if (record.action === "request.archived") return;
-        if (
-          (record.objectType === "request" || record.objectType === "request_item") &&
-          positiveId(record.objectId) !== undefined
-        ) {
-          const id = positiveId(record.objectId);
-          if (id !== undefined) referenceIds.add(id);
-        }
-        const requestId = positiveId(
-          record.requestId ?? record.pendingExtensionRequestId ?? record.pendingLevelRequestId,
-        );
-        const itemId = positiveId(
-          record.requestItemId ??
-            record.itemId ??
-            record.pendingExtensionItemId ??
-            record.pendingLevelItemId,
-        );
-        if (requestId !== undefined && itemId !== undefined)
-          referencePairs.add(`${requestId}:${itemId}`);
         for (const [key, nested] of Object.entries(record)) {
-          if (
-            /^(requestId|requestItemId|itemId|pending(?:Extension|Level)(?:Request|Item)Id)$/.test(
-              key,
-            )
-          ) {
-            const id = positiveId(nested);
-            if (id !== undefined) referenceIds.add(id);
+          if (/^(id|.*Id|.*Ids)$/.test(key)) {
+            const ids = (Array.isArray(nested) ? nested : [nested])
+              .map(numericId)
+              .filter((id): id is number => id !== undefined);
+            if (ids.length > 0 && !nonReferences[key]) {
+              const kind = /requestids?$/i.test(key)
+                ? "request"
+                : /itemids?$/i.test(key)
+                  ? "request_item"
+                  : key === "objectId" &&
+                      typeof record.objectType === "string" &&
+                      AUDIT_OBJECT_TYPES.some((objectType) => objectType === record.objectType)
+                    ? record.objectType
+                    : idKinds[key.endsWith("Ids") ? key.slice(0, -1) : key];
+              expect(kind, `Unclassified ID key ${source}:${key}`).toBeDefined();
+              if (kind) {
+                countsBySource.set(source, (countsBySource.get(source) ?? 0) + ids.length);
+                countsByKind.set(kind, (countsByKind.get(kind) ?? 0) + ids.length);
+                if (kind === "request" || kind === "request_item") {
+                  for (const id of ids) referenceIds.add(id);
+                }
+              }
+            }
           }
-          collectReferences(nested);
+          if (key === "requestId" || key.endsWith("RequestId")) {
+            const prefix = key === "requestId" ? "" : key.slice(0, -"RequestId".length);
+            const requestId = positiveId(nested);
+            const itemKeys = prefix ? [`${prefix}ItemId`] : ["itemId", "requestItemId"];
+            for (const itemKey of itemKeys) {
+              const itemId = positiveId(record[itemKey]);
+              if (requestId !== undefined && itemId !== undefined)
+                referencePairs.add(`${requestId}:${itemId}`);
+            }
+          }
+          collectReferences(nested, source);
         }
       }
     };
-    collectReferences(approvals);
+    collectReferences(approvals, "approvals");
     const paths = await routePaths();
     for (const [key, path] of Object.entries(paths) as [GetRouteKey, string][]) {
       if (key === "requests.get" || key === "requests.list" || !GET_SCHEMAS[key]) continue;
       const response = await call(path);
       expect(response.status, path).toBe(200);
-      collectReferences(response.body);
+      collectReferences(response.body, key);
     }
     for (const persona of DEMO_PERSONAS) {
       chooseDemoPersona(persona, "en");
       const response = await call("/api/grants/mine");
       expect(response.status).toBe(200);
-      collectReferences(response.body);
+      collectReferences(response.body, `grants:${persona}`);
     }
     chooseDemoPersona("admin", "en");
     const people = peopleListResponseSchema.parse((await call("/api/people?limit=100")).body);
@@ -394,17 +427,40 @@ describe("browser mocks shipped in the demo", () => {
     for (const person of people.items) {
       const response = await call(`/api/people/${person.id}`);
       expect(response.status, `person ${person.id}`).toBe(200);
-      collectReferences(response.body);
+      collectReferences(response.body, "people");
     }
     const audit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
     expect(audit.nextCursor).toBeFalsy();
-    collectReferences(audit);
+    collectReferences(audit, "audit");
     for (const event of audit.items) {
-      if (event.action === "request.archived") continue;
       const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);
       if (match?.[1]) referenceIds.add(Number(match[1]));
     }
 
+    for (const source of [
+      "approvals",
+      "approvals.list",
+      "approvals.decided",
+      "audit",
+      "audit.list",
+      "catalog.list",
+      "drift.list",
+      "entitlements.holders",
+      "grants.mine",
+      "people",
+      "people.get",
+      "adminSystems.list",
+      "import.membersPreview",
+      "recertificationTasks.list",
+      "recertificationCampaigns.list",
+      "ssh.list",
+      "vpn.personDevices",
+    ])
+      expect(countsBySource.get(source), source).toBeGreaterThan(0);
+    for (const persona of DEMO_PERSONAS)
+      expect(countsBySource.get(`grants:${persona}`)).toBeGreaterThan(0);
+    expect(countsByKind.get("request")).toBeGreaterThan(0);
+    expect(countsByKind.get("request_item")).toBeGreaterThan(0);
     const seedList = requestsListResponseSchema.parse(
       (await call("/api/requests?scope=all&limit=100")).body,
     );
@@ -443,6 +499,8 @@ describe("browser mocks shipped in the demo", () => {
       "218:504:author",
       "218:504:item",
       "221:505:item",
+      "215:215:item",
+      "214:214:item",
     ]);
     expect(approvalMismatches.filter((mismatch) => !preExistingMismatches.has(mismatch))).toEqual(
       [],
