@@ -1224,75 +1224,30 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   private async fetchCompleteGroupMembers(
     group: string,
   ): Promise<z.output<typeof gitlabMemberSchema>[]> {
-    const members: z.output<typeof gitlabMemberSchema>[] = [];
-    const ids = new Set<number>();
-    let total: number | undefined;
-    let totalPages: number | undefined;
-    let hasTotalOnEveryPage = true;
-    let hasPageProofOnEveryPage = true;
-    let page = 1;
-    while (true) {
-      const response = await this.rawRequest(
-        "GET",
-        `/groups/${group}/members?per_page=${this.perPage}&page=${page}`,
-      );
-      const pageItems = this.parseJson(
-        response.bodyText,
-        z.array(gitlabMemberSchema),
-        "GET group members",
-      );
-      for (const member of pageItems) {
-        if (ids.has(member.id)) throw new Error("Duplicate group member");
-        ids.add(member.id);
-        members.push(member);
-      }
-      for (const [header, previous] of [
-        ["x-total", total],
-        ["x-total-pages", totalPages],
-      ] as const) {
-        const value = response.headers.get(header);
-        if (value === null || value.trim() === "") continue;
-        if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-          throw new Error("Invalid pagination total");
-        const parsed = Number(value);
-        if (previous !== undefined && previous !== parsed)
-          throw new Error("Inconsistent pagination total");
-        if (header === "x-total") total = parsed;
-        else totalPages = parsed;
-      }
-      const next = response.headers.get("x-next-page");
-      hasTotalOnEveryPage &&= Boolean(response.headers.get("x-total")?.trim());
-      hasPageProofOnEveryPage &&=
-        Boolean(response.headers.get("x-total-pages")?.trim()) && next !== null;
-      if (next !== null && next.trim() !== "") {
-        if (
-          next.trim() !== String(page + 1) ||
-          pageItems.length === 0 ||
-          (total !== undefined && members.length >= total) ||
-          (totalPages !== undefined && page >= totalPages)
-        ) {
-          throw new Error("Invalid next page");
-        }
-        page += 1;
-        continue;
-      }
-      if (next === null && total === undefined) throw new Error("Unverifiable pagination");
-      if (total !== undefined && members.length > total) throw new Error("Invalid member count");
-      if (next === null && pageItems.length === this.perPage && members.length < (total ?? 0)) {
-        page += 1;
-        continue;
-      }
-      if (total !== undefined && total !== members.length)
-        throw new Error("Incomplete member count");
-      if (totalPages !== undefined && totalPages !== page) throw new Error("Incomplete page count");
-      if (
-        !(hasTotalOnEveryPage && total !== undefined) &&
-        !(hasPageProofOnEveryPage && totalPages !== undefined && next === "")
-      ) {
-        throw new Error("Unverifiable pagination");
-      }
-      return members;
-    }
+    const response = await this.rawRequest("GET", `/groups/${group}/members?per_page=100&page=1`);
+    if (response.status !== 200) throw new Error("Invalid member list status");
+    const members = this.parseJson(
+      response.bodyText,
+      z.array(gitlabMemberSchema),
+      "GET group members",
+    );
+    const totalPages = response.headers.get("x-total-pages");
+    const total = response.headers.get("x-total");
+    const page = response.headers.get("x-page");
+    const next = response.headers.get("x-next-page");
+    const link = response.headers.get("link");
+    if (totalPages !== "1") throw new Error("Invalid page count");
+    if (total === null || !/^\d+$/.test(total) || !Number.isSafeInteger(Number(total)))
+      throw new Error("Invalid member count");
+    if (Number(total) !== members.length) throw new Error("Incomplete member count");
+    if (members.length > 100) throw new Error("Oversized member list");
+    if (page !== null && page !== "1") throw new Error("Invalid page");
+    if (next !== null && next.trim() !== "") throw new Error("Unexpected next page");
+    if (link !== null && /(?:^|;)\s*rel\s*=\s*(?:"[^"]*\bnext\b[^"]*"|next\b)/i.test(link))
+      throw new Error("Unexpected next link");
+    if (new Set(members.map((member) => member.id)).size !== members.length)
+      throw new Error("Duplicate group member");
+    return members;
   }
 
   private async isLastRootGroupOwner(group: string, userId: string): Promise<boolean> {

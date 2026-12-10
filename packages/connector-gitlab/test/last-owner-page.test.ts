@@ -1,0 +1,169 @@
+import { describe, expect, it } from "bun:test";
+import { createGitLabConnector } from "../src/index";
+
+const owner = { id: 101, username: "alice", access_level: 50 };
+type Page = { status: number; body: unknown; headers: Record<string, string> };
+
+async function diagnose(change: (page: Page) => void, reason = "system_denied"): Promise<void> {
+  const page: Page = {
+    status: 200,
+    body: [owner],
+    headers: { "x-total-pages": "1", "x-total": "1", "x-page": "1", "x-next-page": "" },
+  };
+  change(page);
+  const listRequests: string[] = [];
+  const stubFetch: typeof fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/v4/user") {
+        return Response.json({ id: 1, username: "admin", name: "Admin", state: "active" });
+      }
+      if (url.pathname === "/api/v4/users/101") {
+        return Response.json({
+          id: 101,
+          username: "alice",
+          name: "Alice",
+          state: "active",
+          bot: false,
+        });
+      }
+      if (url.pathname === "/api/v4/groups/platform/members/101" && init?.method === "DELETE") {
+        return Response.json({ message: "Forbidden" }, { status: 403 });
+      }
+      if (url.pathname === "/api/v4/groups/platform/members" && init?.method === "GET") {
+        listRequests.push(url.search);
+        return Response.json(page.body, { status: page.status, headers: page.headers });
+      }
+      throw new Error(`Unexpected request: ${init?.method} ${url.pathname}`);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const connector = createGitLabConnector(
+    { connection: { baseUrl: "https://git.example.test" }, secrets: { tokenEnv: "test-token" } },
+    { fetch: stubFetch, perPage: 1 },
+  );
+  await expect(
+    connector.revoke(
+      { externalId: "101", login: "alice" },
+      { object: "group:platform", level: "maintainer" },
+    ),
+  ).rejects.toMatchObject({ kind: "permanent", reason });
+  expect(listRequests).toEqual(["?per_page=100&page=1"]);
+}
+
+const noChange = () => {};
+
+describe("last owner diagnosis requires a complete single page", () => {
+  it("accepts one complete page", async () => diagnose(noChange, "last_group_owner"));
+
+  const cases: [string, (page: Page) => void][] = [
+    [
+      "list request fails",
+      (page) => {
+        page.status = 500;
+      },
+    ],
+    [
+      "status other than 200",
+      (page) => {
+        page.status = 201;
+      },
+    ],
+    [
+      "non-array body",
+      (page) => {
+        page.body = owner;
+      },
+    ],
+    [
+      "missing total pages",
+      (page) => {
+        delete page.headers["x-total-pages"];
+      },
+    ],
+    [
+      "more than one page",
+      (page) => {
+        page.headers["x-total-pages"] = "2";
+      },
+    ],
+    [
+      "missing total",
+      (page) => {
+        delete page.headers["x-total"];
+      },
+    ],
+    [
+      "fractional total",
+      (page) => {
+        page.headers["x-total"] = "1.5";
+      },
+    ],
+    [
+      "non-integer notation for total",
+      (page) => {
+        page.headers["x-total"] = "1e0";
+      },
+    ],
+    [
+      "negative total",
+      (page) => {
+        page.headers["x-total"] = "-1";
+      },
+    ],
+    [
+      "total differs from length",
+      (page) => {
+        page.headers["x-total"] = "2";
+      },
+    ],
+    [
+      "more than 100 members",
+      (page) => {
+        page.body = [
+          owner,
+          ...Array.from({ length: 100 }, (_, i) => ({
+            id: i + 200,
+            username: `user${i}`,
+            access_level: 30,
+          })),
+        ];
+        page.headers["x-total"] = "101";
+      },
+    ],
+    [
+      "wrong page",
+      (page) => {
+        page.headers["x-page"] = "2";
+      },
+    ],
+    [
+      "nonempty next page",
+      (page) => {
+        page.headers["x-next-page"] = "2";
+      },
+    ],
+    [
+      "next link",
+      (page) => {
+        page.headers.link = '<https://git.example.test/next>; rel="next"';
+      },
+    ],
+    [
+      "duplicate member IDs",
+      (page) => {
+        page.body = [owner, owner];
+        page.headers["x-total"] = "2";
+      },
+    ],
+  ];
+  for (const [name, change] of cases) {
+    it(`retains system_denied for ${name}`, async () => diagnose(change));
+  }
+  it("accepts omitted optional pagination headers", async () => {
+    await diagnose((page) => {
+      delete page.headers["x-page"];
+      delete page.headers["x-next-page"];
+    }, "last_group_owner");
+  });
+});
