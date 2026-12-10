@@ -19,6 +19,7 @@ import {
   importGroupsPreviewQueryOptions,
   setupStateQueryOptions,
 } from "../../services";
+import { supportsPeopleImport } from "../people-import/PeopleImportView";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { HelpPanel, StepActions, StepFrame } from "./SetupLayout";
@@ -110,6 +111,11 @@ function ImportRow({ system, inCatalog }: { system: AdminSystemSummary; inCatalo
           {t("setup.import.inCatalog", { count: formatNumber(inCatalog, locale) })}
         </span>
       </div>
+      {supportsPeopleImport(system.type) ? (
+        <Link to="/people/import/$system" params={{ system: system.code }} className="btn s">
+          {t("peopleImport.title")}
+        </Link>
+      ) : null}
       {!system.snapshotMissing && importable.length > 0 ? (
         <div className="setup-sys-act">
           <Link

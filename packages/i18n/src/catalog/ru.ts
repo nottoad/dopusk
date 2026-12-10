@@ -26,6 +26,7 @@ import { offboarding } from "./ru/offboarding";
 import { onboarding } from "./ru/onboarding";
 import { panelSystems } from "./ru/panelSystems";
 import { people } from "./ru/people";
+import { peopleImport } from "./ru/peopleImport";
 import { reason } from "./ru/reason";
 import { requestForm } from "./ru/requestForm";
 import { requests } from "./ru/requests";
@@ -68,6 +69,7 @@ export const ru = {
   ...offboarding,
   ...onboarding,
   ...people,
+  ...peopleImport,
   ...reason,
   ...requestForm,
   ...requests,
