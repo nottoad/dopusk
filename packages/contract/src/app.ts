@@ -190,6 +190,14 @@ import {
   importMembersApplyResponseSchema,
   importMembersPreviewQuerySchema,
   importMembersPreviewResponseSchema,
+  type PeopleImportApplyBody,
+  type PeopleImportApplyResponse,
+  type PeopleImportPreviewQuery,
+  type PeopleImportPreviewResponse,
+  peopleImportApplyBodySchema,
+  peopleImportApplyResponseSchema,
+  peopleImportPreviewQuerySchema,
+  peopleImportPreviewResponseSchema,
 } from "./schemas/import";
 import {
   type CreatePanelSystemBody,
@@ -743,6 +751,14 @@ export interface ContractHandlers {
   "import.groupsPreview": RouteHandler<
     HandlerBaseContext & { query: ImportGroupsPreviewQuery },
     ImportGroupsPreviewResponse
+  >;
+  "peopleImport.preview": RouteHandler<
+    HandlerBaseContext & { query: PeopleImportPreviewQuery },
+    PeopleImportPreviewResponse
+  >;
+  "peopleImport.apply": RouteHandler<
+    HandlerBaseContext & { body: PeopleImportApplyBody },
+    PeopleImportApplyResponse
   >;
   "import.groupsApply": RouteHandler<
     HandlerBaseContext & { body: ImportGroupsApplyBody },
@@ -1760,6 +1776,23 @@ function registerRoutes(
       ({ request, headers, params }) =>
         getHandler("adminPanelSystems.disable")({ request, headers, params }),
       { params: panelSystemIdParamsSchema, response: withErrors(200, panelSystemSchema) },
+    )
+    .get(
+      "/admin/people/import/preview",
+      ({ request, headers, query }) =>
+        getHandler("peopleImport.preview")({ request, headers, query }),
+      {
+        query: peopleImportPreviewQuerySchema,
+        response: withErrors(200, peopleImportPreviewResponseSchema),
+      },
+    )
+    .post(
+      "/admin/people/import/apply",
+      ({ request, headers, body }) => getHandler("peopleImport.apply")({ request, headers, body }),
+      {
+        body: peopleImportApplyBodySchema,
+        response: withErrors(200, peopleImportApplyResponseSchema),
+      },
     )
     .get(
       "/admin/catalog/import/preview",

@@ -219,6 +219,7 @@ export interface ExternalAccount {
   id: Generated<Int8>;
   login: string | null;
   person_id: Int8 | null;
+  person_imported_at: Timestamp | null;
   synced_email: string | null;
   system_id: Int8;
 }

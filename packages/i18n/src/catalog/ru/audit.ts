@@ -147,6 +147,7 @@ export const audit = {
   "audit.action.personReactivated": "Сотрудник восстановлен",
   "audit.action.personUpdated": "Данные сотрудника изменены",
   "audit.action.personMerged": "Сотрудник объединён",
+  "audit.action.personImported": "Сотрудник импортирован",
   "audit.action.driftEnforceEnqueued": "Приведение запущено",
   "audit.action.driftEnforceSkipped": "Приведение пропущено",
   "audit.action.driftResolved": "Расхождение закрыто",

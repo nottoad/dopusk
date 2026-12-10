@@ -216,7 +216,7 @@ export function isUserBanned(
 }
 
 // Whether an imported identity link is trusted through its holder's address (`null` or equal to
-// `synced_email`) and an imported grant in the system.
+// `synced_email`) and import provenance in the system.
 export function addressKeepsIdentityLinkTrusted(
   eb: ExpressionBuilder<DB, "external_account">,
   holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
@@ -224,7 +224,7 @@ export function addressKeepsIdentityLinkTrusted(
   const address = sql`${holder.email}::text`;
   return sql<boolean>`coalesce((
     (${address} is null or ${address} = ${eb.ref("external_account.synced_email")})
-    and ${eb.exists(
+    and (${eb.ref("external_account.person_imported_at")} is not null or ${eb.exists(
       eb
         .selectFrom("access_grant")
         .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
@@ -232,14 +232,15 @@ export function addressKeepsIdentityLinkTrusted(
         .where("access_grant.person_id", "in", holder.personIds)
         .whereRef("entitlement.system_id", "=", "external_account.system_id")
         .where("access_grant.origin", "=", "import"),
-    )}
+    )})
   ), false)`;
 }
 
 // Whether sign-in may land on the holder of an identity account: dopusk created the account, the
 // snapshot confirms its address, or the holder has no address other than the address this account's
-// confirmed snapshot wrote into `synced_email` (or that a merge rewrote to the kept person's final
-// address from an already-trusted mark without increasing trust) and holds an imported grant in the
+// confirmed snapshot or trusted sign-in wrote into `synced_email`. People import can also write the
+// snapshot address of another sign-in provider when it creates the person from that account. A merge
+// can rewrite an already-trusted mark to the kept person's final address, with import provenance in the
 // system. Sign-in passes the current holder; a merge passes the kept person with the address it will
 // hold. Expects `person` joined as the holder of `external_account.person_id`.
 export function identityLinkTrustedFor(

@@ -696,6 +696,18 @@ export const ROUTES = {
     access: "admin",
     caller: "admin",
   },
+  "peopleImport.preview": {
+    method: "GET",
+    path: "/api/admin/people/import/preview",
+    access: "admin",
+    caller: "admin",
+  },
+  "peopleImport.apply": {
+    method: "POST",
+    path: "/api/admin/people/import/apply",
+    access: "admin",
+    caller: "admin",
+  },
   "import.groupsApply": {
     method: "POST",
     path: "/api/admin/catalog/import/apply",

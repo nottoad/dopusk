@@ -11,6 +11,7 @@ import {
 import { createTestDatabase, ManualClock, startPostgres, type TestDatabase } from "@dopusk/testing";
 import { FileMigrationProvider, Migrator } from "kysely/migration";
 import { findEmailIdentity } from "../../src/auth";
+import { setExternalAccountPerson } from "../../src/external-accounts/set-person";
 import {
   type Actor,
   applyMemberImport,
@@ -133,6 +134,59 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
   afterAll(async () => {
     await testDb?.stop();
   }, 60_000);
+
+  it("trusts people-import provenance for sign-in and clears it on unlink", async () => {
+    const person = await insertPerson("people-import-user", null);
+    const account = await db
+      .insertInto("external_account")
+      .values({
+        system_id: keycloakSystemId,
+        external_id: "people-import-sub",
+        login: "people-import-user",
+        person_id: person.id,
+        person_imported_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const input = {
+      action: "create-user" as const,
+      sub: "people-import-sub",
+      email: "unverified@example.com",
+      emailVerified: false,
+      identitySystem: "keycloak",
+      clock,
+    };
+    expect(await evaluateOidcSignIn(db, input)).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: person.id,
+    });
+    await saveRegistrationMode("open");
+    try {
+      expect(
+        await resolvePersonForNewAuthUser(db, {
+          sub: input.sub,
+          email: input.email,
+          emailVerified: false,
+          preferredUsername: "people-import-user",
+          identitySystem: "keycloak",
+        }),
+      ).toBe(person.id);
+    } finally {
+      await saveRegistrationMode("closed");
+    }
+    await db.transaction().execute((trx) => setExternalAccountPerson(trx, account.id, null));
+    const unlinked = await db
+      .selectFrom("external_account")
+      .select(["person_id", "person_imported_at"])
+      .where("id", "=", account.id)
+      .executeTakeFirstOrThrow();
+    expect(unlinked).toEqual({ person_id: null, person_imported_at: null });
+    expect(await evaluateOidcSignIn(db, input)).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+  });
 
   it("refuses sign-in for an unverified email matching a person before and after snapshot", async () => {
     const victim = await insertPerson("victim.user", "victim@example.com");

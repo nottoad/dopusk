@@ -147,6 +147,7 @@ export const audit = {
   "audit.action.personReactivated": "メンバーを再有効化",
   "audit.action.personUpdated": "メンバーを更新",
   "audit.action.personMerged": "メンバーを統合",
+  "audit.action.personImported": "メンバーをインポート",
   "audit.action.driftEnforceEnqueued": "ドリフトの強制適用をキューに投入",
   "audit.action.driftEnforceSkipped": "ドリフトの強制適用をスキップ",
   "audit.action.driftResolved": "ドリフトを解消",

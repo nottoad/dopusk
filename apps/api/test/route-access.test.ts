@@ -1544,6 +1544,11 @@ describe("Route access matrix over the contract", () => {
       "adminPanelSystems.enable": any(`/api/admin/panel-systems/${id("panel")}/enable`),
       "adminPanelSystems.disable": any(`/api/admin/panel-systems/${id("panel")}/disable`),
 
+      "peopleImport.preview": any("/api/admin/people/import/preview?system=keycloak"),
+      "peopleImport.apply": any("/api/admin/people/import/apply", {
+        system: "keycloak",
+        externalIds: ["routes-missing"],
+      }),
       "import.groupsPreview": any("/api/admin/catalog/import/preview?system=keycloak"),
       "import.groupsApply": any("/api/admin/catalog/import/apply", {
         system: "keycloak",

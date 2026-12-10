@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isoDatetimeSchema, positiveIdSchema } from "../common";
+import { isoDatetimeSchema, personKindSchema, positiveIdSchema } from "../common";
 
 export const importGroupsPreviewQuerySchema = z.object({
   system: z.string().min(1),
@@ -151,3 +151,60 @@ export const importMembersApplyResponseSchema = z.object({
   emptyEntitlements: z.array(positiveIdSchema),
 });
 export type ImportMembersApplyResponse = z.infer<typeof importMembersApplyResponseSchema>;
+
+export const peopleImportPreviewQuerySchema = z.object({ system: z.string().min(1) });
+export type PeopleImportPreviewQuery = z.infer<typeof peopleImportPreviewQuerySchema>;
+
+const peopleImportSkipSchema = z.object({
+  externalId: z.string().min(1),
+  login: z.string().optional(),
+  reason: z.enum([
+    "disabled",
+    "bot",
+    "token_account",
+    "excluded",
+    "external_member",
+    "pending",
+    "no_email",
+    "login_not_allowed",
+    "signed_in",
+    "linked_meanwhile",
+    "possible_duplicate",
+    "not_found",
+  ]),
+});
+
+export const peopleImportPreviewResponseSchema = z.object({
+  system: z.string().min(1),
+  snapshotAt: isoDatetimeSchema.nullable(),
+  snapshotMissing: z.boolean(),
+  candidates: z.array(
+    z.object({
+      externalId: z.string().min(1),
+      login: z.string().nullable(),
+      fullName: z.string().optional(),
+      email: z.string().optional(),
+      emailVerified: z.boolean().optional(),
+      kind: personKindSchema,
+      state: z.enum(["create", "link", "possible_duplicate"]),
+      person: importMemberCandidateSchema.optional(),
+      candidate: importMemberCandidateSchema.optional(),
+    }),
+  ),
+  skipped: z.array(peopleImportSkipSchema),
+});
+export type PeopleImportPreviewResponse = z.infer<typeof peopleImportPreviewResponseSchema>;
+
+export const peopleImportApplyBodySchema = z.object({
+  system: z.string().min(1),
+  externalIds: z.array(z.string().min(1)).min(1).max(1000),
+  createPossibleDuplicates: z.boolean().optional(),
+});
+export type PeopleImportApplyBody = z.infer<typeof peopleImportApplyBodySchema>;
+
+export const peopleImportApplyResponseSchema = z.object({
+  created: z.number().int().nonnegative(),
+  linked: z.number().int().nonnegative(),
+  skipped: z.array(peopleImportSkipSchema),
+});
+export type PeopleImportApplyResponse = z.infer<typeof peopleImportApplyResponseSchema>;

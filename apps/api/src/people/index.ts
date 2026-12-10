@@ -2,12 +2,14 @@ import type { AppConfig } from "@dopusk/config";
 import type { ContractHandlers } from "@dopusk/contract";
 import {
   type Actor,
+  applyPeopleImport,
   type Clock,
   changeManualAccountLink,
   listPersonSignInMethods,
   lookupExternalAccounts,
   mergePersons,
   type OutboxService,
+  previewPeopleImport,
   previewPersonMerge,
   reactivatePerson,
   resendInvite,
@@ -31,6 +33,8 @@ export interface PeopleHandlersDeps {
 }
 
 export type PeopleHandlerKeys =
+  | "peopleImport.preview"
+  | "peopleImport.apply"
   | "adminExternalAccounts.lookup"
   | "adminExternalAccounts.link"
   | "adminExternalAccounts.unlink"
@@ -53,6 +57,18 @@ export function createPeopleHandlers(
     secretValues: deps.secretValues,
   });
   return {
+    "peopleImport.preview": async ({ request, query }) =>
+      previewPeopleImport(deps.db, await deps.resolveRequestActor(request), query.system, {
+        config: deps.config,
+        clock: deps.clock,
+      }),
+    "peopleImport.apply": async ({ request, body }) =>
+      applyPeopleImport(deps.db, await deps.resolveRequestActor(request), body, {
+        config: deps.config,
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+      }),
     "adminExternalAccounts.lookup": async ({ request, query }) =>
       lookupExternalAccounts(
         deps.db,
