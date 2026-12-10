@@ -1,4 +1,8 @@
 export const people = {
+  "people.vpn.addressKey": "Адрес / ключ",
+  "people.vpn.certificateExpiry": "Срок сертификата",
+  "people.vpn.labels": "Метки",
+  "people.vpn.importedDevice": "Импортировано: {address}",
   // Люди и карточка человека
   "people.title": "Люди",
   "people.lead.allAll":
