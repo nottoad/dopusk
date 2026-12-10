@@ -142,6 +142,13 @@ function ImportPreview({ system }: { system: string }) {
       </Panel>
     );
   const data = preview.data;
+  const applyError = apply.isError
+    ? apply.error instanceof ApiError && apply.error.is("validation")
+      ? t("peopleImport.validationError")
+      : apply.error instanceof ApiError && apply.error.is("conflict")
+        ? t("peopleImport.conflictError")
+        : getErrorDisplay(apply.error, locale).description
+    : null;
   const action = (mobile: boolean) => (
     <Button
       size={mobile ? "lg" : undefined}
@@ -253,17 +260,20 @@ function ImportPreview({ system }: { system: string }) {
               onCheckedChange={setDuplicates}
             />
             {selected.length > 1000 ? <p>{t("peopleImport.tooMany")}</p> : null}
-            {apply.isError ? (
-              <p role="alert">
-                {apply.error instanceof ApiError && apply.error.is("validation")
-                  ? t("peopleImport.validationError")
-                  : apply.error instanceof ApiError && apply.error.is("conflict")
-                    ? t("peopleImport.conflictError")
-                    : getErrorDisplay(apply.error, locale).description}
+            {applyError ? (
+              <p className="d-only" role="alert">
+                {applyError}
               </p>
             ) : null}
             <div className="d-only">{action(false)}</div>
-            <div className="m-bar">{action(true)}</div>
+            <div className="m-bar flex-wrap">
+              {applyError ? (
+                <p className="w-full" role="alert">
+                  {applyError}
+                </p>
+              ) : null}
+              {action(true)}
+            </div>
           </div>
         )}
       </PanelBody>
