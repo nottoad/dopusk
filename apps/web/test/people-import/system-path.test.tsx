@@ -97,7 +97,9 @@ describe.each(["42", "1e2", "100", "007", "a/b", '"quoted"'])("system code %s", 
         fireEvent.click(await screen.findByRole("link", { name: "Import people" }));
       expect(await screen.findByRole("checkbox", { name: "Chosen person" })).toBeTruthy();
       expect(previewSystem).toBe(code);
-      fireEvent.click(await screen.findByRole("button", { name: "Import selected (1)" }));
+      const action = (await screen.findAllByRole("button", { name: "Import selected (1)" }))[0];
+      if (!action) throw new Error("Import action missing");
+      fireEvent.click(action);
       await waitFor(() =>
         expect(applied).toEqual({
           system: code,
@@ -152,7 +154,9 @@ it("explains an import conflict without displaying the server message", async ()
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("checkbox", { name: "Chosen person" })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Import selected (1)" }));
+  const action = (await screen.findAllByRole("button", { name: "Import selected (1)" }))[0];
+  if (!action) throw new Error("Import action missing");
+  fireEvent.click(action);
   expect((await screen.findByRole("alert")).textContent).toBe(
     "The import could not be completed. Refresh the system snapshot and preview, then try again.",
   );

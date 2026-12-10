@@ -106,3 +106,64 @@ for (const width of [360, 1280]) {
     await checkValues([values.skippedLogin, values.skippedId]);
   });
 }
+
+for (const width of [360, 1280]) {
+  test(`${width}px people import action stays accessible with 40 candidates`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window);
+      const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await originalFetch(...args);
+        const input = args[0];
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!response.ok || !url.includes("/api/admin/people/import/") || !url.includes("/preview"))
+          return response;
+        return new Response(
+          JSON.stringify({
+            system: "keycloak",
+            snapshotAt: null,
+            snapshotMissing: false,
+            candidates: Array.from({ length: 40 }, (_, index) => ({
+              externalId: `account-${index}`,
+              fullName: `Account ${index + 1}`,
+              kind: "employee",
+              state: "create",
+            })),
+            skipped: [],
+          }),
+          { status: response.status, headers: response.headers },
+        );
+      };
+      window.fetch = Object.assign(patchedFetch, window.fetch);
+    });
+    await page.goto("/demo/#/people/import/keycloak");
+    await page.getByRole("button", { name: en["demo.persona.admin"], exact: true }).click();
+    const last = page.getByRole("checkbox", { name: "Account 40", exact: true });
+    await expect(last).toBeAttached();
+    const action = page.getByRole("button", { name: "Import selected (40)", exact: true });
+    await expect(action).toBeVisible();
+    const initial = await action.boundingBox();
+    expect(initial).not.toBeNull();
+    if (!initial) throw new Error("Action has no bounding box");
+    if (width === 360) {
+      expect(initial.y).toBeGreaterThanOrEqual(0);
+      expect(initial.y + initial.height).toBeLessThanOrEqual(900);
+      await last.scrollIntoViewIfNeeded();
+      const lastRow = await last.locator("xpath=ancestor::tr").boundingBox();
+      const bar = await page.locator(".m-bar").boundingBox();
+      expect(lastRow).not.toBeNull();
+      expect(bar).not.toBeNull();
+      if (!lastRow || !bar) throw new Error("Last row or action bar has no bounding box");
+      expect(lastRow.y + lastRow.height).toBeLessThanOrEqual(bar.y + 1);
+      await last.uncheck();
+      await expect(page.getByRole("button", { name: "Import selected (39)" })).toBeVisible();
+    } else {
+      expect(initial.y).toBeGreaterThan(900);
+      const lastRow = await last.locator("xpath=ancestor::tr").boundingBox();
+      expect(lastRow).not.toBeNull();
+      if (!lastRow) throw new Error("Last row has no bounding box");
+      expect(initial.y).toBeGreaterThan(lastRow.y + lastRow.height);
+    }
+  });
+}

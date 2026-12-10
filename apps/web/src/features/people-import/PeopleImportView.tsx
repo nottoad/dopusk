@@ -142,6 +142,21 @@ function ImportPreview({ system }: { system: string }) {
       </Panel>
     );
   const data = preview.data;
+  const action = (mobile: boolean) => (
+    <Button
+      size={mobile ? "lg" : undefined}
+      disabled={selected.length === 0 || selected.length > 1000 || apply.isPending}
+      onClick={() =>
+        apply.mutate({
+          system,
+          externalIds: selected,
+          createPossibleDuplicates: duplicates,
+        })
+      }
+    >
+      {t("peopleImport.apply", { count: formatNumber(selected.length, locale) })}
+    </Button>
+  );
   return (
     <Panel>
       <PanelHeader title={t(apply.data ? "peopleImport.result" : "peopleImport.preview")} />
@@ -247,20 +262,8 @@ function ImportPreview({ system }: { system: string }) {
                     : getErrorDisplay(apply.error, locale).description}
               </p>
             ) : null}
-            <div>
-              <Button
-                disabled={selected.length === 0 || selected.length > 1000 || apply.isPending}
-                onClick={() =>
-                  apply.mutate({
-                    system,
-                    externalIds: selected,
-                    createPossibleDuplicates: duplicates,
-                  })
-                }
-              >
-                {t("peopleImport.apply", { count: formatNumber(selected.length, locale) })}
-              </Button>
-            </div>
+            <div className="d-only">{action(false)}</div>
+            <div className="m-bar">{action(true)}</div>
           </div>
         )}
       </PanelBody>
