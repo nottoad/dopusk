@@ -1217,6 +1217,24 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return parsed.data;
   }
 
+  private async isLastRootGroupOwner(group: string, userId: string): Promise<boolean> {
+    try {
+      const members = await this.fetchAllPages(`/groups/${group}/members`, gitlabMemberSchema);
+      if (!members.some((member) => String(member.id) === userId && member.access_level === 50)) {
+        return false;
+      }
+      for (const member of members) {
+        if (String(member.id) === userId || member.access_level !== 50) continue;
+        const response = await this.rawRequest("GET", `/users/${member.id}`);
+        const user = this.parseJson(response.bodyText, gitlabUserSchema, `GET /users/${member.id}`);
+        if (user.id !== member.id || user.bot !== true) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async rawRequest(
     method: string,
     path: string,
@@ -1318,9 +1336,14 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
 
     if (response.status === 403) {
       const detail = extractGitLabErrorDetail(bodyText);
+      const groupMember = /^\/groups\/([\w.-]+)\/members\/(\d+)$/.exec(path);
+      const lastOwner =
+        (method === "PUT" || method === "DELETE") &&
+        groupMember !== null &&
+        (await this.isLastRootGroupOwner(groupMember[1] ?? "", groupMember[2] ?? ""));
       throw new ConnectorError(
         "permanent",
-        "system_denied",
+        lastOwner ? "last_group_owner" : "system_denied",
         sanitizeText(
           `GitLab denied operation (HTTP 403 on ${method} ${path})${detail ? `: ${detail}` : ""}`,
           this.token,

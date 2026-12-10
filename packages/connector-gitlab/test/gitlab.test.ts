@@ -346,6 +346,111 @@ describe("GitLab connector", () => {
     expect(JSON.stringify(checkResult)).not.toContain(secretToken);
   });
 
+  for (const method of ["PUT", "DELETE"] as const) {
+    it(`diagnoses a last root group owner after ${method} is denied`, async () => {
+      const stub = makeStub({
+        groupMembers: {
+          platform: [{ userId: 101, level: 50, expiresAt: null }],
+          "platform/core": [{ userId: 101, level: 50, expiresAt: null }],
+        },
+      });
+      const connector = createGitLabConnector({
+        connection: { baseUrl: stub.url },
+        secrets: { tokenEnv: stub.state.token },
+      });
+      const account = { externalId: "101", login: "alice" };
+      const root = { object: "group:platform", level: "maintainer" as const };
+      const sub = { object: "group:platform/core", level: "maintainer" as const };
+      const run = (ref: typeof root) =>
+        method === "PUT" ? connector.grant(account, ref) : connector.revoke(account, ref);
+      const deny = (path: string) =>
+        stub.queueFault({ method, pathPrefix: `/api/v4/groups/${path}/members/101`, status: 403 });
+
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "last_group_owner",
+      });
+      expect(
+        stub.requests.filter(
+          (r) => r.method === "GET" && r.path === "/api/v4/groups/platform/members",
+        ),
+      ).toHaveLength(1);
+
+      const members = stub.state.groupMembers.get("platform");
+      if (!members) throw new Error("Missing test group");
+      members.set(102, { userId: 102, level: 50, expiresAt: null });
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+
+      const bot = stub.state.users.get(102);
+      if (!bot) throw new Error("Missing test user");
+      bot.bot = true;
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "last_group_owner",
+      });
+
+      stub.clearRequests();
+      deny("platform%2Fcore");
+      await expect(run(sub)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+      expect(
+        stub.requests.filter((r) => r.method === "GET" && r.path.endsWith("/members")),
+      ).toHaveLength(0);
+
+      stub.queueFault({ method: "GET", pathPrefix: "/api/v4/users/102", status: 500 });
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+
+      members.set(101, { userId: 101, level: 30, expiresAt: null });
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+    });
+  }
+
+  it("checks every page of owners and retains the original denial if listing fails", async () => {
+    const stub = makeStub({
+      groupMembers: {
+        platform: [
+          { userId: 101, level: 50, expiresAt: null },
+          { userId: 102, level: 50, expiresAt: null },
+        ],
+      },
+    });
+    const connector = createGitLabConnector(
+      { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
+      { perPage: 1 },
+    );
+    const account = { externalId: "101", login: "alice" };
+    const ref = { object: "group:platform", level: "maintainer" as const };
+    const deny = () =>
+      stub.queueFault({
+        method: "DELETE",
+        pathPrefix: "/api/v4/groups/platform/members/101",
+        status: 403,
+      });
+
+    deny();
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(
+      stub.requests.filter(
+        (r) => r.method === "GET" && r.path === "/api/v4/groups/platform/members",
+      ),
+    ).toHaveLength(2);
+
+    deny();
+    stub.queueFault({ method: "GET", pathPrefix: "/api/v4/groups/platform/members", status: 500 });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+      message: expect.stringContaining("HTTP 403 on DELETE"),
+    });
+  });
+
   it("marks a rejected token (401) as GitLabSecretRejectedError while 403 stays a plain denial", async () => {
     const stub = makeStub();
     const connector = createGitLabConnector({
