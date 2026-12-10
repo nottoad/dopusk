@@ -473,10 +473,9 @@ describe("browser mocks shipped in the demo", () => {
       if (!ref || details.has(ref.requestId)) continue;
       const response = await call(`/api/requests/${ref.requestId}`);
       expect([200, 404], `GET request ${ref.requestId}`).toContain(response.status);
-      details.set(
-        ref.requestId,
-        response.status === 200 ? requestDetailSchema.parse(response.body) : null,
-      );
+      const detail = response.status === 200 ? requestDetailSchema.parse(response.body) : null;
+      if (detail) expect(detail.id, `GET request ${ref.requestId}`).toBe(ref.requestId);
+      details.set(ref.requestId, detail);
     }
     const exceptions = new Set(baseReferenceExceptions);
     const unresolved = references.filter((ref) => {

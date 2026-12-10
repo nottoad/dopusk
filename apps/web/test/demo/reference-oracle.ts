@@ -7,6 +7,25 @@ export type RequestReference = {
   itemId?: number;
 };
 
+type ObjectKind = "other" | "request-list" | "request" | "request-item";
+
+const requestRoutes: readonly { method: string; path: RegExp; root: ObjectKind }[] = [
+  { method: "GET", path: /^\/api\/requests$/, root: "request-list" },
+  { method: "GET", path: /^\/api\/requests\/\d+$/, root: "request" },
+  { method: "POST", path: /^\/api\/requests$/, root: "request" },
+  { method: "POST", path: /^\/api\/requests\/\d+\/archive$/, root: "request" },
+  { method: "POST", path: /^\/api\/requests\/\d+\/cancel$/, root: "request" },
+];
+
+function rootKind(source: string): ObjectKind {
+  const [method, url] = source.split(" ");
+  const pathname = url?.split("?")[0] ?? "";
+  if (!/^\/api\/requests(?:\/|$)/.test(pathname)) return "other";
+  const route = requestRoutes.find((entry) => entry.method === method && entry.path.test(pathname));
+  if (!route) throw new Error(`Unclassified request route ${source}`);
+  return route.root;
+}
+
 const idKinds: Readonly<Record<string, string>> = {
   accountId: "account",
   actorId: "actor",
@@ -42,6 +61,8 @@ export function collectReferences(
   references: RequestReference[],
   ids: Set<number>,
   path = "$",
+  kind: ObjectKind = rootKind(source),
+  parentRequestId?: number,
 ): void {
   if (Array.isArray(value)) {
     const identities = new Set<string>();
@@ -55,15 +76,27 @@ export function collectReferences(
       if (identities.has(selector))
         throw new Error(`Duplicate record ${source}:${path}${selector}`);
       identities.add(selector);
-      collectReferences(entry, source, references, ids, `${path}${selector}`);
+      collectReferences(
+        entry,
+        source,
+        references,
+        ids,
+        `${path}${selector}`,
+        kind,
+        parentRequestId,
+      );
     });
     return;
   }
   const record = recordOf(value);
   if (!record) return;
-  if (source === "POST /api/requests" && path === "$") {
+  if (kind === "request") {
     const requestId = numericId(record.id);
-    if (requestId !== undefined) references.push({ source, path: "$.id", requestId });
+    if (requestId !== undefined) references.push({ source, path: `${path}.id`, requestId });
+  } else if (kind === "request-item" && parentRequestId !== undefined) {
+    const itemId = numericId(record.id);
+    if (itemId !== undefined)
+      references.push({ source, path: `${path}.id`, requestId: parentRequestId, itemId });
   }
   if (record.objectType === "request_item") {
     const details = recordOf(record.details);
@@ -110,6 +143,12 @@ export function collectReferences(
           references.push({ source, path: `${childPath}+${itemKey}`, requestId, itemId });
       }
     }
-    collectReferences(nested, source, references, ids, childPath);
+    const childKind =
+      key === "items" && kind === "request-list"
+        ? "request"
+        : key === "items" && kind === "request"
+          ? "request-item"
+          : "other";
+    collectReferences(nested, source, references, ids, childPath, childKind, numericId(record.id));
   }
 }
