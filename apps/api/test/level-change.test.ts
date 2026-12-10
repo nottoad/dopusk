@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import { itemDecisionResponseSchema, requestDetailSchema } from "@dopusk/contract";
 import {
@@ -12,6 +12,7 @@ import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
+import { createGrantHandlers } from "../src/grants";
 import type { ApiApp } from "../src/index";
 import { createTestApp } from "./app";
 import { createTestBoss, prepareTestQueue } from "./boss";
@@ -30,6 +31,8 @@ describe("grant level change transitions", () => {
   let owner: Actor & { kind: "user" };
   let admin: Actor & { kind: "user" };
   let currentActor: Actor | null = null;
+  let queueAvailable = true;
+  let queueChecks = 0;
 
   async function seedActor(login: string, fullName: string, role: "user" | "admin") {
     const email = `${login}@example.com`;
@@ -101,13 +104,35 @@ systems:
       { revision, settings: { approvals: { standardMode: "owner_only" } } },
       { clock },
     );
-    app = createTestApp({ config, db, clock, boss, resolveActor: async () => currentActor });
+    const resolveActor = async () => currentActor;
+    app = createTestApp({
+      config,
+      db,
+      clock,
+      boss,
+      resolveActor,
+      handlers: createGrantHandlers({
+        db,
+        config,
+        clock,
+        boss,
+        resolveRequestActor: resolveActor,
+        bossReady: async () => {
+          queueChecks += 1;
+          return queueAvailable;
+        },
+      }),
+    });
   }, 60_000);
 
   afterAll(async () => {
     await app?.stop().catch(() => {});
     await boss?.stop().catch(() => {});
     await testDb?.stop();
+  });
+
+  afterEach(() => {
+    queueAvailable = true;
   });
 
   async function call(actor: Actor, path: string, body?: Record<string, unknown>) {
@@ -283,6 +308,58 @@ systems:
         )
       ).rows[0]?.count,
     });
+    queueAvailable = false;
+    const lastOwner = await makeGroup("root-offline");
+    const beforeOffline = await counts();
+    const checksBefore = queueChecks;
+    const offline = await call(admin, `grants/${lastOwner}/level`, {
+      level: "maintainer",
+      justification: "Change level",
+    });
+    expect(offline.status).toBe(409);
+    expect(await offline.json()).toMatchObject({ details: { reason: "last_group_owner" } });
+    expect(queueChecks).toBe(checksBefore);
+    expect(await counts()).toEqual(beforeOffline);
+    const allowedOffline = await makeGroup("safe-offline/sub");
+    const beforeAllowed = await counts();
+    expect(
+      (
+        await call(admin, `grants/${allowedOffline}/level`, {
+          level: "maintainer",
+          justification: "Change level",
+        })
+      ).status,
+    ).toBe(500);
+    expect(queueChecks).toBeGreaterThan(checksBefore);
+    expect(await counts()).toEqual(beforeAllowed);
+    const pendingOffline = await makeGroup("safe-pending/sub");
+    const beforePending = await counts();
+    expect(
+      (
+        await call(holder, `grants/${pendingOffline}/level`, {
+          level: "maintainer",
+          justification: "Change level",
+        })
+      ).status,
+    ).toBe(500);
+    expect(await counts()).toEqual(beforePending);
+    queueAvailable = true;
+    expect(
+      (
+        await call(admin, `grants/${allowedOffline}/level`, {
+          level: "maintainer",
+          justification: "Change level",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await call(holder, `grants/${pendingOffline}/level`, {
+          level: "maintainer",
+          justification: "Change level",
+        })
+      ).status,
+    ).toBe(201);
     for (const [path, actor, other] of [
       ["root-one", admin, undefined],
       ["root-two", holder, undefined],

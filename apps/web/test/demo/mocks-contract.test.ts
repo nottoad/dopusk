@@ -68,6 +68,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { chooseDemoPersona, DEMO_PERSONAS, type DemoPersona } from "../../src/features/demo/demo";
 import { createVpnDownloadKeys, openVpnDownload } from "../../src/lib/vpn/keys";
+import { createAuditMockHandlers, recordArchivedRequest } from "../../src/mocks/auditHandlers";
 import { demoMockHandlers } from "../../src/mocks/registry";
 
 type GetRouteKey = {
@@ -137,6 +138,29 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
 };
 
 const TASK_ID = 901;
+
+it("paginates newly archived demo audit events newest first", async () => {
+  recordArchivedRequest(725, "First", "2040-01-01T10:00:00Z");
+  recordArchivedRequest(726, "Second", "2040-01-01T10:01:00Z");
+  const handlers = createAuditMockHandlers([]);
+  const firstResponse = await getResponse(
+    handlers,
+    new Request("http://localhost/api/audit?limit=1"),
+  );
+  if (!firstResponse) throw new Error("Missing audit response");
+  const first = auditListResponseSchema.parse(await firstResponse.json());
+  expect(first.items[0]?.objectId).toBe(726);
+  expect(first.nextCursor).toBeTruthy();
+  const secondResponse = await getResponse(
+    handlers,
+    new Request(
+      `http://localhost/api/audit?limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+    ),
+  );
+  if (!secondResponse) throw new Error("Missing second audit response");
+  const second = auditListResponseSchema.parse(await secondResponse.json());
+  expect(second.items[0]?.objectId).toBe(725);
+});
 
 async function call(path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
   const response = await getResponse(

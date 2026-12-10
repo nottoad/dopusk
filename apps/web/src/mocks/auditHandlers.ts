@@ -392,12 +392,6 @@ function decodeCursor(cursor: string): { occurredAtMs: number; id: number } | nu
 }
 
 export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUDIT_EVENTS) {
-  const sorted = [...events].sort((a, b) => {
-    const diff = Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
-    if (diff !== 0) return diff;
-    return b.id - a.id;
-  });
-
   return [
     http.get("*/api/audit", ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
@@ -419,7 +413,7 @@ export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUD
       const toMs = toParam ? parseToBoundary(toParam) : null;
       const objectIdNum = objectIdParam ? Number(objectIdParam) : null;
 
-      let filtered = [...archivedRequestEvents, ...sorted].filter((event) => {
+      let filtered = [...archivedRequestEvents, ...events].filter((event) => {
         const ts = Date.parse(event.occurredAt);
         if (fromMs !== null && ts < fromMs) return false;
         if (toMs !== null && ts > toMs) return false;
@@ -442,6 +436,11 @@ export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUD
         }
         if (correlationIdParam && event.correlationId !== correlationIdParam) return false;
         return true;
+      });
+
+      filtered.sort((a, b) => {
+        const diff = Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
+        return diff !== 0 ? diff : b.id - a.id;
       });
 
       if (cursorParam) {

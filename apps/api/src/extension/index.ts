@@ -30,15 +30,16 @@ export function createExtensionHandlers(
   return {
     "grants.extend": async ({ request, params, body }) => {
       const actor = await deps.resolveRequestActor(request);
-      // Job enqueue shares the write transaction, so the queue must be up before the write starts.
-      if (!(await deps.bossReady())) {
-        throw new AppError("internal", "Queue is unavailable");
-      }
       return requestExtension(deps.db, actor, params.id, body, {
         clock: deps.clock,
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,
-        notify: (trx, event) => notifier.notify(trx, event),
+        notify: async (trx, event) => {
+          if (!(await deps.bossReady())) {
+            throw new AppError("internal", "Queue is unavailable");
+          }
+          return notifier.notify(trx, event);
+        },
       });
     },
   };

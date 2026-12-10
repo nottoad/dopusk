@@ -71,6 +71,8 @@ interface AuditRow {
   id: string;
   action: string;
   actor_login: string;
+  actor_kind: string;
+  actor_id: string | null;
   object_type: string;
   object_id: string | null;
   details: Record<string, unknown>;
@@ -265,7 +267,7 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
 
   async function auditRows(objectType: string, objectId: number): Promise<AuditRow[]> {
     const res = await sql<AuditRow>`
-      SELECT id::text AS id, action, actor_login, object_type, object_id::text AS object_id, details
+      SELECT id::text AS id, action, actor_login, actor_kind, actor_id::text AS actor_id, object_type, object_id::text AS object_id, details
       FROM audit_event
       WHERE object_type = ${objectType} AND object_id = ${String(objectId)}::bigint
       ORDER BY id
@@ -901,6 +903,11 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
       (row) => row.action === "request.archived",
     );
     expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      actor_kind: "user",
+      actor_id: String(people.user1),
+      actor_login: "api.user1",
+    });
     expect(audits[0]?.details).toMatchObject({ comment: "Finished" });
     expect(await db.selectFrom("notification").select("id").execute()).toEqual(beforeNotifications);
     expect(await db.selectFrom("outbox_task").select("id").execute()).toEqual(beforeOutbox);
@@ -921,6 +928,40 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
     expect(
       requestsListResponseSchema.parse(archived.body).items.some((item) => item.id === id),
     ).toBe(true);
+  });
+
+  it("rejects NUL in an archive comment without writing", async () => {
+    const request = await db
+      .insertInto("request")
+      .values({
+        author_id: String(people.user1),
+        beneficiary_id: String(people.user2),
+        justification: "Archive validation",
+        status: "failed",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("request_item")
+      .values({ request_id: request.id, entitlement_id: String(stdEntId), status: "failed" })
+      .execute();
+    const result = await call("POST", `/api/requests/${request.id}/archive`, "user1", {
+      comment: "Done\u0000later",
+    });
+    expect(result.status).toBe(422);
+    expect(errorEnvelopeSchema.parse(result.body).details?.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: "comment" })]),
+    );
+    expect(
+      (
+        await db
+          .selectFrom("request")
+          .select("archived_at")
+          .where("id", "=", request.id)
+          .executeTakeFirstOrThrow()
+      ).archived_at,
+    ).toBeNull();
+    expect(await auditRows("request", Number(request.id))).toHaveLength(0);
   });
 
   it("only archives final failed requests, serializing concurrent attempts", async () => {

@@ -217,7 +217,13 @@ export const cancelCommentBodySchema = z.object({
 });
 export type CancelCommentBody = z.infer<typeof cancelCommentBodySchema>;
 
-export const archiveRequestBodySchema = z.object({ comment: z.string().trim().min(1) });
+export const archiveRequestBodySchema = z.object({
+  comment: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => !value.includes("\0"), "Must not contain NUL bytes"),
+});
 export type ArchiveRequestBody = z.infer<typeof archiveRequestBodySchema>;
 
 const approvalQueueItemSchema = z.object({

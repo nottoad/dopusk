@@ -309,7 +309,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         onSuccess: (updated) => {
           queryClient.setQueryData(requestKeys.detail(requestId), updated);
           invalidateRequestQueries();
-          void queryClient.invalidateQueries({ queryKey: ["audit"] });
+          void queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
           setArchiveOpen(false);
           toast.showSuccess(t("requests.archiveSuccess"));
         },

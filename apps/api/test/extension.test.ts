@@ -91,6 +91,8 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
   const entitlementIds: Record<string, number> = {};
   let mainGrantId: string;
   let mainRequest: RequestDetail;
+  let queueAvailable = true;
+  let queueChecks = 0;
 
   const plusDays = (days: number): Date => new Date(clock.now().getTime() + days * DAY_MS);
 
@@ -196,6 +198,8 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
     boss.on("error", () => {});
     let started: Promise<boolean> | undefined;
     const bossReady = () => {
+      queueChecks += 1;
+      if (!queueAvailable) return Promise.resolve(false);
       started ??= boss.start({ attempts: 3 }).then(
         () => true,
         () => false,
@@ -335,12 +339,22 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
         )
       ).rows[0]?.count,
     });
+    queueAvailable = false;
+    const checksBefore = queueChecks;
     const before = await counts();
     const denied = await call("POST", `/api/grants/${root.id}/extend`, "holder", extendBody(30));
     expect(denied.status).toBe(409);
     expect(denied.body).toMatchObject({ details: { reason: "last_group_owner" } });
+    expect(queueChecks).toBe(checksBefore);
     expect(await counts()).toEqual(before);
     const subgroup = await make("extend-root/sub");
+    const beforeAllowed = await counts();
+    expect(
+      (await call("POST", `/api/grants/${subgroup.id}/extend`, "holder", extendBody(30))).status,
+    ).toBe(500);
+    expect(queueChecks).toBeGreaterThan(checksBefore);
+    expect(await counts()).toEqual(beforeAllowed);
+    queueAvailable = true;
     expect(
       (await call("POST", `/api/grants/${subgroup.id}/extend`, "holder", extendBody(30))).status,
     ).toBe(201);

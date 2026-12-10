@@ -17,6 +17,7 @@ import {
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
+import { createGrantHandlers } from "../src/grants";
 import type { ApiApp } from "../src/index";
 import { createTestApp } from "./app";
 import { blockOutboundNetwork } from "./offline";
@@ -95,6 +96,8 @@ describe("Grants HTTP API (/api/grants/:id/revoke, /api/grants/mine)", () => {
   let glEntId: string;
 
   let currentActor: Actor | null = null;
+  let queueAvailable = true;
+  let queueChecks = 0;
   const actors = {} as Record<"admin" | "owner" | "holder" | "other", Actor>;
 
   beforeAll(async () => {
@@ -208,12 +211,31 @@ describe("Grants HTTP API (/api/grants/:id/revoke, /api/grants/mine)", () => {
 
     boss = createApiBoss(testDb.appUrl);
     boss.on("error", () => {});
+    let started: Promise<boolean> | undefined;
+    const resolveActor = async () => currentActor;
+    const handlers = createGrantHandlers({
+      db,
+      config,
+      clock,
+      boss,
+      resolveRequestActor: resolveActor,
+      bossReady: () => {
+        queueChecks += 1;
+        if (!queueAvailable) return Promise.resolve(false);
+        started ??= boss.start({ attempts: 3 }).then(
+          () => true,
+          () => false,
+        );
+        return started;
+      },
+    });
     app = createTestApp({
       config,
       db,
       clock,
       boss,
-      resolveActor: async () => currentActor,
+      resolveActor,
+      handlers: { "grants.revoke": handlers["grants.revoke"] },
     });
   }, 60_000);
 
@@ -545,12 +567,20 @@ describe("Grants HTTP API (/api/grants/:id/revoke, /api/grants/mine)", () => {
       ).rows[0]?.count,
     });
     currentActor = actors.admin;
+    queueAvailable = false;
+    const checksBefore = queueChecks;
     const before = await counts();
     const denied = await postRevoke(root.id, { comment: "Revoke" });
     expect(denied.status).toBe(409);
     expect(await denied.json()).toMatchObject({ details: { reason: "last_group_owner" } });
+    expect(queueChecks).toBe(checksBefore);
     expect(await counts()).toEqual(before);
     const subgroup = await make("revoke-root/sub");
+    const beforeAllowed = await counts();
+    expect((await postRevoke(subgroup.id, { comment: "Revoke" })).status).toBe(500);
+    expect(queueChecks).toBeGreaterThan(checksBefore);
+    expect(await counts()).toEqual(beforeAllowed);
+    queueAvailable = true;
     expect((await postRevoke(subgroup.id, { comment: "Revoke" })).status).toBe(200);
   });
 });
