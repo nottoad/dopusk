@@ -145,36 +145,20 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
 
 const TASK_ID = 901;
 
-it("paginates newly archived demo audit events newest first", async () => {
-  recordArchivedRequest(725, "First", "2040-01-01T10:00:00Z");
-  recordArchivedRequest(726, "Second", "2040-01-01T10:01:00Z");
-  const handlers = createAuditMockHandlers([]);
-  const firstResponse = await getResponse(
-    handlers,
-    new Request("http://localhost/api/audit?limit=1"),
-  );
-  if (!firstResponse) throw new Error("Missing audit response");
-  const first = auditListResponseSchema.parse(await firstResponse.json());
-  expect(first.items[0]?.objectId).toBe(726);
-  expect(first.nextCursor).toBeTruthy();
-  const secondResponse = await getResponse(
-    handlers,
-    new Request(
-      `http://localhost/api/audit?limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
-    ),
-  );
-  if (!secondResponse) throw new Error("Missing second audit response");
-  const second = auditListResponseSchema.parse(await secondResponse.json());
-  expect(second.items[0]?.objectId).toBe(725);
-});
+let observeRequest: ((path: string) => void) | undefined;
+let observeResponse: ((path: string, body: unknown) => void) | undefined;
 
 async function call(path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
+  const route = `${init?.method ?? "GET"} ${path}`;
+  observeRequest?.(route);
   const response = await getResponse(
     demoMockHandlers,
     new Request(`http://localhost${path}`, init),
   );
   if (!response) throw new Error(`No browser mock answers ${init?.method ?? "GET"} ${path}`);
-  return { status: response.status, body: await response.json() };
+  const body: unknown = await response.json();
+  observeResponse?.(route, body);
+  return { status: response.status, body };
 }
 
 /** The demo opens signed out; the persona button stores the persona and signs in. */
@@ -292,6 +276,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  observeRequest = undefined;
+  observeResponse = undefined;
   window.sessionStorage.clear();
 });
 
@@ -316,22 +302,13 @@ describe("browser mocks shipped in the demo", () => {
   });
 
   it("preserves every seeded request and audit event when creating after an archive", async () => {
-    await signInAs("admin", "en");
-    const approvalQueue = approvalsListResponseSchema.parse(
-      (await call("/api/approvals?limit=100")).body,
-    );
-    const decisions = approvalsDecidedResponseSchema.parse(
-      (await call("/api/approvals/decided?limit=100")).body,
-    );
-    expect(approvalQueue.nextCursor).toBeFalsy();
-    expect(decisions.nextCursor).toBeFalsy();
-    const approvals = [
-      ...approvalQueue.items,
-      ...(approvalQueue.noApprover ?? []),
-      ...decisions.items.map((entry) => entry.item),
-    ];
     const referenceIds = new Set<number>();
-    const referencePairs = new Set<string>();
+    const requestReferences = new Set<number>();
+    const observedRoutes = new Set<string>();
+    const requestedRoutes = new Set<string>();
+    let requestedResponses = 0;
+    let observedResponses = 0;
+    const referencePairs = new Map<string, string>();
     const countsBySource = new Map<string, number>();
     const countsByKind = new Map<string, number>();
     const nonReferences: Readonly<Record<string, string>> = {
@@ -368,6 +345,17 @@ describe("browser mocks shipped in the demo", () => {
         });
       } else if (value !== null && typeof value === "object") {
         const record = Object.fromEntries(Object.entries(value));
+        if (
+          record.objectType === "request_item" &&
+          record.details !== null &&
+          typeof record.details === "object"
+        ) {
+          const detail = Object.fromEntries(Object.entries(record.details));
+          const requestId = positiveId(detail.requestId);
+          const itemId = positiveId(record.objectId);
+          if (requestId !== undefined && itemId !== undefined)
+            referencePairs.set(`${requestId}:${itemId}`, source);
+        }
         for (const [key, nested] of Object.entries(record)) {
           if (/^(id|.*Id|.*Ids)$/.test(key)) {
             const ids = (Array.isArray(nested) ? nested : [nested])
@@ -387,6 +375,7 @@ describe("browser mocks shipped in the demo", () => {
               if (kind) {
                 countsBySource.set(source, (countsBySource.get(source) ?? 0) + ids.length);
                 countsByKind.set(kind, (countsByKind.get(kind) ?? 0) + ids.length);
+                if (kind === "request") ids.forEach((id) => requestReferences.add(id));
                 if (kind === "request" || kind === "request_item") {
                   for (const id of ids) referenceIds.add(id);
                 }
@@ -400,26 +389,46 @@ describe("browser mocks shipped in the demo", () => {
             for (const itemKey of itemKeys) {
               const itemId = positiveId(record[itemKey]);
               if (requestId !== undefined && itemId !== undefined)
-                referencePairs.add(`${requestId}:${itemId}`);
+                referencePairs.set(`${requestId}:${itemId}`, source);
             }
           }
           collectReferences(nested, source);
         }
       }
     };
-    collectReferences(approvals, "approvals");
+    observeRequest = (path) => {
+      requestedResponses += 1;
+      requestedRoutes.add(path);
+    };
+    observeResponse = (path, body) => {
+      observedResponses += 1;
+      observedRoutes.add(path);
+      collectReferences(body, path);
+    };
+    await signInAs("admin", "en");
+    const approvalQueue = approvalsListResponseSchema.parse(
+      (await call("/api/approvals?limit=100")).body,
+    );
+    const decisions = approvalsDecidedResponseSchema.parse(
+      (await call("/api/approvals/decided?limit=100")).body,
+    );
+    expect(approvalQueue.nextCursor).toBeFalsy();
+    expect(decisions.nextCursor).toBeFalsy();
+    const approvals = [
+      ...approvalQueue.items,
+      ...(approvalQueue.noApprover ?? []),
+      ...decisions.items.map((entry) => entry.item),
+    ];
     const paths = await routePaths();
     for (const [key, path] of Object.entries(paths) as [GetRouteKey, string][]) {
-      if (key === "requests.get" || key === "requests.list" || !GET_SCHEMAS[key]) continue;
+      if (!GET_SCHEMAS[key]) continue;
       const response = await call(path);
       expect(response.status, path).toBe(200);
-      collectReferences(response.body, key);
+      expect(observedRoutes.has(`GET ${path}`), path).toBe(true);
     }
     for (const persona of DEMO_PERSONAS) {
       chooseDemoPersona(persona, "en");
-      const response = await call("/api/grants/mine");
-      expect(response.status).toBe(200);
-      collectReferences(response.body, `grants:${persona}`);
+      expect((await call("/api/grants/mine")).status).toBe(200);
     }
     chooseDemoPersona("admin", "en");
     const people = peopleListResponseSchema.parse((await call("/api/people?limit=100")).body);
@@ -427,40 +436,22 @@ describe("browser mocks shipped in the demo", () => {
     for (const person of people.items) {
       const response = await call(`/api/people/${person.id}`);
       expect(response.status, `person ${person.id}`).toBe(200);
-      collectReferences(response.body, "people");
     }
     const audit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
     expect(audit.nextCursor).toBeFalsy();
-    collectReferences(audit, "audit");
     for (const event of audit.items) {
       const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);
       if (match?.[1]) referenceIds.add(Number(match[1]));
     }
-
-    for (const source of [
-      "approvals",
-      "approvals.list",
-      "approvals.decided",
-      "audit",
-      "audit.list",
-      "catalog.list",
-      "drift.list",
-      "entitlements.holders",
-      "grants.mine",
-      "people",
-      "people.get",
-      "adminSystems.list",
-      "import.membersPreview",
-      "recertificationTasks.list",
-      "recertificationCampaigns.list",
-      "ssh.list",
-      "vpn.personDevices",
-    ])
-      expect(countsBySource.get(source), source).toBeGreaterThan(0);
-    for (const persona of DEMO_PERSONAS)
-      expect(countsBySource.get(`grants:${persona}`)).toBeGreaterThan(0);
-    expect(countsByKind.get("request")).toBeGreaterThan(0);
-    expect(countsByKind.get("request_item")).toBeGreaterThan(0);
+    expect(
+      (
+        await call("/api/admin/hierarchy/preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+      ).status,
+    ).toBe(200);
     const seedList = requestsListResponseSchema.parse(
       (await call("/api/requests?scope=all&limit=100")).body,
     );
@@ -501,17 +492,57 @@ describe("browser mocks shipped in the demo", () => {
       "221:505:item",
       "215:215:item",
       "214:214:item",
+      "225:506:item",
+      "209:491:item",
+      "205:492:item",
+      "213:502:item",
+      ...[101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127].map(
+        (id) => `210:${id}:item`,
+      ),
+      ...Array.from({ length: 50 }, (_, index) => `${1001 + index}:${1001 + index}:item`),
+      ...Array.from({ length: 53 }, (_, index) => `${2001 + index}:${2001 + index}:item`),
     ]);
     expect(approvalMismatches.filter((mismatch) => !preExistingMismatches.has(mismatch))).toEqual(
       [],
     );
     const pairMismatches: string[] = [];
-    for (const pair of referencePairs) {
+    for (const [pair, source] of referencePairs) {
       const [requestId, itemId] = pair.split(":").map(Number);
       const detail = seedDetails.find((entry) => entry.id === requestId);
-      if (detail && !detail.items.some((item) => item.id === itemId)) pairMismatches.push(pair);
+      if (!detail || !detail.items.some((item) => item.id === itemId))
+        pairMismatches.push(`${pair} ${source}`);
     }
-    expect(pairMismatches.filter((pair) => !preExistingMismatches.has(`${pair}:item`))).toEqual([]);
+    expect(
+      pairMismatches.filter((pair) => !preExistingMismatches.has(`${pair.split(" ")[0]}:item`)),
+    ).toEqual([]);
+    // Base a113a81a: synthetic approval pages, historical audit and people cards
+    // reference requests absent from the request fixtures.
+    const missingBaseRequests = new Set([
+      196,
+      198,
+      199,
+      200,
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207,
+      209,
+      210,
+      212,
+      213,
+      225,
+      299,
+      ...Array.from({ length: 50 }, (_, index) => 1001 + index),
+      ...Array.from({ length: 53 }, (_, index) => 2001 + index),
+    ]);
+    expect(
+      [...requestReferences].filter(
+        (id) => !missingBaseRequests.has(id) && !seedDetails.some((detail) => detail.id === id),
+      ),
+    ).toEqual([]);
     const auditMismatches: string[] = [];
     for (const event of audit.items) {
       const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);
@@ -573,6 +604,32 @@ describe("browser mocks shipped in the demo", () => {
     expect(archiveEvent?.id).toBeGreaterThan(Math.max(...referenceIds));
     expect(archiveEvent?.id).toBeGreaterThan(
       Math.max(...beforeAudit.items.map((event) => event.id)),
+    );
+    expect(
+      [...requestReferences].filter(
+        (id) =>
+          !missingBaseRequests.has(id) &&
+          id !== created.id &&
+          !seedDetails.some((detail) => detail.id === id),
+      ),
+    ).toEqual([]);
+    const allDetails = [...seedDetails, created];
+    expect(
+      [...referencePairs.keys()].filter((pair) => {
+        const [requestId, itemId] = pair.split(":").map(Number);
+        const detail = allDetails.find((entry) => entry.id === requestId);
+        return (
+          (!detail || !detail.items.some((item) => item.id === itemId)) &&
+          !preExistingMismatches.has(`${pair}:item`)
+        );
+      }),
+    ).toEqual([]);
+    expect(observedResponses).toBe(requestedResponses);
+    expect(observedRoutes).toEqual(requestedRoutes);
+    expect(countsByKind.get("request")).toBeGreaterThan(0);
+    expect(countsByKind.get("request_item")).toBeGreaterThan(0);
+    process.stdout.write(
+      `Demo transport: ${observedResponses} responses, ${observedRoutes.size} routes\n`,
     );
   });
 
@@ -944,4 +1001,27 @@ describe("browser mocks shipped in the demo", () => {
     expect(missing.status).toBe(404);
     expect(errorEnvelopeSchema.parse(missing.body).code).toBe("not_found");
   });
+});
+
+it("paginates newly archived demo audit events newest first", async () => {
+  recordArchivedRequest(725, "First", "2040-01-01T10:00:00Z");
+  recordArchivedRequest(726, "Second", "2040-01-01T10:01:00Z");
+  const handlers = createAuditMockHandlers([]);
+  const firstResponse = await getResponse(
+    handlers,
+    new Request("http://localhost/api/audit?limit=1"),
+  );
+  if (!firstResponse) throw new Error("Missing audit response");
+  const first = auditListResponseSchema.parse(await firstResponse.json());
+  expect(first.items[0]?.objectId).toBe(726);
+  expect(first.nextCursor).toBeTruthy();
+  const secondResponse = await getResponse(
+    handlers,
+    new Request(
+      `http://localhost/api/audit?limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+    ),
+  );
+  if (!secondResponse) throw new Error("Missing second audit response");
+  const second = auditListResponseSchema.parse(await secondResponse.json());
+  expect(second.items[0]?.objectId).toBe(725);
 });
