@@ -45,12 +45,12 @@ The change log is the list of GitHub Releases: no `CHANGELOG.md`, no release com
    - the image tagged with the full commit hash has no provenance attestation from `image.yml` for this commit.
 
    The run summary shows the tag, the commit and the release page as it will be published. The chart digest reads `pending` in the artifact list and provenance command until Helm pushes the chart after approval.
-4. The **Tag and publish** job waits for the `release` environment. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
+4. The VPN agent jobs build and run each Linux architecture and retain the checked asset set for seven days. The **Tag and publish** job waits for the `release` environment and for both builds. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
 5. After the approval the job:
    - creates the annotated tag with the token of the release app;
    - tags the verified image digest with the version (and `latest` from `main`) without rebuilding it, then checks the digest;
    - packages the chart from the same commit, pushes it to `oci://ghcr.io/nottoad/charts` and attests its provenance;
-   - publishes the GitHub Release with the notes, the digests and the verification commands. A release from `main` is marked Latest; a fix of a past series is not;
+   - verifies the downloaded VPN agent assets and their provenance, creates a draft Release, and uploads and checks all three assets before publishing. A release from `main` is marked Latest; a fix of a past series is not;
    - the published release starts **Site**, which builds dopusk.dev from the tag and deploys it to Cloudflare. A fix of a past series leaves the site alone.
 
 Release runs are serialized; cancelling a run that waits for approval is safe.
@@ -104,10 +104,11 @@ Supported series: the latest release. A fix to a past series is the maintainer's
 ## When a run fails
 
 - **Plan the release** failed: nothing was published. Fix the cause and run **Release** again.
-- **Tag and publish** failed after the tag was created: use **Re-run failed jobs** within seven days, while the notes artifact is kept. Do not use "Re-run all jobs": the plan job refuses a commit that already carries a tag. On a re-run:
+- **Tag and publish** failed after the tag was created: use **Re-run failed jobs** within seven days, while the notes and agent artifacts are kept. Do not use "Re-run all jobs": the plan job refuses a commit that already carries a tag. On a re-run:
   - the tag step accepts a tag that already points at the same commit and refuses one that points elsewhere;
   - the image is tagged again with the same digest;
   - the chart is packaged and pushed again under the same version.
+  - a draft from the same run is resumed using the retained bytes; matching assets are reused, empty `starter` records left by failed uploads are removed and retried, and mismatched or unexpected assets stop publication.
 - A version taken by a tag without a published release is not reused: the next run takes the next `MICRO`. A gap in the numbers is fine.
 
 ## The site

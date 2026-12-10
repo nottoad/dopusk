@@ -1011,7 +1011,7 @@ systems:
 
 Format multiline PEM keys in `.env` as a single double-quoted line with `\n` escapes (for example `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`). Keep `openvpnCaKeyPassphraseEnv` commented out in `config.yaml` unless `openvpnCaKeyEnv` is encrypted and `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` is non-empty: `worker` requires every variable listed in `systems[].secrets` to be set and non-empty at startup. In `compose.vpn.yaml`, the three OpenVPN variables default to empty (`:-`) so WireGuard/AmneziaWG-only Compose deployments can omit them. The stock `compose.vpn.yaml` requires `DOPUSK_SMTP_USER` and `DOPUSK_SMTP_PASSWORD` through `:?`, so Compose fails on variable substitution when they are unset or empty. For an SMTP relay without authentication, remove `userEnv` and `passwordEnv` from `config.yaml` and these two lines from `compose.vpn.yaml`.
 
-For building and installing `dopusk-vpn-agent`, generating a dedicated OpenVPN client CA (`dopusk vpn-ca init`), configuring `server.conf`, and verifying issuance and revocation, see [Connecting a VPN gateway](./ADMIN.md#connecting-a-vpn-gateway). To adopt an existing OpenVPN PKI, see [Adopt Existing VPN Gateways](./ADOPTION.md#4-adopt-existing-vpn-gateways).
+For downloading, verifying and installing `dopusk-vpn-agent`, generating a dedicated OpenVPN client CA (`dopusk vpn-ca init`), configuring `server.conf`, and verifying issuance and revocation, see [Connecting a VPN gateway](./ADMIN.md#connecting-a-vpn-gateway). To adopt an existing OpenVPN PKI, see [Adopt Existing VPN Gateways](./ADOPTION.md#4-adopt-existing-vpn-gateways).
 
 ## Exposing the panel
 

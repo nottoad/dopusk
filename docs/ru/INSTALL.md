@@ -989,7 +989,7 @@ systems:
 
 Многострочные PEM-ключи в `.env` записываются одной строкой в двойных кавычках с экранированными переводами `\n` (например, `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`). Поле `openvpnCaKeyPassphraseEnv` в `config.yaml` оставляйте закомментированным, если ключ `openvpnCaKeyEnv` не зашифрован: `worker` требует, чтобы каждая переменная, перечисленная в `systems[].secrets`, была задана и не пуста при старте. В `compose.vpn.yaml` три переменные OpenVPN по умолчанию пусты (`:-`), чтобы установки только с WireGuard или AmneziaWG могли их не задавать. Штатный `compose.vpn.yaml` требует `DOPUSK_SMTP_USER` и `DOPUSK_SMTP_PASSWORD` через `:?`: Compose останавливается на подстановке переменных, если они не заданы или пусты. Для SMTP-релея без аутентификации уберите `userEnv` и `passwordEnv` в `config.yaml` и эти две строки из `compose.vpn.yaml`.
 
-Сборка и установка `dopusk-vpn-agent`, инициализация отдельного УЦ командой `dopusk vpn-ca init`, настройка `server.conf` и проверка описаны в [руководстве администратора](./ADMIN.md#подключение-vpn-шлюза). Принятие существующего шлюза OpenVPN описано в [руководстве по внедрению](./ADOPTION.md#внедрение-существующих-vpn-шлюзов).
+Загрузка, проверка и установка `dopusk-vpn-agent`, инициализация отдельного УЦ командой `dopusk vpn-ca init`, настройка `server.conf` и проверка описаны в [руководстве администратора](./ADMIN.md#подключение-vpn-шлюза). Принятие существующего шлюза OpenVPN описано в [руководстве по внедрению](./ADOPTION.md#внедрение-существующих-vpn-шлюзов).
 
 ## Публикация панели
 
@@ -1389,4 +1389,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 216f057143b04645e93fc32817f8fd74f737df8dd6ecac7ba13b925d16153409)
+[//]: # (dopusk-en-source: 2ffaba18b2a6f7139ab8d7dabc3eb66af26bdade780b75249c3300f46ba86d89)

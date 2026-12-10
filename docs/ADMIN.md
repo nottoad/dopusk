@@ -535,6 +535,31 @@ manages the file directly (for example, Docker Compose with
 [`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)).
 The Helm chart rejects `type: vpn` in `systems`.
 
+### Download and verify `dopusk-vpn-agent`
+
+Choose the release matching the worker and the gateway architecture (`x64` or `arm64`). Releases provide Linux binaries for glibc. Run the following in an empty directory with Git, GitHub CLI and `sha256sum` installed; replace the example version and architecture. Authenticate GitHub CLI first with `gh auth login` or a `GH_TOKEN` provided securely. The annotated tag identifies the expected commit.
+
+```sh
+set -eu
+version=YYYY.M.MICRO
+arch=x64
+tag="v${version}"
+asset="dopusk-vpn-agent-${version}-linux-${arch}"
+sha=$(git ls-remote https://github.com/nottoad/dopusk.git "refs/tags/${tag}^{}" | cut -f1)
+test -n "$sha"
+gh release download "$tag" -R nottoad/dopusk -p "$asset" -p SHA256SUMS
+for file in "$asset" SHA256SUMS; do
+  gh attestation verify "$file" -R nottoad/dopusk \
+    --signer-workflow nottoad/dopusk/.github/workflows/release.yml --source-digest "$sha"
+done
+awk -v name="$asset" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
+sha256sum -c selected.sha256
+install -m 0755 "$asset" /usr/local/bin/dopusk-vpn-agent
+test "$(/usr/local/bin/dopusk-vpn-agent --version)" = "$version"
+```
+
+If both binaries were downloaded, `sha256sum -c SHA256SUMS` checks both. Verify each binary's provenance first. For older releases without assets, build from source as described below.
+
 ### Build `dopusk-vpn-agent` from a release checkout
 
 Build the gateway binary from the same release tag as the `dopusk` worker image so the worker's version check passes without a `vpn_agent_version_mismatch` warning. Replace `<release tag>` below with that tag: `v` followed by the CalVer version (`YYYY.M.MICRO`) listed in GitHub Releases.
@@ -610,7 +635,7 @@ See [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways) bef
 
 ### Install the agent and systemd unit on the gateway
 
-1. Install the binary on the gateway host from the path produced above, and verify its compiled version:
+1. If building from source, install the binary on the gateway host from the path produced above, and verify its compiled version. A verified release binary is already installed by the preceding download procedure:
 
    ```sh
    # If built directly on the gateway from the repository checkout:

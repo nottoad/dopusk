@@ -34,6 +34,8 @@ display for OpenVPN. WireGuard and AmneziaWG live peer import
 ([ADR-0011](0011-vpn-agent-on-gateway.md)).
 [VPN devices API](../API.md#vpn-devices) · [Agent commands and state recovery](0011-vpn-agent-on-gateway.md)
 
+Release assets include the agent for Linux x64 and arm64 with glibc, checksums and provenance. Verify them before installation as described in the [administrator guide](../ADMIN.md#download-and-verify-dopusk-vpn-agent).
+
 ### 1. Single Native VPN Module and `gateway × protocol` Catalog Model
 
 Implement one native VPN module covering WireGuard, AmneziaWG, and OpenVPN:

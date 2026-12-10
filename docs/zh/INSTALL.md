@@ -951,7 +951,7 @@ systems:
 
 在 `.env` 中，多行 PEM 密钥请格式化为使用 `\n` 转义的单行双引号字符串（例如 `printf 'DOPUSK_VPN_CLIENT_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' worker-client.key)" >> .env`）。除非 `openvpnCaKeyEnv` 已加密且 `DOPUSK_VPN_OPENVPN_CA_PASSPHRASE` 非空，否则请在 `config.yaml` 中将 `openvpnCaKeyPassphraseEnv` 保持注释：`worker` 在启动时会要求 `systems[].secrets` 中列出的每个变量均已设置且非空。在 `compose.vpn.yaml` 中，三个 OpenVPN 变量默认为空（`:-`），以便仅部署 WireGuard/AmneziaWG 的 Compose 环境直接省略；而默认的 `compose.vpn.yaml` 通过 `:?` 强制要求 `DOPUSK_SMTP_USER` 与 `DOPUSK_SMTP_PASSWORD`，若未设置或为空则 Compose 变量替换会直接报错。若使用的 SMTP 中继无需认证，请从 `config.yaml` 中删除 `userEnv` 与 `passwordEnv`，并从 `compose.vpn.yaml` 中移除这两行。
 
-关于编译与安装 `dopusk-vpn-agent`、生成专用 OpenVPN 客户端 CA（`dopusk vpn-ca init`）、配置 `server.conf` 以及验证签发与回收，请参阅[接入 VPN 网关](./ADMIN.md#接入-vpn-网关)。如需纳管现有的 OpenVPN PKI，请参阅[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
+关于下载、验证与安装 `dopusk-vpn-agent`、生成专用 OpenVPN 客户端 CA（`dopusk vpn-ca init`）、配置 `server.conf` 以及验证签发与回收，请参阅[接入 VPN 网关](./ADMIN.md#接入-vpn-网关)。如需纳管现有的 OpenVPN PKI，请参阅[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
 
 ## 公开面板
 
@@ -1332,4 +1332,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 216f057143b04645e93fc32817f8fd74f737df8dd6ecac7ba13b925d16153409)
+[//]: # (dopusk-en-source: 2ffaba18b2a6f7139ab8d7dabc3eb66af26bdade780b75249c3300f46ba86d89)
