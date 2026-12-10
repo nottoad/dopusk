@@ -93,6 +93,9 @@ async function loadPlan(
   const identity = code === options.config.auth.identitySystem;
   const signInSystem =
     identity || options.config.auth.providers.some((provider) => provider.system === code);
+  const providerIds = options.config.auth.providers
+    .filter((provider) => provider.system === code)
+    .map((provider) => provider.id);
   const excluded = parseImportAccountList(configured.connection, "excludeAccounts");
   const rules = {
     service: parseImportAccountList(configured.connection, "serviceAccounts"),
@@ -119,16 +122,18 @@ async function loadPlan(
     ])
     .where("external_account.system_id", "=", system.id);
   if (ids) query = query.where("external_account.external_id", "in", [...ids]);
-  if (lock) query = query.orderBy("external_account.id").forUpdate("external_account");
+  query = query.orderBy("external_account.id");
+  if (lock) query = query.forUpdate("external_account");
   const rows = await query.execute();
   const signedIn =
-    rows.length === 0
+    rows.length === 0 || providerIds.length === 0
       ? []
       : await db
           .selectFrom("auth_account")
           .innerJoin("auth_user", "auth_user.id", "auth_account.user_id")
           .select("auth_account.account_id")
           .where("auth_user.person_id", "is not", null)
+          .where("auth_account.provider_id", "in", providerIds)
           .where(
             "auth_account.account_id",
             "in",
@@ -186,7 +191,7 @@ async function loadPlan(
       externalId: row.external_id,
       login,
       email,
-      linkByEmail: email !== null && (!signInSystem || attrs.emailVerified === true),
+      linkByEmail: email !== null && (!identity || attrs.emailVerified === true),
       linkByLogin: false,
       fullName: identity
         ? composeFullName(attrs.firstName, attrs.lastName, format)
@@ -207,7 +212,7 @@ async function loadPlan(
     const found = new Set(rows.map((row) => row.external_id));
     for (const id of ids) if (!found.has(id)) skipped.push({ externalId: id, reason: "not_found" });
   }
-  return { system, meta, identity, rules, accounts, members, skipped, verified };
+  return { system, meta, signInSystem, rules, accounts, members, skipped, verified };
 }
 
 export async function previewPeopleImport(
@@ -345,7 +350,7 @@ async function applyAttempt(
               ? {}
               : {
                   person_imported_at: clock.now(),
-                  synced_email: plan.identity && member.linkByEmail ? member.email : null,
+                  synced_email: plan.signInSystem && member.linkByEmail ? member.email : null,
                 }),
           })
           .where("id", "=", member.accountId ?? "")
@@ -382,6 +387,8 @@ async function applyAttempt(
               system: body.system,
               externalId: member.externalId,
               accountLogin: member.login,
+              personLogin: person.login,
+              personName: people.loginOwners.get(person.login)?.fullName ?? draft.fullName,
               kind: person.kind,
               outcome: matched ? "linked" : "created",
               source: "manual",

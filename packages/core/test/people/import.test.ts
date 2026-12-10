@@ -8,6 +8,7 @@ import {
   type Actor,
   applyPeopleImport,
   applySystemSnapshot,
+  evaluateOidcSignIn,
   previewPeopleImport,
 } from "../../src/index";
 
@@ -31,6 +32,14 @@ auth:
       issuer: https://idp.example.com/realms/main
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: keycloak
+    - id: gitlab
+      name: GitLab
+      type: oidc
+      issuer: https://git.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: gitlab
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -340,5 +349,177 @@ describe("people import from a snapshot", () => {
       await sql`DROP TRIGGER refuse_people_import_update ON external_account`.execute(tdb.ownerDb);
       await sql`DROP FUNCTION refuse_people_import_update()`.execute(tdb.ownerDb);
     }
+  });
+
+  it("matches and trusts accounts from another sign-in provider", async () => {
+    const system = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "gitlab")
+      .executeTakeFirstOrThrow();
+    await applySystemSnapshot(db, {
+      systemId: system.id,
+      systemCode: "gitlab",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "account",
+          externalId: "gl-linked",
+          name: "gl-linked",
+          attrs: { login: "gl-linked", email: "linked@example.com", enabled: true },
+        },
+        {
+          kind: "account",
+          externalId: "gl-created",
+          name: "gl-created",
+          attrs: { login: "gl-created", email: "created@example.com", enabled: true },
+        },
+        {
+          kind: "account",
+          externalId: "gl-disabled",
+          name: "gl-disabled",
+          attrs: { login: "gl-disabled", email: "disabled@example.com", enabled: true },
+        },
+        {
+          kind: "account",
+          externalId: "provider-collision",
+          name: "gl-collision",
+          attrs: { login: "gl-collision", email: "collision@example.com", enabled: true },
+        },
+      ],
+      membersByGroup: new Map(),
+      clock,
+    });
+    const existing = await db
+      .insertInto("person")
+      .values({
+        login: "linked-person",
+        full_name: "Linked person",
+        email: "linked@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: "collision-user",
+        name: "Linked person",
+        email: "linked@example.com",
+        locale: "en",
+        person_id: existing.id,
+      })
+      .execute();
+    await db
+      .insertInto("auth_account")
+      .values({
+        id: "collision-auth-account",
+        user_id: "collision-user",
+        provider_id: "keycloak",
+        account_id: "provider-collision",
+      })
+      .execute();
+    await db
+      .insertInto("person")
+      .values({
+        login: "disabled-person",
+        full_name: "Disabled person",
+        email: "disabled@example.com",
+        kind: "employee",
+        status: "disabled",
+        disabled_at: clock.now(),
+      })
+      .execute();
+    const preview = await previewPeopleImport(db, admin, "gitlab", { config, clock });
+    expect(preview.candidates).toContainEqual(
+      expect.objectContaining({
+        externalId: "gl-linked",
+        state: "link",
+        person: expect.objectContaining({ id: Number(existing.id) }),
+      }),
+    );
+    expect(preview.candidates).toContainEqual(
+      expect.objectContaining({ externalId: "provider-collision", state: "create" }),
+    );
+    expect(preview.skipped).toContainEqual(
+      expect.objectContaining({ externalId: "gl-disabled", reason: "disabled" }),
+    );
+    const result = await applyPeopleImport(
+      db,
+      admin,
+      { system: "gitlab", externalIds: ["gl-linked", "gl-created"] },
+      { config, clock },
+    );
+    expect(result).toEqual({ created: 1, linked: 1, skipped: [] });
+    const accounts = await db
+      .selectFrom("external_account")
+      .select(["external_id", "person_id", "person_imported_at", "synced_email"])
+      .where("system_id", "=", system.id)
+      .where("external_id", "in", ["gl-linked", "gl-created"])
+      .execute();
+    const linked = accounts.find((row) => row.external_id === "gl-linked");
+    const created = accounts.find((row) => row.external_id === "gl-created");
+    if (!created?.person_id) throw new Error("Imported account is not linked");
+    expect(linked).toMatchObject({ person_id: existing.id, person_imported_at: null });
+    expect(created).toMatchObject({
+      synced_email: "created@example.com",
+      person_imported_at: clock.now(),
+    });
+    expect(
+      await evaluateOidcSignIn(db, {
+        action: "create-user",
+        sub: "gl-created",
+        email: "created@example.com",
+        emailVerified: false,
+        identitySystem: "gitlab",
+        clock,
+      }),
+    ).toEqual({ allowed: true, matchedStep: "external_account", personId: created.person_id });
+    const events = await db
+      .selectFrom("audit_event")
+      .select(["object_id", "details"])
+      .where("action", "=", "person.imported")
+      .where("object_id", "in", [existing.id, created.person_id])
+      .execute();
+    expect(events).toHaveLength(2);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        object_id: existing.id,
+        details: expect.objectContaining({
+          outcome: "linked",
+          personLogin: "linked-person",
+          personName: "Linked person",
+        }),
+      }),
+    );
+  });
+
+  it("records the verified identity email on a newly imported account", async () => {
+    await snapshot([
+      {
+        id: "verified-import",
+        login: "verified-import",
+        attrs: { email: "verified@example.com", emailVerified: true },
+      },
+    ]);
+    expect(
+      (
+        await applyPeopleImport(
+          db,
+          admin,
+          { system: "keycloak", externalIds: ["verified-import"] },
+          { config, clock },
+        )
+      ).created,
+    ).toBe(1);
+    expect(
+      await db
+        .selectFrom("external_account")
+        .select("synced_email")
+        .where("system_id", "=", systemId)
+        .where("external_id", "=", "verified-import")
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ synced_email: "verified@example.com" });
   });
 });

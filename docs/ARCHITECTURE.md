@@ -118,6 +118,8 @@ Migration `035_external_account_person_imported` adds `person_imported_at` to `e
 
 When people import creates a person, `person_imported_at` records the account provenance; linking an existing person does not set it. Sign-in trusts that mark under the same address condition as an imported grant: the person's email is absent or equals `synced_email`. Profile sync can later set a confirmed address and its mark. Merge applies the same trust predicate, refuses an increase in trust and carries a previously trusted link forward by updating `synced_email` to the kept person's address.
 
+For `auth.identitySystem`, matching and creating a person use only a confirmed snapshot email. Other systems use the snapshot email for matching and creation as member import does. When an administrator creates a person from an account in another configured sign-in provider, the import also records that account's snapshot email in `synced_email`: the administrator selected this particular account and its import mark must preserve its holder's ability to sign in. This does not mark links to existing people as imported.
+
 ### Entities
 
 | Group | Tables | Purpose and key invariants |
