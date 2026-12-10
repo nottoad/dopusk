@@ -358,6 +358,9 @@ describe("GitLab connector", () => {
         connection: { baseUrl: stub.url },
         secrets: { tokenEnv: stub.state.token },
       });
+      const target = stub.state.users.get(101);
+      if (!target) throw new Error("Missing test user");
+      target.bot = false;
       const account = { externalId: "101", login: "alice" };
       const root = { object: "group:platform", level: "maintainer" as const };
       const sub = { object: "group:platform/core", level: "maintainer" as const };
@@ -376,6 +379,14 @@ describe("GitLab connector", () => {
           (r) => r.method === "GET" && r.path === "/api/v4/groups/platform/members",
         ),
       ).toHaveLength(1);
+
+      delete target.bot;
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+      target.bot = true;
+      deny("platform");
+      await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+      target.bot = false;
 
       const members = stub.state.groupMembers.get("platform");
       if (!members) throw new Error("Missing test group");
@@ -399,6 +410,21 @@ describe("GitLab connector", () => {
         stub.requests.filter((r) => r.method === "GET" && r.path.endsWith("/members")),
       ).toHaveLength(0);
 
+      deny("10");
+      await expect(run({ object: "group:10", level: "maintainer" })).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "last_group_owner",
+      });
+      stub.clearRequests();
+      deny("11");
+      await expect(run({ object: "group:11", level: "maintainer" })).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "system_denied",
+      });
+      expect(
+        stub.requests.filter((r) => r.method === "GET" && r.path === "/api/v4/groups/11/members"),
+      ).toHaveLength(0);
+
       stub.queueFault({ method: "GET", pathPrefix: "/api/v4/users/102", status: 500 });
       deny("platform");
       await expect(run(root)).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
@@ -418,6 +444,9 @@ describe("GitLab connector", () => {
         ],
       },
     });
+    const target = stub.state.users.get(101);
+    if (!target) throw new Error("Missing test user");
+    target.bot = false;
     const connector = createGitLabConnector(
       { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
       { perPage: 1 },
@@ -449,6 +478,111 @@ describe("GitLab connector", () => {
       reason: "system_denied",
       message: expect.stringContaining("HTTP 403 on DELETE"),
     });
+  });
+
+  it("retains the denial when pagination headers cannot identify the next page", async () => {
+    const stub = makeStub({
+      groupMembers: {
+        platform: [
+          { userId: 101, level: 50, expiresAt: null },
+          { userId: 102, level: 50, expiresAt: null },
+        ],
+      },
+    });
+    const target = stub.state.users.get(101);
+    if (!target) throw new Error("Missing test user");
+    target.bot = false;
+    const fetchWithBadPage: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).includes("/groups/platform/members?") && response.ok) {
+        const headers = new Headers(response.headers);
+        headers.set("x-next-page", "invalid");
+        return new Response(response.body, { status: response.status, headers });
+      }
+      return response;
+    };
+    const connector = createGitLabConnector(
+      { connection: { baseUrl: stub.url }, secrets: { tokenEnv: stub.state.token } },
+      { perPage: 1, fetch: fetchWithBadPage },
+    );
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(
+      connector.revoke(
+        { externalId: "101", login: "alice" },
+        { object: "group:platform", level: "maintainer" },
+      ),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+  });
+
+  it("limits diagnosis to denied membership mutations and verifies owner identities", async () => {
+    const stub = makeStub({
+      groupMembers: {
+        platform: [
+          { userId: 101, level: 50, expiresAt: null },
+          { userId: 102, level: 30, expiresAt: null },
+        ],
+      },
+    });
+    const target = stub.state.users.get(101);
+    if (!target) throw new Error("Missing test user");
+    target.bot = false;
+    const connector = createGitLabConnector({
+      connection: { baseUrl: stub.url },
+      secrets: { tokenEnv: stub.state.token },
+    });
+    const account = { externalId: "101", login: "alice" };
+    const ref = { object: "group:platform", level: "maintainer" as const };
+    const listRequests = () =>
+      stub.requests.filter(
+        (r) => r.method === "GET" && r.path === "/api/v4/groups/platform/members",
+      );
+
+    stub.queueFault({
+      method: "GET",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(connector.grant(account, ref)).rejects.toMatchObject({ reason: "system_denied" });
+    expect(listRequests()).toHaveLength(0);
+    stub.clearRequests();
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 400,
+    });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({ reason: "unknown" });
+    expect(listRequests()).toHaveLength(0);
+    stub.clearRequests();
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({
+      reason: "last_group_owner",
+    });
+    expect(
+      stub.requests.filter((r) => r.method === "GET" && r.path === "/api/v4/users/102"),
+    ).toHaveLength(0);
+    const members = stub.state.groupMembers.get("platform");
+    if (!members) throw new Error("Missing test group");
+    members.set(102, { userId: 102, level: 50, expiresAt: null });
+    stub.queueFault({
+      method: "GET",
+      pathPrefix: "/api/v4/users/102",
+      status: 200,
+      body: { id: 103, username: "other", name: "Other", state: "active", bot: true },
+    });
+    stub.queueFault({
+      method: "DELETE",
+      pathPrefix: "/api/v4/groups/platform/members/101",
+      status: 403,
+    });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({ reason: "system_denied" });
   });
 
   it("marks a rejected token (401) as GitLabSecretRejectedError while 403 stays a plain denial", async () => {

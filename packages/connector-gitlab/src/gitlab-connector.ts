@@ -509,7 +509,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       throw new ConnectorError("permanent", "unknown", "Invalid GitLab grant level");
     }
     const level = selected.data;
-    await this.assertAccountNotProtected(account);
+    const targetBot = await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
@@ -543,6 +543,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
             expires_at: desiredExpires,
           },
           allowStatuses: [404],
+          diagnoseOwner: { targetBot },
         },
       );
       if (updateResp.status === 404) {
@@ -586,6 +587,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
           access_level: targetLevel,
           expires_at: desiredExpires,
         },
+        diagnoseOwner: { targetBot },
       });
       return {
         result: "changed",
@@ -622,14 +624,14 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
 
     this.assertScopeAllowed(parsedObj.canonical);
     assertNumericUserId(account.externalId);
-    await this.assertAccountNotProtected(account);
+    const targetBot = await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
     const resp = await this.rawRequest(
       "DELETE",
       `/${resource}/${encodedPath}/members/${account.externalId}`,
-      { allowStatuses: [404] },
+      { allowStatuses: [404], diagnoseOwner: { targetBot } },
     );
 
     if (resp.status === 404) {
@@ -882,7 +884,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     );
   }
 
-  private async assertAccountNotProtected(account: ConnectorAccount): Promise<void> {
+  private async assertAccountNotProtected(account: ConnectorAccount): Promise<boolean | undefined> {
     const isRoot = (identifiers: readonly (string | undefined)[]) =>
       identifiers.some((id) => id?.trim().toLowerCase() === "root");
     if (isRoot([account.externalId, account.login])) {
@@ -905,7 +907,9 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       if (isRoot(identifiers) || this.isTokenUserMatch(tokenUser, identifiers)) {
         this.throwProtectedAccount(user.username);
       }
+      return user.id === Number(account.externalId) ? user.bot : undefined;
     }
+    return undefined;
   }
 
   private async assertResolvedUserNotProtected(user: GitLabUser): Promise<void> {
@@ -1146,7 +1150,11 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   private async fetchAllPages<TSchema extends z.ZodType>(
     basePath: string,
     itemSchema: TSchema,
-    options: { notFoundReason?: ConnectorErrorReason; objectLabel?: string } = {},
+    options: {
+      notFoundReason?: ConnectorErrorReason;
+      objectLabel?: string;
+      strictPagination?: boolean;
+    } = {},
   ): Promise<z.output<TSchema>[]> {
     const items: z.output<TSchema>[] = [];
     const listSchema = z.array(itemSchema);
@@ -1177,6 +1185,9 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
         }
         const nextPage = Number(nextRaw);
         if (!Number.isInteger(nextPage) || nextPage <= page) {
+          if (options.strictPagination) {
+            throw new ConnectorError("permanent", "unknown", "GitLab returned invalid pagination");
+          }
           break;
         }
         page = nextPage;
@@ -1219,7 +1230,18 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
 
   private async isLastRootGroupOwner(group: string, userId: string): Promise<boolean> {
     try {
-      const members = await this.fetchAllPages(`/groups/${group}/members`, gitlabMemberSchema);
+      if (/^\d+$/.test(group)) {
+        const response = await this.rawRequest("GET", `/groups/${group}`);
+        const resolved = this.parseJson(
+          response.bodyText,
+          gitlabGroupSchema,
+          `GET /groups/${group}`,
+        );
+        if (String(resolved.id) !== group || resolved.full_path.includes("/")) return false;
+      }
+      const members = await this.fetchAllPages(`/groups/${group}/members`, gitlabMemberSchema, {
+        strictPagination: true,
+      });
       if (!members.some((member) => String(member.id) === userId && member.access_level === 50)) {
         return false;
       }
@@ -1242,6 +1264,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       body?: Record<string, unknown>;
       allowStatuses?: readonly number[];
       extraSecrets?: readonly string[];
+      diagnoseOwner?: { targetBot: boolean | undefined };
     } = {},
   ): Promise<HttpResult> {
     const url = `${this.baseUrl}/api/v4${path}`;
@@ -1339,6 +1362,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       const groupMember = /^\/groups\/([\w.-]+)\/members\/(\d+)$/.exec(path);
       const lastOwner =
         (method === "PUT" || method === "DELETE") &&
+        options.diagnoseOwner?.targetBot === false &&
         groupMember !== null &&
         (await this.isLastRootGroupOwner(groupMember[1] ?? "", groupMember[2] ?? ""));
       throw new ConnectorError(
