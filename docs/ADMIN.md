@@ -134,7 +134,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Catalog** | Access managed by leads | `Off` | Lets administrators select **Leads manage** for catalog items. Keep it off to manage all access through dopusk. |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
-| **Language** | Default language | `English` | `English` or `Russian` (see [Default language](#default-language)) |
+| **Language** | Default language | `English` | `English`, `Russian`, `Simplified Chinese` or `Japanese` (see [Default language](#default-language)) |
 | **Usage statistics** | Send usage reports | `On` | Stored as `telemetry.enabled`. Lets the worker send the daily anonymous [usage report](TELEMETRY.md); the panel also shows the report preview, the first send date and the last attempt. Locked off on test and demo installations (`DOPUSK_ENV` other than `production`) and when reports are disabled in the installation configuration (`telemetry.enabled: false`); turning it off deletes the stored installation ID |
 
 When either visibility setting is restricted, people see links to their own card, and admins see links to all cards. The request and its approval rows also link to the requester's and recipient's cards for someone who can decide a current step or has already decided a step manually. Automatic owner approval leaves the names subject to the standard link rules. Every signed-in person can open a card directly. Grants and history follow their respective visibility settings.
@@ -159,9 +159,10 @@ An administrator sees the credentials of every person with `GET /api/admin/agent
 
 The default language is the admin setting **Settings → Language → Default language** (`English` whenever no `defaultLanguage` value has been explicitly saved; installations that explicitly saved a language in **Settings → Language** keep theirs). It applies from the next use, without a restart:
 
-- **Before sign-in**, the web panel picks Russian when the browser requests `ru` (or `ru-*`) and falls back to English for English or any unknown browser language.
+- **Before sign-in**, the web panel picks Russian, Simplified Chinese or Japanese when the browser requests `ru`, `zh` or `ja` (with any region or script, such as `zh-CN` or `ja-JP`) and falls back to English for English or any unsupported browser language.
 - **Channel notifications** (messenger/webhook) are sent in the configured default language for the entire installation.
-- **Web panel UI language** is stored per user in their profile (`locale`): on first sign-in dopusk picks the language from the browser's `Accept-Language` header, falling back to the default language if unsupported. Users switch their own language anytime in the header (`PATCH /api/me`); changing the setting does not touch people who already signed in.
+- **Web panel UI language** is stored per user in their profile (`locale`): on first sign-in dopusk picks the language from the browser's `Accept-Language` header, falling back to the default language if unsupported. Users switch their own language anytime in the menu at the bottom of the sidebar (`PATCH /api/me`), which lists English, Russian, Simplified Chinese and Japanese; changing the setting does not touch people who already signed in.
+- **Email notifications** use the language of the recipient's profile, or the default language for a person who has not signed in yet.
 - Access names and descriptions in the catalog are single-value strings entered by administrators and are not translated.
 
 ## Maintaining the catalog

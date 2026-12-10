@@ -137,7 +137,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 | **Catalog** | 由团队负责人管理的权限 | `Off` | 允许管理员在目录项上选择 **Leads manage**。若希望所有权限均通过 `dopusk` 管理，请保持关闭 |
 | **Sign-in** | 允许首次登录的人员 | `Invite only` | `Invite only`、`Invited people and email domains` 或 `Everyone the sign-in service lets in`（见[注册模式](#注册模式)） |
 | **Sign-in** | 邮箱域名列表 | 无 | 最多 50 个域名；配合 `Invited people and email domains` 模式使用 |
-| **Language** | 默认界面语言 | `English` | `English` 或 `Russian`（见[默认语言](#默认语言)） |
+| **Language** | 默认界面语言 | `English` | `English`、`Russian`、`Simplified Chinese` 或 `Japanese`（见[默认语言](#默认语言)） |
 | **Usage statistics** | 发送使用统计 | `On` | 对应配置键 `telemetry.enabled`。允许 `worker` 每日发送[匿名使用统计](../TELEMETRY.md)；面板同时展示报告预览、首次发送日期与最近一次尝试状态。在非生产环境（`DOPUSK_ENV` 不为 `production`）或配置禁用（`telemetry.enabled: false`）时锁定为关闭；关闭后会删除已保存的实例 ID |
 
 当任一可见性设置收紧时，普通用户仍可看到指向自己人员卡片的链接，管理员可看到指向所有人员卡片的链接。对于当前步骤有审批权或已人工审批过某一步骤的人员，申请及审批列表行也会显示指向申请人与接收人卡片的链接。负责人自动审批下，姓名仍受常规链接可见性规则限制。所有已登录用户均可以直接打开人员卡片，而授权与历史记录标签页则遵循各自对应的可见性设置。
@@ -162,9 +162,10 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 默认语言对应管理员设置 **Settings → Language → Default language**（未显式保存任何 `defaultLanguage` 值时默认为 `English`；已在 **Settings → Language** 中显式保存过语言的部署会保留其已保存设置）。该设置无需重启，自下次生效：
 
-- **登录前：** 当浏览器请求 `ru`（或 `ru-*`）时，Web 面板选用俄语；对于英语或任何其他未知浏览器语言，回退至英语。
+- **登录前：** 当浏览器请求 `ru`、`zh` 或 `ja`（带有任意地区或文字变体，如 `zh-CN`、`ja-JP`）时，Web 面板选用俄语、简体中文或日语；对于英语或任何其他不受支持的浏览器语言，回退至英语。
 - **渠道通知：** 即时通讯或 Webhook 渠道通知统一使用全站配置的默认语言发送。
-- **Web 面板界面语言：** 按用户保存在其个人资料（`locale`）中：首次登录时，`dopusk` 读取浏览器的 `Accept-Language` 请求头，若不支持则回退为全局默认语言。用户可随时在页眉/侧边栏切换自己的语言（`PATCH /api/me`）；修改全局默认语言不会改动已登录用户的语言偏好。
+- **Web 面板界面语言：** 按用户保存在其个人资料（`locale`）中：首次登录时，`dopusk` 读取浏览器的 `Accept-Language` 请求头，若不支持则回退为全局默认语言。用户可随时在侧边栏底部的菜单中切换自己的语言（`PATCH /api/me`），菜单以各语言的本名列出 English、Русский、简体中文、日本語；修改全局默认语言不会改动已登录用户的语言偏好。
+- **邮件通知：** 使用收件人个人资料中的语言；尚未登录过的用户则使用默认语言。
 - 权限目录中的权限名称与描述是由管理员录入的单值文本，不会自动翻译。
 
 ## 权限目录管理
@@ -846,4 +847,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 38434ce685481da66704dfe1d6dbc1ad653791d803b2b830cee9106f9e901881)
+[//]: # (dopusk-en-source: f2410815daaa83de78478cc9d5c80436c749262142b8fe382c28068b0b2e1b19)
