@@ -35,7 +35,14 @@ This table lists every key of [`values.yaml`](values.yaml). Durations are writte
 | `worker.serviceAccount.projectedToken.audience` | `""` | Cloud identity provider audience, required when token projection is enabled |
 | `worker.serviceAccount.projectedToken.path` | `/var/run/secrets/dopusk-workload-identity/token` | Absolute token file path. The parent directory is mounted read-only and must be dedicated to the token |
 
-For a checkout, use `helm upgrade --install dopusk ./deploy/chart --namespace dopusk --create-namespace -f values.yaml` from the repository root. The source chart pins its default image to the release in `Chart.yaml`. When deploying changes from `main`, set `image.tag` to an image built from that revision and set `image.repository` if you use a different repository.
+The published OCI chart at the desired version is recommended. To install from a release checkout, run from the repository root, replacing `<V>` with the checkout tag without its `v` prefix (for example, `2026.12.9` for `v2026.12.9`):
+
+```sh
+helm upgrade --install dopusk ./deploy/chart --namespace dopusk --create-namespace \
+  -f values.yaml --set image.tag=<V>
+```
+
+Without `--set image.tag=<V>`, the source chart uses `appVersion` from `Chart.yaml`, which is not updated at release and may select an older image. When deploying changes from `main`, set `image.tag` to an image built from that revision and set `image.repository` if you use a different repository.
 
 ### Behavior
 

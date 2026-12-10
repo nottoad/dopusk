@@ -543,7 +543,7 @@ Use `networkPolicy.api.ingress.from` to allow the ingress controller or Gateway 
 
 ### 6. Image
 
-- The chart runs `ghcr.io/nottoad/dopusk` at its `appVersion` when `image.tag` is empty. OCI releases ship the chart and the image at the same version. The source chart pins its default image to the release in `Chart.yaml`. When deploying changes from `main`, set `image.tag` to an image built from that revision and set `image.repository` if needed.
+- The chart runs `ghcr.io/nottoad/dopusk` at its `appVersion` when `image.tag` is empty. OCI releases ship the chart and the image at the same version. The `appVersion` in the checkout's `Chart.yaml` is not updated at release and can name an older image. When deploying changes from `main`, set `image.tag` to an image built from that revision and set `image.repository` if needed.
 - Versions are CalVer `YYYY.M.MICRO` without `v`, for example `2026.12.1`, listed in GitHub Releases. Check that the image and the chart were built by this repository: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` and `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`.
 - Through a registry pull-through cache: set `image.repository` to the path of the image in the cache.
 - When the cache or another private mirror needs a login to pull, create a Secret of type `kubernetes.io/dockerconfigjson` in the release namespace and name it in `imagePullSecrets`.
@@ -562,7 +562,14 @@ helm upgrade --install dopusk oci://ghcr.io/nottoad/charts/dopusk --version <cha
   --namespace dopusk --create-namespace -f values.yaml
 ```
 
-To install from a checkout, replace the OCI reference and `--version <chart version>` with `./deploy/chart`. Use the same values and Secrets as for an OCI release.
+The recommended path is the published OCI chart at the desired version. To install from a release checkout instead, run from the repository root with the same values and Secrets. Replace `<V>` with the checkout tag without its `v` prefix (for example, `2026.12.9` for `v2026.12.9`):
+
+```sh
+helm upgrade --install dopusk ./deploy/chart --namespace dopusk --create-namespace \
+  -f values.yaml --set image.tag=<V>
+```
+
+Without `--set image.tag=<V>`, the source chart uses `appVersion` from `Chart.yaml`, which is not updated at release and may select an older image.
 
 When `networkPolicy.enabled` is `true`, the `migrate` NetworkPolicy is created before the migration Job, including on the first install or sync in a namespace with default-deny policies. Its egress rules need to reach PostgreSQL and DNS. If PostgreSQL has its own ingress policy, allow the migration pods there as well. New `api` and `worker` pods start after the migration succeeds.
 
