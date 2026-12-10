@@ -53,7 +53,9 @@ export function createCatalogImportMembersHandlers(
         }),
       );
       if (query.format === "csv") {
-        return report.then<Response>(toCsvResponse);
+        return report.then<Response>((result) =>
+          "requestId" in result ? Response.json(result) : toCsvResponse(result),
+        );
       }
       return report;
     },

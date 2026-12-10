@@ -233,6 +233,33 @@ describe("panel systems on the Systems screen", () => {
     expect(screen.queryByText("Found")).toBeNull();
   });
 
+  it("stops the connection check when the ceiling change needs approval", async () => {
+    let checks = 0;
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () =>
+        HttpResponse.json({ items: [createPanelSystem()] }),
+      ),
+      http.patch("*/api/admin/panel-systems/:id", () =>
+        HttpResponse.json({ status: "pending", requestId: 77 }),
+      ),
+      http.post("*", () => {
+        checks += 1;
+        return HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 });
+      }),
+    );
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Off" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+    expect(
+      await screen.findByText("Request sent for approval. The change has not been applied."),
+    ).toBeDefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checks).toBe(0);
+  });
+
   it("shows where each system comes from and keeps configuration systems on their guide", async () => {
     renderSystems();
 

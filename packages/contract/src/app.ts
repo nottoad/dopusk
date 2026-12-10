@@ -148,6 +148,17 @@ import {
   reconcileSummaryResponseSchema,
 } from "./schemas/drift";
 import {
+  type GovernanceDecision,
+  type GovernanceList,
+  type GovernancePending,
+  type GovernanceRequest,
+  governanceDecisionSchema,
+  governanceListSchema,
+  governanceParamsSchema,
+  governancePendingSchema,
+  governanceRequestSchema,
+} from "./schemas/governance";
+import {
   type ChangeGrantLevelBody,
   changeGrantLevelBodySchema,
   type ExtendGrantBody,
@@ -178,18 +189,18 @@ import {
   type ImportGroupsPreviewQuery,
   type ImportGroupsPreviewResponse,
   type ImportMembersApplyBody,
-  type ImportMembersApplyResponse,
   type ImportMembersPreviewQuery,
   type ImportMembersPreviewResponse,
+  type ImportMembersResult,
   importGroupsApplyBodySchema,
   importGroupsApplyResponseSchema,
   importGroupsPreviewQuerySchema,
   importGroupsPreviewResponseSchema,
   importMembersApplyBodySchema,
   importMembersApplyQuerySchema,
-  importMembersApplyResponseSchema,
   importMembersPreviewQuerySchema,
   importMembersPreviewResponseSchema,
+  importMembersResultSchema,
   type PeopleImportApplyBody,
   type PeopleImportApplyResponse,
   type PeopleImportPreviewQuery,
@@ -462,7 +473,7 @@ export interface ContractHandlers {
   >;
   "adminEntitlements.update": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: UpdateEntitlementBody },
-    AdminEntitlementDetail
+    AdminEntitlementDetail | GovernancePending
   >;
   "adminEntitlements.retire": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: RevisionBody },
@@ -728,6 +739,20 @@ export interface ContractHandlers {
     SystemObjectsResponse
   >;
 
+  "governance.list": RouteHandler<HandlerBaseContext, GovernanceList>;
+  "governance.approve": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: GovernanceDecision },
+    GovernanceRequest
+  >;
+  "governance.reject": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: GovernanceDecision },
+    GovernanceRequest
+  >;
+  "governance.cancel": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: GovernanceDecision },
+    GovernanceRequest
+  >;
+
   "adminPanelSystems.list": RouteHandler<HandlerBaseContext, PanelSystemsListResponse>;
   "adminPanelSystems.create": RouteHandler<
     HandlerBaseContext & { body: CreatePanelSystemBody },
@@ -739,7 +764,7 @@ export interface ContractHandlers {
   >;
   "adminPanelSystems.update": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: UpdatePanelSystemBody },
-    PanelSystem
+    PanelSystem | GovernancePending
   >;
   "adminPanelSystems.check": RouteHandler<
     HandlerBaseContext & { params: { id: number } },
@@ -779,7 +804,7 @@ export interface ContractHandlers {
       query: z.infer<typeof importMembersApplyQuerySchema>;
       body: ImportMembersApplyBody;
     },
-    ImportMembersApplyResponse
+    ImportMembersResult
   >;
 
   "drift.list": RouteHandler<HandlerBaseContext & { query: DriftListQuery }, DriftListResponse>;
@@ -1064,7 +1089,7 @@ function registerRoutes(
       {
         params: adminEntitlementParamsSchema,
         body: updateEntitlementBodySchema,
-        response: withErrors(200, adminEntitlementDetailSchema),
+        response: withErrors(200, z.union([adminEntitlementDetailSchema, governancePendingSchema])),
       },
     )
     .post(
@@ -1749,6 +1774,41 @@ function registerRoutes(
       },
     )
     .get(
+      "/admin/governance",
+      ({ request, headers }) => getHandler("governance.list")({ request, headers }),
+      { response: withErrors(200, governanceListSchema) },
+    )
+    .post(
+      "/admin/governance/:id/approve",
+      ({ request, headers, params, body }) =>
+        getHandler("governance.approve")({ request, headers, params, body }),
+      {
+        params: governanceParamsSchema,
+        body: governanceDecisionSchema,
+        response: withErrors(200, governanceRequestSchema),
+      },
+    )
+    .post(
+      "/admin/governance/:id/reject",
+      ({ request, headers, params, body }) =>
+        getHandler("governance.reject")({ request, headers, params, body }),
+      {
+        params: governanceParamsSchema,
+        body: governanceDecisionSchema,
+        response: withErrors(200, governanceRequestSchema),
+      },
+    )
+    .post(
+      "/admin/governance/:id/cancel",
+      ({ request, headers, params, body }) =>
+        getHandler("governance.cancel")({ request, headers, params, body }),
+      {
+        params: governanceParamsSchema,
+        body: governanceDecisionSchema,
+        response: withErrors(200, governanceRequestSchema),
+      },
+    )
+    .get(
       "/admin/panel-systems",
       ({ request, headers }) => getHandler("adminPanelSystems.list")({ request, headers }),
       { response: withErrors(200, panelSystemsListResponseSchema) },
@@ -1772,7 +1832,7 @@ function registerRoutes(
       {
         params: panelSystemIdParamsSchema,
         body: updatePanelSystemBodySchema,
-        response: withErrors(200, panelSystemSchema),
+        response: withErrors(200, z.union([panelSystemSchema, governancePendingSchema])),
       },
     )
     .post(
@@ -1843,7 +1903,7 @@ function registerRoutes(
       {
         query: importMembersApplyQuerySchema,
         body: importMembersApplyBodySchema,
-        response: withErrors(200, importMembersApplyResponseSchema),
+        response: withErrors(200, importMembersResultSchema),
       },
     )
     .get(

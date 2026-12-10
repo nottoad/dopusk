@@ -2,6 +2,14 @@
 
 Operational guide for dopusk administrators and operators. For initial Kubernetes installation, Helm chart values, and connector verification, see [INSTALL.md](INSTALL.md).
 
+## Governance approvals
+
+In **Settings → Governance**, require a second active administrator for reconciliation mode changes and choose whether member imports need approval: off, only when the request includes the requester's own account, or every import. Both controls start off. Add a second active administrator before enabling a control. Changes of an access item's mode or a panel system's ceiling, and imports covered by the policy, remain pending without changing the mode or creating grants. An import that would automatically change a mode also requires approval when mode approval is enabled.
+
+The pending list in Settings shows the target, mode change or import summary, and whether the request contains the requester's account. A different active administrator may approve or reject it; an administrator may cancel it. Approval rechecks the target and import plan: if either has changed, it refuses the request and leaves it pending. The requester can cancel it and submit a fresh request. The audit log records the requester, decision, target and before/after mode. Installation configuration still limits the effective reconciliation ceiling.
+
+An administrator can disable or weaken these settings without a second approval; the change takes effect immediately and is recorded in the audit log. Existing pending requests remain open and can still be approved, rejected or cancelled.
+
 ## Roles and access control
 
 Administrators can archive a request with final items when at least one failed. A comment is required; the action records `request.archived` without sending notifications. A retry that starts work restores it to working lists.

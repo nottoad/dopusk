@@ -225,4 +225,32 @@ export const settings = {
   "settings.config.footerNote":
     "Только чтение\u00a0— меняется в\u00a0конфигурации инсталляции и\u00a0применяется при перезапуске.",
   "settings.config.systemCeiling": "потолок: {mode}",
+  "governance.settings.title": "Согласование",
+  "governance.settings.needAdmins":
+    "Перед включением согласования добавьте второго активного администратора.",
+  "governance.mode.label": "Изменения режима сверки",
+  "governance.mode.desc":
+    "Изменения режима доступа и\u00a0потолка системы из\u00a0панели утверждает второй администратор.",
+  "governance.mode.enable": "Требовать второго администратора",
+  "governance.import.label": "Импорт участников",
+  "governance.import.desc": "Выберите, какие импорты должен утверждать второй администратор.",
+  "governance.import.off": "Выключено",
+  "governance.import.own": "Если в\u00a0импорте есть мой аккаунт",
+  "governance.import.all": "Каждый импорт",
+  "governance.pending.title": "Ожидают согласования",
+  "governance.pending.empty": "Нет запросов на\u00a0согласование.",
+  "governance.pending.import": "Импорт участников",
+  "governance.pending.mode": "Изменение сверки",
+  "governance.pending.summary": "Участников в\u00a0импорте: {count}",
+  "governance.pending.scope": "ID объекта: {id}",
+  "governance.pending.own": "Включает аккаунт инициатора",
+  "governance.pending.initiator": "Инициатор: человек {id}",
+  "governance.pending.approve": "Согласовать",
+  "governance.pending.reject": "Отклонить",
+  "governance.pending.cancel": "Отменить запрос",
+  "governance.pending.submitted":
+    "Запрос отправлен на\u00a0согласование. Изменение ещё не\u00a0применено.",
+  "governance.pending.submittedOwners":
+    "Запрос отправлен на\u00a0согласование. Изменения владельцев не\u00a0сохранены.",
+  "governance.pending.open": "Открыть согласования в\u00a0настройках",
 } as const;

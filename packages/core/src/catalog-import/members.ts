@@ -4,6 +4,7 @@ import { vpnConnectionSchema } from "@dopusk/connector-vpn/schema";
 import type {
   AdminSettings,
   CatalogTerm,
+  GovernancePending,
   ImportMemberCandidate,
   ImportMemberOrphan,
   ImportMembersApplyResponse,
@@ -15,6 +16,7 @@ import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
+  type AuditedTransactionContext,
   type AuditedTransactionOptions,
   type AuditReceipt,
   auditedTransaction,
@@ -25,6 +27,7 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import { createGovernanceRequest } from "../governance/request";
 import { derivesAccountFromLogin } from "../grants/derived-account";
 import {
   type ImportedVpnDevice,
@@ -36,6 +39,11 @@ import {
 import type { OutboxService } from "../outbox";
 import { normalizeAccountIdentifiers } from "../reconcile";
 import { getSettings } from "../settings";
+import {
+  lockSettings,
+  readMemberImportApproval,
+  readReconcileModeRequiresApproval,
+} from "../settings/read-key";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { parseImportAccountList } from "./account-lists";
 import { forbiddenGroupNames, isForbiddenGroup } from "./group-policy";
@@ -71,6 +79,10 @@ type AccessRow = Pick<
   | "reconcile_mode"
   | "revision"
 >;
+
+export type MemberImportResult =
+  | ImportMembersApplyResponse
+  | (ImportMembersApplyResponse & GovernancePending);
 
 export interface MemberImportOptions {
   config: AppConfig;
@@ -890,184 +902,236 @@ function assertSnapshotPresent(
   }
 }
 
-async function applyMemberImportAttempt(
-  db: DopuskDatabase,
-  actor: Actor | null,
+function canonicalImportValue(value: unknown): string {
+  if (value instanceof Map) {
+    return canonicalImportValue(
+      [...value.entries()].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+  }
+  if (value instanceof Set) return canonicalImportValue([...value].sort());
+  if (Array.isArray(value)) return `[${value.map(canonicalImportValue).join(",")}]`;
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
+  if (typeof value === "object" && value !== null) {
+    const record = Object.fromEntries(Object.entries(value));
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalImportValue(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+async function importFingerprint(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(canonicalImportValue(value));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function applyMemberImportInTransaction(
+  ctx: AuditedTransactionContext,
+  admin: UserActor,
   entitlementIds: readonly number[],
   options: MemberImportOptions,
   forceLockPersonIds: ReadonlySet<string>,
-): Promise<ImportMembersApplyResponse> {
-  const admin = requireAdmin(actor);
-  const clock = options.clock ?? systemClock;
-  return auditedTransaction(
-    db,
-    auditOptions(admin, options, clock),
-    async ({ trx, audit: record }) => {
-      const now = clock.now();
-      const ids = [...new Set(entitlementIds)];
-      const previewAccesses = await loadAccesses(trx, ids, false);
-      const previewRules = importRules(previewAccesses, options.config);
-      memberImportOutbox(previewRules, options.outbox);
-      assertSnapshotPresent(
-        await getSystemSnapshotMeta(trx, previewAccesses.systemId),
-        previewAccesses.systemCode,
-      );
-      const previewHierarchy = await loadImportHierarchy(trx, previewAccesses, previewRules, now);
-      const previewSettings = await getSettings(trx);
-      const previewPlan = await loadPlans(
-        trx,
-        previewAccesses.systemId,
-        previewAccesses.systemCode === options.config.auth.identitySystem,
-        previewAccesses.connectorType,
-        previewAccesses.rows,
-        previewSettings,
-        previewRules,
-        previewHierarchy,
-      );
-      const previewPeople = await loadPeople(trx, previewAccesses.systemId, previewPlan, false);
-      // Lock people before entitlements and accounts to match createRequest and snapshot order.
-      const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
+  approvedFingerprint?: string,
+): Promise<
+  | {
+      result: MemberImportResult;
+      audits: [AuditReceipt, ...AuditReceipt[]];
+    }
+  | { result: ImportMembersApplyResponse & GovernancePending; audit: AuditReceipt }
+> {
+  const { trx, audit: record, clock } = ctx;
+  await lockSettings(trx);
+  const now = clock.now();
+  const ids = [...new Set(entitlementIds)];
+  const previewAccesses = await loadAccesses(trx, ids, false);
+  await trx
+    .selectFrom("target_system")
+    .select("id")
+    .where("id", "=", previewAccesses.systemId)
+    .forNoKeyUpdate()
+    .executeTakeFirstOrThrow();
+  const previewRules = importRules(previewAccesses, options.config);
+  memberImportOutbox(previewRules, options.outbox);
+  assertSnapshotPresent(
+    await getSystemSnapshotMeta(trx, previewAccesses.systemId),
+    previewAccesses.systemCode,
+  );
+  const previewHierarchy = await loadImportHierarchy(trx, previewAccesses, previewRules, now);
+  const previewSettings = await getSettings(trx);
+  const previewPlan = await loadPlans(
+    trx,
+    previewAccesses.systemId,
+    previewAccesses.systemCode === options.config.auth.identitySystem,
+    previewAccesses.connectorType,
+    previewAccesses.rows,
+    previewSettings,
+    previewRules,
+    previewHierarchy,
+  );
+  const previewPeople = await loadPeople(trx, previewAccesses.systemId, previewPlan, false);
+  // Lock people before entitlements and accounts to match createRequest and snapshot order.
+  const lockedPeople = await lockImportPeople(trx, previewPeople, forceLockPersonIds);
 
-      const accesses = await loadAccesses(trx, ids, true);
-      const rules = importRules(accesses, options.config);
-      const outbox = memberImportOutbox(rules, options.outbox);
-      assertSnapshotPresent(
-        await getSystemSnapshotMeta(trx, accesses.systemId),
-        accesses.systemCode,
-      );
-      const hierarchy = await loadImportHierarchy(trx, accesses, rules, now);
-      const settings = await getSettings(trx);
-      const plan = await loadPlans(
+  const accesses = await loadAccesses(trx, ids, true);
+  const rules = importRules(accesses, options.config);
+  const outbox = memberImportOutbox(rules, options.outbox);
+  assertSnapshotPresent(await getSystemSnapshotMeta(trx, accesses.systemId), accesses.systemCode);
+  const hierarchy = await loadImportHierarchy(trx, accesses, rules, now);
+  const settings = await getSettings(trx);
+  const plan = await loadPlans(
+    trx,
+    accesses.systemId,
+    accesses.systemCode === options.config.auth.identitySystem,
+    accesses.connectorType,
+    accesses.rows,
+    settings,
+    rules,
+    hierarchy,
+    true,
+  );
+  const people = await loadPeople(trx, accesses.systemId, plan);
+  const missingIds = [...people.byId.keys()].filter((id) => !lockedPeople.has(id));
+  if (missingIds.length > 0) {
+    throw new RetryImportWithPeopleError(missingIds);
+  }
+
+  const containsOwnAccount = plan.plans.some((access) =>
+    access.toImport.some(
+      (member) => matchExistingPerson(member, people)?.person.id === String(admin.personId),
+    ),
+  );
+  const importPolicy =
+    approvedFingerprint === undefined ? await readMemberImportApproval(trx) : "off";
+  const modeApproval =
+    approvedFingerprint === undefined ? await readReconcileModeRequiresApproval(trx) : false;
+  const needsApproval =
+    importPolicy === "all" ||
+    (importPolicy === "own_account" && containsOwnAccount) ||
+    (modeApproval && plan.plans.some((access) => access.row.reconcile_mode === "off"));
+  if (approvedFingerprint !== undefined || needsApproval) {
+    const fingerprint = await importFingerprint({
+      ids,
+      plans: plan.plans,
+      accounts: plan.accounts,
+      openPairs: plan.openPairs,
+      people,
+      hierarchy: hierarchy
+        ? { existingLevels: hierarchy.existingLevels, importedLevels: hierarchy.importedLevels }
+        : null,
+      rules: {
+        connection: rules.connection,
+        forbiddenGroups: rules.forbiddenGroups,
+        excluded: rules.excluded,
+        service: rules.service,
+        legacy: rules.legacy,
+        external: rules.external,
+        linkedAccountsOnly: rules.linkedAccountsOnly,
+        materializeImportedGrants: rules.materializeImportedGrants,
+        derivedLogins: rules.derivedLogins,
+      },
+      createPossibleDuplicates: options.createPossibleDuplicates === true,
+    });
+    if (approvedFingerprint !== undefined && fingerprint !== approvedFingerprint) {
+      throw new AppError("conflict", "Member import changed since it was requested", {
+        reason: "stale_revision",
+      });
+    }
+    if (approvedFingerprint === undefined) {
+      const pending = await createGovernanceRequest(ctx, admin, {
+        kind: "member_import",
+        systemId: accesses.systemId,
+        containsOwnAccount,
+        payload: {
+          entitlementIds: ids,
+          createPossibleDuplicates: options.createPossibleDuplicates === true,
+          fingerprint,
+        },
+        summary: {
+          system: accesses.systemCode,
+          entitlementIds: ids,
+          memberCount: plan.plans.reduce((sum, access) => sum + access.toImport.length, 0),
+        },
+      });
+      return {
+        result: {
+          ...pending.result,
+          created: 0,
+          skipped: 0,
+          byEntitlement: [],
+          orphans: [],
+          emptyEntitlements: [],
+        },
+        audit: pending.audit,
+      };
+    }
+  }
+
+  const report: ImportMembersApplyResponse = {
+    created: 0,
+    skipped: 0,
+    byEntitlement: [],
+    orphans: [],
+    emptyEntitlements: [],
+  };
+  const receipts: AuditReceipt[] = [];
+
+  for (const access of plan.plans) {
+    const entitlementId = Number(access.row.id);
+    const expiresAt = access.term.perpetual
+      ? null
+      : new Date(now.getTime() + (access.term.defaultDays ?? 0) * DAY_MS);
+    let createdCount = 0;
+    let skippedCount = access.skipped;
+    let covered = 0;
+    for (const member of access.toImport) {
+      const matched = hierarchy ? matchExistingPerson(member, people) : null;
+      if (
+        matched?.person.status !== "disabled" &&
+        isCovered(hierarchy, access, member, matched?.person.id)
+      ) {
+        covered += 1;
+        continue;
+      }
+      if (member.orphanReason) {
+        recordPlannedOrphan(access, member, member.orphanReason);
+        continue;
+      }
+      const resolved = await resolvePerson(
         trx,
         accesses.systemId,
-        accesses.systemCode === options.config.auth.identitySystem,
-        accesses.connectorType,
-        accesses.rows,
-        settings,
+        member,
         rules,
-        hierarchy,
-        true,
+        people,
+        options.createPossibleDuplicates === true,
       );
-      const people = await loadPeople(trx, accesses.systemId, plan);
-      const missingIds = [...people.byId.keys()].filter((id) => !lockedPeople.has(id));
-      if (missingIds.length > 0) {
-        throw new RetryImportWithPeopleError(missingIds);
+      if (resolved === null) {
+        skippedCount += 1;
+        continue;
       }
-
-      const report: ImportMembersApplyResponse = {
-        created: 0,
-        skipped: 0,
-        byEntitlement: [],
-        orphans: [],
-        emptyEntitlements: [],
-      };
-      const receipts: AuditReceipt[] = [];
-
-      for (const access of plan.plans) {
-        const entitlementId = Number(access.row.id);
-        const expiresAt = access.term.perpetual
-          ? null
-          : new Date(now.getTime() + (access.term.defaultDays ?? 0) * DAY_MS);
-        let createdCount = 0;
-        let skippedCount = access.skipped;
-        let covered = 0;
-        for (const member of access.toImport) {
-          const matched = hierarchy ? matchExistingPerson(member, people) : null;
-          if (
-            matched?.person.status !== "disabled" &&
-            isCovered(hierarchy, access, member, matched?.person.id)
-          ) {
-            covered += 1;
-            continue;
-          }
-          if (member.orphanReason) {
-            recordPlannedOrphan(access, member, member.orphanReason);
-            continue;
-          }
-          const resolved = await resolvePerson(
-            trx,
-            accesses.systemId,
-            member,
-            rules,
-            people,
-            options.createPossibleDuplicates === true,
-          );
-          if (resolved === null) {
-            skippedCount += 1;
-            continue;
-          }
-          if ("unlinked" in resolved) {
-            recordPlannedOrphan(access, member, "unlinked_account");
-            continue;
-          }
-          if ("candidate" in resolved) {
-            recordPlannedOrphan(access, member, "possible_duplicate", resolved.candidate);
-            continue;
-          }
-          const { person, created } = resolved;
-          const pair = `${person.id}:${access.row.id}`;
-          const openGrant = plan.openPairs.get(pair);
-          if (openGrant) {
-            skippedCount += 1;
-            // Serials assigned in the agent after the import grant was created would otherwise be
-            // revoked by the next device sync, which sends only the devices stored here.
-            if (openGrant.origin === "import") {
-              const devices = snapshotDevices(access, rules, member);
-              if (devices) {
-                const added = await insertMissingImportedGrantDevices(
-                  trx,
-                  {
-                    grantId: openGrant.id,
-                    personId: person.id,
-                    systemId: accesses.systemId,
-                    endpoint: devices.endpoint,
-                  },
-                  devices.devices,
-                  now,
-                );
-                if (added.length > 0) {
-                  receipts.push(
-                    await record({
-                      action: AUDIT_ACTION.IMPORT_APPLIED,
-                      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-                      objectId: Number(openGrant.id),
-                      details: {
-                        system: accesses.systemCode,
-                        entitlementId,
-                        code: access.row.code,
-                        personId: Number(person.id),
-                        personLogin: person.login,
-                        externalId: member.externalId,
-                        devicesImported: added.length,
-                      },
-                    }),
-                  );
-                }
-              }
-            }
-            continue;
-          }
-          const grant = await trx
-            .insertInto("access_grant")
-            .values({
-              person_id: person.id,
-              entitlement_id: access.row.id,
-              request_item_id: null,
-              origin: "import",
-              status: "active",
-              valid_from: now,
-              expires_at: expiresAt,
-              level: member.level,
-            })
-            .returning("id")
-            .executeTakeFirstOrThrow();
-          let devicesImported = 0;
+      if ("unlinked" in resolved) {
+        recordPlannedOrphan(access, member, "unlinked_account");
+        continue;
+      }
+      if ("candidate" in resolved) {
+        recordPlannedOrphan(access, member, "possible_duplicate", resolved.candidate);
+        continue;
+      }
+      const { person, created } = resolved;
+      const pair = `${person.id}:${access.row.id}`;
+      const openGrant = plan.openPairs.get(pair);
+      if (openGrant) {
+        skippedCount += 1;
+        // Serials assigned in the agent after the import grant was created would otherwise be
+        // revoked by the next device sync, which sends only the devices stored here.
+        if (openGrant.origin === "import") {
           const devices = snapshotDevices(access, rules, member);
           if (devices) {
-            devicesImported = await insertImportedGrantDevices(
+            const added = await insertMissingImportedGrantDevices(
               trx,
               {
-                grantId: grant.id,
+                grantId: openGrant.id,
                 personId: person.id,
                 systemId: accesses.systemId,
                 endpoint: devices.endpoint,
@@ -1075,97 +1139,145 @@ async function applyMemberImportAttempt(
               devices.devices,
               now,
             );
+            if (added.length > 0) {
+              receipts.push(
+                await record({
+                  action: AUDIT_ACTION.IMPORT_APPLIED,
+                  objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+                  objectId: Number(openGrant.id),
+                  details: {
+                    system: accesses.systemCode,
+                    entitlementId,
+                    code: access.row.code,
+                    personId: Number(person.id),
+                    personLogin: person.login,
+                    externalId: member.externalId,
+                    devicesImported: added.length,
+                  },
+                }),
+              );
+            }
           }
-          await outbox?.enqueue(trx, {
-            operation: "sync_grant",
+        }
+        continue;
+      }
+      const grant = await trx
+        .insertInto("access_grant")
+        .values({
+          person_id: person.id,
+          entitlement_id: access.row.id,
+          request_item_id: null,
+          origin: "import",
+          status: "active",
+          valid_from: now,
+          expires_at: expiresAt,
+          level: member.level,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      let devicesImported = 0;
+      const devices = snapshotDevices(access, rules, member);
+      if (devices) {
+        devicesImported = await insertImportedGrantDevices(
+          trx,
+          {
             grantId: grant.id,
-            grantStatus: "active",
-            expiresAt,
-            requestedBy: admin.personId,
-          });
-          plan.openPairs.set(pair, { id: grant.id, origin: "import" });
-          recordImportedLevel(hierarchy, access, member);
-          createdCount += 1;
-          report.created += 1;
-          receipts.push(
-            await record({
-              action: AUDIT_ACTION.IMPORT_APPLIED,
-              objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-              objectId: Number(grant.id),
-              details: {
-                system: accesses.systemCode,
-                entitlementId,
-                code: access.row.code,
-                personId: Number(person.id),
-                personLogin: person.login,
-                externalId: member.externalId,
-                expiresAt: expiresAt === null ? null : expiresAt.toISOString(),
-                ...(member.level !== null ? { level: member.level } : {}),
-                ...(devicesImported > 0 ? { devicesImported } : {}),
-                personCreated: created,
-              },
-            }),
-          );
-        }
+            personId: person.id,
+            systemId: accesses.systemId,
+            endpoint: devices.endpoint,
+          },
+          devices.devices,
+          now,
+        );
+      }
+      await outbox?.enqueue(trx, {
+        operation: "sync_grant",
+        grantId: grant.id,
+        grantStatus: "active",
+        expiresAt,
+        requestedBy: admin.personId,
+      });
+      plan.openPairs.set(pair, { id: grant.id, origin: "import" });
+      recordImportedLevel(hierarchy, access, member);
+      createdCount += 1;
+      report.created += 1;
+      receipts.push(
+        await record({
+          action: AUDIT_ACTION.IMPORT_APPLIED,
+          objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+          objectId: Number(grant.id),
+          details: {
+            system: accesses.systemCode,
+            entitlementId,
+            code: access.row.code,
+            personId: Number(person.id),
+            personLogin: person.login,
+            externalId: member.externalId,
+            expiresAt: expiresAt === null ? null : expiresAt.toISOString(),
+            ...(member.level !== null ? { level: member.level } : {}),
+            ...(devicesImported > 0 ? { devicesImported } : {}),
+            personCreated: created,
+          },
+        }),
+      );
+    }
 
-        const modeSwitched = access.row.reconcile_mode === "off";
-        if (modeSwitched) {
-          await trx
-            .updateTable("entitlement")
-            .set({ reconcile_mode: "observe", revision: access.row.revision + 1 })
-            .where("id", "=", access.row.id)
-            .execute();
-        }
-        report.skipped += skippedCount;
-        report.byEntitlement.push({
-          entitlementId,
+    const modeSwitched = access.row.reconcile_mode === "off";
+    if (modeSwitched) {
+      await trx
+        .updateTable("entitlement")
+        .set({ reconcile_mode: "observe", revision: access.row.revision + 1 })
+        .where("id", "=", access.row.id)
+        .execute();
+    }
+    report.skipped += skippedCount;
+    report.byEntitlement.push({
+      entitlementId,
+      created: createdCount,
+      skipped: skippedCount,
+      ...(covered > 0 ? { covered } : {}),
+    });
+    report.orphans.push(...access.orphans);
+    if (access.memberCount === 0) {
+      report.emptyEntitlements.push(entitlementId);
+    }
+    receipts.push(
+      await record({
+        action: AUDIT_ACTION.IMPORT_APPLIED,
+        objectType: AUDIT_OBJECT_TYPE.ENTITLEMENT,
+        objectId: entitlementId,
+        details: {
+          system: accesses.systemCode,
+          code: access.row.code,
           created: createdCount,
           skipped: skippedCount,
           ...(covered > 0 ? { covered } : {}),
-        });
-        report.orphans.push(...access.orphans);
-        if (access.memberCount === 0) {
-          report.emptyEntitlements.push(entitlementId);
-        }
-        receipts.push(
-          await record({
-            action: AUDIT_ACTION.IMPORT_APPLIED,
-            objectType: AUDIT_OBJECT_TYPE.ENTITLEMENT,
-            objectId: entitlementId,
-            details: {
-              system: accesses.systemCode,
-              code: access.row.code,
-              created: createdCount,
-              skipped: skippedCount,
-              ...(covered > 0 ? { covered } : {}),
-              orphans: access.orphans.length,
-              empty: access.memberCount === 0,
-              ...(modeSwitched
-                ? {
-                    reconcileMode: { before: "off", after: "observe" },
-                    revision: access.row.revision + 1,
-                  }
-                : {}),
-            },
-          }),
-        );
-      }
-
-      const summary = await record({
-        action: AUDIT_ACTION.IMPORT_APPLIED,
-        objectType: AUDIT_OBJECT_TYPE.TARGET_SYSTEM,
-        objectId: Number(accesses.systemId),
-        details: {
-          created: report.created,
-          skipped: report.skipped,
-          orphans: report.orphans.length,
-          emptyEntitlements: report.emptyEntitlements.length,
-          entitlements: plan.plans.length,
+          orphans: access.orphans.length,
+          empty: access.memberCount === 0,
+          ...(modeSwitched
+            ? {
+                reconcileMode: { before: "off", after: "observe" },
+                revision: access.row.revision + 1,
+              }
+            : {}),
         },
-      });
-      return { result: report, audits: [summary, ...receipts] };
+      }),
+    );
+  }
+
+  const summary = await record({
+    action: AUDIT_ACTION.IMPORT_APPLIED,
+    objectType: AUDIT_OBJECT_TYPE.TARGET_SYSTEM,
+    objectId: Number(accesses.systemId),
+    details: {
+      created: report.created,
+      skipped: report.skipped,
+      orphans: report.orphans.length,
+      emptyEntitlements: report.emptyEntitlements.length,
+      entitlements: plan.plans.length,
     },
-  );
+  });
+  return { result: report, audits: [summary, ...receipts] };
 }
 
 export async function applyMemberImport(
@@ -1173,11 +1285,15 @@ export async function applyMemberImport(
   actor: Actor | null,
   entitlementIds: readonly number[],
   options: MemberImportOptions,
-): Promise<ImportMembersApplyResponse> {
+): Promise<MemberImportResult> {
+  const admin = requireAdmin(actor);
+  const clock = options.clock ?? systemClock;
   const forceLockPersonIds = new Set<string>();
   for (let attempt = 1; attempt <= MAX_IMPORT_LOCK_ATTEMPTS; attempt += 1) {
     try {
-      return await applyMemberImportAttempt(db, actor, entitlementIds, options, forceLockPersonIds);
+      return await auditedTransaction(db, auditOptions(admin, options, clock), (ctx) =>
+        applyMemberImportInTransaction(ctx, admin, entitlementIds, options, forceLockPersonIds),
+      );
     } catch (error) {
       if (!(error instanceof RetryImportWithPeopleError)) throw error;
       if (attempt === MAX_IMPORT_LOCK_ATTEMPTS) {

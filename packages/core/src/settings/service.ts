@@ -12,7 +12,7 @@ import { type DB, type DopuskDatabase, pickSystemGlyph } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
-import { requireAdmin, requireAuth } from "../auth";
+import { isUserBanned, requireAdmin, requireAuth } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { isDelegatedAgent } from "../requests/common";
@@ -280,6 +280,36 @@ export async function updateAdminSettings(
         "settings",
         parsedInput.settings,
       );
+      const importApprovalRank = { off: 0, own_account: 1, all: 2 } as const;
+      if (
+        (!currentSettings.reconcileModeRequiresApproval &&
+          nextSettings.reconcileModeRequiresApproval) ||
+        importApprovalRank[nextSettings.memberImportApproval] >
+          importApprovalRank[currentSettings.memberImportApproval]
+      ) {
+        await trx
+          .selectFrom("auth_user")
+          .select("id")
+          .where("role", "=", "admin")
+          .orderBy("id")
+          .forUpdate()
+          .execute();
+        const admins = await trx
+          .selectFrom("auth_user")
+          .innerJoin("person", "person.id", "auth_user.person_id")
+          .select(["auth_user.banned", "auth_user.ban_expires", "person.status"])
+          .where("auth_user.role", "=", "admin")
+          .execute();
+        const activeAdmins = admins.filter(
+          (row) => row.status !== "disabled" && !isUserBanned(row.banned, row.ban_expires, now),
+        );
+        if (activeAdmins.length < 2) {
+          throw new AppError("conflict", "A second active administrator is required", {
+            reason: "last_admin",
+          });
+        }
+      }
+
       const nextRevision = currentRevision + 1;
 
       if (parsedInput.settings.leadsManagementEnabled === false) {

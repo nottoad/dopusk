@@ -798,6 +798,17 @@ async function moveRows(
     .where("blocked_person_id", "=", sourceId)
     .execute();
 
+  await trx
+    .updateTable("governance_request")
+    .set({ initiated_by: targetId })
+    .where("initiated_by", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("governance_request")
+    .set({ decided_by: targetId })
+    .where("decided_by", "=", sourceId)
+    .execute();
+
   // The address goes first, so the kept person can take it under person_email_uq.
   await trx
     .updateTable("person")

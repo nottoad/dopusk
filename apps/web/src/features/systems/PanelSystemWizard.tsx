@@ -267,10 +267,17 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
           ...(values.ceiling !== base.reconcileCeiling ? { reconcileCeiling: values.ceiling } : {}),
         };
-        saved =
+        const result =
           Object.keys(body).length === 0
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
+        if ("requestId" in result) {
+          toast.showSuccess(t("governance.pending.submitted"));
+          refreshList();
+          onClose();
+          return;
+        }
+        saved = result;
       }
       setDraft(saved);
       refreshList();

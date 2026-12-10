@@ -1569,6 +1569,62 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createTaskAccepted({ taskId }), { status: 202 });
     }),
 
+    "governance.list": http.get(url("governance.list"), () => HttpResponse.json({ requests: [] })),
+    "governance.approve": http.post(url("governance.approve"), () =>
+      HttpResponse.json({
+        id: 1,
+        kind: "reconcile_mode",
+        status: "approved",
+        entitlementId: 1,
+        systemId: null,
+        previousMode: "observe",
+        targetMode: "off",
+        summary: {},
+        containsOwnAccount: false,
+        initiatedBy: 1,
+        decidedBy: 2,
+        decidedAt: "2026-01-01T00:00:00.000Z",
+        decisionNote: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ),
+    "governance.reject": http.post(url("governance.reject"), () =>
+      HttpResponse.json({
+        id: 1,
+        kind: "reconcile_mode",
+        status: "rejected",
+        entitlementId: 1,
+        systemId: null,
+        previousMode: "observe",
+        targetMode: "off",
+        summary: {},
+        containsOwnAccount: false,
+        initiatedBy: 1,
+        decidedBy: 2,
+        decidedAt: "2026-01-01T00:00:00.000Z",
+        decisionNote: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ),
+    "governance.cancel": http.post(url("governance.cancel"), () =>
+      HttpResponse.json({
+        id: 1,
+        kind: "reconcile_mode",
+        status: "cancelled",
+        entitlementId: 1,
+        systemId: null,
+        previousMode: "observe",
+        targetMode: "off",
+        summary: {},
+        containsOwnAccount: false,
+        initiatedBy: 1,
+        decidedBy: 1,
+        decidedAt: "2026-01-01T00:00:00.000Z",
+        decisionNote: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ),
+
     "adminPanelSystems.list": http.get(url("adminPanelSystems.list"), () => {
       const err = maybeScenarioError("adminPanelSystems.list");
       if (err) return err;

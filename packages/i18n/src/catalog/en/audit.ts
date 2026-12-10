@@ -177,4 +177,9 @@ export const audit = {
   "audit.emptyFilteredBody":
     "No events match the selected filters. Change the period or reset the filters.",
   "audit.errorTitle": "Could not load the log",
+  "audit.action.governanceRequested": "Governance requested",
+  "audit.action.governanceApproved": "Governance approved",
+  "audit.action.governanceRejected": "Governance rejected",
+  "audit.action.governanceCancelled": "Governance cancelled",
+  "audit.object.governanceRequest": "Governance request",
 } as const;

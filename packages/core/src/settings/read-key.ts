@@ -98,6 +98,24 @@ export function readOffboardingRequiresApproval(db: SettingsReader) {
   );
 }
 
+export function readReconcileModeRequiresApproval(db: SettingsReader) {
+  return readSettingKey(
+    db,
+    "reconcileModeRequiresApproval",
+    adminSettingsSchema.shape.reconcileModeRequiresApproval,
+    true,
+  );
+}
+
+export function readMemberImportApproval(db: SettingsReader) {
+  return readSettingKey(
+    db,
+    "memberImportApproval",
+    adminSettingsSchema.shape.memberImportApproval,
+    "all",
+  );
+}
+
 // Fails closed: an unreadable value keeps agent access off.
 export function readAgentsEnabled(db: SettingsReader) {
   return readSettingKey(db, "agentsEnabled", adminSettingsSchema.shape.agentsEnabled, false);

@@ -194,6 +194,7 @@ describe("a retired catalog item is closed for requests", () => {
       options,
     );
     expect(renamed).toMatchObject({ name: "Renamed", isRequestable: false, retired: true });
+    if ("requestId" in renamed) throw new Error("Unexpected pending request");
 
     const restored = await restoreEntitlement(
       db,

@@ -40,6 +40,7 @@ import {
   settingsKeys,
   updateAdminSettingsMutationOptions,
 } from "../../services";
+import { GovernanceApprovals } from "../governance/GovernanceApprovals";
 import { linkInText, PersonLink } from "../links";
 import { SetupStatusPanel } from "../setup/SetupStatusPanel";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
@@ -190,6 +191,13 @@ export function SettingsView() {
 
   const offboardingApprovalLabel = (enabled: boolean): string =>
     t(enabled ? "settings.offboardingApproval.on" : "settings.offboardingApproval.off");
+
+  const memberImportLabel = (value: AdminSettings["memberImportApproval"]): string =>
+    value === "off"
+      ? t("governance.import.off")
+      : value === "own_account"
+        ? t("governance.import.own")
+        : t("governance.import.all");
 
   const requestForOthersLabel = (value: RequestForOthersPolicy): string => {
     switch (value) {
@@ -356,6 +364,20 @@ export function SettingsView() {
         willBe: offboardingApprovalLabel(values.offboardingRequiresApproval),
       });
     }
+    if (modifiedFields.has("reconcileModeRequiresApproval")) {
+      entries.push({
+        field: "reconcileModeRequiresApproval",
+        was: offboardingApprovalLabel(serverSettings.reconcileModeRequiresApproval),
+        willBe: offboardingApprovalLabel(values.reconcileModeRequiresApproval),
+      });
+    }
+    if (modifiedFields.has("memberImportApproval")) {
+      entries.push({
+        field: "memberImportApproval",
+        was: memberImportLabel(serverSettings.memberImportApproval),
+        willBe: memberImportLabel(values.memberImportApproval),
+      });
+    }
     if (modifiedFields.has("autoCancelDays")) {
       const parsed = parseNonNegativeInt(values.autoCancelDays);
       entries.push({
@@ -450,6 +472,10 @@ export function SettingsView() {
         return t("settings.leadsManagement.label");
       case "offboardingRequiresApproval":
         return t("settings.offboardingApproval.label");
+      case "reconcileModeRequiresApproval":
+        return t("governance.mode.label");
+      case "memberImportApproval":
+        return t("governance.import.label");
       case "autoCancelDays":
         return t("settings.autoCancel.label");
       case "registrationMode":
@@ -656,6 +682,7 @@ export function SettingsView() {
             </Panel>
           </div>
           <aside className="stack">
+            <GovernanceApprovals personId={meQuery.data?.person.id} enabled={isAdmin} />
             <Panel>
               <PanelHeader title={t("settings.config.title")} />
               <PanelBody pad>
@@ -1296,6 +1323,50 @@ export function SettingsView() {
                       label={t("settings.leadsManagement.enable")}
                       checked={field.state.value}
                       onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={t("governance.settings.title")} />
+            <PanelBody pad>
+              {meQuery.data?.adminCount !== undefined && meQuery.data.adminCount < 2 ? (
+                <Banner tone="warn">{t("governance.settings.needAdmins")}</Banner>
+              ) : null}
+              <form.Field name="reconcileModeRequiresApproval">
+                {(field) => (
+                  <SettingRow
+                    label={t("governance.mode.label")}
+                    description={t("governance.mode.desc")}
+                    modified={modifiedFields.has("reconcileModeRequiresApproval")}
+                  >
+                    <Checkbox
+                      label={t("governance.mode.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+              <form.Field name="memberImportApproval">
+                {(field) => (
+                  <SettingRow
+                    label={t("governance.import.label")}
+                    description={t("governance.import.desc")}
+                    modified={modifiedFields.has("memberImportApproval")}
+                  >
+                    <InlineSelect<AdminSettings["memberImportApproval"]>
+                      ariaLabel={t("governance.import.label")}
+                      value={field.state.value}
+                      onValueChange={(next) => field.handleChange(next)}
+                      options={[
+                        { value: "off", label: t("governance.import.off") },
+                        { value: "own_account", label: t("governance.import.own") },
+                        { value: "all", label: t("governance.import.all") },
+                      ]}
                     />
                   </SettingRow>
                 )}

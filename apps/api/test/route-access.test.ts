@@ -1093,6 +1093,49 @@ describe("Route access matrix over the contract", () => {
       })
       .execute();
 
+    const governanceSystem = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "keycloak")
+      .executeTakeFirstOrThrow();
+    const governanceEntitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: governanceSystem.id,
+        code: "governance-matrix",
+        name: "Governance matrix",
+        external_ref: JSON.stringify({ object: "/governance-matrix" }),
+        reconcile_mode: "off",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    for (const kind of ["approve", "reject", "cancel"] as const) {
+      const target = kind === "approve" ? governanceEntitlement.id : null;
+      const created = await db
+        .insertInto("governance_request")
+        .values({
+          kind: kind === "approve" ? "reconcile_mode" : "member_import",
+          status: "pending",
+          entitlement_id: target,
+          system_id: kind === "approve" ? null : governanceSystem.id,
+          previous_mode: kind === "approve" ? "off" : null,
+          target_mode: kind === "approve" ? "observe" : null,
+          expected_revision: kind === "approve" ? 1 : null,
+          payload: JSON.stringify(
+            kind === "approve" ? { input: { revision: 1, reconcileMode: "observe" } } : {},
+          ),
+          summary: JSON.stringify({}),
+          contains_own_account: false,
+          initiated_by: ids.admin2 ?? "",
+          decided_by: null,
+          decided_at: null,
+          decision_note: null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`governance-${kind}`] = created.id;
+    }
+
     const id = (key: string) => ids[key] ?? "missing";
     const entitlementRevision = async () =>
       (
@@ -1558,6 +1601,11 @@ describe("Route access matrix over the contract", () => {
       "adminSystems.refresh": any("/api/admin/systems/keycloak/refresh"),
       "adminSystems.check": any("/api/admin/systems/keycloak/check"),
       "adminSystems.objects": any("/api/admin/systems/keycloak/objects?kind=group"),
+
+      "governance.list": any("/api/admin/governance"),
+      "governance.approve": any(`/api/admin/governance/${id("governance-approve")}/approve`, {}),
+      "governance.reject": any(`/api/admin/governance/${id("governance-reject")}/reject`, {}),
+      "governance.cancel": any(`/api/admin/governance/${id("governance-cancel")}/cancel`, {}),
 
       "adminPanelSystems.list": any("/api/admin/panel-systems"),
       "adminPanelSystems.create": any("/api/admin/panel-systems", {

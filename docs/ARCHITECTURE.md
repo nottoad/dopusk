@@ -11,6 +11,8 @@ Core design principles:
 
 ---
 
+Governance approval is opt-in. The settings `reconcileModeRequiresApproval` and `memberImportApproval` default to off; enabling a stricter control requires two active administrators with people records. A pending governance request stores the requester, target and expected state; applying or rejecting it requires a different active administrator. A mode update checks the saved revision or panel snapshot again. A member import records the normalized selection and a fingerprint of its plan and rechecks the plan before applying grants, mode changes, audit entries and queued work in the same transaction. An import that would switch an item from `off` to `observe` also waits when mode approval is enabled. The installation configuration remains the ceiling for effective reconciliation. All decisions are recorded in the audit chain. One administrator can weaken or disable governance immediately; the settings change is audited. Pending requests remain open and can still be approved, rejected or cancelled.
+
 ## 1. Processes, Layers, and Trust Boundaries
 
 One image (`dopusk`) provides these commands:

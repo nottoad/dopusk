@@ -18,6 +18,7 @@ export * from "./schemas/audit";
 export * from "./schemas/auth";
 export * from "./schemas/catalog";
 export * from "./schemas/drift";
+export * from "./schemas/governance";
 export * from "./schemas/grants";
 export * from "./schemas/hierarchy";
 export * from "./schemas/import";

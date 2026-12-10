@@ -566,6 +566,14 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         },
       });
 
+      if ("requestId" in updated) {
+        toast.showSuccess(
+          t(ownersDirty ? "governance.pending.submittedOwners" : "governance.pending.submitted"),
+        );
+        await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
+        return;
+      }
+
       if (ownersDirty) {
         await setOwnersMutation.mutateAsync({
           id: entitlementId,

@@ -178,4 +178,9 @@ export const audit = {
   "audit.emptyFilteredBody":
     "По\u00a0выбранным фильтрам событий нет. Измените период или сбросьте фильтры.",
   "audit.errorTitle": "Не\u00a0удалось загрузить журнал",
+  "audit.action.governanceRequested": "Запрос на\u00a0согласование",
+  "audit.action.governanceApproved": "Запрос согласован",
+  "audit.action.governanceRejected": "Запрос отклонён",
+  "audit.action.governanceCancelled": "Запрос отменён",
+  "audit.object.governanceRequest": "Запрос на\u00a0согласование",
 } as const;

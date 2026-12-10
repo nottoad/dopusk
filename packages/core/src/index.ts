@@ -147,6 +147,11 @@ export {
 } from "./extension";
 export { changeManualAccountLink, lookupExternalAccounts } from "./external-accounts/service";
 export {
+  decideGovernanceRequest,
+  type GovernanceOptions,
+  listGovernanceRequests,
+} from "./governance/service";
+export {
   closeGrant,
   countExpiredUnrevokedGrants,
   type ExpiryRunResult,

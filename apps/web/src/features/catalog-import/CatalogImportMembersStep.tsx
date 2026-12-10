@@ -107,6 +107,7 @@ export function CatalogImportMembersStep({
 
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingId, setPendingId] = useState<number | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const initializedKeyRef = useRef<string | null>(null);
 
@@ -215,6 +216,12 @@ export function CatalogImportMembersStep({
         setDialogError(t("state.loadErrorBody"));
         return;
       }
+      if ("requestId" in result) {
+        setConfirmOpen(false);
+        setPendingId(result.requestId);
+        await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
+        return;
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["admin", "importMembersPreview"] }),
@@ -234,6 +241,17 @@ export function CatalogImportMembersStep({
       setDialogError(getErrorDisplay(err, locale).description);
     }
   };
+
+  if (pendingId !== null) {
+    return (
+      <Panel>
+        <PanelBody pad>
+          <p>{t("governance.pending.submitted")}</p>
+          <Link to="/admin/settings">{t("governance.pending.open")}</Link>
+        </PanelBody>
+      </Panel>
+    );
+  }
 
   if (stableIds.length === 0) {
     return (

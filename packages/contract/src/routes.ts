@@ -653,6 +653,31 @@ export const ROUTES = {
     caller: "admin",
   },
 
+  "governance.list": {
+    method: "GET",
+    path: "/api/admin/governance",
+    access: "admin",
+    caller: "admin",
+  },
+  "governance.approve": {
+    method: "POST",
+    path: "/api/admin/governance/:id/approve",
+    access: "admin",
+    caller: "second admin",
+  },
+  "governance.reject": {
+    method: "POST",
+    path: "/api/admin/governance/:id/reject",
+    access: "admin",
+    caller: "second admin",
+  },
+  "governance.cancel": {
+    method: "POST",
+    path: "/api/admin/governance/:id/cancel",
+    access: "admin",
+    caller: "admin",
+  },
+
   "adminPanelSystems.list": {
     method: "GET",
     path: "/api/admin/panel-systems",

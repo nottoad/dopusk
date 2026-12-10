@@ -7,6 +7,7 @@ import {
   type CatalogTerm,
   type CreateEntitlementBody,
   type DeleteEntitlementResponse,
+  type GovernancePending,
   linkModeSchema,
   type ManagedBy,
   managedBySchema,
@@ -22,17 +23,24 @@ import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
+  type AuditedTransactionContext,
   type AuditedTransactionOptions,
   type AuditLogger,
+  type AuditReceipt,
   auditedTransaction,
 } from "../audit";
 import { requireAdmin, type UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError, type ValidationIssue } from "../errors";
+import { createGovernanceRequest } from "../governance/request";
 import type { OutboxService } from "../outbox";
 import { snapshotGroupEnforceBlock } from "../reconcile/group-membership";
 import { getSettings } from "../settings";
-import { lockSettings, readLeadsManagementEnabled } from "../settings/read-key";
+import {
+  lockSettings,
+  readLeadsManagementEnabled,
+  readReconcileModeRequiresApproval,
+} from "../settings/read-key";
 import { applyStateOf } from "./apply-state";
 import { coverDetails, loadCoverageGraph } from "./coverage";
 import {
@@ -573,125 +581,155 @@ export async function updateEntitlement(
   id: number,
   input: UpdateEntitlementBody,
   options: CatalogOptions,
-): Promise<AdminEntitlementDetail> {
+): Promise<AdminEntitlementDetail | GovernancePending> {
   const admin = requireAdmin(actor);
-  return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit: record }) => {
-    const current = await lockEntitlement(trx, id);
-    if (input.revision !== current.revision) {
-      throw staleRevision(current.revision);
-    }
-    if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
-    const managedBy = input.managedBy ?? managedBySchema.parse(current.managed_by);
-    const reconcileMode = input.reconcileMode ?? asReconcileMode(current.reconcile_mode);
-    assertManagementMode(managedBy, reconcileMode);
-    const system = await loadSystem(trx, current.system_id);
+  return auditedTransaction(db, auditOptions(admin, options), (ctx) =>
+    updateEntitlementInTransaction(ctx, admin, id, input, options, false),
+  );
+}
 
-    let externalRef: Json = current.external_ref;
-    let refChanged = false;
-    let affected: number | undefined;
-    if (input.externalRef !== undefined) {
-      const validated = validateExternalRef(options.schemas, system.code, input.externalRef);
-      await assertSnapshotRolesAllowed(trx, system.id, validated);
-      const currentObject = externalObject(current.external_ref);
-      const nextObject = externalObject(validated);
-      if (nextObject !== currentObject && (await hasGrants(trx, current.id))) {
-        throw new AppError("conflict", "External object is immutable once grants exist", {
-          field: "externalRef.object",
-          reason: "external_object_locked",
-        });
-      }
-      refChanged = !jsonEquals(validated, current.external_ref);
-      if (
-        refChanged &&
-        (await countActiveGrants(trx, current.id)) > 0 &&
-        removedRoles(current.external_ref, validated)
-      ) {
-        affected = await countSnapshotMembers(
-          trx,
-          system.id,
-          currentObject ?? nextObject ?? input.externalRef.object,
+export async function updateEntitlementInTransaction(
+  ctx: AuditedTransactionContext,
+  admin: UserActor,
+  id: number,
+  input: UpdateEntitlementBody,
+  options: CatalogOptions,
+  approved: boolean,
+): Promise<{ result: AdminEntitlementDetail | GovernancePending; audit: AuditReceipt }> {
+  const { trx, audit: record } = ctx;
+  await lockSettings(trx);
+  const current = await lockEntitlement(trx, id);
+  if (input.revision !== current.revision) {
+    throw staleRevision(current.revision);
+  }
+  if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
+  const managedBy = input.managedBy ?? managedBySchema.parse(current.managed_by);
+  const reconcileMode = input.reconcileMode ?? asReconcileMode(current.reconcile_mode);
+  assertManagementMode(managedBy, reconcileMode);
+  const system = await loadSystem(trx, current.system_id);
+
+  let externalRef: Json = current.external_ref;
+  let refChanged = false;
+  let affected: number | undefined;
+  if (input.externalRef !== undefined) {
+    const validated = validateExternalRef(options.schemas, system.code, input.externalRef);
+    await assertSnapshotRolesAllowed(trx, system.id, validated);
+    const currentObject = externalObject(current.external_ref);
+    const nextObject = externalObject(validated);
+    if (nextObject !== currentObject && (await hasGrants(trx, current.id))) {
+      throw new AppError("conflict", "External object is immutable once grants exist", {
+        field: "externalRef.object",
+        reason: "external_object_locked",
+      });
+    }
+    refChanged = !jsonEquals(validated, current.external_ref);
+    if (
+      refChanged &&
+      (await countActiveGrants(trx, current.id)) > 0 &&
+      removedRoles(current.external_ref, validated)
+    ) {
+      affected = await countSnapshotMembers(
+        trx,
+        system.id,
+        currentObject ?? nextObject ?? input.externalRef.object,
+      );
+      if (input.confirm !== true) {
+        throw new AppError(
+          "conflict",
+          "Confirm removing group roles of an entitlement with active grants",
+          {
+            affected,
+            reason: "confirmation_required",
+          },
         );
-        if (input.confirm !== true) {
-          throw new AppError(
-            "conflict",
-            "Confirm removing group roles of an entitlement with active grants",
-            {
-              affected,
-              reason: "confirmation_required",
-            },
-          );
-        }
       }
-      externalRef = validated;
     }
-    if (reconcileMode === "enforce" && (input.reconcileMode !== undefined || refChanged)) {
-      await assertEnforceAllowed(trx, system, externalRef, options.schemas);
-    }
+    externalRef = validated;
+  }
+  if (reconcileMode === "enforce" && (input.reconcileMode !== undefined || refChanged)) {
+    await assertEnforceAllowed(trx, system, externalRef, options.schemas);
+  }
 
-    const term = resolveTermFields(
-      input.termPolicy ?? asTermPolicy(current.term_policy),
-      input.defaultTermDays === undefined ? current.default_term_days : input.defaultTermDays,
-      input.maxTermDays === undefined ? current.max_term_days : input.maxTermDays,
-      input.defaultTermDays !== undefined && input.maxTermDays === undefined,
-    );
-    const link = linkForWrite(
-      input.linkMode ?? linkModeSchema.parse(current.link_mode),
-      input.link === undefined ? current.link : input.link,
-    );
+  const term = resolveTermFields(
+    input.termPolicy ?? asTermPolicy(current.term_policy),
+    input.defaultTermDays === undefined ? current.default_term_days : input.defaultTermDays,
+    input.maxTermDays === undefined ? current.max_term_days : input.maxTermDays,
+    input.defaultTermDays !== undefined && input.maxTermDays === undefined,
+  );
+  const link = linkForWrite(
+    input.linkMode ?? linkModeSchema.parse(current.link_mode),
+    input.link === undefined ? current.link : input.link,
+  );
 
-    let updated: EntitlementRow;
-    try {
-      updated = await trx
-        .updateTable("entitlement")
-        .set({
-          name: input.name ?? current.name,
-          description: input.description === undefined ? current.description : input.description,
-          details: input.details === undefined ? current.details : input.details,
-          tags: input.tags === undefined ? current.tags : normalizeTags(input.tags, "tags"),
-          ...link,
-          external_ref: externalRef,
-          approval_class: input.approvalClass ?? current.approval_class,
-          term_policy: term.termPolicy,
-          default_term_days: term.defaultTermDays,
-          max_term_days: term.maxTermDays,
-          approvals_required:
-            input.approvalsRequired === undefined
-              ? current.approvals_required
-              : input.approvalsRequired,
-          is_requestable:
-            current.retired_at !== null
-              ? current.is_requestable
-              : (input.isRequestable ?? current.is_requestable),
-          managed_by: managedBy,
-          reconcile_mode: reconcileMode,
-          revision: current.revision + 1,
-        })
-        .where("id", "=", current.id)
-        .returningAll()
-        .executeTakeFirstOrThrow();
-    } catch (error) {
-      rethrowUniqueViolation(error);
-    }
-
-    let taskId: string | undefined;
-    if (refChanged) {
-      taskId = await enqueueApply(options, trx, updated.id, updated.revision, admin.personId);
-    }
-    const detail = await loadDetail(trx, updated, system, options);
-    const receipt = await record({
-      action: AUDIT_ACTION.CATALOG_CHANGED,
-      objectType: AUDIT_OBJECT_TYPE.ENTITLEMENT,
-      objectId: Number(updated.id),
-      details: {
-        revision: updated.revision,
-        before: auditSnapshot(current, system.code),
-        after: auditSnapshot(updated, system.code),
-        ...(affected !== undefined ? { affected } : {}),
-        ...(taskId !== undefined ? { taskId } : {}),
-      },
+  if (
+    !approved &&
+    input.reconcileMode !== undefined &&
+    reconcileMode !== asReconcileMode(current.reconcile_mode) &&
+    (await readReconcileModeRequiresApproval(trx))
+  ) {
+    return createGovernanceRequest(ctx, admin, {
+      kind: "reconcile_mode",
+      entitlementId: current.id,
+      previousMode: asReconcileMode(current.reconcile_mode),
+      targetMode: reconcileMode,
+      expectedRevision: current.revision,
+      payload: { input: JSON.parse(JSON.stringify(input)) as Json },
+      summary: { code: current.code, system: system.code },
     });
-    return { result: detail, audit: receipt };
+  }
+
+  let updated: EntitlementRow;
+  try {
+    updated = await trx
+      .updateTable("entitlement")
+      .set({
+        name: input.name ?? current.name,
+        description: input.description === undefined ? current.description : input.description,
+        details: input.details === undefined ? current.details : input.details,
+        tags: input.tags === undefined ? current.tags : normalizeTags(input.tags, "tags"),
+        ...link,
+        external_ref: externalRef,
+        approval_class: input.approvalClass ?? current.approval_class,
+        term_policy: term.termPolicy,
+        default_term_days: term.defaultTermDays,
+        max_term_days: term.maxTermDays,
+        approvals_required:
+          input.approvalsRequired === undefined
+            ? current.approvals_required
+            : input.approvalsRequired,
+        is_requestable:
+          current.retired_at !== null
+            ? current.is_requestable
+            : (input.isRequestable ?? current.is_requestable),
+        managed_by: managedBy,
+        reconcile_mode: reconcileMode,
+        revision: current.revision + 1,
+      })
+      .where("id", "=", current.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+  } catch (error) {
+    rethrowUniqueViolation(error);
+  }
+
+  let taskId: string | undefined;
+  if (refChanged) {
+    taskId = await enqueueApply(options, trx, updated.id, updated.revision, admin.personId);
+  }
+  const detail = await loadDetail(trx, updated, system, options);
+  const receipt = await record({
+    action: AUDIT_ACTION.CATALOG_CHANGED,
+    objectType: AUDIT_OBJECT_TYPE.ENTITLEMENT,
+    objectId: Number(updated.id),
+    details: {
+      revision: updated.revision,
+      before: auditSnapshot(current, system.code),
+      after: auditSnapshot(updated, system.code),
+      ...(affected !== undefined ? { affected } : {}),
+      ...(taskId !== undefined ? { taskId } : {}),
+    },
   });
+  return { result: detail, audit: receipt };
 }
 
 async function notifyCancelledItems(

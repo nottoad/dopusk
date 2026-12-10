@@ -534,6 +534,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | черновик | draft | Catalog | `"Draft is saved in this browser"` |
 | обоснование | justification | API, Request form, Settings | Field label: `"Justification"`; hint: `"Why is this access needed?"` |
 | согласование | approval | Approvals | Nav section: `"Approvals"` |
+| согласование изменений | governance approval | Settings, audit | A second administrator approves a reconciliation change or member import. |
 | согласующий | approver | Approvals, Request form | Column: `"Approver"` |
 | согласовать / отклонить | Approve / Reject | Approvals, API `decision` | Statuses: `approved` / `rejected` |
 | ход заявки | request progress | Request detail | API: `timeline` |

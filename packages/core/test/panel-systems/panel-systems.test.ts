@@ -656,6 +656,7 @@ describe("panel systems", () => {
       { reconcileCeiling: "observe" },
       { clock },
     );
+    if ("requestId" in raisedLater) throw new Error("Unexpected pending request");
     expect(raisedLater.reconcileCeiling).toBe("observe");
     expect((await enablePanelSystem(db, admin, legacy, created.id, { clock })).status).toBe(
       "enabled",

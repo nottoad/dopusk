@@ -37,6 +37,8 @@ export interface SettingsFormValues {
   requestForOthers: RequestForOthersPolicy;
   leadsManagementEnabled: boolean;
   offboardingRequiresApproval: boolean;
+  reconcileModeRequiresApproval: boolean;
+  memberImportApproval: AdminSettings["memberImportApproval"];
   autoCancelDays: string;
   registrationMode: RegistrationMode;
   allowedDomains: string[];
@@ -81,6 +83,8 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   recertificationPeriodDays: 90,
   recertificationDueDays: 14,
   offboardingRequiresApproval: false,
+  reconcileModeRequiresApproval: false,
+  memberImportApproval: "off",
 };
 
 const positiveIntStringSchema = z
@@ -212,6 +216,8 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     requestForOthers: settings.requestForOthers,
     leadsManagementEnabled: settings.leadsManagementEnabled,
     offboardingRequiresApproval: settings.offboardingRequiresApproval,
+    reconcileModeRequiresApproval: settings.reconcileModeRequiresApproval,
+    memberImportApproval: settings.memberImportApproval,
     autoCancelDays: String(settings.autoCancelDays),
     registrationMode: settings.registration.mode,
     allowedDomains: [...settings.registration.allowedDomains],
@@ -239,6 +245,8 @@ export type SettingsFieldId =
   | "requestForOthers"
   | "leadsManagementEnabled"
   | "offboardingRequiresApproval"
+  | "reconcileModeRequiresApproval"
+  | "memberImportApproval"
   | "autoCancelDays"
   | "registrationMode"
   | "allowedDomains"
@@ -350,6 +358,13 @@ export function getModifiedFieldSet(
   }
   if (values.offboardingRequiresApproval !== baseline.offboardingRequiresApproval) {
     modified.add("offboardingRequiresApproval");
+  }
+
+  if (values.reconcileModeRequiresApproval !== baseline.reconcileModeRequiresApproval) {
+    modified.add("reconcileModeRequiresApproval");
+  }
+  if (values.memberImportApproval !== baseline.memberImportApproval) {
+    modified.add("memberImportApproval");
   }
 
   const nextAutoCancel = parseNonNegativeInt(values.autoCancelDays);
@@ -500,6 +515,12 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("offboardingRequiresApproval")) {
     settings.offboardingRequiresApproval = values.offboardingRequiresApproval;
+  }
+  if (modified.has("reconcileModeRequiresApproval")) {
+    settings.reconcileModeRequiresApproval = values.reconcileModeRequiresApproval;
+  }
+  if (modified.has("memberImportApproval")) {
+    settings.memberImportApproval = values.memberImportApproval;
   }
   if (modified.has("autoCancelDays")) {
     const val = parseNonNegativeInt(values.autoCancelDays);

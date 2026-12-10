@@ -176,4 +176,9 @@ export const audit = {
   "audit.emptyFilteredTitle": "未找到结果",
   "audit.emptyFilteredBody": "没有符合所选筛选条件的事件。可更改时间段或重置筛选。",
   "audit.errorTitle": "无法加载审计日志",
+  "audit.action.governanceRequested": "已提交治理审批",
+  "audit.action.governanceApproved": "已批准治理请求",
+  "audit.action.governanceRejected": "已拒绝治理请求",
+  "audit.action.governanceCancelled": "已取消治理请求",
+  "audit.object.governanceRequest": "治理请求",
 } as const;

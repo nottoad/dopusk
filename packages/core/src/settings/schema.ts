@@ -26,6 +26,8 @@ export const SETTING_KEYS = [
   "recertificationPeriodDays",
   "recertificationDueDays",
   "offboardingRequiresApproval",
+  "reconcileModeRequiresApproval",
+  "memberImportApproval",
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -66,6 +68,8 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   recertificationPeriodDays: 90,
   recertificationDueDays: 14,
   offboardingRequiresApproval: false,
+  reconcileModeRequiresApproval: false,
+  memberImportApproval: "off",
 };
 
 function formatZodPath(prefix: string, path: readonly PropertyKey[]): string {
@@ -142,6 +146,8 @@ export function collectPatchedSettingKeys(
   if (patch.recertificationPeriodDays !== undefined) keys.push("recertificationPeriodDays");
   if (patch.recertificationDueDays !== undefined) keys.push("recertificationDueDays");
   if (patch.offboardingRequiresApproval !== undefined) keys.push("offboardingRequiresApproval");
+  if (patch.reconcileModeRequiresApproval !== undefined) keys.push("reconcileModeRequiresApproval");
+  if (patch.memberImportApproval !== undefined) keys.push("memberImportApproval");
   return keys;
 }
 
@@ -182,6 +188,9 @@ export function mergeAdminSettings(
     recertificationDueDays: patch.recertificationDueDays ?? current.recertificationDueDays,
     offboardingRequiresApproval:
       patch.offboardingRequiresApproval ?? current.offboardingRequiresApproval,
+    reconcileModeRequiresApproval:
+      patch.reconcileModeRequiresApproval ?? current.reconcileModeRequiresApproval,
+    memberImportApproval: patch.memberImportApproval ?? current.memberImportApproval,
   };
 }
 
