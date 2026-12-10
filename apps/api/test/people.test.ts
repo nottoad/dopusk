@@ -1307,6 +1307,44 @@ describe("People directory, person cards and access holders API", () => {
         .execute();
     });
 
+    it("blocks a merge that would trust an account from another sign-in provider", async () => {
+      await insertPerson("merge.provider.owner", "Owner", "merge.provider.shared@example.com");
+      const target = await insertPerson("merge.provider.target", "Target", null);
+      const source = Number(
+        (
+          await db
+            .insertInto("person")
+            .values({
+              login: "merge.provider.source",
+              full_name: "Source",
+              email: "merge.provider.shared@example.com",
+              kind: "legacy",
+              status: "active",
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id,
+      );
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: gitlabId,
+          external_id: "gl-merge-provider-untrusted",
+          login: "merge.provider.source",
+          person_id: String(source),
+          person_imported_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const preview = await call("GET", previewPath(target, source), "admin");
+      expect(preview.body).toMatchObject({
+        canMerge: false,
+        blockers: [{ reason: "merge_identity_link_untrusted", accountId: Number(account.id) }],
+      });
+      const result = await call("POST", mergePath(target), "admin", { sourceId: source });
+      expect(result).toMatchObject({ status: 409, body: { details: { reason: "merge_blocked" } } });
+    });
+
     it("answers 401 without a session and 403 to a non-admin before reading the body or query", async () => {
       for (const [method, path, body] of [
         ["GET", previewPath(keptId, sourceId)],
