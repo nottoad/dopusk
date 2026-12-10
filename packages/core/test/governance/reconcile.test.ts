@@ -390,11 +390,12 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "observe" },
+    { reconcileCeiling: "observe", name: panel.name },
     { clock },
   );
   expect(pending).toHaveProperty("requestId");
   if (!("requestId" in pending)) throw new Error("Expected a pending request");
+  expect(pending.saved).toBeUndefined();
   expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
   const governance = {
     catalog: options,

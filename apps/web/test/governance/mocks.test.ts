@@ -102,6 +102,17 @@ it("uses settings, gates mock changes and applies a decision once", async () => 
 });
 
 it("holds panel ceilings and imports until a decision and does not apply rejected batches", async () => {
+  const settings = (await (
+    await call(browserMockHandlers, "GET", "/api/admin/settings")
+  ).json()) as { revision: number };
+  expect(
+    (
+      await call(browserMockHandlers, "PUT", "/api/admin/settings", {
+        revision: settings.revision,
+        settings: { reconcileModeRequiresApproval: true, memberImportApproval: "all" },
+      })
+    ).status,
+  ).toBe(200);
   const catalog = createCatalogAdminMock();
   const controller = createContractMocks();
   let actor = createMeResponse({ role: "admin" });
@@ -112,12 +123,17 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
   ];
   const panel = (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()) as {
     reconcileCeiling: string;
+    name: string;
   };
   const next = panel.reconcileCeiling === "off" ? "observe" : "off";
   const changed = (await (
-    await call(handlers, "PATCH", "/api/admin/panel-systems/41", { reconcileCeiling: next })
-  ).json()) as { status: string; requestId: number };
+    await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
+      reconcileCeiling: next,
+      name: panel.name,
+    })
+  ).json()) as { status: string; requestId: number; saved?: boolean };
   expect(changed.status).toBe("pending");
+  expect(changed.saved).toBeUndefined();
   expect(
     (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).reconcileCeiling,
   ).toBe(panel.reconcileCeiling);
@@ -128,6 +144,22 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
   expect(
     (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).reconcileCeiling,
   ).toBe(next);
+  actor = { ...actor, person: { ...actor.person, id: 1 } };
+  const mixed = (await (
+    await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
+      reconcileCeiling: panel.reconcileCeiling,
+      name: "Renamed system",
+    })
+  ).json()) as { requestId: number; saved?: boolean };
+  expect(mixed.saved).toBe(true);
+  expect(await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).toMatchObject({
+    name: "Renamed system",
+    reconcileCeiling: next,
+  });
+  actor = { ...actor, person: { ...actor.person, id: 2 } };
+  expect(
+    (await call(handlers, "POST", `/api/admin/governance/${mixed.requestId}/reject`, {})).status,
+  ).toBe(200);
   actor = { ...actor, person: { ...actor.person, id: 1 } };
   const before = catalog.getEntitlement(11)?.activeGrantsCount;
   const imported = (await (

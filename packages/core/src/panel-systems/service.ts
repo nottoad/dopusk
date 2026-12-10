@@ -638,6 +638,7 @@ export async function updatePanelSystemInTransaction(
     const { reconcileCeiling: _ceiling, ...rest } = input;
     const hasOtherChanges = Object.values(rest).some((value) => value !== undefined);
     let approvalState = current;
+    let saved = false;
     if (hasOtherChanges) {
       try {
         const applied = await updatePanelSystemInTransaction(
@@ -652,6 +653,7 @@ export async function updatePanelSystemInTransaction(
         if ("requestId" in applied.result)
           throw new AppError("internal", "Unexpected pending change");
         approvalState = applied.result;
+        saved = true;
       } catch (error) {
         if (!(error instanceof UnchangedPanelSystem)) throw error;
       }
@@ -669,7 +671,7 @@ export async function updatePanelSystemInTransaction(
     });
     return {
       ...pending,
-      result: { ...pending.result, ...(hasOtherChanges ? { saved: true } : {}) },
+      result: { ...pending.result, ...(saved ? { saved: true } : {}) },
     };
   }
   await panel

@@ -225,7 +225,14 @@ export function createGovernanceMockHandlers(
         return undefined;
       if (existing("system_ceiling", id)) return failure("conflict", "already_requested");
       const { reconcileCeiling: _mode, ...rest } = body;
-      const saved = Object.keys(rest).length > 0;
+      const saved =
+        (typeof rest.name === "string" && rest.name.trim() !== current.name) ||
+        (rest.connection !== undefined &&
+          JSON.stringify(rest.connection) !== JSON.stringify(current.connection)) ||
+        (rest.scope !== undefined &&
+          JSON.stringify(rest.scope) !== JSON.stringify(current.scope)) ||
+        (rest.secretRefs !== undefined &&
+          JSON.stringify(rest.secretRefs) !== JSON.stringify(current.credentialRefs));
       if (saved) {
         const response = await getResponse(
           [fallback["adminPanelSystems.update"]],
