@@ -42,6 +42,10 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const items = query.data?.items ?? [];
+  const deviceName = (device: VpnDevice) =>
+    device.origin === "imported" && device.address && device.name === `Imported ${device.address}`
+      ? t("people.vpn.importedDevice", { address: device.address })
+      : device.name;
 
   async function handleConfirmRevoke() {
     if (!revokeTarget) return;
@@ -54,7 +58,7 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
         queryClient.invalidateQueries({ queryKey: vpnKeys.grantDevices(target.grantId) }),
       ]);
       setRevokeTarget(null);
-      toast.showSuccess(t("vpn.revoke.toast", { device: target.name }));
+      toast.showSuccess(t("vpn.revoke.toast", { device: deviceName(target) }));
     } catch (cause) {
       setRevokeError(getErrorDisplay(cause, locale).description);
       if (parseApiError(cause).code === "not_found") {
@@ -72,29 +76,22 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
       header: t("vpn.devices.colDevice"),
       render: (row) => {
         const endpointLabel = `${row.systemCode} · ${row.endpoint}`;
-        const details = [
-          row.address,
-          row.publicKey ? shortVpnKey(row.publicKey) : undefined,
-          row.hasPsk ? t("vpn.devices.psk") : undefined,
-        ].filter((part): part is string => Boolean(part));
         return (
           <div className="col gap-ui-4 min-w-0">
-            <span className="b cut" title={row.name}>
-              {row.name}
+            <span className="b" title={deviceName(row)}>
+              {deviceName(row)}
             </span>
-            <span className="sm mu mono cut" title={endpointLabel}>
+            <span className="sm mu mono" title={endpointLabel}>
               {row.systemCode}
               {"\u00a0· "}
               {row.endpoint}
             </span>
-            {details.length > 0 ? (
-              <span className="sm mu mono break-all" title={row.publicKey ?? details.join(" · ")}>
-                {details.join("\u00a0· ")}
-              </span>
-            ) : null}
-            {row.hasPsk === false ? (
-              <span>
-                <Tag tone="warn">{t("vpn.devices.noPsk")}</Tag>
+            <span className="sm mu">
+              {t("vpn.devices.created", { date: formatDateTime(row.createdAt, locale) })}
+            </span>
+            {row.lastSeenAt ? (
+              <span className="sm mu">
+                {t("vpn.devices.lastSeen", { date: formatDateTime(row.lastSeenAt, locale) })}
               </span>
             ) : null}
           </div>
@@ -104,47 +101,51 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
     {
       key: "protocol",
       header: t("vpn.devices.colProtocol"),
-      render: (row) => (
-        <div className="col gap-ui-4">
-          <span>{t(getVpnProtocolLabelKey(row.protocol))}</span>
-          {row.certNotAfter ? (
-            <span className="sm mu">
-              {t("vpn.devices.certUntil", {
-                date: formatDate(row.certNotAfter, locale, "short"),
-              })}
-            </span>
-          ) : null}
-        </div>
-      ),
+      render: (row) => t(getVpnProtocolLabelKey(row.protocol)),
     },
     {
-      key: "origin",
-      header: t("vpn.devices.colOrigin"),
+      key: "address",
+      header: t("people.vpn.addressKey"),
       render: (row) =>
-        row.origin === "imported" ? (
-          <Tag>{t(getVpnOriginLabelKey(row.origin))}</Tag>
-        ) : (
-          <span>{t(getVpnOriginLabelKey(row.origin))}</span>
-        ),
+        row.address || row.publicKey ? (
+          <span className="mono" title={row.publicKey}>
+            {[row.address, row.publicKey ? shortVpnKey(row.publicKey) : undefined]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        ) : null,
     },
     {
-      key: "created",
-      header: t("vpn.devices.colCreated"),
+      key: "expiry",
+      header: t("people.vpn.certificateExpiry"),
+      render: (row) => (row.certNotAfter ? formatDate(row.certNotAfter, locale, "short") : null),
+    },
+    {
+      key: "labels",
+      header: t("people.vpn.labels"),
       render: (row) => (
         <div className="col gap-ui-4">
-          <span className="mono">{formatDateTime(row.createdAt, locale)}</span>
-          {row.lastSeenAt ? (
-            <span className="sm mu">
-              {t("vpn.devices.lastSeen", { date: formatDateTime(row.lastSeenAt, locale) })}
+          <span>
+            {row.origin === "imported" ? (
+              <Tag>{t(getVpnOriginLabelKey(row.origin))}</Tag>
+            ) : (
+              t(getVpnOriginLabelKey(row.origin))
+            )}
+          </span>
+          {row.hasPsk === false ? (
+            <span>
+              <Tag tone="warn">{t("vpn.devices.noPsk")}</Tag>
+            </span>
+          ) : row.hasPsk ? (
+            <span>
+              <Tag>{t("vpn.devices.psk")}</Tag>
             </span>
           ) : null}
+          <span>
+            <StatusBadge label={t("status.active")} tone="default" shape="check" />
+          </span>
         </div>
       ),
-    },
-    {
-      key: "status",
-      header: t("vpn.devices.colStatus"),
-      render: () => <StatusBadge label={t("status.active")} tone="default" shape="check" />,
     },
     ...(!readOnly
       ? [
@@ -180,7 +181,7 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
             onRetry={() => void query.refetch()}
           />
         ) : (
-          <div className="tbl-scroll">
+          <div className="tbl-scroll vpn-person-devices">
             <Table
               columns={columns}
               rows={items}
@@ -199,7 +200,7 @@ export function VpnDevicesPanel({ personId, readOnly = false }: VpnDevicesPanelP
             setRevokeError(null);
           }
         }}
-        title={t("vpn.revoke.title", { device: revokeTarget?.name ?? "" })}
+        title={t("vpn.revoke.title", { device: revokeTarget ? deviceName(revokeTarget) : "" })}
         description={t("vpn.revoke.description")}
         confirmLabel={t("vpn.revoke.confirm")}
         cancelLabel={t("common.keep")}

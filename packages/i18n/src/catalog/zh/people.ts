@@ -1,4 +1,8 @@
 export const people = {
+  "people.vpn.addressKey": "地址 / 密钥",
+  "people.vpn.certificateExpiry": "证书到期日",
+  "people.vpn.labels": "标签",
+  "people.vpn.importedDevice": "已导入：{address}",
   // People directory & person card
   "people.title": "人员",
   "people.lead.allAll": "所有人的权限和申请对所有人可见。此规则在“设置”中配置。",

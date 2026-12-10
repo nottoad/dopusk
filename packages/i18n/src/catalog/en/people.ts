@@ -1,4 +1,8 @@
 export const people = {
+  "people.vpn.addressKey": "Address / key",
+  "people.vpn.certificateExpiry": "Certificate expiry",
+  "people.vpn.labels": "Labels",
+  "people.vpn.importedDevice": "Imported {address}",
   // People directory & person card
   "people.title": "People",
   "people.lead.allAll":
