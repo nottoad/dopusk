@@ -128,7 +128,20 @@ function sanitizeText(text: string, token: string, extraSecrets: readonly string
 function isCanonicalSinglePage(
   headers: Headers,
   members: z.output<typeof gitlabMemberSchema>[],
+  requestUrl: URL,
 ): boolean {
+  const allowedHeaders = new Set([
+    "x-page",
+    "x-per-page",
+    "x-total",
+    "x-total-pages",
+    "x-next-page",
+    "x-prev-page",
+    "link",
+  ]);
+  for (const name of headers.keys()) {
+    if (/page|cursor|link|pagination|total/.test(name) && !allowedHeaders.has(name)) return false;
+  }
   const total = headers.get("x-total");
   if (
     headers.get("x-page") !== "1" ||
@@ -147,15 +160,26 @@ function isCanonicalSinglePage(
   }
   const link = headers.get("link");
   if (link === null) return true;
+  const seen = new Set<string>();
   return link.split(",").every((entry) => {
     const match = /^\s*<([^<>]+)>\s*;\s*rel\s*=\s*(?:"(first|last)"|(first|last))\s*$/i.exec(entry);
     if (!match?.[1]) return false;
+    const relation = (match[2] ?? match[3])?.toLowerCase();
+    if (!relation || seen.has(relation)) return false;
+    seen.add(relation);
     try {
       const url = new URL(match[1]);
       const pages = url.searchParams.getAll("page");
       const perPages = url.searchParams.getAll("per_page");
       return (
-        pages.length === 1 && pages[0] === "1" && perPages.length === 1 && perPages[0] === "100"
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.origin === requestUrl.origin &&
+        url.pathname === requestUrl.pathname &&
+        [...url.searchParams].length === 2 &&
+        pages.length === 1 &&
+        pages[0] === "1" &&
+        perPages.length === 1 &&
+        perPages[0] === "100"
       );
     } catch {
       return false;
@@ -1262,14 +1286,15 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   private async fetchCompleteGroupMembers(
     group: string,
   ): Promise<z.output<typeof gitlabMemberSchema>[]> {
-    const response = await this.rawRequest("GET", `/groups/${group}/members?per_page=100&page=1`);
+    const path = `/groups/${group}/members?per_page=100&page=1`;
+    const response = await this.rawRequest("GET", path);
     if (response.status !== 200) throw new Error("Invalid member list status");
     const members = this.parseJson(
       response.bodyText,
       z.array(gitlabMemberSchema),
       "GET group members",
     );
-    if (!isCanonicalSinglePage(response.headers, members))
+    if (!isCanonicalSinglePage(response.headers, members, new URL(`${this.baseUrl}/api/v4${path}`)))
       throw new Error("Unverifiable member list");
     return members;
   }

@@ -34,6 +34,15 @@ async function diagnose(change: (page: Page) => void, reason = "system_denied"):
           bot: false,
         });
       }
+      if (url.pathname === "/api/v4/users/102") {
+        return Response.json({
+          id: 102,
+          username: "robot",
+          name: "Robot",
+          state: "active",
+          bot: true,
+        });
+      }
       if (url.pathname === "/api/v4/groups/platform/members/101" && init?.method === "DELETE") {
         return Response.json({ message: "Forbidden" }, { status: 403 });
       }
@@ -162,6 +171,118 @@ describe("last owner diagnosis requires a complete single page", () => {
       "previous page",
       (page) => {
         page.headers["x-prev-page"] = "1";
+      },
+    ],
+    [
+      "next cursor",
+      (page) => {
+        page.headers["x-next-cursor"] = "101";
+      },
+    ],
+    [
+      "previous cursor",
+      (page) => {
+        page.headers["x-prev-cursor"] = "101";
+      },
+    ],
+    [
+      "legacy Links",
+      (page) => {
+        page.headers.links =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=2>; rel="next"';
+      },
+    ],
+    [
+      "pagination next page",
+      (page) => {
+        page.headers["x-pagination-next-page"] = "2";
+      },
+    ],
+    [
+      "unknown page header",
+      (page) => {
+        page.headers["x-page-extra"] = "1";
+      },
+    ],
+    [
+      "unknown total header",
+      (page) => {
+        page.headers["x-total-extra"] = "1";
+      },
+    ],
+    [
+      "unknown pagination header",
+      (page) => {
+        page.headers["x-pagination-extra"] = "1";
+      },
+    ],
+    [
+      "last link cursor",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&pagination=keyset&order_by=id&sort=asc&id_after=101>; rel="last"';
+      },
+    ],
+    [
+      "last link filter",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&query=alice>; rel="last"';
+      },
+    ],
+    [
+      "last link other resource",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/other/members?per_page=100&page=1>; rel="last"';
+      },
+    ],
+    [
+      "last link other origin",
+      (page) => {
+        page.headers.link =
+          '<https://other.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
+      },
+    ],
+    [
+      "last link non-http",
+      (page) => {
+        page.headers.link =
+          '<file:///api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
+      },
+    ],
+    [
+      "first followed by next",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="next"';
+      },
+    ],
+    [
+      "duplicate first link",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first"';
+      },
+    ],
+    [
+      "duplicate last link",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
+      },
+    ],
+    [
+      "empty list without target",
+      (page) => {
+        page.body = [];
+        page.headers["x-total"] = "0";
+      },
+    ],
+    [
+      "only another bot without target",
+      (page) => {
+        page.body = [{ id: 102, username: "robot", access_level: 50 }];
       },
     ],
     [
