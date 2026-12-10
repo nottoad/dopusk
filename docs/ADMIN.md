@@ -858,6 +858,8 @@ Connector secrets live in the installation's secret store and are injected **onl
 
 ### GitLab admin token
 
+GitLab prevents removing or changing the sole owner of a top-level group, including an expiry-only change. dopusk checks its latest snapshot before level changes, revocations and extensions and returns `last_group_owner` when it identifies that case. Add another human owner in GitLab and refresh the snapshot before retrying. The snapshot can be stale; operations outside these request paths remain subject to GitLab's own enforcement.
+
 Follow the dedicated administrator account and scope policy in [ADR-0003](adr/0003-gitlab-admin-token.md):
 
 1. Sign in to GitLab as the dedicated service administrator account (never a personal human account) and create a new personal access token with scope `api` (plus `admin_mode` if Admin Mode is enabled) and expiry at most **1 year**.

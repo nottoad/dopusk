@@ -2200,6 +2200,7 @@
                     "error": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -3898,6 +3899,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -4169,6 +4171,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "last_group_owner",
                               "account_missing",
                               "group_missing",
                               "role_missing",
@@ -4655,6 +4658,7 @@
                           "lastApplyError": {
                             "type": "string",
                             "enum": [
+                              "last_group_owner",
                               "account_missing",
                               "group_missing",
                               "role_missing",
@@ -5289,6 +5293,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -6546,6 +6551,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -7871,6 +7877,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -8677,6 +8684,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -9489,6 +9497,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "last_group_owner",
                         "account_missing",
                         "group_missing",
                         "role_missing",
@@ -12960,6 +12969,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -13783,6 +13793,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -13862,6 +13873,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -14647,6 +14659,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -15470,6 +15483,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -15549,6 +15563,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -15965,6 +15980,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -16788,6 +16804,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -16867,6 +16884,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -17295,6 +17313,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -18118,6 +18137,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -18197,6 +18217,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -19224,6 +19245,7 @@
                               "reason": {
                                 "type": "string",
                                 "enum": [
+                                  "last_group_owner",
                                   "account_missing",
                                   "group_missing",
                                   "role_missing",
@@ -19303,6 +19325,7 @@
                               "reason": {
                                 "type": "string",
                                 "enum": [
+                                  "last_group_owner",
                                   "account_missing",
                                   "group_missing",
                                   "role_missing",
@@ -21421,6 +21444,7 @@
                                   "reason": {
                                     "type": "string",
                                     "enum": [
+                                      "last_group_owner",
                                       "account_missing",
                                       "group_missing",
                                       "role_missing",
@@ -21500,6 +21524,7 @@
                                   "reason": {
                                     "type": "string",
                                     "enum": [
+                                      "last_group_owner",
                                       "account_missing",
                                       "group_missing",
                                       "role_missing",
@@ -23994,6 +24019,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "last_group_owner",
                               "account_missing",
                               "group_missing",
                               "role_missing",
@@ -24603,6 +24629,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -25426,6 +25453,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -25505,6 +25533,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -25945,6 +25974,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -26768,6 +26798,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -26847,6 +26878,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -29383,6 +29415,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "last_group_owner",
                               "account_missing",
                               "group_missing",
                               "role_missing",
@@ -29925,6 +29958,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "last_group_owner",
                                   "account_missing",
                                   "group_missing",
                                   "role_missing",
@@ -29972,6 +30006,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -30023,6 +30058,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -30124,6 +30160,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "last_group_owner",
                                   "account_missing",
                                   "group_missing",
                                   "role_missing",
@@ -31125,6 +31162,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -31948,6 +31986,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -32027,6 +32066,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -33989,6 +34029,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -34812,6 +34853,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -34891,6 +34933,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "last_group_owner",
                                         "account_missing",
                                         "group_missing",
                                         "role_missing",
@@ -38670,6 +38713,7 @@
                                       "code": {
                                         "type": "string",
                                         "enum": [
+                                          "last_group_owner",
                                           "account_missing",
                                           "group_missing",
                                           "role_missing",
@@ -43039,6 +43083,7 @@
                           "lastError": {
                             "type": "string",
                             "enum": [
+                              "last_group_owner",
                               "account_missing",
                               "group_missing",
                               "role_missing",
@@ -44085,6 +44130,7 @@
                         "lastError": {
                           "type": "string",
                           "enum": [
+                            "last_group_owner",
                             "account_missing",
                             "group_missing",
                             "role_missing",
@@ -49379,6 +49425,7 @@
                   "own_request",
                   "own_role",
                   "last_admin",
+                  "last_group_owner",
                   "own_account",
                   "author_only",
                   "archive_not_allowed",

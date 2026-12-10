@@ -22,6 +22,7 @@ export const REJECTION_REASONS = [
   "own_request",
   "own_role",
   "last_admin",
+  "last_group_owner",
   "own_account",
   "author_only",
   "archive_not_allowed",

@@ -1,4 +1,9 @@
 export const reason = {
+  "reason.auth.last_group_owner":
+    "Единственный владелец корневой группы: сначала добавьте в GitLab ещё одного владельца",
+  "reason.connector.last_group_owner": "единственный владелец корневой группы",
+  "reason.connector.last_group_owner.action":
+    "Добавьте в GitLab ещё одного владельца и обновите снимок, затем повторите",
   "reason.auth.archive_not_allowed": "Архивировать может автор, получатель или администратор",
   "reason.auth.not_archivable": "Эту заявку нельзя архивировать",
   "reason.approval.no_other_owner": "нет другого владельца ресурса для решения",

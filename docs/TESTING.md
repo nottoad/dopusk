@@ -15,6 +15,7 @@ Goal — finish the MVP quickly rather than chase coverage. Test only what is ex
 
 - **`bun test`** (PostgreSQL in testcontainers) — critical rules only:
   - Request archive — test authorization, final failed item eligibility, audit without delivery, concurrent archive and retry, and archived list visibility and pagination;
+  - GitLab top-level group ownership — test level changes, revocation and extension refuse the last owner before any request, audit, notification or task, while a second human owner or subgroup permits the change and a bot owner does not;
   - who can approve: own request, privileged access, two approvals by different people, item-owner override of system owners in primary pools with system-owner fallback and oversight visibility, and dynamic owner recalculation;
   - durations and revocation on expiry;
   - `sync_grant`: granting, revocation, race "revoked while grant is in flight";

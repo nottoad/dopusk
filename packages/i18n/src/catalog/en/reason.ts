@@ -1,4 +1,9 @@
 export const reason = {
+  "reason.auth.last_group_owner":
+    "This is the only owner of the top-level group: add another owner in GitLab first",
+  "reason.connector.last_group_owner": "the account is the only owner of the top-level group",
+  "reason.connector.last_group_owner.action":
+    "Add another owner in GitLab and refresh the snapshot, then retry",
   "reason.auth.archive_not_allowed":
     "Only the requester, recipient or an administrator can archive",
   "reason.auth.not_archivable": "This request cannot be archived",

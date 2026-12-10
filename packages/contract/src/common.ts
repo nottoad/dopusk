@@ -64,6 +64,7 @@ export const REJECTION_REASONS = [
   "own_request",
   "own_role",
   "last_admin",
+  "last_group_owner",
   "own_account",
   "author_only",
   "archive_not_allowed",
@@ -348,6 +349,7 @@ export const revokeReasonSchema = z.enum(["expired", "manual", "given_up", "offb
 export type RevokeReason = z.infer<typeof revokeReasonSchema>;
 
 export const connectorErrorReasonSchema = z.enum([
+  "last_group_owner",
   "account_missing",
   "group_missing",
   "role_missing",

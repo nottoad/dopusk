@@ -164,6 +164,8 @@ The `provisioning` and `failed` steps include `attempts` when the associated out
 
 Owners and admins can revoke or lower access directly. An owner who revokes or lowers another owner's access to the same resource needs one approval from an admin or a third owner of that resource. The applicant and the holder cannot decide the request. The holder's own revocation remains immediate. A downgrade requested by a holder without ownership and every increase follow the catalog item's approval policy.
 
+For a GitLab top-level group, `/level` returns `409 last_group_owner` when the requested level would remove its only owner in the latest snapshot. `/revoke` and `/extend` return the same conflict for that owner. The check runs before creating a request, audit event, notification, or task; a missing group or holder membership in the snapshot leaves the operation to the worker.
+
 The level must be allowed by the catalog and differ from the current level (`level_not_allowed`, `level_unchanged`). The existing justification rule applies. A grant can have one open extension, level change, or peer revocation at a time. A conflicting request returns `extension_pending`, `level_change_pending`, or `already_requested` with the pending item ID. A level change keeps the grant's current level until the connector confirms the update. The history's `provisioned` step includes `previousLevel?` and `level` for a completed level change.
 
 ## Recertification

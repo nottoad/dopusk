@@ -14,6 +14,7 @@ import type { AwaitingApprovalNotifier } from "../requests/notifications";
 import { stepsTotalOf } from "../requests/read";
 import { getSettings } from "../settings";
 import { grantChangeAuthority, submitGrantChange } from "./change";
+import { assertKeepsGitLabGroupOwner } from "./gitlab-owner";
 import { normalizeGrantId } from "./service";
 
 interface LevelChangeOptions {
@@ -140,6 +141,7 @@ export async function requestGrantLevelChange(
       const levelIndex = ladder.indexOf(body.level);
       const downgrade =
         grant.level !== null && levelIndex >= 0 && ladder.indexOf(grant.level) > levelIndex;
+      if (body.level !== "owner") await assertKeepsGitLabGroupOwner(trx, grant);
       const peerApproval = downgrade && authority.peerApproval;
       return submitGrantChange(
         trx,

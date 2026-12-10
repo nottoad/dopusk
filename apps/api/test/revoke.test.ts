@@ -15,6 +15,7 @@ import {
   syncTargetSystems,
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { ApiApp } from "../src/index";
 import { createTestApp } from "./app";
@@ -498,4 +499,58 @@ describe("Grants HTTP API (/api/grants/:id/revoke, /api/grants/mine)", () => {
       recipient_id: holderId,
     });
   }, 30_000);
+  it("refuses revoking the last root group owner before writing anything", async () => {
+    await db
+      .insertInto("external_account")
+      .values({ system_id: glSystemId, external_id: "revoke-owner", person_id: holderId })
+      .execute();
+    const make = async (path: string) => {
+      const object = `group:${path}`;
+      const ent = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: path.replaceAll("/", "-"),
+          name: "Group",
+          external_ref: JSON.stringify({ object, level: "developer", maxLevel: "owner" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values([
+          { system_id: glSystemId, kind: "group", external_id: object, attrs: "{}" },
+          {
+            system_id: glSystemId,
+            kind: "membership",
+            external_id: "revoke-owner",
+            parent_external_id: object,
+            attrs: JSON.stringify({ accessLevelCode: 50 }),
+          },
+        ])
+        .execute();
+      return seedActiveGrant(holderId, ent.id);
+    };
+    const root = await make("revoke-root");
+    const counts = async () => ({
+      request: (await db.selectFrom("request").select("id").execute()).length,
+      item: (await db.selectFrom("request_item").select("id").execute()).length,
+      audit: (await db.selectFrom("audit_event").select("id").execute()).length,
+      notification: (await db.selectFrom("notification").select("id").execute()).length,
+      task: (await db.selectFrom("outbox_task").select("id").execute()).length,
+      jobs: (
+        await sql<{ count: string }>`SELECT count(*)::text AS count FROM pgboss.job`.execute(
+          testDb.ownerDb,
+        )
+      ).rows[0]?.count,
+    });
+    currentActor = actors.admin;
+    const before = await counts();
+    const denied = await postRevoke(root.id, { comment: "Revoke" });
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({ details: { reason: "last_group_owner" } });
+    expect(await counts()).toEqual(before);
+    const subgroup = await make("revoke-root/sub");
+    expect((await postRevoke(subgroup.id, { comment: "Revoke" })).status).toBe(200);
+  });
 });
