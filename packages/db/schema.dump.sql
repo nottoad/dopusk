@@ -633,6 +633,56 @@ ALTER TABLE public.external_object ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
 
 
 --
+-- Name: governance_request; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.governance_request (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    status text NOT NULL,
+    entitlement_id bigint,
+    system_id bigint,
+    previous_mode text,
+    target_mode text,
+    expected_revision integer,
+    payload jsonb NOT NULL,
+    summary jsonb NOT NULL,
+    contains_own_account boolean DEFAULT false NOT NULL,
+    initiated_by bigint NOT NULL,
+    decided_by bigint,
+    decided_at timestamp with time zone,
+    decision_note text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT governance_request_decision_check CHECK ((((status = 'pending'::text) = (decided_at IS NULL)) AND ((decided_by IS NULL) = (decided_at IS NULL)) AND ((decision_note IS NULL) OR (status <> 'pending'::text)))),
+    CONSTRAINT governance_request_kind_check CHECK ((kind = ANY (ARRAY['reconcile_mode'::text, 'system_ceiling'::text, 'member_import'::text]))),
+    CONSTRAINT governance_request_mode_change_check CHECK ((((previous_mode IS NULL) AND (target_mode IS NULL)) OR ((previous_mode IS NOT NULL) AND (target_mode IS NOT NULL) AND (previous_mode <> target_mode)))),
+    CONSTRAINT governance_request_own_account_check CHECK (((kind = 'member_import'::text) OR (NOT contains_own_account))),
+    CONSTRAINT governance_request_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
+    CONSTRAINT governance_request_previous_mode_check CHECK ((previous_mode = ANY (ARRAY['enforce'::text, 'observe'::text, 'off'::text]))),
+    CONSTRAINT governance_request_revision_check CHECK ((((kind = 'reconcile_mode'::text) AND (expected_revision IS NOT NULL) AND (expected_revision > 0)) OR ((kind <> 'reconcile_mode'::text) AND (expected_revision IS NULL)))),
+    CONSTRAINT governance_request_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text]))),
+    CONSTRAINT governance_request_summary_check CHECK ((jsonb_typeof(summary) = 'object'::text)),
+    CONSTRAINT governance_request_target_check CHECK ((((kind = 'reconcile_mode'::text) AND (entitlement_id IS NOT NULL) AND (system_id IS NULL) AND (previous_mode IS NOT NULL) AND (target_mode IS NOT NULL)) OR ((kind = 'system_ceiling'::text) AND (entitlement_id IS NULL) AND (system_id IS NOT NULL) AND (previous_mode IS NOT NULL) AND (target_mode IS NOT NULL) AND (previous_mode = ANY (ARRAY['off'::text, 'observe'::text])) AND (target_mode = ANY (ARRAY['off'::text, 'observe'::text]))) OR ((kind = 'member_import'::text) AND (entitlement_id IS NULL) AND (system_id IS NOT NULL) AND (previous_mode IS NULL) AND (target_mode IS NULL)))),
+    CONSTRAINT governance_request_target_mode_check CHECK ((target_mode = ANY (ARRAY['enforce'::text, 'observe'::text, 'off'::text])))
+);
+
+
+--
+-- Name: governance_request_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.governance_request ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.governance_request_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: kysely_migration; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1436,6 +1486,14 @@ ALTER TABLE ONLY public.external_object
 
 
 --
+-- Name: governance_request governance_request_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.governance_request
+    ADD CONSTRAINT governance_request_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: kysely_migration_lock kysely_migration_lock_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1786,6 +1844,27 @@ CREATE INDEX entitlement_tags_gin_idx ON public.entitlement USING gin (tags);
 --
 
 CREATE UNIQUE INDEX external_account_person_uq ON public.external_account USING btree (system_id, person_id) WHERE (person_id IS NOT NULL);
+
+
+--
+-- Name: governance_request_pending_entitlement_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX governance_request_pending_entitlement_uq ON public.governance_request USING btree (entitlement_id) WHERE ((status = 'pending'::text) AND (kind = 'reconcile_mode'::text));
+
+
+--
+-- Name: governance_request_pending_system_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX governance_request_pending_system_uq ON public.governance_request USING btree (system_id) WHERE ((status = 'pending'::text) AND (kind = 'system_ceiling'::text));
+
+
+--
+-- Name: governance_request_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX governance_request_status_id_idx ON public.governance_request USING btree (status, id DESC);
 
 
 --
@@ -2189,6 +2268,38 @@ ALTER TABLE ONLY public.external_account
 
 ALTER TABLE ONLY public.external_object
     ADD CONSTRAINT external_object_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: governance_request governance_request_decided_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.governance_request
+    ADD CONSTRAINT governance_request_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.person(id);
+
+
+--
+-- Name: governance_request governance_request_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.governance_request
+    ADD CONSTRAINT governance_request_entitlement_id_fkey FOREIGN KEY (entitlement_id) REFERENCES public.entitlement(id);
+
+
+--
+-- Name: governance_request governance_request_initiated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.governance_request
+    ADD CONSTRAINT governance_request_initiated_by_fkey FOREIGN KEY (initiated_by) REFERENCES public.person(id);
+
+
+--
+-- Name: governance_request governance_request_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.governance_request
+    ADD CONSTRAINT governance_request_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
 
 
 --
@@ -2700,6 +2811,20 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_object TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.external_object_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE governance_request; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.governance_request TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE governance_request_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.governance_request_id_seq TO dopusk_app;
 
 
 --

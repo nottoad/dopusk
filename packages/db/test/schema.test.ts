@@ -24,6 +24,7 @@ const EXPECTED_TABLES = [
   "entitlement_owner",
   "external_account",
   "external_object",
+  "governance_request",
   "notification",
   "offboarding_plan",
   "outbox_task",

@@ -235,6 +235,26 @@ export interface ExternalObject {
   system_id: Int8;
 }
 
+export interface GovernanceRequest {
+  contains_own_account: Generated<boolean>;
+  created_at: Generated<Timestamp>;
+  decided_at: Timestamp | null;
+  decided_by: Int8 | null;
+  decision_note: string | null;
+  entitlement_id: Int8 | null;
+  expected_revision: number | null;
+  id: Generated<Int8>;
+  initiated_by: Int8;
+  kind: string;
+  payload: Json;
+  previous_mode: string | null;
+  status: string;
+  summary: Json;
+  system_id: Int8 | null;
+  target_mode: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface Notification {
   channel: string;
   created_at: Generated<Timestamp>;
@@ -471,6 +491,7 @@ export interface DB {
   entitlement_owner: EntitlementOwner;
   external_account: ExternalAccount;
   external_object: ExternalObject;
+  governance_request: GovernanceRequest;
   notification: Notification;
   offboarding_plan: OffboardingPlan;
   outbox_task: OutboxTask;
