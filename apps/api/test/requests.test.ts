@@ -930,7 +930,12 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
     ).toBe(true);
   });
 
-  it("rejects NUL in an archive comment without writing", async () => {
+  it.each([
+    ["NUL", "Done\u0000later"],
+    ["unpaired high surrogate", "Done\ud800"],
+    ["unpaired low surrogate", "Done\udc00"],
+    ["reversed surrogate pair", "Done\udc00\ud800"],
+  ])("rejects %s in an archive comment without writing", async (_label, comment) => {
     const request = await db
       .insertInto("request")
       .values({
@@ -946,7 +951,7 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
       .values({ request_id: request.id, entitlement_id: String(stdEntId), status: "failed" })
       .execute();
     const result = await call("POST", `/api/requests/${request.id}/archive`, "user1", {
-      comment: "Done\u0000later",
+      comment,
     });
     expect(result.status).toBe(422);
     expect(errorEnvelopeSchema.parse(result.body).details?.issues).toEqual(
@@ -962,6 +967,31 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
       ).archived_at,
     ).toBeNull();
     expect(await auditRows("request", Number(request.id))).toHaveLength(0);
+  });
+
+  it("preserves a non-BMP archive comment in the audit", async () => {
+    const request = await db
+      .insertInto("request")
+      .values({
+        author_id: String(people.user1),
+        beneficiary_id: String(people.user2),
+        justification: "Archive validation",
+        status: "failed",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("request_item")
+      .values({ request_id: request.id, entitlement_id: String(stdEntId), status: "failed" })
+      .execute();
+    const comment = "Done \ud83d\ude80";
+    const result = await call("POST", `/api/requests/${request.id}/archive`, "user1", { comment });
+    expect(result.status).toBe(200);
+    const audits = (await auditRows("request", Number(request.id))).filter(
+      (row) => row.action === "request.archived",
+    );
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.details).toMatchObject({ comment });
   });
 
   it("only archives final failed requests, serializing concurrent attempts", async () => {

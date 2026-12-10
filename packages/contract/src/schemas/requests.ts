@@ -14,6 +14,7 @@ import {
   optionalQueryString,
   paramIdSchema,
   personSummarySchema,
+  pgTextSchema,
   positiveIdSchema,
   requestItemKindSchema,
   requestItemStatusSchema,
@@ -218,11 +219,7 @@ export const cancelCommentBodySchema = z.object({
 export type CancelCommentBody = z.infer<typeof cancelCommentBodySchema>;
 
 export const archiveRequestBodySchema = z.object({
-  comment: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((value) => !value.includes("\0"), "Must not contain NUL bytes"),
+  comment: pgTextSchema.trim().min(1),
 });
 export type ArchiveRequestBody = z.infer<typeof archiveRequestBodySchema>;
 

@@ -7,6 +7,7 @@ import type {
   RequestListItem,
   TaskResponse,
 } from "@dopusk/contract";
+import { archiveRequestBodySchema } from "@dopusk/contract";
 import {
   createGitLabSystemRef,
   createPersonSummary,
@@ -955,12 +956,9 @@ export const requestsDevHandlers = [
     const detail = requestsStore.get(id);
     if (!detail)
       return HttpResponse.json({ code: "not_found", message: "Not found" }, { status: 404 });
-    const body = (await request.json()) as { comment?: string };
-    if (!body.comment?.trim())
-      return HttpResponse.json(
-        { code: "validation", message: "Comment is required" },
-        { status: 422 },
-      );
+    const body = archiveRequestBodySchema.safeParse(await request.json());
+    if (!body.success)
+      return HttpResponse.json({ code: "validation", message: "Invalid comment" }, { status: 422 });
     if (
       detail.archivedAt ||
       !detail.items.some((item) => item.status === "failed") ||
@@ -977,7 +975,7 @@ export const requestsDevHandlers = [
     }
     const updated = { ...detail, archivedAt: new Date().toISOString(), canArchive: false };
     requestsStore.set(id, updated);
-    recordArchivedRequest(id, body.comment.trim(), updated.archivedAt);
+    recordArchivedRequest(id, body.data.comment, updated.archivedAt);
     return HttpResponse.json(updated);
   }),
 

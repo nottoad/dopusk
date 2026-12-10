@@ -1,7 +1,13 @@
+/// <reference lib="es2024.string" />
+
 import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import { z } from "zod";
 
 const MAX_RESOURCE_LINK_LENGTH = 2048;
+
+export const pgTextSchema = z
+  .string()
+  .refine((value) => value.isWellFormed() && !value.includes("\0"), "Invalid PostgreSQL text");
 
 export function parseResourceLink(value: string): URL | undefined {
   if (

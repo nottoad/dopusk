@@ -290,6 +290,25 @@ afterEach(() => {
 });
 
 describe("browser mocks shipped in the demo", () => {
+  it("rejects invalid archive comments without changing the request or audit", async () => {
+    await signInAs("admin", "en");
+    const requestPath = "/api/requests/225";
+    const auditPath = "/api/audit?objectType=request&objectId=225";
+    const beforeRequest = requestDetailSchema.parse((await call(requestPath)).body);
+    const beforeAudit = auditListResponseSchema.parse((await call(auditPath)).body);
+    expect(beforeRequest.archivedAt).toBeUndefined();
+    for (const comment of ["Done\u0000later", "Done\ud800", "Done\udc00", "Done\udc00\ud800"]) {
+      const response = await call(`${requestPath}/archive`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ comment }),
+      });
+      expect(response.status).toBe(422);
+      expect(requestDetailSchema.parse((await call(requestPath)).body)).toEqual(beforeRequest);
+      expect(auditListResponseSchema.parse((await call(auditPath)).body)).toEqual(beforeAudit);
+    }
+  });
+
   const localizedPersonas = DEMO_PERSONAS.flatMap((persona) =>
     SUPPORTED_LOCALES.map((locale) => [persona, locale] as const),
   );
