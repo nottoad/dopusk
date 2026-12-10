@@ -8,6 +8,8 @@ export const peopleImport = {
   "peopleImport.chooseSystem": "システムを選択",
   "peopleImport.validationError":
     "システムまたは選択したアカウントをインポートできません。選択内容を確認して再試行してください。",
+  "peopleImport.conflictError":
+    "インポートを完了できませんでした。システムのスナップショットとプレビューを更新して、再試行してください。",
   "peopleImport.preview": "プレビュー",
   "peopleImport.result": "インポート結果",
   "peopleImport.resultCounts": "作成: {created} · 関連付け: {linked} · スキップ: {skipped}",

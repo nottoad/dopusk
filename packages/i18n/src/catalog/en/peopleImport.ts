@@ -7,6 +7,8 @@ export const peopleImport = {
   "peopleImport.chooseSystem": "Choose a system",
   "peopleImport.validationError":
     "The system or selected accounts cannot be imported. Check the selection and try again.",
+  "peopleImport.conflictError":
+    "The import could not be completed. Refresh the system snapshot and preview, then try again.",
   "peopleImport.preview": "Preview",
   "peopleImport.result": "Import result",
   "peopleImport.resultCounts": "Created: {created} · Linked: {linked} · Skipped: {skipped}",

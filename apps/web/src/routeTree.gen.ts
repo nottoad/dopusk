@@ -40,6 +40,7 @@ import { Route as SystemsCodeRouteImport } from "./routes/systems/$code";
 import { Route as AdminCatalogIndexRouteImport } from "./routes/admin/catalog/index";
 import { Route as AdminCatalogIdRouteImport } from "./routes/admin/catalog/$id";
 import { Route as AdminCatalogNewRouteImport } from "./routes/admin/catalog/new";
+import { Route as PeopleImportSystemRouteImport } from "./routes/people/import_.$system";
 import { Route as RequestsNewIndexRouteImport } from "./routes/requests/new/index";
 import { Route as RequestsNewReviewRouteImport } from "./routes/requests/new/review";
 
@@ -178,6 +179,11 @@ const AdminCatalogNewRoute = AdminCatalogNewRouteImport.update({
   path: "/new",
   getParentRoute: () => AdminCatalogRoute,
 } as any);
+const PeopleImportSystemRoute = PeopleImportSystemRouteImport.update({
+  id: "/import_/$system",
+  path: "/import/$system",
+  getParentRoute: () => PeopleRoute,
+} as any);
 const RequestsNewIndexRoute = RequestsNewIndexRouteImport.update({
   id: "/requests/new/",
   path: "/requests/new/",
@@ -216,6 +222,7 @@ export interface FileRoutesByFullPath {
   "/requests/": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog/": typeof AdminCatalogIndexRoute;
   "/requests/new/": typeof RequestsNewIndexRoute;
@@ -245,6 +252,7 @@ export interface FileRoutesByTo {
   "/requests": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog": typeof AdminCatalogIndexRoute;
   "/requests/new": typeof RequestsNewIndexRoute;
@@ -277,6 +285,7 @@ export interface FileRoutesById {
   "/requests/": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import_/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog/": typeof AdminCatalogIndexRoute;
   "/requests/new/": typeof RequestsNewIndexRoute;
@@ -310,6 +319,7 @@ export interface FileRouteTypes {
     | "/requests/"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import/$system"
     | "/requests/new/review"
     | "/admin/catalog/"
     | "/requests/new/";
@@ -339,6 +349,7 @@ export interface FileRouteTypes {
     | "/requests"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import/$system"
     | "/requests/new/review"
     | "/admin/catalog"
     | "/requests/new";
@@ -370,6 +381,7 @@ export interface FileRouteTypes {
     | "/requests/"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import_/$system"
     | "/requests/new/review"
     | "/admin/catalog/"
     | "/requests/new/";
@@ -592,6 +604,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AdminCatalogNewRouteImport;
       parentRoute: typeof AdminCatalogRoute;
     };
+    "/people/import_/$system": {
+      id: "/people/import_/$system";
+      path: "/import/$system";
+      fullPath: "/people/import/$system";
+      preLoaderRoute: typeof PeopleImportSystemRouteImport;
+      parentRoute: typeof PeopleRoute;
+    };
     "/requests/new/": {
       id: "/requests/new/";
       path: "/requests/new";
@@ -613,12 +632,14 @@ interface PeopleRouteChildren {
   PeopleIdRoute: typeof PeopleIdRoute;
   PeopleImportRoute: typeof PeopleImportRoute;
   PeopleIndexRoute: typeof PeopleIndexRoute;
+  PeopleImportSystemRoute: typeof PeopleImportSystemRoute;
 }
 
 const PeopleRouteChildren: PeopleRouteChildren = {
   PeopleIdRoute: PeopleIdRoute,
   PeopleImportRoute: PeopleImportRoute,
   PeopleIndexRoute: PeopleIndexRoute,
+  PeopleImportSystemRoute: PeopleImportSystemRoute,
 };
 
 const PeopleRouteWithChildren = PeopleRoute._addFileChildren(PeopleRouteChildren);

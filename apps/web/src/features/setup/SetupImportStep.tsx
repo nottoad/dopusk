@@ -14,7 +14,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
   adminSystemsQueryOptions,
   importGroupsPreviewQueryOptions,
@@ -113,12 +112,9 @@ function ImportRow({ system, inCatalog }: { system: AdminSystemSummary; inCatalo
         </span>
       </div>
       {supportsPeopleImport(system.type) ? (
-        <SpaHrefLink
-          href={`/people/import?system=${encodeURIComponent(system.code)}`}
-          className="btn s"
-        >
+        <Link to="/people/import/$system" params={{ system: system.code }} className="btn s">
           {t("peopleImport.title")}
-        </SpaHrefLink>
+        </Link>
       ) : null}
       {!system.snapshotMissing && importable.length > 0 ? (
         <div className="setup-sys-act">

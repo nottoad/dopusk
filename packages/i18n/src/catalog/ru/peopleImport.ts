@@ -7,6 +7,8 @@ export const peopleImport = {
   "peopleImport.chooseSystem": "Выберите систему",
   "peopleImport.validationError":
     "Не удалось импортировать систему или выбранные учётки. Проверьте выбор и повторите попытку.",
+  "peopleImport.conflictError":
+    "Не удалось выполнить импорт. Обновите снимок системы и предпросмотр, затем повторите попытку.",
   "peopleImport.preview": "Предпросмотр",
   "peopleImport.result": "Результат импорта",
   "peopleImport.resultCounts": "Создано: {created} · Связано: {linked} · Пропущено: {skipped}",

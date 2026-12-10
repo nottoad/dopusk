@@ -23,6 +23,7 @@ import {
   Tag,
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
@@ -389,9 +390,9 @@ export function PeopleDirectoryView({
         summary={summary}
         actions={
           isAdmin ? (
-            <SpaHrefLink href="/people/import" className="btn s">
+            <Link to="/people/import" className="btn s">
               {t("peopleImport.title")}
-            </SpaHrefLink>
+            </Link>
           ) : undefined
         }
       />

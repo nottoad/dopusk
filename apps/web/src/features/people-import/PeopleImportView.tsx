@@ -196,27 +196,33 @@ function ImportPreview({ system }: { system: string }) {
                   <tbody>
                     {data.candidates.map((row, index) => (
                       <tr key={row.externalId}>
-                        <td>
-                          <Checkbox
-                            id={`people-import-account-${index}`}
-                            label={row.fullName || row.login || row.externalId}
-                            checked={selected.includes(row.externalId)}
-                            onCheckedChange={(checked) => toggle(row.externalId, checked)}
-                          />
-                          <div className="sm mu">
+                        <td className="min-w-0 wrap-anywhere">
+                          <div className="min-w-0 wrap-anywhere">
+                            <Checkbox
+                              id={`people-import-account-${index}`}
+                              label={row.fullName || row.login || row.externalId}
+                              checked={selected.includes(row.externalId)}
+                              onCheckedChange={(checked) => toggle(row.externalId, checked)}
+                            />
+                          </div>
+                          <div className="sm mu min-w-0 wrap-anywhere">
                             {[row.login, row.email].filter(Boolean).join(" · ")}
                           </div>
                         </td>
-                        <td data-label={t("peopleImport.kind")}>
-                          {t(`peopleImport.kind.${row.kind}`)}
+                        <td className="min-w-0 wrap-anywhere" data-label={t("peopleImport.kind")}>
+                          <span className="min-w-0 wrap-anywhere">
+                            {t(`peopleImport.kind.${row.kind}`)}
+                          </span>
                         </td>
-                        <td data-label={t("peopleImport.action")}>
-                          {t(`peopleImport.state.${row.state}`)}
-                          {row.person
-                            ? ` · ${row.person.fullName}`
-                            : row.candidate
-                              ? ` · ${row.candidate.fullName}`
-                              : null}
+                        <td className="min-w-0 wrap-anywhere" data-label={t("peopleImport.action")}>
+                          <span className="min-w-0 wrap-anywhere">
+                            {t(`peopleImport.state.${row.state}`)}
+                            {row.person
+                              ? ` · ${row.person.fullName}`
+                              : row.candidate
+                                ? ` · ${row.candidate.fullName}`
+                                : null}
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -236,7 +242,9 @@ function ImportPreview({ system }: { system: string }) {
               <p role="alert">
                 {apply.error instanceof ApiError && apply.error.is("validation")
                   ? t("peopleImport.validationError")
-                  : getErrorDisplay(apply.error, locale).description}
+                  : apply.error instanceof ApiError && apply.error.is("conflict")
+                    ? t("peopleImport.conflictError")
+                    : getErrorDisplay(apply.error, locale).description}
               </p>
             ) : null}
             <div>
@@ -268,7 +276,7 @@ function Skipped({ rows }: { rows: PeopleImportPreviewResponse["skipped"] }) {
       <p>{t("peopleImport.skipped")}</p>
       <ul>
         {rows.map((row) => (
-          <li className="wrap-anywhere" key={`${row.externalId}-${row.reason}`}>
+          <li className="min-w-0 wrap-anywhere" key={`${row.externalId}-${row.reason}`}>
             {row.login || row.externalId}: {t(`peopleImport.reason.${row.reason}`)}
           </li>
         ))}

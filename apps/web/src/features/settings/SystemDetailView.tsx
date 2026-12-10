@@ -39,7 +39,6 @@ import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useSta
 import { systemDocsUrl } from "../../lib/docs";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
   adminCatalogQueryOptions,
   adminSystemsQueryOptions,
@@ -603,12 +602,9 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
         actions={
           <>
             {supportsPeopleImport(system.type) ? (
-              <SpaHrefLink
-                href={`/people/import?system=${encodeURIComponent(system.code)}`}
-                className="btn t"
-              >
+              <Link to="/people/import/$system" params={{ system: system.code }} className="btn t">
                 {t("peopleImport.title")}
-              </SpaHrefLink>
+              </Link>
             ) : null}
             <a
               href={systemDocsUrl(locale, system.type)}

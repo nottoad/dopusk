@@ -1,0 +1,108 @@
+import { en } from "@dopusk/i18n";
+import { expect, test } from "@playwright/test";
+
+const values = {
+  name: "N".repeat(70),
+  login: "L".repeat(70),
+  email: "E".repeat(70),
+  person: "P".repeat(70),
+  candidate: "C".repeat(70),
+  accountId: "I".repeat(70),
+  skippedLogin: "S".repeat(70),
+  skippedId: "K".repeat(70),
+};
+
+for (const width of [360, 1280]) {
+  test(`${width}px people import wraps all account values`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((fixture) => {
+      const originalFetch = window.fetch.bind(window);
+      const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await originalFetch(...args);
+        const input = args[0];
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!response.ok || !url.includes("/api/admin/people/import/")) return response;
+        const skipped = [
+          { externalId: "skipped", login: fixture.skippedLogin, reason: "disabled" },
+          { externalId: fixture.skippedId, reason: "not_found" },
+        ];
+        const payload = url.includes("/preview")
+          ? {
+              system: "keycloak",
+              snapshotAt: null,
+              snapshotMissing: false,
+              candidates: [
+                {
+                  externalId: "one",
+                  fullName: fixture.name,
+                  login: fixture.login,
+                  email: fixture.email,
+                  kind: "employee",
+                  state: "create",
+                },
+                {
+                  externalId: "two",
+                  fullName: "Linked account",
+                  kind: "guest",
+                  state: "link",
+                  person: { login: "person", fullName: fixture.person },
+                },
+                {
+                  externalId: "three",
+                  fullName: "Duplicate account",
+                  kind: "employee",
+                  state: "possible_duplicate",
+                  candidate: { login: "candidate", fullName: fixture.candidate },
+                },
+                { externalId: fixture.accountId, login: null, kind: "service", state: "create" },
+              ],
+              skipped,
+            }
+          : { created: 2, linked: 0, skipped };
+        return new Response(JSON.stringify(payload), {
+          status: response.status,
+          headers: response.headers,
+        });
+      };
+      window.fetch = Object.assign(patchedFetch, window.fetch);
+    }, values);
+    await page.goto("/demo/#/people/import/keycloak");
+    await page.getByRole("button", { name: en["demo.persona.admin"], exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: values.name })).toBeVisible();
+
+    async function checkValues(expected: string[]) {
+      const result = await page.evaluate((needles) => {
+        const panel = Array.from(document.querySelectorAll<HTMLElement>("main .panel")).find(
+          (item) => needles.some((needle) => item.textContent?.includes(needle)),
+        );
+        if (!panel) return { found: [], overflow: ["panel missing"] };
+        const right = panel.getBoundingClientRect().right;
+        const overflow: string[] = [];
+        const found: string[] = [];
+        const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          for (const needle of needles) {
+            if (!node.textContent?.includes(needle)) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            found.push(needle);
+            if (range.getBoundingClientRect().right > right + 1) overflow.push(needle);
+          }
+        }
+        const table = panel.querySelector<HTMLElement>(".tbl-scroll");
+        if (table && table.scrollWidth > table.clientWidth + 1) overflow.push("table");
+        if (document.documentElement.scrollWidth > document.documentElement.clientWidth)
+          overflow.push("page");
+        return { found, overflow };
+      }, expected);
+      expect(result.found.sort()).toEqual([...expected].sort());
+      expect(result.overflow).toEqual([]);
+    }
+
+    await checkValues(Object.values(values));
+    await page.getByRole("button", { name: "Import selected (2)" }).click();
+    await expect(page.getByText(values.skippedLogin, { exact: false })).toBeVisible();
+    await checkValues([values.skippedLogin, values.skippedId]);
+  });
+}

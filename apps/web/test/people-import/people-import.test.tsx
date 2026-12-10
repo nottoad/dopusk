@@ -80,7 +80,7 @@ it("sends only selected accounts and the duplicate decision", async () => {
   );
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ["/people/import?system=42"] }),
+    history: createMemoryHistory({ initialEntries: ["/people/import/42"] }),
     context: { productName: "dopusk" },
   });
   render(
