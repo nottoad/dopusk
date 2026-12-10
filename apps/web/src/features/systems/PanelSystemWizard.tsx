@@ -293,6 +293,12 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           return;
         }
         saved = result;
+        if (modeOnly) {
+          setDraft(saved);
+          refreshList();
+          toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
+          return;
+        }
       }
       setDraft(saved);
       refreshList();

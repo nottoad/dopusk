@@ -1122,7 +1122,13 @@ describe("Route access matrix over the contract", () => {
           target_mode: kind === "approve" ? "observe" : null,
           expected_revision: kind === "approve" ? 1 : null,
           payload: JSON.stringify(
-            kind === "approve" ? { input: { revision: 1, reconcileMode: "observe" } } : {},
+            kind === "approve"
+              ? {
+                  input: { revision: 1, reconcileMode: "observe" },
+                  systemId: governanceSystem.id,
+                  externalRef: { object: "/governance-matrix" },
+                }
+              : {},
           ),
           summary: JSON.stringify({}),
           contains_own_account: false,

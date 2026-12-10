@@ -22,9 +22,14 @@ afterEach(() => {
 });
 afterAll(() => mockServer.close());
 
-it.each(["/admin/catalog/10", "/catalog/10?tab=edit"])(
-  "keeps other edits while submitting only a mode change at %s",
-  async (path) => {
+it.each([
+  ["/admin/catalog/10", true],
+  ["/catalog/10?tab=edit", true],
+  ["/admin/catalog/10", false],
+  ["/catalog/10?tab=edit", false],
+])(
+  "keeps other edits while submitting only a mode change at %s (pending: %s)",
+  async (path, pending) => {
     const detail = createAdminEntitlementDetail({
       id: 10,
       name: "Access name",
@@ -33,6 +38,7 @@ it.each(["/admin/catalog/10", "/catalog/10?tab=edit"])(
     });
     const settings = createAdminSettingsResponse();
     const bodies: unknown[] = [];
+    const ownerBodies: unknown[] = [];
     mockServer.use(
       http.get("*/api/me", () =>
         HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
@@ -53,7 +59,15 @@ it.each(["/admin/catalog/10", "/catalog/10?tab=edit"])(
       ),
       http.patch("*/api/admin/entitlements/10", async ({ request }) => {
         bodies.push(await request.json());
-        return HttpResponse.json({ status: "pending", requestId: 99 });
+        return HttpResponse.json(
+          pending
+            ? { status: "pending", requestId: 99 }
+            : { ...detail, revision: detail.revision + 1, reconcileMode: "off" },
+        );
+      }),
+      http.put("*/api/admin/entitlements/10/owners", async ({ request }) => {
+        ownerBodies.push(await request.json());
+        return HttpResponse.json({});
       }),
     );
     const router = createRouter({
@@ -83,10 +97,15 @@ it.each(["/admin/catalog/10", "/catalog/10?tab=edit"])(
     await waitFor(() =>
       expect(bodies).toEqual([{ revision: detail.revision, reconcileMode: "off" }]),
     );
-    expect(
-      await screen.findByText("Request sent for approval. The change has not been applied."),
-    ).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Observe" }));
+    if (pending) {
+      expect(
+        await screen.findByText("Request sent for approval. The change has not been applied."),
+      ).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Observe" }));
+    } else {
+      await screen.findByText("Resource saved");
+    }
+    expect(ownerBodies).toEqual([]);
     expect(name.value).toBe("Unsaved name");
     expect(screen.getByText("New Owner")).toBeDefined();
   },

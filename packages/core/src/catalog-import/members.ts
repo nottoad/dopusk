@@ -1007,12 +1007,12 @@ async function importOutcome(
       if (matched) {
         if (matched.person.status === "disabled") continue;
         person = matched.person;
+        links.push({
+          externalId: member.externalId,
+          accountId: member.accountId,
+          personId: person.id,
+        });
         if (matched.kind !== "linked") {
-          links.push({
-            externalId: member.externalId,
-            accountId: member.accountId,
-            personId: person.id,
-          });
           people.withAccount.add(person.id);
           people.accountOwner.set(member.externalId, person.id);
         }
@@ -1023,7 +1023,7 @@ async function importOutcome(
           candidates.push({
             entitlementId: Number(access.row.id),
             externalId: member.externalId,
-            candidate: draft.candidate,
+            candidate: { id: draft.candidate.id, login: draft.candidate.login },
           });
         if (draft.candidate && !createPossibleDuplicates) continue;
         person = {

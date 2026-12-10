@@ -1682,6 +1682,168 @@ systems:
       .execute();
     expect(applied).toHaveLength(1);
 
+    await db
+      .updateTable("setting")
+      .set({ value: JSON.stringify("all") })
+      .where("key", "=", "memberImportApproval")
+      .execute();
+    const levelId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-level",
+            name: "Level",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-level",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    await insertPerson("level-member", "level.member@example.com");
+    const levelSnapshot = (level: string) =>
+      applyGitlabSnapshot({
+        "group:governance-level": [
+          { id: "level-member", login: "level-member", email: "level.member@example.com", level },
+        ],
+      });
+    await levelSnapshot("developer");
+    const levelRequest = await applyMemberImport(db, ADMIN, [levelId], options);
+    if (!("requestId" in levelRequest)) throw new Error("Expected level approval");
+    await levelSnapshot("maintainer");
+    await expect(
+      decideGovernanceRequest(db, reviewer, levelRequest.requestId, "approve", {}, governance),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "stale_revision" },
+    });
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(levelId))
+        .execute(),
+    ).toEqual([]);
+    await decideGovernanceRequest(db, ADMIN, levelRequest.requestId, "cancel", {}, governance);
+
+    const linkedId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-linked",
+            name: "Linked",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-linked",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    const linkedSnapshot = () =>
+      applyGitlabSnapshot({
+        "group:governance-linked": [
+          {
+            id: "linked-member",
+            login: "linked-member",
+            email: "linked.member@example.com",
+            level: "developer",
+          },
+        ],
+      });
+    await linkedSnapshot();
+    const linkedPerson = await insertPerson("linked-member", "linked.member@example.com");
+    const linkedRequest = await applyMemberImport(db, ADMIN, [linkedId], options);
+    if (!("requestId" in linkedRequest)) throw new Error("Expected linked approval");
+    await linkedSnapshot();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          linkedRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("person_id")
+        .where("entitlement_id", "=", String(linkedId))
+        .execute(),
+    ).toEqual([{ person_id: linkedPerson.id }]);
+
+    const duplicateId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-duplicate",
+            name: "Duplicate",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-duplicate",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    const duplicate = await insertPerson("duplicate-member", "different@example.com");
+    await applyGitlabSnapshot({
+      "group:governance-duplicate": [
+        {
+          id: "duplicate-member",
+          login: "duplicate-member",
+          email: "new.duplicate@example.com",
+          level: "developer",
+        },
+      ],
+    });
+    const duplicateRequest = await applyMemberImport(db, ADMIN, [duplicateId], options);
+    if (!("requestId" in duplicateRequest)) throw new Error("Expected duplicate approval");
+    await db
+      .updateTable("person")
+      .set({ full_name: "Renamed candidate" })
+      .where("id", "=", duplicate.id)
+      .execute();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          duplicateRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(duplicateId))
+        .execute(),
+    ).toEqual([]);
+
     const ownGroup = "/governance-own";
     const otherGroup = "/governance-other";
     const ownId = await insertAccess(keycloakSystemId, "governance-own", ownGroup);

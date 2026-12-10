@@ -294,6 +294,27 @@ describe("panel systems on the Systems screen", () => {
     expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
   });
 
+  it("opens a draft panel system from its approval link through the router", async () => {
+    const draft = createPanelSystem({ id: 41, name: "Draft target", status: "draft" });
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [draft] })),
+    );
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/admin/systems?panel=41"] }),
+      context: { productName: "dopusk" },
+    });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByDisplayValue("Draft target")).toBeDefined();
+  });
+
   it("shows where each system comes from and keeps configuration systems on their guide", async () => {
     renderSystems();
 

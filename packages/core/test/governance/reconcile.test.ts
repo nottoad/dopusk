@@ -428,6 +428,31 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
     reconcileCeiling: "observe",
     status: "enabled",
   });
+  const repointed = await updatePanelSystem(
+    db,
+    admin,
+    panelSettings,
+    panel.id,
+    { reconcileCeiling: "off" },
+    { clock },
+  );
+  if (!("requestId" in repointed)) throw new Error("Expected a pending request");
+  await updatePanelSystem(
+    db,
+    admin,
+    panelSettings,
+    panel.id,
+    { scope: { groups: ["new-group"] } },
+    { clock },
+  );
+  await expect(
+    decideGovernanceRequest(db, reviewer, repointed.requestId, "approve", {}, governance),
+  ).rejects.toMatchObject({
+    code: "conflict",
+    details: { reason: "stale_revision" },
+  });
+  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("observe");
+  await decideGovernanceRequest(db, admin, repointed.requestId, "cancel", {}, governance);
   const next = await updatePanelSystem(
     db,
     admin,

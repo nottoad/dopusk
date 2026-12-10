@@ -1,4 +1,4 @@
-import { selectPlural } from "@dopusk/i18n";
+import { formatNumber, selectPlural } from "@dopusk/i18n";
 import { Banner, Button, Panel, PanelBody, PanelHeader } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getErrorDisplay } from "../../lib/errors";
@@ -54,11 +54,16 @@ export function GovernanceApprovals({
                 href={
                   item.kind === "reconcile_mode"
                     ? `/catalog/${item.entitlementId}`
-                    : `/systems/${encodeURIComponent(item.summary.code)}`
+                    : item.kind === "system_ceiling"
+                      ? `/admin/systems?panel=${item.systemId}`
+                      : `/systems/${encodeURIComponent(item.summary.code)}`
                 }
               >
                 {item.summary.name} ({item.summary.code})
               </a>
+            ) : null}
+            {item.kind === "reconcile_mode" && item.summary.externalRef != null ? (
+              <code>{JSON.stringify(item.summary.externalRef)}</code>
             ) : null}
             {typeof item.summary.system === "string" ? (
               <a className="sm mu" href={`/systems/${encodeURIComponent(item.summary.system)}`}>
@@ -88,10 +93,11 @@ export function GovernanceApprovals({
                 ? (() => {
                     const count =
                       typeof item.summary.memberCount === "number" ? item.summary.memberCount : 0;
+                    const formatted = formatNumber(count, locale);
                     return selectPlural(count, locale, {
-                      one: t("governance.pending.summary.one", { count }),
-                      few: t("governance.pending.summary.few", { count }),
-                      other: t("governance.pending.summary.other", { count }),
+                      one: t("governance.pending.summary.one", { count: formatted }),
+                      few: t("governance.pending.summary.few", { count: formatted }),
+                      other: t("governance.pending.summary.other", { count: formatted }),
                     });
                   })()
                 : `${item.previousMode ? t(`systems.mode.${item.previousMode}`) : ""} → ${item.targetMode ? t(`systems.mode.${item.targetMode}`) : ""}`}

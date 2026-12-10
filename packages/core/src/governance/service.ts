@@ -19,6 +19,7 @@ import {
   auditedTransaction,
 } from "../audit";
 import { isUserBanned, requireAdmin, type UserActor } from "../auth";
+import { jsonEquals } from "../catalog/external-ref";
 import { type CatalogOptions, updateEntitlementInTransaction } from "../catalog/service";
 import {
   applyMemberImportInTransaction,
@@ -172,11 +173,17 @@ export async function decideGovernanceRequest(
               }
               const current = await trx
                 .selectFrom("entitlement")
-                .select(["reconcile_mode", "revision"])
+                .select(["reconcile_mode", "revision", "system_id", "external_ref"])
                 .where("id", "=", request.entitlement_id)
                 .forUpdate()
                 .executeTakeFirst();
-              if (!current || current.reconcile_mode !== request.previous_mode) {
+              if (
+                !current ||
+                current.reconcile_mode !== request.previous_mode ||
+                current.system_id !== payload.systemId ||
+                !Object.hasOwn(payload, "externalRef") ||
+                !jsonEquals(current.external_ref, payload.externalRef)
+              ) {
                 throw new AppError("conflict", "Governance request is stale", {
                   reason: "stale_revision",
                 });
@@ -210,6 +217,7 @@ export async function decideGovernanceRequest(
                 options,
                 true,
                 request.previous_mode,
+                payload.target,
               );
               if ("requestId" in applied.result)
                 throw new AppError("internal", "Approved request remained pending");

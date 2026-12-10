@@ -236,6 +236,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement | null>(null);
+  const preserveDraftRef = useRef(false);
 
   const meQuery = useQuery(meQueryOptions());
   const isAdmin = meQuery.data?.role === "admin";
@@ -583,6 +584,13 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         return;
       }
 
+      if (modeOnly) {
+        preserveDraftRef.current = true;
+        queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), updated);
+        toast.showSuccess(t("catalogAdmin.toast.saved"));
+        return;
+      }
+
       if (ownersDirty) {
         await setOwnersMutation.mutateAsync({
           id: entitlementId,
@@ -677,6 +685,10 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
   useEffect(() => {
     if (mode === "edit" && detail) {
+      if (preserveDraftRef.current) {
+        preserveDraftRef.current = false;
+        return;
+      }
       form.reset(buildInitialValues(detail, defaultSystemCode));
       setSelectedSystemCode(detail.system.code);
       setCustomOwners(detail.owners.filter(isDirectOwner));

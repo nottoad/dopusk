@@ -147,6 +147,24 @@ function jsonObject(value: Json | null, field: string): Record<string, unknown> 
   return value;
 }
 
+function targetBinding(record: PanelSystemRecord) {
+  const keys = [
+    "baseUrl",
+    "org",
+    "installationId",
+    "domain",
+    "customerId",
+    "tailnet",
+    "oauthClientId",
+  ];
+  return {
+    connection: Object.fromEntries(
+      keys.filter((key) => key in record.connection).map((key) => [key, record.connection[key]]),
+    ),
+    scope: record.scope,
+  };
+}
+
 // The key order of a jsonb round trip differs from the parsed input; compare by content.
 function sameJson(left: unknown, right: unknown): boolean {
   return canonicalJson(left) === canonicalJson(right);
@@ -560,6 +578,7 @@ export async function updatePanelSystemInTransaction(
   options: PanelSystemOptions,
   approved: boolean,
   expectedPreviousMode?: PanelSystemCeiling,
+  expectedTarget?: unknown,
 ): Promise<{ result: PanelSystemRecord | GovernancePending; audit: AuditReceipt }> {
   requirePanelSystems(settings);
   const name = input.name === undefined ? undefined : parseName(input.name);
@@ -577,7 +596,8 @@ export async function updatePanelSystemInTransaction(
   if (
     approved &&
     expectedPreviousMode !== undefined &&
-    current.reconcileCeiling !== expectedPreviousMode
+    (current.reconcileCeiling !== expectedPreviousMode ||
+      !sameJson(targetBinding(current), expectedTarget))
   ) {
     throw new AppError("conflict", "Governance request is stale", { reason: "stale_revision" });
   }
@@ -642,7 +662,7 @@ export async function updatePanelSystemInTransaction(
       systemId: String(id),
       previousMode: current.reconcileCeiling,
       targetMode: reconcileCeiling,
-      payload: { input: { reconcileCeiling } },
+      payload: { input: { reconcileCeiling }, target: toJson(targetBinding(current)) },
       summary: { code: current.code, name: current.name },
     });
   }

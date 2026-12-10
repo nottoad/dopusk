@@ -464,6 +464,12 @@ export function ResourceEditTab({
         return;
       }
 
+      if (modeOnly) {
+        queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), updated);
+        toast.showSuccess(t("catalogAdmin.toast.saved"));
+        return;
+      }
+
       if (ownersDirty) {
         await setOwnersMutation.mutateAsync({
           id: entitlementId,

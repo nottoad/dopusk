@@ -322,3 +322,51 @@ it("exposes the governed flow and administrator guard through browser handlers",
     (await (await call(browserMockHandlers, "GET", "/api/admin/governance")).json()).requests,
   ).toHaveLength(0);
 });
+
+it("rechecks an import preview after another pending batch is applied", async () => {
+  const settings = (await (
+    await call(browserMockHandlers, "GET", "/api/admin/settings")
+  ).json()) as { revision: number };
+  expect(
+    (
+      await call(browserMockHandlers, "PUT", "/api/admin/settings", {
+        revision: settings.revision,
+        settings: { memberImportApproval: "all" },
+      })
+    ).status,
+  ).toBe(200);
+  const catalog = createCatalogAdminMock();
+  const controller = createContractMocks();
+  let actor = createMeResponse({ role: "admin" });
+  const handlers = [
+    ...createGovernanceMockHandlers(catalog, controller.handlerMap, () => actor),
+    ...catalog.handlers,
+    ...Object.values(controller.handlerMap),
+  ];
+  const first = (await (
+    await call(handlers, "POST", "/api/admin/catalog/import/members/apply", {
+      entitlementIds: [10],
+    })
+  ).json()) as { requestId: number };
+  const second = (await (
+    await call(handlers, "POST", "/api/admin/catalog/import/members/apply", {
+      entitlementIds: [10, 12],
+    })
+  ).json()) as { requestId: number };
+  actor = { ...actor, person: { ...actor.person, id: 2 } };
+  expect(
+    (await call(handlers, "POST", `/api/admin/governance/${first.requestId}/approve`, {})).status,
+  ).toBe(200);
+  const stale = await call(
+    handlers,
+    "POST",
+    `/api/admin/governance/${second.requestId}/approve`,
+    {},
+  );
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ details: { reason: "stale_revision" } });
+  const pending = (await (await call(handlers, "GET", "/api/admin/governance")).json()) as {
+    requests: { id: number }[];
+  };
+  expect(pending.requests.map((request) => request.id)).toContain(second.requestId);
+});

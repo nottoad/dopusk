@@ -107,7 +107,7 @@ it("shows the change, prevents self-approval and sends another person's approval
   );
   expect(
     screen.getByRole("link", { name: "Finance system (finance-system)" }).getAttribute("href"),
-  ).toBe("/systems/finance-system");
+  ).toBe("/admin/systems?panel=7");
   expect(screen.getByRole("link", { name: "Finance system (team)" }).getAttribute("href")).toBe(
     "/systems/team",
   );

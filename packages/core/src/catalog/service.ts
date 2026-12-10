@@ -675,8 +675,17 @@ export async function updateEntitlementInTransaction(
       previousMode: asReconcileMode(current.reconcile_mode),
       targetMode: reconcileMode,
       expectedRevision: current.revision,
-      payload: { input: { revision: current.revision, reconcileMode } },
-      summary: { code: current.code, name: current.name, system: system.code },
+      payload: {
+        input: { revision: current.revision, reconcileMode },
+        systemId: current.system_id,
+        externalRef: current.external_ref,
+      },
+      summary: {
+        code: current.code,
+        name: current.name,
+        system: system.code,
+        externalRef: current.external_ref,
+      },
     });
   }
 

@@ -383,6 +383,89 @@ it("does not repoint enforced reconciliation before a mode approval", async () =
   ).toHaveLength(3);
 });
 
+it("rejects approval when a mode target is repointed before reconciliation", async () => {
+  const system = await db
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", "keycloak")
+    .executeTakeFirstOrThrow();
+  const item = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "pending-repoint",
+      name: "Pending",
+      reconcile_mode: "observe",
+      external_ref: { object: "/empty-group" },
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const members = ["repoint-1", "repoint-2", "repoint-3"];
+  await applySystemSnapshot(db, {
+    systemId: system.id,
+    systemCode: "keycloak",
+    identitySystemCode: "keycloak",
+    clock,
+    objects: [
+      { kind: "group", externalId: "/empty-group", name: "Empty", attrs: {} },
+      { kind: "group", externalId: "/busy-group", name: "Busy", attrs: {} },
+      ...members.map((externalId) => ({
+        kind: "account" as const,
+        externalId,
+        name: externalId,
+        attrs: { login: externalId },
+      })),
+    ],
+    membersByGroup: new Map([
+      ["/empty-group", []],
+      ["/busy-group", members.map((externalId) => ({ account: { externalId }, attrs: {} }))],
+    ]),
+  });
+  const response = await call("first", "PATCH", `/api/admin/entitlements/${item.id}`, {
+    revision: 1,
+    reconcileMode: "enforce",
+  });
+  const pending = (await response.json()) as { requestId: number };
+  const list = (await (await call("second", "GET", "/api/admin/governance")).json()) as {
+    requests: { id: number; summary: unknown }[];
+  };
+  expect(list.requests.find((request) => request.id === pending.requestId)?.summary).toMatchObject({
+    externalRef: { object: "/empty-group" },
+  });
+  expect(
+    (
+      await call("first", "PATCH", `/api/admin/entitlements/${item.id}`, {
+        revision: 1,
+        externalRef: { object: "/busy-group" },
+      })
+    ).status,
+  ).toBe(200);
+  const approval = await call(
+    "second",
+    "POST",
+    `/api/admin/governance/${pending.requestId}/approve`,
+    {},
+  );
+  expect(approval.status).toBe(409);
+  expect(await approval.json()).toMatchObject({ details: { reason: "stale_revision" } });
+  const result = await runSystemReconcile(db, system.id, {
+    clock,
+    ceiling: "enforce",
+    outbox: createOutbox({ boss }),
+    schema: getConnectorSchema("keycloak"),
+  });
+  expect(result.status).toBe("done");
+  expect(
+    await db
+      .selectFrom("outbox_task")
+      .innerJoin("drift_event", "drift_event.id", "outbox_task.drift_event_id")
+      .select("outbox_task.id")
+      .where("drift_event.entitlement_id", "=", item.id)
+      .where("outbox_task.operation", "=", "resolve_drift")
+      .execute(),
+  ).toEqual([]);
+});
+
 it("refuses a combined management and mode change before validating the resulting combination", async () => {
   const settings = (await (await call("first", "GET", "/api/admin/settings")).json()) as {
     revision: number;
@@ -814,6 +897,21 @@ it("approves an unchanged VPN outcome after a heartbeat but rejects new devices 
         entitlementIds: [Number(item.id)],
       })
     ).json()) as { requestId: number; status: string };
+  const firstDevice = await submit();
+  await snapshot("2026-10-15T09:01:00.000Z", true);
+  const staleDevice = await call(
+    "second",
+    "POST",
+    `/api/admin/governance/${firstDevice.requestId}/approve`,
+    {},
+  );
+  expect(staleDevice.status).toBe(409);
+  expect(await staleDevice.json()).toMatchObject({ details: { reason: "stale_revision" } });
+  expect(
+    (await call("first", "POST", `/api/admin/governance/${firstDevice.requestId}/cancel`, {}))
+      .status,
+  ).toBe(200);
+  await snapshot("2026-10-15T09:00:00.000Z");
   const heartbeat = await submit();
   expect(heartbeat.status).toBe("pending");
   await snapshot("2026-10-15T09:05:00.000Z");

@@ -48,6 +48,36 @@ function normalizedJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+function importOutcome(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(importOutcome);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !["snapshotAt", "entitlementName", "fullName"].includes(key))
+      .map(([key, entry]) => [key, importOutcome(entry)]),
+  );
+}
+
+function targetBinding(record: { connection: unknown; scope: unknown }) {
+  const keys = [
+    "baseUrl",
+    "org",
+    "installationId",
+    "domain",
+    "customerId",
+    "tailnet",
+    "oauthClientId",
+  ];
+  const connection =
+    typeof record.connection === "object" && record.connection !== null ? record.connection : {};
+  return {
+    connection: Object.fromEntries(
+      Object.entries(connection).filter(([key]) => keys.includes(key)),
+    ),
+    scope: record.scope,
+  };
+}
+
 export function createGovernanceMockHandlers(
   catalog: CatalogAdminMockController,
   fallback: ContractMockController["handlerMap"],
@@ -215,12 +245,22 @@ export function createGovernanceMockHandlers(
           systemId: null,
           previousMode: current.reconcileMode,
           targetMode: mode,
-          summary: { name: current.name, code: current.code, system: current.system.code },
+          summary: {
+            name: current.name,
+            code: current.code,
+            system: current.system.code,
+            externalRef: current.externalRef,
+          },
           containsOwnAccount: false,
         },
         async () => {
           const latest = catalog.getEntitlement(id);
-          if (!latest || latest.reconcileMode !== current.reconcileMode)
+          if (
+            !latest ||
+            latest.reconcileMode !== current.reconcileMode ||
+            latest.system.code !== current.system.code ||
+            normalizedJson(latest.externalRef) !== normalizedJson(current.externalRef)
+          )
             return failure("conflict", "stale_revision");
           return getResponse(
             catalog.handlers,
@@ -271,7 +311,11 @@ export function createGovernanceMockHandlers(
         },
         async () => {
           const latest = await panelRead(id);
-          if (!latest || latest.reconcileCeiling !== current.reconcileCeiling)
+          if (
+            !latest ||
+            latest.reconcileCeiling !== current.reconcileCeiling ||
+            normalizedJson(targetBinding(latest)) !== normalizedJson(targetBinding(current))
+          )
             return failure("conflict", "stale_revision");
           return getResponse(
             [fallback["adminPanelSystems.update"]],
@@ -364,7 +408,14 @@ export function createGovernanceMockHandlers(
           },
           containsOwnAccount,
         },
-        async () => getResponse(catalog.handlers, jsonRequest(request.url, "POST", body)),
+        async () => {
+          const latest = await getResponse(catalog.handlers, jsonRequest(url.toString(), "GET"));
+          if (!latest?.ok) return latest;
+          const next = await latest.json();
+          if (normalizedJson(importOutcome(next)) !== normalizedJson(importOutcome(report)))
+            return failure("conflict", "stale_revision");
+          return getResponse(catalog.handlers, jsonRequest(request.url, "POST", body));
+        },
         fingerprint,
       );
       return HttpResponse.json({
