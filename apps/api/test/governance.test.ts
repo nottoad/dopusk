@@ -936,4 +936,115 @@ it("approves an unchanged VPN outcome after a heartbeat but rejects new devices 
   expect(
     (await call("second", "POST", `/api/admin/governance/${member.requestId}/approve`, {})).status,
   ).toBe(409);
+  expect(
+    (await call("first", "POST", `/api/admin/governance/${member.requestId}/cancel`, {})).status,
+  ).toBe(200);
 });
+
+it.each([
+  ["leave", 60],
+  ["return", 70],
+  ["revoke", 80],
+] as const)(
+  "approves unchanged VPN effects after an imported member: %s",
+  async (scenario, offset) => {
+    const system = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "gateway")
+      .executeTakeFirstOrThrow();
+    const item = await db
+      .selectFrom("entitlement")
+      .select("id")
+      .where("code", "=", "governance-vpn")
+      .executeTakeFirstOrThrow();
+    const alice = `vpn-${scenario}-alice`;
+    const dave = `vpn-${scenario}-dave`;
+    const newcomer = `vpn-${scenario}-new`;
+    for (const login of [alice, dave, newcomer]) {
+      await db
+        .insertInto("person")
+        .values({ login, full_name: login, email: `${login}@example.com`, status: "active" })
+        .execute();
+    }
+    const snapshot = (members: Record<string, number>) =>
+      applySystemSnapshot(db, {
+        systemId: system.id,
+        systemCode: "gateway",
+        identitySystemCode: "keycloak",
+        clock,
+        objects: [
+          {
+            kind: "group",
+            externalId: "wg",
+            name: "wg",
+            attrs: {
+              protocol: "wireguard",
+              mode: "readOnly",
+              server: { publicKey: Buffer.alloc(32, 99).toString("base64"), listenPort: 51820 },
+              health: { interface: "ok" },
+            },
+          },
+        ],
+        membersByGroup: new Map([
+          [
+            "wg",
+            Object.entries(members).map(([login, n]) => ({
+              account: { externalId: login, login },
+              attrs: {
+                devices: [
+                  {
+                    publicKey: Buffer.alloc(32, n).toString("base64"),
+                    address: `192.0.2.${n}`,
+                    hasPsk: true,
+                  },
+                ],
+              },
+            })),
+          ],
+        ]),
+      });
+    const submit = async () => {
+      const response = await call("first", "POST", "/api/admin/catalog/import/members/apply", {
+        entitlementIds: [Number(item.id)],
+      });
+      const pending = (await response.json()) as { status: string; requestId: number };
+      expect(pending.status).toBe("pending");
+      return pending.requestId;
+    };
+    const approve = async (id: number) =>
+      (await call("second", "POST", `/api/admin/governance/${id}/approve`, {})).status;
+    await snapshot({ [alice]: offset, [dave]: offset + 1 });
+    expect(await approve(await submit())).toBe(200);
+    await snapshot(
+      scenario === "return"
+        ? { [alice]: offset, [newcomer]: offset + 2 }
+        : { [alice]: offset, [dave]: offset + 1, [newcomer]: offset + 2 },
+    );
+    const pending = await submit();
+    if (scenario === "revoke") {
+      const grant = await db
+        .selectFrom("access_grant as g")
+        .innerJoin("person as p", "p.id", "g.person_id")
+        .select("g.id")
+        .where("p.login", "=", dave)
+        .where("g.entitlement_id", "=", item.id)
+        .executeTakeFirstOrThrow();
+      expect(
+        (
+          await call("first", "POST", `/api/grants/${grant.id}/revoke`, {
+            comment: "left the team",
+          })
+        ).status,
+      ).toBe(200);
+    }
+    await snapshot(
+      scenario === "return"
+        ? { [alice]: offset, [dave]: offset + 1, [newcomer]: offset + 2 }
+        : { [alice]: offset, [newcomer]: offset + 2 },
+    );
+    const status = await approve(pending);
+    if (status !== 200) await call("first", "POST", `/api/admin/governance/${pending}/cancel`, {});
+    expect(status).toBe(200);
+  },
+);

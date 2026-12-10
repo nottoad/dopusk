@@ -1844,6 +1844,60 @@ systems:
         .execute(),
     ).toEqual([]);
 
+    const holderGroup = "/governance-holder";
+    const holderId = await insertAccess(keycloakSystemId, "governance-holder", holderGroup);
+    const holderSnapshot = () =>
+      applySystemSnapshot(db, {
+        systemId: keycloakSystemId,
+        systemCode: "keycloak",
+        identitySystemCode: "keycloak",
+        clock,
+        objects: [
+          { kind: "group", externalId: holderGroup, name: "Holder", attrs: {} },
+          {
+            kind: "account",
+            externalId: "holder-account",
+            name: "holder-account",
+            attrs: {
+              login: "holder-account",
+              email: "holder.account@example.com",
+              emailVerified: true,
+            },
+          },
+        ],
+        membersByGroup: new Map([
+          [holderGroup, [{ account: { externalId: "holder-account" }, attrs: {} }]],
+        ]),
+      });
+    await holderSnapshot();
+    const holder = await insertPerson("holder-account", "holder.account@example.com");
+    await db
+      .insertInto("access_grant")
+      .values({
+        person_id: holder.id,
+        entitlement_id: String(holderId),
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+        expires_at: null,
+      })
+      .execute();
+    const holderRequest = await applyMemberImport(db, ADMIN, [holderId], options);
+    if (!("requestId" in holderRequest)) throw new Error("Expected holder approval");
+    await holderSnapshot();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          holderRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+
     const ownGroup = "/governance-own";
     const otherGroup = "/governance-other";
     const ownId = await insertAccess(keycloakSystemId, "governance-own", ownGroup);

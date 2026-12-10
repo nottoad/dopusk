@@ -241,6 +241,7 @@ export async function decideGovernanceRequest(
                 },
                 forceLockPersonIds,
                 payload.fingerprint,
+                payload.plan,
               );
               await assertActiveAdmin(trx, admin, clock.now());
               if ("requestId" in applied.result || !("audits" in applied))

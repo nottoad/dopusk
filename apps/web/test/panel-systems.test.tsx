@@ -234,65 +234,80 @@ describe("panel systems on the Systems screen", () => {
 
     expect(await screen.findByText("renamed.token")).toBeDefined();
     expect(screen.queryByText("Found")).toBeNull();
-    expect(screen.getByText("Not checked yet")).toBeDefined();
+    expect(screen.getAllByText("Not checked yet").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Checking…")).toBeNull();
     release();
     await waitFor(() => expect(screen.getByText("Checking…")).toBeDefined());
     expect(screen.queryByText("Found")).toBeNull();
   });
 
-  it("stops the connection check when the ceiling change needs approval", async () => {
-    let checks = 0;
-    const bodies: unknown[] = [];
-    const settings = createAdminSettingsResponse();
-    mockServer.use(
-      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
-      http.get("*/api/admin/settings", () =>
-        HttpResponse.json({
-          ...settings,
-          settings: { ...settings.settings, reconcileModeRequiresApproval: true },
+  it.each([true, false])(
+    "keeps ceiling drafts and updates caches after a separate change (pending: %s)",
+    async (pending) => {
+      let checks = 0;
+      const bodies: unknown[] = [];
+      const settings = createAdminSettingsResponse();
+      let server = createPanelSystem();
+      mockServer.use(
+        http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+        http.get("*/api/admin/settings", () =>
+          HttpResponse.json({
+            ...settings,
+            settings: { ...settings.settings, reconcileModeRequiresApproval: true },
+          }),
+        ),
+        http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [server] })),
+        http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+          bodies.push(await request.json());
+          if (!pending) server = { ...server, reconcileCeiling: "off" };
+          return HttpResponse.json(pending ? { status: "pending", requestId: 77 } : server);
         }),
-      ),
-      http.get("*/api/admin/panel-systems", () =>
-        HttpResponse.json({ items: [createPanelSystem()] }),
-      ),
-      http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
-        bodies.push(await request.json());
-        return HttpResponse.json({ status: "pending", requestId: 77 });
-      }),
-      http.post("*", () => {
-        checks += 1;
-        return HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 });
-      }),
-    );
-    const queryClient = renderSystems();
-    queryClient.setQueryData(["governance", "pending"], { requests: [] });
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
-    fireEvent.change(name, { target: { value: "Unsaved system" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Off" }));
-    expect(
-      await screen.findByText(
-        "Submit the mode change for approval first, then save other changes.",
-      ),
-    ).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(
-      name.disabled ||
-        (await screen.findByDisplayValue("Unsaved system")).closest("fieldset")?.disabled,
-    ).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
-    expect(
-      await screen.findByText("Request sent for approval. The change has not been applied."),
-    ).toBeDefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(checks).toBe(0);
-    expect(bodies).toEqual([{ reconcileCeiling: "off" }]);
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect((await screen.findByDisplayValue("Unsaved system")) as HTMLInputElement).toBeDefined();
-    expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
-  });
+        http.post("*", () => {
+          checks += 1;
+          return HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 });
+        }),
+      );
+      const queryClient = renderSystems();
+      queryClient.setQueryData(["governance", "pending"], { requests: [] });
+      queryClient.setQueryData(["catalog", "list", {}], { items: [] });
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+      fireEvent.change(name, { target: { value: "Unsaved system" } });
+      fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Off" }));
+      expect(
+        await screen.findByText(
+          "Submit the mode change for approval first, then save other changes.",
+        ),
+      ).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(
+        name.disabled ||
+          (await screen.findByDisplayValue("Unsaved system")).closest("fieldset")?.disabled,
+      ).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+      expect(
+        await screen.findByText(
+          pending
+            ? "Request sent for approval. The change has not been applied."
+            : `${server.name}: draft saved`,
+        ),
+      ).toBeDefined();
+      expect(screen.queryByText("Checking…")).toBeNull();
+      expect(
+        screen
+          .getByRole("button", { name: pending ? "Observe" : "Off" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(checks).toBe(0);
+      expect(bodies).toEqual([{ reconcileCeiling: "off" }]);
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect((await screen.findByDisplayValue("Unsaved system")) as HTMLInputElement).toBeDefined();
+      expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(["catalog", "list", {}])?.isInvalidated).toBe(true);
+    },
+  );
 
   it("opens a draft panel system from its approval link through the router", async () => {
     const draft = createPanelSystem({ id: 41, name: "Draft target", status: "draft" });

@@ -43,6 +43,7 @@ import {
   adminSettingsQueryOptions,
   adminSystemsQueryOptions,
   catalogKeys,
+  invalidateGovernanceChanges,
   refreshSystemSnapshotMutationOptions,
   setEntitlementOwnersMutationOptions,
   systemKeys,
@@ -458,15 +459,13 @@ export function ResourceEditTab({
             },
       });
 
-      if ("requestId" in updated) {
-        toast.showSuccess(t("governance.pending.submitted"));
-        await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
-        return;
-      }
-
-      if (modeOnly) {
-        queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), updated);
-        toast.showSuccess(t("catalogAdmin.toast.saved"));
+      if (modeOnly || "requestId" in updated) {
+        await invalidateGovernanceChanges(queryClient);
+        toast.showSuccess(
+          "requestId" in updated
+            ? t("governance.pending.submitted")
+            : t("catalogAdmin.toast.saved"),
+        );
         return;
       }
 

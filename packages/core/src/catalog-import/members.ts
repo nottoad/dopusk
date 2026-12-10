@@ -1004,15 +1004,12 @@ async function importOutcome(
       if (member.orphanReason) continue;
       const matched = matchExistingPerson(member, people);
       let person: PersonRef;
+      let needsLink = false;
       if (matched) {
         if (matched.person.status === "disabled") continue;
         person = matched.person;
-        links.push({
-          externalId: member.externalId,
-          accountId: member.accountId,
-          personId: person.id,
-        });
         if (matched.kind !== "linked") {
+          needsLink = true;
           people.withAccount.add(person.id);
           people.accountOwner.set(member.externalId, person.id);
         }
@@ -1041,11 +1038,6 @@ async function importOutcome(
           title: member.title,
           team: member.team,
         });
-        links.push({
-          externalId: member.externalId,
-          accountId: member.accountId,
-          personId: person.id,
-        });
         registerPerson(people, member, person, { login: draft.login, fullName: draft.fullName });
       }
       const pair = `${person.id}:${access.row.id}`;
@@ -1054,6 +1046,12 @@ async function importOutcome(
         !open || open.origin === "import" ? snapshotDevices(access, rules, member) : undefined;
       if (devices) devices.devices.sort(compareImportValue);
       if (open) {
+        if (needsLink)
+          links.push({
+            externalId: member.externalId,
+            accountId: member.accountId,
+            personId: person.id,
+          });
         if (open.origin === "import" && devices) {
           const known = deviceKeys.get(open.id) ?? new Set<string>();
           const missing = devices.devices.filter(
@@ -1100,6 +1098,7 @@ export async function applyMemberImportInTransaction(
   options: MemberImportOptions,
   forceLockPersonIds: ReadonlySet<string>,
   approvedFingerprint?: string,
+  approvedPlan?: unknown,
 ): Promise<
   | {
       result: MemberImportResult;
@@ -1185,11 +1184,37 @@ export async function applyMemberImportInTransaction(
       hierarchy,
       options.createPossibleDuplicates === true,
     );
-    const fingerprint = await importFingerprint(outcome);
-    if (approvedFingerprint !== undefined && fingerprint !== approvedFingerprint) {
-      throw new AppError("conflict", "Member import changed since it was requested", {
-        reason: "stale_revision",
-      });
+    const storedOutcome = JSON.parse(JSON.stringify(outcome)) as Json;
+    const fingerprint = await importFingerprint(storedOutcome);
+    if (approvedFingerprint !== undefined) {
+      if (
+        !isPlainRecord(approvedPlan) ||
+        !Array.isArray(approvedPlan.links) ||
+        (await importFingerprint(approvedPlan)) !== approvedFingerprint
+      ) {
+        throw new AppError("conflict", "Invalid governance import plan", {
+          reason: "stale_revision",
+        });
+      }
+      const accounts = await trx
+        .selectFrom("external_account")
+        .select(["external_id", "person_id"])
+        .where("system_id", "=", accesses.systemId)
+        .execute();
+      const owners = new Map(accounts.map((account) => [account.external_id, account.person_id]));
+      const outstanding = approvedPlan.links.filter(
+        (link: unknown) =>
+          !isPlainRecord(link) ||
+          typeof link.externalId !== "string" ||
+          typeof link.personId !== "string" ||
+          owners.get(link.externalId) !== link.personId,
+      );
+      const expected = { ...approvedPlan, links: outstanding };
+      if (fingerprint !== (await importFingerprint(expected))) {
+        throw new AppError("conflict", "Member import changed since it was requested", {
+          reason: "stale_revision",
+        });
+      }
     }
     if (approvedFingerprint === undefined) {
       const existing = await trx
@@ -1218,7 +1243,7 @@ export async function applyMemberImportInTransaction(
           entitlementIds: ids,
           createPossibleDuplicates: options.createPossibleDuplicates === true,
           fingerprint,
-          plan: JSON.parse(JSON.stringify(outcome)) as Json,
+          plan: storedOutcome,
         },
         summary: {
           system: accesses.systemCode,

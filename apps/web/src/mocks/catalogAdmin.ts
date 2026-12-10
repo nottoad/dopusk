@@ -27,7 +27,7 @@ import {
   createTaskResponse,
   MOCK_NOW,
 } from "@dopusk/contract/testing";
-import { type HttpHandler, HttpResponse, http } from "msw";
+import { getResponse, type HttpHandler, HttpResponse, http } from "msw";
 import { canonicalCatalogTags } from "../features/catalog/catalogTags";
 import { getDevAdminSettings } from "./adminHandlers";
 import { applicationSummary, GRAFANA_APPLICATION, PLATFORM_APPLICATION } from "./applicationData";
@@ -665,11 +665,37 @@ export interface CatalogAdminMockController {
   listEntitlements: () => readonly AdminEntitlementDetail[];
   linkApplication: (entitlementIds: readonly number[], applicationId: string | null) => number;
   replaceApplication: (application: ApplicationSummary) => void;
+  changeVersion: (system: string) => string;
+  recordMutation: (request: Request, response: Response) => Promise<void>;
 }
 
 export function createCatalogAdminMock(): CatalogAdminMockController {
   const systems = createInitialSystems();
   let entitlements = createInitialEntitlements();
+  let globalVersion = 0;
+  const versions = new Map<string, number>();
+  const recordMutation = async (request: Request, response: Response) => {
+    if (!response.ok || ["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+    const result = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as { status?: string } | null;
+    if (result?.status === "pending") return;
+    const body = (await request
+      .clone()
+      .json()
+      .catch(() => null)) as { entitlementIds?: number[]; system?: string } | null;
+    const match = new URL(request.url).pathname.match(/\/entitlements\/(\d+)/);
+    const ids = [...(body?.entitlementIds ?? []), ...(match ? [Number(match[1])] : [])];
+    const codes = new Set(
+      ids
+        .map((id) => entitlements.find((item) => item.id === id)?.system.code)
+        .filter((code): code is string => code !== undefined),
+    );
+    if (typeof body?.system === "string") codes.add(body.system);
+    if (codes.size === 0) globalVersion += 1;
+    for (const code of codes) versions.set(code, (versions.get(code) ?? 0) + 1);
+  };
   const coverage = createCoverageMock(() => entitlements);
   let nextEntitlementId = 21;
   let nextTaskId = 1200;
@@ -1371,8 +1397,19 @@ export function createCatalogAdminMock(): CatalogAdminMockController {
   ];
 
   return {
-    handlers,
+    handlers: [
+      http.all("*/api/*", async ({ request }) => {
+        if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return undefined;
+        const response = await getResponse(handlers, request.clone());
+        if (!response) return undefined;
+        await recordMutation(request, response);
+        return response;
+      }),
+      ...handlers,
+    ],
     coverageHandlers: coverage.handlers,
+    changeVersion: (system) => `${globalVersion}:${versions.get(system) ?? 0}`,
+    recordMutation,
     getLeadsItemCount: () => entitlements.filter((item) => item.managedBy === "leads").length,
     getEntitlement(id: number) {
       advancePendingApply(id);

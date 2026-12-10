@@ -50,6 +50,7 @@ import {
   catalogKeys,
   createEntitlementMutationOptions,
   deleteEntitlementMutationOptions,
+  invalidateGovernanceChanges,
   meQueryOptions,
   refreshSystemSnapshotMutationOptions,
   restoreEntitlementMutationOptions,
@@ -236,7 +237,8 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement | null>(null);
-  const preserveDraftRef = useRef(false);
+  const initializedIdRef = useRef<number | null>(null);
+  const forceResetRef = useRef(false);
 
   const meQuery = useQuery(meQueryOptions());
   const isAdmin = meQuery.data?.role === "admin";
@@ -578,16 +580,13 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
             },
       });
 
-      if ("requestId" in updated) {
-        toast.showSuccess(t("governance.pending.submitted"));
-        await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
-        return;
-      }
-
-      if (modeOnly) {
-        preserveDraftRef.current = true;
-        queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), updated);
-        toast.showSuccess(t("catalogAdmin.toast.saved"));
+      if (modeOnly || "requestId" in updated) {
+        await invalidateGovernanceChanges(queryClient);
+        toast.showSuccess(
+          "requestId" in updated
+            ? t("governance.pending.submitted")
+            : t("catalogAdmin.toast.saved"),
+        );
         return;
       }
 
@@ -600,6 +599,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       }
 
       setConfirmFlags({ removeRoles: false, enforce: false });
+      forceResetRef.current = true;
       form.setFieldValue("tags", { items: updated.tags, input: "" });
       await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       await queryClient.invalidateQueries({ queryKey: catalogKeys.adminDetail(entitlementId) });
@@ -685,10 +685,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
   useEffect(() => {
     if (mode === "edit" && detail) {
-      if (preserveDraftRef.current) {
-        preserveDraftRef.current = false;
-        return;
-      }
+      if (initializedIdRef.current === detail.id && !forceResetRef.current) return;
+      initializedIdRef.current = detail.id;
+      forceResetRef.current = false;
       form.reset(buildInitialValues(detail, defaultSystemCode));
       setSelectedSystemCode(detail.system.code);
       setCustomOwners(detail.owners.filter(isDirectOwner));
@@ -862,6 +861,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
   const handleReloadConflict = async () => {
     setConflictError(false);
+    forceResetRef.current = true;
     await detailQuery.refetch();
   };
 

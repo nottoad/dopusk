@@ -48,16 +48,6 @@ function normalizedJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-function importOutcome(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(importOutcome);
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !["snapshotAt", "entitlementName", "fullName"].includes(key))
-      .map(([key, entry]) => [key, importOutcome(entry)]),
-  );
-}
-
 function targetBinding(record: { connection: unknown; scope: unknown }) {
   const keys = [
     "baseUrl",
@@ -170,6 +160,7 @@ export function createGovernanceMockHandlers(
       if (action !== "cancel" && entry.request.initiatedBy === currentActor().person.id)
         return failure("forbidden", "own_account");
       entry.busy = true;
+      const mutationRequest = request.clone();
       try {
         if (action === "approve") {
           const response = await entry.apply();
@@ -184,7 +175,9 @@ export function createGovernanceMockHandlers(
           decidedAt: MOCK_NOW,
           decisionNote: body.note ?? null,
         };
-        return HttpResponse.json(entry.request);
+        const response = HttpResponse.json(entry.request);
+        await catalog.recordMutation(mutationRequest, response);
+        return response;
       } finally {
         entry.busy = false;
       }
@@ -382,6 +375,8 @@ export function createGovernanceMockHandlers(
         )
       )
         return failure("conflict", "already_requested");
+      const systemCode = entries[0]?.system.code ?? "";
+      const version = catalog.changeVersion(systemCode);
       const requestId = add(
         {
           kind: "member_import",
@@ -409,10 +404,7 @@ export function createGovernanceMockHandlers(
           containsOwnAccount,
         },
         async () => {
-          const latest = await getResponse(catalog.handlers, jsonRequest(url.toString(), "GET"));
-          if (!latest?.ok) return latest;
-          const next = await latest.json();
-          if (normalizedJson(importOutcome(next)) !== normalizedJson(importOutcome(report)))
+          if (catalog.changeVersion(systemCode) !== version)
             return failure("conflict", "stale_revision");
           return getResponse(catalog.handlers, jsonRequest(request.url, "POST", body));
         },

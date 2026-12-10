@@ -365,7 +365,10 @@ it("keeps pending changes decidable after governance is disabled", async () => {
 });
 
 it("separates panel ceiling changes and tolerates unrelated checks and enablement", async () => {
-  const panelSettings = { enabled: true, allowedHosts: ["gitlab.example.com"] };
+  const panelSettings = {
+    enabled: true,
+    allowedHosts: ["gitlab.example.com", "other.example.com"],
+  };
   const panel = await createPanelSystem(
     db,
     admin,
@@ -453,6 +456,27 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
   });
   expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("observe");
   await decideGovernanceRequest(db, admin, repointed.requestId, "cancel", {}, governance);
+  const addressRequest = await updatePanelSystem(
+    db,
+    admin,
+    panelSettings,
+    panel.id,
+    { reconcileCeiling: "off" },
+    { clock },
+  );
+  if (!("requestId" in addressRequest)) throw new Error("Expected a pending request");
+  await updatePanelSystem(
+    db,
+    admin,
+    panelSettings,
+    panel.id,
+    { connection: { baseUrl: "https://other.example.com" } },
+    { clock },
+  );
+  await expect(
+    decideGovernanceRequest(db, reviewer, addressRequest.requestId, "approve", {}, governance),
+  ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+  await decideGovernanceRequest(db, admin, addressRequest.requestId, "cancel", {}, governance);
   const next = await updatePanelSystem(
     db,
     admin,

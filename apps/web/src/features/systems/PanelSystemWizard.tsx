@@ -37,7 +37,7 @@ import {
   createPanelSystemMutationOptions,
   disablePanelSystemMutationOptions,
   enablePanelSystemMutationOptions,
-  governanceKeys,
+  invalidateGovernanceChanges,
   panelSystemKeys,
   updatePanelSystemMutationOptions,
 } from "../../services";
@@ -249,8 +249,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const runCheck = async () => {
     const base = draft ?? system;
     setError(null);
-    setStep("check");
-    setOutcome({ kind: "running" });
+    if (!modeOnly) setStep("check");
     try {
       const connection = panelConnectionPayload(form, values, base?.connection ?? {});
       const scope = panelScopePayload(form, values, base?.scope ?? null);
@@ -284,25 +283,26 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           Object.keys(body).length === 0
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
-        if ("requestId" in result) {
-          toast.showSuccess(t("governance.pending.submitted"));
-          await queryClient.invalidateQueries({ queryKey: governanceKeys.pending });
-          refreshList();
-          patch({ ceiling: base.reconcileCeiling });
-          setStep("scope");
+        if (modeOnly || "requestId" in result) {
+          if ("requestId" in result) {
+            patch({ ceiling: base.reconcileCeiling });
+            toast.showSuccess(t("governance.pending.submitted"));
+          } else {
+            setDraft(result);
+            patch({ ceiling: result.reconcileCeiling });
+            toast.showSuccess(t("panelSystems.toast.saved", { system: result.name }));
+          }
+          await invalidateGovernanceChanges(queryClient);
           return;
         }
         saved = result;
-        if (modeOnly) {
-          setDraft(saved);
-          refreshList();
-          toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
-          return;
-        }
       }
       setDraft(saved);
       refreshList();
-      const { taskId } = await checkMutation.mutateAsync(saved.id);
+      const check = checkMutation.mutateAsync(saved.id);
+      setStep("check");
+      setOutcome({ kind: "running" });
+      const { taskId } = await check;
       poll.start(taskId);
     } catch (e) {
       setError(e);

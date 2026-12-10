@@ -37,6 +37,7 @@ it.each([
       owners: [],
     });
     const settings = createAdminSettingsResponse();
+    let serverMode: "observe" | "off" = "observe";
     const bodies: unknown[] = [];
     const ownerBodies: unknown[] = [];
     mockServer.use(
@@ -49,8 +50,18 @@ it.each([
           settings: { ...settings.settings, reconcileModeRequiresApproval: true },
         }),
       ),
-      http.get("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
-      http.get("*/api/catalog/10", () => HttpResponse.json(createCatalogDetail({ id: 10 }))),
+      http.get("*/api/admin/entitlements/10", () =>
+        HttpResponse.json({
+          ...detail,
+          revision: serverMode === "off" ? detail.revision + 1 : detail.revision,
+          reconcileMode: serverMode,
+        }),
+      ),
+      http.get("*/api/catalog/10", () =>
+        HttpResponse.json(
+          createCatalogDetail({ id: 10, reconcileMode: serverMode, effectiveMode: serverMode }),
+        ),
+      ),
       http.get("*/api/people", () =>
         HttpResponse.json({
           items: [createPersonDirectoryItem({ id: 3, login: "owner", fullName: "New Owner" })],
@@ -59,6 +70,7 @@ it.each([
       ),
       http.patch("*/api/admin/entitlements/10", async ({ request }) => {
         bodies.push(await request.json());
+        if (!pending) serverMode = "off";
         return HttpResponse.json(
           pending
             ? { status: "pending", requestId: 99 }
@@ -75,8 +87,12 @@ it.each([
       history: createMemoryHistory({ initialEntries: [path] }),
       context: { productName: "dopusk" },
     });
+    const queryClient = createQueryClient({ retry: false });
+    queryClient.setQueryData(["catalog", "list", {}], { items: [] });
+    queryClient.setQueryData(["panel-systems", "list"], { items: [] });
+    queryClient.setQueryData(["governance", "pending"], { requests: [] });
     render(
-      <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <QueryClientProvider client={queryClient}>
         <I18nProvider initialLocale="en">
           <RouterProvider router={router} />
         </I18nProvider>
@@ -108,5 +124,13 @@ it.each([
     expect(ownerBodies).toEqual([]);
     expect(name.value).toBe("Unsaved name");
     expect(screen.getByText("New Owner")).toBeDefined();
+    expect(queryClient.getQueryState(["catalog", "list", {}])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["panel-systems", "list"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
+    await router.navigate({ to: "/catalog/$id", params: { id: "10" } });
+    const label = await screen.findByText("Reconciliation mode");
+    await waitFor(() =>
+      expect(label.parentElement?.textContent).toContain(pending ? "Observe" : "Off"),
+    );
   },
 );

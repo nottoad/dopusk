@@ -370,3 +370,54 @@ it("rechecks an import preview after another pending batch is applied", async ()
   };
   expect(pending.requests.map((request) => request.id)).toContain(second.requestId);
 });
+
+it("rejects an import after an approved mode change in the same system", async () => {
+  const settings = (await (
+    await call(browserMockHandlers, "GET", "/api/admin/settings")
+  ).json()) as { revision: number };
+  expect(
+    (
+      await call(browserMockHandlers, "PUT", "/api/admin/settings", {
+        revision: settings.revision,
+        settings: { memberImportApproval: "all", reconcileModeRequiresApproval: true },
+      })
+    ).status,
+  ).toBe(200);
+  const catalog = createCatalogAdminMock();
+  const controller = createContractMocks();
+  let actor = createMeResponse({ role: "admin" });
+  const handlers = [
+    ...createGovernanceMockHandlers(catalog, controller.handlerMap, () => actor),
+    ...catalog.handlers,
+    ...Object.values(controller.handlerMap),
+  ];
+  const item = catalog.getEntitlement(13);
+  if (!item) throw new Error("Missing access fixture");
+  const pending = (await (
+    await call(handlers, "POST", "/api/admin/catalog/import/members/apply", {
+      entitlementIds: [13],
+    })
+  ).json()) as { requestId: number };
+  const mode = (await (
+    await call(handlers, "PATCH", "/api/admin/entitlements/13", {
+      revision: item.revision,
+      reconcileMode: "observe",
+    })
+  ).json()) as { requestId: number };
+  actor = { ...actor, person: { ...actor.person, id: 2 } };
+  expect(
+    (await call(handlers, "POST", `/api/admin/governance/${mode.requestId}/approve`, {})).status,
+  ).toBe(200);
+  const stale = await call(
+    handlers,
+    "POST",
+    `/api/admin/governance/${pending.requestId}/approve`,
+    {},
+  );
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ details: { reason: "stale_revision" } });
+  const list = (await (await call(handlers, "GET", "/api/admin/governance")).json()) as {
+    requests: { id: number }[];
+  };
+  expect(list.requests.map((request) => request.id)).toContain(pending.requestId);
+});
