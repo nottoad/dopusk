@@ -239,10 +239,8 @@ export const settings = {
   "governance.import.all": "Каждый импорт",
   "governance.pending.entitlement": "Режим сверки доступа",
   "governance.pending.system": "Потолок сверки системы",
-  "governance.pending.submittedSavedOwners":
-    "Остальные поля сохранены, изменения владельцев не\u00a0сохранены. Изменение сверки ожидает согласования.",
-  "governance.pending.submittedSaved":
-    "Остальные изменения сохранены. Изменение сверки ожидает согласования.",
+  "governance.pending.modeOnlyHint":
+    "Сначала отправьте изменение режима на\u00a0согласование, затем сохраните остальные изменения.",
   "governance.error.alreadyRequested": "Такое изменение уже ожидает согласования.",
   "governance.error.alreadyDecided": "Решение по\u00a0этому запросу уже принято.",
   "governance.error.stale": "Запрос устарел. Отмените его и\u00a0подайте новый.",
@@ -250,16 +248,16 @@ export const settings = {
   "governance.pending.empty": "Нет запросов на\u00a0согласование.",
   "governance.pending.import": "Импорт участников",
   "governance.pending.mode": "Изменение сверки",
-  "governance.pending.summary": "Ожидается выдач: {count}",
+  "governance.pending.summary.one": "Ожидается {count} выдача",
+  "governance.pending.summary.few": "Ожидается {count} выдачи",
+  "governance.pending.summary.other": "Ожидается {count} выдач",
   "governance.pending.scope": "ID объекта: {id}",
   "governance.pending.own": "Включает аккаунт инициатора",
-  "governance.pending.initiator": "Инициатор: человек {id}",
+  "governance.pending.initiator": "Инициатор: {name}",
   "governance.pending.approve": "Согласовать",
   "governance.pending.reject": "Отклонить",
   "governance.pending.cancel": "Отменить запрос",
   "governance.pending.submitted":
     "Запрос отправлен на\u00a0согласование. Изменение ещё не\u00a0применено.",
-  "governance.pending.submittedOwners":
-    "Запрос отправлен на\u00a0согласование. Изменения владельцев не\u00a0сохранены.",
   "governance.pending.open": "Открыть согласования в\u00a0настройках",
 } as const;

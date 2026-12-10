@@ -498,6 +498,17 @@ describe("core member import: people resolution", () => {
     expect(accessEvents[1]?.details).toMatchObject({ empty: true, created: 0 });
   });
 
+  it("preserves the requested access order when approval is disabled", async () => {
+    const first = await insertAccess(keycloakSystemId, "order-first", "/import/order-first");
+    const second = await insertAccess(keycloakSystemId, "order-second", "/import/order-second");
+    const result = await apply([second, first]);
+    expect(result.byEntitlement.map((item) => item.entitlementId)).toEqual([second, first]);
+    await db
+      .deleteFrom("entitlement")
+      .where("id", "in", [String(first), String(second)])
+      .execute();
+  });
+
   it("re-imports without duplicates, new people or mode changes", async () => {
     const before = await snapshotCounts();
     const report = await apply([peopleId, emptyId]);
@@ -1736,14 +1747,6 @@ systems:
       .set({ status: "active", disabled_at: null })
       .where("id", "=", String(ADMIN.personId))
       .execute();
-    await db
-      .updateTable("entitlement")
-      .set({ revision: 2 })
-      .where("id", "=", String(ownId))
-      .execute();
-    await expect(
-      decideGovernanceRequest(db, reviewer, ownResult.requestId, "approve", {}, governance),
-    ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
     expect(
       await db
         .selectFrom("access_grant")

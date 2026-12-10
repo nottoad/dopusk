@@ -348,9 +348,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `rate_limited` | Too many attempts. Wait a minute and try again. | One-time admin sign-in confirmation on `/login` |
 | `own_request` | You cannot approve or reject your own request: another approver decides | Approval queue, request progress, offboarding approval |
 | `own_role` | You cannot change your own role | Users and roles |
-| `last_admin` | There is only one admin: add a second one | Users and roles, person card |
+| `last_admin` | There is only one admin: add a second one | Users and roles, person card, governance settings |
 | `last_group_owner` | This is the only owner of the top-level group: add another owner in GitLab first | Level change, revocation, extension |
-| `own_account` | Your own account: another admin decides | Reconciliation |
+| `own_account` | Your own account: another admin decides | Reconciliation, governance approvals |
 | `author_only` | Only the requester can cancel | Request progress |
 | `already_decided` | Already decided by {person}; governance: This governance request has already been decided. | Approval queue; governance decision |
 | `stale_revision` | Another admin changed this record. Reload and repeat the edit; governance: The request is stale. Cancel it and submit a new request. | Catalog, settings, governance decision |
@@ -409,6 +409,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `confirmation_required` | Confirm removing the group roles: the access has holders | Resource edit (opens confirmation dialog) |
 | `already_retired` | The access is already retired | Catalog management |
 | `not_retired` | The access is not retired | Same |
+| `governance_separate_change` | Submit the reconciliation change for approval first, then save other changes. | Reconciliation mode and ceiling edits |
 | `governance_pending` | Cannot delete while a governance request is pending. Resolve it first. | Delete access dialog |
 | `has_history` | Cannot delete: the access has grants, requests or drift. Retire it instead. | Delete access dialog |
 | `apply_running` | Cannot delete: changes to the access are still being applied. Retry later. | Same |

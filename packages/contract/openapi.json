@@ -6994,9 +6994,6 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
-                        },
-                        "saved": {
-                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -39511,6 +39508,10 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "initiatorName": {
+                            "type": "string",
+                            "minLength": 1
+                          },
                           "decidedBy": {
                             "type": [
                               "integer",
@@ -39550,6 +39551,7 @@
                           "summary",
                           "containsOwnAccount",
                           "initiatedBy",
+                          "initiatorName",
                           "decidedBy",
                           "decidedAt",
                           "decisionNote",
@@ -39783,6 +39785,10 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "initiatorName": {
+                      "type": "string",
+                      "minLength": 1
+                    },
                     "decidedBy": {
                       "type": [
                         "integer",
@@ -39822,6 +39828,7 @@
                     "summary",
                     "containsOwnAccount",
                     "initiatedBy",
+                    "initiatorName",
                     "decidedBy",
                     "decidedAt",
                     "decisionNote",
@@ -40048,6 +40055,10 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "initiatorName": {
+                      "type": "string",
+                      "minLength": 1
+                    },
                     "decidedBy": {
                       "type": [
                         "integer",
@@ -40087,6 +40098,7 @@
                     "summary",
                     "containsOwnAccount",
                     "initiatedBy",
+                    "initiatorName",
                     "decidedBy",
                     "decidedAt",
                     "decisionNote",
@@ -40313,6 +40325,10 @@
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "initiatorName": {
+                      "type": "string",
+                      "minLength": 1
+                    },
                     "decidedBy": {
                       "type": [
                         "integer",
@@ -40352,6 +40368,7 @@
                     "summary",
                     "containsOwnAccount",
                     "initiatedBy",
+                    "initiatorName",
                     "decidedBy",
                     "decidedAt",
                     "decisionNote",
@@ -41561,9 +41578,6 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
-                        },
-                        "saved": {
-                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -50740,6 +50754,7 @@
                   "not_retired",
                   "has_history",
                   "governance_pending",
+                  "governance_separate_change",
                   "apply_running",
                   "already_resolved",
                   "missing_not_acceptable",

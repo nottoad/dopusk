@@ -602,10 +602,8 @@ export async function updateEntitlementInTransaction(
   if (input.revision !== current.revision) {
     throw staleRevision(current.revision);
   }
-  if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
   const managedBy = input.managedBy ?? managedBySchema.parse(current.managed_by);
   const reconcileMode = input.reconcileMode ?? asReconcileMode(current.reconcile_mode);
-  assertManagementMode(managedBy, reconcileMode);
   const system = await loadSystem(trx, current.system_id);
 
   let externalRef: Json = current.external_ref;
@@ -613,41 +611,8 @@ export async function updateEntitlementInTransaction(
   let affected: number | undefined;
   if (input.externalRef !== undefined) {
     const validated = validateExternalRef(options.schemas, system.code, input.externalRef);
-    await assertSnapshotRolesAllowed(trx, system.id, validated);
-    const currentObject = externalObject(current.external_ref);
-    const nextObject = externalObject(validated);
-    if (nextObject !== currentObject && (await hasGrants(trx, current.id))) {
-      throw new AppError("conflict", "External object is immutable once grants exist", {
-        field: "externalRef.object",
-        reason: "external_object_locked",
-      });
-    }
     refChanged = !jsonEquals(validated, current.external_ref);
-    if (
-      refChanged &&
-      (await countActiveGrants(trx, current.id)) > 0 &&
-      removedRoles(current.external_ref, validated)
-    ) {
-      affected = await countSnapshotMembers(
-        trx,
-        system.id,
-        currentObject ?? nextObject ?? input.externalRef.object,
-      );
-      if (input.confirm !== true) {
-        throw new AppError(
-          "conflict",
-          "Confirm removing group roles of an entitlement with active grants",
-          {
-            affected,
-            reason: "confirmation_required",
-          },
-        );
-      }
-    }
     externalRef = validated;
-  }
-  if (reconcileMode === "enforce" && (input.reconcileMode !== undefined || refChanged)) {
-    await assertEnforceAllowed(trx, system, externalRef, options.schemas);
   }
 
   const term = resolveTermFields(
@@ -661,36 +626,92 @@ export async function updateEntitlementInTransaction(
     input.link === undefined ? current.link : input.link,
   );
 
+  const otherValues = {
+    name: input.name ?? current.name,
+    description: input.description === undefined ? current.description : input.description,
+    details: input.details === undefined ? current.details : input.details,
+    tags: input.tags === undefined ? current.tags : normalizeTags(input.tags, "tags"),
+    ...link,
+    external_ref: externalRef,
+    approval_class: input.approvalClass ?? current.approval_class,
+    term_policy: term.termPolicy,
+    default_term_days: term.defaultTermDays,
+    max_term_days: term.maxTermDays,
+    approvals_required:
+      input.approvalsRequired === undefined ? current.approvals_required : input.approvalsRequired,
+    is_requestable:
+      current.retired_at !== null
+        ? current.is_requestable
+        : (input.isRequestable ?? current.is_requestable),
+    managed_by: managedBy,
+  };
+
   if (
     !approved &&
     input.reconcileMode !== undefined &&
     reconcileMode !== asReconcileMode(current.reconcile_mode) &&
     (await readReconcileModeRequiresApproval(trx))
   ) {
-    const { reconcileMode: _mode, ...rest } = input;
-    const hasOtherChanges = Object.entries(rest).some(
-      ([key, value]) => key !== "revision" && key !== "confirm" && value !== undefined,
-    );
-    let revision = current.revision;
-    if (hasOtherChanges) {
-      const applied = await updateEntitlementInTransaction(ctx, admin, id, rest, options, true);
-      if ("requestId" in applied.result)
-        throw new AppError("internal", "Unexpected pending change");
-      revision = applied.result.revision;
+    if (
+      Object.entries(otherValues).some(
+        ([key, value]) => !jsonEquals(value, current[key as keyof EntitlementRow]),
+      )
+    ) {
+      throw new AppError(
+        "conflict",
+        "Submit the mode change for approval before saving other changes",
+        { reason: "governance_separate_change" },
+      );
     }
-    const pending = await createGovernanceRequest(ctx, admin, {
+    assertManagementMode(managedBy, reconcileMode);
+    if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
+    if (input.externalRef !== undefined)
+      await assertSnapshotRolesAllowed(trx, system.id, externalRef);
+    if (reconcileMode === "enforce")
+      await assertEnforceAllowed(trx, system, externalRef, options.schemas);
+    return createGovernanceRequest(ctx, admin, {
       kind: "reconcile_mode",
       entitlementId: current.id,
       previousMode: asReconcileMode(current.reconcile_mode),
       targetMode: reconcileMode,
-      expectedRevision: revision,
-      payload: { input: { revision, reconcileMode } },
-      summary: { code: current.code, name: input.name ?? current.name, system: system.code },
+      expectedRevision: current.revision,
+      payload: { input: { revision: current.revision, reconcileMode } },
+      summary: { code: current.code, name: current.name, system: system.code },
     });
-    return {
-      ...pending,
-      result: { ...pending.result, ...(hasOtherChanges ? { saved: true } : {}) },
-    };
+  }
+
+  if (input.managedBy === "leads") await assertLeadsManagementEnabled(trx);
+  assertManagementMode(managedBy, reconcileMode);
+  if (input.externalRef !== undefined) {
+    await assertSnapshotRolesAllowed(trx, system.id, externalRef);
+    const currentObject = externalObject(current.external_ref);
+    const nextObject = externalObject(externalRef);
+    if (nextObject !== currentObject && (await hasGrants(trx, current.id))) {
+      throw new AppError("conflict", "External object is immutable once grants exist", {
+        field: "externalRef.object",
+        reason: "external_object_locked",
+      });
+    }
+    if (
+      refChanged &&
+      (await countActiveGrants(trx, current.id)) > 0 &&
+      removedRoles(current.external_ref, externalRef)
+    ) {
+      affected = await countSnapshotMembers(
+        trx,
+        system.id,
+        currentObject ?? nextObject ?? input.externalRef.object,
+      );
+      if (input.confirm !== true)
+        throw new AppError(
+          "conflict",
+          "Confirm removing group roles of an entitlement with active grants",
+          { affected, reason: "confirmation_required" },
+        );
+    }
+  }
+  if (reconcileMode === "enforce" && (input.reconcileMode !== undefined || refChanged)) {
+    await assertEnforceAllowed(trx, system, externalRef, options.schemas);
   }
 
   let updated: EntitlementRow;
@@ -698,25 +719,7 @@ export async function updateEntitlementInTransaction(
     updated = await trx
       .updateTable("entitlement")
       .set({
-        name: input.name ?? current.name,
-        description: input.description === undefined ? current.description : input.description,
-        details: input.details === undefined ? current.details : input.details,
-        tags: input.tags === undefined ? current.tags : normalizeTags(input.tags, "tags"),
-        ...link,
-        external_ref: externalRef,
-        approval_class: input.approvalClass ?? current.approval_class,
-        term_policy: term.termPolicy,
-        default_term_days: term.defaultTermDays,
-        max_term_days: term.maxTermDays,
-        approvals_required:
-          input.approvalsRequired === undefined
-            ? current.approvals_required
-            : input.approvalsRequired,
-        is_requestable:
-          current.retired_at !== null
-            ? current.is_requestable
-            : (input.isRequestable ?? current.is_requestable),
-        managed_by: managedBy,
+        ...otherValues,
         reconcile_mode: reconcileMode,
         revision: current.revision + 1,
       })
@@ -941,8 +944,13 @@ export async function deleteEntitlement(
     const pending = await trx
       .selectFrom("governance_request")
       .select("id")
-      .where("entitlement_id", "=", current.id)
       .where("status", "=", "pending")
+      .where((eb) =>
+        eb.or([
+          eb("entitlement_id", "=", current.id),
+          sql<boolean>`kind = 'member_import' AND payload->'entitlementIds' @> ${JSON.stringify([Number(current.id)])}::jsonb`,
+        ]),
+      )
       .limit(1)
       .executeTakeFirst();
     if (pending) {

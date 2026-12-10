@@ -1,3 +1,4 @@
+import { selectPlural } from "@dopusk/i18n";
 import { Banner, Button, Panel, PanelBody, PanelHeader } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getErrorDisplay } from "../../lib/errors";
@@ -48,12 +49,23 @@ export function GovernanceApprovals({
                     : "governance.pending.system",
               )}
             </strong>
-            {typeof item.summary.name === "string" ? <span>{item.summary.name}</span> : null}
-            {typeof item.summary.code === "string" ? (
-              <span className="sm mu">{item.summary.code}</span>
+            {typeof item.summary.name === "string" && typeof item.summary.code === "string" ? (
+              <a
+                href={
+                  item.kind === "reconcile_mode"
+                    ? `/catalog/${item.entitlementId}`
+                    : `/systems/${encodeURIComponent(item.summary.code)}`
+                }
+              >
+                {item.summary.name} ({item.summary.code})
+              </a>
             ) : null}
             {typeof item.summary.system === "string" ? (
-              <span className="sm mu">{item.summary.system}</span>
+              <a className="sm mu" href={`/systems/${encodeURIComponent(item.summary.system)}`}>
+                {typeof item.summary.systemName === "string"
+                  ? `${item.summary.systemName} (${item.summary.system})`
+                  : item.summary.system}
+              </a>
             ) : null}
             {Array.isArray(item.summary.entitlements)
               ? item.summary.entitlements.map((entry) =>
@@ -61,20 +73,27 @@ export function GovernanceApprovals({
                   entry !== null &&
                   "id" in entry &&
                   "name" in entry &&
+                  "code" in entry &&
                   typeof entry.id === "number" &&
-                  typeof entry.name === "string" ? (
-                    <span className="sm mu" key={entry.id}>
-                      {entry.name}
-                    </span>
+                  typeof entry.name === "string" &&
+                  typeof entry.code === "string" ? (
+                    <a className="sm mu" key={entry.id} href={`/catalog/${entry.id}`}>
+                      {entry.name} ({entry.code})
+                    </a>
                   ) : null,
                 )
               : null}
             <span>
               {item.kind === "member_import"
-                ? t("governance.pending.summary", {
-                    count:
-                      typeof item.summary.memberCount === "number" ? item.summary.memberCount : 0,
-                  })
+                ? (() => {
+                    const count =
+                      typeof item.summary.memberCount === "number" ? item.summary.memberCount : 0;
+                    return selectPlural(count, locale, {
+                      one: t("governance.pending.summary.one", { count }),
+                      few: t("governance.pending.summary.few", { count }),
+                      other: t("governance.pending.summary.other", { count }),
+                    });
+                  })()
                 : `${item.previousMode ? t(`systems.mode.${item.previousMode}`) : ""} → ${item.targetMode ? t(`systems.mode.${item.targetMode}`) : ""}`}
             </span>
             {typeof item.summary.name !== "string" &&
@@ -88,7 +107,7 @@ export function GovernanceApprovals({
             ) : null}
             {item.containsOwnAccount ? <span>{t("governance.pending.own")}</span> : null}
             <span className="sm mu">
-              {t("governance.pending.initiator", { id: item.initiatedBy })}
+              {t("governance.pending.initiator", { name: item.initiatorName })}
             </span>
             <div className="row gap-ui-4">
               {item.initiatedBy !== personId ? (

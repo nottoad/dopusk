@@ -26,12 +26,13 @@ import {
   TextField,
   useToast,
 } from "@dopusk/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { systemDocsUrl } from "../../lib/docs";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
+  adminSettingsQueryOptions,
   checkPanelSystemMutationOptions,
   createPanelSystemMutationOptions,
   disablePanelSystemMutationOptions,
@@ -172,6 +173,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const queryClient = useQueryClient();
   const failureText = useJobFailureText();
   const editing = system !== undefined;
+  const settingsQuery = useQuery({ ...adminSettingsQueryOptions(), enabled: editing });
 
   const [type, setType] = useState<PanelSystemType>(system?.type ?? "gitlab");
   const form = PANEL_SYSTEM_FORMS[type];
@@ -183,6 +185,11 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const base = draft ?? system;
+  const modeOnly =
+    base !== undefined &&
+    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+    values.ceiling !== base.reconcileCeiling;
 
   const createMutation = useMutation(createPanelSystemMutationOptions());
   const updateMutation = useMutation(updatePanelSystemMutationOptions());
@@ -262,24 +269,27 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
       } else {
         const name = values.name.trim();
-        const body = {
-          ...(name !== base.name ? { name } : {}),
-          ...(sameJson(connection, base.connection) ? {} : { connection }),
-          ...(sameJson(scope, base.scope) ? {} : { scope }),
-          ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
-          ...(values.ceiling !== base.reconcileCeiling ? { reconcileCeiling: values.ceiling } : {}),
-        };
+        const body = modeOnly
+          ? { reconcileCeiling: values.ceiling }
+          : {
+              ...(name !== base.name ? { name } : {}),
+              ...(sameJson(connection, base.connection) ? {} : { connection }),
+              ...(sameJson(scope, base.scope) ? {} : { scope }),
+              ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
+              ...(values.ceiling !== base.reconcileCeiling
+                ? { reconcileCeiling: values.ceiling }
+                : {}),
+            };
         const result =
           Object.keys(body).length === 0
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
         if ("requestId" in result) {
-          toast.showSuccess(
-            t(result.saved ? "governance.pending.submittedSaved" : "governance.pending.submitted"),
-          );
+          toast.showSuccess(t("governance.pending.submitted"));
           await queryClient.invalidateQueries({ queryKey: governanceKeys.pending });
           refreshList();
-          onClose();
+          patch({ ceiling: base.reconcileCeiling });
+          setStep("scope");
           return;
         }
         saved = result;
@@ -394,7 +404,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         <Panel>
           <PanelHeader title={t("panelSystems.step.connection")} />
           <PanelBody pad>
-            <div className="form-stack">
+            <fieldset disabled={modeOnly} className="form-stack border-0 m-0 p-0">
               {editing ? null : (
                 <TextField
                   id="panel-system-code"
@@ -433,7 +443,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                 autoComplete="off"
                 spellCheck={false}
               />
-            </div>
+            </fieldset>
           </PanelBody>
           <PanelFooter
             actions={
@@ -457,19 +467,21 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           <PanelHeader title={t("panelSystems.step.scope")} />
           <PanelBody pad>
             <div className="form-stack">
-              {form.scope.map((field) => (
-                <TextAreaField
-                  key={field.key}
-                  id={`panel-system-scope-${field.key}`}
-                  label={t(field.label)}
-                  hint={t("panelSystems.field.scopeHint")}
-                  rows={4}
-                  value={values.scope[field.key] ?? ""}
-                  onChange={(e) => setField("scope", field.key, e.target.value)}
-                  error={scopeError(field.key)}
-                  textareaClassName="mono"
-                />
-              ))}
+              <fieldset disabled={modeOnly} className="form-stack border-0 m-0 p-0">
+                {form.scope.map((field) => (
+                  <TextAreaField
+                    key={field.key}
+                    id={`panel-system-scope-${field.key}`}
+                    label={t(field.label)}
+                    hint={t("panelSystems.field.scopeHint")}
+                    rows={4}
+                    value={values.scope[field.key] ?? ""}
+                    onChange={(e) => setField("scope", field.key, e.target.value)}
+                    error={scopeError(field.key)}
+                    textareaClassName="mono"
+                  />
+                ))}
+              </fieldset>
               <PillGroup<PanelSystemCeiling>
                 label={t("panelSystems.field.ceiling")}
                 options={CEILINGS.map((value) => ({
@@ -480,6 +492,9 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                 onValueChange={(ceiling) => patch({ ceiling })}
               />
               <span className="hint">{t("panelSystems.ceilingHint")}</span>
+              {modeOnly ? (
+                <span className="hint">{t("governance.pending.modeOnlyHint")}</span>
+              ) : null}
             </div>
           </PanelBody>
           <PanelFooter

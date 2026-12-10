@@ -180,11 +180,6 @@ function snapshotOf(record: PanelSystemRecord) {
   };
 }
 
-function approvalSnapshotOf(record: PanelSystemRecord) {
-  const { lastCheckedAt: _checkedAt, lastCheckOk: _checkOk, ...snapshot } = snapshotOf(record);
-  return snapshot;
-}
-
 function toRecord(row: PanelRow): PanelSystemRecord {
   const connection = jsonObject(row.panel_connection_json, "connection");
   const refs = jsonObject(row.panel_secret_refs_json, "credential references");
@@ -564,7 +559,7 @@ export async function updatePanelSystemInTransaction(
   input: Readonly<UpdatePanelSystemBody>,
   options: PanelSystemOptions,
   approved: boolean,
-  expectedSnapshot?: Json,
+  expectedPreviousMode?: PanelSystemCeiling,
 ): Promise<{ result: PanelSystemRecord | GovernancePending; audit: AuditReceipt }> {
   requirePanelSystems(settings);
   const name = input.name === undefined ? undefined : parseName(input.name);
@@ -581,8 +576,8 @@ export async function updatePanelSystemInTransaction(
   const current = await lockRecord(panel, id);
   if (
     approved &&
-    expectedSnapshot !== undefined &&
-    !sameJson(approvalSnapshotOf(current), expectedSnapshot)
+    expectedPreviousMode !== undefined &&
+    current.reconcileCeiling !== expectedPreviousMode
   ) {
     throw new AppError("conflict", "Governance request is stale", { reason: "stale_revision" });
   }
@@ -635,44 +630,21 @@ export async function updatePanelSystemInTransaction(
     reconcileCeiling !== current.reconcileCeiling &&
     (await readReconcileModeRequiresApproval(trx))
   ) {
-    const { reconcileCeiling: _ceiling, ...rest } = input;
-    const hasOtherChanges = Object.values(rest).some((value) => value !== undefined);
-    let approvalState = current;
-    let saved = false;
-    if (hasOtherChanges) {
-      try {
-        const applied = await updatePanelSystemInTransaction(
-          ctx,
-          admin,
-          settings,
-          id,
-          rest,
-          options,
-          true,
-        );
-        if ("requestId" in applied.result)
-          throw new AppError("internal", "Unexpected pending change");
-        approvalState = applied.result;
-        saved = true;
-      } catch (error) {
-        if (!(error instanceof UnchangedPanelSystem)) throw error;
-      }
+    if ((name !== undefined && name !== current.name) || fields !== null) {
+      throw new AppError(
+        "conflict",
+        "Submit the ceiling change for approval before saving other changes",
+        { reason: "governance_separate_change" },
+      );
     }
-    const pending = await createGovernanceRequest(ctx, admin, {
+    return createGovernanceRequest(ctx, admin, {
       kind: "system_ceiling",
       systemId: String(id),
       previousMode: current.reconcileCeiling,
       targetMode: reconcileCeiling,
-      payload: {
-        input: { reconcileCeiling },
-        snapshot: toJson(approvalSnapshotOf(approvalState)),
-      },
-      summary: { code: current.code, name: approvalState.name },
+      payload: { input: { reconcileCeiling } },
+      summary: { code: current.code, name: current.name },
     });
-    return {
-      ...pending,
-      result: { ...pending.result, ...(saved ? { saved: true } : {}) },
-    };
   }
   await panel
     .updateTable("target_system")

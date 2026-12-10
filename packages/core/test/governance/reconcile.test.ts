@@ -6,9 +6,11 @@ import {
   type CatalogOptions,
   createPanelSystem,
   decideGovernanceRequest,
+  enablePanelSystem,
   getPanelSystem,
   getSettingsState,
   type OutboxService,
+  recordPanelSystemCheck,
   type UserActor,
   updateAdminSettings,
   updateEntitlement,
@@ -269,7 +271,7 @@ it("applies directly while disabled but leaves an enabled mode change pending", 
   if (!("requestId" in stale)) throw new Error("Expected a pending request");
   await db
     .updateTable("entitlement")
-    .set({ revision: after.revision + 1 })
+    .set({ revision: after.revision + 1, reconcile_mode: "observe" })
     .where("id", "=", String(entitlementId))
     .execute();
   await expect(
@@ -283,7 +285,7 @@ it("applies directly while disabled but leaves an enabled mode change pending", 
         .where("id", "=", String(entitlementId))
         .executeTakeFirstOrThrow()
     ).reconcile_mode,
-  ).toBe("off");
+  ).toBe("observe");
 });
 
 it("keeps pending changes decidable after governance is disabled", async () => {
@@ -362,7 +364,7 @@ it("keeps pending changes decidable after governance is disabled", async () => {
   });
 });
 
-it("holds panel ceilings for approval and refuses a changed panel", async () => {
+it("separates panel ceiling changes and tolerates unrelated checks and enablement", async () => {
   const panelSettings = { enabled: true, allowedHosts: ["gitlab.example.com"] };
   const panel = await createPanelSystem(
     db,
@@ -385,6 +387,16 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     { revision, settings: { reconcileModeRequiresApproval: true } },
     { clock },
   );
+  await expect(
+    updatePanelSystem(
+      db,
+      admin,
+      panelSettings,
+      panel.id,
+      { reconcileCeiling: "observe", name: "Changed" },
+      { clock },
+    ),
+  ).rejects.toMatchObject({ code: "conflict", details: { reason: "governance_separate_change" } });
   const pending = await updatePanelSystem(
     db,
     admin,
@@ -393,56 +405,44 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     { reconcileCeiling: "observe", name: panel.name },
     { clock },
   );
-  expect(pending).toHaveProperty("requestId");
   if (!("requestId" in pending)) throw new Error("Expected a pending request");
-  expect(pending.saved).toBeUndefined();
-  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
   const governance = {
     catalog: options,
     memberImport: { config: options.config, clock },
     panelSystems: panelSettings,
     clock,
   };
-  await db
-    .updateTable("target_system")
-    .set({ name: "Changed" })
-    .where("id", "=", String(panel.id))
-    .execute();
-  await expect(
-    decideGovernanceRequest(db, reviewer, pending.requestId, "approve", {}, governance),
-  ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
-  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
+  await recordPanelSystemCheck(
+    db,
+    panel.id,
+    { connection: panel.connection, scope: panel.scope, credentialRefs: panel.credentialRefs },
+    true,
+    { clock },
+  );
+  await enablePanelSystem(db, admin, panelSettings, panel.id, { clock });
   expect(
-    (await decideGovernanceRequest(db, reviewer, pending.requestId, "reject", {}, governance))
+    (await decideGovernanceRequest(db, reviewer, pending.requestId, "approve", {}, governance))
       .status,
-  ).toBe("rejected");
+  ).toBe("approved");
+  expect(await getPanelSystem(db, panel.id)).toMatchObject({
+    reconcileCeiling: "observe",
+    status: "enabled",
+  });
   const next = await updatePanelSystem(
     db,
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "observe", name: "Saved immediately" },
+    { reconcileCeiling: "off" },
     { clock },
   );
-  expect(next).toHaveProperty("requestId");
   if (!("requestId" in next)) throw new Error("Expected a pending request");
-  expect(next.saved).toBe(true);
-  expect((await getPanelSystem(db, panel.id))?.name).toBe("Saved immediately");
-  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
-  const savedAudit = await db
-    .selectFrom("audit_event")
-    .select("actor_id")
-    .where("action", "=", "panel_system.changed")
-    .orderBy("id", "desc")
-    .executeTakeFirstOrThrow();
-  expect(savedAudit.actor_id).toBe(String(admin.personId));
   await db
     .updateTable("target_system")
-    .set({ last_checked_at: clock.now(), last_check_ok: true })
+    .set({ reconcile_ceiling: "off" })
     .where("id", "=", String(panel.id))
     .execute();
-  expect(
-    (await decideGovernanceRequest(db, reviewer, next.requestId, "approve", {}, governance)).status,
-  ).toBe("approved");
-  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("observe");
+  await expect(
+    decideGovernanceRequest(db, reviewer, next.requestId, "approve", {}, governance),
+  ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
 });

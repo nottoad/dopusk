@@ -46,7 +46,7 @@ export interface GovernanceOptions {
   secretValues?: readonly string[];
 }
 
-function toDto(row: RequestRow): GovernanceRequest {
+function toDto(row: RequestRow, initiatorName: string): GovernanceRequest {
   return governanceRequestSchema.parse({
     id: Number(row.id),
     kind: row.kind,
@@ -58,6 +58,7 @@ function toDto(row: RequestRow): GovernanceRequest {
     summary: row.summary,
     containsOwnAccount: row.contains_own_account,
     initiatedBy: Number(row.initiated_by),
+    initiatorName,
     decidedBy: row.decided_by === null ? null : Number(row.decided_by),
     decidedAt: row.decided_at?.toISOString() ?? null,
     decisionNote: row.decision_note,
@@ -93,11 +94,13 @@ export async function listGovernanceRequests(db: Db, actor: Actor | null): Promi
   requireAdmin(actor);
   const rows = await db
     .selectFrom("governance_request")
-    .selectAll()
-    .where("status", "=", "pending")
-    .orderBy("id", "desc")
+    .innerJoin("person as initiator", "initiator.id", "governance_request.initiated_by")
+    .selectAll("governance_request")
+    .select("initiator.full_name as initiator_name")
+    .where("governance_request.status", "=", "pending")
+    .orderBy("governance_request.id", "desc")
     .execute();
-  return { requests: rows.map(toDto) };
+  return { requests: rows.map((row) => toDto(row, row.initiator_name)) };
 }
 
 export async function decideGovernanceRequest(
@@ -173,11 +176,7 @@ export async function decideGovernanceRequest(
                 .where("id", "=", request.entitlement_id)
                 .forUpdate()
                 .executeTakeFirst();
-              if (
-                !current ||
-                current.revision !== request.expected_revision ||
-                current.reconcile_mode !== request.previous_mode
-              ) {
+              if (!current || current.reconcile_mode !== request.previous_mode) {
                 throw new AppError("conflict", "Governance request is stale", {
                   reason: "stale_revision",
                 });
@@ -186,7 +185,7 @@ export async function decideGovernanceRequest(
                 ctx,
                 admin,
                 Number(request.entitlement_id),
-                input.data,
+                { revision: current.revision, reconcileMode: input.data.reconcileMode },
                 options.catalog,
                 true,
               );
@@ -198,7 +197,7 @@ export async function decideGovernanceRequest(
               if (
                 !input.success ||
                 input.data.reconcileCeiling !== request.target_mode ||
-                payload.snapshot === undefined
+                (request.previous_mode !== "off" && request.previous_mode !== "observe")
               ) {
                 throw new AppError("conflict", "Invalid governance request payload");
               }
@@ -210,7 +209,7 @@ export async function decideGovernanceRequest(
                 input.data,
                 options,
                 true,
-                payload.snapshot,
+                request.previous_mode,
               );
               if ("requestId" in applied.result)
                 throw new AppError("internal", "Approved request remained pending");
@@ -280,7 +279,12 @@ export async function decideGovernanceRequest(
               ...(body.note !== undefined ? { comment: body.note } : {}),
             },
           });
-          return { result: toDto(stored), audits: [receipt, ...receipts] };
+          const initiator = await trx
+            .selectFrom("person")
+            .select("full_name")
+            .where("id", "=", stored.initiated_by)
+            .executeTakeFirstOrThrow();
+          return { result: toDto(stored, initiator.full_name), audits: [receipt, ...receipts] };
         },
       );
     } catch (error) {

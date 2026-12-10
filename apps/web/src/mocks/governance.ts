@@ -36,6 +36,18 @@ function jsonRequest(url: string, method: string, body?: unknown) {
   });
 }
 
+function normalizedJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(normalizedJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const record = Object.fromEntries(Object.entries(value));
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${normalizedJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 export function createGovernanceMockHandlers(
   catalog: CatalogAdminMockController,
   fallback: ContractMockController["handlerMap"],
@@ -49,7 +61,14 @@ export function createGovernanceMockHandlers(
   const add = (
     request: Omit<
       GovernanceRequest,
-      "id" | "status" | "initiatedBy" | "decidedBy" | "decidedAt" | "decisionNote" | "createdAt"
+      | "id"
+      | "status"
+      | "initiatedBy"
+      | "initiatorName"
+      | "decidedBy"
+      | "decidedAt"
+      | "decisionNote"
+      | "createdAt"
     >,
     apply: Pending["apply"],
     fingerprint?: string,
@@ -61,6 +80,7 @@ export function createGovernanceMockHandlers(
         id,
         status: "pending",
         initiatedBy: currentActor().person.id,
+        initiatorName: currentActor().person.fullName,
         decidedBy: null,
         decidedAt: null,
         decisionNote: null,
@@ -96,16 +116,6 @@ export function createGovernanceMockHandlers(
       status: string;
     };
   };
-  const panelSnapshot = (panel: NonNullable<Awaited<ReturnType<typeof panelRead>>>) =>
-    JSON.stringify([
-      panel.name,
-      panel.reconcileCeiling,
-      panel.connection,
-      panel.scope,
-      panel.credentialRefs,
-      panel.status,
-    ]);
-
   return [
     http.get(
       "*/api/admin/governance",
@@ -172,18 +182,32 @@ export function createGovernanceMockHandlers(
         return undefined;
       if (body.revision !== current.revision) return failure("conflict", "stale_revision");
       if (existing("reconcile_mode", id)) return failure("conflict", "already_requested");
-      const { reconcileMode: _mode, ...rest } = body;
-      const saved = Object.keys(rest).some((key) => key !== "revision" && key !== "confirm");
-      if (saved) {
-        const response = await getResponse(
-          catalog.handlers,
-          jsonRequest(request.url, "PATCH", rest),
-        );
-        if (!response?.ok) return response;
-      }
-      const after = catalog.getEntitlement(id);
-      if (!after) return failure("not_found");
-      const expectedRevision = after.revision;
+      const currentValues: Record<string, unknown> = {
+        name: current.name,
+        description: current.description ?? null,
+        details: current.details ?? null,
+        tags: current.tags,
+        linkMode: current.linkMode,
+        link: current.link ?? null,
+        externalRef: current.externalRef,
+        approvalClass: current.approvalClass,
+        termPolicy: current.termPolicy,
+        defaultTermDays: current.defaultTermDays ?? null,
+        maxTermDays: current.maxTermDays ?? null,
+        approvalsRequired: current.configuredApprovalsRequired ?? null,
+        isRequestable: current.isRequestable,
+        managedBy: current.managedBy,
+      };
+      if (
+        Object.entries(body).some(
+          ([key, value]) =>
+            key !== "revision" &&
+            key !== "confirm" &&
+            key !== "reconcileMode" &&
+            normalizedJson(value) !== normalizedJson(currentValues[key]),
+        )
+      )
+        return failure("conflict", "governance_separate_change");
       const requestId = add(
         {
           kind: "reconcile_mode",
@@ -191,19 +215,20 @@ export function createGovernanceMockHandlers(
           systemId: null,
           previousMode: current.reconcileMode,
           targetMode: mode,
-          summary: { name: after.name, code: after.code, system: after.system.code },
+          summary: { name: current.name, code: current.code, system: current.system.code },
           containsOwnAccount: false,
         },
         async () => {
-          if (catalog.getEntitlement(id)?.revision !== expectedRevision)
+          const latest = catalog.getEntitlement(id);
+          if (!latest || latest.reconcileMode !== current.reconcileMode)
             return failure("conflict", "stale_revision");
           return getResponse(
             catalog.handlers,
-            jsonRequest(request.url, "PATCH", { revision: expectedRevision, reconcileMode: mode }),
+            jsonRequest(request.url, "PATCH", { revision: latest.revision, reconcileMode: mode }),
           );
         },
       );
-      return HttpResponse.json({ status: "pending", requestId, ...(saved ? { saved: true } : {}) });
+      return HttpResponse.json({ status: "pending", requestId });
     }),
     http.patch("*/api/admin/panel-systems/:id", async ({ params, request }) => {
       if (
@@ -225,24 +250,15 @@ export function createGovernanceMockHandlers(
         return undefined;
       if (existing("system_ceiling", id)) return failure("conflict", "already_requested");
       const { reconcileCeiling: _mode, ...rest } = body;
-      const saved =
+      const changed =
         (typeof rest.name === "string" && rest.name.trim() !== current.name) ||
         (rest.connection !== undefined &&
-          JSON.stringify(rest.connection) !== JSON.stringify(current.connection)) ||
+          normalizedJson(rest.connection) !== normalizedJson(current.connection)) ||
         (rest.scope !== undefined &&
-          JSON.stringify(rest.scope) !== JSON.stringify(current.scope)) ||
+          normalizedJson(rest.scope) !== normalizedJson(current.scope)) ||
         (rest.secretRefs !== undefined &&
-          JSON.stringify(rest.secretRefs) !== JSON.stringify(current.credentialRefs));
-      if (saved) {
-        const response = await getResponse(
-          [fallback["adminPanelSystems.update"]],
-          jsonRequest(request.url, "PATCH", rest),
-        );
-        if (!response?.ok) return response;
-      }
-      const after = await panelRead(id);
-      if (!after) return failure("not_found");
-      const snapshot = panelSnapshot(after);
+          normalizedJson(rest.secretRefs) !== normalizedJson(current.credentialRefs));
+      if (changed) return failure("conflict", "governance_separate_change");
       const requestId = add(
         {
           kind: "system_ceiling",
@@ -250,12 +266,12 @@ export function createGovernanceMockHandlers(
           systemId: id,
           previousMode: current.reconcileCeiling,
           targetMode: mode,
-          summary: { code: after.code, name: after.name },
+          summary: { code: current.code, name: current.name },
           containsOwnAccount: false,
         },
         async () => {
           const latest = await panelRead(id);
-          if (!latest || panelSnapshot(latest) !== snapshot)
+          if (!latest || latest.reconcileCeiling !== current.reconcileCeiling)
             return failure("conflict", "stale_revision");
           return getResponse(
             [fallback["adminPanelSystems.update"]],
@@ -263,7 +279,22 @@ export function createGovernanceMockHandlers(
           );
         },
       );
-      return HttpResponse.json({ status: "pending", requestId, ...(saved ? { saved: true } : {}) });
+      return HttpResponse.json({ status: "pending", requestId });
+    }),
+    http.delete("*/api/admin/entitlements/:id", ({ params }) => {
+      const id = Number(params.id);
+      if (
+        [...requests.values()].some(
+          ({ request }) =>
+            request.status === "pending" &&
+            (request.entitlementId === id ||
+              (request.kind === "member_import" &&
+                Array.isArray(request.summary.entitlementIds) &&
+                request.summary.entitlementIds.includes(id))),
+        )
+      )
+        return failure("conflict", "governance_pending");
+      return undefined;
     }),
     http.post("*/api/admin/catalog/import/members/apply", async ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
@@ -316,6 +347,7 @@ export function createGovernanceMockHandlers(
           targetMode: null,
           summary: {
             system: entries[0]?.system.code ?? "",
+            systemName: entries[0]?.system.name ?? "",
             entitlementIds: ids,
             entitlements: entries.map((item) => ({
               id: item.id,

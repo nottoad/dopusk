@@ -31,7 +31,7 @@ import {
   TextField,
   useToast,
 } from "@dopusk/ui";
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
@@ -402,7 +402,11 @@ export function ResourceEditTab({
       return;
     }
 
-    if (systemType === "keycloak") {
+    const modeOnly =
+      settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+      reconcileMode !== detail.reconcileMode;
+
+    if (!modeOnly && systemType === "keycloak") {
       const initialKc = extractKeycloakRoles(detail.externalRef);
       const removedCount = countRemovedKeycloakRoles(initialKc, {
         realmRoles: values.realmRoles,
@@ -425,45 +429,37 @@ export function ResourceEditTab({
     try {
       const updated = await updateMutation.mutateAsync({
         id: entitlementId,
-        body: {
-          name: values.name.trim(),
-          description:
-            values.description === (detail.description ?? "")
-              ? undefined
-              : values.description.trim() || null,
-          details:
-            values.details === (detail.details ?? "") ? undefined : values.details.trim() || null,
-          tags: changedCatalogTags(values.tags, detail.tags),
-          linkMode,
-          link: linkMode === "manual" ? link : null,
-          externalRef,
-          approvalClass: values.approvalClass,
-          termPolicy: values.termPolicy,
-          defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
-          maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
-          approvalsRequired: approvalsRequired ?? null,
-          isRequestable: values.isRequestable,
-          managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
-          reconcileMode,
-          revision: detail.revision,
-          ...(flags.removeRoles ? { confirm: true } : {}),
-        },
+        body: modeOnly
+          ? { revision: detail.revision, reconcileMode }
+          : {
+              name: values.name.trim(),
+              description:
+                values.description === (detail.description ?? "")
+                  ? undefined
+                  : values.description.trim() || null,
+              details:
+                values.details === (detail.details ?? "")
+                  ? undefined
+                  : values.details.trim() || null,
+              tags: changedCatalogTags(values.tags, detail.tags),
+              linkMode,
+              link: linkMode === "manual" ? link : null,
+              externalRef,
+              approvalClass: values.approvalClass,
+              termPolicy: values.termPolicy,
+              defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
+              maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
+              approvalsRequired: approvalsRequired ?? null,
+              isRequestable: values.isRequestable,
+              managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
+              reconcileMode,
+              revision: detail.revision,
+              ...(flags.removeRoles ? { confirm: true } : {}),
+            },
       });
 
       if ("requestId" in updated) {
-        toast.showSuccess(
-          t(
-            ownersDirty
-              ? updated.saved
-                ? "governance.pending.submittedSavedOwners"
-                : "governance.pending.submittedOwners"
-              : updated.saved
-                ? "governance.pending.submittedSaved"
-                : "governance.pending.submitted",
-          ),
-        );
-        forceResetRef.current = true;
-        await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+        toast.showSuccess(t("governance.pending.submitted"));
         await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
         return;
       }
@@ -528,6 +524,12 @@ export function ResourceEditTab({
     defaultValues: initialValues,
     validators: {
       onSubmit: ({ value }) => {
+        if (
+          detail &&
+          settingsQuery.data?.settings.reconcileModeRequiresApproval &&
+          value.reconcileMode !== detail.reconcileMode
+        )
+          return undefined;
         const parsed = formSchema.safeParse(value);
         if (parsed.success) return undefined;
         const fields: Record<string, string> = {};
@@ -552,6 +554,12 @@ export function ResourceEditTab({
       await executeSave(value, confirmFlags);
     },
   });
+
+  const selectedMode = useStore(form.store, (state) => state.values.reconcileMode);
+  const modeOnly =
+    detail !== undefined &&
+    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+    selectedMode !== detail.reconcileMode;
 
   useEffect(() => {
     if (!detail) return;
@@ -685,452 +693,35 @@ export function ResourceEditTab({
         <Banner tone="err">{formBannerError}</Banner>
       ) : null}
 
-      <Panel>
-        <PanelHeader title={t("catalogAdmin.form.sectionProperties")} />
-        <PanelBody pad>
-          <div className="col gap-ui-16">
-            <TextField
-              id="resource-edit-system"
-              label={t("catalogAdmin.form.system")}
-              value={detail.system.name}
-              readOnly
-            />
-            <TextField
-              id="resource-edit-code"
-              label={t("catalogAdmin.form.code")}
-              value={detail.code}
-              readOnly
-            />
-            <form.Field name="name">
-              {(field) => {
-                const err =
-                  serverFieldErrors.name ??
-                  (field.state.meta.errors[0] ? String(field.state.meta.errors[0]) : undefined);
-                return (
-                  <TextField
-                    id="resource-edit-name"
-                    label={t("catalogAdmin.form.name")}
-                    placeholder={t("catalogAdmin.form.namePlaceholder")}
-                    hint={t("catalogAdmin.form.nameHint")}
-                    value={field.state.value}
-                    error={err}
-                    onBlur={field.handleBlur}
-                    onChange={(e) => field.handleChange(e.target.value)}
-                  />
-                );
-              }}
-            </form.Field>
-            <form.Field name="description">
-              {(field) => (
-                <TextField
-                  id="resource-edit-description"
-                  label={t("catalogAdmin.form.description")}
-                  maxLength={200}
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                />
-              )}
-            </form.Field>
-            <form.Field name="tags">
-              {(field) => (
-                <CatalogTagInput
-                  id="resource-edit-tags"
-                  value={field.state.value}
-                  error={serverFieldErrors.tags || field.state.meta.errors[0]}
-                  onChange={(value) => {
-                    setServerFieldErrors((prev) => ({ ...prev, tags: "" }));
-                    field.handleChange(value);
-                  }}
-                  onBlur={field.handleBlur}
-                />
-              )}
-            </form.Field>
-            <form.Field name="details">
-              {(field) => (
-                <CatalogDetailsField
-                  id="resource-edit-details"
-                  value={field.state.value}
-                  error={
-                    serverFieldErrors.details ??
-                    (field.state.meta.errors[0] ? String(field.state.meta.errors[0]) : undefined)
-                  }
-                  onChange={field.handleChange}
-                  onBlur={field.handleBlur}
-                />
-              )}
-            </form.Field>
-            <form.Subscribe
-              selector={({ values }) =>
-                isSshCa ? buildSshPrincipal(values.ssh) : values.externalObject.trim()
-              }
-            >
-              {(object) => (
-                <form.Field name="resourceLink">
-                  {(field) => {
-                    const linkError = field.state.meta.isBlurred
-                      ? resourceLinkDraftError(field.state.value)
-                      : undefined;
-                    return (
-                      <ResourceLinkField
-                        id="resource-edit-link"
-                        value={field.state.value}
-                        preview={object === detail.externalRef.object ? detail : undefined}
-                        systemName={detail.system.name}
-                        error={
-                          serverFieldErrors.link ||
-                          (linkError ? t(linkError) : field.state.meta.errors[0])
-                        }
-                        onChange={(value) => {
-                          setServerFieldErrors((prev) => ({ ...prev, link: "" }));
-                          field.handleChange(value);
-                        }}
-                        onBlur={field.handleBlur}
-                      />
-                    );
-                  }}
-                </form.Field>
-              )}
-            </form.Subscribe>
-            <form.Field name="isRequestable">
-              {(field) => (
-                <Checkbox
-                  id="resource-edit-requestable"
-                  label={t("catalogAdmin.form.requestable")}
-                  checked={field.state.value}
-                  onCheckedChange={field.handleChange}
-                />
-              )}
-            </form.Field>
-          </div>
-        </PanelBody>
-      </Panel>
-
-      <Panel>
-        <PanelHeader title={t("catalogAdmin.form.sectionApproval")} />
-        <PanelBody pad>
-          <div className="col gap-ui-16">
-            <form.Field name="approvalClass">
-              {(field) => (
-                <div className="col gap-ui-4">
-                  <span className="lab">{t("catalogAdmin.form.approvalClass")}</span>
-                  <PillGroup
-                    label={t("catalogAdmin.form.approvalClass")}
-                    value={field.state.value}
-                    onValueChange={field.handleChange}
-                    options={[
-                      { value: "standard", label: t("common.standard") },
-                      { value: "privileged", label: t("common.privileged") },
-                    ]}
-                  />
-                </div>
-              )}
-            </form.Field>
-
-            <form.Subscribe selector={(s) => s.values.approvalClass}>
-              {(approvalClass) => (
-                <form.Field name="approvalsChoice">
-                  {(field) => (
-                    <div className="col gap-ui-4">
-                      <span className="lab">{t("catalogAdmin.form.approvalsCount")}</span>
-                      <PillGroup
-                        label={t("catalogAdmin.form.approvalsCount")}
-                        value={field.state.value}
-                        onValueChange={field.handleChange}
-                        options={[
-                          {
-                            value: "class",
-                            label: t("catalogAdmin.form.approvalsDefault", {
-                              count: getClassApprovalsCount(approvalClass),
-                            }),
-                          },
-                          { value: "1", label: t("catalogAdmin.form.approvalsOne") },
-                          { value: "2", label: t("catalogAdmin.form.approvalsTwo") },
-                        ]}
-                      />
-                    </div>
-                  )}
-                </form.Field>
-              )}
-            </form.Subscribe>
-
-            <form.Subscribe
-              selector={(s) => ({
-                termPolicy: s.values.termPolicy,
-                approvalClass: s.values.approvalClass,
-              })}
-            >
-              {({ termPolicy, approvalClass }) => (
-                <div className="col gap-ui-12">
-                  <form.Field name="termPolicy">
-                    {(field) => (
-                      <div className="col gap-ui-4">
-                        <span className="lab">{t("catalogAdmin.form.termPolicy")}</span>
-                        <PillGroup
-                          label={t("catalogAdmin.form.termPolicy")}
-                          value={field.state.value}
-                          onValueChange={field.handleChange}
-                          options={[
-                            { value: "class", label: t("catalogAdmin.form.termClass") },
-                            { value: "fixed", label: t("catalogAdmin.form.termFixed") },
-                            { value: "perpetual", label: t("catalogAdmin.form.termPerpetual") },
-                          ]}
-                        />
-                        {termPolicy === "class" ? (
-                          <span className="hint">
-                            {t("catalogAdmin.form.termClassHint", {
-                              summary: getClassDurationSummary(approvalClass),
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    )}
-                  </form.Field>
-
-                  {termPolicy === "fixed" ? (
-                    <div className="col gap-ui-12">
-                      <form.Field name="defaultTermDays">
-                        {(field) => {
-                          const err =
-                            serverFieldErrors.defaultTermDays ??
-                            (field.state.meta.errors[0]
-                              ? String(field.state.meta.errors[0])
-                              : undefined);
-                          return (
-                            <TextField
-                              id="resource-edit-default-days"
-                              type="number"
-                              min={1}
-                              label={t("catalogAdmin.form.defaultDays")}
-                              value={field.state.value}
-                              error={err}
-                              onBlur={field.handleBlur}
-                              onChange={(e) => field.handleChange(e.target.value)}
-                            />
-                          );
-                        }}
-                      </form.Field>
-                      <form.Field name="maxTermDays">
-                        {(field) => {
-                          const err =
-                            serverFieldErrors.maxTermDays ??
-                            (field.state.meta.errors[0]
-                              ? String(field.state.meta.errors[0])
-                              : undefined);
-                          return (
-                            <TextField
-                              id="resource-edit-max-days"
-                              type="number"
-                              min={1}
-                              label={t("catalogAdmin.form.maxDays")}
-                              hint={t("catalogAdmin.form.customTermHint")}
-                              value={field.state.value}
-                              error={err}
-                              onBlur={field.handleBlur}
-                              onChange={(e) => field.handleChange(e.target.value)}
-                            />
-                          );
-                        }}
-                      </form.Field>
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </form.Subscribe>
-          </div>
-        </PanelBody>
-      </Panel>
-
-      <Panel>
-        <PanelHeader
-          title={
-            isSshCa
-              ? t("catalogAdmin.form.sectionSsh")
-              : isGitHub
-                ? t("github.catalog.title")
-                : isKubernetes
-                  ? t("catalogAdmin.form.sectionKubernetes")
-                  : systemType === "keycloak"
-                    ? t("catalogAdmin.form.sectionKeycloak")
-                    : t(membershipFields?.title ?? "catalogAdmin.form.sectionExternal")
-          }
-          actions={
-            <SnapshotData
-              snapshotAt={normalizeIsoTimestamp(
-                objectsQuery.data !== undefined
-                  ? objectsQuery.data.snapshotAt
-                  : selectedSystem?.snapshotAt,
-              )}
-              snapshotMissing={
-                objectsQuery.data !== undefined
-                  ? objectsQuery.data.snapshotMissing
-                  : selectedSystem?.snapshotMissing
-              }
-              isRefreshing={refreshMutation.isPending || snapshotPoll.isPolling}
-              errorCode={snapshotRefreshError ?? snapshotPoll.errorCode}
-              onRefresh={handleRefreshSnapshot}
-            />
-          }
-        />
-        <PanelBody pad>
-          {isSshCa ? (
-            <form.Field name="ssh">
-              {(field) => (
-                <SshCatalogFields
-                  value={field.state.value}
-                  connection={sshConnection}
-                  error={serverFieldErrors.externalObject ?? field.state.meta.errors[0]?.toString()}
-                  readOnly={activeGrantsCount > 0}
-                  onBlur={field.handleBlur}
-                  onChange={field.handleChange}
-                />
-              )}
-            </form.Field>
-          ) : isGitHub ? (
-            <form.Field name="externalObject">
-              {(object) => (
-                <form.Field name="githubLevel">
-                  {(level) => (
-                    <form.Field name="githubMaxLevel">
-                      {(maxLevel) => (
-                        <GitHubCatalogFields
-                          idPrefix="resource-edit"
-                          connection={selectedSystem?.connection}
-                          snapshotObjects={objectsQuery.data?.items ?? []}
-                          isLoadingObjects={objectsQuery.isLoading}
-                          objectLocked={activeGrantsCount > 0}
-                          object={object.state.value}
-                          level={level.state.value}
-                          maxLevel={maxLevel.state.value}
-                          objectError={
-                            serverFieldErrors.externalObject ??
-                            object.state.meta.errors[0]?.toString()
-                          }
-                          levelError={
-                            serverFieldErrors["externalRef.level"] ??
-                            level.state.meta.errors[0]?.toString()
-                          }
-                          maxLevelError={
-                            serverFieldErrors["externalRef.maxLevel"] ??
-                            maxLevel.state.meta.errors[0]?.toString()
-                          }
-                          onObjectChange={object.handleChange}
-                          onLevelChange={level.handleChange}
-                          onMaxLevelChange={maxLevel.handleChange}
-                        />
-                      )}
-                    </form.Field>
-                  )}
-                </form.Field>
-              )}
-            </form.Field>
-          ) : isKubernetes ? (
-            <form.Field name="externalObject">
-              {(object) => (
-                <form.Field name="kubernetesLevel">
-                  {(level) => (
-                    <form.Field name="kubernetesMaxLevel">
-                      {(maxLevel) => (
-                        <KubernetesCatalogFields
-                          idPrefix="resource-edit"
-                          connection={kubernetesConnection}
-                          snapshotObjects={objectsQuery.data?.items ?? []}
-                          isLoadingObjects={objectsQuery.isLoading}
-                          namespaceLocked={activeGrantsCount > 0}
-                          object={object.state.value}
-                          level={level.state.value}
-                          maxLevel={maxLevel.state.value}
-                          objectError={
-                            serverFieldErrors.externalObject ??
-                            object.state.meta.errors[0]?.toString()
-                          }
-                          levelError={
-                            serverFieldErrors["externalRef.level"] ??
-                            level.state.meta.errors[0]?.toString()
-                          }
-                          maxLevelError={
-                            serverFieldErrors["externalRef.maxLevel"] ??
-                            maxLevel.state.meta.errors[0]?.toString()
-                          }
-                          onObjectChange={object.handleChange}
-                          onLevelChange={level.handleChange}
-                          onMaxLevelChange={maxLevel.handleChange}
-                        />
-                      )}
-                    </form.Field>
-                  )}
-                </form.Field>
-              )}
-            </form.Field>
-          ) : systemType === "keycloak" ? (
-            <form.Subscribe
-              selector={(s) => ({
-                externalObject: s.values.externalObject,
-                realmRoles: s.values.realmRoles,
-                clientRoles: s.values.clientRoles,
-              })}
-            >
-              {({ externalObject, realmRoles, clientRoles }) => (
-                <form.Field name="externalObject">
-                  {(objField) => {
-                    const objErr =
-                      serverFieldErrors.externalObject ??
-                      (objField.state.meta.errors[0]
-                        ? String(objField.state.meta.errors[0])
-                        : undefined);
-                    return (
-                      <KeycloakGroupSection
-                        groupPath={externalObject}
-                        onGroupPathChange={(next) => objField.handleChange(next)}
-                        groupPathError={objErr}
-                        isPathLocked={activeGrantsCount > 0}
-                        snapshotObjects={objectsQuery.data?.items ?? []}
-                        snapshotMissing={Boolean(
-                          objectsQuery.data !== undefined
-                            ? objectsQuery.data.snapshotMissing
-                            : selectedSystem?.snapshotMissing,
-                        )}
-                        isLoadingObjects={objectsQuery.isLoading}
-                        isRefreshingSnapshot={refreshMutation.isPending || snapshotPoll.isPolling}
-                        onRefreshSnapshot={handleRefreshSnapshot}
-                        roles={{ realmRoles, clientRoles }}
-                        onRolesChange={(nextRoles) => {
-                          form.setFieldValue("realmRoles", nextRoles.realmRoles);
-                          form.setFieldValue("clientRoles", nextRoles.clientRoles);
-                          setConfirmFlags((prev) => ({ ...prev, removeRoles: false }));
-                        }}
-                      />
-                    );
-                  }}
-                </form.Field>
-              )}
-            </form.Subscribe>
-          ) : (
+      <fieldset disabled={modeOnly} className="stack border-0 m-0 p-0">
+        <Panel>
+          <PanelHeader title={t("catalogAdmin.form.sectionProperties")} />
+          <PanelBody pad>
             <div className="col gap-ui-16">
-              <form.Field name="externalObject">
+              <TextField
+                id="resource-edit-system"
+                label={t("catalogAdmin.form.system")}
+                value={detail.system.name}
+                readOnly
+              />
+              <TextField
+                id="resource-edit-code"
+                label={t("catalogAdmin.form.code")}
+                value={detail.code}
+                readOnly
+              />
+              <form.Field name="name">
                 {(field) => {
                   const err =
-                    serverFieldErrors.externalObject ??
+                    serverFieldErrors.name ??
                     (field.state.meta.errors[0] ? String(field.state.meta.errors[0]) : undefined);
                   return (
                     <TextField
-                      id="resource-edit-external-object"
-                      label={t(membershipFields?.label ?? "catalogAdmin.form.externalObjectPath")}
-                      placeholder={t(
-                        membershipFields?.placeholder ??
-                          "catalogAdmin.form.externalObjectPlaceholder",
-                      )}
-                      hint={
-                        activeGrantsCount > 0
-                          ? t("catalogAdmin.form.groupPathLocked")
-                          : t(membershipFields?.hint ?? "catalogAdmin.form.externalObjectHint")
-                      }
-                      value={
-                        membershipFields
-                          ? field.state.value.replace(/^group:/, "")
-                          : field.state.value
-                      }
-                      readOnly={activeGrantsCount > 0}
+                      id="resource-edit-name"
+                      label={t("catalogAdmin.form.name")}
+                      placeholder={t("catalogAdmin.form.namePlaceholder")}
+                      hint={t("catalogAdmin.form.nameHint")}
+                      value={field.state.value}
                       error={err}
                       onBlur={field.handleBlur}
                       onChange={(e) => field.handleChange(e.target.value)}
@@ -1138,80 +729,500 @@ export function ResourceEditTab({
                   );
                 }}
               </form.Field>
-
-              {membershipFields ? (
-                <form.Field name="memberRole">
-                  {(field) => (
-                    <SelectField
-                      id="resource-edit-member-role"
-                      label={t("catalogAdmin.form.googleMemberRole")}
-                      value={field.state.value}
-                      options={membershipFields.roles.map((value) => ({
-                        value,
-                        label: t(
-                          value === "MANAGER"
-                            ? "catalogAdmin.form.googleRole.MANAGER"
-                            : "catalogAdmin.form.googleRole.MEMBER",
-                        ),
-                      }))}
-                      onValueChange={field.handleChange}
-                    />
-                  )}
-                </form.Field>
-              ) : null}
-              {systemType === "gitlab" ? (
-                <form.Field name="gitlabLevel">
-                  {(level) => (
-                    <form.Field name="gitlabMaxLevel">
-                      {(maxLevel) => (
-                        <GitLabLevelFields
-                          idPrefix="resource-edit"
-                          level={level.state.value}
-                          maxLevel={maxLevel.state.value}
-                          onLevelChange={level.handleChange}
-                          onMaxLevelChange={maxLevel.handleChange}
-                          levelError={serverFieldErrors["externalRef.level"]}
-                          maxLevelError={serverFieldErrors["externalRef.maxLevel"]}
+              <form.Field name="description">
+                {(field) => (
+                  <TextField
+                    id="resource-edit-description"
+                    label={t("catalogAdmin.form.description")}
+                    maxLength={200}
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                  />
+                )}
+              </form.Field>
+              <form.Field name="tags">
+                {(field) => (
+                  <CatalogTagInput
+                    id="resource-edit-tags"
+                    value={field.state.value}
+                    error={serverFieldErrors.tags || field.state.meta.errors[0]}
+                    onChange={(value) => {
+                      setServerFieldErrors((prev) => ({ ...prev, tags: "" }));
+                      field.handleChange(value);
+                    }}
+                    onBlur={field.handleBlur}
+                  />
+                )}
+              </form.Field>
+              <form.Field name="details">
+                {(field) => (
+                  <CatalogDetailsField
+                    id="resource-edit-details"
+                    value={field.state.value}
+                    error={
+                      serverFieldErrors.details ??
+                      (field.state.meta.errors[0] ? String(field.state.meta.errors[0]) : undefined)
+                    }
+                    onChange={field.handleChange}
+                    onBlur={field.handleBlur}
+                  />
+                )}
+              </form.Field>
+              <form.Subscribe
+                selector={({ values }) =>
+                  isSshCa ? buildSshPrincipal(values.ssh) : values.externalObject.trim()
+                }
+              >
+                {(object) => (
+                  <form.Field name="resourceLink">
+                    {(field) => {
+                      const linkError = field.state.meta.isBlurred
+                        ? resourceLinkDraftError(field.state.value)
+                        : undefined;
+                      return (
+                        <ResourceLinkField
+                          id="resource-edit-link"
+                          value={field.state.value}
+                          preview={object === detail.externalRef.object ? detail : undefined}
+                          systemName={detail.system.name}
+                          error={
+                            serverFieldErrors.link ||
+                            (linkError ? t(linkError) : field.state.meta.errors[0])
+                          }
+                          onChange={(value) => {
+                            setServerFieldErrors((prev) => ({ ...prev, link: "" }));
+                            field.handleChange(value);
+                          }}
+                          onBlur={field.handleBlur}
                         />
+                      );
+                    }}
+                  </form.Field>
+                )}
+              </form.Subscribe>
+              <form.Field name="isRequestable">
+                {(field) => (
+                  <Checkbox
+                    id="resource-edit-requestable"
+                    label={t("catalogAdmin.form.requestable")}
+                    checked={field.state.value}
+                    onCheckedChange={field.handleChange}
+                  />
+                )}
+              </form.Field>
+            </div>
+          </PanelBody>
+        </Panel>
+
+        <Panel>
+          <PanelHeader title={t("catalogAdmin.form.sectionApproval")} />
+          <PanelBody pad>
+            <div className="col gap-ui-16">
+              <form.Field name="approvalClass">
+                {(field) => (
+                  <div className="col gap-ui-4">
+                    <span className="lab">{t("catalogAdmin.form.approvalClass")}</span>
+                    <PillGroup
+                      label={t("catalogAdmin.form.approvalClass")}
+                      value={field.state.value}
+                      onValueChange={field.handleChange}
+                      options={[
+                        { value: "standard", label: t("common.standard") },
+                        { value: "privileged", label: t("common.privileged") },
+                      ]}
+                    />
+                  </div>
+                )}
+              </form.Field>
+
+              <form.Subscribe selector={(s) => s.values.approvalClass}>
+                {(approvalClass) => (
+                  <form.Field name="approvalsChoice">
+                    {(field) => (
+                      <div className="col gap-ui-4">
+                        <span className="lab">{t("catalogAdmin.form.approvalsCount")}</span>
+                        <PillGroup
+                          label={t("catalogAdmin.form.approvalsCount")}
+                          value={field.state.value}
+                          onValueChange={field.handleChange}
+                          options={[
+                            {
+                              value: "class",
+                              label: t("catalogAdmin.form.approvalsDefault", {
+                                count: getClassApprovalsCount(approvalClass),
+                              }),
+                            },
+                            { value: "1", label: t("catalogAdmin.form.approvalsOne") },
+                            { value: "2", label: t("catalogAdmin.form.approvalsTwo") },
+                          ]}
+                        />
+                      </div>
+                    )}
+                  </form.Field>
+                )}
+              </form.Subscribe>
+
+              <form.Subscribe
+                selector={(s) => ({
+                  termPolicy: s.values.termPolicy,
+                  approvalClass: s.values.approvalClass,
+                })}
+              >
+                {({ termPolicy, approvalClass }) => (
+                  <div className="col gap-ui-12">
+                    <form.Field name="termPolicy">
+                      {(field) => (
+                        <div className="col gap-ui-4">
+                          <span className="lab">{t("catalogAdmin.form.termPolicy")}</span>
+                          <PillGroup
+                            label={t("catalogAdmin.form.termPolicy")}
+                            value={field.state.value}
+                            onValueChange={field.handleChange}
+                            options={[
+                              { value: "class", label: t("catalogAdmin.form.termClass") },
+                              { value: "fixed", label: t("catalogAdmin.form.termFixed") },
+                              { value: "perpetual", label: t("catalogAdmin.form.termPerpetual") },
+                            ]}
+                          />
+                          {termPolicy === "class" ? (
+                            <span className="hint">
+                              {t("catalogAdmin.form.termClassHint", {
+                                summary: getClassDurationSummary(approvalClass),
+                              })}
+                            </span>
+                          ) : null}
+                        </div>
                       )}
                     </form.Field>
-                  )}
-                </form.Field>
-              ) : null}
+
+                    {termPolicy === "fixed" ? (
+                      <div className="col gap-ui-12">
+                        <form.Field name="defaultTermDays">
+                          {(field) => {
+                            const err =
+                              serverFieldErrors.defaultTermDays ??
+                              (field.state.meta.errors[0]
+                                ? String(field.state.meta.errors[0])
+                                : undefined);
+                            return (
+                              <TextField
+                                id="resource-edit-default-days"
+                                type="number"
+                                min={1}
+                                label={t("catalogAdmin.form.defaultDays")}
+                                value={field.state.value}
+                                error={err}
+                                onBlur={field.handleBlur}
+                                onChange={(e) => field.handleChange(e.target.value)}
+                              />
+                            );
+                          }}
+                        </form.Field>
+                        <form.Field name="maxTermDays">
+                          {(field) => {
+                            const err =
+                              serverFieldErrors.maxTermDays ??
+                              (field.state.meta.errors[0]
+                                ? String(field.state.meta.errors[0])
+                                : undefined);
+                            return (
+                              <TextField
+                                id="resource-edit-max-days"
+                                type="number"
+                                min={1}
+                                label={t("catalogAdmin.form.maxDays")}
+                                hint={t("catalogAdmin.form.customTermHint")}
+                                value={field.state.value}
+                                error={err}
+                                onBlur={field.handleBlur}
+                                onChange={(e) => field.handleChange(e.target.value)}
+                              />
+                            );
+                          }}
+                        </form.Field>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </form.Subscribe>
             </div>
-          )}
-        </PanelBody>
-      </Panel>
+          </PanelBody>
+        </Panel>
 
-      <Panel>
-        <PanelHeader
-          title={t("catalogAdmin.form.sectionOwners")}
-          subtitle={t("catalogAdmin.form.sectionOwnersSub")}
-        />
-        <PanelBody pad>
-          <OwnerPicker
-            inheritedOwners={inheritedOwners}
-            customOwners={customOwners}
-            onAddOwner={(person: PersonDirectoryItem) => {
-              setCustomOwners((prev) => [
-                ...prev,
-                {
-                  id: person.id,
-                  login: person.login,
-                  fullName: person.fullName,
-                  inherited: false,
-                },
-              ]);
-              setOwnersDirty(true);
-            }}
-            onRemoveOwner={(personId) => {
-              setCustomOwners((prev) => prev.filter((o) => o.id !== personId));
-              setOwnersDirty(true);
-            }}
+        <Panel>
+          <PanelHeader
+            title={
+              isSshCa
+                ? t("catalogAdmin.form.sectionSsh")
+                : isGitHub
+                  ? t("github.catalog.title")
+                  : isKubernetes
+                    ? t("catalogAdmin.form.sectionKubernetes")
+                    : systemType === "keycloak"
+                      ? t("catalogAdmin.form.sectionKeycloak")
+                      : t(membershipFields?.title ?? "catalogAdmin.form.sectionExternal")
+            }
+            actions={
+              <SnapshotData
+                snapshotAt={normalizeIsoTimestamp(
+                  objectsQuery.data !== undefined
+                    ? objectsQuery.data.snapshotAt
+                    : selectedSystem?.snapshotAt,
+                )}
+                snapshotMissing={
+                  objectsQuery.data !== undefined
+                    ? objectsQuery.data.snapshotMissing
+                    : selectedSystem?.snapshotMissing
+                }
+                isRefreshing={refreshMutation.isPending || snapshotPoll.isPolling}
+                errorCode={snapshotRefreshError ?? snapshotPoll.errorCode}
+                onRefresh={handleRefreshSnapshot}
+              />
+            }
           />
-        </PanelBody>
-      </Panel>
+          <PanelBody pad>
+            {isSshCa ? (
+              <form.Field name="ssh">
+                {(field) => (
+                  <SshCatalogFields
+                    value={field.state.value}
+                    connection={sshConnection}
+                    error={
+                      serverFieldErrors.externalObject ?? field.state.meta.errors[0]?.toString()
+                    }
+                    readOnly={activeGrantsCount > 0}
+                    onBlur={field.handleBlur}
+                    onChange={field.handleChange}
+                  />
+                )}
+              </form.Field>
+            ) : isGitHub ? (
+              <form.Field name="externalObject">
+                {(object) => (
+                  <form.Field name="githubLevel">
+                    {(level) => (
+                      <form.Field name="githubMaxLevel">
+                        {(maxLevel) => (
+                          <GitHubCatalogFields
+                            idPrefix="resource-edit"
+                            connection={selectedSystem?.connection}
+                            snapshotObjects={objectsQuery.data?.items ?? []}
+                            isLoadingObjects={objectsQuery.isLoading}
+                            objectLocked={activeGrantsCount > 0}
+                            object={object.state.value}
+                            level={level.state.value}
+                            maxLevel={maxLevel.state.value}
+                            objectError={
+                              serverFieldErrors.externalObject ??
+                              object.state.meta.errors[0]?.toString()
+                            }
+                            levelError={
+                              serverFieldErrors["externalRef.level"] ??
+                              level.state.meta.errors[0]?.toString()
+                            }
+                            maxLevelError={
+                              serverFieldErrors["externalRef.maxLevel"] ??
+                              maxLevel.state.meta.errors[0]?.toString()
+                            }
+                            onObjectChange={object.handleChange}
+                            onLevelChange={level.handleChange}
+                            onMaxLevelChange={maxLevel.handleChange}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                  </form.Field>
+                )}
+              </form.Field>
+            ) : isKubernetes ? (
+              <form.Field name="externalObject">
+                {(object) => (
+                  <form.Field name="kubernetesLevel">
+                    {(level) => (
+                      <form.Field name="kubernetesMaxLevel">
+                        {(maxLevel) => (
+                          <KubernetesCatalogFields
+                            idPrefix="resource-edit"
+                            connection={kubernetesConnection}
+                            snapshotObjects={objectsQuery.data?.items ?? []}
+                            isLoadingObjects={objectsQuery.isLoading}
+                            namespaceLocked={activeGrantsCount > 0}
+                            object={object.state.value}
+                            level={level.state.value}
+                            maxLevel={maxLevel.state.value}
+                            objectError={
+                              serverFieldErrors.externalObject ??
+                              object.state.meta.errors[0]?.toString()
+                            }
+                            levelError={
+                              serverFieldErrors["externalRef.level"] ??
+                              level.state.meta.errors[0]?.toString()
+                            }
+                            maxLevelError={
+                              serverFieldErrors["externalRef.maxLevel"] ??
+                              maxLevel.state.meta.errors[0]?.toString()
+                            }
+                            onObjectChange={object.handleChange}
+                            onLevelChange={level.handleChange}
+                            onMaxLevelChange={maxLevel.handleChange}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                  </form.Field>
+                )}
+              </form.Field>
+            ) : systemType === "keycloak" ? (
+              <form.Subscribe
+                selector={(s) => ({
+                  externalObject: s.values.externalObject,
+                  realmRoles: s.values.realmRoles,
+                  clientRoles: s.values.clientRoles,
+                })}
+              >
+                {({ externalObject, realmRoles, clientRoles }) => (
+                  <form.Field name="externalObject">
+                    {(objField) => {
+                      const objErr =
+                        serverFieldErrors.externalObject ??
+                        (objField.state.meta.errors[0]
+                          ? String(objField.state.meta.errors[0])
+                          : undefined);
+                      return (
+                        <KeycloakGroupSection
+                          groupPath={externalObject}
+                          onGroupPathChange={(next) => objField.handleChange(next)}
+                          groupPathError={objErr}
+                          isPathLocked={activeGrantsCount > 0}
+                          snapshotObjects={objectsQuery.data?.items ?? []}
+                          snapshotMissing={Boolean(
+                            objectsQuery.data !== undefined
+                              ? objectsQuery.data.snapshotMissing
+                              : selectedSystem?.snapshotMissing,
+                          )}
+                          isLoadingObjects={objectsQuery.isLoading}
+                          isRefreshingSnapshot={refreshMutation.isPending || snapshotPoll.isPolling}
+                          onRefreshSnapshot={handleRefreshSnapshot}
+                          roles={{ realmRoles, clientRoles }}
+                          onRolesChange={(nextRoles) => {
+                            form.setFieldValue("realmRoles", nextRoles.realmRoles);
+                            form.setFieldValue("clientRoles", nextRoles.clientRoles);
+                            setConfirmFlags((prev) => ({ ...prev, removeRoles: false }));
+                          }}
+                        />
+                      );
+                    }}
+                  </form.Field>
+                )}
+              </form.Subscribe>
+            ) : (
+              <div className="col gap-ui-16">
+                <form.Field name="externalObject">
+                  {(field) => {
+                    const err =
+                      serverFieldErrors.externalObject ??
+                      (field.state.meta.errors[0] ? String(field.state.meta.errors[0]) : undefined);
+                    return (
+                      <TextField
+                        id="resource-edit-external-object"
+                        label={t(membershipFields?.label ?? "catalogAdmin.form.externalObjectPath")}
+                        placeholder={t(
+                          membershipFields?.placeholder ??
+                            "catalogAdmin.form.externalObjectPlaceholder",
+                        )}
+                        hint={
+                          activeGrantsCount > 0
+                            ? t("catalogAdmin.form.groupPathLocked")
+                            : t(membershipFields?.hint ?? "catalogAdmin.form.externalObjectHint")
+                        }
+                        value={
+                          membershipFields
+                            ? field.state.value.replace(/^group:/, "")
+                            : field.state.value
+                        }
+                        readOnly={activeGrantsCount > 0}
+                        error={err}
+                        onBlur={field.handleBlur}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    );
+                  }}
+                </form.Field>
 
+                {membershipFields ? (
+                  <form.Field name="memberRole">
+                    {(field) => (
+                      <SelectField
+                        id="resource-edit-member-role"
+                        label={t("catalogAdmin.form.googleMemberRole")}
+                        value={field.state.value}
+                        options={membershipFields.roles.map((value) => ({
+                          value,
+                          label: t(
+                            value === "MANAGER"
+                              ? "catalogAdmin.form.googleRole.MANAGER"
+                              : "catalogAdmin.form.googleRole.MEMBER",
+                          ),
+                        }))}
+                        onValueChange={field.handleChange}
+                      />
+                    )}
+                  </form.Field>
+                ) : null}
+                {systemType === "gitlab" ? (
+                  <form.Field name="gitlabLevel">
+                    {(level) => (
+                      <form.Field name="gitlabMaxLevel">
+                        {(maxLevel) => (
+                          <GitLabLevelFields
+                            idPrefix="resource-edit"
+                            level={level.state.value}
+                            maxLevel={maxLevel.state.value}
+                            onLevelChange={level.handleChange}
+                            onMaxLevelChange={maxLevel.handleChange}
+                            levelError={serverFieldErrors["externalRef.level"]}
+                            maxLevelError={serverFieldErrors["externalRef.maxLevel"]}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                  </form.Field>
+                ) : null}
+              </div>
+            )}
+          </PanelBody>
+        </Panel>
+
+        <Panel>
+          <PanelHeader
+            title={t("catalogAdmin.form.sectionOwners")}
+            subtitle={t("catalogAdmin.form.sectionOwnersSub")}
+          />
+          <PanelBody pad>
+            <OwnerPicker
+              inheritedOwners={inheritedOwners}
+              customOwners={customOwners}
+              onAddOwner={(person: PersonDirectoryItem) => {
+                setCustomOwners((prev) => [
+                  ...prev,
+                  {
+                    id: person.id,
+                    login: person.login,
+                    fullName: person.fullName,
+                    inherited: false,
+                  },
+                ]);
+                setOwnersDirty(true);
+              }}
+              onRemoveOwner={(personId) => {
+                setCustomOwners((prev) => prev.filter((o) => o.id !== personId));
+                setOwnersDirty(true);
+              }}
+            />
+          </PanelBody>
+        </Panel>
+      </fieldset>
       <Panel>
         <PanelHeader title={t("catalogAdmin.form.sectionReconcile")} />
         <PanelBody pad>
@@ -1229,12 +1240,14 @@ export function ResourceEditTab({
                     reconcileOffOnly={isSshCa}
                     systemName={selectedSystem?.name ?? detail.system.name}
                     systemCeiling={systemCeiling}
+                    managedByDisabled={modeOnly}
                     onManagedByChange={(value) => {
-                      managedBy.handleChange(value);
                       if (value === "leads" && mode.state.value === "enforce") {
                         mode.handleChange("observe");
                         setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                        if (settingsQuery.data?.settings.reconcileModeRequiresApproval) return;
                       }
+                      managedBy.handleChange(value);
                     }}
                     onModeChange={(value) => {
                       mode.handleChange(value);
@@ -1245,6 +1258,7 @@ export function ResourceEditTab({
               </form.Field>
             )}
           </form.Field>
+          {modeOnly ? <span className="hint">{t("governance.pending.modeOnlyHint")}</span> : null}
         </PanelBody>
       </Panel>
 

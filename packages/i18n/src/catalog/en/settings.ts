@@ -235,10 +235,8 @@ export const settings = {
   "governance.import.all": "Every import",
   "governance.pending.entitlement": "Access reconciliation mode",
   "governance.pending.system": "System reconciliation ceiling",
-  "governance.pending.submittedSavedOwners":
-    "Other fields were saved; owner changes were not saved. The reconciliation change is waiting for approval.",
-  "governance.pending.submittedSaved":
-    "Other changes were saved. The reconciliation change is waiting for approval.",
+  "governance.pending.modeOnlyHint":
+    "Submit the mode change for approval first, then save other changes.",
   "governance.error.alreadyRequested": "A governance request is already pending for this change.",
   "governance.error.alreadyDecided": "This governance request has already been decided.",
   "governance.error.stale": "The request is stale. Cancel it and submit a new request.",
@@ -246,15 +244,15 @@ export const settings = {
   "governance.pending.empty": "No requests are waiting for approval.",
   "governance.pending.import": "Member import",
   "governance.pending.mode": "Reconciliation change",
-  "governance.pending.summary": "{count} grants expected",
+  "governance.pending.summary.one": "{count} grant expected",
+  "governance.pending.summary.few": "{count} grants expected",
+  "governance.pending.summary.other": "{count} grants expected",
   "governance.pending.scope": "Target ID: {id}",
   "governance.pending.own": "Includes the requester’s account",
-  "governance.pending.initiator": "Requested by person {id}",
+  "governance.pending.initiator": "Requested by {name}",
   "governance.pending.approve": "Approve",
   "governance.pending.reject": "Reject",
   "governance.pending.cancel": "Cancel request",
   "governance.pending.submitted": "Request sent for approval. The change has not been applied.",
-  "governance.pending.submittedOwners":
-    "Request sent for approval. Owner changes have not been saved.",
   "governance.pending.open": "Open approvals in settings",
 } as const;

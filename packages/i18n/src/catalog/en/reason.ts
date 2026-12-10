@@ -251,6 +251,8 @@ export const reason = {
   "reason.auth.confirmation_required": "Confirm removing the group roles: the access has holders",
   "reason.auth.already_retired": "The access is already retired",
   "reason.auth.not_retired": "The access is not retired",
+  "reason.auth.governance_separate_change":
+    "Submit the reconciliation change for approval first, then save other changes.",
   "reason.auth.governance_pending":
     "Cannot delete while a governance request is pending. Resolve it first.",
   "reason.auth.has_history":

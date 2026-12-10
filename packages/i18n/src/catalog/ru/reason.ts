@@ -264,6 +264,8 @@ export const reason = {
     "Подтвердите снятие ролей группы: у\u00a0доступа есть держатели",
   "reason.auth.already_retired": "Доступ уже выведен из\u00a0оборота",
   "reason.auth.not_retired": "Доступ не\u00a0выведен из\u00a0оборота",
+  "reason.auth.governance_separate_change":
+    "Сначала отправьте изменение сверки на\u00a0согласование, затем сохраните остальные изменения.",
   "reason.auth.governance_pending":
     "Нельзя удалить, пока есть ожидающий запрос на\u00a0согласование. Сначала примите решение.",
   "reason.auth.has_history":

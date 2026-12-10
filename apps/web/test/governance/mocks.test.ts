@@ -47,6 +47,42 @@ it("counts only active linked unbanned mock administrators for the settings guar
   expect(getMockActiveAdminCount([active, noPerson, disabled, banned, user])).toBe(1);
 });
 
+it("keeps a requested access item until its governance request is cancelled", async () => {
+  const settings = (await (
+    await call(browserMockHandlers, "GET", "/api/admin/settings")
+  ).json()) as { revision: number };
+  expect(
+    (
+      await call(browserMockHandlers, "PUT", "/api/admin/settings", {
+        revision: settings.revision,
+        settings: { reconcileModeRequiresApproval: true },
+      })
+    ).status,
+  ).toBe(200);
+  const catalog = createCatalogAdminMock();
+  const controller = createContractMocks();
+  const handlers = [
+    ...createGovernanceMockHandlers(catalog, controller.handlerMap),
+    ...catalog.handlers,
+    ...Object.values(controller.handlerMap),
+  ];
+  const item = catalog.getEntitlement(13);
+  if (!item) throw new Error("Missing access fixture");
+  const response = await call(handlers, "PATCH", "/api/admin/entitlements/13", {
+    revision: item.revision,
+    reconcileMode: item.reconcileMode === "off" ? "observe" : "off",
+  });
+  const pending = (await response.json()) as { requestId: number };
+  const blocked = await call(handlers, "DELETE", "/api/admin/entitlements/13");
+  expect(blocked.status).toBe(409);
+  expect(await blocked.json()).toMatchObject({ details: { reason: "governance_pending" } });
+  expect(catalog.getEntitlement(13)).toBeDefined();
+  expect(
+    (await call(handlers, "POST", `/api/admin/governance/${pending.requestId}/cancel`, {})).status,
+  ).toBe(200);
+  expect((await call(handlers, "DELETE", "/api/admin/entitlements/13")).status).toBe(200);
+});
+
 it("uses settings, gates mock changes and applies a decision once", async () => {
   const settings = (await (
     await call(browserMockHandlers, "GET", "/api/admin/settings")
@@ -145,21 +181,15 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
     (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).reconcileCeiling,
   ).toBe(next);
   actor = { ...actor, person: { ...actor.person, id: 1 } };
-  const mixed = (await (
-    await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
-      reconcileCeiling: panel.reconcileCeiling,
-      name: "Renamed system",
-    })
-  ).json()) as { requestId: number; saved?: boolean };
-  expect(mixed.saved).toBe(true);
-  expect(await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).toMatchObject({
+  const mixed = await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
+    reconcileCeiling: panel.reconcileCeiling,
     name: "Renamed system",
+  });
+  expect(mixed.status).toBe(409);
+  expect(await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).toMatchObject({
+    name: panel.name,
     reconcileCeiling: next,
   });
-  actor = { ...actor, person: { ...actor.person, id: 2 } };
-  expect(
-    (await call(handlers, "POST", `/api/admin/governance/${mixed.requestId}/reject`, {})).status,
-  ).toBe(200);
   actor = { ...actor, person: { ...actor.person, id: 1 } };
   const before = catalog.getEntitlement(11)?.activeGrantsCount;
   const imported = (await (
@@ -168,6 +198,7 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
     })
   ).json()) as { status: string; requestId: number };
   expect(imported.status).toBe("pending");
+  expect((await call(handlers, "DELETE", "/api/admin/entitlements/11")).status).toBe(409);
   expect(catalog.getEntitlement(11)?.activeGrantsCount).toBe(before);
   actor = { ...actor, person: { ...actor.person, id: 2 } };
   expect(

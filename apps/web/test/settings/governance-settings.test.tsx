@@ -31,6 +31,7 @@ it("keeps approvals on the loaded settings route and refreshes the list after a 
     summary: { name: "Finance", code: "finance" },
     containsOwnAccount: false,
     initiatedBy: 999,
+    initiatorName: "Another Admin",
     decidedBy: null,
     decidedAt: null,
     decisionNote: null,
@@ -79,9 +80,9 @@ it("keeps approvals on the loaded settings route and refreshes the list after a 
     "true",
   );
   await router.navigate({ to: "/admin/settings" });
-  expect(await screen.findByText("Finance")).toBeDefined();
+  expect(await screen.findByText("Finance (finance)")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-  await waitFor(() => expect(screen.queryByText("Finance")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Finance (finance)")).toBeNull());
   expect(screen.getByText("No requests are waiting for approval.")).toBeDefined();
   await router.navigate({ to: "/admin/catalog/$id", params: { id: "7" } });
   const after = await screen.findByRole("group", { name: "Reconciliation mode" });

@@ -4,7 +4,7 @@ import { isSupportedLocale, type Locale } from "@dopusk/i18n";
 import { HttpResponse, http } from "msw";
 import { readDemoPersona, readMockLocale } from "../features/demo/demo";
 import { getMockScenario } from "./controller";
-import { getMockAdminCount } from "./users";
+import { getMockActiveAdminCount } from "./users";
 
 const SIGNED_IN_KEY = "dopusk.mockSignedIn";
 const LOCALE_KEY = "dopusk.mockLocale";
@@ -271,7 +271,7 @@ export const sessionDevHandlers = [
     return HttpResponse.json(
       createMeResponse({
         theme: mockTheme,
-        adminCount: getMockAdminCount(),
+        adminCount: getMockActiveAdminCount(),
         ...(storedLocale ? { locale: storedLocale } : {}),
         ...(storedRole ? { role: storedRole } : {}),
         ...getPersonaOwns(),
@@ -299,7 +299,7 @@ export const sessionDevHandlers = [
       createMeResponse({
         locale,
         theme: mockTheme,
-        adminCount: getMockAdminCount(),
+        adminCount: getMockActiveAdminCount(),
         ...(storedRole ? { role: storedRole } : {}),
         ...getPersonaOwns(),
       }),

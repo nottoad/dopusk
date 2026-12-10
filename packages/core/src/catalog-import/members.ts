@@ -140,6 +140,7 @@ interface ImportHierarchy {
 interface LoadedAccesses {
   systemId: string;
   systemCode: string;
+  systemName: string;
   connectorType: string;
   rows: AccessRow[];
 }
@@ -279,10 +280,16 @@ async function loadAccesses(
   }
   const system = await db
     .selectFrom("target_system")
-    .select(["code", "connector_type"])
+    .select(["code", "name", "connector_type"])
     .where("id", "=", systemId)
     .executeTakeFirstOrThrow();
-  return { systemId, systemCode: system.code, connectorType: system.connector_type, rows };
+  return {
+    systemId,
+    systemCode: system.code,
+    systemName: system.name,
+    connectorType: system.connector_type,
+    rows,
+  };
 }
 
 function externalObject(row: AccessRow): string | null {
@@ -925,10 +932,165 @@ function canonicalImportValue(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+function compareImportValue(a: unknown, b: unknown): number {
+  const left = canonicalImportValue(a);
+  const right = canonicalImportValue(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 async function importFingerprint(value: unknown): Promise<string> {
   const bytes = new TextEncoder().encode(canonicalImportValue(value));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function importOutcome(
+  trx: Transaction<DB>,
+  plan: ImportPlan,
+  sourcePeople: PeopleContext,
+  rules: ImportRules,
+  sourceHierarchy: ImportHierarchy | undefined,
+  createPossibleDuplicates: boolean,
+) {
+  const people: PeopleContext = {
+    byEmail: new Map(sourcePeople.byEmail),
+    byLogin: new Map(sourcePeople.byLogin),
+    byId: new Map(sourcePeople.byId),
+    accountOwner: new Map(sourcePeople.accountOwner),
+    withAccount: new Set(sourcePeople.withAccount),
+    loginOwners: new Map(sourcePeople.loginOwners),
+  };
+  const hierarchy = sourceHierarchy && {
+    ...sourceHierarchy,
+    importedLevels: new Map(sourceHierarchy.importedLevels),
+  };
+  const openPairs = new Map(plan.openPairs);
+  const grantIds = [
+    ...new Set(
+      [...openPairs.values()].filter((grant) => grant.origin === "import").map((grant) => grant.id),
+    ),
+  ];
+  const storedDevices =
+    grantIds.length === 0
+      ? []
+      : await trx
+          .selectFrom("vpn_device")
+          .select(["grant_id", "public_key", "cert_serial", "cert_issuer"])
+          .where("grant_id", "in", grantIds)
+          .execute();
+  const deviceKeys = new Map<string, Set<string>>();
+  for (const device of storedDevices) {
+    const keys = deviceKeys.get(device.grant_id) ?? new Set<string>();
+    if (device.public_key !== null) keys.add(`key:${device.public_key}`);
+    if (device.cert_serial !== null) keys.add(`cert:${device.cert_issuer}:${device.cert_serial}`);
+    deviceKeys.set(device.grant_id, keys);
+  }
+  const grants: unknown[] = [];
+  const peopleCreated: unknown[] = [];
+  const links: unknown[] = [];
+  const candidates: unknown[] = [];
+  const deviceUpdates: unknown[] = [];
+  const modeChanges: unknown[] = [];
+  for (const access of plan.plans) {
+    if (access.row.reconcile_mode === "off")
+      modeChanges.push({ entitlementId: Number(access.row.id), from: "off", to: "observe" });
+    for (const member of access.toImport) {
+      const coveredMatch = hierarchy ? matchExistingPerson(member, people) : null;
+      if (
+        coveredMatch?.person.status !== "disabled" &&
+        isCovered(hierarchy, access, member, coveredMatch?.person.id)
+      )
+        continue;
+      if (member.orphanReason) continue;
+      const matched = matchExistingPerson(member, people);
+      let person: PersonRef;
+      if (matched) {
+        if (matched.person.status === "disabled") continue;
+        person = matched.person;
+        if (matched.kind !== "linked") {
+          links.push({
+            externalId: member.externalId,
+            accountId: member.accountId,
+            personId: person.id,
+          });
+          people.withAccount.add(person.id);
+          people.accountOwner.set(member.externalId, person.id);
+        }
+      } else {
+        if (member.email === null) continue;
+        const draft = draftPerson(member, member.email, rules, people);
+        if (draft.candidate)
+          candidates.push({
+            entitlementId: Number(access.row.id),
+            externalId: member.externalId,
+            candidate: draft.candidate,
+          });
+        if (draft.candidate && !createPossibleDuplicates) continue;
+        person = {
+          id: `new:${member.externalId}`,
+          login: draft.login,
+          kind: draft.kind,
+          status: "active",
+        };
+        peopleCreated.push({
+          id: person.id,
+          login: draft.login,
+          fullName: draft.fullName,
+          kind: draft.kind,
+          email: member.linkByEmail ? member.email : null,
+          title: member.title,
+          team: member.team,
+        });
+        links.push({
+          externalId: member.externalId,
+          accountId: member.accountId,
+          personId: person.id,
+        });
+        registerPerson(people, member, person, { login: draft.login, fullName: draft.fullName });
+      }
+      const pair = `${person.id}:${access.row.id}`;
+      const open = openPairs.get(pair);
+      const devices =
+        !open || open.origin === "import" ? snapshotDevices(access, rules, member) : undefined;
+      if (devices) devices.devices.sort(compareImportValue);
+      if (open) {
+        if (open.origin === "import" && devices) {
+          const known = deviceKeys.get(open.id) ?? new Set<string>();
+          const missing = devices.devices.filter(
+            (device) =>
+              !known.has(
+                device.protocol === "openvpn"
+                  ? `cert:${device.certIssuer}:${device.certSerial}`
+                  : `key:${device.publicKey}`,
+              ),
+          );
+          if (missing.length > 0)
+            deviceUpdates.push({ grantId: open.id, endpoint: devices.endpoint, devices: missing });
+        }
+        continue;
+      }
+      grants.push({
+        entitlementId: Number(access.row.id),
+        personId: person.id,
+        externalId: member.externalId,
+        accountId: member.accountId,
+        level: member.level,
+        termDays: access.term.perpetual ? null : (access.term.defaultDays ?? 0),
+        devices,
+      });
+      openPairs.set(pair, { id: `new:${pair}`, origin: "import" });
+      recordImportedLevel(hierarchy, access, member);
+    }
+  }
+  const sorted = (entries: unknown[]) => entries.sort(compareImportValue);
+  return {
+    grants: sorted(grants),
+    people: sorted(peopleCreated),
+    links: sorted(links),
+    candidates: sorted(candidates),
+    deviceUpdates: sorted(deviceUpdates),
+    modeChanges: sorted(modeChanges),
+  };
 }
 
 export async function applyMemberImportInTransaction(
@@ -948,7 +1110,7 @@ export async function applyMemberImportInTransaction(
   const { trx, audit: record, clock } = ctx;
   await lockSettings(trx);
   const now = clock.now();
-  const ids = [...new Set(entitlementIds)].sort((a, b) => a - b);
+  const ids = [...new Set(entitlementIds)];
   const previewAccesses = await loadAccesses(trx, ids, false);
   await trx
     .selectFrom("target_system")
@@ -1015,52 +1177,15 @@ export async function applyMemberImportInTransaction(
     (importPolicy === "own_account" && containsOwnAccount) ||
     (modeApproval && plan.plans.some((access) => access.row.reconcile_mode === "off"));
   if (approvedFingerprint !== undefined || needsApproval) {
-    const members = plan.plans.flatMap((access) => access.toImport);
-    const memberIds = new Set(members.map((member) => member.externalId));
-    const relevantPairs = (pairs: ReadonlyMap<string, unknown>) =>
-      new Map([...pairs].filter(([key]) => people.byId.has(key.split(":", 1)[0] ?? "")));
-    const relevantPeople = {
-      byEmail: people.byEmail,
-      byLogin: people.byLogin,
-      byId: people.byId,
-      accountOwner: new Map([...people.accountOwner].filter(([id]) => memberIds.has(id))),
-      withAccount: new Set([...people.withAccount].filter((id) => people.byId.has(id))),
-      drafts: members.flatMap((member) =>
-        !matchExistingPerson(member, people) && member.email !== null
-          ? [
-              {
-                externalId: member.externalId,
-                draft: draftPerson(member, member.email, rules, people),
-              },
-            ]
-          : [],
-      ),
-    };
-    const fingerprint = await importFingerprint({
-      ids,
-      plans: plan.plans,
-      accounts: new Map([...plan.accounts].filter(([id]) => memberIds.has(id))),
-      openPairs: relevantPairs(plan.openPairs),
-      people: relevantPeople,
-      hierarchy: hierarchy
-        ? {
-            existingLevels: relevantPairs(hierarchy.existingLevels),
-            importedLevels: hierarchy.importedLevels,
-          }
-        : null,
-      rules: {
-        connection: rules.connection,
-        forbiddenGroups: rules.forbiddenGroups,
-        excluded: rules.excluded,
-        service: rules.service,
-        legacy: rules.legacy,
-        external: rules.external,
-        linkedAccountsOnly: rules.linkedAccountsOnly,
-        materializeImportedGrants: rules.materializeImportedGrants,
-        derivedLogins: rules.derivedLogins,
-      },
-      createPossibleDuplicates: options.createPossibleDuplicates === true,
-    });
+    const outcome = await importOutcome(
+      trx,
+      plan,
+      people,
+      rules,
+      hierarchy,
+      options.createPossibleDuplicates === true,
+    );
+    const fingerprint = await importFingerprint(outcome);
     if (approvedFingerprint !== undefined && fingerprint !== approvedFingerprint) {
       throw new AppError("conflict", "Member import changed since it was requested", {
         reason: "stale_revision",
@@ -1073,7 +1198,9 @@ export async function applyMemberImportInTransaction(
         .where("kind", "=", "member_import")
         .where("status", "=", "pending")
         .where("system_id", "=", accesses.systemId)
-        .where(sql<boolean>`payload->'entitlementIds' = ${JSON.stringify(ids)}::jsonb`)
+        .where(
+          sql<boolean>`payload->'entitlementIds' @> ${JSON.stringify(ids)}::jsonb AND payload->'entitlementIds' <@ ${JSON.stringify(ids)}::jsonb`,
+        )
         .where(
           sql<boolean>`coalesce(payload->>'createPossibleDuplicates', 'false') = ${String(options.createPossibleDuplicates === true)}`,
         )
@@ -1083,37 +1210,6 @@ export async function applyMemberImportInTransaction(
         throw new AppError("conflict", "Member import already requested", {
           reason: "already_requested",
         });
-      const previewPeople: PeopleContext = {
-        byEmail: new Map(people.byEmail),
-        byLogin: new Map(people.byLogin),
-        byId: new Map(people.byId),
-        accountOwner: new Map(people.accountOwner),
-        withAccount: new Set(people.withAccount),
-        loginOwners: new Map(people.loginOwners),
-      };
-      const previewHierarchy = hierarchy && {
-        ...hierarchy,
-        importedLevels: new Map(hierarchy.importedLevels),
-      };
-      const confirmedHierarchy = hierarchy && {
-        ...hierarchy,
-        importedLevels: new Map(hierarchy.importedLevels),
-      };
-      const memberCount = plan.plans.reduce((sum, access) => {
-        const preview = previewAccess(
-          { ...access, orphans: [...access.orphans] },
-          plan.openPairs,
-          rules,
-          previewPeople,
-          previewHierarchy,
-          confirmedHierarchy,
-        );
-        return (
-          sum +
-          preview.count +
-          (options.createPossibleDuplicates === true ? preview.possibleDuplicates : 0)
-        );
-      }, 0);
       const pending = await createGovernanceRequest(ctx, admin, {
         kind: "member_import",
         systemId: accesses.systemId,
@@ -1122,11 +1218,13 @@ export async function applyMemberImportInTransaction(
           entitlementIds: ids,
           createPossibleDuplicates: options.createPossibleDuplicates === true,
           fingerprint,
+          plan: JSON.parse(JSON.stringify(outcome)) as Json,
         },
         summary: {
           system: accesses.systemCode,
+          systemName: accesses.systemName,
           entitlementIds: ids,
-          memberCount,
+          memberCount: outcome.grants.length,
           entitlements: accesses.rows.map((row) => ({
             id: Number(row.id),
             name: row.name,

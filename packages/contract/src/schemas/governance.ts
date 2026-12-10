@@ -10,7 +10,6 @@ import {
 export const governancePendingSchema = z.object({
   status: z.literal("pending"),
   requestId: positiveIdSchema,
-  saved: z.boolean().optional(),
 });
 export type GovernancePending = z.infer<typeof governancePendingSchema>;
 
@@ -25,6 +24,7 @@ export const governanceRequestSchema = z.object({
   summary: z.record(z.string(), z.unknown()),
   containsOwnAccount: z.boolean(),
   initiatedBy: positiveIdSchema,
+  initiatorName: z.string().min(1),
   decidedBy: positiveIdSchema.nullable(),
   decidedAt: isoDatetimeSchema.nullable(),
   decisionNote: z.string().nullable(),

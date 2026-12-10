@@ -69,6 +69,7 @@ interface ReconciliationFieldsProps {
   reconcileOffOnly: boolean;
   systemName: string;
   systemCeiling: ReconcileMode;
+  managedByDisabled?: boolean;
   onManagedByChange: (value: ManagedBy) => void;
   onModeChange: (value: ReconcileMode) => void;
 }
@@ -81,6 +82,7 @@ export function ReconciliationFields({
   reconcileOffOnly,
   systemName,
   systemCeiling,
+  managedByDisabled = false,
   onManagedByChange,
   onModeChange,
 }: ReconciliationFieldsProps) {
@@ -95,7 +97,7 @@ export function ReconciliationFields({
   return (
     <div className="col gap-ui-16">
       {leadsManagementEnabled || canSwitchToDopusk ? (
-        <div className="col gap-ui-8">
+        <fieldset disabled={managedByDisabled} className="col gap-ui-8 border-0 m-0 p-0">
           <span className="lab">{t("common.managedBy")}</span>
           {leadsManagementEnabled ? (
             <PillGroup
@@ -116,7 +118,7 @@ export function ReconciliationFields({
               }
             />
           )}
-        </div>
+        </fieldset>
       ) : null}
       <div className="col gap-ui-8">
         <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
