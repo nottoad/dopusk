@@ -1588,6 +1588,20 @@ systems:
     const requested = await applyMemberImport(db, ADMIN, [entitlementId], options);
     expect(requested).toHaveProperty("requestId");
     if (!("requestId" in requested)) throw new Error("Expected a pending request");
+    await db
+      .updateTable("entitlement")
+      .set({ revision: 2 })
+      .where("id", "=", String(entitlementId))
+      .execute();
+    await expect(applyMemberImport(db, ADMIN, [entitlementId], options)).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "already_requested" },
+    });
+    await db
+      .updateTable("entitlement")
+      .set({ revision: 1 })
+      .where("id", "=", String(entitlementId))
+      .execute();
     const grants = await db
       .selectFrom("access_grant")
       .select("id")
@@ -1626,6 +1640,15 @@ systems:
     await expect(
       decideGovernanceRequest(db, ADMIN, requested.requestId, "approve", {}, governance),
     ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+    const unrelated = await insertPerson(
+      "unrelated.governance",
+      "unrelated.governance@example.com",
+    );
+    await db
+      .updateTable("person")
+      .set({ full_name: "Unrelated renamed" })
+      .where("id", "=", unrelated.id)
+      .execute();
     expect(
       (await decideGovernanceRequest(db, reviewer, requested.requestId, "approve", {}, governance))
         .status,
@@ -1700,6 +1723,19 @@ systems:
       .where("id", "=", String(ownResult.requestId))
       .executeTakeFirstOrThrow();
     expect(ownPending.contains_own_account).toBe(true);
+    await db
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", String(ADMIN.personId))
+      .execute();
+    await expect(
+      decideGovernanceRequest(db, reviewer, ownResult.requestId, "approve", {}, governance),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+    await db
+      .updateTable("person")
+      .set({ status: "active", disabled_at: null })
+      .where("id", "=", String(ADMIN.personId))
+      .execute();
     await db
       .updateTable("entitlement")
       .set({ revision: 2 })

@@ -420,11 +420,26 @@ it("holds panel ceilings for approval and refuses a changed panel", async () => 
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "observe" },
+    { reconcileCeiling: "observe", name: "Saved immediately" },
     { clock },
   );
   expect(next).toHaveProperty("requestId");
   if (!("requestId" in next)) throw new Error("Expected a pending request");
+  expect(next.saved).toBe(true);
+  expect((await getPanelSystem(db, panel.id))?.name).toBe("Saved immediately");
+  expect((await getPanelSystem(db, panel.id))?.reconcileCeiling).toBe("off");
+  const savedAudit = await db
+    .selectFrom("audit_event")
+    .select("actor_id")
+    .where("action", "=", "panel_system.changed")
+    .orderBy("id", "desc")
+    .executeTakeFirstOrThrow();
+  expect(savedAudit.actor_id).toBe(String(admin.personId));
+  await db
+    .updateTable("target_system")
+    .set({ last_checked_at: clock.now(), last_check_ok: true })
+    .where("id", "=", String(panel.id))
+    .execute();
   expect(
     (await decideGovernanceRequest(db, reviewer, next.requestId, "approve", {}, governance)).status,
   ).toBe("approved");

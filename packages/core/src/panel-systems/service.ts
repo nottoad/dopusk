@@ -180,6 +180,11 @@ function snapshotOf(record: PanelSystemRecord) {
   };
 }
 
+function approvalSnapshotOf(record: PanelSystemRecord) {
+  const { lastCheckedAt: _checkedAt, lastCheckOk: _checkOk, ...snapshot } = snapshotOf(record);
+  return snapshot;
+}
+
 function toRecord(row: PanelRow): PanelSystemRecord {
   const connection = jsonObject(row.panel_connection_json, "connection");
   const refs = jsonObject(row.panel_secret_refs_json, "credential references");
@@ -576,7 +581,8 @@ export async function updatePanelSystemInTransaction(
   const current = await lockRecord(panel, id);
   if (
     approved &&
-    (expectedSnapshot === undefined || !sameJson(snapshotOf(current), expectedSnapshot))
+    expectedSnapshot !== undefined &&
+    !sameJson(approvalSnapshotOf(current), expectedSnapshot)
   ) {
     throw new AppError("conflict", "Governance request is stale", { reason: "stale_revision" });
   }
@@ -629,17 +635,42 @@ export async function updatePanelSystemInTransaction(
     reconcileCeiling !== current.reconcileCeiling &&
     (await readReconcileModeRequiresApproval(trx))
   ) {
-    return createGovernanceRequest(ctx, admin, {
+    const { reconcileCeiling: _ceiling, ...rest } = input;
+    const hasOtherChanges = Object.values(rest).some((value) => value !== undefined);
+    let approvalState = current;
+    if (hasOtherChanges) {
+      try {
+        const applied = await updatePanelSystemInTransaction(
+          ctx,
+          admin,
+          settings,
+          id,
+          rest,
+          options,
+          true,
+        );
+        if ("requestId" in applied.result)
+          throw new AppError("internal", "Unexpected pending change");
+        approvalState = applied.result;
+      } catch (error) {
+        if (!(error instanceof UnchangedPanelSystem)) throw error;
+      }
+    }
+    const pending = await createGovernanceRequest(ctx, admin, {
       kind: "system_ceiling",
       systemId: String(id),
       previousMode: current.reconcileCeiling,
       targetMode: reconcileCeiling,
       payload: {
-        input: toJson(JSON.parse(JSON.stringify(input))),
-        snapshot: toJson(snapshotOf(current)),
+        input: { reconcileCeiling },
+        snapshot: toJson(approvalSnapshotOf(approvalState)),
       },
-      summary: { code: current.code, name: current.name },
+      summary: { code: current.code, name: approvalState.name },
     });
+    return {
+      ...pending,
+      result: { ...pending.result, ...(hasOtherChanges ? { saved: true } : {}) },
+    };
   }
   await panel
     .updateTable("target_system")

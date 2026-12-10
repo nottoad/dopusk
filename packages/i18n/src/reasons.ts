@@ -193,6 +193,7 @@ export const WRITING_REASON_CODES = {
     "already_retired",
     "not_retired",
     "has_history",
+    "governance_pending",
     "apply_running",
     "already_resolved",
     "missing_not_acceptable",

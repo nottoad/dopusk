@@ -30,6 +30,7 @@ import {
   importMembersApplyMutationOptions,
   importMembersPreviewQueryOptions,
 } from "../../services";
+import { governanceErrorDisplay } from "../governance/errors";
 import { TableMeta } from "../lists/TableMeta";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
@@ -238,7 +239,7 @@ export function CatalogImportMembersStep({
         entitlementNames,
       });
     } catch (err) {
-      setDialogError(getErrorDisplay(err, locale).description);
+      setDialogError(governanceErrorDisplay(err, locale).description);
     }
   };
 

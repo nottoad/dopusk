@@ -227,6 +227,10 @@ export function getMockAdminCount(): number {
   return mockUsers.filter((u) => u.role === "admin").length;
 }
 
+export function getMockActiveAdminCount(): number {
+  return mockUsers.filter((u) => u.role === "admin" && !u.banned && u.person !== null).length;
+}
+
 function findUserIndex(id: string): number {
   return mockUsers.findIndex((u) => u.id === id);
 }

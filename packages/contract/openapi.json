@@ -6994,6 +6994,9 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "saved": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -41558,6 +41561,9 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "saved": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -50733,6 +50739,7 @@
                   "already_retired",
                   "not_retired",
                   "has_history",
+                  "governance_pending",
                   "apply_running",
                   "already_resolved",
                   "missing_not_acceptable",

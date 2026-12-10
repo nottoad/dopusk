@@ -36,18 +36,20 @@ afterAll(() => {
 });
 
 function renderSystems() {
+  const queryClient = createQueryClient({ retry: false });
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: ["/admin/systems"] }),
     context: { productName: "dopusk" },
   });
   render(
-    <QueryClientProvider client={createQueryClient({ retry: false })}>
+    <QueryClientProvider client={queryClient}>
       <I18nProvider initialLocale="en">
         <RouterProvider router={router} />
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 interface CheckStub {
@@ -248,7 +250,8 @@ describe("panel systems on the Systems screen", () => {
         return HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }), { status: 202 });
       }),
     );
-    renderSystems();
+    const queryClient = renderSystems();
+    queryClient.setQueryData(["governance", "pending"], { requests: [] });
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Off" }));
@@ -258,6 +261,7 @@ describe("panel systems on the Systems screen", () => {
     ).toBeDefined();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(checks).toBe(0);
+    expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
   });
 
   it("shows where each system comes from and keeps configuration systems on their guide", async () => {

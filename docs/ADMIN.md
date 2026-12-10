@@ -8,6 +8,8 @@ In **Settings → Governance**, require a second active administrator for reconc
 
 The pending list in Settings shows the target, mode change or import summary, and whether the request contains the requester's account. A different active administrator may approve or reject it; an administrator may cancel it. Approval rechecks the target and import plan: if either has changed, it refuses the request and leaves it pending. The requester can cancel it and submit a fresh request. The audit log records the requester, decision, target and before/after mode. Installation configuration still limits the effective reconciliation ceiling.
 
+The `own_account` policy recognizes only accounts already linked to the requester; use `all` to protect against self-grants through unlinked accounts. Creating an access item in `observe` or `off`, deleting and recreating an item, and disabling a panel system do not require governance approval. When an edit also changes other fields, those fields are saved immediately by the requester and only the mode or ceiling waits for approval. An access item cannot be deleted while its governance request is pending.
+
 An administrator can disable or weaken these settings without a second approval; the change takes effect immediately and is recorded in the audit log. Existing pending requests remain open and can still be approved, rejected or cancelled.
 
 ## Roles and access control

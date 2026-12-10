@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { governanceDecisionMutationOptions, governancePendingQueryOptions } from "../../services";
+import { governanceErrorDisplay } from "./errors";
 
 export function GovernanceApprovals({
   personId,
@@ -28,7 +29,9 @@ export function GovernanceApprovals({
           <Banner tone="err">{getErrorDisplay(query.error, locale).description}</Banner>
         ) : null}
         {decision.isError ? (
-          <Banner tone="err">{getErrorDisplay(decision.error, locale).description}</Banner>
+          <Banner tone="err">
+            {governanceErrorDisplay(decision.error, locale, true).description}
+          </Banner>
         ) : null}
         {query.isLoading ? <span>{t("common.loadingMore")}</span> : null}
         {query.data?.requests.length === 0 ? (
@@ -37,23 +40,52 @@ export function GovernanceApprovals({
         {query.data?.requests.map((item) => (
           <div className="stack" key={item.id}>
             <strong>
-              {item.kind === "member_import"
-                ? t("governance.pending.import")
-                : t("governance.pending.mode")}
+              {t(
+                item.kind === "member_import"
+                  ? "governance.pending.import"
+                  : item.kind === "reconcile_mode"
+                    ? "governance.pending.entitlement"
+                    : "governance.pending.system",
+              )}
             </strong>
+            {typeof item.summary.name === "string" ? <span>{item.summary.name}</span> : null}
+            {typeof item.summary.code === "string" ? (
+              <span className="sm mu">{item.summary.code}</span>
+            ) : null}
+            {typeof item.summary.system === "string" ? (
+              <span className="sm mu">{item.summary.system}</span>
+            ) : null}
+            {Array.isArray(item.summary.entitlements)
+              ? item.summary.entitlements.map((entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "id" in entry &&
+                  "name" in entry &&
+                  typeof entry.id === "number" &&
+                  typeof entry.name === "string" ? (
+                    <span className="sm mu" key={entry.id}>
+                      {entry.name}
+                    </span>
+                  ) : null,
+                )
+              : null}
             <span>
               {item.kind === "member_import"
                 ? t("governance.pending.summary", {
                     count:
                       typeof item.summary.memberCount === "number" ? item.summary.memberCount : 0,
                   })
-                : `${item.previousMode ?? ""} → ${item.targetMode ?? ""}`}
+                : `${item.previousMode ? t(`systems.mode.${item.previousMode}`) : ""} → ${item.targetMode ? t(`systems.mode.${item.targetMode}`) : ""}`}
             </span>
-            <span className="sm mu">
-              {t("governance.pending.scope", {
-                id: item.entitlementId ?? item.systemId ?? item.id,
-              })}
-            </span>
+            {typeof item.summary.name !== "string" &&
+            typeof item.summary.code !== "string" &&
+            typeof item.summary.system !== "string" ? (
+              <span className="sm mu">
+                {t("governance.pending.scope", {
+                  id: item.entitlementId ?? item.systemId ?? item.id,
+                })}
+              </span>
+            ) : null}
             {item.containsOwnAccount ? <span>{t("governance.pending.own")}</span> : null}
             <span className="sm mu">
               {t("governance.pending.initiator", { id: item.initiatedBy })}

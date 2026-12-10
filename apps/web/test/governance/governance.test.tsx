@@ -25,7 +25,7 @@ it("shows the change, prevents self-approval and sends another person's approval
       systemId: null,
       previousMode: "enforce",
       targetMode: "off",
-      summary: {},
+      summary: { name: "Finance", code: "finance" },
       containsOwnAccount: false,
       initiatedBy: 1,
       decidedBy: null,
@@ -43,6 +43,22 @@ it("shows the change, prevents self-approval and sends another person's approval
       targetMode: null,
       summary: { memberCount: 2 },
       containsOwnAccount: true,
+      initiatedBy: 2,
+      decidedBy: null,
+      decidedAt: null,
+      decisionNote: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: 3,
+      kind: "system_ceiling",
+      status: "pending",
+      entitlementId: null,
+      systemId: 7,
+      previousMode: "enforce",
+      targetMode: "off",
+      summary: { name: "Finance system", code: "finance-system" },
+      containsOwnAccount: false,
       initiatedBy: 2,
       decidedBy: null,
       decidedAt: null,
@@ -72,12 +88,35 @@ it("shows the change, prevents self-approval and sends another person's approval
       </I18nProvider>
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("enforce → off")).toBeDefined();
+  expect(await screen.findAllByText("Enforce → Off")).toHaveLength(2);
+  expect(screen.getByText("Access reconciliation mode")).toBeDefined();
+  expect(screen.getByText("System reconciliation ceiling")).toBeDefined();
+  expect(screen.getByText("Finance")).toBeDefined();
+  expect(screen.getByText("Finance system")).toBeDefined();
   expect(screen.getByText("Includes the requester’s account")).toBeDefined();
   const own = screen.getByText("Requested by person 1").closest<HTMLElement>(".stack");
-  const other = screen.getByText("Requested by person 2").closest<HTMLElement>(".stack");
+  const other = screen.getByText("Includes the requester’s account").closest<HTMLElement>(".stack");
   if (!own || !other) throw new Error("Missing request cards");
   expect(within(own).queryByRole("button", { name: "Approve" })).toBeNull();
   fireEvent.click(within(other).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(submitted).toEqual([2]));
+});
+
+it("uses governance-specific guidance for duplicate, decided and stale requests", async () => {
+  const { SUPPORTED_LOCALES, translate } = await import("@dopusk/i18n");
+  const { governanceErrorDisplay } = await import("../../src/features/governance/errors");
+  const { parseApiError } = await import("../../src/lib/errors");
+  for (const locale of SUPPORTED_LOCALES) {
+    for (const [reason, key] of [
+      ["already_requested", "governance.error.alreadyRequested"],
+      ["already_decided", "governance.error.alreadyDecided"],
+      ["stale_revision", "governance.error.stale"],
+    ] as const) {
+      const error = parseApiError(
+        { code: "conflict", message: "conflict", details: { reason } },
+        409,
+      );
+      expect(governanceErrorDisplay(error, locale, true).description).toBe(translate(locale, key));
+    }
+  }
 });

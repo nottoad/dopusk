@@ -107,6 +107,7 @@ export const REJECTION_REASONS = [
   "already_retired",
   "not_retired",
   "has_history",
+  "governance_pending",
   "apply_running",
   "already_resolved",
   "missing_not_acceptable",

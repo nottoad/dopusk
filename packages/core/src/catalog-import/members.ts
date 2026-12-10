@@ -948,7 +948,7 @@ export async function applyMemberImportInTransaction(
   const { trx, audit: record, clock } = ctx;
   await lockSettings(trx);
   const now = clock.now();
-  const ids = [...new Set(entitlementIds)];
+  const ids = [...new Set(entitlementIds)].sort((a, b) => a - b);
   const previewAccesses = await loadAccesses(trx, ids, false);
   await trx
     .selectFrom("target_system")
@@ -1015,14 +1015,38 @@ export async function applyMemberImportInTransaction(
     (importPolicy === "own_account" && containsOwnAccount) ||
     (modeApproval && plan.plans.some((access) => access.row.reconcile_mode === "off"));
   if (approvedFingerprint !== undefined || needsApproval) {
+    const members = plan.plans.flatMap((access) => access.toImport);
+    const memberIds = new Set(members.map((member) => member.externalId));
+    const relevantPairs = (pairs: ReadonlyMap<string, unknown>) =>
+      new Map([...pairs].filter(([key]) => people.byId.has(key.split(":", 1)[0] ?? "")));
+    const relevantPeople = {
+      byEmail: people.byEmail,
+      byLogin: people.byLogin,
+      byId: people.byId,
+      accountOwner: new Map([...people.accountOwner].filter(([id]) => memberIds.has(id))),
+      withAccount: new Set([...people.withAccount].filter((id) => people.byId.has(id))),
+      drafts: members.flatMap((member) =>
+        !matchExistingPerson(member, people) && member.email !== null
+          ? [
+              {
+                externalId: member.externalId,
+                draft: draftPerson(member, member.email, rules, people),
+              },
+            ]
+          : [],
+      ),
+    };
     const fingerprint = await importFingerprint({
       ids,
       plans: plan.plans,
-      accounts: plan.accounts,
-      openPairs: plan.openPairs,
-      people,
+      accounts: new Map([...plan.accounts].filter(([id]) => memberIds.has(id))),
+      openPairs: relevantPairs(plan.openPairs),
+      people: relevantPeople,
       hierarchy: hierarchy
-        ? { existingLevels: hierarchy.existingLevels, importedLevels: hierarchy.importedLevels }
+        ? {
+            existingLevels: relevantPairs(hierarchy.existingLevels),
+            importedLevels: hierarchy.importedLevels,
+          }
         : null,
       rules: {
         connection: rules.connection,
@@ -1043,6 +1067,53 @@ export async function applyMemberImportInTransaction(
       });
     }
     if (approvedFingerprint === undefined) {
+      const existing = await trx
+        .selectFrom("governance_request")
+        .select("id")
+        .where("kind", "=", "member_import")
+        .where("status", "=", "pending")
+        .where("system_id", "=", accesses.systemId)
+        .where(sql<boolean>`payload->'entitlementIds' = ${JSON.stringify(ids)}::jsonb`)
+        .where(
+          sql<boolean>`coalesce(payload->>'createPossibleDuplicates', 'false') = ${String(options.createPossibleDuplicates === true)}`,
+        )
+        .limit(1)
+        .executeTakeFirst();
+      if (existing)
+        throw new AppError("conflict", "Member import already requested", {
+          reason: "already_requested",
+        });
+      const previewPeople: PeopleContext = {
+        byEmail: new Map(people.byEmail),
+        byLogin: new Map(people.byLogin),
+        byId: new Map(people.byId),
+        accountOwner: new Map(people.accountOwner),
+        withAccount: new Set(people.withAccount),
+        loginOwners: new Map(people.loginOwners),
+      };
+      const previewHierarchy = hierarchy && {
+        ...hierarchy,
+        importedLevels: new Map(hierarchy.importedLevels),
+      };
+      const confirmedHierarchy = hierarchy && {
+        ...hierarchy,
+        importedLevels: new Map(hierarchy.importedLevels),
+      };
+      const memberCount = plan.plans.reduce((sum, access) => {
+        const preview = previewAccess(
+          { ...access, orphans: [...access.orphans] },
+          plan.openPairs,
+          rules,
+          previewPeople,
+          previewHierarchy,
+          confirmedHierarchy,
+        );
+        return (
+          sum +
+          preview.count +
+          (options.createPossibleDuplicates === true ? preview.possibleDuplicates : 0)
+        );
+      }, 0);
       const pending = await createGovernanceRequest(ctx, admin, {
         kind: "member_import",
         systemId: accesses.systemId,
@@ -1055,7 +1126,12 @@ export async function applyMemberImportInTransaction(
         summary: {
           system: accesses.systemCode,
           entitlementIds: ids,
-          memberCount: plan.plans.reduce((sum, access) => sum + access.toImport.length, 0),
+          memberCount,
+          entitlements: accesses.rows.map((row) => ({
+            id: Number(row.id),
+            name: row.name,
+            code: row.code,
+          })),
         },
       });
       return {

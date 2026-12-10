@@ -36,9 +36,11 @@ import {
   createPanelSystemMutationOptions,
   disablePanelSystemMutationOptions,
   enablePanelSystemMutationOptions,
+  governanceKeys,
   panelSystemKeys,
   updatePanelSystemMutationOptions,
 } from "../../services";
+import { governanceErrorDisplay } from "../governance/errors";
 import { connectionCheckPollFailure } from "../snapshot/ConnectionCheckStatus";
 import { type JobFailure, useJobFailureText } from "../tasks/jobFailure";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -272,7 +274,10 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
         if ("requestId" in result) {
-          toast.showSuccess(t("governance.pending.submitted"));
+          toast.showSuccess(
+            t(result.saved ? "governance.pending.submittedSaved" : "governance.pending.submitted"),
+          );
+          await queryClient.invalidateQueries({ queryKey: governanceKeys.pending });
           refreshList();
           onClose();
           return;
@@ -330,7 +335,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           : ("upcoming" as const),
   }));
   const modeLabel = t(values.ceiling === "off" ? "systems.mode.off" : "systems.mode.observe");
-  const errorText = error === null ? undefined : getErrorDisplay(error, locale).description;
+  const errorText = error === null ? undefined : governanceErrorDisplay(error, locale).description;
   // Only a finished check names the status of the file written above; a status kept from an earlier
   // check may belong to another name.
   const secrets =

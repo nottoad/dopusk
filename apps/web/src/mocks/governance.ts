@@ -1,0 +1,342 @@
+import type { GovernanceRequest, ReconcileMode } from "@dopusk/contract";
+import {
+  type ContractMockController,
+  createErrorEnvelope,
+  MOCK_NOW,
+} from "@dopusk/contract/testing";
+import { getResponse, HttpResponse, http } from "msw";
+import { getDevAdminSettings } from "./adminHandlers";
+import type { CatalogAdminMockController } from "./catalogAdmin";
+import { getMockScenario } from "./controller";
+import { getMockActor } from "./sessionHandlers";
+
+type MockActor = ReturnType<typeof getMockActor>;
+type Pending = {
+  request: GovernanceRequest;
+  apply: () => Promise<Response | undefined>;
+  busy: boolean;
+  fingerprint?: string;
+};
+
+function failure(
+  code: "conflict" | "forbidden" | "not_found",
+  reason?: Parameters<typeof createErrorEnvelope>[2],
+) {
+  return HttpResponse.json(createErrorEnvelope(code, {}, reason), {
+    status: code === "conflict" ? 409 : code === "forbidden" ? 403 : 404,
+  });
+}
+
+function jsonRequest(url: string, method: string, body?: unknown) {
+  return new Request(url, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  });
+}
+
+export function createGovernanceMockHandlers(
+  catalog: CatalogAdminMockController,
+  fallback: ContractMockController["handlerMap"],
+  actor: () => MockActor = getMockActor,
+) {
+  const requests = new Map<number, Pending>();
+  let nextId = 1;
+  const currentActor = () => actor();
+  const denied = () =>
+    currentActor().role !== "admin" ? failure("forbidden", "admin_required") : undefined;
+  const add = (
+    request: Omit<
+      GovernanceRequest,
+      "id" | "status" | "initiatedBy" | "decidedBy" | "decidedAt" | "decisionNote" | "createdAt"
+    >,
+    apply: Pending["apply"],
+    fingerprint?: string,
+  ) => {
+    const id = nextId++;
+    requests.set(id, {
+      request: {
+        ...request,
+        id,
+        status: "pending",
+        initiatedBy: currentActor().person.id,
+        decidedBy: null,
+        decidedAt: null,
+        decisionNote: null,
+        createdAt: MOCK_NOW,
+      },
+      apply,
+      busy: false,
+      fingerprint,
+    });
+    return id;
+  };
+  const existing = (kind: GovernanceRequest["kind"], id: number | null) =>
+    [...requests.values()].some(
+      ({ request }) =>
+        request.status === "pending" &&
+        request.kind === kind &&
+        (request.entitlementId === id || request.systemId === id),
+    );
+  const panelRead = async (id: number) => {
+    const response = await getResponse(
+      [fallback["adminPanelSystems.get"]],
+      jsonRequest(`http://localhost/api/admin/panel-systems/${id}`, "GET"),
+    );
+    if (!response?.ok) return undefined;
+    return (await response.json()) as {
+      id: number;
+      code: string;
+      name: string;
+      reconcileCeiling: ReconcileMode;
+      connection: unknown;
+      scope: unknown;
+      credentialRefs: unknown;
+      status: string;
+    };
+  };
+  const panelSnapshot = (panel: NonNullable<Awaited<ReturnType<typeof panelRead>>>) =>
+    JSON.stringify([
+      panel.name,
+      panel.reconcileCeiling,
+      panel.connection,
+      panel.scope,
+      panel.credentialRefs,
+      panel.status,
+    ]);
+
+  return [
+    http.get(
+      "*/api/admin/governance",
+      () =>
+        denied() ??
+        HttpResponse.json({
+          requests: [...requests.values()]
+            .map(({ request }) => request)
+            .filter((request) => request.status === "pending"),
+        }),
+    ),
+    http.post("*/api/admin/governance/:id/:action", async ({ params, request }) => {
+      const forbidden = denied();
+      if (forbidden) return forbidden;
+      const entry = requests.get(Number(params.id));
+      if (!entry) return failure("not_found");
+      if (entry.request.status !== "pending" || entry.busy)
+        return failure("conflict", "already_decided");
+      const action = String(params.action);
+      if (action !== "approve" && action !== "reject" && action !== "cancel")
+        return failure("not_found");
+      if (action !== "cancel" && entry.request.initiatedBy === currentActor().person.id)
+        return failure("forbidden", "own_account");
+      entry.busy = true;
+      try {
+        if (action === "approve") {
+          const response = await entry.apply();
+          if (!response?.ok) return response ?? failure("conflict", "stale_revision");
+        }
+        const body = (await request.json().catch(() => ({}))) as { note?: string };
+        entry.request = {
+          ...entry.request,
+          status:
+            action === "approve" ? "approved" : action === "reject" ? "rejected" : "cancelled",
+          decidedBy: currentActor().person.id,
+          decidedAt: MOCK_NOW,
+          decisionNote: body.note ?? null,
+        };
+        return HttpResponse.json(entry.request);
+      } finally {
+        entry.busy = false;
+      }
+    }),
+    http.patch("*/api/admin/entitlements/:id", async ({ params, request }) => {
+      if (
+        getMockScenario() !== "default" ||
+        !getDevAdminSettings().settings.reconcileModeRequiresApproval
+      )
+        return undefined;
+      const forbidden = denied();
+      if (forbidden) return forbidden;
+      const id = Number(params.id);
+      const current = catalog.getEntitlement(id);
+      if (!current) return undefined;
+      const body = (await request
+        .clone()
+        .json()
+        .catch(() => ({}))) as Record<string, unknown>;
+      const mode = body.reconcileMode;
+      if (
+        (mode !== "off" && mode !== "observe" && mode !== "enforce") ||
+        mode === current.reconcileMode
+      )
+        return undefined;
+      if (body.revision !== current.revision) return failure("conflict", "stale_revision");
+      if (existing("reconcile_mode", id)) return failure("conflict", "already_requested");
+      const { reconcileMode: _mode, ...rest } = body;
+      const saved = Object.keys(rest).some((key) => key !== "revision" && key !== "confirm");
+      if (saved) {
+        const response = await getResponse(
+          catalog.handlers,
+          jsonRequest(request.url, "PATCH", rest),
+        );
+        if (!response?.ok) return response;
+      }
+      const after = catalog.getEntitlement(id);
+      if (!after) return failure("not_found");
+      const expectedRevision = after.revision;
+      const requestId = add(
+        {
+          kind: "reconcile_mode",
+          entitlementId: id,
+          systemId: null,
+          previousMode: current.reconcileMode,
+          targetMode: mode,
+          summary: { name: after.name, code: after.code, system: after.system.code },
+          containsOwnAccount: false,
+        },
+        async () => {
+          if (catalog.getEntitlement(id)?.revision !== expectedRevision)
+            return failure("conflict", "stale_revision");
+          return getResponse(
+            catalog.handlers,
+            jsonRequest(request.url, "PATCH", { revision: expectedRevision, reconcileMode: mode }),
+          );
+        },
+      );
+      return HttpResponse.json({ status: "pending", requestId, ...(saved ? { saved: true } : {}) });
+    }),
+    http.patch("*/api/admin/panel-systems/:id", async ({ params, request }) => {
+      if (
+        getMockScenario() !== "default" ||
+        !getDevAdminSettings().settings.reconcileModeRequiresApproval
+      )
+        return undefined;
+      const forbidden = denied();
+      if (forbidden) return forbidden;
+      const id = Number(params.id);
+      const current = await panelRead(id);
+      if (!current) return undefined;
+      const body = (await request
+        .clone()
+        .json()
+        .catch(() => ({}))) as Record<string, unknown>;
+      const mode = body.reconcileCeiling;
+      if ((mode !== "off" && mode !== "observe") || mode === current.reconcileCeiling)
+        return undefined;
+      if (existing("system_ceiling", id)) return failure("conflict", "already_requested");
+      const { reconcileCeiling: _mode, ...rest } = body;
+      const saved = Object.keys(rest).length > 0;
+      if (saved) {
+        const response = await getResponse(
+          [fallback["adminPanelSystems.update"]],
+          jsonRequest(request.url, "PATCH", rest),
+        );
+        if (!response?.ok) return response;
+      }
+      const after = await panelRead(id);
+      if (!after) return failure("not_found");
+      const snapshot = panelSnapshot(after);
+      const requestId = add(
+        {
+          kind: "system_ceiling",
+          entitlementId: null,
+          systemId: id,
+          previousMode: current.reconcileCeiling,
+          targetMode: mode,
+          summary: { code: after.code, name: after.name },
+          containsOwnAccount: false,
+        },
+        async () => {
+          const latest = await panelRead(id);
+          if (!latest || panelSnapshot(latest) !== snapshot)
+            return failure("conflict", "stale_revision");
+          return getResponse(
+            [fallback["adminPanelSystems.update"]],
+            jsonRequest(request.url, "PATCH", { reconcileCeiling: mode }),
+          );
+        },
+      );
+      return HttpResponse.json({ status: "pending", requestId, ...(saved ? { saved: true } : {}) });
+    }),
+    http.post("*/api/admin/catalog/import/members/apply", async ({ request }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const forbidden = denied();
+      if (forbidden) return forbidden;
+      const settings = getDevAdminSettings().settings;
+      const body = (await request
+        .clone()
+        .json()
+        .catch(() => ({}))) as { entitlementIds?: number[]; createPossibleDuplicates?: boolean };
+      const ids = body.entitlementIds ?? [];
+      const entries = ids
+        .map((id) => catalog.getEntitlement(id))
+        .filter((item) => item !== undefined);
+      // The demo membership fixture for access 10 includes the signed-in person.
+      const containsOwnAccount = ids.includes(10) && currentActor().person.id === 1;
+      if (
+        !(
+          settings.memberImportApproval === "all" ||
+          (settings.memberImportApproval === "own_account" && containsOwnAccount) ||
+          (settings.reconcileModeRequiresApproval &&
+            entries.some((item) => item.reconcileMode === "off"))
+        )
+      )
+        return undefined;
+      const url = new URL("/api/admin/catalog/import/members/preview", request.url);
+      for (const id of ids) url.searchParams.append("entitlement", String(id));
+      const preview = await getResponse(catalog.handlers, jsonRequest(url.toString(), "GET"));
+      if (!preview?.ok) return preview;
+      const report = (await preview.json()) as {
+        grants: { count: number; possibleDuplicates?: number }[];
+      };
+      const fingerprint = JSON.stringify({
+        ids: [...ids].sort((a, b) => a - b),
+        createPossibleDuplicates: body.createPossibleDuplicates === true,
+      });
+      if (
+        [...requests.values()].some(
+          ({ request: item, fingerprint: prior }) =>
+            item.kind === "member_import" && item.status === "pending" && prior === fingerprint,
+        )
+      )
+        return failure("conflict", "already_requested");
+      const requestId = add(
+        {
+          kind: "member_import",
+          entitlementId: null,
+          systemId: null,
+          previousMode: null,
+          targetMode: null,
+          summary: {
+            system: entries[0]?.system.code ?? "",
+            entitlementIds: ids,
+            entitlements: entries.map((item) => ({
+              id: item.id,
+              name: item.name,
+              code: item.code,
+            })),
+            memberCount: report.grants.reduce(
+              (sum, grant) =>
+                sum +
+                grant.count +
+                (body.createPossibleDuplicates ? (grant.possibleDuplicates ?? 0) : 0),
+              0,
+            ),
+          },
+          containsOwnAccount,
+        },
+        async () => getResponse(catalog.handlers, jsonRequest(request.url, "POST", body)),
+        fingerprint,
+      );
+      return HttpResponse.json({
+        status: "pending",
+        requestId,
+        created: 0,
+        skipped: 0,
+        byEntitlement: [],
+        orphans: [],
+        emptyEntitlements: [],
+      });
+    }),
+  ];
+}

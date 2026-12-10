@@ -10,6 +10,7 @@ import {
 export const governancePendingSchema = z.object({
   status: z.literal("pending"),
   requestId: positiveIdSchema,
+  saved: z.boolean().optional(),
 });
 export type GovernancePending = z.infer<typeof governancePendingSchema>;
 

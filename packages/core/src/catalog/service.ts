@@ -667,15 +667,30 @@ export async function updateEntitlementInTransaction(
     reconcileMode !== asReconcileMode(current.reconcile_mode) &&
     (await readReconcileModeRequiresApproval(trx))
   ) {
-    return createGovernanceRequest(ctx, admin, {
+    const { reconcileMode: _mode, ...rest } = input;
+    const hasOtherChanges = Object.entries(rest).some(
+      ([key, value]) => key !== "revision" && key !== "confirm" && value !== undefined,
+    );
+    let revision = current.revision;
+    if (hasOtherChanges) {
+      const applied = await updateEntitlementInTransaction(ctx, admin, id, rest, options, true);
+      if ("requestId" in applied.result)
+        throw new AppError("internal", "Unexpected pending change");
+      revision = applied.result.revision;
+    }
+    const pending = await createGovernanceRequest(ctx, admin, {
       kind: "reconcile_mode",
       entitlementId: current.id,
       previousMode: asReconcileMode(current.reconcile_mode),
       targetMode: reconcileMode,
-      expectedRevision: current.revision,
-      payload: { input: JSON.parse(JSON.stringify(input)) as Json },
-      summary: { code: current.code, system: system.code },
+      expectedRevision: revision,
+      payload: { input: { revision, reconcileMode } },
+      summary: { code: current.code, name: input.name ?? current.name, system: system.code },
     });
+    return {
+      ...pending,
+      result: { ...pending.result, ...(hasOtherChanges ? { saved: true } : {}) },
+    };
   }
 
   let updated: EntitlementRow;
@@ -892,6 +907,7 @@ export async function deleteEntitlement(
 ): Promise<DeleteEntitlementResponse> {
   const admin = requireAdmin(actor);
   return auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit: record }) => {
+    await lockSettings(trx);
     const current = await lockEntitlement(trx, id);
     const system = await loadSystem(trx, current.system_id);
 
@@ -921,6 +937,20 @@ export async function deleteEntitlement(
         reason: "has_history",
       });
     }
+
+    const pending = await trx
+      .selectFrom("governance_request")
+      .select("id")
+      .where("entitlement_id", "=", current.id)
+      .where("status", "=", "pending")
+      .limit(1)
+      .executeTakeFirst();
+    if (pending) {
+      throw new AppError("conflict", "Entitlement has a pending governance request", {
+        reason: "governance_pending",
+      });
+    }
+    await trx.deleteFrom("governance_request").where("entitlement_id", "=", current.id).execute();
 
     const tasks = await trx
       .selectFrom("outbox_task")

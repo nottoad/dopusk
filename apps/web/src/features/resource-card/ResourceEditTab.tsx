@@ -89,6 +89,7 @@ import {
   splitSshPrincipal,
   sshCatalogFieldsSchema,
 } from "../catalog-admin/sshCatalogModel";
+import { governanceErrorDisplay } from "../governance/errors";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -451,8 +452,18 @@ export function ResourceEditTab({
 
       if ("requestId" in updated) {
         toast.showSuccess(
-          t(ownersDirty ? "governance.pending.submittedOwners" : "governance.pending.submitted"),
+          t(
+            ownersDirty
+              ? updated.saved
+                ? "governance.pending.submittedSavedOwners"
+                : "governance.pending.submittedOwners"
+              : updated.saved
+                ? "governance.pending.submittedSaved"
+                : "governance.pending.submitted",
+          ),
         );
+        forceResetRef.current = true;
+        await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
         return;
       }
@@ -496,7 +507,7 @@ export function ResourceEditTab({
         }
       }
 
-      const display = getErrorDisplay(err, locale);
+      const display = governanceErrorDisplay(err, locale);
       setConflictError(false);
       if (Object.keys(display.fieldErrors).length > 0) {
         const mapped: Record<string, string> = {};

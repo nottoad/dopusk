@@ -22,6 +22,7 @@ import {
 import { HttpResponse, http } from "msw";
 import { getMockScenario } from "./controller";
 import { getMockPersonById } from "./people";
+import { getMockActiveAdminCount } from "./users";
 
 const MOCK_PEOPLE: readonly PersonDirectoryItem[] = [
   createPersonDirectoryItem(),
@@ -278,6 +279,16 @@ export const createAdminSettingsDevHandlers = (getLeadsItemCount: () => number) 
           { status: 409 },
         );
       }
+    }
+    const rank = { off: 0, own_account: 1, all: 2 } as const;
+    const modeEnabled =
+      body.settings?.reconcileModeRequiresApproval === true &&
+      !devSettingsState.settings.reconcileModeRequiresApproval;
+    const policy = body.settings?.memberImportApproval;
+    const tightened =
+      policy !== undefined && rank[policy] > rank[devSettingsState.settings.memberImportApproval];
+    if ((modeEnabled || tightened) && getMockActiveAdminCount() < 2) {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "last_admin"), { status: 409 });
     }
     const nextSettings = mergeSettings(devSettingsState.settings, body.settings ?? {});
     const nextRevision = devSettingsState.revision + 1;

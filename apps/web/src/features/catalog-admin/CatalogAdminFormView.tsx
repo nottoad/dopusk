@@ -60,6 +60,7 @@ import {
 } from "../../services";
 import { isDirectOwner } from "../catalog/owners";
 import { getConnectorActionHint } from "../drift/driftHelpers";
+import { governanceErrorDisplay } from "../governance/errors";
 import { BlockErrorState, NoAccessState, NotFoundState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -568,8 +569,17 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
       if ("requestId" in updated) {
         toast.showSuccess(
-          t(ownersDirty ? "governance.pending.submittedOwners" : "governance.pending.submitted"),
+          t(
+            ownersDirty
+              ? updated.saved
+                ? "governance.pending.submittedSavedOwners"
+                : "governance.pending.submittedOwners"
+              : updated.saved
+                ? "governance.pending.submittedSaved"
+                : "governance.pending.submitted",
+          ),
         );
+        await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
         await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
         return;
       }
@@ -606,7 +616,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
         }
       }
 
-      const display = getErrorDisplay(err, locale);
+      const display = governanceErrorDisplay(err, locale);
       if (Object.keys(display.fieldErrors).length > 0) {
         const mapped: Record<string, string> = {};
         for (const [k, v] of Object.entries(display.fieldErrors)) {

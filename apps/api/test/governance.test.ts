@@ -183,7 +183,161 @@ it("requires a different active admin through the HTTP routes", async () => {
   ).toBe("observe");
 });
 
+it("blocks deletion only while a governance request is pending", async () => {
+  const system = await db
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", "keycloak")
+    .executeTakeFirstOrThrow();
+  for (const decision of ["cancel", "reject", "approve"] as const) {
+    const item = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: `delete-${decision}`,
+        name: decision,
+        reconcile_mode: "off",
+        external_ref: { object: `/delete-${decision}` },
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const response = await call("first", "PATCH", `/api/admin/entitlements/${item.id}`, {
+      revision: 1,
+      reconcileMode: "observe",
+    });
+    const pending = (await response.json()) as { requestId: number };
+    expect(response.status).toBe(200);
+    const blocked = await call("first", "DELETE", `/api/admin/entitlements/${item.id}`);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ details: { reason: "governance_pending" } });
+    expect(
+      (
+        await call(
+          decision === "cancel" ? "first" : "second",
+          "POST",
+          `/api/admin/governance/${pending.requestId}/${decision}`,
+          {},
+        )
+      ).status,
+    ).toBe(200);
+    expect((await call("first", "DELETE", `/api/admin/entitlements/${item.id}`)).status).toBe(200);
+  }
+});
+
+it("saves non-mode fields by the initiator and defers only the mode", async () => {
+  const system = await db
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", "keycloak")
+    .executeTakeFirstOrThrow();
+  const item = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "mixed-change",
+      name: "Before",
+      reconcile_mode: "off",
+      external_ref: { object: "/mixed-change" },
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const response = await call("first", "PATCH", `/api/admin/entitlements/${item.id}`, {
+    revision: 1,
+    reconcileMode: "observe",
+    name: "After",
+  });
+  expect(response.status).toBe(200);
+  const pending = (await response.json()) as { requestId: number; saved: boolean };
+  expect(pending.saved).toBe(true);
+  expect(
+    await db
+      .selectFrom("entitlement")
+      .select(["name", "reconcile_mode"])
+      .where("id", "=", item.id)
+      .executeTakeFirstOrThrow(),
+  ).toEqual({ name: "After", reconcile_mode: "off" });
+  const saved = await db
+    .selectFrom("audit_event")
+    .select("actor_id")
+    .where("action", "=", "catalog.changed")
+    .where("object_id", "=", item.id)
+    .orderBy("id", "desc")
+    .executeTakeFirstOrThrow();
+  expect(saved.actor_id).toBe(String(actors.first?.kind === "user" ? actors.first.personId : 1));
+  expect(
+    (await call("second", "POST", `/api/admin/governance/${pending.requestId}/approve`, {})).status,
+  ).toBe(200);
+  expect(
+    await db
+      .selectFrom("entitlement")
+      .select(["name", "reconcile_mode"])
+      .where("id", "=", item.id)
+      .executeTakeFirstOrThrow(),
+  ).toEqual({ name: "After", reconcile_mode: "observe" });
+});
+
+it("keeps mode approval on when its stored setting is invalid", async () => {
+  const system = await db
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", "keycloak")
+    .executeTakeFirstOrThrow();
+  const item = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "invalid-setting",
+      name: "Invalid setting",
+      reconcile_mode: "off",
+      external_ref: { object: "/invalid-setting" },
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await db
+    .insertInto("setting")
+    .values({
+      key: "reconcileModeRequiresApproval",
+      value: JSON.stringify("invalid"),
+      revision: 1,
+      updated_by: String(actors.first?.kind === "user" ? actors.first.personId : 1),
+      updated_at: clock.now(),
+    })
+    .onConflict((oc) => oc.column("key").doUpdateSet({ value: JSON.stringify("invalid") }))
+    .execute();
+  const response = await call("first", "PATCH", `/api/admin/entitlements/${item.id}`, {
+    revision: 1,
+    reconcileMode: "observe",
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: "pending" });
+  expect(
+    (
+      await db
+        .selectFrom("entitlement")
+        .select("reconcile_mode")
+        .where("id", "=", item.id)
+        .executeTakeFirstOrThrow()
+    ).reconcile_mode,
+  ).toBe("off");
+  await db
+    .updateTable("setting")
+    .set({ value: JSON.stringify(true) })
+    .where("key", "=", "reconcileModeRequiresApproval")
+    .execute();
+});
+
 it("returns a pending JSON response even for CSV and applies an approved member import", async () => {
+  const initialSettings = (await (await call("first", "GET", "/api/admin/settings")).json()) as {
+    revision: number;
+  };
+  expect(
+    (
+      await call("first", "PUT", "/api/admin/settings", {
+        revision: initialSettings.revision,
+        settings: { reconcileModeRequiresApproval: true, memberImportApproval: "off" },
+      })
+    ).status,
+  ).toBe(200);
   const system = await db
     .selectFrom("target_system")
     .select("id")
@@ -195,8 +349,18 @@ it("returns a pending JSON response even for CSV and applies an approved member 
       system_id: system.id,
       code: "governance-members",
       name: "Members",
-      reconcile_mode: "observe",
+      reconcile_mode: "off",
       external_ref: { object: "/governance-members" },
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const disabled = await db
+    .insertInto("person")
+    .values({
+      login: "disabled-member",
+      full_name: "Disabled member",
+      status: "disabled",
+      disabled_at: clock.now(),
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -213,11 +377,60 @@ it("returns a pending JSON response even for CSV and applies an approved member 
         name: "member-one",
         attrs: { login: "member-one", email: "member.one@example.com", emailVerified: true },
       },
+      {
+        kind: "account",
+        externalId: "disabled-member",
+        name: "disabled-member",
+        attrs: {
+          login: "disabled-member",
+          email: "disabled.member@example.com",
+          emailVerified: true,
+        },
+      },
     ],
     membersByGroup: new Map([
-      ["/governance-members", [{ account: { externalId: "member-one" }, attrs: {} }]],
+      [
+        "/governance-members",
+        [
+          { account: { externalId: "member-one" }, attrs: {} },
+          { account: { externalId: "disabled-member" }, attrs: {} },
+        ],
+      ],
     ]),
   });
+  await db
+    .updateTable("external_account")
+    .set({ person_id: disabled.id })
+    .where("system_id", "=", system.id)
+    .where("external_id", "=", "disabled-member")
+    .execute();
+  const modePendingResponse = await call(
+    "first",
+    "POST",
+    "/api/admin/catalog/import/members/apply",
+    { entitlementIds: [Number(item.id)] },
+  );
+  const modePending = (await modePendingResponse.json()) as { status: string; requestId: number };
+  expect(modePending.status).toBe("pending");
+  const waiting = (await (await call("second", "GET", "/api/admin/governance")).json()) as {
+    requests: { id: number; summary: { memberCount: number } }[];
+  };
+  expect(
+    waiting.requests.find((row) => row.id === modePending.requestId)?.summary.memberCount,
+  ).toBe(1);
+  expect(
+    (
+      await db
+        .selectFrom("entitlement")
+        .select("reconcile_mode")
+        .where("id", "=", item.id)
+        .executeTakeFirstOrThrow()
+    ).reconcile_mode,
+  ).toBe("off");
+  expect(
+    (await call("first", "POST", `/api/admin/governance/${modePending.requestId}/cancel`, {}))
+      .status,
+  ).toBe(200);
   const settings = (await (await call("first", "GET", "/api/admin/settings")).json()) as {
     revision: number;
   };

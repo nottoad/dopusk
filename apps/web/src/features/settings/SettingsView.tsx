@@ -1482,6 +1482,7 @@ export function SettingsView() {
         </form>
 
         <aside className="stack">
+          <GovernanceApprovals personId={meQuery.data?.person.id} enabled={isAdmin} />
           <Panel>
             <PanelHeader title={t("settings.config.title")} />
             <PanelBody pad>

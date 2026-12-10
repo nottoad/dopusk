@@ -352,8 +352,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `last_group_owner` | This is the only owner of the top-level group: add another owner in GitLab first | Level change, revocation, extension |
 | `own_account` | Your own account: another admin decides | Reconciliation |
 | `author_only` | Only the requester can cancel | Request progress |
-| `already_decided` | Already decided by {person} | Approval queue (toast) |
-| `stale_revision` | Another admin changed this record. Reload and repeat the edit. | Catalog, settings |
+| `already_decided` | Already decided by {person}; governance: This governance request has already been decided. | Approval queue; governance decision |
+| `stale_revision` | Another admin changed this record. Reload and repeat the edit; governance: The request is stale. Cancel it and submit a new request. | Catalog, settings, governance decision |
 | `visibility` | No access: hidden by the visibility setting | No-access page |
 | `account_missing` | Same as §4.4 | Person card — resend password-setup email |
 | `admin_required` | Available to admins only | No-access page, action toast |
@@ -409,6 +409,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `confirmation_required` | Confirm removing the group roles: the access has holders | Resource edit (opens confirmation dialog) |
 | `already_retired` | The access is already retired | Catalog management |
 | `not_retired` | The access is not retired | Same |
+| `governance_pending` | Cannot delete while a governance request is pending. Resolve it first. | Delete access dialog |
 | `has_history` | Cannot delete: the access has grants, requests or drift. Retire it instead. | Delete access dialog |
 | `apply_running` | Cannot delete: changes to the access are still being applied. Retry later. | Same |
 | `already_resolved` | The drift item is already closed | Reconciliation |
@@ -446,7 +447,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `account_exists` | The person already has an account | Onboarding (retry account creation) |
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |
-| `already_requested` | This access is already requested for the recipient | Request step 3 |
+| `already_requested` | This access is already requested for the recipient; governance: A governance request is already pending for this change. | Request step 3; governance submission |
 | `not_requestable` | This access can no longer be requested. Remove it from the request. | Onboarding (access list), Request step 3 |
 | `nothing_to_cancel` | Nothing to cancel: the items no longer await a decision | Request progress (toast) |
 | `login_taken` | The login is already taken | Onboarding form field |
