@@ -581,7 +581,9 @@ CREATE TABLE public.external_account (
     created_by_dopusk boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
-    synced_email text
+    synced_email text,
+    person_imported_at timestamp with time zone,
+    CONSTRAINT external_account_person_imported_check CHECK (((person_imported_at IS NULL) OR (person_id IS NOT NULL)))
 );
 
 
