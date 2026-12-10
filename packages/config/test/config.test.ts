@@ -100,6 +100,17 @@ afterEach(() => {
 });
 
 describe("packages/config", () => {
+  it("rejects system codes that are dot path segments after trimming", () => {
+    for (const code of [".", "..", " . ", " .. "]) {
+      const yaml = BASE_YAML.replace("code: gitlab", `code: ${JSON.stringify(code)}`);
+      expect(() => loadConfig({}, { yaml })).toThrow('System code must not be "." or ".."');
+    }
+    for (const code of ["a.b", "..."]) {
+      const yaml = BASE_YAML.replace("code: gitlab", `code: ${JSON.stringify(code)}`);
+      expect(loadConfig({}, { yaml }).systems[1]?.code).toBe(code);
+    }
+  });
+
   it("defaults telemetry on and honors an explicit opt-out", () => {
     expect(loadConfig({}, { yaml: BASE_YAML }).telemetry?.enabled).toBe(true);
     expect(loadConfig({ DOPUSK_TELEMETRY: "off" }, { yaml: BASE_YAML }).telemetry?.enabled).toBe(

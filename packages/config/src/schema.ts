@@ -260,7 +260,11 @@ function findSecretLikeKey(value: unknown, path: string[] = []): string | undefi
 
 const systemConfigSchema = z
   .object({
-    code: z.string().trim().min(1, "System code is required"),
+    code: z
+      .string()
+      .trim()
+      .min(1, "System code is required")
+      .refine((code) => code !== "." && code !== "..", 'System code must not be "." or ".."'),
     name: z.string().trim().min(1, "System name is required"),
     type: z.string().trim().min(1, "Connector type is required"),
     connection: z
