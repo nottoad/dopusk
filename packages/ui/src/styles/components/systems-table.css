@@ -14,4 +14,18 @@
   .tbl.systems-table td.col-main .systems-summary-connection {
     min-width: var(--size-48);
   }
+
+  .tbl.systems-table .systems-summary > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .tbl.systems-table a.systems-summary {
+    text-decoration: none;
+  }
+
+  .tbl.systems-table .systems-summary:is(:hover, :focus-visible) .systems-summary-name {
+    text-decoration: underline;
+    text-underline-offset: var(--size-3);
+  }
 }

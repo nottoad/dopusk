@@ -278,24 +278,37 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
         const { source, code, name, type } = row.original;
         const panel = source === "panel" ? row.original.system : undefined;
         const conn = formatSafeConnection(row.original.system.connection);
+        const summary = (
+          <>
+            <span className="b cut systems-summary-name" title={name}>
+              {name}
+            </span>
+            <Tag>
+              {t(source === "panel" ? "panelSystems.source.panel" : "panelSystems.source.config")}
+            </Tag>
+            <span className="sm mu mono cut flex-1 systems-summary-connection" title={conn || type}>
+              {conn || type}
+            </span>
+          </>
+        );
         const nameLink =
           source === "panel" ? (
             <button
               type="button"
-              className="b cut row-link systems-summary-name"
-              title={name}
+              className="flex flex-1 min-w-0 items-baseline gap-ui-8 row-link systems-summary"
+              aria-label={name}
               onClick={() => setWizard({ system: panel })}
             >
-              {name}
+              {summary}
             </button>
           ) : (
             <Link
               to="/systems/$code"
               params={{ code }}
-              className="b cut row-link systems-summary-name"
-              title={name}
+              className="flex flex-1 min-w-0 items-baseline gap-ui-8 row-link systems-summary"
+              aria-label={name}
             >
-              {name}
+              {summary}
             </Link>
           );
         return (
@@ -312,20 +325,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
                   size={32}
                 />
               )}
-              <div className="flex flex-1 min-w-0 items-baseline gap-ui-8">
-                {nameLink}
-                <Tag>
-                  {t(
-                    source === "panel" ? "panelSystems.source.panel" : "panelSystems.source.config",
-                  )}
-                </Tag>
-                <span
-                  className="sm mu mono cut flex-1 systems-summary-connection"
-                  title={conn || type}
-                >
-                  {conn || type}
-                </span>
-              </div>
+              {nameLink}
             </div>
           </div>
         );
