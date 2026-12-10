@@ -600,9 +600,8 @@ export async function rescheduleOffboarding(
         const transfer = normalizeOwnershipTransfer(rawTransfer, targetPersonId);
         const target = await lockAndValidateOffboardingTarget(trx, targetPersonId, transfer, now);
         const plan = await lockPlan(trx, peek.id);
-        if (plan.status !== "pending_approval" && plan.status !== "scheduled") throw notOpen();
-        const requiresApproval = await readOffboardingRequiresApproval(trx);
-        const pending = plan.status === "pending_approval" || requiresApproval;
+        assertStatus(plan, "scheduled");
+        const pending = await readOffboardingRequiresApproval(trx);
         const approvalReset = plan.approved_at !== null && pending;
 
         const next = {
