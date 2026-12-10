@@ -108,12 +108,10 @@ export const catalogImport = {
   "catalogImport.step2.heldBack": "重複の可能性があるため保留",
   "catalogImport.step2.createDuplicates": "重複の可能性があるメンバーを別々に作成する",
   "catalogImport.step2.createDuplicatesHint":
-    "それぞれ別のメンバーとして作成します。使用中のログイン名にはname-2のような連番が付き、VPNメンバーはゲートウェイのログイン名のままになります。1人のメンバーとして扱うには、候補者のカードでアカウントを紐付けるか、サインイン用のアイデンティティプロバイダーでメールアドレスを確認してから、もう一度インポートしてください。VPNアカウントは、同じログイン名のメンバーにのみ属します。",
-  "catalogImport.step2.matchedPerson": "一致するメンバー：",
+    "各メンバーにはname-2のような連番のログイン名が付きます。1人のメンバーとして扱うには、候補者のカードでアカウントを紐付けるか、サインイン用のアイデンティティプロバイダーでメールアドレスを確認してから、もう一度インポートしてください。",
+  "catalogImport.step2.loginTakenBy": "ログイン名を使用中：",
   "catalogImport.step2.duplicatesNote":
-    "重複の可能性があるメンバーは、ログイン名かメールアドレスが別のメンバーと一致しています。そのメンバーにアカウントを紐付けるか、サインイン用のアイデンティティプロバイダーでメールアドレスを確認してから、もう一度インポートしてください。VPNアカウントは、同じログイン名のメンバーにのみ属します。",
-  "catalogImport.step2.identityOrphansNote":
-    "これらのメンバーには、サインインシステムに同じログイン名の有効で未紐付けのアカウントがちょうど1つ必要です。そのシステムで修正し、スナップショットを更新してから、もう一度インポートしてください。",
+    "重複の可能性があるメンバーのログイン名は、別のメンバーが既に使用しています。そのメンバーにアカウントを紐付けるか、サインイン用のアイデンティティプロバイダーでメールアドレスを確認してから、もう一度インポートしてください。",
   "catalogImport.step2.colAccount": "アカウント",
   "catalogImport.step2.colReason": "理由",
   "catalogImport.orphanReason.disabled": "接続元で無効",
@@ -124,10 +122,6 @@ export const catalogImport = {
   "catalogImport.orphanReason.external_member": "外部メンバー",
   "catalogImport.orphanReason.level_not_allowed": "アクセスレベルが許可されていません",
   "catalogImport.orphanReason.possible_duplicate": "重複の可能性",
-  "catalogImport.orphanReason.idp_account_missing": "サインインシステムにアカウントなし",
-  "catalogImport.orphanReason.idp_account_disabled": "サインインシステムで無効",
-  "catalogImport.orphanReason.idp_account_ambiguous": "サインインアカウントが複数",
-  "catalogImport.orphanReason.idp_account_linked": "サインインアカウントは紐付け済み",
   "catalogImport.step2.noSelectionTitle": "リソースが選択されていません",
   "catalogImport.step2.noSelectionBody":
     "メンバーシップをプレビューしてインポートするには、ステップ1で項目を選択してください。",

@@ -95,13 +95,8 @@ const importMemberOrphanSchema = z.object({
     "level_not_allowed",
     "external_member",
     "possible_duplicate",
-    "idp_account_missing",
-    "idp_account_disabled",
-    "idp_account_ambiguous",
-    "idp_account_linked",
   ]),
-  // The person who already has the login or, for a derived account, the confirmed email or the
-  // login in another letter case. Set for `possible_duplicate`.
+  // The person who already has the login, set for `possible_duplicate`.
   candidate: importMemberCandidateSchema.optional(),
 });
 export type ImportMemberOrphan = z.infer<typeof importMemberOrphanSchema>;

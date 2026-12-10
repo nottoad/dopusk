@@ -486,10 +486,6 @@ Sources are `skipReason`, `suggestionReason`, and `warnings` on `GET /api/admin/
 | `unlinked_account` | No linked person | Import · Unlinked Kubernetes account |
 | `level_not_allowed` | Access level not allowed | Import · Unlinked account reason |
 | `possible_duplicate` | Possible duplicate | Import · Unlinked account reason |
-| `idp_account_missing` | No account in sign-in system | Import · Unlinked VPN account reason |
-| `idp_account_disabled` | Disabled in sign-in system | Import · Unlinked VPN account reason |
-| `idp_account_ambiguous` | Several sign-in accounts | Import · Unlinked VPN account reason |
-| `idp_account_linked` | Sign-in account already linked | Import · Unlinked VPN account reason |
 
 ---
 
@@ -585,7 +581,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | ждёт учётку | Awaiting account | Onboarding, People | Status before account creation; step label: `"After the account"` |
 | не создана (учётная запись) | Not created | Onboarding | Full text: `"Account not created"` |
 | участники (группы) | members | Import | Button: `"Import members"` |
-| возможный дубль | possible duplicate | Import | Member held back because another person has the login or email |
+| возможный дубль | possible duplicate | Import | Member held back because another person has the login |
 | подразделение | department | People | Column and filter |
 | привязать к сотруднику | Link to person | Drift | |
 | онбординг | onboarding | Onboarding | Button: `"Onboard"` |

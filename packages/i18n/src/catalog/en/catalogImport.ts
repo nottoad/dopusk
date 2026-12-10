@@ -105,12 +105,10 @@ export const catalogImport = {
   "catalogImport.step2.heldBack": "Held back as possible duplicates",
   "catalogImport.step2.createDuplicates": "Create separate people for possible duplicates",
   "catalogImport.step2.createDuplicatesHint":
-    "Each gets a separate person. A taken login gets a number, such as name-2; a VPN member keeps the gateway login. To keep one person instead, link the account on the candidate’s card or confirm its email in the identity provider for the sign-in system, then import again. A VPN account can only belong to the person with the same login.",
-  "catalogImport.step2.matchedPerson": "Matches",
+    "Each gets a numbered login, such as name-2. To keep one person, link the account on the candidate’s card, or confirm its email in the identity provider for the sign-in system, then import again.",
+  "catalogImport.step2.loginTakenBy": "Login taken by",
   "catalogImport.step2.duplicatesNote":
-    "A possible duplicate matches another person by login or email. Link the account to that person, or confirm the email in the identity provider for the sign-in system, then import again. A VPN account can only belong to the person with the same login.",
-  "catalogImport.step2.identityOrphansNote":
-    "These members need exactly one active, unlinked account with their login in the sign-in system. Fix it there, refresh that system’s snapshot, and import again.",
+    "A possible duplicate has a login that another person already uses. Link the account to that person, or confirm the email in the identity provider for the sign-in system, then import again.",
   "catalogImport.step2.colAccount": "Account",
   "catalogImport.step2.colReason": "Reason",
   "catalogImport.orphanReason.disabled": "Disabled in source",
@@ -121,10 +119,6 @@ export const catalogImport = {
   "catalogImport.orphanReason.external_member": "External member",
   "catalogImport.orphanReason.level_not_allowed": "Access level not allowed",
   "catalogImport.orphanReason.possible_duplicate": "Possible duplicate",
-  "catalogImport.orphanReason.idp_account_missing": "No account in sign-in system",
-  "catalogImport.orphanReason.idp_account_disabled": "Disabled in sign-in system",
-  "catalogImport.orphanReason.idp_account_ambiguous": "Several sign-in accounts",
-  "catalogImport.orphanReason.idp_account_linked": "Sign-in account already linked",
   "catalogImport.step2.noSelectionTitle": "No resources selected",
   "catalogImport.step2.noSelectionBody":
     "Select items in step 1 to preview and import memberships.",
