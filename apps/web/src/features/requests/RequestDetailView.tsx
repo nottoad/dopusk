@@ -277,7 +277,19 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
       { id: requestId, body: comment ? { comment } : {} },
       {
         onSuccess: (updated) => {
-          queryClient.setQueryData(requestKeys.detail(requestId), updated);
+          queryClient.setQueryData<RequestDetail>(requestKeys.detail(requestId), (current) =>
+            current
+              ? {
+                  ...updated,
+                  items: updated.items.map((item) => ({
+                    ...item,
+                    timeline:
+                      current.items.find((previous) => previous.id === item.id)?.timeline ??
+                      item.timeline,
+                  })),
+                }
+              : updated,
+          );
           invalidateRequestQueries();
           setCancelRequestOpen(false);
           toast.showSuccess(
@@ -307,7 +319,11 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
       { id: requestId, body: { comment } },
       {
         onSuccess: (updated) => {
-          queryClient.setQueryData(requestKeys.detail(requestId), updated);
+          queryClient.setQueryData<RequestDetail>(requestKeys.detail(requestId), (current) =>
+            current
+              ? { ...current, archivedAt: updated.archivedAt, canArchive: updated.canArchive }
+              : updated,
+          );
           invalidateRequestQueries();
           void queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
           setArchiveOpen(false);

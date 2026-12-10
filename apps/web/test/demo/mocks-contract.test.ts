@@ -1,7 +1,6 @@
 import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
 import {
-  AUDIT_OBJECT_TYPES,
   adminAgentCredentialsListResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
@@ -76,6 +75,8 @@ import {
   recordArchivedRequest,
 } from "../../src/mocks/auditHandlers";
 import { demoMockHandlers } from "../../src/mocks/registry";
+import baseReferenceExceptions from "./base-reference-exceptions.json";
+import { collectReferences, type RequestReference, referenceKey } from "./reference-oracle";
 
 type GetRouteKey = {
   [K in RouteKey]: (typeof ROUTES)[K]["method"] extends "GET" ? K : never;
@@ -303,101 +304,11 @@ describe("browser mocks shipped in the demo", () => {
 
   it("preserves every seeded request and audit event when creating after an archive", async () => {
     const referenceIds = new Set<number>();
-    const requestReferences = new Set<number>();
+    const references: RequestReference[] = [];
     const observedRoutes = new Set<string>();
     const requestedRoutes = new Set<string>();
     let requestedResponses = 0;
     let observedResponses = 0;
-    const referencePairs = new Map<string, string>();
-    const countsBySource = new Map<string, number>();
-    const countsByKind = new Map<string, number>();
-    const nonReferences: Readonly<Record<string, string>> = {
-      id: "Primary identifier of the containing record, rather than a link",
-      externalId: "Opaque identifier in an external system",
-    };
-    const idKinds: Readonly<Record<string, string>> = {
-      accountId: "account",
-      actorId: "actor",
-      appId: "application",
-      campaignId: "campaign",
-      entitlementId: "entitlement",
-      grantId: "grant",
-      installationId: "installation",
-      personId: "person",
-      runId: "reconciliation run",
-      systemId: "system",
-    };
-    const positiveId = (value: unknown): number | undefined => {
-      const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
-      return typeof number === "number" && Number.isInteger(number) && number > 0
-        ? number
-        : undefined;
-    };
-    const numericId = (value: unknown): number | undefined => {
-      const number =
-        typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : value;
-      return typeof number === "number" && Number.isFinite(number) ? number : undefined;
-    };
-    const collectReferences = (value: unknown, source: string): void => {
-      if (Array.isArray(value)) {
-        value.forEach((entry) => {
-          collectReferences(entry, source);
-        });
-      } else if (value !== null && typeof value === "object") {
-        const record = Object.fromEntries(Object.entries(value));
-        if (
-          record.objectType === "request_item" &&
-          record.details !== null &&
-          typeof record.details === "object"
-        ) {
-          const detail = Object.fromEntries(Object.entries(record.details));
-          const requestId = positiveId(detail.requestId);
-          const itemId = positiveId(record.objectId);
-          if (requestId !== undefined && itemId !== undefined)
-            referencePairs.set(`${requestId}:${itemId}`, source);
-        }
-        for (const [key, nested] of Object.entries(record)) {
-          if (/^(id|.*Id|.*Ids)$/.test(key)) {
-            const ids = (Array.isArray(nested) ? nested : [nested])
-              .map(numericId)
-              .filter((id): id is number => id !== undefined);
-            if (ids.length > 0 && !nonReferences[key]) {
-              const kind = /requestids?$/i.test(key)
-                ? "request"
-                : /itemids?$/i.test(key)
-                  ? "request_item"
-                  : key === "objectId" &&
-                      typeof record.objectType === "string" &&
-                      AUDIT_OBJECT_TYPES.some((objectType) => objectType === record.objectType)
-                    ? record.objectType
-                    : idKinds[key.endsWith("Ids") ? key.slice(0, -1) : key];
-              expect(kind, `Unclassified ID key ${source}:${key}`).toBeDefined();
-              if (kind) {
-                countsBySource.set(source, (countsBySource.get(source) ?? 0) + ids.length);
-                countsByKind.set(kind, (countsByKind.get(kind) ?? 0) + ids.length);
-                if (kind === "request") {
-                  for (const id of ids) requestReferences.add(id);
-                }
-                if (kind === "request" || kind === "request_item") {
-                  for (const id of ids) referenceIds.add(id);
-                }
-              }
-            }
-          }
-          if (key === "requestId" || key.endsWith("RequestId")) {
-            const prefix = key === "requestId" ? "" : key.slice(0, -"RequestId".length);
-            const requestId = positiveId(nested);
-            const itemKeys = prefix ? [`${prefix}ItemId`] : ["itemId", "requestItemId"];
-            for (const itemKey of itemKeys) {
-              const itemId = positiveId(record[itemKey]);
-              if (requestId !== undefined && itemId !== undefined)
-                referencePairs.set(`${requestId}:${itemId}`, source);
-            }
-          }
-          collectReferences(nested, source);
-        }
-      }
-    };
     observeRequest = (path) => {
       requestedResponses += 1;
       requestedRoutes.add(path);
@@ -405,7 +316,7 @@ describe("browser mocks shipped in the demo", () => {
     observeResponse = (path, body) => {
       observedResponses += 1;
       observedRoutes.add(path);
-      collectReferences(body, path);
+      collectReferences(body, path, references, referenceIds);
     };
     await signInAs("admin", "en");
     const approvalQueue = approvalsListResponseSchema.parse(
@@ -483,66 +394,15 @@ describe("browser mocks shipped in the demo", () => {
       if (!detail.items.some((item) => item.id === approval.itemId))
         approvalMismatches.push(`${approval.requestId}:${approval.itemId}:item`);
     }
-    // pre-existing: these references already disagree with the request fixtures on the base.
-    const preExistingMismatches = new Set([
+    const preExistingAuthorMismatches = new Set([
       "214:501:author",
       "214:502:author",
       "218:503:author",
-      "218:503:item",
       "218:504:author",
-      "218:504:item",
-      "221:505:item",
-      "215:215:item",
-      "214:214:item",
-      "225:506:item",
-      "209:491:item",
-      "205:492:item",
-      "213:502:item",
-      ...[101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127].map(
-        (id) => `210:${id}:item`,
-      ),
-      ...Array.from({ length: 50 }, (_, index) => `${1001 + index}:${1001 + index}:item`),
-      ...Array.from({ length: 53 }, (_, index) => `${2001 + index}:${2001 + index}:item`),
-    ]);
-    expect(approvalMismatches.filter((mismatch) => !preExistingMismatches.has(mismatch))).toEqual(
-      [],
-    );
-    const pairMismatches: string[] = [];
-    for (const [pair, source] of referencePairs) {
-      const [requestId, itemId] = pair.split(":").map(Number);
-      const detail = seedDetails.find((entry) => entry.id === requestId);
-      if (!detail?.items.some((item) => item.id === itemId))
-        pairMismatches.push(`${pair} ${source}`);
-    }
-    expect(
-      pairMismatches.filter((pair) => !preExistingMismatches.has(`${pair.split(" ")[0]}:item`)),
-    ).toEqual([]);
-    // Base a113a81a: synthetic approval pages, historical audit and people cards
-    // reference requests absent from the request fixtures.
-    const missingBaseRequests = new Set([
-      196,
-      198,
-      199,
-      200,
-      201,
-      202,
-      203,
-      204,
-      205,
-      206,
-      207,
-      209,
-      210,
-      212,
-      213,
-      225,
-      299,
-      ...Array.from({ length: 50 }, (_, index) => 1001 + index),
-      ...Array.from({ length: 53 }, (_, index) => 2001 + index),
     ]);
     expect(
-      [...requestReferences].filter(
-        (id) => !missingBaseRequests.has(id) && !seedDetails.some((detail) => detail.id === id),
+      approvalMismatches.filter(
+        (mismatch) => mismatch.endsWith(":author") && !preExistingAuthorMismatches.has(mismatch),
       ),
     ).toEqual([]);
     const auditMismatches: string[] = [];
@@ -557,7 +417,7 @@ describe("browser mocks shipped in the demo", () => {
         event.details.itemId,
       ];
       for (const value of itemIds) {
-        const itemId = positiveId(value);
+        const itemId = typeof value === "number" ? value : Number(value);
         if (itemId && !detail.items.some((item) => item.id === itemId))
           auditMismatches.push(`${event.id}:${detail.id}:${itemId}`);
       }
@@ -607,29 +467,38 @@ describe("browser mocks shipped in the demo", () => {
     expect(archiveEvent?.id).toBeGreaterThan(
       Math.max(...beforeAudit.items.map((event) => event.id)),
     );
-    expect(
-      [...requestReferences].filter(
-        (id) =>
-          !missingBaseRequests.has(id) &&
-          id !== created.id &&
-          !seedDetails.some((detail) => detail.id === id),
-      ),
-    ).toEqual([]);
-    const allDetails = [...seedDetails, created];
-    expect(
-      [...referencePairs.keys()].filter((pair) => {
-        const [requestId, itemId] = pair.split(":").map(Number);
-        const detail = allDetails.find((entry) => entry.id === requestId);
-        return (
-          !detail?.items.some((item) => item.id === itemId) &&
-          !preExistingMismatches.has(`${pair}:item`)
-        );
-      }),
-    ).toEqual([]);
+    const details = new Map<number, z.infer<typeof requestDetailSchema> | null>();
+    for (let index = 0; index < references.length; index += 1) {
+      const ref = references[index];
+      if (!ref || details.has(ref.requestId)) continue;
+      const response = await call(`/api/requests/${ref.requestId}`);
+      expect([200, 404], `GET request ${ref.requestId}`).toContain(response.status);
+      details.set(
+        ref.requestId,
+        response.status === 200 ? requestDetailSchema.parse(response.body) : null,
+      );
+    }
+    const exceptions = new Set(baseReferenceExceptions);
+    const unresolved = references.filter((ref) => {
+      const detail = details.get(ref.requestId);
+      return (
+        (!detail ||
+          (ref.itemId !== undefined && !detail.items.some((item) => item.id === ref.itemId))) &&
+        !exceptions.has(referenceKey(ref))
+      );
+    });
+    expect(unresolved.map(referenceKey)).toEqual([]);
+    const createdDetail = details.get(created.id);
+    expect(createdDetail?.id).toBe(created.id);
+    expect(createdDetail?.items.map((item) => item.id)).toEqual(
+      created.items.map((item) => item.id),
+    );
+    process.stdout.write(
+      `Demo references: ${references.length} occurrences, ${details.size} request GETs\n`,
+    );
     expect(observedResponses).toBe(requestedResponses);
     expect(observedRoutes).toEqual(requestedRoutes);
-    expect(countsByKind.get("request")).toBeGreaterThan(0);
-    expect(countsByKind.get("request_item")).toBeGreaterThan(0);
+    expect(references.length).toBeGreaterThan(0);
     process.stdout.write(
       `Demo transport: ${observedResponses} responses, ${observedRoutes.size} routes\n`,
     );
