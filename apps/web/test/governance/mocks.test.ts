@@ -1,9 +1,15 @@
-import { createContractMocks, createMeResponse } from "@dopusk/contract/testing";
+import {
+  createAdminUser,
+  createContractMocks,
+  createMeResponse,
+  createPersonSummary,
+} from "@dopusk/contract/testing";
 import { getResponse } from "msw";
 import { expect, it } from "vitest";
 import { createCatalogAdminMock } from "../../src/mocks/catalogAdmin";
 import { createGovernanceMockHandlers } from "../../src/mocks/governance";
 import { browserMockHandlers } from "../../src/mocks/registry";
+import { getMockActiveAdminCount } from "../../src/mocks/users";
 
 async function call(
   handlers: Parameters<typeof getResponse>[0],
@@ -23,6 +29,23 @@ async function call(
   if (!response) throw new Error(`Missing mock response: ${method} ${path}`);
   return response;
 }
+
+it("counts only active linked unbanned mock administrators for the settings guard", () => {
+  const active = createAdminUser({
+    role: "admin",
+    banned: false,
+    person: createPersonSummary({ status: "active" }),
+  });
+  const noPerson = createAdminUser({ role: "admin", banned: false, person: undefined });
+  const disabled = createAdminUser({
+    role: "admin",
+    banned: false,
+    person: createPersonSummary({ status: "disabled" }),
+  });
+  const banned = createAdminUser({ role: "admin", banned: true });
+  const user = createAdminUser({ role: "user", banned: false });
+  expect(getMockActiveAdminCount([active, noPerson, disabled, banned, user])).toBe(1);
+});
 
 it("uses settings, gates mock changes and applies a decision once", async () => {
   const settings = (await (
