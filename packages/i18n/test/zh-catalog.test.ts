@@ -54,6 +54,7 @@ const KEPT_AS_EN = new Set<Key>([
   "shell.language.ru",
   "shell.language.zh",
   "shell.projectLink",
+  "ssh.principals",
   "systemDetail.connection.connectorGitlab",
   "systemDetail.connection.connectorGoogleWorkspace",
   "systemDetail.connection.connectorKeycloak",

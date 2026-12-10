@@ -99,7 +99,7 @@ export const notify = {
 
   "notify.cli.person_reactivated.title": "已通过 CLI 重新激活人员：{person}",
   "notify.cli.person_reactivated.body":
-    "已于 {date} 重新激活。授权记录未恢复。dopusk 会在力所能及的系统中重新启用由其禁用的账号；在其他系统中，按照运维手册启用。",
+    "已于 {date} 重新激活。授权记录未恢复。dopusk 会在支持的系统中重新启用由其禁用的账号；在其他系统中，按照运维手册启用。",
 
   "notify.account.linked.title": "账号已关联到人员：{person}",
   "notify.account.linked.body": "{actor} 于 {date} 关联了 {system} 中的账号 {account}。",

@@ -81,7 +81,6 @@ export const requests = {
   "requests.detailTitleAccessOther": "{count}件のアクセス項目の申請",
   "requests.detailTitleOnboarding": "オンボーディング：{person}",
   "requests.detailTitleOffboarding": "オフボーディング：{person}",
-  "requests.requestedForSelf": "が自分のために申請",
   "requests.requestedForYou": "があなたのために申請",
   "requests.requestedForPerson": "の申請・対象者",
   "requests.summaryGrantedUnitOne": "件を付与（全{total}件）",

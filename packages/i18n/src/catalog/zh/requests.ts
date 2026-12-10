@@ -76,7 +76,6 @@ export const requests = {
   "requests.detailTitleAccessOther": "{count} 个权限项的申请",
   "requests.detailTitleOnboarding": "入职配置：{person}",
   "requests.detailTitleOffboarding": "离职回收：{person}",
-  "requests.requestedForSelf": "为本人申请",
   "requests.requestedForYou": "为您申请",
   "requests.requestedForPerson": "申请授予",
   "requests.summaryGrantedUnitOne": "项已授予（共 {total} 项）",

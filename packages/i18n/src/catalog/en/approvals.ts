@@ -36,7 +36,6 @@ export const approvals = {
   "approvals.colTime": "Time",
   "approvals.colRequester": "Requested by",
   "approvals.colReason": "Why no approver",
-  "approvals.requestedForSelf": "{author} requested for themselves",
   "approvals.requestedForConnector": "requested for",
   "approvals.thisIsYou": "this is you",
   "approvals.kindExtension": "Extension",

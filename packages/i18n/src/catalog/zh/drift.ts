@@ -24,10 +24,10 @@ export const drift = {
   "drift.systems.empty": "未配置用于对账的系统。",
   "drift.systems.errorTitle": "无法加载对账摘要",
   "drift.systems.badgeObserve": "observe",
-  "drift.systems.badgeEnforce": "自动",
+  "drift.systems.badgeEnforce": "“自动”",
   "drift.systems.badgeOff": "off",
   "drift.systems.footerNote":
-    "observe 仅记录漂移，不自动强制执行。自动会移除多余权限并恢复缺失权限。off 会关闭权限对账。",
+    "observe 仅记录漂移，不自动强制执行。“自动”会移除多余权限并恢复缺失权限。off 会关闭权限对账。",
   "drift.systems.lastRun": "上次执行：{time}",
   "drift.systems.noRuns": "暂无对账记录",
   "drift.systems.runFailed": "执行失败",

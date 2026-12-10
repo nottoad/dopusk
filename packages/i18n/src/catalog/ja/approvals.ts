@@ -36,7 +36,6 @@ export const approvals = {
   "approvals.colTime": "時刻",
   "approvals.colRequester": "申請者",
   "approvals.colReason": "承認者がいない理由",
-  "approvals.requestedForSelf": "{author}が自分のために申請",
   "approvals.requestedForConnector": "の申請・対象者",
   "approvals.thisIsYou": "これはあなたです",
   "approvals.kindExtension": "延長",

@@ -36,7 +36,6 @@ export const approvals = {
   "approvals.colTime": "时间",
   "approvals.colRequester": "申请人",
   "approvals.colReason": "无审批人的原因",
-  "approvals.requestedForSelf": "{author} 为本人申请",
   "approvals.requestedForConnector": "申请授予",
   "approvals.thisIsYou": "这是您",
   "approvals.kindExtension": "延期",

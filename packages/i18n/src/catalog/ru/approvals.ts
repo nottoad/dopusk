@@ -36,7 +36,6 @@ export const approvals = {
   "approvals.colTime": "Время",
   "approvals.colRequester": "Кто подал",
   "approvals.colReason": "Почему без согласующего",
-  "approvals.requestedForSelf": "{author} запросил для себя",
   "approvals.requestedForConnector": "запросил для",
   "approvals.thisIsYou": "это Вы",
   "approvals.kindExtension": "Продление",
