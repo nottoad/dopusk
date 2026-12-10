@@ -68,7 +68,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { chooseDemoPersona, DEMO_PERSONAS, type DemoPersona } from "../../src/features/demo/demo";
 import { createVpnDownloadKeys, openVpnDownload } from "../../src/lib/vpn/keys";
-import { createAuditMockHandlers, recordArchivedRequest } from "../../src/mocks/auditHandlers";
+import {
+  createAuditMockHandlers,
+  DEMO_ARCHIVE_ID_BASE,
+  recordArchivedRequest,
+} from "../../src/mocks/auditHandlers";
 import { demoMockHandlers } from "../../src/mocks/registry";
 
 type GetRouteKey = {
@@ -292,8 +296,8 @@ afterEach(() => {
 describe("browser mocks shipped in the demo", () => {
   it("rejects invalid archive comments without changing the request or audit", async () => {
     await signInAs("admin", "en");
-    const requestPath = "/api/requests/225";
-    const auditPath = "/api/audit?objectType=request&objectId=225";
+    const requestPath = `/api/requests/${DEMO_ARCHIVE_ID_BASE}`;
+    const auditPath = `/api/audit?objectType=request&objectId=${DEMO_ARCHIVE_ID_BASE}`;
     const beforeRequest = requestDetailSchema.parse((await call(requestPath)).body);
     const beforeAudit = auditListResponseSchema.parse((await call(auditPath)).body);
     expect(beforeRequest.archivedAt).toBeUndefined();
@@ -311,6 +315,71 @@ describe("browser mocks shipped in the demo", () => {
 
   it("preserves every seeded request and audit event when creating after an archive", async () => {
     await signInAs("admin", "en");
+    const approvalQueue = approvalsListResponseSchema.parse(
+      (await call("/api/approvals?limit=100")).body,
+    );
+    const decisions = approvalsDecidedResponseSchema.parse(
+      (await call("/api/approvals/decided?limit=100")).body,
+    );
+    expect(approvalQueue.nextCursor).toBeFalsy();
+    expect(decisions.nextCursor).toBeFalsy();
+    const approvals = [
+      ...approvalQueue.items,
+      ...(approvalQueue.noApprover ?? []),
+      ...decisions.items.map((entry) => entry.item),
+    ];
+    const referenceIds = new Set<number>();
+    const collectReferences = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(collectReferences);
+      } else if (value !== null && typeof value === "object") {
+        const record = Object.fromEntries(Object.entries(value));
+        if (record.action === "request.archived") return;
+        if (
+          (record.objectType === "request" || record.objectType === "request_item") &&
+          typeof record.objectId === "number"
+        ) {
+          referenceIds.add(record.objectId);
+        }
+        for (const [key, nested] of Object.entries(record)) {
+          if (
+            /^(requestId|requestItemId|itemId|pending(?:Extension|Level)(?:Request|Item)Id)$/.test(
+              key,
+            ) &&
+            typeof nested === "number"
+          ) {
+            referenceIds.add(nested);
+          }
+          collectReferences(nested);
+        }
+      }
+    };
+    collectReferences(approvals);
+    const paths = await routePaths();
+    for (const [key, path] of Object.entries(paths) as [GetRouteKey, string][]) {
+      if (key === "requests.get" || key === "requests.list" || !GET_SCHEMAS[key]) continue;
+      const response = await call(path);
+      expect(response.status, path).toBe(200);
+      collectReferences(response.body);
+    }
+    for (const persona of DEMO_PERSONAS) {
+      chooseDemoPersona(persona, "en");
+      const response = await call("/api/grants/mine");
+      expect(response.status).toBe(200);
+      collectReferences(response.body);
+    }
+    chooseDemoPersona("admin", "en");
+    const people = peopleListResponseSchema.parse((await call("/api/people?limit=100")).body);
+    expect(people.nextCursor).toBeFalsy();
+    for (const person of people.items) {
+      const response = await call(`/api/people/${person.id}`);
+      expect(response.status, `person ${person.id}`).toBe(200);
+      collectReferences(response.body);
+    }
+    const audit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
+    expect(audit.nextCursor).toBeFalsy();
+    collectReferences(audit);
+
     const seedList = requestsListResponseSchema.parse(
       (await call("/api/requests?scope=all&limit=100")).body,
     );
@@ -323,16 +392,48 @@ describe("browser mocks shipped in the demo", () => {
     const seedItemIds = new Set(
       seedDetails.flatMap((detail) => detail.items.map((item) => item.id)),
     );
+    const archiveFixture = seedDetails.find(
+      (detail) => detail.justification === "Access for a completed project",
+    );
+    expect(archiveFixture).toBeDefined();
+    if (!archiveFixture) throw new Error("Archive fixture missing");
+    expect(referenceIds.has(archiveFixture.id)).toBe(false);
+    for (const item of archiveFixture.items) expect(referenceIds.has(item.id)).toBe(false);
+    expect(Math.max(...referenceIds)).toBeLessThan(archiveFixture.id);
+    const approvalMismatches: string[] = [];
+    for (const approval of approvals) {
+      const detail = seedDetails.find((entry) => entry.id === approval.requestId);
+      if (!detail) continue;
+      if (detail.author.id !== approval.author.id)
+        approvalMismatches.push(`${approval.requestId}:${approval.itemId}:author`);
+      if (!detail.items.some((item) => item.id === approval.itemId))
+        approvalMismatches.push(`${approval.requestId}:${approval.itemId}:item`);
+    }
+    // pre-existing: these references already disagree with the request fixtures on the base.
+    const preExistingMismatches = new Set([
+      "214:501:author",
+      "214:502:author",
+      "218:503:author",
+      "218:503:item",
+      "218:504:author",
+      "218:504:item",
+      "221:505:item",
+    ]);
+    expect(approvalMismatches.filter((mismatch) => !preExistingMismatches.has(mismatch))).toEqual(
+      [],
+    );
     const beforeAudit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
     expect(beforeAudit.nextCursor).toBeFalsy();
 
-    const archive = await call("/api/requests/225/archive", {
+    const archive = await call(`/api/requests/${DEMO_ARCHIVE_ID_BASE}/archive`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ comment: "Finished" }),
     });
     expect(archive.status).toBe(200);
-    const archived = requestDetailSchema.parse((await call("/api/requests/225")).body);
+    const archived = requestDetailSchema.parse(
+      (await call(`/api/requests/${DEMO_ARCHIVE_ID_BASE}`)).body,
+    );
     const createdResponse = await call("/api/requests", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -360,6 +461,11 @@ describe("browser mocks shipped in the demo", () => {
     );
     expect(archiveEvent?.details).toMatchObject({ comment: "Finished" });
     expect(beforeAudit.items.some((event) => event.id === archiveEvent?.id)).toBe(false);
+    expect(referenceIds.has(archiveEvent?.id ?? 0)).toBe(false);
+    expect(archiveEvent?.id).toBeGreaterThan(Math.max(...referenceIds));
+    expect(archiveEvent?.id).toBeGreaterThan(
+      Math.max(...beforeAudit.items.map((event) => event.id)),
+    );
   });
 
   const localizedPersonas = DEMO_PERSONAS.flatMap((persona) =>

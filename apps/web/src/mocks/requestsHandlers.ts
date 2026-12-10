@@ -20,7 +20,7 @@ import {
   MOCK_NOW,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
-import { recordArchivedRequest } from "./auditHandlers";
+import { DEMO_ARCHIVE_ID_BASE, recordArchivedRequest } from "./auditHandlers";
 import { BASE_CATALOG_ITEMS } from "./catalogHandlers";
 import { getMockScenario } from "./controller";
 import { matchesMockPersonSearch, mockPersonEmail, mockPersonLogin } from "./demoPeople";
@@ -92,9 +92,9 @@ function buildInitialRequests(): Map<number, RequestDetail> {
   const map = new Map<number, RequestDetail>();
 
   map.set(
-    225,
+    DEMO_ARCHIVE_ID_BASE,
     createRequestDetail({
-      id: 225,
+      id: DEMO_ARCHIVE_ID_BASE,
       author: ELENA,
       beneficiary: ELENA,
       status: "failed",
@@ -103,7 +103,7 @@ function buildInitialRequests(): Map<number, RequestDetail> {
       createdAt: "2026-11-29T11:00:00Z",
       items: [
         createRequestItemDetail({
-          id: 520,
+          id: DEMO_ARCHIVE_ID_BASE + 1,
           status: "failed",
           canCancel: false,
           canDecide: false,

@@ -345,8 +345,11 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = moveToCurrentHour([
   ...buildGeneratedEvents(),
 ]);
 
+// Archive fixtures use a separate range to avoid IDs referenced by other demo data.
+export const DEMO_ARCHIVE_ID_BASE = 1_000_000;
 const archivedRequestEvents: AuditEvent[] = [];
-let nextAuditEventId = Math.max(0, ...MOCK_AUDIT_EVENTS.map((event) => event.id)) + 1;
+let nextAuditEventId =
+  Math.max(DEMO_ARCHIVE_ID_BASE + 1, ...MOCK_AUDIT_EVENTS.map((event) => event.id)) + 1;
 
 export function recordArchivedRequest(requestId: number, comment: string, occurredAt: string) {
   archivedRequestEvents.push(
