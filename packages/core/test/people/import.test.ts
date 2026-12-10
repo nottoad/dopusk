@@ -308,4 +308,37 @@ describe("people import from a snapshot", () => {
         .executeTakeFirstOrThrow(),
     ).toEqual({ kind: "legacy", email: "same@example.com" });
   });
+
+  it("does not leave a person behind when the account update affects no rows", async () => {
+    await snapshot([{ id: "update-refused", login: "update-refused" }]);
+    await sql`CREATE FUNCTION refuse_people_import_update() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.external_id = 'update-refused' THEN RETURN NULL; END IF;
+        RETURN NEW;
+      END
+    $$`.execute(tdb.ownerDb);
+    await sql`CREATE TRIGGER refuse_people_import_update BEFORE UPDATE ON external_account
+      FOR EACH ROW EXECUTE FUNCTION refuse_people_import_update()`.execute(tdb.ownerDb);
+    try {
+      const result = await applyPeopleImport(
+        db,
+        admin,
+        { system: "keycloak", externalIds: ["update-refused"] },
+        { config, clock },
+      );
+      expect(result).toEqual({
+        created: 0,
+        linked: 0,
+        skipped: [
+          { externalId: "update-refused", login: "update-refused", reason: "linked_meanwhile" },
+        ],
+      });
+      expect(
+        await db.selectFrom("person").select("id").where("login", "=", "update-refused").execute(),
+      ).toHaveLength(0);
+    } finally {
+      await sql`DROP TRIGGER refuse_people_import_update ON external_account`.execute(tdb.ownerDb);
+      await sql`DROP FUNCTION refuse_people_import_update()`.execute(tdb.ownerDb);
+    }
+  });
 });
