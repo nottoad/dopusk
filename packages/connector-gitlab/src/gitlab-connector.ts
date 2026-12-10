@@ -125,6 +125,44 @@ function sanitizeText(text: string, token: string, extraSecrets: readonly string
   return redactSecrets(text, candidates);
 }
 
+function isCanonicalSinglePage(
+  headers: Headers,
+  members: z.output<typeof gitlabMemberSchema>[],
+): boolean {
+  const total = headers.get("x-total");
+  if (
+    headers.get("x-page") !== "1" ||
+    headers.get("x-per-page") !== "100" ||
+    headers.get("x-total-pages") !== "1" ||
+    total === null ||
+    !/^\d+$/.test(total) ||
+    !Number.isSafeInteger(Number(total)) ||
+    Number(total) !== members.length ||
+    members.length > 100 ||
+    ![null, ""].includes(headers.get("x-next-page")) ||
+    ![null, ""].includes(headers.get("x-prev-page")) ||
+    new Set(members.map((member) => member.id)).size !== members.length
+  ) {
+    return false;
+  }
+  const link = headers.get("link");
+  if (link === null) return true;
+  return link.split(",").every((entry) => {
+    const match = /^\s*<([^<>]+)>\s*;\s*rel\s*=\s*(?:"(first|last)"|(first|last))\s*$/i.exec(entry);
+    if (!match?.[1]) return false;
+    try {
+      const url = new URL(match[1]);
+      const pages = url.searchParams.getAll("page");
+      const perPages = url.searchParams.getAll("per_page");
+      return (
+        pages.length === 1 && pages[0] === "1" && perPages.length === 1 && perPages[0] === "100"
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
 function generateRandomPassword(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
@@ -727,7 +765,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       if (concurrentByLogin) {
         return this.resolveExistingUserByLogin(concurrentByLogin, oidcProvider, externUid, email);
       }
-      const detail = extractGitLabErrorDetail(createResp.bodyText);
+      const detail = extractGitLabErrorDetail(createResp.bodyText, this.token, [randomPassword]);
       const reason: ConnectorErrorReason = createResp.status === 409 ? "email_mismatch" : "unknown";
       throw new ConnectorError(
         "permanent",
@@ -1231,22 +1269,8 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       z.array(gitlabMemberSchema),
       "GET group members",
     );
-    const totalPages = response.headers.get("x-total-pages");
-    const total = response.headers.get("x-total");
-    const page = response.headers.get("x-page");
-    const next = response.headers.get("x-next-page");
-    const link = response.headers.get("link");
-    if (totalPages !== "1") throw new Error("Invalid page count");
-    if (total === null || !/^\d+$/.test(total) || !Number.isSafeInteger(Number(total)))
-      throw new Error("Invalid member count");
-    if (Number(total) !== members.length) throw new Error("Incomplete member count");
-    if (members.length > 100) throw new Error("Oversized member list");
-    if (page !== null && page !== "1") throw new Error("Invalid page");
-    if (next !== null && next.trim() !== "") throw new Error("Unexpected next page");
-    if (link !== null && /(?:^|;)\s*rel\s*=\s*(?:"[^"]*\bnext\b[^"]*"|next\b)/i.test(link))
-      throw new Error("Unexpected next link");
-    if (new Set(members.map((member) => member.id)).size !== members.length)
-      throw new Error("Duplicate group member");
+    if (!isCanonicalSinglePage(response.headers, members))
+      throw new Error("Unverifiable member list");
     return members;
   }
 
@@ -1378,7 +1402,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     }
 
     if (response.status === 403) {
-      const detail = extractGitLabErrorDetail(bodyText);
+      const detail = extractGitLabErrorDetail(bodyText, this.token, extraSecrets);
       const groupMember = /^\/groups\/([\w.-]+)\/members\/(\d+)$/.exec(path);
       const lastOwner =
         (method === "PUT" || method === "DELETE") &&
@@ -1396,7 +1420,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       );
     }
 
-    const detail = extractGitLabErrorDetail(bodyText);
+    const detail = extractGitLabErrorDetail(bodyText, this.token, extraSecrets);
     throw new ConnectorError(
       "permanent",
       "unknown",
@@ -1409,7 +1433,11 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   }
 }
 
-function extractGitLabErrorDetail(bodyText: string): string | undefined {
+function extractGitLabErrorDetail(
+  bodyText: string,
+  token: string,
+  extraSecrets: readonly string[],
+): string | undefined {
   if (!bodyText) {
     return undefined;
   }
@@ -1425,7 +1453,7 @@ function extractGitLabErrorDetail(bodyText: string): string | undefined {
       return JSON.stringify(parsed.message);
     }
   } catch {
-    return bodyText.slice(0, 200);
+    return sanitizeText(bodyText, token, extraSecrets).slice(0, 200);
   }
   return undefined;
 }

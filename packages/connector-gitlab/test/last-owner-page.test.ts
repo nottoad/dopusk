@@ -8,7 +8,14 @@ async function diagnose(change: (page: Page) => void, reason = "system_denied"):
   const page: Page = {
     status: 200,
     body: [owner],
-    headers: { "x-total-pages": "1", "x-total": "1", "x-page": "1", "x-next-page": "" },
+    headers: {
+      "x-total-pages": "1",
+      "x-total": "1",
+      "x-page": "1",
+      "x-per-page": "100",
+      "x-next-page": "",
+      "x-prev-page": "",
+    },
   };
   change(page);
   const listRequests: string[] = [];
@@ -132,6 +139,100 @@ describe("last owner diagnosis requires a complete single page", () => {
       },
     ],
     [
+      "missing page",
+      (page) => {
+        delete page.headers["x-page"];
+      },
+    ],
+    [
+      "missing per-page",
+      (page) => {
+        delete page.headers["x-per-page"];
+      },
+    ],
+    [
+      "wrong per-page",
+      (page) => {
+        page.body = [owner, { id: 102, username: "bob", access_level: 30 }];
+        page.headers["x-total"] = "2";
+        page.headers["x-per-page"] = "1";
+      },
+    ],
+    [
+      "previous page",
+      (page) => {
+        page.headers["x-prev-page"] = "1";
+      },
+    ],
+    [
+      "previous link",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="prev"';
+      },
+    ],
+    [
+      "unknown link relation",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="other"';
+      },
+    ],
+    [
+      "last link points to page two",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=2>; rel="last"';
+      },
+    ],
+    [
+      "first link has wrong per-page",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=1&page=1>; rel="first"';
+      },
+    ],
+    [
+      "link missing page",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100>; rel="first"';
+      },
+    ],
+    [
+      "link duplicate page",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&page=2>; rel="last"';
+      },
+    ],
+    [
+      "link missing per-page",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?page=1>; rel="first"';
+      },
+    ],
+    [
+      "link duplicate per-page",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&per_page=1&page=1>; rel="last"';
+      },
+    ],
+    [
+      "link with invalid URL",
+      (page) => {
+        page.headers.link = '<not-a-url>; rel="first"';
+      },
+    ],
+    [
+      "malformed link",
+      (page) => {
+        page.headers.link = "broken";
+      },
+    ],
+    [
       "wrong page",
       (page) => {
         page.headers["x-page"] = "2";
@@ -146,7 +247,8 @@ describe("last owner diagnosis requires a complete single page", () => {
     [
       "next link",
       (page) => {
-        page.headers.link = '<https://git.example.test/next>; rel="next"';
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="next"';
       },
     ],
     [
@@ -160,10 +262,46 @@ describe("last owner diagnosis requires a complete single page", () => {
   for (const [name, change] of cases) {
     it(`retains system_denied for ${name}`, async () => diagnose(change));
   }
+  it("accepts canonical first and last links", async () => {
+    await diagnose((page) => {
+      page.headers.link =
+        '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
+    }, "last_group_owner");
+  });
   it("accepts omitted optional pagination headers", async () => {
     await diagnose((page) => {
-      delete page.headers["x-page"];
       delete page.headers["x-next-page"];
+      delete page.headers["x-prev-page"];
     }, "last_group_owner");
+  });
+});
+
+describe("GitLab error redaction", () => {
+  it("redacts a token before truncating a non-JSON denial", async () => {
+    const token = "fake-token-for-redaction-boundary";
+    const prefix = token.slice(0, 12);
+    const stubFetch: typeof fetch = Object.assign(
+      async () => new Response(`${"x".repeat(188)}${token}`, { status: 403 }),
+      { preconnect: fetch.preconnect },
+    );
+    const connector = createGitLabConnector(
+      { connection: { baseUrl: "https://git.example.test" }, secrets: { tokenEnv: token } },
+      { fetch: stubFetch },
+    );
+    let caught: unknown;
+    try {
+      await connector.revoke(
+        { externalId: "101", login: "alice" },
+        { object: "group:platform", level: "maintainer" },
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    if (!(caught instanceof Error)) throw new Error("Expected a denial");
+    expect(caught.message).not.toContain(token);
+    expect(caught.message).not.toContain(prefix);
+    expect(JSON.stringify(caught)).not.toContain(token);
+    expect(JSON.stringify(caught)).not.toContain(prefix);
   });
 });
