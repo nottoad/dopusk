@@ -54,7 +54,7 @@ export const CONNECTOR_GUIDE_PATHS = {
   vpn: {
     en: "INSTALL#connecting-a-vpn-gateway-compose",
     ru: "ru/INSTALL#подключение-vpn-шлюза-compose",
-    zh: "zh/INSTALL#接入-vpn-网关-compose",
+    zh: "zh/INSTALL#接入-vpn-网关（compose）",
   },
 } as const satisfies Record<string, Record<GuideLanguage, string>>;
 
