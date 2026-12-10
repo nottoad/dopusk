@@ -10,7 +10,9 @@ export async function setExternalAccountPerson(
   try {
     await trx
       .updateTable("external_account")
-      .set({ person_id: personId })
+      .set(
+        personId === null ? { person_id: null, person_imported_at: null } : { person_id: personId },
+      )
       .where("id", "=", accountId)
       .execute();
   } catch (error) {
