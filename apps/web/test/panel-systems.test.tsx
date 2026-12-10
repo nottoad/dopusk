@@ -1,4 +1,9 @@
-import { createMeResponse, createPanelSystem, createTaskAccepted } from "@dopusk/contract/testing";
+import {
+  createAdminSystemSummary,
+  createMeResponse,
+  createPanelSystem,
+  createTaskAccepted,
+} from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -120,6 +125,30 @@ async function fillConnection() {
 }
 
 describe("panel systems on the Systems screen", () => {
+  it("omits PEM and multiline values from connection summaries", async () => {
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/systems", () =>
+        HttpResponse.json({
+          items: [
+            createAdminSystemSummary({
+              name: "VPN fixture",
+              connection: {
+                url: "https://vpn.example.com",
+                certificate: "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----",
+                notes: "first\nsecond",
+              },
+            }),
+          ],
+        }),
+      ),
+    );
+    renderSystems();
+    const row = await screen.findByRole("row", { name: /VPN fixture/ });
+    expect(row.textContent).toContain("https://vpn.example.com");
+    expect(row.textContent).not.toContain("BEGIN CERTIFICATE");
+    expect(row.textContent).not.toContain("first");
+  });
   it("submits one credential file name and no field that could carry a secret", async () => {
     const stub = stubWizard({ ok: true, secrets: { tokenEnv: "found" } });
     renderSystems();

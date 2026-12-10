@@ -71,9 +71,20 @@ function formatSafeConnection(connection: Record<string, unknown>): string {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(connection)) {
     if (SECRET_KEY_RE.test(key)) continue;
-    if (typeof value === "string" && value.trim().length > 0) {
-      parts.push(value.trim());
+    if (typeof value !== "string" || [...value].some((char) => char.charCodeAt(0) < 32)) continue;
+    const text = value.trim();
+    if (!text || text.length > 80 || /-----BEGIN |-----END /i.test(text)) continue;
+    if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) {
+      try {
+        const url = new URL(text);
+        if (url.username || url.password || url.search || url.hash) continue;
+      } catch {
+        continue;
+      }
+    } else if (!/^[\p{L}\p{N} ._:-]+$/u.test(text) || /[A-Za-z0-9]{24}/.test(text)) {
+      continue;
     }
+    parts.push(text);
   }
   return parts.join(" · ");
 }
@@ -294,7 +305,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
               )}
               <div className="col flex-1 min-w-0">
                 {nameLink}
-                <span className="row gap-ui-8 sm mu">
+                <span className="row gap-ui-8 sm mu min-w-0">
                   <Tag>
                     {t(
                       source === "panel"
