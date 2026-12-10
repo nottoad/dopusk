@@ -16,7 +16,7 @@ Version selection rules:
 | Layer | Pin | Notes |
 |---|---|---|
 | Bun | **1.4.5** (`.tool-versions`, `packageManager`, base image `oven/bun:1.4.5-slim`) | Native runtime, no `bun build --compile` except for the standalone `dopusk-vpn-agent` gateway binary ([ADR-0009](./adr/0009-vpn-module.md), built with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`); isolated linker; `--env-file` in scripts |
-| Container image | `linux/amd64` and `linux/arm64`: base image pinned by multi-arch index digest; built via buildx + QEMU (`docker/setup-qemu-action`) | PRs build `arm64` without publishing (`build-arm64` in `image.yml`); layer checks, Trivy, and runtime smoke run on `amd64` |
+| Container image | `linux/amd64` and `linux/arm64`: base image pinned by multi-arch index digest; built via buildx + QEMU (`docker/setup-qemu-action`) | Native `amd64` and `arm64` CI jobs run the same runtime smoke before publishing; Trivy scans `amd64` |
 | Node | **24.22.3** (`.tool-versions`, CI) | Used by Astro, Vitest 5, msw, commitlint, kysely-ctl, Playwright, and the `apps/telemetry` tests (`node --test` with Wrangler) |
 | TypeScript | **7.0.2** (`tsgo`) | TanStack Router infers search types from Zod validators |
 | Elysia / Eden | **1.4.32** / **1.4.9** | HTTP API and typed client |
