@@ -142,6 +142,28 @@ function ImportPreview({ system }: { system: string }) {
       </Panel>
     );
   const data = preview.data;
+  const applyError = apply.isError
+    ? apply.error instanceof ApiError && apply.error.is("validation")
+      ? t("peopleImport.validationError")
+      : apply.error instanceof ApiError && apply.error.is("conflict")
+        ? t("peopleImport.conflictError")
+        : getErrorDisplay(apply.error, locale).description
+    : null;
+  const action = (mobile: boolean) => (
+    <Button
+      size={mobile ? "lg" : undefined}
+      disabled={selected.length === 0 || selected.length > 1000 || apply.isPending}
+      onClick={() =>
+        apply.mutate({
+          system,
+          externalIds: selected,
+          createPossibleDuplicates: duplicates,
+        })
+      }
+    >
+      {t("peopleImport.apply", { count: formatNumber(selected.length, locale) })}
+    </Button>
+  );
   return (
     <Panel>
       <PanelHeader title={t(apply.data ? "peopleImport.result" : "peopleImport.preview")} />
@@ -238,28 +260,19 @@ function ImportPreview({ system }: { system: string }) {
               onCheckedChange={setDuplicates}
             />
             {selected.length > 1000 ? <p>{t("peopleImport.tooMany")}</p> : null}
-            {apply.isError ? (
-              <p role="alert">
-                {apply.error instanceof ApiError && apply.error.is("validation")
-                  ? t("peopleImport.validationError")
-                  : apply.error instanceof ApiError && apply.error.is("conflict")
-                    ? t("peopleImport.conflictError")
-                    : getErrorDisplay(apply.error, locale).description}
+            {applyError ? (
+              <p className="d-only" role="alert">
+                {applyError}
               </p>
             ) : null}
-            <div>
-              <Button
-                disabled={selected.length === 0 || selected.length > 1000 || apply.isPending}
-                onClick={() =>
-                  apply.mutate({
-                    system,
-                    externalIds: selected,
-                    createPossibleDuplicates: duplicates,
-                  })
-                }
-              >
-                {t("peopleImport.apply", { count: formatNumber(selected.length, locale) })}
-              </Button>
+            <div className="d-only">{action(false)}</div>
+            <div className="m-bar flex-wrap">
+              {applyError ? (
+                <p className="w-full" role="alert">
+                  {applyError}
+                </p>
+              ) : null}
+              {action(true)}
             </div>
           </div>
         )}

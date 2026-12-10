@@ -105,7 +105,9 @@ it("sends only selected accounts and the duplicate decision", async () => {
   fireEvent.click(screen.getByText("Employee One"));
   fireEvent.click(screen.getByText("Duplicate Five"));
   fireEvent.click(screen.getByText("Create possible duplicates"));
-  fireEvent.click(screen.getByRole("button", { name: "Import selected (2)" }));
+  const mobileAction = screen.getAllByRole("button", { name: "Import selected (2)" })[1];
+  if (!mobileAction) throw new Error("Mobile import action missing");
+  fireEvent.click(mobileAction);
   await waitFor(() =>
     expect(received).toEqual({
       system: "42",
