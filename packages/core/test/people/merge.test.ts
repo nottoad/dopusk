@@ -1575,21 +1575,28 @@ describe("admin merges one person into another", () => {
       source,
       "providers.source@example.com",
     );
+    const nonProvider = await seedAccount(
+      systems.extB,
+      "providers:non-provider",
+      source,
+      "providers.source@example.com",
+    );
     await db
       .updateTable("external_account")
       .set({ person_imported_at: clock.now() })
-      .where("id", "in", [identity, provider])
+      .where("id", "in", [identity, provider, nonProvider])
       .execute();
     await mergePersons(tdb.appDb, admin, Number(target), Number(source), mergeOptions);
     const links = await db
       .selectFrom("external_account")
       .select(["id", "person_id", "synced_email"])
-      .where("id", "in", [identity, provider])
+      .where("id", "in", [identity, provider, nonProvider])
       .orderBy("id")
       .execute();
     expect(links).toEqual([
       { id: identity, person_id: target, synced_email: "providers.target@example.com" },
       { id: provider, person_id: target, synced_email: "providers.target@example.com" },
+      { id: nonProvider, person_id: target, synced_email: "providers.source@example.com" },
     ]);
   });
 
