@@ -518,7 +518,7 @@ NetworkPolicy должна знать базу и IdP: `networkPolicy.api.databa
 
 ### 6. Образ
 
-- При пустом `image.tag` chart запускает `ghcr.io/nottoad/dopusk` с тегом из `appVersion`. В OCI-релизе версии chart и образа совпадают. Chart из рабочего дерева по умолчанию использует образ релиза, указанного в `Chart.yaml`. При развёртывании изменений из `main` задайте в `image.tag` тег образа, собранного из той же ревизии, и при необходимости укажите `image.repository`.
+- При пустом `image.tag` chart запускает `ghcr.io/nottoad/dopusk` с тегом из `appVersion`. В OCI-релизе версии chart и образа совпадают. `appVersion` в `Chart.yaml` рабочего дерева при выпуске не обновляется и может указывать на старый образ. При развёртывании изменений из `main` задайте в `image.tag` тег образа, собранного из той же ревизии, и при необходимости укажите `image.repository`.
 - Версии — CalVer `YYYY.M.MICRO` без `v`, например `2026.12.1`; они перечислены в GitHub Releases. Убедитесь, что образ и chart собраны этим репозиторием: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` и `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`.
 - Через pull-through cache реестра: задайте `image.repository` как путь образа в кэше.
 - Когда для скачивания через кэш или другое частное зеркало нужен вход, создайте Secret типа `kubernetes.io/dockerconfigjson` в namespace релиза и укажите его в `imagePullSecrets`.
@@ -537,7 +537,14 @@ helm upgrade --install dopusk oci://ghcr.io/nottoad/charts/dopusk --version <cha
   --namespace dopusk --create-namespace -f values.yaml
 ```
 
-Для установки из рабочего дерева замените ссылку на OCI и `--version <chart version>` на `./deploy/chart`. Используйте те же values и Secrets, что и при установке OCI-релиза.
+Рекомендуется опубликованный OCI chart нужной версии. Для установки из рабочего дерева релиза выполните команду из корня репозитория с теми же values и Secrets. Замените `<V>` на тег рабочего дерева без префикса `v` (например, `2026.12.9` для `v2026.12.9`):
+
+```sh
+helm upgrade --install dopusk ./deploy/chart --namespace dopusk --create-namespace \
+  -f values.yaml --set image.tag=<V>
+```
+
+Без `--set image.tag=<V>` исходный chart использует `appVersion` из `Chart.yaml`, который при выпуске не обновляется и может выбрать старый образ.
 
 При `networkPolicy.enabled: true` NetworkPolicy для `migrate` создаётся до Job миграции, в том числе при первой установке или синхронизации в namespace с политикой default-deny. Исходящий трафик должен доходить до PostgreSQL и DNS. Если у PostgreSQL есть собственная политика входящего трафика, разрешите в ней доступ подам миграции. Новые поды `api` и `worker` запускаются после завершения миграции.
 
@@ -1389,4 +1396,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 2ffaba18b2a6f7139ab8d7dabc3eb66af26bdade780b75249c3300f46ba86d89)
+[//]: # (dopusk-en-source: 49a1cd41c46ecee7cd52db06737c6ae9e7d18da889f950719beb7e9d6d93bae3)

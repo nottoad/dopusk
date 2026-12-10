@@ -511,7 +511,7 @@ NetworkPolicy 必须明确配置数据库与 IdP 的访问目标：`networkPolic
 
 ### 6. 容器镜像
 
-- 当 `image.tag` 为空时，chart 默认运行与其 `appVersion` 对应的 `ghcr.io/nottoad/dopusk` 镜像。OCI 发布版本中 chart 与镜像采用相同版本号。源码树中的 chart 在 `Chart.yaml` 中锁定了对应版本的默认镜像；若从 `main` 部署未发布改动，请将 `image.tag` 设为从该提交构建的镜像标签，必要时设置 `image.repository`。
+- 当 `image.tag` 为空时，chart 默认运行与其 `appVersion` 对应的 `ghcr.io/nottoad/dopusk` 镜像。OCI 发布版本中 chart 与镜像采用相同版本号。检出目录中 `Chart.yaml` 的 `appVersion` 不会随发布更新，可能指向旧镜像；若从 `main` 部署未发布改动，请将 `image.tag` 设为从该提交构建的镜像标签，必要时设置 `image.repository`。
 - 版本号采用不带 `v` 前缀的 CalVer 格式 `YYYY.M.MICRO`（例如 `2026.12.1`），列于 GitHub Releases。可通过以下命令校验镜像与 chart 是否由官方仓库工作流构建：`gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` 与 `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`。
 - 通过私有镜像拉取缓存代理部署时：将 `image.repository` 设为缓存代理中的镜像路径。
 - 当缓存代理或私有镜像仓库需要认证拉取时，在发布命名空间创建一个类型为 `kubernetes.io/dockerconfigjson` 的 Secret，并在 `imagePullSecrets` 中引用。
@@ -530,7 +530,14 @@ helm upgrade --install dopusk oci://ghcr.io/nottoad/charts/dopusk --version <cha
   --namespace dopusk --create-namespace -f values.yaml
 ```
 
-若从本地源码检出目录安装，请将 OCI 地址和 `--version <chart version>` 替换为 `./deploy/chart`，values 与 Secret 配置方式完全相同。
+推荐使用所需版本的已发布 OCI chart。若从发布版本的检出目录安装，请在仓库根目录运行以下命令，使用与 OCI 版本相同的 values 和 Secret。将 `<V>` 替换为检出标签去掉 `v` 前缀后的版本（例如 `v2026.12.9` 对应 `2026.12.9`）：
+
+```sh
+helm upgrade --install dopusk ./deploy/chart --namespace dopusk --create-namespace \
+  -f values.yaml --set image.tag=<V>
+```
+
+不设置 `--set image.tag=<V>` 时，源码 chart 会使用 `Chart.yaml` 中的 `appVersion`；该值不会随发布更新，可能选中旧镜像。
 
 当 `networkPolicy.enabled` 为 `true` 时，即使在默认拒绝（default-deny）的命名空间中进行首次安装或同步，chart 也会在迁移 Job 之前创建 `migrate` 的 NetworkPolicy。其出站规则需要能够访问 PostgreSQL 与 DNS；若 PostgreSQL 侧同样启用了入站 NetworkPolicy，请一并放行来自迁移 Pod 的访问。新的 `api` 与 `worker` Pod 仅在迁移成功后才会启动。
 
@@ -1332,4 +1339,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 2ffaba18b2a6f7139ab8d7dabc3eb66af26bdade780b75249c3300f46ba86d89)
+[//]: # (dopusk-en-source: 49a1cd41c46ecee7cd52db06737c6ae9e7d18da889f950719beb7e9d6d93bae3)
