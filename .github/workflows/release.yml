@@ -72,6 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r .digest)
+          docker buildx imagetools inspect "${IMAGE}@${digest}" --raw | jq -e '
+            .manifests as $manifests |
+            ($manifests | type == "array") and
+            ([$manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64" and (.digest | type == "string" and startswith("sha256:")))] | length > 0) and
+            ([$manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64" and (.digest | type == "string" and startswith("sha256:")))] | length > 0)
+          ' > /dev/null
           gh attestation verify "oci://${IMAGE}@${digest}" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/image.yml" \
             --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"
