@@ -1,0 +1,12 @@
+@layer components {
+  .tbl.systems-table th:first-child {
+    min-width: var(--size-240);
+  }
+
+  .tbl.systems-table td.col-main .systems-summary-name {
+    display: block;
+    white-space: nowrap;
+    flex: none;
+    max-width: var(--size-120);
+  }
+}

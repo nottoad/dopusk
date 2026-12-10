@@ -1,15 +1,4 @@
 @layer components {
-  .tbl.systems-table th:first-child {
-    min-width: var(--size-320);
-  }
-
-  .tbl td.col-main .systems-summary-name {
-    display: block;
-    white-space: nowrap;
-    flex: none;
-    max-width: var(--size-120);
-  }
-
   .tbl tbody tr:has(.row-link) {
     position: relative;
   }
