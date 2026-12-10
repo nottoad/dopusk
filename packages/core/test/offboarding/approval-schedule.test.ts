@@ -518,6 +518,157 @@ describe("offboarding approval and scheduled effective date", () => {
       expect(await statusOf(leaver)).toBe("disabled");
     });
 
+    it("requires fresh approval after an approved plan is rescheduled", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const first = at(DAY);
+      const second = at(2 * DAY);
+      const plan = await request(adminOne, leaver, { effectiveAt: first });
+      if ("kind" in plan) throw new Error("expected a plan");
+      await approveOffboarding(db, adminTwo, Number(leaver), options);
+      await db
+        .updateTable("offboarding_plan")
+        .set({ blocked_reason: "last_admin", blocked_at: clock.now() })
+        .where("id", "=", String(plan.id))
+        .execute();
+
+      const moved = await rescheduleOffboarding(
+        db,
+        adminOne,
+        Number(leaver),
+        { effectiveAt: second },
+        options,
+      );
+      expect(moved).toMatchObject({ status: "pending_approval", effectiveAt: second });
+      expect(moved.approvedBy).toBeUndefined();
+      expect(moved.approvedAt).toBeUndefined();
+      expect(moved.blockedReason).toBeUndefined();
+      expect((await planOf(leaver))[0]).toMatchObject({ blocked_reason: null, blocked_at: null });
+      const event = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", "person")
+        .where("object_id", "=", leaver)
+        .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED)
+        .orderBy("id", "desc")
+        .executeTakeFirstOrThrow();
+      expect(event.details).toMatchObject({
+        approvalReset: true,
+        previousEffectiveAt: first,
+        effectiveAt: second,
+      });
+      expect(await executionJobs(plan.id)).toEqual([{ effectiveAt: first }]);
+      await expect(approveOffboarding(db, adminOne, Number(leaver), options)).rejects.toMatchObject(
+        {
+          code: "forbidden",
+          details: { reason: "own_request" },
+        },
+      );
+      clock.advanceBy(2 * DAY + MINUTE);
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(first))).toBe(
+        "skipped",
+      );
+      expect((await runOffboardingSweep(db, options)).executed).toBe(0);
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      expect((await approveOffboarding(db, adminTwo, Number(leaver), options)).status).toBe(
+        "completed",
+      );
+      expect(await statusOf(leaver)).toBe("disabled");
+
+      const another = await newLeaver();
+      const future = await request(adminOne, another, { effectiveAt: at(DAY) });
+      if ("kind" in future) throw new Error("expected a plan");
+      await approveOffboarding(db, adminTwo, Number(another), options);
+      const past = at(-MINUTE);
+      const movedToPast = await rescheduleOffboarding(
+        db,
+        adminOne,
+        Number(another),
+        { effectiveAt: past },
+        options,
+      );
+      expect(movedToPast).toMatchObject({ status: "pending_approval", effectiveAt: past });
+      expect(await statusOf(another)).toBe("active");
+      expect(await offboardingRequests(another)).toEqual([]);
+    });
+
+    it("keeps a rescheduled pending plan awaiting approval", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const plan = await request(adminOne, leaver, { effectiveAt: at(DAY) });
+      if ("kind" in plan) throw new Error("expected a plan");
+      const second = at(2 * DAY);
+      const moved = await rescheduleOffboarding(
+        db,
+        adminOne,
+        Number(leaver),
+        { effectiveAt: second },
+        options,
+      );
+      expect(moved).toMatchObject({ status: "pending_approval", effectiveAt: second });
+      expect(await executionJobs(plan.id)).toEqual([]);
+    });
+
+    it("invalidates an approval that races with a reschedule", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const first = at(DAY);
+      const second = at(2 * DAY);
+      const plan = await request(adminOne, leaver, { effectiveAt: first });
+      if ("kind" in plan) throw new Error("expected a plan");
+      let entered = () => {};
+      let release = () => {};
+      const enteredSend = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const continueSend = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const slowBoss = Object.assign(Object.create(boss), {
+        send: async (...args: Parameters<PgBoss["send"]>) => {
+          entered();
+          await continueSend;
+          return boss.send(...args);
+        },
+      });
+      const approval = approveOffboarding(db, adminTwo, Number(leaver), {
+        ...options,
+        boss: slowBoss,
+      });
+      await enteredSend;
+      const moving = rescheduleOffboarding(
+        db,
+        adminOne,
+        Number(leaver),
+        { effectiveAt: second },
+        options,
+      );
+      try {
+        let waiting = false;
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const result = await sql<{
+            count: string;
+          }>`SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%person%'`.execute(
+            tdb.ownerDb,
+          );
+          if (Number(result.rows[0]?.count) > 0) {
+            waiting = true;
+            break;
+          }
+          await Bun.sleep(20);
+        }
+        expect(waiting).toBe(true);
+      } finally {
+        release();
+      }
+      await approval;
+      expect(await moving).toMatchObject({ status: "pending_approval", effectiveAt: second });
+      clock.advanceBy(2 * DAY + MINUTE);
+      expect((await runOffboardingSweep(db, options)).executed).toBe(0);
+      expect(await statusOf(leaver)).toBe("active");
+    });
+
     it("ignores a job of the old date even when the new, earlier date has already come", async () => {
       await setApproval(false);
       const leaver = await newLeaver();

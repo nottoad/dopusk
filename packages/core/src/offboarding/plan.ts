@@ -392,10 +392,20 @@ export async function approveOffboarding(
         if (!peek) {
           throw notOpen();
         }
+        assertStatus(peek, "pending_approval");
         const transfer = normalizeOwnershipTransfer(storedTransfer(peek), targetPersonId);
         const target = await lockAndValidateOffboardingTarget(trx, targetPersonId, transfer, now);
         const plan = await lockPlan(trx, peek.id);
         assertStatus(plan, "pending_approval");
+        if (
+          plan.effective_at?.getTime() !== peek.effective_at?.getTime() ||
+          JSON.stringify(plan.ownership_transfer) !== JSON.stringify(peek.ownership_transfer)
+        ) {
+          throw new AppError(
+            "conflict",
+            "The offboarding plan changed; review it before approving",
+          );
+        }
         if (String(admin.personId) === plan.initiated_by) {
           throw new AppError("forbidden", "Cannot approve your own offboarding request", {
             reason: "own_request",
@@ -549,8 +559,7 @@ export function cancelOffboarding(
   return closeOpenPlan(db, actor, personId, body, "cancelled", options);
 }
 
-// Moves the date of an approved offboarding. A date that has already passed runs it at once,
-// which is also how a blocked one is retried after its handoff is reassigned.
+// Moves the date of an open offboarding plan.
 export async function rescheduleOffboarding(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -591,7 +600,10 @@ export async function rescheduleOffboarding(
         const transfer = normalizeOwnershipTransfer(rawTransfer, targetPersonId);
         const target = await lockAndValidateOffboardingTarget(trx, targetPersonId, transfer, now);
         const plan = await lockPlan(trx, peek.id);
-        assertStatus(plan, "scheduled");
+        if (plan.status !== "pending_approval" && plan.status !== "scheduled") throw notOpen();
+        const requiresApproval = await readOffboardingRequiresApproval(trx);
+        const pending = plan.status === "pending_approval" || requiresApproval;
+        const approvalReset = plan.approved_at !== null && pending;
 
         const next = {
           ...plan,
@@ -601,6 +613,8 @@ export async function rescheduleOffboarding(
         await trx
           .updateTable("offboarding_plan")
           .set({
+            status: pending ? "pending_approval" : "scheduled",
+            ...(pending ? { approved_by: null, approved_at: null } : {}),
             effective_at: effectiveAt,
             ownership_transfer: next.ownership_transfer,
             blocked_reason: null,
@@ -616,6 +630,7 @@ export async function rescheduleOffboarding(
           ...(plan.effective_at !== null
             ? { previousEffectiveAt: plan.effective_at.toISOString() }
             : {}),
+          approvalReset,
         };
         const scheduled = await record({
           action: AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
@@ -624,9 +639,9 @@ export async function rescheduleOffboarding(
           details,
         });
         const audits: [AuditReceipt, ...AuditReceipt[]] = [scheduled];
-        if (effectiveAt <= now) {
+        if (!pending && effectiveAt <= now) {
           audits.push(await completePlan(trx, record, next, target, transfer, now, options));
-        } else {
+        } else if (!pending) {
           await enqueueExecution(trx, options, plan.id, effectiveAt);
         }
         return { result: await toPlanDto(trx, await lockPlan(trx, plan.id)), audits };
