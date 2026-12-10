@@ -319,7 +319,10 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
                     source === "panel" ? "panelSystems.source.panel" : "panelSystems.source.config",
                   )}
                 </Tag>
-                <span className="sm mu mono cut flex-1" title={conn || type}>
+                <span
+                  className="sm mu mono cut flex-1 systems-summary-connection"
+                  title={conn || type}
+                >
                   {conn || type}
                 </span>
               </div>

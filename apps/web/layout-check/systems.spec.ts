@@ -14,8 +14,13 @@ async function checkLine(name: Locator, expected: string) {
   const geometry = await name.evaluate((element) => {
     const row = element.parentElement;
     if (!row) throw new Error("Missing system summary row");
-    const parts = [element, row.querySelector(".tag"), row.querySelector("span[title]")];
-    if (parts.some((part) => !part)) throw new Error("Missing summary element");
+    const parts = [
+      element,
+      row.querySelector(":scope > .tag"),
+      row.querySelector(":scope > .systems-summary-connection"),
+    ];
+    if (parts.some((part) => !part) || new Set(parts).size !== 3)
+      throw new Error("Missing or duplicate summary element");
     const range = document.createRange();
     range.selectNodeContents(element);
     const lines = [...new Set([...range.getClientRects()].map((rect) => rect.top))];
@@ -28,9 +33,15 @@ async function checkLine(name: Locator, expected: string) {
     const baselines = markers.map((marker) => marker.getBoundingClientRect().top);
     for (const marker of markers) marker.remove();
     const style = getComputedStyle(element);
+    const bounds = row.getBoundingClientRect();
     return {
       lines: lines.length,
       baselines,
+      widths: parts.map((part) => part?.getBoundingClientRect().width ?? 0),
+      outside: parts.some((part) => {
+        const rect = part?.getBoundingClientRect();
+        return !rect || rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
+      }),
       whiteSpace: style.whiteSpace,
       overflow: style.textOverflow,
     };
@@ -38,6 +49,8 @@ async function checkLine(name: Locator, expected: string) {
   expect(geometry.lines).toBe(1);
   expect(geometry.whiteSpace).toBe("nowrap");
   expect(geometry.overflow).toBe("ellipsis");
+  for (const width of geometry.widths) expect(width).toBeGreaterThan(0);
+  expect(geometry.outside).toBe(false);
   expect(Math.max(...geometry.baselines) - Math.min(...geometry.baselines)).toBeLessThanOrEqual(1);
 }
 
@@ -52,19 +65,28 @@ for (const { catalog, locale } of languages) {
       const kubernetes = table.locator(".systems-summary-name", { hasText: "Kubernetes Sandbox" });
       await expect(kubernetes).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      await checkLine(kubernetes, "Kubernetes Sandbox");
+      const names = table.locator(".systems-summary-name");
+      for (const name of await names.all()) {
+        const title = await name.getAttribute("title");
+        if (!title) throw new Error("Missing system name title");
+        await checkLine(name, title);
+      }
 
       await table.getByRole("button", { name: "GitLab panel", exact: true }).click();
       await page.getByLabel(catalog["panelSystems.field.name"], { exact: true }).fill(longName);
       await page
         .getByRole("button", { name: catalog["panelSystems.btn.next"], exact: true })
         .click();
+      const saved = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PATCH" &&
+          response.url().includes("/api/admin/panel-systems/") &&
+          response.status() === 200,
+      );
       await page
         .getByRole("button", { name: catalog["panelSystems.btn.check"], exact: true })
         .click();
-      await expect(
-        page.getByRole("button", { name: catalog["panelSystems.btn.close"], exact: true }),
-      ).toBeVisible();
+      await saved;
       await page
         .getByRole("button", { name: catalog["panelSystems.btn.close"], exact: true })
         .click();

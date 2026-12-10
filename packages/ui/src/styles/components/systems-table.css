@@ -6,7 +6,12 @@
   .tbl.systems-table td.col-main .systems-summary-name {
     display: block;
     white-space: nowrap;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: var(--size-24);
     max-width: var(--size-120);
+  }
+
+  .tbl.systems-table td.col-main .systems-summary-connection {
+    min-width: var(--size-48);
   }
 }
