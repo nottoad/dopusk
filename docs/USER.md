@@ -98,6 +98,8 @@ Requests take three steps, and your browser keeps the draft until you send it:
 
 Open **Requests** (`/requests`) to check status across **Sent by me**, **For me**, and **All** (visibility of other people's requests depends on Settings).
 
+When every item is final and at least one failed, the requester, recipient or an administrator can archive the request with a required comment. Choose **Archived requests** to find it again; its detail, decisions and audit remain available. A retry that starts work returns it to working requests.
+
 ![Requests list](screens/en/light/06-requests.png)
 
 Open a request (`/requests/:id`) to see item-by-item progress: submitted -> awaiting approval (step 1 or 2) -> approved or rejected (with comment) -> granting -> granted.

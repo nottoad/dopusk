@@ -66,6 +66,8 @@ export const REJECTION_REASONS = [
   "last_admin",
   "own_account",
   "author_only",
+  "archive_not_allowed",
+  "not_archivable",
   "already_decided",
   "stale_revision",
   "visibility",

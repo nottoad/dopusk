@@ -345,6 +345,21 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = moveToCurrentHour([
   ...buildGeneratedEvents(),
 ]);
 
+const archivedRequestEvents: AuditEvent[] = [];
+
+export function recordArchivedRequest(requestId: number, comment: string, occurredAt: string) {
+  archivedRequestEvents.push(
+    createAuditEvent({
+      id: 100000 + archivedRequestEvents.length,
+      occurredAt,
+      action: AUDIT_ACTION.REQUEST_ARCHIVED,
+      objectType: AUDIT_OBJECT_TYPE.REQUEST,
+      objectId: requestId,
+      details: { comment },
+    }),
+  );
+}
+
 function parseFromBoundary(raw: string): number | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const ms = Date.parse(`${raw}T00:00:00.000Z`);
@@ -404,7 +419,7 @@ export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUD
       const toMs = toParam ? parseToBoundary(toParam) : null;
       const objectIdNum = objectIdParam ? Number(objectIdParam) : null;
 
-      let filtered = sorted.filter((event) => {
+      let filtered = [...archivedRequestEvents, ...sorted].filter((event) => {
         const ts = Date.parse(event.occurredAt);
         if (fromMs !== null && ts < fromMs) return false;
         if (toMs !== null && ts > toMs) return false;

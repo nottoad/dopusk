@@ -861,4 +861,287 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
       systemsCount: 0,
     });
   });
+  it("archives a failed request and keeps it available in the archive", async () => {
+    const request = await db
+      .insertInto("request")
+      .values({
+        author_id: String(people.user1),
+        beneficiary_id: String(people.user2),
+        justification: "Archive test",
+        status: "failed",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("request_item")
+      .values({
+        request_id: request.id,
+        entitlement_id: String(stdEntId),
+        status: "failed",
+      })
+      .execute();
+    const id = Number(request.id);
+    expect(
+      (await call("POST", `/api/requests/${id}/archive`, "owner", { comment: "Finished" })).status,
+    ).toBe(403);
+    expect(
+      (await call("POST", `/api/requests/${id}/archive`, "user1", { comment: "  " })).status,
+    ).toBe(422);
+    const beforeNotifications = await db.selectFrom("notification").select("id").execute();
+    const beforeOutbox = await db.selectFrom("outbox_task").select("id").execute();
+    const jobsBefore = await sql<{
+      count: string;
+    }>`SELECT count(*)::text AS count FROM pgboss.job`.execute(testDb.ownerDb);
+    const result = await call("POST", `/api/requests/${id}/archive`, "user1", {
+      comment: "Finished",
+    });
+    expect(result.status).toBe(200);
+    expect(requestDetailSchema.parse(result.body).canArchive).toBe(false);
+    const audits = (await auditRows("request", id)).filter(
+      (row) => row.action === "request.archived",
+    );
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.details).toMatchObject({ comment: "Finished" });
+    expect(await db.selectFrom("notification").select("id").execute()).toEqual(beforeNotifications);
+    expect(await db.selectFrom("outbox_task").select("id").execute()).toEqual(beforeOutbox);
+    expect(
+      await sql<{ count: string }>`SELECT count(*)::text AS count FROM pgboss.job`.execute(
+        testDb.ownerDb,
+      ),
+    ).toEqual(jobsBefore);
+    expect(
+      (await call("POST", `/api/requests/${id}/archive`, "user1", { comment: "Again" })).status,
+    ).toBe(409);
+    expect((await call("GET", `/api/requests/${id}`, "user2")).status).toBe(200);
+    const active = await call("GET", "/api/requests?scope=mine", "user1");
+    expect(requestsListResponseSchema.parse(active.body).items.some((item) => item.id === id)).toBe(
+      false,
+    );
+    const archived = await call("GET", "/api/requests?scope=mine&archive=archived", "user1");
+    expect(
+      requestsListResponseSchema.parse(archived.body).items.some((item) => item.id === id),
+    ).toBe(true);
+  });
+
+  it("only archives final failed requests, serializing concurrent attempts", async () => {
+    const makeRequest = async (statuses: string[]) => {
+      const request = await db
+        .insertInto("request")
+        .values({
+          author_id: String(people.user1),
+          beneficiary_id: String(people.user2),
+          justification: "Archive cases",
+          status: "failed",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      for (const [index, status] of statuses.entries()) {
+        await db
+          .insertInto("request_item")
+          .values({
+            request_id: request.id,
+            entitlement_id: String([stdEntId, fixedEntId, privEntId, retiredEntId][index]),
+            status,
+            ...(status === "cancelled" ? { cancel_reason: "author_cancelled" } : {}),
+          })
+          .execute();
+      }
+      return Number(request.id);
+    };
+    for (const statuses of [[], ["rejected"], ["failed", "pending"], ["failed", "approved"]]) {
+      const id = await makeRequest(statuses);
+      expect(
+        (await call("POST", `/api/requests/${id}/archive`, "admin", { comment: "Done" })).status,
+      ).toBe(409);
+    }
+    for (const actor of ["user2", "admin"]) {
+      const id = await makeRequest(["failed", "provisioned", "cancelled", "rejected"]);
+      expect(
+        (await call("POST", `/api/requests/${id}/archive`, actor, { comment: "Done" })).status,
+      ).toBe(200);
+    }
+    const id = await makeRequest(["failed"]);
+    const outcomes = await Promise.all([
+      call("POST", `/api/requests/${id}/archive`, "user1", { comment: "First" }),
+      call("POST", `/api/requests/${id}/archive`, "user2", { comment: "Second" }),
+    ]);
+    expect(outcomes.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect(
+      (await auditRows("request", id)).filter((row) => row.action === "request.archived"),
+    ).toHaveLength(1);
+  });
+
+  it("returns archived requests to working lists on grant retry and serializes a concurrent archive", async () => {
+    const makeFailedGrant = async (beneficiary: number | undefined) => {
+      if (beneficiary === undefined) throw new Error("Missing beneficiary");
+      const request = await db
+        .insertInto("request")
+        .values({
+          author_id: String(people.user1),
+          beneficiary_id: String(beneficiary),
+          justification: "Retry archive",
+          status: "failed",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const item = await db
+        .insertInto("request_item")
+        .values({
+          request_id: request.id,
+          entitlement_id: String(othersEntId),
+          status: "failed",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const grant = await db
+        .insertInto("access_grant")
+        .values({
+          request_item_id: item.id,
+          person_id: String(beneficiary),
+          entitlement_id: String(othersEntId),
+          status: "failed",
+          origin: "request",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return { id: Number(request.id), grantId: Number(grant.id) };
+    };
+    const first = await makeFailedGrant(people.user2);
+    expect(
+      (await call("POST", `/api/requests/${first.id}/archive`, "user1", { comment: "Done" }))
+        .status,
+    ).toBe(200);
+    expect((await call("POST", `/api/grants/${first.grantId}/retry`, "admin", {})).status).toBe(
+      202,
+    );
+    expect(
+      (
+        await db
+          .selectFrom("request")
+          .select("archived_at")
+          .where("id", "=", String(first.id))
+          .executeTakeFirstOrThrow()
+      ).archived_at,
+    ).toBeNull();
+
+    const second = await makeFailedGrant(people.user3);
+    const [archive, retry] = await Promise.all([
+      call("POST", `/api/requests/${second.id}/archive`, "user1", { comment: "Done" }),
+      call("POST", `/api/grants/${second.grantId}/retry`, "admin", {}),
+    ]);
+    expect([200, 409]).toContain(archive.status);
+    expect(retry.status).toBe(202);
+    expect(
+      (
+        await db
+          .selectFrom("request")
+          .select("archived_at")
+          .where("id", "=", String(second.id))
+          .executeTakeFirstOrThrow()
+      ).archived_at,
+    ).toBeNull();
+  });
+
+  it("returns archived onboarding to work on account retry and rejects archive while it is queued", async () => {
+    const request = await db
+      .insertInto("request")
+      .values({
+        author_id: String(people.admin),
+        beneficiary_id: String(people.pending),
+        kind: "onboarding",
+        justification: "Account retry",
+        status: "failed",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("request_item")
+      .values({
+        request_id: request.id,
+        entitlement_id: String(stdEntId),
+        status: "failed",
+      })
+      .execute();
+    const id = Number(request.id);
+    expect(
+      (await call("POST", `/api/requests/${id}/archive`, "admin", { comment: "Done" })).status,
+    ).toBe(200);
+    expect((await call("POST", `/api/onboarding/${id}/retry-account`, "admin", {})).status).toBe(
+      202,
+    );
+    expect(
+      (
+        await db
+          .selectFrom("request")
+          .select("archived_at")
+          .where("id", "=", request.id)
+          .executeTakeFirstOrThrow()
+      ).archived_at,
+    ).toBeNull();
+    expect(
+      (await call("POST", `/api/requests/${id}/archive`, "admin", { comment: "Again" })).status,
+    ).toBe(409);
+  });
+
+  it("filters archived requests before pagination and enforces list visibility", async () => {
+    const settings = await call("GET", "/api/admin/settings", "admin");
+    expect(
+      (
+        await call("PUT", "/api/admin/settings", "admin", {
+          revision: (settings.body as { revision: number }).revision,
+          settings: { requestVisibility: "participants" },
+        })
+      ).status,
+    ).toBe(200);
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "archive.pages",
+        full_name: "Archive Pages",
+        email: "archive.pages@example.com",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const ids: number[] = [];
+    for (const archived of [true, false, true, true]) {
+      const request = await db
+        .insertInto("request")
+        .values({
+          author_id: person.id,
+          beneficiary_id: person.id,
+          status: "failed",
+          justification: "Archive pages",
+          archived_at: archived ? clock.now() : null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("request_item")
+        .values({ request_id: request.id, entitlement_id: String(stdEntId), status: "failed" })
+        .execute();
+      if (archived) ids.unshift(Number(request.id));
+    }
+    let cursor: string | null = null;
+    const seen: number[] = [];
+    do {
+      const res = await call(
+        "GET",
+        `/api/requests?scope=all&archive=archived&person=${person.id}&entitlement=${stdEntId}&status=failed&kind=access&q=archive.pages&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        "admin",
+      );
+      expect(res.status).toBe(200);
+      const page = requestsListResponseSchema.parse(res.body);
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(ids);
+    expect(
+      (await call("GET", `/api/requests?scope=all&archive=archived&person=${person.id}`, "user3"))
+        .status,
+    ).toBe(403);
+    const mine = requestsListResponseSchema.parse(
+      (await call("GET", "/api/requests?scope=mine&archive=archived", "user3")).body,
+    );
+    expect(mine.items.some((item) => ids.includes(item.id))).toBe(false);
+  });
 });

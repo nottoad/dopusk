@@ -1,5 +1,13 @@
 export const requests = {
   // Requests list and request progress
+  "requests.archiveFilter": "归档",
+  "requests.activeRequests": "工作中的申请",
+  "requests.archivedRequests": "已归档申请",
+  "requests.archiveRequest": "归档申请",
+  "requests.archiveDescription": "将失败的申请移出工作列表，保留其历史记录。",
+  "requests.archiveComment": "备注",
+  "requests.archiveCommentRequired": "请输入备注。",
+  "requests.archiveSuccess": "申请已归档",
   "requests.title": "申请",
   "requests.leadSent": "您提交的申请，包括为自己和为他人提交的申请。",
   "requests.leadForMe": "其他员工为您提交的申请。",

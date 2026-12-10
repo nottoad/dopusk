@@ -1,4 +1,6 @@
 export const reason = {
+  "reason.auth.archive_not_allowed": "申請者、受取人、管理者のみアーカイブできます",
+  "reason.auth.not_archivable": "この申請はアーカイブできません",
   "reason.approval.no_other_owner": "決定できる他のリソースオーナーがいません",
   "reason.approval.owner_request_auto_approved": "自動承認：オーナーによる申請",
   // Section 4 reason catalog (docs/WRITING.md)

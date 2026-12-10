@@ -4,6 +4,8 @@ Operational guide for dopusk administrators and operators. For initial Kubernete
 
 ## Roles and access control
 
+Administrators can archive a request with final items when at least one failed. A comment is required; the action records `request.archived` without sending notifications. A retry that starts work restores it to working lists.
+
 dopusk manages its own authorization independently of identity provider (IdP) groups or claims:
 
 | Role | Scope | How assigned |

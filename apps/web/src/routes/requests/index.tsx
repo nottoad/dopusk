@@ -8,6 +8,7 @@ import {
 
 const requestsSearchSchema = z.object({
   tab: z.enum(["sent", "forMe", "all"]).optional().catch(undefined),
+  archive: z.enum(["active", "archived"]).optional().catch(undefined),
   status: z.enum(["all", "in_progress", "completed"]).optional().catch(undefined),
   type: z
     .enum(["all", ...requestKindSchema.options, requestItemKindSchema.enum.extension])
@@ -27,6 +28,7 @@ function RequestsRoute() {
 
   const resolvedSearch: RequestsSearchState = {
     tab: search.tab ?? "sent",
+    archive: search.archive ?? "active",
     status: search.status ?? "all",
     type: search.type ?? "all",
     q: search.q,
@@ -39,6 +41,7 @@ function RequestsRoute() {
         void navigate({
           search: () => ({
             tab: next.tab === "sent" ? undefined : next.tab,
+            archive: next.archive === "active" ? undefined : next.archive,
             status: next.status === "all" ? undefined : next.status,
             type: next.type === "all" ? undefined : next.type,
             q: next.q || undefined,

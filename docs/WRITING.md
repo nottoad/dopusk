@@ -419,6 +419,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |
 | `level_changed` | The access level changed after this item was detected. Reload the list. | Reconciliation (accept) |
 | `open_grant_exists` | The person already has this access | Request step 3, reconciliation, retry |
+| `archive_not_allowed` | Only the requester, recipient or an administrator can archive | Request detail |
+| `not_archivable` | This request cannot be archived | Request detail |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
 | `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval |

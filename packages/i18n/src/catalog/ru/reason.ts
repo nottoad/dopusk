@@ -1,4 +1,6 @@
 export const reason = {
+  "reason.auth.archive_not_allowed": "Архивировать может автор, получатель или администратор",
+  "reason.auth.not_archivable": "Эту заявку нельзя архивировать",
   "reason.approval.no_other_owner": "нет другого владельца ресурса для решения",
   "reason.approval.owner_request_auto_approved": "согласовано автоматически: заявка владельца",
   // Каталог системных причин, раздел 4 (docs/WRITING.md)

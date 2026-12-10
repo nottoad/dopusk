@@ -330,6 +330,12 @@ export const ROUTES = {
     access: "requester",
     caller: "author",
   },
+  "requests.archive": {
+    method: "POST",
+    path: "/api/requests/:id/archive",
+    access: "request_visibility",
+    caller: "author, beneficiary, admin",
+  },
   "requestItems.cancel": {
     method: "POST",
     path: "/api/request-items/:id/cancel",

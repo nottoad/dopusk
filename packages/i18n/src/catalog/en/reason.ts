@@ -1,4 +1,7 @@
 export const reason = {
+  "reason.auth.archive_not_allowed":
+    "Only the requester, recipient or an administrator can archive",
+  "reason.auth.not_archivable": "This request cannot be archived",
   "reason.approval.no_other_owner": "no other resource owner can decide",
   "reason.approval.owner_request_auto_approved": "approved automatically: owner request",
   // Section 4 reason catalog (docs/WRITING.md)

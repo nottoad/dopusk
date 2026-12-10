@@ -1,4 +1,6 @@
 export const reason = {
+  "reason.auth.archive_not_allowed": "只有申请人、接收人或管理员可以归档",
+  "reason.auth.not_archivable": "此申请无法归档",
   "reason.approval.no_other_owner": "没有其他资源负责人可以作出决定",
   "reason.approval.owner_request_auto_approved": "已自动批准：负责人的申请",
   // Section 4 reason catalog (docs/WRITING.md)
