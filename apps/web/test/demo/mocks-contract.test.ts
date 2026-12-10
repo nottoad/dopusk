@@ -309,6 +309,59 @@ describe("browser mocks shipped in the demo", () => {
     }
   });
 
+  it("preserves every seeded request and audit event when creating after an archive", async () => {
+    await signInAs("admin", "en");
+    const seedList = requestsListResponseSchema.parse(
+      (await call("/api/requests?scope=all&limit=100")).body,
+    );
+    expect(seedList.nextCursor).toBeFalsy();
+    const seedDetails = await Promise.all(
+      seedList.items.map(async ({ id }) =>
+        requestDetailSchema.parse((await call(`/api/requests/${id}`)).body),
+      ),
+    );
+    const seedItemIds = new Set(
+      seedDetails.flatMap((detail) => detail.items.map((item) => item.id)),
+    );
+    const beforeAudit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
+    expect(beforeAudit.nextCursor).toBeFalsy();
+
+    const archive = await call("/api/requests/225/archive", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ comment: "Finished" }),
+    });
+    expect(archive.status).toBe(200);
+    const archived = requestDetailSchema.parse((await call("/api/requests/225")).body);
+    const createdResponse = await call("/api/requests", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        justification: "Independent demo request",
+        items: [{ entitlementId: 13, perpetual: true }],
+      }),
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = requestDetailSchema.parse(createdResponse.body);
+    expect(seedDetails.some((detail) => detail.id === created.id)).toBe(false);
+    expect(created.items.every((item) => !seedItemIds.has(item.id))).toBe(true);
+    for (const detail of seedDetails) {
+      const current = requestDetailSchema.parse((await call(`/api/requests/${detail.id}`)).body);
+      expect(current).toEqual(detail.id === archived.id ? archived : detail);
+    }
+    const archivedList = requestsListResponseSchema.parse(
+      (await call("/api/requests?scope=all&archive=archived&limit=100")).body,
+    );
+    expect(archivedList.items.some((item) => item.id === archived.id)).toBe(true);
+    const afterAudit = auditListResponseSchema.parse((await call("/api/audit?limit=100")).body);
+    for (const event of beforeAudit.items) expect(afterAudit.items).toContainEqual(event);
+    const archiveEvent = afterAudit.items.find(
+      (event) => event.action === "request.archived" && event.objectId === archived.id,
+    );
+    expect(archiveEvent?.details).toMatchObject({ comment: "Finished" });
+    expect(beforeAudit.items.some((event) => event.id === archiveEvent?.id)).toBe(false);
+  });
+
   const localizedPersonas = DEMO_PERSONAS.flatMap((persona) =>
     SUPPORTED_LOCALES.map((locale) => [persona, locale] as const),
   );

@@ -346,11 +346,12 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = moveToCurrentHour([
 ]);
 
 const archivedRequestEvents: AuditEvent[] = [];
+let nextAuditEventId = Math.max(0, ...MOCK_AUDIT_EVENTS.map((event) => event.id)) + 1;
 
 export function recordArchivedRequest(requestId: number, comment: string, occurredAt: string) {
   archivedRequestEvents.push(
     createAuditEvent({
-      id: 100000 + archivedRequestEvents.length,
+      id: nextAuditEventId++,
       occurredAt,
       action: AUDIT_ACTION.REQUEST_ARCHIVED,
       objectType: AUDIT_OBJECT_TYPE.REQUEST,

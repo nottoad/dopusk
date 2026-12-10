@@ -753,9 +753,13 @@ const createdOnboardingPeople: { id: number; login: string; email: string }[] = 
 ];
 const SNAPSHOT_TAKEN_LOGINS = new Set(["ivan.petrov", "kc.existing"]);
 let nextDevTaskId = 1901;
-let nextRequestId = 225;
+let nextRequestId = Math.max(0, ...requestsStore.keys()) + 1;
 let nextPersonId = 20;
-let nextItemId = 520;
+let nextItemId =
+  Math.max(
+    0,
+    ...Array.from(requestsStore.values()).flatMap((detail) => detail.items.map((item) => item.id)),
+  ) + 1;
 
 function recomputeRequestStatus(detail: RequestDetail): RequestDetail {
   if (detail.items.length === 0) return detail;
