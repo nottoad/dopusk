@@ -1,4 +1,8 @@
 export const people = {
+  "people.vpn.addressKey": "アドレス / 鍵",
+  "people.vpn.certificateExpiry": "証明書の有効期限",
+  "people.vpn.labels": "ラベル",
+  "people.vpn.importedDevice": "インポート済み: {address}",
   // People directory & person card
   "people.title": "メンバー",
   "people.lead.allAll": "全員のアクセスと申請は全員に公開されています。これは設定で変更できます。",

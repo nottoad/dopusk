@@ -1,4 +1,26 @@
 @layer components {
+  .vpn-person-devices .tbl td {
+    height: auto;
+    padding-block: var(--size-8);
+    vertical-align: top;
+  }
+
+  .vpn-person-devices .tbl td > .col,
+  .vpn-person-devices .tbl td > .mono {
+    overflow-wrap: anywhere;
+  }
+
+  @variant app-mobile {
+    .vpn-person-devices .tbl td {
+      padding-block: 0;
+    }
+
+    .vpn-person-devices .tbl td[data-label] > * {
+      min-width: 0;
+      text-align: end;
+    }
+  }
+
   .tbl.people-card-accounts,
   .tbl.people-card-owns {
     table-layout: fixed;
