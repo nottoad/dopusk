@@ -4,7 +4,11 @@ import { createGitLabConnector } from "../src/index";
 const owner = { id: 101, username: "alice", access_level: 50 };
 type Page = { status: number; body: unknown; headers: Record<string, string> };
 
-async function diagnose(change: (page: Page) => void, reason = "system_denied"): Promise<void> {
+async function diagnose(
+  change: (page: Page) => void,
+  reason = "system_denied",
+  group = "platform",
+): Promise<void> {
   const page: Page = {
     status: 200,
     body: [owner],
@@ -43,10 +47,13 @@ async function diagnose(change: (page: Page) => void, reason = "system_denied"):
           bot: true,
         });
       }
-      if (url.pathname === "/api/v4/groups/platform/members/101" && init?.method === "DELETE") {
+      if (url.pathname === "/api/v4/groups/10" && init?.method === "GET") {
+        return Response.json({ id: 10, name: "Platform", full_path: "platform" });
+      }
+      if (url.pathname === `/api/v4/groups/${group}/members/101` && init?.method === "DELETE") {
         return Response.json({ message: "Forbidden" }, { status: 403 });
       }
-      if (url.pathname === "/api/v4/groups/platform/members" && init?.method === "GET") {
+      if (url.pathname === `/api/v4/groups/${group}/members` && init?.method === "GET") {
         listRequests.push(url.search);
         return Response.json(page.body, { status: page.status, headers: page.headers });
       }
@@ -61,7 +68,7 @@ async function diagnose(change: (page: Page) => void, reason = "system_denied"):
   await expect(
     connector.revoke(
       { externalId: "101", login: "alice" },
-      { object: "group:platform", level: "maintainer" },
+      { object: `group:${group}`, level: "maintainer" },
     ),
   ).rejects.toMatchObject({ kind: "permanent", reason });
   expect(listRequests).toEqual(["?per_page=100&page=1"]);
@@ -286,6 +293,54 @@ describe("last owner diagnosis requires a complete single page", () => {
       },
     ],
     [
+      "link with another group ID",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=other>; rel="last"';
+      },
+    ],
+    [
+      "link with duplicate group ID",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=platform&id=platform>; rel="last"';
+      },
+    ],
+    [
+      "link with group ID and filter",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=platform&query=alice>; rel="last"';
+      },
+    ],
+    [
+      "link with group ID and cursor",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=platform&id_after=101>; rel="last"';
+      },
+    ],
+    [
+      "empty link",
+      (page) => {
+        page.headers.link = "";
+      },
+    ],
+    [
+      "duplicate mixed-case first",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="FIRST"';
+      },
+    ],
+    [
+      "duplicate mixed-case last",
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="LAST", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
+      },
+    ],
+    [
       "previous link",
       (page) => {
         page.headers.link =
@@ -388,6 +443,32 @@ describe("last owner diagnosis requires a complete single page", () => {
       page.headers.link =
         '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1>; rel="last"';
     }, "last_group_owner");
+  });
+  it("accepts GitLab links with the named group ID", async () => {
+    await diagnose((page) => {
+      page.headers.link =
+        '<https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=%70latform>; rel="first", <https://git.example.test/api/v4/groups/platform/members?per_page=100&page=1&id=platform>; rel="last"';
+    }, "last_group_owner");
+  });
+  it("accepts GitLab links with the numeric group ID", async () => {
+    await diagnose(
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/10/members?per_page=100&page=1&id=10>; rel="first", <https://git.example.test/api/v4/groups/10/members?per_page=100&page=1&id=10>; rel="last"';
+      },
+      "last_group_owner",
+      "10",
+    );
+  });
+  it("rejects a named ID in a numeric group request", async () => {
+    await diagnose(
+      (page) => {
+        page.headers.link =
+          '<https://git.example.test/api/v4/groups/10/members?per_page=100&page=1&id=platform>; rel="last"';
+      },
+      "system_denied",
+      "10",
+    );
   });
   it("accepts omitted optional pagination headers", async () => {
     await diagnose((page) => {

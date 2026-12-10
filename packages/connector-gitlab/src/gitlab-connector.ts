@@ -129,6 +129,7 @@ function isCanonicalSinglePage(
   headers: Headers,
   members: z.output<typeof gitlabMemberSchema>[],
   requestUrl: URL,
+  groupId: string,
 ): boolean {
   const allowedHeaders = new Set([
     "x-page",
@@ -171,11 +172,14 @@ function isCanonicalSinglePage(
       const url = new URL(match[1]);
       const pages = url.searchParams.getAll("page");
       const perPages = url.searchParams.getAll("per_page");
+      const ids = url.searchParams.getAll("id");
       return (
         (url.protocol === "http:" || url.protocol === "https:") &&
         url.origin === requestUrl.origin &&
         url.pathname === requestUrl.pathname &&
-        [...url.searchParams].length === 2 &&
+        [...url.searchParams].length === 2 + ids.length &&
+        ids.length <= 1 &&
+        (ids.length === 0 || ids[0] === groupId) &&
         pages.length === 1 &&
         pages[0] === "1" &&
         perPages.length === 1 &&
@@ -1294,7 +1298,14 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       z.array(gitlabMemberSchema),
       "GET group members",
     );
-    if (!isCanonicalSinglePage(response.headers, members, new URL(`${this.baseUrl}/api/v4${path}`)))
+    if (
+      !isCanonicalSinglePage(
+        response.headers,
+        members,
+        new URL(`${this.baseUrl}/api/v4${path}`),
+        group,
+      )
+    )
       throw new Error("Unverifiable member list");
     return members;
   }
