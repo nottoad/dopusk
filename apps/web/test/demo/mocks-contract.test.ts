@@ -375,7 +375,9 @@ describe("browser mocks shipped in the demo", () => {
               if (kind) {
                 countsBySource.set(source, (countsBySource.get(source) ?? 0) + ids.length);
                 countsByKind.set(kind, (countsByKind.get(kind) ?? 0) + ids.length);
-                if (kind === "request") ids.forEach((id) => requestReferences.add(id));
+                if (kind === "request") {
+                  for (const id of ids) requestReferences.add(id);
+                }
                 if (kind === "request" || kind === "request_item") {
                   for (const id of ids) referenceIds.add(id);
                 }
@@ -509,7 +511,7 @@ describe("browser mocks shipped in the demo", () => {
     for (const [pair, source] of referencePairs) {
       const [requestId, itemId] = pair.split(":").map(Number);
       const detail = seedDetails.find((entry) => entry.id === requestId);
-      if (!detail || !detail.items.some((item) => item.id === itemId))
+      if (!detail?.items.some((item) => item.id === itemId))
         pairMismatches.push(`${pair} ${source}`);
     }
     expect(
@@ -619,7 +621,7 @@ describe("browser mocks shipped in the demo", () => {
         const [requestId, itemId] = pair.split(":").map(Number);
         const detail = allDetails.find((entry) => entry.id === requestId);
         return (
-          (!detail || !detail.items.some((item) => item.id === itemId)) &&
+          !detail?.items.some((item) => item.id === itemId) &&
           !preExistingMismatches.has(`${pair}:item`)
         );
       }),
