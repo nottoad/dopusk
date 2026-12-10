@@ -238,8 +238,9 @@ export function addressKeepsIdentityLinkTrusted(
 
 // Whether sign-in may land on the holder of an identity account: dopusk created the account, the
 // snapshot confirms its address, or the holder has no address other than the address this account's
-// confirmed snapshot wrote into `synced_email` (or that a merge rewrote to the kept person's final
-// address from an already-trusted mark without increasing trust), with import provenance in the
+// confirmed snapshot or trusted sign-in wrote into `synced_email`. People import can also write the
+// snapshot address of another sign-in provider when it creates the person from that account. A merge
+// can rewrite an already-trusted mark to the kept person's final address, with import provenance in the
 // system. Sign-in passes the current holder; a merge passes the kept person with the address it will
 // hold. Expects `person` joined as the holder of `external_account.person_id`.
 export function identityLinkTrustedFor(

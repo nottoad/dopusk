@@ -32,6 +32,12 @@ auth:
       issuer: https://idp.example.com/realms/main
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+    - id: keycloak-bound
+      name: Keycloak bound
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
       system: keycloak
     - id: gitlab
       name: GitLab
@@ -416,7 +422,7 @@ describe("people import from a snapshot", () => {
       .values({
         id: "collision-auth-account",
         user_id: "collision-user",
-        provider_id: "keycloak",
+        provider_id: "keycloak-bound",
         account_id: "provider-collision",
       })
       .execute();

@@ -94,7 +94,7 @@ async function loadPlan(
   const signInSystem =
     identity || options.config.auth.providers.some((provider) => provider.system === code);
   const providerIds = options.config.auth.providers
-    .filter((provider) => provider.system === code)
+    .filter((provider) => provider.system === undefined || provider.system === code)
     .map((provider) => provider.id);
   const excluded = parseImportAccountList(configured.connection, "excludeAccounts");
   const rules = {

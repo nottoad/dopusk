@@ -618,80 +618,86 @@ describe("People directory, person cards and access holders API", () => {
       .where("code", "=", "gitlab")
       .executeTakeFirstOrThrow();
     const ids = ["api-gitlab-linked", "api-gitlab-created"];
-    for (const id of ids) {
+    try {
+      for (const id of ids) {
+        await db
+          .insertInto("external_account")
+          .values({ system_id: system.id, external_id: id, login: id })
+          .execute();
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: system.id,
+            kind: "account",
+            external_id: id,
+            name: id,
+            attrs: JSON.stringify({ login: id, email: `${id}@example.com`, enabled: true }),
+          })
+          .execute();
+      }
+      const existing = await db
+        .insertInto("person")
+        .values({
+          login: "api-gitlab-person",
+          full_name: "GitLab person",
+          email: "api-gitlab-linked@example.com",
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const preview = await call("GET", "/api/admin/people/import/preview?system=gitlab", "admin");
+      expect(preview.status).toBe(200);
+      expect(peopleImportPreviewResponseSchema.parse(preview.body).candidates).toContainEqual(
+        expect.objectContaining({
+          externalId: ids[0],
+          state: "link",
+          person: expect.objectContaining({ id: Number(existing.id) }),
+        }),
+      );
+      const apply = await call("POST", "/api/admin/people/import/apply", "admin", {
+        system: "gitlab",
+        externalIds: ids,
+      });
+      expect(apply.status).toBe(200);
+      expect(peopleImportApplyResponseSchema.parse(apply.body)).toEqual({
+        created: 1,
+        linked: 1,
+        skipped: [],
+      });
+      const created = await db
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("system_id", "=", system.id)
+        .where("external_id", "=", "api-gitlab-created")
+        .executeTakeFirstOrThrow();
+      if (!created.person_id) throw new Error("Imported account is not linked");
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: "api-gitlab-created",
+          email: "api-gitlab-created@example.com",
+          emailVerified: false,
+          identitySystem: "gitlab",
+          clock,
+        }),
+      ).toEqual({ allowed: true, matchedStep: "external_account", personId: created.person_id });
+    } finally {
       await db
-        .insertInto("external_account")
-        .values({ system_id: system.id, external_id: id, login: id })
+        .deleteFrom("external_object")
+        .where("system_id", "=", system.id)
+        .where("external_id", "in", ids)
         .execute();
       await db
-        .insertInto("external_object")
-        .values({
-          system_id: system.id,
-          kind: "account",
-          external_id: id,
-          name: id,
-          attrs: JSON.stringify({ login: id, email: `${id}@example.com`, enabled: true }),
-        })
+        .deleteFrom("external_account")
+        .where("system_id", "=", system.id)
+        .where("external_id", "in", ids)
+        .execute();
+      await db
+        .deleteFrom("person")
+        .where("login", "in", ["api-gitlab-person", ...ids])
         .execute();
     }
-    const existing = await db
-      .insertInto("person")
-      .values({
-        login: "api-gitlab-person",
-        full_name: "GitLab person",
-        email: "api-gitlab-linked@example.com",
-        kind: "employee",
-        status: "active",
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    const preview = await call("GET", "/api/admin/people/import/preview?system=gitlab", "admin");
-    expect(preview.status).toBe(200);
-    expect(peopleImportPreviewResponseSchema.parse(preview.body).candidates).toContainEqual(
-      expect.objectContaining({
-        externalId: ids[0],
-        state: "link",
-        person: expect.objectContaining({ id: Number(existing.id) }),
-      }),
-    );
-    const apply = await call("POST", "/api/admin/people/import/apply", "admin", {
-      system: "gitlab",
-      externalIds: ids,
-    });
-    expect(apply.status).toBe(200);
-    expect(peopleImportApplyResponseSchema.parse(apply.body)).toEqual({
-      created: 1,
-      linked: 1,
-      skipped: [],
-    });
-    const created = await db
-      .selectFrom("external_account")
-      .select("person_id")
-      .where("system_id", "=", system.id)
-      .where("external_id", "=", "api-gitlab-created")
-      .executeTakeFirstOrThrow();
-    if (!created.person_id) throw new Error("Imported account is not linked");
-    expect(
-      await evaluateOidcSignIn(db, {
-        action: "create-user",
-        sub: "api-gitlab-created",
-        email: "api-gitlab-created@example.com",
-        emailVerified: false,
-        identitySystem: "gitlab",
-        clock,
-      }),
-    ).toEqual({ allowed: true, matchedStep: "external_account", personId: created.person_id });
-    await db
-      .deleteFrom("external_object")
-      .where("system_id", "=", system.id)
-      .where("external_id", "in", ids)
-      .execute();
-    await db
-      .deleteFrom("external_account")
-      .where("system_id", "=", system.id)
-      .where("external_id", "in", ids)
-      .execute();
-    await db.deleteFrom("person").where("id", "in", [existing.id, created.person_id]).execute();
   });
 
   it("rejects unauthenticated requests across all people endpoints", async () => {
