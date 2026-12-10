@@ -57,6 +57,7 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.GRANT_RETRIED]: "audit.action.grantRetried",
   [AUDIT_ACTION.GRANT_REVOKED]: "audit.action.grantRevoked",
   [AUDIT_ACTION.PERSON_ONBOARDED]: "audit.action.personOnboarded",
+  [AUDIT_ACTION.PERSON_IMPORTED]: "audit.action.personImported",
   [AUDIT_ACTION.PERSON_OFFBOARDED]: "audit.action.personOffboarded",
   [AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED]: "audit.action.personOffboardingRequested",
   [AUDIT_ACTION.PERSON_OFFBOARDING_APPROVED]: "audit.action.personOffboardingApproved",

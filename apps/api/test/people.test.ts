@@ -6,12 +6,14 @@ import {
   errorEnvelopeSchema,
   grantsMineResponseSchema,
   peopleDuplicatesResponseSchema,
+  peopleImportApplyResponseSchema,
+  peopleImportPreviewResponseSchema,
   peopleListResponseSchema,
   personCardSchema,
   personDirectoryItemSchema,
   personMergePreviewResponseSchema,
 } from "@dopusk/contract";
-import { type Actor, AUDIT_ACTION, createOutbox } from "@dopusk/core";
+import { type Actor, AUDIT_ACTION, createOutbox, evaluateOidcSignIn } from "@dopusk/core";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -531,6 +533,76 @@ describe("People directory, person cards and access holders API", () => {
     });
     expect(updated.status).toBe(200);
   }
+
+  it("imports an unverified identity account through the API and accepts its sign-in", async () => {
+    const system = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "keycloak")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: system.id,
+        external_id: "api-people-import-sub",
+        login: "api-people-import",
+      })
+      .execute();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: system.id,
+        kind: "account",
+        external_id: "api-people-import-sub",
+        name: "api-people-import",
+        attrs: JSON.stringify({ login: "api-people-import", enabled: true, emailVerified: false }),
+      })
+      .execute();
+    const preview = await call("GET", "/api/admin/people/import/preview?system=keycloak", "admin");
+    expect(preview.status).toBe(200);
+    expect(peopleImportPreviewResponseSchema.parse(preview.body).candidates).toContainEqual(
+      expect.objectContaining({ externalId: "api-people-import-sub", state: "create" }),
+    );
+    const apply = await call("POST", "/api/admin/people/import/apply", "admin", {
+      system: "keycloak",
+      externalIds: ["api-people-import-sub"],
+    });
+    expect(apply.status).toBe(200);
+    expect(peopleImportApplyResponseSchema.parse(apply.body)).toEqual({
+      created: 1,
+      linked: 0,
+      skipped: [],
+    });
+    const person = await db
+      .selectFrom("external_account")
+      .select("person_id")
+      .where("system_id", "=", system.id)
+      .where("external_id", "=", "api-people-import-sub")
+      .executeTakeFirstOrThrow();
+    if (!person.person_id) throw new Error("Imported account is not linked");
+    expect(
+      await evaluateOidcSignIn(db, {
+        action: "create-user",
+        sub: "api-people-import-sub",
+        email: "unverified@example.com",
+        emailVerified: false,
+        identitySystem: "keycloak",
+        clock,
+      }),
+    ).toEqual({ allowed: true, matchedStep: "external_account", personId: person.person_id });
+    await db
+      .deleteFrom("external_object")
+      .where("system_id", "=", system.id)
+      .where("external_id", "=", "api-people-import-sub")
+      .execute();
+    await db
+      .deleteFrom("external_account")
+      .where("system_id", "=", system.id)
+      .where("external_id", "=", "api-people-import-sub")
+      .execute();
+    if (person.person_id)
+      await db.deleteFrom("person").where("id", "=", person.person_id).execute();
+  });
 
   it("rejects unauthenticated requests across all people endpoints", async () => {
     for (const [method, path] of [

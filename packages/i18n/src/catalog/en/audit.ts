@@ -147,6 +147,7 @@ export const audit = {
   "audit.action.personReactivated": "Person reactivated",
   "audit.action.personUpdated": "Person updated",
   "audit.action.personMerged": "Person merged",
+  "audit.action.personImported": "Person imported",
   "audit.action.driftEnforceEnqueued": "Drift enforcement queued",
   "audit.action.driftEnforceSkipped": "Drift enforcement skipped",
   "audit.action.driftResolved": "Drift resolved",

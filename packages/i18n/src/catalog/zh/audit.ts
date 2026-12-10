@@ -147,6 +147,7 @@ export const audit = {
   "audit.action.personReactivated": "人员已重新激活",
   "audit.action.personUpdated": "人员信息已更新",
   "audit.action.personMerged": "人员已合并",
+  "audit.action.personImported": "人员已导入",
   "audit.action.driftEnforceEnqueued": "漂移强制执行已入队",
   "audit.action.driftEnforceSkipped": "漂移强制执行已跳过",
   "audit.action.driftResolved": "漂移已解决",

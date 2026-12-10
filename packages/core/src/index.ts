@@ -275,13 +275,16 @@ export {
   updatePanelSystem,
 } from "./panel-systems";
 export {
+  applyPeopleImport,
   getPersonCard,
   listDuplicatePersonSuggestions,
   listEntitlementHolders,
   listPeople,
   type MergePersonOptions,
   mergePersons,
+  type PeopleImportOptions,
   type PersonNameFormat,
+  previewPeopleImport,
   previewPersonMerge,
   resendInvite,
   updatePerson,

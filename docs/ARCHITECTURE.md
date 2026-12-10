@@ -112,6 +112,12 @@ The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`
 
 Assign each new migration its number when merging it into the delivery branch. Leave gaps below the latest applied migration unused.
 
+Migration `035_external_account_person_imported` adds `person_imported_at` to `external_account`. Its check requires a linked person whenever the mark is present, and unlinking clears the mark.
+
+**People import.** An administrator previews and selects accounts from a configured system's latest account snapshot. Systems with derived account directories or linked-member-only import do not create people. Disabled accounts, bots, connector accounts, exclusions, external members, pending invitations and accounts already used to sign in are skipped. The import uses the member-import matching and duplicate rules, locks candidate people before accounts, rechecks under those locks, and writes `person.imported` with each new or linked person in the same transaction. New people are active. It creates no grants, catalog items, tasks or notifications. Reconciliation retains its ordinary account-state behavior.
+
+When people import creates a person, `person_imported_at` records the account provenance; linking an existing person does not set it. Sign-in trusts that mark under the same address condition as an imported grant: the person's email is absent or equals `synced_email`. Profile sync can later set a confirmed address and its mark. Merge applies the same trust predicate, refuses an increase in trust and carries a previously trusted link forward by updating `synced_email` to the kept person's address.
+
 ### Entities
 
 | Group | Tables | Purpose and key invariants |

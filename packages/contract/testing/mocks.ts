@@ -1687,6 +1687,20 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       );
     }),
 
+    "peopleImport.preview": http.get(url("peopleImport.preview"), ({ request }) =>
+      HttpResponse.json({
+        system: new URL(request.url).searchParams.get("system") ?? "keycloak",
+        snapshotAt: null,
+        snapshotMissing: true,
+        candidates: [],
+        skipped: [],
+      }),
+    ),
+
+    "peopleImport.apply": http.post(url("peopleImport.apply"), () =>
+      HttpResponse.json({ created: 0, linked: 0, skipped: [] }),
+    ),
+
     "import.groupsPreview": http.get(url("import.groupsPreview"), ({ request }) => {
       const err = maybeScenarioError("import.groupsPreview");
       if (err) return err;

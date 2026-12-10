@@ -1405,6 +1405,51 @@ describe("admin merges one person into another", () => {
     });
   });
 
+  it("preserves people-import trust and refuses a merge that would increase it", async () => {
+    const target = await seedPerson("merge.people-import.target", {
+      email: "people-import.target@example.com",
+    });
+    const source = await seedPerson("merge.people-import.source");
+    const account = await seedAccount(systems.identity, "idp:people-import", source);
+    await db
+      .updateTable("external_account")
+      .set({ person_imported_at: clock.now() })
+      .where("id", "=", account)
+      .execute();
+    expect(await signIn("idp:people-import")).toMatchObject({ allowed: true, personId: source });
+    await mergePersons(tdb.appDb, admin, Number(target), Number(source), options());
+    expect((await syncedEmailOf("idp:people-import")).synced_email).toBe(
+      "people-import.target@example.com",
+    );
+    expect(await signIn("idp:people-import")).toMatchObject({ allowed: true, personId: target });
+
+    await seedPerson("merge.people-import.email-owner", {
+      email: "people-import.shared@example.com",
+    });
+    const empty = await seedPerson("merge.people-import.empty");
+    const untrusted = await seedPerson("merge.people-import.untrusted", {
+      email: "people-import.shared@example.com",
+      kind: "legacy",
+    });
+    const untrustedAccount = await seedAccount(
+      systems.identity,
+      "idp:people-import-untrusted",
+      untrusted,
+    );
+    await db
+      .updateTable("external_account")
+      .set({ person_imported_at: clock.now() })
+      .where("id", "=", untrustedAccount)
+      .execute();
+    expect(await signIn("idp:people-import-untrusted")).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+    await expectRefused({ target: empty, source: untrusted }, [
+      { reason: "merge_identity_link_untrusted", accountId: Number(untrustedAccount) },
+    ]);
+  });
+
   it("never makes a sign-in link trusted that was untrusted before the merge", async () => {
     const target = await seedPerson("merge.kept.link-untrusted", {
       email: "link.untrusted.kept@example.com",
