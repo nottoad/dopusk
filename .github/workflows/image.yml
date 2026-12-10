@@ -274,9 +274,23 @@ jobs:
         shell: bash
         run: docker rm -f "dopusk-api-${CONTAINER_SUFFIX}" "dopusk-worker-${CONTAINER_SUFFIX}" "dopusk-migrate-${CONTAINER_SUFFIX}" >/dev/null 2>&1 || true
 
+  image-gate:
+    name: Build, scan, and verify image
+    needs: [build-and-verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require both architecture checks
+        env:
+          BUILD_RESULT: ${{ needs.build-and-verify.result }}
+        run: test "$BUILD_RESULT" = success
+
   publish:
     name: Publish image to GHCR
-    needs: [build-and-verify]
+    needs: [image-gate]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
