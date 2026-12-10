@@ -9,21 +9,36 @@ export type RequestReference = {
 
 type ObjectKind = "other" | "request-list" | "request" | "request-item";
 
-const requestRoutes: readonly { method: string; path: RegExp; root: ObjectKind }[] = [
-  { method: "GET", path: /^\/api\/requests$/, root: "request-list" },
-  { method: "GET", path: /^\/api\/requests\/\d+$/, root: "request" },
-  { method: "POST", path: /^\/api\/requests$/, root: "request" },
-  { method: "POST", path: /^\/api\/requests\/\d+\/archive$/, root: "request" },
-  { method: "POST", path: /^\/api\/requests\/\d+\/cancel$/, root: "request" },
+const requestRoutes: readonly {
+  method: string;
+  path: RegExp;
+  root: ObjectKind;
+  items: ObjectKind;
+}[] = [
+  { method: "GET", path: /^\/api\/requests$/, root: "request-list", items: "request" },
+  { method: "GET", path: /^\/api\/requests\/\d+$/, root: "request", items: "request-item" },
+  { method: "POST", path: /^\/api\/requests$/, root: "request", items: "request-item" },
+  {
+    method: "POST",
+    path: /^\/api\/requests\/\d+\/archive$/,
+    root: "request",
+    items: "request-item",
+  },
+  {
+    method: "POST",
+    path: /^\/api\/requests\/\d+\/cancel$/,
+    root: "request",
+    items: "request-item",
+  },
 ];
 
-function rootKind(source: string): ObjectKind {
+function requestRoute(source: string) {
   const [method, url] = source.split(" ");
   const pathname = url?.split("?")[0] ?? "";
-  if (!/^\/api\/requests(?:\/|$)/.test(pathname)) return "other";
+  if (!/^\/api\/requests(?:\/|$)/.test(pathname)) return undefined;
   const route = requestRoutes.find((entry) => entry.method === method && entry.path.test(pathname));
   if (!route) throw new Error(`Unclassified request route ${source}`);
-  return route.root;
+  return route;
 }
 
 const idKinds: Readonly<Record<string, string>> = {
@@ -61,7 +76,7 @@ export function collectReferences(
   references: RequestReference[],
   ids: Set<number>,
   path = "$",
-  kind: ObjectKind = rootKind(source),
+  kind: ObjectKind = requestRoute(source)?.root ?? "other",
   parentRequestId?: number,
 ): void {
   if (Array.isArray(value)) {
@@ -143,12 +158,8 @@ export function collectReferences(
           references.push({ source, path: `${childPath}+${itemKey}`, requestId, itemId });
       }
     }
-    const childKind =
-      key === "items" && kind === "request-list"
-        ? "request"
-        : key === "items" && kind === "request"
-          ? "request-item"
-          : "other";
+    const route = requestRoute(source);
+    const childKind = key === "items" && route?.root === kind ? route.items : "other";
     collectReferences(nested, source, references, ids, childPath, childKind, numericId(record.id));
   }
 }
