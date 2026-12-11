@@ -76,15 +76,20 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
     ? AGENT_SCOPES
     : AGENT_SCOPES.filter((scope) => scope !== "mcp:drift");
 
-  // Always drop the one-time token from memory and DOM when either the dialog or side panel closes.
+  const { reset: resetIssueMutation } = issueMutation;
+
+  // Always drop the one-time token from memory, React Query state, and DOM when either the dialog or side panel closes.
   useEffect(() => {
     if (!open) {
       setIssueOpen(false);
       setIssuedToken(null);
       setCopied(false);
       setRevokeTarget(null);
+      resetIssueMutation();
     }
-  }, [open]);
+  }, [open, resetIssueMutation]);
+
+  useEffect(() => () => resetIssueMutation(), [resetIssueMutation]);
 
   const closeIssueDialog = () => {
     if (issueMutation.isPending) return;
@@ -92,6 +97,7 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
     setIssuedToken(null);
     setCopied(false);
     setFormError(undefined);
+    resetIssueMutation();
   };
 
   const openIssueDialog = () => {
@@ -101,6 +107,7 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
     setFormError(undefined);
     setIssuedToken(null);
     setCopied(false);
+    resetIssueMutation();
     setIssueOpen(true);
   };
 
