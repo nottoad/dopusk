@@ -383,6 +383,23 @@ describe("chart: values schema config wiring", () => {
     },
   );
 
+  it("renders Keycloak connection.personAttributes.yandexIamSubjectId into a connection its schema accepts", () => {
+    const personAttributes = { yandexIamSubjectId: "iamSubjectId" };
+    const config = renderedConfig(render({ systems: [keycloakSystem({}, { personAttributes })] }));
+    expect(config).toMatchObject({ systems: [{ connection: { personAttributes } }] });
+    expect(
+      connector("keycloak").connectionSchema.safeParse(config.systems[0]?.connection),
+    ).toMatchObject({ success: true, data: { personAttributes } });
+  });
+
+  it("rejects an empty Keycloak connection.personAttributes.yandexIamSubjectId", () => {
+    const res = helm({
+      systems: [keycloakSystem({}, { personAttributes: { yandexIamSubjectId: "" } })],
+    });
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toContain("/connection/personAttributes/yandexIamSubjectId");
+  });
+
   it("renders Keycloak connection.directRoles", () => {
     const directRoles = {
       mode: "ignore",
