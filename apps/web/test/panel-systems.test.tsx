@@ -259,10 +259,14 @@ describe("panel systems on the Systems screen", () => {
         HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID })),
       ),
     );
-    renderSystems();
+    const client = renderSystems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     fireEvent.change(await screen.findByLabelText("Groups"), { target: { value: "draft-group" } });
+    const observed: unknown[] = [];
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] === "panel-systems") observed.push(event.query.state.data);
+    });
     expect(screen.getByRole("button", { name: "Change mode" }).hasAttribute("disabled")).toBe(true);
     expect(
       screen.getByText("Save or cancel other changes before changing the reconciliation mode."),
@@ -296,6 +300,8 @@ describe("panel systems on the Systems screen", () => {
       scope: { groups: ["concurrent-group"], projects: ["new-project"] },
     });
     expect(server.scope).toMatchObject({ groups: ["concurrent-group"] });
+    expect(JSON.stringify(observed)).not.toContain('"requestId":77');
+    unsubscribe();
   });
 
   it("blocks system editing when the read after a direct mode change fails", async () => {

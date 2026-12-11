@@ -131,8 +131,12 @@ it.each(paths)(
         return HttpResponse.json({ status: "pending", requestId: 99 });
       }),
     );
-    renderForm(path);
+    const client = renderForm(path);
     const name = (await screen.findByDisplayValue("Access name")) as HTMLInputElement;
+    const observed: unknown[] = [];
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] === "catalog") observed.push(event.query.state.data);
+    });
     fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
     const dialog = screen.getByRole("dialog", { name: "Change mode" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
@@ -156,6 +160,8 @@ it.each(paths)(
       await screen.findByText("Request sent for approval. The change has not been applied."),
     ).toBeDefined();
     expect(await screen.findByDisplayValue("Access name")).toBeDefined();
+    expect(JSON.stringify(observed)).not.toContain('"requestId":99');
+    unsubscribe();
   },
 );
 
