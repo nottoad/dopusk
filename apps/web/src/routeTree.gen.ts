@@ -33,12 +33,14 @@ import { Route as CatalogIndexRouteImport } from "./routes/catalog/index";
 import { Route as CatalogIdRouteImport } from "./routes/catalog/$id";
 import { Route as PeopleIndexRouteImport } from "./routes/people/index";
 import { Route as PeopleIdRouteImport } from "./routes/people/$id";
+import { Route as PeopleImportRouteImport } from "./routes/people/import";
 import { Route as RequestsIndexRouteImport } from "./routes/requests/index";
 import { Route as RequestsIdRouteImport } from "./routes/requests/$id";
 import { Route as SystemsCodeRouteImport } from "./routes/systems/$code";
 import { Route as AdminCatalogIndexRouteImport } from "./routes/admin/catalog/index";
 import { Route as AdminCatalogIdRouteImport } from "./routes/admin/catalog/$id";
 import { Route as AdminCatalogNewRouteImport } from "./routes/admin/catalog/new";
+import { Route as PeopleImportSystemRouteImport } from "./routes/people/import_.$system";
 import { Route as RequestsNewIndexRouteImport } from "./routes/requests/new/index";
 import { Route as RequestsNewReviewRouteImport } from "./routes/requests/new/review";
 
@@ -142,6 +144,11 @@ const PeopleIdRoute = PeopleIdRouteImport.update({
   path: "/$id",
   getParentRoute: () => PeopleRoute,
 } as any);
+const PeopleImportRoute = PeopleImportRouteImport.update({
+  id: "/import",
+  path: "/import",
+  getParentRoute: () => PeopleRoute,
+} as any);
 const RequestsIndexRoute = RequestsIndexRouteImport.update({
   id: "/requests/",
   path: "/requests/",
@@ -171,6 +178,11 @@ const AdminCatalogNewRoute = AdminCatalogNewRouteImport.update({
   id: "/new",
   path: "/new",
   getParentRoute: () => AdminCatalogRoute,
+} as any);
+const PeopleImportSystemRoute = PeopleImportSystemRouteImport.update({
+  id: "/import_/$system",
+  path: "/import/$system",
+  getParentRoute: () => PeopleRoute,
 } as any);
 const RequestsNewIndexRoute = RequestsNewIndexRouteImport.update({
   id: "/requests/new/",
@@ -202,6 +214,7 @@ export interface FileRoutesByFullPath {
   "/admin/users": typeof AdminUsersRoute;
   "/catalog/$id": typeof CatalogIdRoute;
   "/people/$id": typeof PeopleIdRoute;
+  "/people/import": typeof PeopleImportRoute;
   "/requests/$id": typeof RequestsIdRoute;
   "/systems/$code": typeof SystemsCodeRoute;
   "/catalog/": typeof CatalogIndexRoute;
@@ -209,6 +222,7 @@ export interface FileRoutesByFullPath {
   "/requests/": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog/": typeof AdminCatalogIndexRoute;
   "/requests/new/": typeof RequestsNewIndexRoute;
@@ -230,6 +244,7 @@ export interface FileRoutesByTo {
   "/admin/users": typeof AdminUsersRoute;
   "/catalog/$id": typeof CatalogIdRoute;
   "/people/$id": typeof PeopleIdRoute;
+  "/people/import": typeof PeopleImportRoute;
   "/requests/$id": typeof RequestsIdRoute;
   "/systems/$code": typeof SystemsCodeRoute;
   "/catalog": typeof CatalogIndexRoute;
@@ -237,6 +252,7 @@ export interface FileRoutesByTo {
   "/requests": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog": typeof AdminCatalogIndexRoute;
   "/requests/new": typeof RequestsNewIndexRoute;
@@ -261,6 +277,7 @@ export interface FileRoutesById {
   "/admin/users": typeof AdminUsersRoute;
   "/catalog/$id": typeof CatalogIdRoute;
   "/people/$id": typeof PeopleIdRoute;
+  "/people/import": typeof PeopleImportRoute;
   "/requests/$id": typeof RequestsIdRoute;
   "/systems/$code": typeof SystemsCodeRoute;
   "/catalog/": typeof CatalogIndexRoute;
@@ -268,6 +285,7 @@ export interface FileRoutesById {
   "/requests/": typeof RequestsIndexRoute;
   "/admin/catalog/$id": typeof AdminCatalogIdRoute;
   "/admin/catalog/new": typeof AdminCatalogNewRoute;
+  "/people/import_/$system": typeof PeopleImportSystemRoute;
   "/requests/new/review": typeof RequestsNewReviewRoute;
   "/admin/catalog/": typeof AdminCatalogIndexRoute;
   "/requests/new/": typeof RequestsNewIndexRoute;
@@ -293,6 +311,7 @@ export interface FileRouteTypes {
     | "/admin/users"
     | "/catalog/$id"
     | "/people/$id"
+    | "/people/import"
     | "/requests/$id"
     | "/systems/$code"
     | "/catalog/"
@@ -300,6 +319,7 @@ export interface FileRouteTypes {
     | "/requests/"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import/$system"
     | "/requests/new/review"
     | "/admin/catalog/"
     | "/requests/new/";
@@ -321,6 +341,7 @@ export interface FileRouteTypes {
     | "/admin/users"
     | "/catalog/$id"
     | "/people/$id"
+    | "/people/import"
     | "/requests/$id"
     | "/systems/$code"
     | "/catalog"
@@ -328,6 +349,7 @@ export interface FileRouteTypes {
     | "/requests"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import/$system"
     | "/requests/new/review"
     | "/admin/catalog"
     | "/requests/new";
@@ -351,6 +373,7 @@ export interface FileRouteTypes {
     | "/admin/users"
     | "/catalog/$id"
     | "/people/$id"
+    | "/people/import"
     | "/requests/$id"
     | "/systems/$code"
     | "/catalog/"
@@ -358,6 +381,7 @@ export interface FileRouteTypes {
     | "/requests/"
     | "/admin/catalog/$id"
     | "/admin/catalog/new"
+    | "/people/import_/$system"
     | "/requests/new/review"
     | "/admin/catalog/"
     | "/requests/new/";
@@ -531,6 +555,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PeopleIdRouteImport;
       parentRoute: typeof PeopleRoute;
     };
+    "/people/import": {
+      id: "/people/import";
+      path: "/import";
+      fullPath: "/people/import";
+      preLoaderRoute: typeof PeopleImportRouteImport;
+      parentRoute: typeof PeopleRoute;
+    };
     "/requests/": {
       id: "/requests/";
       path: "/requests";
@@ -573,6 +604,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AdminCatalogNewRouteImport;
       parentRoute: typeof AdminCatalogRoute;
     };
+    "/people/import_/$system": {
+      id: "/people/import_/$system";
+      path: "/import/$system";
+      fullPath: "/people/import/$system";
+      preLoaderRoute: typeof PeopleImportSystemRouteImport;
+      parentRoute: typeof PeopleRoute;
+    };
     "/requests/new/": {
       id: "/requests/new/";
       path: "/requests/new";
@@ -592,12 +630,16 @@ declare module "@tanstack/react-router" {
 
 interface PeopleRouteChildren {
   PeopleIdRoute: typeof PeopleIdRoute;
+  PeopleImportRoute: typeof PeopleImportRoute;
   PeopleIndexRoute: typeof PeopleIndexRoute;
+  PeopleImportSystemRoute: typeof PeopleImportSystemRoute;
 }
 
 const PeopleRouteChildren: PeopleRouteChildren = {
   PeopleIdRoute: PeopleIdRoute,
+  PeopleImportRoute: PeopleImportRoute,
   PeopleIndexRoute: PeopleIndexRoute,
+  PeopleImportSystemRoute: PeopleImportSystemRoute,
 };
 
 const PeopleRouteWithChildren = PeopleRoute._addFileChildren(PeopleRouteChildren);

@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { getErrorDisplay } from "../../../lib/errors";
 import { useI18n } from "../../../lib/i18n";
 import {
+  adminSettingsQueryOptions,
   approveOffboardMutationOptions,
   cancelOffboardMutationOptions,
   peopleKeys,
@@ -66,6 +67,10 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
   const peopleQuery = useQuery({
     ...peopleListQueryOptions({ status: "active", limit: 100 }),
     enabled: dialog === "reschedule" && needsOwner,
+  });
+  const settingsQuery = useQuery({
+    ...adminSettingsQueryOptions(),
+    enabled: dialog === "reschedule",
   });
   const ownerOptions = useMemo<SelectOption[]>(
     () =>
@@ -206,12 +211,21 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
         open={dialog === "reschedule"}
         onOpenChange={(open) => setDialog(open ? "reschedule" : null)}
         title={t("offboarding.plan.rescheduleDialog.title", { person: person.fullName })}
-        description={t("offboarding.plan.rescheduleDialog.description")}
+        description={
+          settingsQuery.data?.settings.offboardingRequiresApproval !== false
+            ? t("offboarding.dialog.approvalNote")
+            : t("offboarding.plan.rescheduleDialog.description")
+        }
         confirmLabel={t("offboarding.plan.reschedule")}
         cancelLabel={t("common.keep")}
         busy={rescheduleMutation.isPending}
-        confirmDisabled={!scheduleValid || ownerRequired}
-        error={serverError ?? undefined}
+        confirmDisabled={!scheduleValid || ownerRequired || !settingsQuery.data}
+        error={
+          serverError ??
+          (settingsQuery.isError
+            ? getErrorDisplay(settingsQuery.error, locale).description
+            : undefined)
+        }
         onConfirm={() => {
           if (!scheduleValue || !scheduleValid) return;
           // A handoff that no longer holds is replaced by one owner for everything the person owns.
@@ -225,17 +239,23 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
               : transferInvalid
                 ? { defaultToPersonId: Number(newOwnerId) }
                 : undefined;
-          void run(
-            () =>
-              rescheduleMutation.mutateAsync({
-                id: person.id,
-                body: {
-                  effectiveAt: scheduleValue.toISOString(),
-                  ...(ownershipTransfer ? { ownershipTransfer } : {}),
-                },
-              }),
-            "offboarding.plan.toastRescheduled",
-          );
+          void run(async () => {
+            const updated = await rescheduleMutation.mutateAsync({
+              id: person.id,
+              body: {
+                effectiveAt: scheduleValue.toISOString(),
+                ...(ownershipTransfer ? { ownershipTransfer } : {}),
+              },
+            });
+            queryClient.setQueryData<PersonCard>(peopleKeys.detail(person.id), (current) => {
+              if (!current) return current;
+              if (updated.status === "pending_approval" || updated.status === "scheduled") {
+                return { ...current, offboardingPlan: updated };
+              }
+              const { offboardingPlan: _plan, ...withoutPlan } = current;
+              return withoutPlan;
+            });
+          }, "offboarding.plan.toastRescheduled");
         }}
       >
         <div className="col gap-ui-12">

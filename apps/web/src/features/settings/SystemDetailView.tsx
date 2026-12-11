@@ -52,6 +52,7 @@ import {
 } from "../../services";
 import { isInheritedOnlyOwner } from "../catalog/owners";
 import { PersonLink, ResourceLink } from "../links";
+import { supportsPeopleImport } from "../people-import/PeopleImportView";
 import {
   BlockErrorState,
   LostConnectionBanner,
@@ -600,6 +601,11 @@ export function SystemDetailView({ code }: SystemDetailViewProps) {
         }
         actions={
           <>
+            {supportsPeopleImport(system.type) ? (
+              <Link to="/people/import/$system" params={{ system: system.code }} className="btn t">
+                {t("peopleImport.title")}
+              </Link>
+            ) : null}
             <a
               href={systemDocsUrl(locale, system.type)}
               target="_blank"

@@ -736,6 +736,125 @@ describe("core reconcile run", () => {
     }
   }, 60_000);
 
+  it("records unmanaged VPN credentials without automatically revoking or duplicating them", async () => {
+    await migratePgBoss(tdb.url);
+    await grantAppRolePrivileges(tdb.ownerDb);
+    const boss = createApiBoss(tdb.appUrl);
+    boss.on("error", () => {});
+    await boss.start();
+    try {
+      const db = tdb.ownerDb;
+      const system = await db
+        .insertInto("target_system")
+        .values({
+          code: "vpn-unmanaged",
+          name: "VPN",
+          connector_type: "vpn",
+          mark: 0,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: system.id,
+          code: "vpn-endpoint",
+          name: "VPN endpoint",
+          external_ref: JSON.stringify({ object: "endpoint" }),
+          reconcile_mode: "enforce",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values([
+          { system_id: system.id, kind: "group", external_id: "endpoint", seen_at: clock.now() },
+          ...[
+            "unmanaged 123",
+            "unmanaged public-key",
+            "unmanaged excluded",
+            "unmanaged service",
+          ].map((id) => ({
+            system_id: system.id,
+            kind: "membership" as const,
+            external_id: id,
+            parent_external_id: "endpoint",
+            attrs: JSON.stringify({ unmanaged: true }),
+            seen_at: clock.now(),
+          })),
+        ])
+        .execute();
+      const options = {
+        clock,
+        ceiling: "enforce",
+        accountDirectory: "derived",
+        schema: getConnectorSchema("vpn"),
+        excludedAccounts: ["unmanaged excluded"],
+        membershipProtectedAccounts: ["unmanaged service"],
+        outbox: createOutbox({ boss }),
+      } as const;
+      const readDrifts = () =>
+        db
+          .selectFrom("drift_event")
+          .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+          .select([
+            "drift_event.id",
+            "drift_event.kind",
+            "drift_event.last_error",
+            "external_account.external_id",
+          ])
+          .where("drift_event.entitlement_id", "=", entitlement.id)
+          .where("drift_event.resolved_at", "is", null)
+          .orderBy("external_account.external_id")
+          .execute();
+      expect(await runSystemReconcile(tdb.appDb, system.id, options)).toMatchObject({
+        status: "done",
+        extraFound: 2,
+        enforced: 0,
+      });
+      const first = await readDrifts();
+      expect(
+        first.map(({ kind, last_error, external_id }) => ({ kind, last_error, external_id })),
+      ).toEqual([
+        { kind: "extra", last_error: "unmanaged_access", external_id: "unmanaged 123" },
+        { kind: "extra", last_error: "unmanaged_access", external_id: "unmanaged public-key" },
+      ]);
+      expect(
+        await db
+          .selectFrom("external_account")
+          .select("external_id")
+          .where("system_id", "=", system.id)
+          .where("external_id", "in", ["unmanaged excluded", "unmanaged service"])
+          .execute(),
+      ).toEqual([]);
+      await db
+        .updateTable("drift_event")
+        .set({ last_error: null })
+        .where("id", "=", first[0]?.id ?? "")
+        .execute();
+      expect(await runSystemReconcile(tdb.appDb, system.id, options)).toMatchObject({
+        status: "done",
+        extraFound: 2,
+        newExtraFound: 0,
+        enforced: 0,
+      });
+      expect(await readDrifts()).toEqual(first);
+      expect(
+        await db
+          .selectFrom("outbox_task")
+          .select("id")
+          .where(
+            "drift_event_id",
+            "in",
+            first.map((row) => row.id),
+          )
+          .execute(),
+      ).toEqual([]);
+    } finally {
+      await boss.stop();
+    }
+  }, 60_000);
+
   it("records missing memberships and re-grants derived accounts without directory rows", async () => {
     await migratePgBoss(tdb.url);
     await grantAppRolePrivileges(tdb.ownerDb);

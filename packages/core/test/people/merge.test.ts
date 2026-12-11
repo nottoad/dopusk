@@ -109,7 +109,7 @@ describe("admin merges one person into another", () => {
 
   const options = (): MergePersonOptions => ({
     connectorSchemas,
-    identitySystem: IDENTITY_SYSTEM,
+    signInSystems: [IDENTITY_SYSTEM],
     clock,
   });
 
@@ -1498,6 +1498,106 @@ describe("admin merges one person into another", () => {
       allowed: false,
       reason: "registration_closed",
     });
+  });
+
+  it("refuses new trust for another sign-in provider while leaving other systems alone", async () => {
+    const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
+    await seedPerson("merge.provider.email-owner", { email: "provider.shared@example.com" });
+    const target = await seedPerson("merge.provider.empty");
+    const source = await seedPerson("merge.provider.untrusted", {
+      email: "provider.shared@example.com",
+      kind: "legacy",
+    });
+    const account = await seedAccount(systems.extA, "provider:untrusted", source);
+    await db
+      .updateTable("external_account")
+      .set({ person_imported_at: clock.now() })
+      .where("id", "=", account)
+      .execute();
+    const preview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(target),
+      Number(source),
+      mergeOptions,
+    );
+    expect(preview.blockers).toContainEqual({
+      reason: "merge_identity_link_untrusted",
+      accountId: Number(account),
+    });
+    const error = await refusalOf(() =>
+      mergePersons(tdb.appDb, admin, Number(target), Number(source), mergeOptions),
+    );
+    expect(error.details).toMatchObject({ reason: "merge_blocked", blockers: preview.blockers });
+
+    const otherTarget = await seedPerson("merge.nonprovider.empty");
+    const otherSource = await seedPerson("merge.nonprovider.untrusted", {
+      email: "provider.shared@example.com",
+      kind: "legacy",
+    });
+    const otherAccount = await seedAccount(systems.extB, "nonprovider:untrusted", otherSource);
+    await db
+      .updateTable("external_account")
+      .set({ person_imported_at: clock.now() })
+      .where("id", "=", otherAccount)
+      .execute();
+    expect(
+      (
+        await previewPersonMerge(
+          tdb.appDb,
+          admin,
+          Number(otherTarget),
+          Number(otherSource),
+          mergeOptions,
+        )
+      ).canMerge,
+    ).toBe(true);
+    await mergePersons(tdb.appDb, admin, Number(otherTarget), Number(otherSource), mergeOptions);
+  });
+
+  it("preserves trusted links for every sign-in provider in the same merge", async () => {
+    const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
+    const target = await seedPerson("merge.providers.target", {
+      email: "providers.target@example.com",
+    });
+    const source = await seedPerson("merge.providers.source", {
+      email: "providers.source@example.com",
+    });
+    const identity = await seedAccount(
+      systems.identity,
+      "providers:identity",
+      source,
+      "providers.source@example.com",
+    );
+    const provider = await seedAccount(
+      systems.extA,
+      "providers:second",
+      source,
+      "providers.source@example.com",
+    );
+    const nonProvider = await seedAccount(
+      systems.extB,
+      "providers:non-provider",
+      source,
+      "providers.source@example.com",
+    );
+    await db
+      .updateTable("external_account")
+      .set({ person_imported_at: clock.now() })
+      .where("id", "in", [identity, provider, nonProvider])
+      .execute();
+    await mergePersons(tdb.appDb, admin, Number(target), Number(source), mergeOptions);
+    const links = await db
+      .selectFrom("external_account")
+      .select(["id", "person_id", "synced_email"])
+      .where("id", "in", [identity, provider, nonProvider])
+      .orderBy("id")
+      .execute();
+    expect(links).toEqual([
+      { id: identity, person_id: target, synced_email: "providers.target@example.com" },
+      { id: provider, person_id: target, synced_email: "providers.target@example.com" },
+      { id: nonProvider, person_id: target, synced_email: "providers.source@example.com" },
+    ]);
   });
 
   it("answers validation, not_found and forbidden before changing anything", async () => {

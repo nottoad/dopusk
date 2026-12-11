@@ -6,6 +6,7 @@ import {
 } from "@dopusk/config";
 import { KEYCLOAK_CONNECTOR_TYPE } from "@dopusk/connector-keycloak/schema";
 import type { ConnectorSchema, ExternalRef } from "@dopusk/connector-kit";
+import { VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn/schema";
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import { type SelectQueryBuilder, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
@@ -134,6 +135,7 @@ interface ExtraObservation {
   readonly accountId: string;
   readonly actualLevel?: string;
   readonly notify: boolean;
+  readonly unmanaged: boolean;
 }
 
 interface MissingObservation {
@@ -425,7 +427,7 @@ async function observeDrift(
     objects.length > 0
       ? await trx
           .selectFrom("external_object")
-          .select(["parent_external_id", "external_id", "attrs"])
+          .select(["parent_external_id", "external_id", "name", "attrs"])
           .where("system_id", "=", systemId)
           .where("kind", "=", "membership")
           .where("parent_external_id", "in", objects)
@@ -450,10 +452,12 @@ async function observeDrift(
   }
 
   // object → member external id → membership attrs
-  const membersByObject = new Map<string, Map<string, Json>>();
+  const membersByObject = new Map<string, Map<string, { attrs: Json; name: string | null }>>();
   for (const row of membershipRows) {
-    const members = membersByObject.get(row.parent_external_id) ?? new Map<string, Json>();
-    members.set(row.external_id, row.attrs);
+    const members =
+      membersByObject.get(row.parent_external_id) ??
+      new Map<string, { attrs: Json; name: string | null }>();
+    members.set(row.external_id, { attrs: row.attrs, name: row.name });
     membersByObject.set(row.parent_external_id, members);
   }
 
@@ -482,11 +486,36 @@ async function observeDrift(
     const ladder = target.object === null ? undefined : options.schema?.levels?.(target.object);
 
     if (members) {
-      for (const [externalId, attrs] of members) {
-        const account = accountByExternalId.get(externalId);
-        if (!account || isSkipped(account)) {
+      for (const [externalId, member] of members) {
+        const { attrs } = member;
+        const unmanaged =
+          options.schema?.type === VPN_CONNECTOR_TYPE &&
+          isPlainRecord(attrs) &&
+          attrs.unmanaged === true &&
+          externalId.startsWith("unmanaged ");
+        let account = accountByExternalId.get(externalId);
+        if (isSkipped(account ?? { external_id: externalId, login: member.name })) {
           continue;
         }
+        if (!account && unmanaged) {
+          await trx
+            .insertInto("external_account")
+            .values({
+              system_id: systemId,
+              external_id: externalId,
+              login: member.name,
+            })
+            .onConflict((conflict) => conflict.columns(["system_id", "external_id"]).doNothing())
+            .execute();
+          account = await trx
+            .selectFrom("external_account")
+            .select(["id", "external_id", "login", "person_id"])
+            .where("system_id", "=", systemId)
+            .where("external_id", "=", externalId)
+            .executeTakeFirstOrThrow();
+          accountByExternalId.set(externalId, account);
+        }
+        if (!account) continue;
         const actualLevel = stringAttribute(attrs, "level");
         const personId = account.person_id;
         if (personId !== null) {
@@ -512,6 +541,7 @@ async function observeDrift(
           accountId: account.id,
           actualLevel,
           notify: !target.leadManaged,
+          unmanaged,
         });
       }
     }
@@ -525,7 +555,7 @@ async function observeDrift(
         groupMissing,
         options.accountDirectory !== "derived" &&
           (account === undefined || !snapshotAccounts.has(account.external_id)),
-        account === undefined ? undefined : members?.get(account.external_id),
+        account === undefined ? undefined : members?.get(account.external_id)?.attrs,
         grant.level ?? target.expectedLevel,
         target,
       );
@@ -664,10 +694,16 @@ async function applyObservations(
       const observed = key === undefined ? undefined : input.extra.get(key);
       if (key !== undefined && observed !== undefined) {
         stillOpenExtra.add(key);
-        if (parseDriftDetails(drift.details).actualLevel !== observed.actualLevel) {
+        if (
+          parseDriftDetails(drift.details).actualLevel !== observed.actualLevel ||
+          (observed.unmanaged && drift.last_error !== "unmanaged_access")
+        ) {
           await trx
             .updateTable("drift_event")
-            .set({ details: JSON.stringify({ actualLevel: observed.actualLevel }) })
+            .set({
+              details: JSON.stringify({ actualLevel: observed.actualLevel }),
+              ...(observed.unmanaged ? { last_error: "unmanaged_access" } : {}),
+            })
             .where("id", "=", drift.id)
             .where("resolved_at", "is", null)
             .execute();
@@ -792,6 +828,7 @@ async function applyObservations(
       grant_id: null,
       detected_at: input.now,
       details: JSON.stringify({ actualLevel: observation.actualLevel }),
+      ...(observation.unmanaged ? { last_error: "unmanaged_access" } : {}),
     });
     counts.newExtraFound += 1;
     if (observation.notify) {

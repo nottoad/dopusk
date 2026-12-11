@@ -59,6 +59,13 @@ auth:
       clientId: dopusk-web
       clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
       system: gitlab
+    - id: forge
+      name: Forge
+      type: oidc
+      issuer: https://forge.example.com
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+      system: forge
   identitySystem: keycloak
 systems:
   - code: keycloak
@@ -77,6 +84,22 @@ systems:
       baseUrl: https://git.example.com
     secrets:
       token: GL_PEOPLE_TEST_SECRET
+    reconcileCeiling: observe
+  - code: forge
+    name: Forge
+    type: gitlab
+    connection:
+      baseUrl: https://forge.example.com
+    secrets:
+      token: FORGE_PEOPLE_TEST_SECRET
+    reconcileCeiling: observe
+  - code: tracker
+    name: Tracker
+    type: gitlab
+    connection:
+      baseUrl: https://tracker.example.com
+    secrets:
+      token: TRACKER_PEOPLE_TEST_SECRET
     reconcileCeiling: observe
 notify:
   channels: []
@@ -1381,6 +1404,59 @@ describe("People directory, person cards and access holders API", () => {
           moved: expected.moves,
         },
       });
+    });
+
+    it("applies merge trust rules to every configured sign-in system only", async () => {
+      for (const [code, blocked] of [
+        ["keycloak", true],
+        ["gitlab", true],
+        ["forge", true],
+        ["tracker", false],
+      ] as const) {
+        const email = `merge.${code}.shared@example.com`;
+        await insertPerson(`merge.${code}.owner`, "Owner", email);
+        const target = await insertPerson(`merge.${code}.target`, "Target", null);
+        const source = Number(
+          (
+            await db
+              .insertInto("person")
+              .values({
+                login: `merge.${code}.source`,
+                full_name: "Source",
+                email,
+                kind: "legacy",
+                status: "active",
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow()
+          ).id,
+        );
+        const system = await db
+          .selectFrom("target_system")
+          .select("id")
+          .where("code", "=", code)
+          .executeTakeFirstOrThrow();
+        const account = await db
+          .insertInto("external_account")
+          .values({
+            system_id: system.id,
+            external_id: `merge-${code}-untrusted`,
+            login: `merge.${code}.source`,
+            person_id: String(source),
+            person_imported_at: clock.now(),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        const preview = await call("GET", previewPath(target, source), "admin");
+        expect(preview.body).toMatchObject({
+          canMerge: !blocked,
+          blockers: blocked
+            ? [{ reason: "merge_identity_link_untrusted", accountId: Number(account.id) }]
+            : [],
+        });
+        const result = await call("POST", mergePath(target), "admin", { sourceId: source });
+        expect(result.status).toBe(blocked ? 409 : 200);
+      }
     });
 
     it("refuses a blocked merge with the full list, validates input and changes nothing", async () => {
