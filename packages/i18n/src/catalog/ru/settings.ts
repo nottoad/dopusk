@@ -147,6 +147,8 @@ export const settings = {
     "За\u00a0сколько дней до\u00a0конца срока доступ можно продлить. По\u00a0умолчанию\u00a0— 14\u00a0дней.",
   "settings.extensionWindow.hint": "Продлить можно за\u00a0{days} до\u00a0конца срока",
   "settings.error.windowRange": "Укажите целое число от\u00a01\u00a0до\u00a0365",
+  "settings.error.recertificationPeriodRange": "Укажите целое число от\u00a01\u00a0до\u00a03650",
+  "settings.error.recertificationDueRange": "Укажите целое число от\u00a01\u00a0до\u00a0365",
 
   "settings.section.catalog": "Каталог",
   "settings.leadsManagement.label": "Доступы под управлением руководителей",
@@ -163,6 +165,21 @@ export const settings = {
     "Требовать согласия второго администратора на\u00a0отключение",
   "settings.offboardingApproval.on": "Включено",
   "settings.offboardingApproval.off": "Выключено",
+  "settings.section.recertification": "Пересертификация",
+  "settings.recertification.label": "Периодическая пересертификация",
+  "settings.recertification.desc":
+    "Когда настройка включена, воркер открывает общую кампанию по\u00a0расписанию, а\u00a0администраторы могут запускать кампании.",
+  "settings.recertification.enable": "Включить пересертификацию",
+  "settings.recertification.on": "Включено",
+  "settings.recertification.off": "Выключено",
+  "settings.recertification.period.label": "Период между кампаниями",
+  "settings.recertification.period.desc":
+    "Через сколько дней открывать следующую общую кампанию. По\u00a0умолчанию\u00a0— 90\u00a0дней.",
+  "settings.recertification.period.hint": "Каждые {days}",
+  "settings.recertification.due.label": "Срок на\u00a0решение",
+  "settings.recertification.due.desc":
+    "Сколько дней от\u00a0создания кампании даётся на\u00a0решения по\u00a0умолчанию. По\u00a0умолчанию\u00a0— 14\u00a0дней.",
+  "settings.recertification.due.hint": "Срок\u00a0— {days}",
   "settings.section.language": "Язык",
   "settings.language.label": "Язык по\u00a0умолчанию",
   "settings.language.desc":

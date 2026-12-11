@@ -136,6 +136,8 @@ export const settings = {
   "settings.extensionWindow.desc": "权限到期前多少天内可以申请延期。默认：14 天。",
   "settings.extensionWindow.hint": "可在到期前 {days} 内申请延期",
   "settings.error.windowRange": "输入 1 到 365 之间的整数",
+  "settings.error.recertificationPeriodRange": "输入 1 到 3650 之间的整数",
+  "settings.error.recertificationDueRange": "输入 1 到 365 之间的整数",
 
   "settings.section.catalog": "权限目录",
   "settings.leadsManagement.label": "由团队负责人管理的权限",
@@ -151,6 +153,19 @@ export const settings = {
   "settings.offboardingApproval.enable": "离职回收需第二位管理员批准",
   "settings.offboardingApproval.on": "开",
   "settings.offboardingApproval.off": "关",
+  "settings.section.recertification": "权限复核",
+  "settings.recertification.label": "定期权限复核",
+  "settings.recertification.desc":
+    "开启后，后台任务会按计划发起全量权限复核活动，管理员也可以手动创建活动。",
+  "settings.recertification.enable": "启用权限复核",
+  "settings.recertification.on": "开",
+  "settings.recertification.off": "关",
+  "settings.recertification.period.label": "复核周期",
+  "settings.recertification.period.desc": "自动发起全量复核活动的间隔天数。默认：90 天。",
+  "settings.recertification.period.hint": "每 {days}",
+  "settings.recertification.due.label": "复核期限",
+  "settings.recertification.due.desc": "从创建活动到复核截止的默认天数。默认：14 天。",
+  "settings.recertification.due.hint": "{days}内到期",
   "settings.section.language": "语言",
   "settings.language.label": "默认语言",
   "settings.language.desc":

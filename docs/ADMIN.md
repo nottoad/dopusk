@@ -144,6 +144,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Requests and auto-cancel** | Who can request for someone else | `All employees` | `All employees`, `Owners and admins`, or `Admins only` |
 | **Requests and auto-cancel** | Auto-cancel undecided requests | `14` days | Number of days without a decision before pending items cancel automatically (`0` disables) |
 | **Catalog** | Access managed by leads | `Off` | Lets administrators select **Leads manage** for catalog items. Keep it off to manage all access through dopusk. |
+| **Recertification** | Periodic recertification | `Off` | Optional. Turns on scheduled all-access campaigns and lets administrators create campaigns (`recertificationEnabled`, `recertificationPeriodDays` default `90`, `recertificationDueDays` default `14`). |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
 | **Language** | Default language | `English` | `English`, `Russian`, `Simplified Chinese` or `Japanese` (see [Default language](#default-language)) |
@@ -166,6 +167,17 @@ Agents connect to `https://<panel>/mcp` with a credential that a person issues f
 While it is off, `/mcp` answers `404` to every request, issuing a credential is refused (`agents_disabled`) and credentials that already exist do not work. Listing and revoking credentials keep working. Turning it on again restores the credentials that are neither revoked nor expired, so revoke the ones you do not want back before switching it on.
 
 An administrator sees the credentials of every person with `GET /api/admin/agent-credentials` and revokes any of them with `DELETE /api/admin/agent-credentials/:id`. Credentials are not listed with a label or a last-use time yet. The audit log records each issue (`agent_credential.issued`) and revocation (`agent_credential.revoked`), never the token. A sign-in ban or the deactivation of a person revokes their credentials permanently.
+
+## Recertification
+
+Access recertification is optional and starts `Off` on every installation. To enable it, open **Settings → Recertification** (`/admin/settings`), select **Enable recertification**, and set the **Campaign interval** (`1`–`3650` days, default `90`) and **Review deadline** (`1`–`365` days, default `14`).
+
+Once recertification is turned on:
+
+- **Scheduled campaigns.** The daily worker check (`recertification.check`) opens an **All access** campaign automatically every **Campaign interval** days unless an open all-access campaign already exists.
+- **Manual campaigns.** Open **Recertification** in the **Administration** menu (`/admin/recertification`) and click **Create campaign**. Enter a title, choose a scope (**All access**, a single **System**, or a single **Access item**), and optionally set a future **Deadline** (defaults to creation time plus **Review deadline**). If the scope has no active grants, the campaign completes immediately.
+- **Monitoring and cancelling.** The table shows each campaign's scope, status (`Open`, `Completed`, or `Cancelled`), deadline, and confirmed/revoked/skipped/pending counts. For an open campaign, click **Cancel campaign** to move all remaining pending tasks to `Skipped` while preserving decided tasks.
+- **What owners see.** When tasks exist for a resource they own, **Recertification** appears in the owner's **For owners** menu (`/recertification`) with a counter of pending tasks. Access-item owners decide tasks for their items; system owners decide tasks for items without other active item owners; administrators can decide any pending task except their own access. Confirming keeps the grant active; revoking moves it to `Revoking` (`manual` reason), queues revocation, and records `recertification.item_decided` and `grant.revoked` in the audit log. A non-admin owner cannot revoke a co-owner's access through recertification and must use a peer revocation request instead.
 
 ## Default language
 

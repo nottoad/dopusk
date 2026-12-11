@@ -15,6 +15,8 @@ import {
   emailDomainSchema,
   MAX_ALLOWED_DOMAINS,
   MAX_EXTENSION_WINDOW_DAYS,
+  MAX_RECERTIFICATION_DUE_DAYS,
+  MAX_RECERTIFICATION_PERIOD_DAYS,
 } from "@dopusk/contract";
 import { z } from "zod";
 
@@ -45,6 +47,9 @@ export interface SettingsFormValues {
   extensionWindowDays: string;
   defaultLanguage: Locale;
   telemetryEnabled: boolean;
+  recertificationEnabled: boolean;
+  recertificationPeriodDays: string;
+  recertificationDueDays: string;
 }
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
@@ -133,6 +138,8 @@ export interface SettingsValidationErrors {
   autoCancelDays?: "nonNegativeInt";
   allowedDomains?: "domainRequired";
   extensionWindowDays?: "windowRange";
+  recertificationPeriodDays?: "recertificationPeriodRange";
+  recertificationDueDays?: "recertificationDueRange";
 }
 
 function validateClassTerm(
@@ -179,6 +186,14 @@ export function validateSettingsForm(values: SettingsFormValues): SettingsValida
   if (windowDays === null || windowDays > MAX_EXTENSION_WINDOW_DAYS) {
     errors.extensionWindowDays = "windowRange";
   }
+  const periodDays = parsePositiveInt(values.recertificationPeriodDays);
+  if (periodDays === null || periodDays > MAX_RECERTIFICATION_PERIOD_DAYS) {
+    errors.recertificationPeriodDays = "recertificationPeriodRange";
+  }
+  const dueDays = parsePositiveInt(values.recertificationDueDays);
+  if (dueDays === null || dueDays > MAX_RECERTIFICATION_DUE_DAYS) {
+    errors.recertificationDueDays = "recertificationDueRange";
+  }
   return errors;
 }
 
@@ -224,6 +239,9 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     extensionWindowDays: String(settings.extensionWindowDays),
     defaultLanguage: settings.defaultLanguage,
     telemetryEnabled: settings.telemetry.enabled,
+    recertificationEnabled: settings.recertificationEnabled,
+    recertificationPeriodDays: String(settings.recertificationPeriodDays),
+    recertificationDueDays: String(settings.recertificationDueDays),
   };
 }
 
@@ -252,7 +270,10 @@ export type SettingsFieldId =
   | "allowedDomains"
   | "extensionWindowDays"
   | "defaultLanguage"
-  | "telemetryEnabled";
+  | "telemetryEnabled"
+  | "recertificationEnabled"
+  | "recertificationPeriodDays"
+  | "recertificationDueDays";
 
 export interface SettingsDiffEntry {
   field: SettingsFieldId;
@@ -386,6 +407,15 @@ export function getModifiedFieldSet(
   }
   if (values.telemetryEnabled !== baseline.telemetry.enabled) {
     modified.add("telemetryEnabled");
+  }
+  if (values.recertificationEnabled !== baseline.recertificationEnabled) {
+    modified.add("recertificationEnabled");
+  }
+  if (parsePositiveInt(values.recertificationPeriodDays) !== baseline.recertificationPeriodDays) {
+    modified.add("recertificationPeriodDays");
+  }
+  if (parsePositiveInt(values.recertificationDueDays) !== baseline.recertificationDueDays) {
+    modified.add("recertificationDueDays");
   }
 
   return modified;
@@ -550,6 +580,21 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("telemetryEnabled")) {
     settings.telemetry = { enabled: values.telemetryEnabled };
+  }
+  if (modified.has("recertificationEnabled")) {
+    settings.recertificationEnabled = values.recertificationEnabled;
+  }
+  if (modified.has("recertificationPeriodDays")) {
+    const val = parsePositiveInt(values.recertificationPeriodDays);
+    if (val !== null) {
+      settings.recertificationPeriodDays = val;
+    }
+  }
+  if (modified.has("recertificationDueDays")) {
+    const val = parsePositiveInt(values.recertificationDueDays);
+    if (val !== null) {
+      settings.recertificationDueDays = val;
+    }
   }
 
   return {

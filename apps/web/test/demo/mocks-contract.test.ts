@@ -263,7 +263,8 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "people.duplicates" ||
       key === "people.signInMethods" ||
       key === "adminPanelSystems.list" ||
-      key === "adminPanelSystems.get";
+      key === "adminPanelSystems.get" ||
+      key === "recertificationCampaigns.list";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {
       violations.push(`${key} ${paths[key]}: status ${status}`);

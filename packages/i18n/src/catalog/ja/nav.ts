@@ -8,6 +8,7 @@ export const nav = {
   "nav.people": "メンバー",
   "nav.group.owners": "オーナー向け",
   "nav.approvals": "承認",
+  "nav.recertification": "再認定",
   "nav.group.admin": "管理",
   "nav.setup": "初期設定",
   "nav.onboarding": "オンボーディング",

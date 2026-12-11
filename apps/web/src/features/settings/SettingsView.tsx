@@ -192,6 +192,9 @@ export function SettingsView() {
   const offboardingApprovalLabel = (enabled: boolean): string =>
     t(enabled ? "settings.offboardingApproval.on" : "settings.offboardingApproval.off");
 
+  const recertificationLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.recertification.on" : "settings.recertification.off");
+
   const memberImportLabel = (value: AdminSettings["memberImportApproval"]): string =>
     value === "off"
       ? t("governance.import.off")
@@ -247,6 +250,10 @@ export function SettingsView() {
         return t("settings.error.domainRequired");
       case "windowRange":
         return t("settings.error.windowRange");
+      case "recertificationPeriodRange":
+        return t("settings.error.recertificationPeriodRange");
+      case "recertificationDueRange":
+        return t("settings.error.recertificationDueRange");
       case "defaultExceedsMax":
         return t("settings.error.defaultExceedsMax");
       case "remindersInvalid":
@@ -424,6 +431,29 @@ export function SettingsView() {
         willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
       });
     }
+    if (modifiedFields.has("recertificationEnabled")) {
+      entries.push({
+        field: "recertificationEnabled",
+        was: recertificationLabel(serverSettings.recertificationEnabled),
+        willBe: recertificationLabel(values.recertificationEnabled),
+      });
+    }
+    if (modifiedFields.has("recertificationPeriodDays")) {
+      const parsed = parsePositiveInt(values.recertificationPeriodDays);
+      entries.push({
+        field: "recertificationPeriodDays",
+        was: formatUnitDays(serverSettings.recertificationPeriodDays, locale),
+        willBe: parsed !== null ? formatUnitDays(parsed, locale) : values.recertificationPeriodDays,
+      });
+    }
+    if (modifiedFields.has("recertificationDueDays")) {
+      const parsed = parsePositiveInt(values.recertificationDueDays);
+      entries.push({
+        field: "recertificationDueDays",
+        was: formatUnitDays(serverSettings.recertificationDueDays, locale),
+        willBe: parsed !== null ? formatUnitDays(parsed, locale) : values.recertificationDueDays,
+      });
+    }
 
     return entries;
   }, [modifiedFields, serverData, serverSettings, values, locale, t]);
@@ -488,6 +518,12 @@ export function SettingsView() {
         return t("settings.language.label");
       case "telemetryEnabled":
         return t("settings.telemetry.title");
+      case "recertificationEnabled":
+        return t("settings.recertification.label");
+      case "recertificationPeriodDays":
+        return t("settings.recertification.period.label");
+      case "recertificationDueDays":
+        return t("settings.recertification.due.label");
     }
   };
 
@@ -1400,6 +1436,124 @@ export function SettingsView() {
                     />
                   </SettingRow>
                 )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={t("settings.section.recertification")} />
+            <PanelBody pad>
+              <form.Field name="recertificationEnabled">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.recertification.label")}
+                    description={t("settings.recertification.desc")}
+                    modified={modifiedFields.has("recertificationEnabled")}
+                    meta={renderFieldMeta(
+                      "recertificationEnabled",
+                      recertificationLabel(serverSettings.recertificationEnabled),
+                      previousServerSettings
+                        ? recertificationLabel(previousServerSettings.recertificationEnabled)
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.recertification.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+
+              <form.Field name="recertificationPeriodDays">
+                {(field) => {
+                  const parsedPeriod = parsePositiveInt(field.state.value);
+                  const periodErr = submitAttempted
+                    ? validationMessage(validationErrors.recertificationPeriodDays)
+                    : undefined;
+                  const periodHint =
+                    parsedPeriod !== null && !periodErr
+                      ? t("settings.recertification.period.hint", {
+                          days: formatUnitDays(parsedPeriod, locale),
+                        })
+                      : undefined;
+                  return (
+                    <SettingRow
+                      label={t("settings.recertification.period.label")}
+                      htmlFor={fieldElementId("recertificationPeriodDays")}
+                      description={t("settings.recertification.period.desc")}
+                      modified={modifiedFields.has("recertificationPeriodDays")}
+                      error={periodErr}
+                      controlClassName="setting-ctl"
+                      meta={renderFieldMeta(
+                        "recertificationPeriodDays",
+                        formatUnitDays(serverSettings.recertificationPeriodDays, locale),
+                        previousServerSettings
+                          ? formatUnitDays(previousServerSettings.recertificationPeriodDays, locale)
+                          : undefined,
+                      )}
+                    >
+                      <div className="col w-full gap-ui-4">
+                        <div className={periodErr ? "fld c bad" : "fld c"}>
+                          <input
+                            id={fieldElementId("recertificationPeriodDays")}
+                            inputMode="numeric"
+                            aria-label={t("settings.recertification.period.label")}
+                            value={field.state.value}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                          />
+                        </div>
+                        {periodHint ? <span className="hint">{periodHint}</span> : null}
+                      </div>
+                    </SettingRow>
+                  );
+                }}
+              </form.Field>
+
+              <form.Field name="recertificationDueDays">
+                {(field) => {
+                  const parsedDue = parsePositiveInt(field.state.value);
+                  const dueErr = submitAttempted
+                    ? validationMessage(validationErrors.recertificationDueDays)
+                    : undefined;
+                  const dueHint =
+                    parsedDue !== null && !dueErr
+                      ? t("settings.recertification.due.hint", {
+                          days: formatUnitDays(parsedDue, locale),
+                        })
+                      : undefined;
+                  return (
+                    <SettingRow
+                      label={t("settings.recertification.due.label")}
+                      htmlFor={fieldElementId("recertificationDueDays")}
+                      description={t("settings.recertification.due.desc")}
+                      modified={modifiedFields.has("recertificationDueDays")}
+                      error={dueErr}
+                      controlClassName="setting-ctl"
+                      meta={renderFieldMeta(
+                        "recertificationDueDays",
+                        formatUnitDays(serverSettings.recertificationDueDays, locale),
+                        previousServerSettings
+                          ? formatUnitDays(previousServerSettings.recertificationDueDays, locale)
+                          : undefined,
+                      )}
+                    >
+                      <div className="col w-full gap-ui-4">
+                        <div className={dueErr ? "fld c bad" : "fld c"}>
+                          <input
+                            id={fieldElementId("recertificationDueDays")}
+                            inputMode="numeric"
+                            aria-label={t("settings.recertification.due.label")}
+                            value={field.state.value}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                          />
+                        </div>
+                        {dueHint ? <span className="hint">{dueHint}</span> : null}
+                      </div>
+                    </SettingRow>
+                  );
+                }}
               </form.Field>
             </PanelBody>
           </Panel>
