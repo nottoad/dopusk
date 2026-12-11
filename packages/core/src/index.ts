@@ -216,6 +216,7 @@ export {
   requestOffboarding,
   rescheduleOffboarding,
   retryOffboarding,
+  retryRequestOffboarding,
   runOffboardingSweep,
   type ScheduledOffboardingOutcome,
   type SnapshotAccountMembership,

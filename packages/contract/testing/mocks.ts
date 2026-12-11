@@ -948,6 +948,14 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       });
     }),
 
+    "requests.offboardingRetry": http.post(url("requests.offboardingRetry"), () => {
+      const err = maybeScenarioError("requests.offboardingRetry");
+      if (err) return err;
+      return HttpResponse.json(createOffboardRetryResponse({ tasks: [allocateTaskId()] }), {
+        status: 202,
+      });
+    }),
+
     "requests.archive": http.post(url("requests.archive"), ({ params }) => {
       const err = maybeScenarioError("requests.archive");
       if (err) return err;
