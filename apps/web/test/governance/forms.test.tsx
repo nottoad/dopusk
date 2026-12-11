@@ -281,7 +281,7 @@ it.each(
               effectiveMode: detail.effectiveMode,
             }),
           ],
-          nextCursor: null,
+          nextCursor: "next",
         });
       }),
       http.get("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
@@ -315,6 +315,7 @@ it.each(
     );
     const initialRow = await screen.findByRole("row", { name: /Managed access/ });
     expect(within(initialRow).getByText("Observe")).toBeDefined();
+    await screen.findByRole("button", { name: "Show more" });
     const initialReads = listReads;
     router.history.push(path);
     await screen.findByDisplayValue("Managed access");
@@ -327,13 +328,19 @@ it.each(
         ? "Request sent for approval. The change has not been applied."
         : "Resource saved",
     );
-    expect(client.getQueryState(["drift", "list", {}])?.isInvalidated).toBe(true);
+    expect(client.getQueryData(["drift", "list", {}])).toBeUndefined();
     router.history.back();
     await waitFor(() => expect(listReads).toBeGreaterThan(initialReads));
-    expect((await screen.findByRole("status")).textContent).toContain("Loading");
+    await waitFor(() =>
+      expect(document.querySelector(".sk-rows[aria-busy='true']")).not.toBeNull(),
+    );
+    expect(screen.queryByRole("row", { name: /Managed access/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     release();
     if (readFails) {
       const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(screen.queryByRole("row", { name: /Managed access/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
       failList = false;
       fireEvent.click(retry);
     }
@@ -342,6 +349,7 @@ it.each(
         within(screen.getByRole("row", { name: /Managed access/ })).getByText("Off"),
       ).toBeDefined(),
     );
+    expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
   },
 );
 

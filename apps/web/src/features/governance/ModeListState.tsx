@@ -9,11 +9,7 @@ interface ModeListQuery {
   refetch: () => Promise<unknown>;
   isFetchingNextPage?: boolean;
   isFetchNextPageError?: boolean;
-  fetchNextPage?: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
-}
-
-export function fetchModeNextPage(query: ModeListQuery) {
-  return query.fetchNextPage?.({ cancelRefetch: false });
+  fetchNextPage?: () => Promise<unknown>;
 }
 
 export function ModeListState({ query }: { query: ModeListQuery }) {
@@ -31,7 +27,7 @@ export function ModeListState({ query }: { query: ModeListQuery }) {
         description={getErrorDisplay(query.error, locale).description}
         onRetry={() =>
           void (query.isFetchNextPageError && query.fetchNextPage
-            ? fetchModeNextPage(query)
+            ? query.fetchNextPage()
             : query.refetch())
         }
       />

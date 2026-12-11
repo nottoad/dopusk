@@ -64,7 +64,7 @@ import {
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "../catalog/grouping";
-import { fetchModeNextPage, ModeListState } from "../governance/ModeListState";
+import { ModeListState } from "../governance/ModeListState";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
@@ -1185,7 +1185,7 @@ export function CatalogAdminListView({
                   hasMore={canLoadMore}
                   isFetchingNextPage={catalogQuery.isFetchingNextPage}
                   isFetchNextPageError={catalogQuery.isFetchNextPageError}
-                  onLoadMore={() => void fetchModeNextPage(catalogQuery)}
+                  onLoadMore={() => void catalogQuery.fetchNextPage()}
                 />
               ) : undefined
             }

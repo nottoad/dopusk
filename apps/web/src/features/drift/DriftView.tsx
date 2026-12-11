@@ -36,7 +36,7 @@ import {
   refreshSystemSnapshotMutationOptions,
   systemKeys,
 } from "../../services";
-import { fetchModeNextPage, ModeListState } from "../governance/ModeListState";
+import { ModeListState } from "../governance/ModeListState";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
@@ -1005,11 +1005,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   hasMore={activeCanLoadMore}
                   isFetchingNextPage={activeTabQuery.isFetchingNextPage}
                   isFetchNextPageError={activeTabQuery.isFetchNextPageError}
-                  onLoadMore={() =>
-                    void (filters.tab === "runs"
-                      ? activeTabQuery.fetchNextPage()
-                      : fetchModeNextPage(activeTabQuery))
-                  }
+                  onLoadMore={() => void activeTabQuery.fetchNextPage()}
                 />
               ) : undefined
             }

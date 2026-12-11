@@ -29,349 +29,442 @@ afterEach(() => {
 });
 afterAll(() => mockServer.close());
 
+const results = ["direct", "pending"] as const;
+type Result = (typeof results)[number];
+type Subject = (typeof modeViews)[number]["subject"];
+
+function renderRoute(path: string) {
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: { productName: "dopusk" },
+  });
+  const client = createQueryClient({ retry: false });
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return { router, client };
+}
+
+// A mode change answered with `result`; a pending one is decided by a second administrator before
+// any later read is answered. Reads of the `target` endpoint requested after the change wait at the
+// gate while `hold` is set and answer 500 while `fail` is set.
+function stubModeChange(result: Result, target: string) {
+  let resource = createAdminEntitlementDetail({
+    id: 10,
+    name: "Managed access",
+    reconcileMode: "observe",
+    effectiveMode: "observe",
+    owners: [],
+  });
+  let panel = createPanelSystem({ id: 77, name: "Panel target", reconcileCeiling: "observe" });
+  let apply = () => {};
+  let decide = () => {};
+  const state = { changed: false, fail: false, hold: true, reads: 0, cursorReads: 0 };
+  const decision = new Promise<void>((resolve) => {
+    decide = resolve;
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = async (endpoint: string) => {
+    if (!state.changed) return undefined;
+    if (result === "pending") await decision;
+    if (endpoint !== target) return undefined;
+    state.reads += 1;
+    if (state.hold) await gate;
+    return state.fail ? HttpResponse.json({}, { status: 500 }) : undefined;
+  };
+  const pending = () => HttpResponse.json({ status: "pending", requestId: 99 });
+  mockServer.use(
+    http.get("*/api/me", () =>
+      HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+    ),
+    http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
+    http.get("*/api/admin/systems", () =>
+      HttpResponse.json({
+        items: [createAdminSystemSummary({ code: "configured-system", name: "Configured system" })],
+      }),
+    ),
+    http.get(
+      "*/api/admin/entitlements/10",
+      async () => (await read("adminDetail")) ?? HttpResponse.json(resource),
+    ),
+    http.get(
+      "*/api/catalog/10",
+      async () =>
+        (await read("catalogDetail")) ??
+        HttpResponse.json(
+          createCatalogDetail({
+            id: 10,
+            name: resource.name,
+            reconcileMode: resource.reconcileMode,
+            effectiveMode: resource.effectiveMode,
+          }),
+        ),
+    ),
+    http.get(
+      "*/api/admin/catalog",
+      async () =>
+        (await read("adminCatalog")) ??
+        HttpResponse.json({
+          items: [
+            createAdminCatalogItem({
+              id: 10,
+              name: resource.name,
+              reconcileMode: resource.reconcileMode,
+              effectiveMode: resource.effectiveMode,
+            }),
+          ],
+          nextCursor: "next",
+        }),
+    ),
+    http.get("*/api/drift", async ({ request }) => {
+      if (new URL(request.url).searchParams.get("cursor")) {
+        state.cursorReads += 1;
+        await gate;
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }
+      return (
+        (await read("drift")) ??
+        HttpResponse.json({
+          items: [createDriftItem({ effectiveMode: resource.effectiveMode })],
+          nextCursor: "next",
+        })
+      );
+    }),
+    http.get(
+      "*/api/admin/panel-systems",
+      async () => (await read("panelSystems")) ?? HttpResponse.json({ items: [panel] }),
+    ),
+    http.patch("*/api/admin/entitlements/10", () => {
+      state.changed = true;
+      apply = () => {
+        resource = { ...resource, reconcileMode: "off", effectiveMode: "off" };
+      };
+      if (result !== "direct") return pending();
+      apply();
+      return HttpResponse.json(resource);
+    }),
+    http.patch("*/api/admin/panel-systems/77", () => {
+      state.changed = true;
+      apply = () => {
+        panel = { ...panel, reconcileCeiling: "off" };
+      };
+      if (result !== "direct") return pending();
+      apply();
+      return HttpResponse.json(panel);
+    }),
+    http.post("*/api/admin/governance/99/approve", ({ request }) => {
+      if (request.headers.get("x-test-actor") !== "second-admin") {
+        return HttpResponse.json({}, { status: 403 });
+      }
+      apply();
+      decide();
+      return HttpResponse.json({});
+    }),
+  );
+  const approve = async () => {
+    const response = await fetch("/api/admin/governance/99/approve", {
+      method: "POST",
+      headers: { "x-test-actor": "second-admin" },
+    });
+    expect(response.status).toBe(200);
+  };
+  return { state, release, approve };
+}
+
+async function changeMode(
+  router: ReturnType<typeof renderRoute>["router"],
+  editor: string,
+  subject: Subject,
+) {
+  router.history.push(editor);
+  await screen.findByDisplayValue(subject === "system" ? "Panel target" : "Managed access");
+  if (subject === "system") fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+  const dialog = screen.getByRole("dialog", { name: "Change mode" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+}
+
+// What one inventory view looks like with its current value, without any value, and with the new one.
+interface Page {
+  path: string;
+  editor: string;
+  read: string;
+  tab?: string;
+  indicator?: boolean;
+  shown: () => Promise<void>;
+  bare: () => void;
+  fresh: () => Promise<void>;
+}
+
+const driftRow = /Alex Miller/;
+const showMore = () => screen.queryByRole("button", { name: "Show more" });
+const noRow = (name: RegExp) => expect(screen.queryByRole("row", { name })).toBeNull();
+const modeInRow = async (name: RegExp, mode: string) => {
+  expect(within(await screen.findByRole("row", { name })).getByText(mode)).toBeDefined();
+};
+const showForm = async () => {
+  await screen.findByDisplayValue("Managed access");
+};
+
+const resourceForm = (path: string): Page => ({
+  path,
+  editor: path,
+  read: "adminDetail",
+  shown: showForm,
+  bare: () => expect(screen.queryByDisplayValue("Managed access")).toBeNull(),
+  fresh: async () => {
+    await showForm();
+    expect(screen.getAllByText("Off").length).toBeGreaterThan(0);
+  },
+});
+
+const driftPage = (tab: "drift" | "closed"): Page => ({
+  path: tab === "closed" ? "/drift?tab=closed" : "/drift",
+  tab: tab === "closed" ? " (Closed tab)" : "",
+  editor: "/admin/catalog/10",
+  read: "drift",
+  shown: () => modeInRow(driftRow, "Observe"),
+  bare: () => noRow(driftRow),
+  fresh: () => modeInRow(driftRow, "Off"),
+});
+
+const pages: Record<string, readonly Page[]> = {
+  catalogAdminForm: [resourceForm("/admin/catalog/10")],
+  resourceEdit: [resourceForm("/catalog/10?tab=edit")],
+  resourceCard: [
+    {
+      path: "/catalog/10?tab=edit",
+      editor: "/catalog/10?tab=edit",
+      read: "catalogDetail",
+      shown: showForm,
+      bare: () => expect(screen.queryByText("Observe")).toBeNull(),
+      fresh: async () => {
+        await showForm();
+        expect(screen.queryByText("Observe")).toBeNull();
+      },
+    },
+  ],
+  catalogAdminList: [
+    {
+      path: "/catalog?tab=manage",
+      editor: "/admin/catalog/10",
+      read: "adminCatalog",
+      shown: () => modeInRow(/Managed access/, "Observe"),
+      bare: () => noRow(/Managed access/),
+      fresh: () => modeInRow(/Managed access/, "Off"),
+    },
+  ],
+  driftList: [driftPage("drift"), driftPage("closed")],
+  resourceDrift: [
+    {
+      path: "/catalog/10?tab=drift",
+      editor: "/catalog/10?tab=edit",
+      read: "drift",
+      shown: () =>
+        screen.findByText("Review the drift and resolve it manually.").then(() => undefined),
+      bare: () => {
+        noRow(driftRow);
+        expect(screen.queryByText("Review the drift and resolve it manually.")).toBeNull();
+      },
+      fresh: async () => {
+        await screen.findByRole("row", { name: driftRow });
+        expect(screen.queryByText("Review the drift and resolve it manually.")).toBeNull();
+      },
+    },
+  ],
+  systemWizard: [
+    {
+      path: "/admin/systems?panel=77",
+      editor: "/admin/systems?panel=77",
+      read: "panelSystems",
+      shown: () => screen.findByDisplayValue("Panel target").then(() => undefined),
+      bare: () => expect(screen.queryByDisplayValue("Panel target")).toBeNull(),
+      fresh: async () => {
+        await screen.findByLabelText("Groups");
+        expect(
+          within(screen.getByRole("group", { name: "Mode ceiling" })).getByText("Off"),
+        ).toBeDefined();
+      },
+    },
+  ],
+  systemsList: [
+    {
+      path: "/admin/systems",
+      editor: "/admin/systems?panel=77",
+      read: "panelSystems",
+      indicator: true,
+      shown: async () => {
+        await screen.findByText("Panel target");
+        expect(screen.getByText("Configured system")).toBeDefined();
+      },
+      bare: () => {
+        noRow(/Panel target/);
+        expect(screen.getByText("Configured system")).toBeDefined();
+      },
+      fresh: async () => {
+        await modeInRow(/Panel target/, "Off");
+        expect(screen.getByText("Configured system")).toBeDefined();
+      },
+    },
+  ],
+};
+
+function expectReading(page: Page, kind: "detail" | "list" | "wizard") {
+  if (page.indicator) {
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
+    ).toBe(true);
+  } else {
+    const selector = kind === "list" ? ".sk-rows[aria-busy='true']" : '[aria-busy="true"]';
+    expect(document.querySelector(selector)).not.toBeNull();
+  }
+}
+
+function expectNothingStale(page: Page, paginated: boolean) {
+  page.bare();
+  if (paginated) expect(showMore()).toBeNull();
+}
+
+const outcomes = ["held read", "500 then Retry", "revisit"] as const;
+
 const cases = modeViews.flatMap((entry) =>
-  entry.views.flatMap((view) => ["direct", "pending"].map((result) => ({ entry, view, result }))),
+  entry.views.flatMap((view) => {
+    const views = pages[view.id];
+    if (!views) throw new Error(`Missing pages for inventory view ${view.id}`);
+    return views.flatMap((page) =>
+      results.flatMap((result) =>
+        outcomes.map((outcome) => ({
+          subject: entry.subject,
+          kind: view.kind,
+          paginated: "paginated" in view && view.paginated,
+          name: `${view.id}${page.tab ?? ""}`,
+          page,
+          result,
+          outcome,
+        })),
+      ),
+    );
+  }),
 );
 
 it.each(cases)(
-  "refreshes $view.component after $result mode response, including Retry",
-  async ({ entry, view, result }) => {
-    let resource = createAdminEntitlementDetail({
-      id: 10,
-      name: "Managed access",
-      reconcileMode: "observe",
-      effectiveMode: "observe",
-      owners: [],
-    });
-    let panel = createPanelSystem({ id: 77, name: "Panel target", reconcileCeiling: "observe" });
-    const config = createAdminSystemSummary({
-      code: "configured-system",
-      name: "Configured system",
-    });
-    let changed = false;
-    let fail = false;
-    let reads = 0;
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const held = async (target: boolean) => {
-      if (changed && target) {
-        reads += 1;
-        await gate;
-        return fail;
-      }
-      return false;
-    };
-    mockServer.use(
-      http.get("*/api/me", () =>
-        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
-      ),
-      http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
-      http.get("*/api/admin/systems", () => HttpResponse.json({ items: [config] })),
-      http.get("*/api/admin/entitlements/10", async () =>
-        (await held(view.id === "catalogAdminForm" || view.id === "resourceEdit"))
-          ? HttpResponse.json({}, { status: 500 })
-          : HttpResponse.json(resource),
-      ),
-      http.get("*/api/catalog/10", async () =>
-        (await held(view.id === "resourceCard"))
-          ? HttpResponse.json({}, { status: 500 })
-          : HttpResponse.json(
-              createCatalogDetail({
-                id: 10,
-                name: resource.name,
-                reconcileMode: resource.reconcileMode,
-                effectiveMode: resource.effectiveMode,
-              }),
-            ),
-      ),
-      http.get("*/api/admin/catalog", async () =>
-        (await held(view.id === "catalogAdminList"))
-          ? HttpResponse.json({}, { status: 500 })
-          : HttpResponse.json({
-              items: [
-                createAdminCatalogItem({
-                  id: 10,
-                  name: resource.name,
-                  reconcileMode: resource.reconcileMode,
-                  effectiveMode: resource.effectiveMode,
-                }),
-              ],
-              nextCursor: null,
-            }),
-      ),
-      http.get("*/api/drift", async () =>
-        (await held(view.id === "driftList" || view.id === "resourceDrift"))
-          ? HttpResponse.json({}, { status: 500 })
-          : HttpResponse.json({
-              items: [createDriftItem({ effectiveMode: resource.effectiveMode })],
-              nextCursor: null,
-            }),
-      ),
-      http.get("*/api/admin/panel-systems", async () =>
-        (await held(view.id === "systemWizard" || view.id === "systemsList"))
-          ? HttpResponse.json({}, { status: 500 })
-          : HttpResponse.json({ items: [panel] }),
-      ),
-      http.patch("*/api/admin/entitlements/10", () => {
-        resource = {
-          ...resource,
-          reconcileMode: "off",
-          effectiveMode: "off",
-          revision: resource.revision + 1,
-        };
-        changed = true;
-        return result === "pending"
-          ? HttpResponse.json({ status: "pending", requestId: 99 })
-          : HttpResponse.json(resource);
-      }),
-      http.patch("*/api/admin/panel-systems/77", () => {
-        panel = { ...panel, reconcileCeiling: "off" };
-        changed = true;
-        return result === "pending"
-          ? HttpResponse.json({ status: "pending", requestId: 99 })
-          : HttpResponse.json(panel);
-      }),
-    );
+  "redraws $name from a fresh read after a $result mode response ($outcome)",
+  async ({ subject, kind, paginated, page, result, outcome }) => {
+    const { state, release, approve } = stubModeChange(result, page.read);
+    const { router } = renderRoute(page.path);
+    await page.shown();
+    if (paginated) await screen.findByRole("button", { name: "Show more" });
+    if (outcome === "500 then Retry") state.fail = true;
+    if (outcome === "revisit") state.hold = false;
 
-    const initialPaths: Record<string, string> = {
-      catalogAdminForm: "/admin/catalog/10",
-      resourceEdit: "/catalog/10?tab=edit",
-      resourceCard: "/catalog/10?tab=edit",
-      catalogAdminList: "/catalog?tab=manage",
-      driftList: "/drift",
-      resourceDrift: "/catalog/10?tab=drift",
-      systemWizard: "/admin/systems?panel=77",
-      systemsList: "/admin/systems",
-    };
-    const initialPath = initialPaths[view.id];
-    if (!initialPath) throw new Error(`Missing route for inventory view ${view.id}`);
-    const router = createRouter({
-      routeTree,
-      history: createMemoryHistory({ initialEntries: [initialPath] }),
-      context: { productName: "dopusk" },
-    });
-    const client = createQueryClient({ retry: false });
-    render(
-      <QueryClientProvider client={client}>
-        <I18nProvider initialLocale="en">
-          <RouterProvider router={router} />
-        </I18nProvider>
-      </QueryClientProvider>,
-    );
+    await changeMode(router, page.editor, subject);
+    await waitFor(() => expect(state.changed).toBe(true));
+    if (result === "pending") await approve();
+    if (kind === "list") router.history.back();
 
-    if (view.id === "catalogAdminList") await screen.findByRole("row", { name: /Managed access/ });
-    else if (view.id === "driftList") await screen.findByText("Alex Miller");
-    else if (view.id === "resourceDrift")
-      await screen.findByText("Review the drift and resolve it manually.");
-    else if (view.id === "systemsList") {
-      await screen.findByText("Panel target");
-      expect(screen.getByText("Configured system")).toBeDefined();
-    } else if (view.id === "systemWizard") await screen.findByDisplayValue("Panel target");
-    else if (
-      view.id === "catalogAdminForm" ||
-      view.id === "resourceEdit" ||
-      view.id === "resourceCard"
-    )
-      await screen.findByDisplayValue("Managed access");
-    else throw new Error("Missing initial assertion for inventory view");
-
-    if (view.id === "catalogAdminList" || view.id === "driftList")
-      router.history.push("/admin/catalog/10");
-    if (view.id === "resourceDrift") router.history.push("/catalog/10?tab=edit");
-    if (view.id === "systemsList") router.history.push("/admin/systems?panel=77");
-    if (entry.subject === "system") {
-      await screen.findByDisplayValue("Panel target");
-      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    } else {
-      await screen.findByDisplayValue("Managed access");
+    if (outcome !== "revisit") {
+      await waitFor(() => expect(state.reads).toBeGreaterThan(0));
+      await waitFor(() => {
+        expectNothingStale(page, paginated);
+        expectReading(page, kind);
+      });
+      release();
     }
-    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
-    const dialog = screen.getByRole("dialog", { name: "Change mode" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(changed).toBe(true));
-    if (view.kind === "list") router.history.back();
-    await waitFor(() => expect(reads).toBeGreaterThan(0));
-    if (view.kind === "list") {
-      await waitFor(() =>
-        expect(
-          screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
-        ).toBe(true),
-      );
-    } else {
-      await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull());
+    if (outcome === "500 then Retry") {
+      const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];
+      if (!retry) throw new Error("Missing Retry");
+      expectNothingStale(page, paginated);
+      state.fail = false;
+      fireEvent.click(retry);
     }
-    if (view.id === "systemsList") expect(screen.getByText("Configured system")).toBeDefined();
-    fail = true;
-    release();
-    const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];
-    if (!retry) throw new Error("Missing Retry");
-    if (view.id === "systemsList") expect(screen.getByText("Configured system")).toBeDefined();
-    fail = false;
-    fireEvent.click(retry);
-
-    if (view.id === "catalogAdminForm" || view.id === "resourceEdit") {
-      await screen.findByDisplayValue("Managed access");
-      expect(screen.getAllByText("Off").length).toBeGreaterThan(0);
-    } else if (view.id === "resourceCard") {
-      await screen.findByDisplayValue("Managed access");
-      expect(screen.queryByText("Observe")).toBeNull();
-    } else if (view.id === "catalogAdminList") {
-      await waitFor(() =>
-        expect(
-          within(screen.getByRole("row", { name: /Managed access/ })).getByText("Off"),
-        ).toBeDefined(),
-      );
-    } else if (view.id === "driftList") {
-      await screen.findByText("Off");
-    } else if (view.id === "resourceDrift") {
-      await waitFor(() =>
-        expect(screen.queryByText("Review the drift and resolve it manually.")).toBeNull(),
-      );
-    } else if (view.id === "systemWizard") {
-      await screen.findByLabelText("Groups");
-      expect(
-        within(screen.getByRole("group", { name: "Mode ceiling" })).getByText("Off"),
-      ).toBeDefined();
-    } else if (view.id === "systemsList") {
-      await waitFor(() =>
-        expect(
-          within(screen.getByRole("row", { name: /Panel target/ })).getByText("Off"),
-        ).toBeDefined(),
-      );
-      expect(screen.getByText("Configured system")).toBeDefined();
-    } else throw new Error("Missing final assertion for inventory view");
+    await page.fresh();
+    if (paginated) expect(showMore()).not.toBeNull();
+    if (outcome === "revisit" && kind === "list") {
+      router.history.push(page.editor);
+      await screen.findByDisplayValue(subject === "system" ? "Panel target" : "Managed access");
+      router.history.back();
+      await page.fresh();
+      if (paginated) expect(showMore()).not.toBeNull();
+    }
   },
 );
 
-const paginatedCases = modeViews.flatMap((entry) =>
-  entry.views.flatMap((view) =>
-    "paginated" in view && view.paginated
-      ? ["direct", "pending"].map((result) => ({ view, result }))
-      : [],
-  ),
+const searchPaths = [
+  { page: driftPage("drift"), label: "Open" },
+  { page: driftPage("closed"), label: "Closed" },
+];
+
+it.each(
+  searchPaths.flatMap(({ page, label }) => results.map((result) => ({ page, label, result }))),
+)(
+  "keeps the read error on the $label drift tab while searching after a $result mode response",
+  async ({ page, result }) => {
+    const { state, approve } = stubModeChange(result, "drift");
+    const { router } = renderRoute(page.path);
+    await page.shown();
+    await screen.findByRole("button", { name: "Show more" });
+    state.fail = true;
+    state.hold = false;
+    await changeMode(router, page.editor, "resource");
+    await waitFor(() => expect(state.changed).toBe(true));
+    if (result === "pending") await approve();
+    router.history.back();
+    const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];
+    if (!retry) throw new Error("Missing Retry");
+    expectNothingStale(page, true);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search drift items and runs" }), {
+      target: { value: "a" },
+    });
+    await screen.findByRole("button", { name: "Reset filters" });
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThan(0);
+    expectNothingStale(page, true);
+    expect(state.cursorReads).toBe(0);
+
+    state.fail = false;
+    fireEvent.click(retry);
+    await page.fresh();
+  },
 );
 
-it.each(paginatedCases)(
-  "keeps the first page refresh for $view.component during Show more after $result",
-  async ({ view, result }) => {
-    let resource = createAdminEntitlementDetail({
-      id: 10,
-      name: "Managed access",
-      reconcileMode: "observe",
-      effectiveMode: "observe",
-      owners: [],
-    });
-    let changed = false;
-    let approved = false;
-    let firstPageReads = 0;
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const list = async (request: Request, kind: "catalog" | "drift") => {
-      const cursor = new URL(request.url).searchParams.get("cursor");
-      if (changed && !cursor) {
-        firstPageReads += 1;
-        await gate;
-      }
-      const mode = approved ? "off" : "observe";
-      return HttpResponse.json({
-        items: cursor
-          ? []
-          : kind === "catalog"
-            ? [
-                createAdminCatalogItem({
-                  id: 10,
-                  name: resource.name,
-                  reconcileMode: mode,
-                  effectiveMode: mode,
-                }),
-              ]
-            : [createDriftItem({ effectiveMode: mode })],
-        nextCursor: cursor ? null : "next",
-      });
-    };
-    mockServer.use(
-      http.get("*/api/me", () =>
-        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
-      ),
-      http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
-      http.get("*/api/admin/entitlements/10", () => HttpResponse.json(resource)),
-      http.get("*/api/admin/catalog", ({ request }) => list(request, "catalog")),
-      http.get("*/api/drift", ({ request }) => list(request, "drift")),
-      http.patch("*/api/admin/entitlements/10", () => {
-        changed = true;
-        if (result === "direct") {
-          approved = true;
-          resource = {
-            ...resource,
-            reconcileMode: "off",
-            effectiveMode: "off",
-            revision: resource.revision + 1,
-          };
-          return HttpResponse.json(resource);
-        }
-        return HttpResponse.json({ status: "pending", requestId: 99 });
-      }),
-      http.post("*/api/admin/governance/99/approve", ({ request }) => {
-        if (request.headers.get("x-test-actor") !== "second-admin") {
-          return HttpResponse.json({}, { status: 403 });
-        }
-        approved = true;
-        return HttpResponse.json({});
-      }),
-    );
-    const path = view.id === "catalogAdminList" ? "/catalog?tab=manage" : "/drift";
-    const router = createRouter({
-      routeTree,
-      history: createMemoryHistory({ initialEntries: [path] }),
-      context: { productName: "dopusk" },
-    });
-    const client = createQueryClient({ retry: false });
-    render(
-      <QueryClientProvider client={client}>
-        <I18nProvider initialLocale="en">
-          <RouterProvider router={router} />
-        </I18nProvider>
-      </QueryClientProvider>,
-    );
-    await screen.findByRole("button", { name: "Show more" });
-    router.history.push("/admin/catalog/10");
-    await screen.findByDisplayValue("Managed access");
-    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
-    const dialog = screen.getByRole("dialog", { name: "Change mode" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(changed).toBe(true));
+it.each(
+  searchPaths.flatMap(({ page, label }) => results.map((result) => ({ page, label, result }))),
+)(
+  "redraws the $label drift tab left during its search load after a $result mode response",
+  async ({ page, result }) => {
+    const { state, release, approve } = stubModeChange(result, "drift");
+    const { router } = renderRoute(`${page.path}${page.path.includes("?") ? "&" : "?"}q=a`);
+    await page.shown();
+    await waitFor(() => expect(state.cursorReads).toBe(1));
+    state.fail = true;
+    await changeMode(router, page.editor, "resource");
+    await waitFor(() => expect(state.changed).toBe(true));
+    if (result === "pending") await approve();
     router.history.back();
-    await waitFor(() => expect(firstPageReads).toBeGreaterThan(0));
-    expect(
-      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
-    ).toBe(true);
-    if (result === "pending") {
-      const response = await fetch("/api/admin/governance/99/approve", {
-        method: "POST",
-        headers: { "x-test-actor": "second-admin" },
-      });
-      expect(response.status).toBe(200);
-    }
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(
-      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
-    ).toBe(true);
+
+    await waitFor(() => expect(state.reads).toBeGreaterThan(0));
+    await waitFor(() => {
+      expectNothingStale(page, true);
+      expectReading(page, "list");
+    });
     release();
-    if (view.id === "catalogAdminList") {
-      await waitFor(() =>
-        expect(
-          within(screen.getByRole("row", { name: /Managed access/ })).getByText("Off"),
-        ).toBeDefined(),
-      );
-    } else {
-      await screen.findByText("Off");
-    }
+    const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];
+    if (!retry) throw new Error("Missing Retry");
+    expectNothingStale(page, true);
+    expect(state.cursorReads).toBe(1);
+
+    state.fail = false;
+    fireEvent.click(retry);
+    await page.fresh();
   },
 );
 
@@ -394,19 +487,7 @@ it("shows background refresh on the Runs table", async () => {
       });
     }),
   );
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: ["/drift?tab=runs"] }),
-    context: { productName: "dopusk" },
-  });
-  const client = createQueryClient({ retry: false });
-  render(
-    <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="en">
-        <RouterProvider router={router} />
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
+  const { client } = renderRoute("/drift?tab=runs");
   await screen.findByText("History system");
   void client.invalidateQueries({ queryKey: driftKeys.runs() });
   await waitFor(() => expect(reads).toBeGreaterThan(1));

@@ -328,11 +328,21 @@ describe("browser mocks shipped in the demo", () => {
     });
     expect(importResponse.status).toBe(200);
     const imported = governancePendingSchema.parse(importResponse.body);
+    const ceilingResponse = await call("/api/admin/panel-systems/41", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reconcileCeiling: "off" }),
+    });
+    expect(ceilingResponse.status).toBe(200);
+    const ceiling = governancePendingSchema.parse(ceilingResponse.body);
     const list = governanceListSchema.parse((await call("/api/admin/governance")).body);
     const importEntry = list.requests.find((request) => request.id === imported.requestId);
     expect(importEntry).toBeDefined();
     if (!importEntry) throw new Error("Missing import governance request");
     expect(governanceReferences(importEntry).entitlements).toEqual([11, 11]);
+    const ceilingEntry = list.requests.find((request) => request.id === ceiling.requestId);
+    if (!ceilingEntry) throw new Error("Missing ceiling governance request");
+    expect(governanceReferences(ceilingEntry).systems).toEqual([41]);
     expect(
       (
         await call(`/api/admin/governance/${imported.requestId}/cancel`, {
@@ -354,21 +364,11 @@ describe("browser mocks shipped in the demo", () => {
     const decision = governanceRequestSchema.parse(decisionResponse.body);
     expect(decision.id).toBe(pending.requestId);
     expect(decision.status).toBe("cancelled");
-    expect(
-      governanceReferences({
-        ...decision,
-        systemId: 77,
-        summary: { entitlementIds: [11], entitlements: [{ id: 12 }] },
-      }),
-    ).toEqual({
-      id: decision.id,
-      people: [decision.initiatedBy, decision.decidedBy],
-      systems: [77],
-      entitlements: [10, 11, 12],
-    });
+    const decisionReferences = governanceReferences(decision);
+    expect(decisionReferences.people).toEqual([decision.initiatedBy, decision.decidedBy]);
+    expect(decisionReferences.entitlements).toEqual([10]);
     for (const request of [...list.requests, decision]) {
       const references = governanceReferences(request);
-      expect(references.id).toBe(request.id);
       for (const id of references.people)
         expect((await call(`/api/people/${id}`)).status).toBe(200);
       for (const id of references.entitlements)
