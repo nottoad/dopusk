@@ -175,6 +175,8 @@ Service identities represent non-human identities (CI jobs, bots, scripts) owned
 
 While `serviceIdentitiesEnabled` is off, `POST /api/me/service-identities` returns `403 service_identities_disabled` before writing; listing, retiring, and administrator ownership changes stay available. An administrator lists all service identities (including ownerless `service` records) with `GET /api/admin/service-identities`, assigns or changes an owner with `PUT /api/admin/service-identities/:id/owner`, and retires any service identity with `POST /api/admin/service-identities/:id/retire`. Creation, ownership change, and retirement write `service_identity.created`, `service_identity.owner_changed`, and `service_identity.retired` audit events in the same transaction.
 
+For GitLab project and group access tokens, configure `connection.serviceCredentials` on the GitLab system entry (never per request): `enabled: true`, `scopes` (allowlist of GitLab resource access token scopes, default `["read_api"]`), `maxLevel` (ceiling from `guest` to `owner`, default `developer`), and `maxDays` (`1`–`365`, default `365`). Targets outside `connection.scope`, levels above `maxLevel`, and scopes outside `scopes` fail permanently before any request is sent to GitLab. Token expiry is capped at `min(grant expiry, maxDays)`; dopusk stores only token metadata (`service_credential`) and never stores or logs raw token secrets.
+
 ## Recertification
 
 Access recertification is optional and starts `Off` on every installation. To enable it, open **Settings → Recertification** (`/admin/settings`), select **Enable recertification**, and set the **Campaign interval** (`1`–`3650` days, default `90`) and **Review deadline** (`1`–`365` days, default `14`).
