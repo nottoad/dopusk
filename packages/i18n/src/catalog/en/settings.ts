@@ -224,6 +224,7 @@ export const settings = {
   "settings.config.systemCeiling": "ceiling: {mode}",
   "governance.settings.title": "Governance",
   "governance.settings.needAdmins": "Add a second active administrator before enabling approval.",
+  "governance.mode.change": "Change mode",
   "governance.mode.label": "Reconciliation mode changes",
   "governance.mode.desc":
     "A second administrator must approve changes to an access item mode or a panel system ceiling.",
@@ -237,8 +238,6 @@ export const settings = {
   "governance.pending.system": "System reconciliation ceiling",
   "governance.pending.saveOtherChanges":
     "Save or cancel other changes before changing the reconciliation mode.",
-  "governance.pending.modeOnlyHint":
-    "Submit the mode change for approval first, then save other changes.",
   "governance.error.alreadyRequested": "A governance request is already pending for this change.",
   "governance.error.alreadyDecided": "This governance request has already been decided.",
   "governance.error.stale": "The request is stale. Cancel it and submit a new request.",

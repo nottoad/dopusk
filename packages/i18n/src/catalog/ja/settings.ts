@@ -225,6 +225,7 @@ export const settings = {
   "settings.config.systemCeiling": "上限：{mode}",
   "governance.settings.title": "ガバナンス承認",
   "governance.settings.needAdmins": "承認を有効にする前に、有効な管理者をもう1人追加してください。",
+  "governance.mode.change": "モードを変更",
   "governance.mode.label": "照合モードの変更",
   "governance.mode.desc":
     "アクセス項目のモードやパネルシステムの上限の変更には、2人目の管理者の承認が必要です。",
@@ -238,8 +239,6 @@ export const settings = {
   "governance.pending.system": "システムの照合上限",
   "governance.pending.saveOtherChanges":
     "照合モードを変更する前に、他の変更を保存またはキャンセルしてください。",
-  "governance.pending.modeOnlyHint":
-    "先にモード変更を承認申請し、その後で他の変更を保存してください。",
   "governance.error.alreadyRequested": "この変更の承認申請は既に保留中です。",
   "governance.error.alreadyDecided": "この承認申請は既に処理されています。",
   "governance.error.stale": "申請が古くなりました。取り消して再申請してください。",

@@ -32,16 +32,17 @@ import { systemDocsUrl } from "../../lib/docs";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
-  adminSettingsQueryOptions,
   checkPanelSystemMutationOptions,
   createPanelSystemMutationOptions,
   disablePanelSystemMutationOptions,
   enablePanelSystemMutationOptions,
-  invalidateGovernanceChanges,
   panelSystemKeys,
+  panelSystemsQueryOptions,
   updatePanelSystemMutationOptions,
 } from "../../services";
 import { governanceErrorDisplay } from "../governance/errors";
+import { ModeChangeControl } from "../governance/ModeChangeControl";
+import { BlockErrorState } from "../shell/StateScreens";
 import { connectionCheckPollFailure } from "../snapshot/ConnectionCheckStatus";
 import { type JobFailure, useJobFailureText } from "../tasks/jobFailure";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -173,7 +174,6 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const queryClient = useQueryClient();
   const failureText = useJobFailureText();
   const editing = system !== undefined;
-  const settingsQuery = useQuery({ ...adminSettingsQueryOptions(), enabled: editing });
 
   const [type, setType] = useState<PanelSystemType>(system?.type ?? "gitlab");
   const form = PANEL_SYSTEM_FORMS[type];
@@ -185,20 +185,14 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const base = draft ?? system;
+  const panelsQuery = useQuery({ ...panelSystemsQueryOptions(), enabled: base !== undefined });
+  const currentPanel = panelsQuery.data?.items.find((item) => item.id === base?.id) ?? base;
   const originalValues = base ? panelFormValues(form, base) : undefined;
   const otherFieldsDirty =
     originalValues !== undefined &&
     !sameJson({ ...values, ceiling: originalValues.ceiling }, originalValues);
-  const modeDisabled =
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    otherFieldsDirty &&
-    values.ceiling === base?.reconcileCeiling;
-  const modeOnly =
-    base !== undefined &&
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    values.ceiling !== base.reconcileCeiling;
-
   const createMutation = useMutation(createPanelSystemMutationOptions());
   const updateMutation = useMutation(updatePanelSystemMutationOptions());
   const checkMutation = useMutation(checkPanelSystemMutationOptions());
@@ -257,10 +251,6 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const runCheck = async () => {
     const base = draft ?? system;
     setError(null);
-    if (modeOnly && otherFieldsDirty) {
-      setError(new Error(t("governance.pending.saveOtherChanges")));
-      return;
-    }
     try {
       const connection = panelConnectionPayload(form, values, base?.connection ?? {});
       const scope = panelScopePayload(form, values, base?.scope ?? null);
@@ -279,33 +269,17 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
       } else {
         const name = values.name.trim();
-        const body = modeOnly
-          ? { reconcileCeiling: values.ceiling }
-          : {
-              ...(name !== base.name ? { name } : {}),
-              ...(sameJson(connection, base.connection) ? {} : { connection }),
-              ...(sameJson(scope, base.scope) ? {} : { scope }),
-              ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
-              ...(values.ceiling !== base.reconcileCeiling
-                ? { reconcileCeiling: values.ceiling }
-                : {}),
-            };
+        const body = {
+          ...(name !== base.name ? { name } : {}),
+          ...(sameJson(connection, base.connection) ? {} : { connection }),
+          ...(sameJson(scope, base.scope) ? {} : { scope }),
+          ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
+        };
         const result =
           Object.keys(body).length === 0
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
-        if (modeOnly || "requestId" in result) {
-          if ("requestId" in result) {
-            setValues(panelFormValues(form, base));
-            toast.showSuccess(t("governance.pending.submitted"));
-          } else {
-            setDraft(result);
-            setValues(panelFormValues(form, result));
-            toast.showSuccess(t("panelSystems.toast.saved", { system: result.name }));
-          }
-          await invalidateGovernanceChanges(queryClient);
-          return;
-        }
+        if ("requestId" in result) return;
         saved = result;
       }
       setDraft(saved);
@@ -319,6 +293,47 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
       setError(e);
       setOutcome(null);
       setStep(stepOfError(e));
+    }
+  };
+
+  const refreshPanel = async () => {
+    await queryClient.invalidateQueries({ queryKey: panelSystemKeys.list, refetchType: "none" });
+    const response = await queryClient.fetchQuery(panelSystemsQueryOptions());
+    const current = response.items.find((item) => item.id === base?.id);
+    if (!current) throw new Error("Missing panel system");
+    setDraft(current);
+    setValues(panelFormValues(form, current));
+    setRefreshRequired(false);
+  };
+  const changeCeiling = async (mode: import("@dopusk/contract").ReconcileMode) => {
+    if (!base || mode === "enforce") return;
+    await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
+    const result = await updateMutation.mutateAsync({
+      id: base.id,
+      body: { reconcileCeiling: mode },
+    });
+    if ("requestId" in result) {
+      toast.showSuccess(t("governance.pending.submitted"));
+      await queryClient.invalidateQueries({ queryKey: ["governance"] });
+      try {
+        await refreshPanel();
+      } catch {
+        setRefreshRequired(true);
+        void queryClient.resetQueries({ queryKey: panelSystemKeys.list, exact: true });
+      }
+    } else {
+      await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
+      queryClient.setQueryData<{ items: PanelSystem[] }>(panelSystemKeys.list, (current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) => (item.id === result.id ? result : item)),
+            }
+          : { items: [result] },
+      );
+      setDraft(result);
+      setValues(panelFormValues(form, result));
+      toast.showSuccess(t("panelSystems.toast.saved", { system: result.name }));
     }
   };
 
@@ -361,7 +376,11 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           ? ("current" as const)
           : ("upcoming" as const),
   }));
-  const modeLabel = t(values.ceiling === "off" ? "systems.mode.off" : "systems.mode.observe");
+  const modeLabel = t(
+    (currentPanel?.reconcileCeiling ?? values.ceiling) === "off"
+      ? "systems.mode.off"
+      : "systems.mode.observe",
+  );
   const errorText = error === null ? undefined : governanceErrorDisplay(error, locale).description;
   // Only a finished check names the status of the file written above; a status kept from an earlier
   // check may belong to another name.
@@ -373,6 +392,16 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
     value,
     label: t(TYPE_LABELS[value]),
   }));
+
+  if (refreshRequired)
+    return (
+      <Panel>
+        <BlockErrorState
+          description={t("state.loadErrorBody")}
+          onRetry={() => void refreshPanel().catch(() => setRefreshRequired(true))}
+        />
+      </Panel>
+    );
 
   return (
     <div className="stack">
@@ -421,7 +450,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         <Panel>
           <PanelHeader title={t("panelSystems.step.connection")} />
           <PanelBody pad>
-            <fieldset disabled={modeOnly} className="form-stack border-0 m-0 p-0">
+            <fieldset className="form-stack border-0 m-0 p-0">
               {editing ? null : (
                 <TextField
                   id="panel-system-code"
@@ -484,7 +513,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           <PanelHeader title={t("panelSystems.step.scope")} />
           <PanelBody pad>
             <div className="form-stack">
-              <fieldset disabled={modeOnly} className="form-stack border-0 m-0 p-0">
+              <fieldset className="form-stack border-0 m-0 p-0">
                 {form.scope.map((field) => (
                   <TextAreaField
                     key={field.key}
@@ -499,7 +528,15 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                   />
                 ))}
               </fieldset>
-              <fieldset disabled={modeDisabled} className="border-0 m-0 p-0">
+              {base ? (
+                <ModeChangeControl
+                  value={currentPanel?.reconcileCeiling ?? base.reconcileCeiling}
+                  modes={CEILINGS}
+                  label={t("panelSystems.field.ceiling")}
+                  disabled={otherFieldsDirty || busy}
+                  onSave={changeCeiling}
+                />
+              ) : (
                 <PillGroup<PanelSystemCeiling>
                   label={t("panelSystems.field.ceiling")}
                   options={CEILINGS.map((value) => ({
@@ -509,14 +546,8 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                   value={values.ceiling}
                   onValueChange={(ceiling) => patch({ ceiling })}
                 />
-              </fieldset>
-              {modeDisabled ? (
-                <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
-              ) : null}
+              )}
               <span className="hint">{t("panelSystems.ceilingHint")}</span>
-              {modeOnly ? (
-                <span className="hint">{t("governance.pending.modeOnlyHint")}</span>
-              ) : null}
             </div>
           </PanelBody>
           <PanelFooter

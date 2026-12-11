@@ -50,7 +50,6 @@ import {
   catalogKeys,
   createEntitlementMutationOptions,
   deleteEntitlementMutationOptions,
-  invalidateGovernanceChanges,
   meQueryOptions,
   refreshSystemSnapshotMutationOptions,
   restoreEntitlementMutationOptions,
@@ -62,6 +61,7 @@ import {
 import { isDirectOwner } from "../catalog/owners";
 import { getConnectorActionHint } from "../drift/driftHelpers";
 import { governanceErrorDisplay } from "../governance/errors";
+import { ModeChangeControl } from "../governance/ModeChangeControl";
 import { BlockErrorState, NoAccessState, NotFoundState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -139,7 +139,6 @@ interface ResourceFormValues {
   kubernetesMaxLevel: string;
   managedBy: ManagedBy;
   memberRole: string;
-  reconcileMode: ReconcileMode;
 }
 
 const CODE_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -189,7 +188,6 @@ function buildInitialValues(
       kubernetesMaxLevel: "",
       managedBy: "dopusk",
       memberRole: "MEMBER",
-      reconcileMode: "observe",
     };
   }
 
@@ -227,7 +225,6 @@ function buildInitialValues(
     kubernetesMaxLevel: detail.externalRef.maxLevel ?? "",
     managedBy: detail.managedBy,
     memberRole: detail.externalRef.memberRole === "MANAGER" ? "MANAGER" : "MEMBER",
-    reconcileMode: detail.reconcileMode,
   };
 }
 
@@ -305,6 +302,8 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
   const [customOwners, setCustomOwners] = useState<OwnerPerson[]>([]);
   const [ownersDirty, setOwnersDirty] = useState(false);
+  const [createMode, setCreateMode] = useState<ReconcileMode>("observe");
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [serverFieldErrors, setServerFieldErrors] = useState<Record<string, string>>({});
   const [formBannerError, setFormBannerError] = useState<string | null>(null);
   const [conflictError, setConflictError] = useState(false);
@@ -371,7 +370,6 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
           kubernetesMaxLevel: z.string(),
           managedBy: managedBySchema,
           memberRole: z.enum(["MEMBER", "MANAGER"]),
-          reconcileMode: reconcileModeSchema,
         })
         .superRefine((val, ctx) => {
           const linkError = resourceLinkDraftError(val.resourceLink);
@@ -477,36 +475,14 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     const sys = systems.find((s) => s.code === values.system);
     const systemType = sys?.type ?? values.system;
     const externalRef = buildExternalRef(values, systemType);
-    const reconcileMode = systemType === SSH_CA_CONNECTOR_TYPE ? "off" : values.reconcileMode;
+    const reconcileMode = systemType === SSH_CA_CONNECTOR_TYPE ? "off" : createMode;
 
-    if (
-      reconcileMode === "enforce" &&
-      !flags.enforce &&
-      (mode === "create" || detail?.reconcileMode !== "enforce")
-    ) {
+    if (reconcileMode === "enforce" && !flags.enforce && mode === "create") {
       setPendingConfirm({ kind: "enforce" });
       return;
     }
 
-    const modeOnly =
-      mode === "edit" &&
-      detail &&
-      settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-      reconcileMode !== detail.reconcileMode;
-
-    if (modeOnly && detail) {
-      const baseline = buildInitialValues(detail, defaultSystemCode);
-      if (
-        ownersDirty ||
-        JSON.stringify({ ...values, reconcileMode: baseline.reconcileMode }) !==
-          JSON.stringify(baseline)
-      ) {
-        setFormBannerError(t("governance.pending.saveOtherChanges"));
-        return;
-      }
-    }
-
-    if (!modeOnly && mode === "edit" && detail && systemType === "keycloak") {
+    if (mode === "edit" && detail && systemType === "keycloak") {
       const initialKc = extractKeycloakRoles(detail.externalRef);
       const removedCount = countRemovedKeycloakRoles(initialKc, {
         realmRoles: values.realmRoles,
@@ -565,51 +541,31 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
 
       const updated = await updateMutation.mutateAsync({
         id: entitlementId,
-        body: modeOnly
-          ? { revision: detail.revision, reconcileMode }
-          : {
-              name: values.name.trim(),
-              description:
-                values.description === (detail.description ?? "")
-                  ? undefined
-                  : values.description.trim() || null,
-              details:
-                values.details === (detail.details ?? "")
-                  ? undefined
-                  : values.details.trim() || null,
-              tags: changedCatalogTags(values.tags, detail.tags),
-              linkMode,
-              link: linkMode === "manual" ? link : null,
-              externalRef,
-              approvalClass: values.approvalClass,
-              termPolicy: values.termPolicy,
-              defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
-              maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
-              approvalsRequired: approvalsRequired ?? null,
-              isRequestable: values.isRequestable,
-              managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
-              reconcileMode,
-              revision: detail.revision,
-              ...(flags.removeRoles ? { confirm: true } : {}),
-            },
+        body: {
+          name: values.name.trim(),
+          description:
+            values.description === (detail.description ?? "")
+              ? undefined
+              : values.description.trim() || null,
+          details:
+            values.details === (detail.details ?? "") ? undefined : values.details.trim() || null,
+          tags: changedCatalogTags(values.tags, detail.tags),
+          linkMode,
+          link: linkMode === "manual" ? link : null,
+          externalRef,
+          approvalClass: values.approvalClass,
+          termPolicy: values.termPolicy,
+          defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
+          maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
+          approvalsRequired: approvalsRequired ?? null,
+          isRequestable: values.isRequestable,
+          managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
+          revision: detail.revision,
+          ...(flags.removeRoles ? { confirm: true } : {}),
+        },
       });
 
-      if (modeOnly || "requestId" in updated) {
-        const refreshed = await detailQuery.refetch();
-        if (refreshed.data) {
-          formDetailRef.current = refreshed.data;
-          form.reset(buildInitialValues(refreshed.data, defaultSystemCode));
-          setCustomOwners(refreshed.data.owners.filter(isDirectOwner));
-          setOwnersDirty(false);
-        }
-        await invalidateGovernanceChanges(queryClient);
-        toast.showSuccess(
-          "requestId" in updated
-            ? t("governance.pending.submitted")
-            : t("catalogAdmin.toast.saved"),
-        );
-        return;
-      }
+      if ("requestId" in updated) return;
 
       if (ownersDirty) {
         await setOwnersMutation.mutateAsync({
@@ -664,13 +620,6 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     defaultValues: initialValues,
     validators: {
       onSubmit: ({ value }) => {
-        if (
-          mode === "edit" &&
-          detail &&
-          settingsQuery.data?.settings.reconcileModeRequiresApproval &&
-          value.reconcileMode !== detail.reconcileMode
-        )
-          return undefined;
         const parsed = formSchema.safeParse(value);
         if (parsed.success) {
           return undefined;
@@ -698,23 +647,61 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   });
 
   const formValues = useStore(form.store, (state) => state.values);
-  const selectedMode = formValues.reconcileMode;
   const formDetail = formDetailRef.current;
   const baselineValues = formDetail ? buildInitialValues(formDetail, defaultSystemCode) : undefined;
   const otherFieldsDirty =
     baselineValues !== undefined &&
-    (ownersDirty ||
-      JSON.stringify({ ...formValues, reconcileMode: baselineValues.reconcileMode }) !==
-        JSON.stringify(baselineValues));
-  const modeDisabled =
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    otherFieldsDirty &&
-    selectedMode === formDetail?.reconcileMode;
-  const modeOnly =
-    mode === "edit" &&
-    detail !== undefined &&
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    selectedMode !== (formDetail?.reconcileMode ?? detail.reconcileMode);
+    (ownersDirty || JSON.stringify(formValues) !== JSON.stringify(baselineValues));
+
+  const resetDetail = (next: AdminEntitlementDetail) => {
+    formDetailRef.current = next;
+    form.reset(buildInitialValues(next, defaultSystemCode));
+    setSelectedSystemCode(next.system.code);
+    setCustomOwners(next.owners.filter(isDirectOwner));
+    setOwnersDirty(false);
+  };
+  const refreshDetail = async () => {
+    const result = await detailQuery.refetch({ throwOnError: true });
+    if (!result.data) throw new Error("Missing access detail");
+    resetDetail(result.data);
+    setRefreshRequired(false);
+  };
+  const changeMode = async (reconcileMode: ReconcileMode) => {
+    await queryClient.cancelQueries({
+      queryKey: catalogKeys.adminDetail(entitlementId ?? 0),
+      exact: true,
+    });
+    if (!detailQuery.data || !entitlementId) return;
+    const result = await updateMutation.mutateAsync({
+      id: entitlementId,
+      body: { revision: detailQuery.data.revision, reconcileMode },
+    });
+    if ("requestId" in result) {
+      toast.showSuccess(t("governance.pending.submitted"));
+      await queryClient.invalidateQueries({ queryKey: ["governance"] });
+      try {
+        await refreshDetail();
+      } catch {
+        setRefreshRequired(true);
+        void queryClient.resetQueries({
+          queryKey: catalogKeys.adminDetail(entitlementId),
+          exact: true,
+        });
+      }
+    } else {
+      await queryClient.cancelQueries({
+        queryKey: catalogKeys.adminDetail(entitlementId),
+        exact: true,
+      });
+      queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), result);
+      resetDetail(result);
+      toast.showSuccess(t("catalogAdmin.toast.saved"));
+      await queryClient.invalidateQueries({
+        queryKey: catalogKeys.all,
+        predicate: (query) => query.queryKey[1] !== "adminDetail",
+      });
+    }
+  };
 
   useEffect(() => {
     if (mode === "edit" && detail) {
@@ -812,12 +799,12 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     );
   }
 
-  if (mode === "edit" && detailQuery.isError && !detail) {
+  if (mode === "edit" && (refreshRequired || !detail)) {
     return (
       <Panel>
         <BlockErrorState
           description={getErrorDisplay(detailQuery.error, locale).description}
-          onRetry={() => void detailQuery.refetch()}
+          onRetry={() => void refreshDetail().catch(() => setRefreshRequired(true))}
         />
       </Panel>
     );
@@ -1048,7 +1035,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
             void form.handleSubmit();
           }}
         >
-          <fieldset disabled={modeOnly} className="stack border-0 m-0 p-0">
+          <fieldset className="stack border-0 m-0 p-0">
             <Panel>
               <PanelHeader title={t("catalogAdmin.form.sectionProperties")} />
               <PanelBody pad>
@@ -1645,47 +1632,56 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
             <PanelBody pad>
               <form.Field name="managedBy">
                 {(managedBy) => (
-                  <form.Field name="reconcileMode">
-                    {(mode) => (
-                      <ReconciliationFields
-                        managedBy={managedBy.state.value}
-                        initialManagedBy={detail?.managedBy ?? "dopusk"}
-                        leadsManagementEnabled={
-                          settingsQuery.data?.settings.leadsManagementEnabled === true
-                        }
-                        mode={mode.state.value}
-                        reconcileOffOnly={isSshCa}
-                        systemName={selectedSystem?.name ?? effectiveSystemCode}
-                        systemCeiling={systemCeiling}
-                        managedByDisabled={modeOnly}
-                        modeDisabled={modeDisabled}
-                        onManagedByChange={(value) => {
-                          if (value === "leads" && mode.state.value === "enforce") {
-                            mode.handleChange("observe");
-                            setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                            if (
-                              settingsQuery.data?.settings.reconcileModeRequiresApproval &&
-                              detail
-                            )
-                              return;
+                  <ReconciliationFields
+                    managedBy={managedBy.state.value}
+                    initialManagedBy={detail?.managedBy ?? "dopusk"}
+                    leadsManagementEnabled={
+                      settingsQuery.data?.settings.leadsManagementEnabled === true
+                    }
+                    mode={detail?.reconcileMode ?? createMode}
+                    reconcileOffOnly={isSshCa}
+                    systemName={selectedSystem?.name ?? effectiveSystemCode}
+                    systemCeiling={systemCeiling}
+                    modeControl={
+                      mode === "edit" && detail ? (
+                        <ModeChangeControl
+                          value={detail.reconcileMode}
+                          modes={reconcileModeSchema.options.filter((value) =>
+                            isSshCa
+                              ? value === "off"
+                              : detail.managedBy === "dopusk" || value !== "enforce",
+                          )}
+                          label={t("catalogAdmin.form.reconcileMode")}
+                          disabled={otherFieldsDirty || isSubmitting}
+                          onSave={changeMode}
+                          enforceDescription={
+                            systemCeiling === "enforce"
+                              ? t("catalogAdmin.dialog.enforceBody")
+                              : systemCeiling === "off"
+                                ? t("catalogAdmin.dialog.enforceBodyCeilingOff", {
+                                    system: selectedSystem?.name ?? detail.system.name,
+                                  })
+                                : t("catalogAdmin.dialog.enforceBodyCeiling", {
+                                    system: selectedSystem?.name ?? detail.system.name,
+                                  })
                           }
-                          managedBy.handleChange(value);
-                        }}
-                        onModeChange={(value) => {
-                          mode.handleChange(value);
-                          setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                        }}
-                      />
-                    )}
-                  </form.Field>
+                        />
+                      ) : undefined
+                    }
+                    onManagedByChange={(value) => {
+                      if (!detail && value === "leads" && createMode === "enforce") {
+                        setCreateMode("observe");
+                        setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                      }
+                      managedBy.handleChange(value);
+                    }}
+                    onModeChange={(value) => {
+                      setCreateMode(value);
+                      setConfirmFlags((prev) => ({ ...prev, enforce: false }));
+                    }}
+                  />
                 )}
               </form.Field>
-              {modeDisabled ? (
-                <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
-              ) : null}
-              {modeOnly ? (
-                <span className="hint">{t("governance.pending.modeOnlyHint")}</span>
-              ) : null}
             </PanelBody>
           </Panel>
 

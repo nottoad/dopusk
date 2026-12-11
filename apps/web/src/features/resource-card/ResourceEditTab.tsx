@@ -43,7 +43,6 @@ import {
   adminSettingsQueryOptions,
   adminSystemsQueryOptions,
   catalogKeys,
-  invalidateGovernanceChanges,
   refreshSystemSnapshotMutationOptions,
   setEntitlementOwnersMutationOptions,
   systemKeys,
@@ -91,6 +90,7 @@ import {
   sshCatalogFieldsSchema,
 } from "../catalog-admin/sshCatalogModel";
 import { governanceErrorDisplay } from "../governance/errors";
+import { ModeChangeControl } from "../governance/ModeChangeControl";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -126,10 +126,9 @@ interface EditFormValues {
   kubernetesMaxLevel: string;
   managedBy: ManagedBy;
   memberRole: string;
-  reconcileMode: ReconcileMode;
 }
 
-type PendingEditConfirm = { kind: "enforce" } | { kind: "removeRoles"; affectedCount: number };
+type PendingEditConfirm = { kind: "removeRoles"; affectedCount: number };
 
 function normalizeIsoTimestamp(value: string | Date | null | undefined): string | null {
   if (typeof value === "string") return value;
@@ -163,7 +162,6 @@ function buildEditValues(detail: AdminEntitlementDetail | undefined): EditFormVa
       kubernetesMaxLevel: "",
       managedBy: "dopusk",
       memberRole: "MEMBER",
-      reconcileMode: "observe",
     };
   }
 
@@ -199,7 +197,6 @@ function buildEditValues(detail: AdminEntitlementDetail | undefined): EditFormVa
     kubernetesMaxLevel: detail.externalRef.maxLevel ?? "",
     managedBy: detail.managedBy,
     memberRole: detail.externalRef.memberRole === "MANAGER" ? "MANAGER" : "MEMBER",
-    reconcileMode: detail.reconcileMode,
   };
 }
 
@@ -251,11 +248,12 @@ export function ResourceEditTab({
 
   const [customOwners, setCustomOwners] = useState<OwnerPerson[]>([]);
   const [ownersDirty, setOwnersDirty] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [serverFieldErrors, setServerFieldErrors] = useState<Record<string, string>>({});
   const [formBannerError, setFormBannerError] = useState<string | null>(null);
   const [conflictError, setConflictError] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingEditConfirm | null>(null);
-  const [confirmFlags, setConfirmFlags] = useState({ removeRoles: false, enforce: false });
+  const [confirmFlags, setConfirmFlags] = useState({ removeRoles: false });
   const [snapshotRefreshError, setSnapshotRefreshError] = useState<ConnectorErrorReason | null>(
     null,
   );
@@ -299,7 +297,6 @@ export function ResourceEditTab({
           kubernetesMaxLevel: z.string(),
           managedBy: managedBySchema,
           memberRole: z.enum(["MEMBER", "MANAGER"]),
-          reconcileMode: reconcileModeSchema,
         })
         .superRefine((val, ctx) => {
           const linkError = resourceLinkDraftError(val.resourceLink);
@@ -387,10 +384,7 @@ export function ResourceEditTab({
     return { object: values.externalObject.trim() };
   };
 
-  const executeSave = async (
-    values: EditFormValues,
-    flags: { removeRoles: boolean; enforce: boolean },
-  ) => {
+  const executeSave = async (values: EditFormValues, flags: { removeRoles: boolean }) => {
     const detail = formDetailRef.current;
     if (!detail) return;
     setServerFieldErrors({});
@@ -398,30 +392,7 @@ export function ResourceEditTab({
     setConflictError(false);
 
     const externalRef = buildExternalRef(values);
-    const reconcileMode = isSshCa ? "off" : values.reconcileMode;
-
-    if (reconcileMode === "enforce" && !flags.enforce && detail.reconcileMode !== "enforce") {
-      setPendingConfirm({ kind: "enforce" });
-      return;
-    }
-
-    const modeOnly =
-      settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-      reconcileMode !== detail.reconcileMode;
-
-    if (modeOnly && detail) {
-      const baseline = buildEditValues(detail);
-      if (
-        ownersDirty ||
-        JSON.stringify({ ...values, reconcileMode: baseline.reconcileMode }) !==
-          JSON.stringify(baseline)
-      ) {
-        setFormBannerError(t("governance.pending.saveOtherChanges"));
-        return;
-      }
-    }
-
-    if (!modeOnly && systemType === "keycloak") {
+    if (systemType === "keycloak") {
       const initialKc = extractKeycloakRoles(detail.externalRef);
       const removedCount = countRemovedKeycloakRoles(initialKc, {
         realmRoles: values.realmRoles,
@@ -444,51 +415,31 @@ export function ResourceEditTab({
     try {
       const updated = await updateMutation.mutateAsync({
         id: entitlementId,
-        body: modeOnly
-          ? { revision: detail.revision, reconcileMode }
-          : {
-              name: values.name.trim(),
-              description:
-                values.description === (detail.description ?? "")
-                  ? undefined
-                  : values.description.trim() || null,
-              details:
-                values.details === (detail.details ?? "")
-                  ? undefined
-                  : values.details.trim() || null,
-              tags: changedCatalogTags(values.tags, detail.tags),
-              linkMode,
-              link: linkMode === "manual" ? link : null,
-              externalRef,
-              approvalClass: values.approvalClass,
-              termPolicy: values.termPolicy,
-              defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
-              maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
-              approvalsRequired: approvalsRequired ?? null,
-              isRequestable: values.isRequestable,
-              managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
-              reconcileMode,
-              revision: detail.revision,
-              ...(flags.removeRoles ? { confirm: true } : {}),
-            },
+        body: {
+          name: values.name.trim(),
+          description:
+            values.description === (detail.description ?? "")
+              ? undefined
+              : values.description.trim() || null,
+          details:
+            values.details === (detail.details ?? "") ? undefined : values.details.trim() || null,
+          tags: changedCatalogTags(values.tags, detail.tags),
+          linkMode,
+          link: linkMode === "manual" ? link : null,
+          externalRef,
+          approvalClass: values.approvalClass,
+          termPolicy: values.termPolicy,
+          defaultTermDays: values.termPolicy === "fixed" ? defaultTermDays : null,
+          maxTermDays: values.termPolicy === "fixed" ? maxTermDays : null,
+          approvalsRequired: approvalsRequired ?? null,
+          isRequestable: values.isRequestable,
+          managedBy: values.managedBy === detail.managedBy ? undefined : values.managedBy,
+          revision: detail.revision,
+          ...(flags.removeRoles ? { confirm: true } : {}),
+        },
       });
 
-      if (modeOnly || "requestId" in updated) {
-        const refreshed = await detailQuery.refetch();
-        if (refreshed.data) {
-          formDetailRef.current = refreshed.data;
-          form.reset(buildEditValues(refreshed.data));
-          setCustomOwners(refreshed.data.owners.filter(isDirectOwner));
-          setOwnersDirty(false);
-        }
-        await invalidateGovernanceChanges(queryClient);
-        toast.showSuccess(
-          "requestId" in updated
-            ? t("governance.pending.submitted")
-            : t("catalogAdmin.toast.saved"),
-        );
-        return;
-      }
+      if ("requestId" in updated) return;
 
       if (ownersDirty) {
         await setOwnersMutation.mutateAsync({
@@ -498,7 +449,7 @@ export function ResourceEditTab({
         setOwnersDirty(false);
       }
 
-      setConfirmFlags({ removeRoles: false, enforce: false });
+      setConfirmFlags({ removeRoles: false });
       forceResetRef.current = true;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
@@ -550,12 +501,6 @@ export function ResourceEditTab({
     defaultValues: initialValues,
     validators: {
       onSubmit: ({ value }) => {
-        if (
-          detail &&
-          settingsQuery.data?.settings.reconcileModeRequiresApproval &&
-          value.reconcileMode !== detail.reconcileMode
-        )
-          return undefined;
         const parsed = formSchema.safeParse(value);
         if (parsed.success) return undefined;
         const fields: Record<string, string> = {};
@@ -582,22 +527,60 @@ export function ResourceEditTab({
   });
 
   const formValues = useStore(form.store, (state) => state.values);
-  const selectedMode = formValues.reconcileMode;
   const formDetail = formDetailRef.current;
   const baselineValues = formDetail ? buildEditValues(formDetail) : undefined;
   const otherFieldsDirty =
     baselineValues !== undefined &&
-    (ownersDirty ||
-      JSON.stringify({ ...formValues, reconcileMode: baselineValues.reconcileMode }) !==
-        JSON.stringify(baselineValues));
-  const modeDisabled =
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    otherFieldsDirty &&
-    selectedMode === formDetail?.reconcileMode;
-  const modeOnly =
-    detail !== undefined &&
-    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    selectedMode !== (formDetail?.reconcileMode ?? detail.reconcileMode);
+    (ownersDirty || JSON.stringify(formValues) !== JSON.stringify(baselineValues));
+
+  const resetDetail = (next: AdminEntitlementDetail) => {
+    formDetailRef.current = next;
+    form.reset(buildEditValues(next));
+    setCustomOwners(next.owners.filter(isDirectOwner));
+    setOwnersDirty(false);
+  };
+  const refreshDetail = async () => {
+    const result = await detailQuery.refetch({ throwOnError: true });
+    if (!result.data) throw new Error("Missing access detail");
+    resetDetail(result.data);
+    setRefreshRequired(false);
+  };
+  const changeMode = async (reconcileMode: ReconcileMode) => {
+    await queryClient.cancelQueries({
+      queryKey: catalogKeys.adminDetail(entitlementId),
+      exact: true,
+    });
+    if (!detailQuery.data) return;
+    const result = await updateMutation.mutateAsync({
+      id: entitlementId,
+      body: { revision: detailQuery.data.revision, reconcileMode },
+    });
+    if ("requestId" in result) {
+      toast.showSuccess(t("governance.pending.submitted"));
+      await queryClient.invalidateQueries({ queryKey: ["governance"] });
+      try {
+        await refreshDetail();
+      } catch {
+        setRefreshRequired(true);
+        void queryClient.resetQueries({
+          queryKey: catalogKeys.adminDetail(entitlementId),
+          exact: true,
+        });
+      }
+    } else {
+      await queryClient.cancelQueries({
+        queryKey: catalogKeys.adminDetail(entitlementId),
+        exact: true,
+      });
+      queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), result);
+      resetDetail(result);
+      toast.showSuccess(t("catalogAdmin.toast.saved"));
+      await queryClient.invalidateQueries({
+        queryKey: catalogKeys.all,
+        predicate: (query) => query.queryKey[1] !== "adminDetail",
+      });
+    }
+  };
 
   useEffect(() => {
     if (!detail) return;
@@ -635,7 +618,7 @@ export function ResourceEditTab({
     );
   }
 
-  if (detailQuery.isError || !detail) {
+  if (refreshRequired || !detail) {
     return (
       <Panel>
         <BlockErrorState
@@ -644,7 +627,7 @@ export function ResourceEditTab({
               ? getErrorDisplay(detailQuery.error, locale).description
               : t("state.loadErrorBody")
           }
-          onRetry={() => void detailQuery.refetch()}
+          onRetry={() => void refreshDetail().catch(() => setRefreshRequired(true))}
         />
       </Panel>
     );
@@ -733,7 +716,7 @@ export function ResourceEditTab({
         <Banner tone="err">{formBannerError}</Banner>
       ) : null}
 
-      <fieldset disabled={modeOnly} className="stack border-0 m-0 p-0">
+      <fieldset className="stack border-0 m-0 p-0">
         <Panel>
           <PanelHeader title={t("catalogAdmin.form.sectionProperties")} />
           <PanelBody pad>
@@ -1268,41 +1251,45 @@ export function ResourceEditTab({
         <PanelBody pad>
           <form.Field name="managedBy">
             {(managedBy) => (
-              <form.Field name="reconcileMode">
-                {(mode) => (
-                  <ReconciliationFields
-                    managedBy={managedBy.state.value}
-                    initialManagedBy={detail.managedBy}
-                    leadsManagementEnabled={
-                      settingsQuery.data?.settings.leadsManagementEnabled === true
+              <ReconciliationFields
+                managedBy={managedBy.state.value}
+                initialManagedBy={detail.managedBy}
+                leadsManagementEnabled={
+                  settingsQuery.data?.settings.leadsManagementEnabled === true
+                }
+                mode={detail.reconcileMode}
+                reconcileOffOnly={isSshCa}
+                systemName={selectedSystem?.name ?? detail.system.name}
+                systemCeiling={systemCeiling}
+                onManagedByChange={managedBy.handleChange}
+                onModeChange={() => {}}
+                modeControl={
+                  <ModeChangeControl
+                    value={detail.reconcileMode}
+                    modes={reconcileModeSchema.options.filter((value) =>
+                      isSshCa
+                        ? value === "off"
+                        : detail.managedBy === "dopusk" || value !== "enforce",
+                    )}
+                    label={t("catalogAdmin.form.reconcileMode")}
+                    disabled={otherFieldsDirty || isSubmitting}
+                    onSave={changeMode}
+                    enforceDescription={
+                      systemCeiling === "enforce"
+                        ? t("catalogAdmin.dialog.enforceBody")
+                        : systemCeiling === "off"
+                          ? t("catalogAdmin.dialog.enforceBodyCeilingOff", {
+                              system: selectedSystem?.name ?? detail.system.name,
+                            })
+                          : t("catalogAdmin.dialog.enforceBodyCeiling", {
+                              system: selectedSystem?.name ?? detail.system.name,
+                            })
                     }
-                    mode={mode.state.value}
-                    reconcileOffOnly={isSshCa}
-                    systemName={selectedSystem?.name ?? detail.system.name}
-                    systemCeiling={systemCeiling}
-                    managedByDisabled={modeOnly}
-                    modeDisabled={modeDisabled}
-                    onManagedByChange={(value) => {
-                      if (value === "leads" && mode.state.value === "enforce") {
-                        mode.handleChange("observe");
-                        setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                        if (settingsQuery.data?.settings.reconcileModeRequiresApproval) return;
-                      }
-                      managedBy.handleChange(value);
-                    }}
-                    onModeChange={(value) => {
-                      mode.handleChange(value);
-                      setConfirmFlags((prev) => ({ ...prev, enforce: false }));
-                    }}
                   />
-                )}
-              </form.Field>
+                }
+              />
             )}
           </form.Field>
-          {modeDisabled ? (
-            <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
-          ) : null}
-          {modeOnly ? <span className="hint">{t("governance.pending.modeOnlyHint")}</span> : null}
         </PanelBody>
       </Panel>
 
@@ -1329,44 +1316,17 @@ export function ResourceEditTab({
           onOpenChange={(open) => {
             if (!open && !isSubmitting) setPendingConfirm(null);
           }}
-          title={
-            pendingConfirm.kind === "removeRoles"
-              ? t("catalogAdmin.dialog.removeRoleTitle", {
-                  count: pendingConfirm.affectedCount,
-                })
-              : t("catalogAdmin.dialog.enforceTitle", {
-                  name: form.state.values.name || detail.name,
-                })
-          }
-          description={
-            pendingConfirm.kind === "removeRoles"
-              ? t("catalogAdmin.dialog.removeRoleBody", {
-                  count: pendingConfirm.affectedCount,
-                })
-              : systemCeiling === "enforce"
-                ? t("catalogAdmin.dialog.enforceBody")
-                : systemCeiling === "off"
-                  ? t("catalogAdmin.dialog.enforceBodyCeilingOff", {
-                      system: selectedSystem?.name ?? detail.system.name,
-                    })
-                  : t("catalogAdmin.dialog.enforceBodyCeiling", {
-                      system: selectedSystem?.name ?? detail.system.name,
-                    })
-          }
-          confirmLabel={
-            pendingConfirm.kind === "removeRoles"
-              ? t("catalogAdmin.dialog.removeRoleConfirm")
-              : t("catalogAdmin.dialog.enforceConfirm")
-          }
-          cancelLabel={pendingConfirm.kind === "enforce" ? t("common.back") : t("common.keep")}
-          intent={pendingConfirm.kind === "enforce" ? "default" : "destructive"}
+          title={t("catalogAdmin.dialog.removeRoleTitle", { count: pendingConfirm.affectedCount })}
+          description={t("catalogAdmin.dialog.removeRoleBody", {
+            count: pendingConfirm.affectedCount,
+          })}
+          confirmLabel={t("catalogAdmin.dialog.removeRoleConfirm")}
+          cancelLabel={t("common.keep")}
+          intent="destructive"
           busy={isSubmitting}
           busyLabel={t("common.sending")}
           onConfirm={() => {
-            const nextFlags =
-              pendingConfirm.kind === "enforce"
-                ? { ...confirmFlags, enforce: true }
-                : { ...confirmFlags, removeRoles: true };
+            const nextFlags = { ...confirmFlags, removeRoles: true };
             setConfirmFlags(nextFlags);
             setPendingConfirm(null);
             void executeSave(form.state.values, nextFlags);

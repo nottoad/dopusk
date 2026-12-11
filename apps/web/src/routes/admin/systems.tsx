@@ -1,6 +1,8 @@
+import { Panel, SkeletonRows } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
+import { BlockErrorState } from "../../features/shell/StateScreens";
 import { SystemsView } from "../../features/shell/SystemsView";
 import { PanelSystemWizard } from "../../features/systems/PanelSystemWizard";
 import { panelSystemsQueryOptions } from "../../services";
@@ -40,6 +42,16 @@ function SystemsRoute() {
 function PanelSystemTarget({ id, onClose }: { id: number; onClose: () => void }) {
   const panels = useQuery(panelSystemsQueryOptions());
   const panel = panels.data?.items.find((item) => item.id === id);
-  if (!panel) return null;
+  if (!panel) {
+    return (
+      <Panel>
+        {panels.isLoading ? (
+          <SkeletonRows rows={6} />
+        ) : (
+          <BlockErrorState onRetry={() => void panels.refetch()} />
+        )}
+      </Panel>
+    );
+  }
   return <PanelSystemWizard system={panel} onClose={onClose} />;
 }

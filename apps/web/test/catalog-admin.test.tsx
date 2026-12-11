@@ -166,17 +166,27 @@ describe("@dopusk/web catalog-admin review fixes", () => {
       renderCatalogApp(path);
       const name = "Switch management to dopusk";
       const mode = await screen.findByRole("group", { name: "Reconciliation mode" });
-      expect(within(mode).queryByRole("button", { name: "Enforce" })).toBeNull();
+      const changeMode = within(mode).getByRole("button", { name: "Change mode" });
+      fireEvent.click(changeMode);
+      let dialog = screen.getByRole("dialog", { name: "Change mode" });
+      expect(within(dialog).queryByRole("button", { name: "Enforce" })).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("button", { name: "Leads manage" })).toBeNull();
 
       fireEvent.click(nativeCheckbox(screen.getByRole("checkbox", { name })));
       const pendingSwitch = screen.getByRole("checkbox", { name });
       expect(pendingSwitch.getAttribute("aria-checked")).toBe("true");
-      expect(within(mode).queryByRole("button", { name: "Enforce" })).not.toBeNull();
+      expect(changeMode.hasAttribute("disabled")).toBe(true);
+      expect(
+        screen.getByText("Save or cancel other changes before changing the reconciliation mode."),
+      ).toBeDefined();
 
       fireEvent.click(nativeCheckbox(pendingSwitch));
       expect(screen.getByRole("checkbox", { name }).getAttribute("aria-checked")).toBe("false");
-      expect(within(mode).queryByRole("button", { name: "Enforce" })).toBeNull();
+      expect(changeMode.hasAttribute("disabled")).toBe(false);
+      fireEvent.click(changeMode);
+      dialog = screen.getByRole("dialog", { name: "Change mode" });
+      expect(within(dialog).queryByRole("button", { name: "Enforce" })).toBeNull();
     },
   );
 
@@ -435,11 +445,14 @@ describe("@dopusk/web catalog-admin review fixes", () => {
       expect(screen.getByDisplayValue("Core Repo")).toBeDefined();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Enforce" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enforce" }));
 
     await waitFor(() => {
-      expect(screen.getByText(/reconciliation is off for the entire GitLab system/i)).toBeDefined();
+      expect(
+        within(dialog).getByText(/reconciliation is off for the entire GitLab system/i),
+      ).toBeDefined();
     });
   });
 

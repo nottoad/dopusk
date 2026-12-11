@@ -228,6 +228,7 @@ export const settings = {
   "governance.settings.title": "Согласование",
   "governance.settings.needAdmins":
     "Перед включением согласования добавьте второго активного администратора.",
+  "governance.mode.change": "Изменить режим",
   "governance.mode.label": "Изменения режима сверки",
   "governance.mode.desc":
     "Изменения режима доступа и\u00a0потолка системы из\u00a0панели утверждает второй администратор.",
@@ -241,8 +242,6 @@ export const settings = {
   "governance.pending.system": "Потолок сверки системы",
   "governance.pending.saveOtherChanges":
     "Сначала сохраните или отмените другие изменения, затем измените режим сверки.",
-  "governance.pending.modeOnlyHint":
-    "Сначала отправьте изменение режима на\u00a0согласование, затем сохраните остальные изменения.",
   "governance.error.alreadyRequested": "Такое изменение уже ожидает согласования.",
   "governance.error.alreadyDecided": "Решение по\u00a0этому запросу уже принято.",
   "governance.error.stale": "Запрос устарел. Отмените его и\u00a0подайте новый.",
