@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { loadConfig } from "@dopusk/config";
 import type { GitLabExternalRef } from "@dopusk/connector-gitlab";
 import { createGitLabStub, type GitLabStub } from "@dopusk/connector-gitlab/testing";
@@ -11,6 +12,7 @@ import {
   type ConnectorSchema,
   ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
+import { createPostgresConnector } from "@dopusk/connector-postgres";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
@@ -278,6 +280,7 @@ describe("worker ensure_account and disable_account handlers", () => {
   let secondaryConnector: StubAccountConnector;
   let gitlabStub: GitLabStub;
   let resolveSystemConnector: (systemCode: string) => Connector;
+  const connectorsByCode: Record<string, Connector> = {};
   const gitlabSecretToken = "glpat-worker-test-secret-12345"; // gitleaks:allow
 
   beforeAll(async () => {
@@ -348,10 +351,8 @@ describe("worker ensure_account and disable_account handlers", () => {
 
     idpConnector = new StubAccountConnector();
     secondaryConnector = new StubAccountConnector();
-    const connectorsByCode: Record<string, Connector> = {
-      "keycloak-idp": idpConnector,
-      "keycloak-secondary": secondaryConnector,
-    };
+    connectorsByCode["keycloak-idp"] = idpConnector;
+    connectorsByCode["keycloak-secondary"] = secondaryConnector;
 
     const config = loadConfig(
       {
@@ -4431,4 +4432,280 @@ describe("worker ensure_account and disable_account handlers", () => {
       idpConnector.failRemoveDirectRoles = undefined;
     }
   }, 25_000);
+
+  describe("yandex_mdb users named by the IAM subject ID", () => {
+    const connSecret = "connector-fixture";
+    const users = new Map<
+      string,
+      { name: string; login: boolean; grants: string[]; authMethod: string }
+    >();
+    // Every call that creates or changes a cluster user.
+    const writes: string[] = [];
+    let ymdbSystemId: string;
+    let appRoleId: string;
+    let reportsRoleId: string;
+
+    const yandexApi = async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const path = new URL(url).pathname;
+      const reply = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        });
+      if (path.endsWith("/iam/v1/tokens")) {
+        const expiresAt = new Date(clock.now().getTime() + 3600_000).toISOString();
+        return reply({ iamToken: "t1.stub-yandex-iam-token", expiresAt });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        userSpec?: { name: string; login: boolean; grants?: string[]; authMethod: string };
+        updateMask?: string;
+        login?: boolean;
+        grants?: string[];
+      };
+      if (method === "POST" && body.userSpec) {
+        const { name, login, grants = [], authMethod } = body.userSpec;
+        writes.push(`POST ${name}`);
+        users.set(name, { name, login, grants, authMethod });
+        return reply({ id: "op-create", done: true });
+      }
+      const name = decodeURIComponent(path.split("/users/")[1] ?? "");
+      const user = users.get(name);
+      if (!user) return reply({ message: "not found" }, 404);
+      if (method === "PATCH") {
+        writes.push(`PATCH ${name}`);
+        const fields = (body.updateMask ?? "").split(",");
+        if (fields.includes("login")) user.login = body.login ?? user.login;
+        if (fields.includes("grants")) user.grants = body.grants ?? [];
+        return reply({ id: "op-update", done: true });
+      }
+      return reply(user);
+    };
+
+    beforeAll(async () => {
+      await tdb.ownerPool.query(
+        `CREATE ROLE ymdb_conn LOGIN PASSWORD '${connSecret}';
+         GRANT pg_signal_backend TO ymdb_conn WITH INHERIT TRUE, SET FALSE;
+         CREATE ROLE app_ro NOLOGIN;
+         CREATE ROLE reports_ro NOLOGIN;`,
+      );
+      const targetUrl = new URL(tdb.url);
+      targetUrl.username = "ymdb_conn";
+      targetUrl.password = connSecret;
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: "spki", format: "pem" },
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      });
+
+      ymdbSystemId = (
+        await tdb.ownerDb
+          .insertInto("target_system")
+          .values({ code: "ymdb", name: "Managed DB", connector_type: "postgres", mark: 3 })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const insertRole = async (object: string) =>
+        (
+          await tdb.appDb
+            .insertInto("entitlement")
+            .values({
+              system_id: ymdbSystemId,
+              code: object,
+              name: object,
+              approval_class: "standard",
+              external_ref: JSON.stringify({ object }),
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+      appRoleId = await insertRole("app_ro");
+      reportsRoleId = await insertRole("reports_ro");
+
+      connectorsByCode.ymdb = createPostgresConnector(
+        {
+          connection: {
+            roles: ["app_ro", "reports_ro"],
+            auth: { provider: "yandex_mdb", clusterId: "c9qtestcluster123456" },
+          },
+          secrets: {
+            urlEnv: targetUrl.toString(),
+            yandexSaKeyJsonEnv: JSON.stringify({
+              id: "aje11111111111111111",
+              service_account_id: "aje22222222222222222",
+              private_key: privateKey,
+            }),
+          },
+        },
+        { clock, fetch: yandexApi, yandexMdb: { pollIntervalMs: 1, sleep: async () => {} } },
+      );
+    }, 60_000);
+
+    async function addPerson(login: string, subjectId?: string): Promise<string> {
+      const person = await tdb.appDb
+        .insertInto("person")
+        .values({ login, full_name: login, email: `${login}@example.com`, status: "active" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await tdb.appDb
+        .insertInto("external_account")
+        .values({ system_id: idpSystemId, external_id: `kc-${login}`, person_id: person.id })
+        .execute();
+      await tdb.appDb
+        .insertInto("external_object")
+        .values({
+          system_id: idpSystemId,
+          kind: "account",
+          external_id: `kc-${login}`,
+          attrs: JSON.stringify({
+            enabled: true,
+            ...(subjectId ? { yandexIamSubjectId: subjectId } : {}),
+          }),
+        })
+        .execute();
+      return person.id;
+    }
+
+    function links(personId: string) {
+      return tdb.appDb
+        .selectFrom("external_account")
+        .select(["external_id", "login"])
+        .where("system_id", "=", ymdbSystemId)
+        .where("person_id", "=", personId)
+        .execute();
+    }
+
+    async function runAccountTask(
+      operation: "ensure_account" | "disable_account" | "enable_account",
+      personId: string,
+    ) {
+      const task = await tdb.appDb
+        .transaction()
+        .execute((trx) =>
+          enqueueOutboxTask(trx, apiBoss, { operation, personId, systemId: ymdbSystemId }),
+        );
+      return waitForTaskDoneOrFailed(tdb, task.id);
+    }
+
+    async function syncGrant(
+      personId: string,
+      entitlementId: string,
+      status: "pending" | "revoking",
+    ) {
+      const grant = await tdb.appDb
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entitlementId,
+          origin: "bootstrap",
+          status,
+          valid_from: clock.now(),
+          ...(status === "revoking" ? { revoke_reason: "manual" } : {}),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "sync_grant",
+          grantId: grant.id,
+          grantStatus: status,
+        }),
+      );
+      const result = await waitForTaskDoneOrFailed(tdb, task.id);
+      const row = await tdb.appDb
+        .selectFrom("access_grant")
+        .select("status")
+        .where("id", "=", grant.id)
+        .executeTakeFirstOrThrow();
+      return { task: result, grantStatus: row.status };
+    }
+
+    const refused = (code: string) => ({ status: "failed", result: { kind: "permanent", code } });
+    const missing = "yandex_mdb_iam_subject_missing";
+    const conflict = "yandex_mdb_iam_subject_conflict";
+
+    it("creates and links the user under the IAM subject ID in exact case", async () => {
+      const personId = await addPerson("ymdb.exact", "AjeMixedCaseSubject1");
+
+      expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+      expect(await links(personId)).toEqual([
+        { external_id: "AjeMixedCaseSubject1", login: "AjeMixedCaseSubject1" },
+      ]);
+      expect((await syncGrant(personId, appRoleId, "pending")).grantStatus).toBe("active");
+      expect(users.get("AjeMixedCaseSubject1")?.grants).toEqual(["app_ro"]);
+      expect(users.has("ymdb.exact")).toBe(false);
+    }, 30_000);
+
+    it("refuses a missing or conflicting IAM subject ID before any cluster or link change", async () => {
+      const noId = await addPerson("ymdb.noid");
+      const holder = await addPerson("ymdb.holder");
+      await tdb.appDb
+        .insertInto("external_account")
+        .values({ system_id: ymdbSystemId, external_id: "TakenSubject", person_id: holder })
+        .execute();
+      const taken = await addPerson("ymdb.taken", "TakenSubject");
+      const password = await addPerson("ymdb.password", "PasswordSubject");
+      users.set("PasswordSubject", {
+        name: "PasswordSubject",
+        login: true,
+        grants: [],
+        authMethod: "AUTH_METHOD_PASSWORD",
+      });
+      const before = [...writes];
+
+      expect(await runAccountTask("ensure_account", noId)).toMatchObject(refused(missing));
+      expect(await runAccountTask("ensure_account", taken)).toMatchObject(refused(conflict));
+      expect(await runAccountTask("ensure_account", password)).toMatchObject(refused(conflict));
+
+      expect(writes).toEqual(before);
+      for (const personId of [noId, taken, password]) expect(await links(personId)).toEqual([]);
+      expect(await links(holder)).toEqual([{ external_id: "TakenSubject", login: null }]);
+    }, 30_000);
+
+    it("refuses a new grant and re-enabling on an old name and still revokes and disables by it", async () => {
+      const personId = await addPerson("ymdb.old", "NewSubject");
+      await tdb.appDb
+        .insertInto("external_account")
+        .values({ system_id: ymdbSystemId, external_id: "ymdb.old", person_id: personId })
+        .execute();
+      users.set("ymdb.old", {
+        name: "ymdb.old",
+        login: true,
+        grants: ["app_ro"],
+        authMethod: "AUTH_METHOD_IAM",
+      });
+      const setSubject = (subjectId?: string) =>
+        tdb.appDb
+          .updateTable("external_object")
+          .set({
+            attrs: JSON.stringify({
+              enabled: true,
+              ...(subjectId ? { yandexIamSubjectId: subjectId } : {}),
+            }),
+          })
+          .where("system_id", "=", idpSystemId)
+          .where("external_id", "=", "kc-ymdb.old")
+          .execute();
+      const before = [...writes];
+
+      expect(await syncGrant(personId, reportsRoleId, "pending")).toMatchObject({
+        task: refused(conflict),
+        grantStatus: "failed",
+      });
+      expect(await runAccountTask("ensure_account", personId)).toMatchObject(refused(conflict));
+      expect(writes).toEqual(before);
+
+      await setSubject();
+      expect((await syncGrant(personId, appRoleId, "revoking")).grantStatus).toBe("revoked");
+      expect(users.get("ymdb.old")?.grants).toEqual([]);
+      expect((await runAccountTask("disable_account", personId)).status).toBe("done");
+      expect(users.get("ymdb.old")?.login).toBe(false);
+
+      await setSubject("NewSubject");
+      expect(await runAccountTask("enable_account", personId)).toMatchObject(refused(conflict));
+      expect(users.get("ymdb.old")?.login).toBe(false);
+      expect(writes).toEqual([...before, "PATCH ymdb.old", "PATCH ymdb.old"]);
+      expect(await links(personId)).toEqual([{ external_id: "ymdb.old", login: null }]);
+    }, 30_000);
+  });
 });

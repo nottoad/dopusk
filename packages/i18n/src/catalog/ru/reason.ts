@@ -94,6 +94,12 @@ export const reason = {
   "reason.connector.yandex_mdb_connection_budget_exceeded": "исчерпан лимит подключений",
   "reason.connector.yandex_mdb_connection_budget_exceeded.action":
     "Проверьте сумму лимитов подключений пользователей и\u00a0max_connections, освободите резерв или уменьшите connLimit, затем повторите",
+  "reason.connector.yandex_mdb_iam_subject_missing": "нет идентификатора IAM",
+  "reason.connector.yandex_mdb_iam_subject_missing.action":
+    "Заполните ID субъекта IAM человека в\u00a0системе входа, обновите её снимок, затем повторите",
+  "reason.connector.yandex_mdb_iam_subject_conflict": "привязка IAM расходится",
+  "reason.connector.yandex_mdb_iam_subject_conflict.action":
+    "Проверьте владельца ID субъекта IAM и\u00a0пользователя кластера с\u00a0этим именем, перенесите старую учётную запись, затем повторите",
   "reason.connector.system_unavailable": "система недоступна",
   "reason.connector.system_unavailable.action": "Повторите позже",
   "reason.connector.ssh_grant_inactive": "выбранный SSH-доступ больше не\u00a0действует",

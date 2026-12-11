@@ -1,6 +1,7 @@
 export {
   type IamSubjectRefusal,
   type IamSubjectResolution,
+  requireIamSubject,
   resolveIamSubject,
 } from "./iam-subject";
 export {

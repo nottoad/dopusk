@@ -39,6 +39,7 @@ import {
   type OutboxRegistry,
   type OutboxTaskFor,
   removeAccountSnapshotMemberships,
+  requireIamSubject,
   resolveEffectiveReconcileMode,
   supportsDirectRoleRemoval,
   TaskError,
@@ -820,6 +821,29 @@ export function registerAccountHandlers(
           }
         }
 
+        let iamSubjectId: string | undefined;
+        if (connector.describe().namesAccountsByIamSubject) {
+          iamSubjectId = await requireIamSubject(trx, {
+            personId: person.id,
+            signInSystemCode: deps.config.auth.identitySystem,
+            accountName: existingForPerson?.external_id,
+          });
+          const holder = await trx
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("system_id", "=", systemId)
+            .where("external_id", "=", iamSubjectId)
+            .forUpdate()
+            .executeTakeFirst();
+          if (holder?.person_id && holder.person_id !== person.id) {
+            throw new TaskError(
+              "permanent",
+              `The IAM subject ID of person ${person.id} names an account of another person in "${systemCode}"`,
+              { code: "yandex_mdb_iam_subject_conflict" },
+            );
+          }
+        }
+
         let ensured: Awaited<ReturnType<NonNullable<Connector["ensureAccount"]>>>;
         try {
           ensured = await connector.ensureAccount({
@@ -827,6 +851,7 @@ export function registerAccountHandlers(
             ...(person.email !== null ? { email: person.email } : {}),
             fullName: person.full_name,
             ...(externUid !== undefined ? { externUid } : {}),
+            ...(iamSubjectId !== undefined ? { iamSubjectId } : {}),
           });
         } catch (error) {
           await deps.onSecretRejected(systemCode, error);
@@ -1636,6 +1661,14 @@ export function registerAccountHandlers(
             `Account "${account.login ?? account.external_id}" is protected`,
             { code: "protected_account" },
           );
+        }
+
+        if (schema?.namesAccountsByIamSubject) {
+          await requireIamSubject(trx, {
+            personId: person.id,
+            signInSystemCode: deps.config.auth.identitySystem,
+            accountName: account.external_id,
+          });
         }
 
         let enabled: Awaited<ReturnType<NonNullable<Connector["enableAccount"]>>>;

@@ -3,6 +3,7 @@ import {
   IAM_SUBJECT_ID_SNAPSHOT_KEY,
 } from "@dopusk/connector-keycloak/schema";
 import { sql } from "kysely";
+import { TaskError } from "../outbox";
 import type { SnapshotDb } from "./query";
 
 export type IamSubjectRefusal =
@@ -25,6 +26,7 @@ export async function resolveIamSubject(
   db: SnapshotDb,
   input: { readonly personId: string | number; readonly signInSystemCode: string },
 ): Promise<IamSubjectResolution> {
+  // One statement: a snapshot replaced between two reads could hide the other holder of the ID.
   const account = await db
     .selectFrom("external_account")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
@@ -35,7 +37,31 @@ export async function resolveIamSubject(
         .on("external_object.kind", "=", "account")
         .on("external_object.parent_external_id", "=", ""),
     )
-    .select(["external_account.system_id", "external_account.external_id", "external_object.attrs"])
+    .select((eb) => {
+      const own = sql`${sql.ref("external_object.attrs")} -> ${IAM_SUBJECT_ID_SNAPSHOT_KEY}::text`;
+      const held = [
+        sql`jsonb_build_object(${IAM_SUBJECT_ID_SNAPSHOT_KEY}::text, ${own})`,
+        sql`jsonb_build_object(${IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY}::text, jsonb_build_array(${own}))`,
+      ];
+      return [
+        "external_object.attrs",
+        // Unlinked and disabled accounts count too: any of them may be the real holder of the ID.
+        eb
+          .exists(
+            eb
+              .selectFrom("external_object as holder")
+              .select("holder.id")
+              .whereRef("holder.system_id", "=", "external_account.system_id")
+              .where("holder.kind", "=", "account")
+              .where("holder.parent_external_id", "=", "")
+              .whereRef("holder.external_id", "!=", "external_account.external_id")
+              .where((inner) =>
+                inner.or(held.map((value) => sql<boolean>`${sql.ref("holder.attrs")} @> ${value}`)),
+              ),
+          )
+          .as("duplicated"),
+      ];
+    })
     .where("target_system.code", "=", input.signInSystemCode)
     .where("external_account.person_id", "=", String(input.personId))
     .where("external_account.disabled_at", "is", null)
@@ -59,25 +85,44 @@ export async function resolveIamSubject(
   if (!IAM_SUBJECT_ID_PATTERN.test(subjectId)) {
     return { refusal: "subject_invalid" };
   }
+  return account.duplicated ? { refusal: "subject_duplicated" } : { subjectId };
+}
 
-  // Unlinked and disabled accounts count too: any of them may be the real holder of the ID.
-  const duplicate = await db
-    .selectFrom("external_object")
-    .select("id")
-    .where("system_id", "=", account.system_id)
-    .where("kind", "=", "account")
-    .where("parent_external_id", "=", "")
-    .where("external_id", "!=", account.external_id)
-    .where((eb) =>
-      eb.or(
-        [
-          { [IAM_SUBJECT_ID_SNAPSHOT_KEY]: subjectId },
-          { [IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY]: [subjectId] },
-        ].map((held) => sql<boolean>`${sql.ref("attrs")} @> ${JSON.stringify(held)}::jsonb`),
-      ),
-    )
-    .limit(1)
-    .executeTakeFirst();
-
-  return duplicate ? { refusal: "subject_duplicated" } : { subjectId };
+// An account named by the IAM subject ID is created, granted and enabled only under the ID the
+// resolver returns now. Revocation and disabling use the stored name and never call this.
+export async function requireIamSubject(
+  db: SnapshotDb,
+  input: {
+    readonly personId: string;
+    readonly signInSystemCode: string | undefined;
+    readonly accountName?: string;
+  },
+): Promise<string> {
+  const resolution: IamSubjectResolution =
+    input.signInSystemCode === undefined
+      ? { refusal: "no_active_account" }
+      : await resolveIamSubject(db, {
+          personId: input.personId,
+          signInSystemCode: input.signInSystemCode,
+        });
+  if ("refusal" in resolution) {
+    throw new TaskError(
+      "permanent",
+      `No usable IAM subject ID for person ${input.personId}: ${resolution.refusal}`,
+      {
+        code:
+          resolution.refusal === "subject_duplicated"
+            ? "yandex_mdb_iam_subject_conflict"
+            : "yandex_mdb_iam_subject_missing",
+      },
+    );
+  }
+  if (input.accountName !== undefined && input.accountName !== resolution.subjectId) {
+    throw new TaskError(
+      "permanent",
+      `The account of person ${input.personId} is not named by their IAM subject ID`,
+      { code: "yandex_mdb_iam_subject_conflict" },
+    );
+  }
+  return resolution.subjectId;
 }

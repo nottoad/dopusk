@@ -85,6 +85,12 @@ export const reason = {
   "reason.connector.yandex_mdb_connection_budget_exceeded": "连接限额已用尽",
   "reason.connector.yandex_mdb_connection_budget_exceeded.action":
     "检查各用户连接限额之和与 max_connections，释放预留连接或调低 connLimit，然后重试",
+  "reason.connector.yandex_mdb_iam_subject_missing": "缺少 IAM 主体 ID",
+  "reason.connector.yandex_mdb_iam_subject_missing.action":
+    "在登录系统中填写该人员的 IAM 主体 ID，刷新其快照，然后重试",
+  "reason.connector.yandex_mdb_iam_subject_conflict": "IAM 主体 ID 冲突",
+  "reason.connector.yandex_mdb_iam_subject_conflict.action":
+    "核对 IAM 主体 ID 的归属以及集群中的同名用户，迁移旧账号，然后重试",
   "reason.connector.system_unavailable": "系统不可用",
   "reason.connector.system_unavailable.action": "稍后重试",
   "reason.connector.ssh_grant_inactive": "所选 SSH 权限已失效",
