@@ -684,6 +684,8 @@ systems:
       auth:
         provider: yandex_mdb
         clusterId: c9q1234567890abcdef0
+        # Connections reserved for each new user (default: 10):
+        # connLimit: 25
         # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -695,6 +697,8 @@ systems:
 ```
 
 The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them for cached IAM tokens, creates IAM-authenticated cluster users (`AUTH_METHOD_IAM`), manages `grants` and `login` via the Managed PostgreSQL v1 API and Operations API, and uses the SQL connection for catalog verification, per-account advisory locks, and session termination. When connecting through the pooler port `:6432` (Odyssey/PgBouncer), keep `dopusk_conn` in `SESSION` pool mode so per-account `pg_advisory_lock` calls remain session-scoped. When `urlEnv` omits a password, the worker authenticates to PostgreSQL using the same cached Yandex IAM token. Allow worker egress to both the PostgreSQL cluster and Yandex Cloud API endpoints in the installation's NetworkPolicy, and verify live cluster connectivity with **Test connection**.
+
+`connection.auth.connLimit` is the number of connections the cluster reserves for each user that dopusk creates, in `personal` and `jit` modes: an integer of 1 or more, `10` by default, one value for the whole system. Without a limit the provider reserves 50 connections per user. The limit is sent only when a user is created: an existing user keeps its limit, and a repeated creation, a grant, a revocation, offboarding, and reactivation never change it. The provider documents 10 as the minimum in session pooling, where the limit applies to every host of the cluster; check values 1–9 on the cluster in its pooling mode before you use them. The sum of the limits of all users must stay within `max_connections` minus 15 service connections per host.
 
 ## Connecting a Kubernetes cluster
 

@@ -750,6 +750,7 @@ interface StubMdbUserRecord {
   grants: string[];
   permissions: Array<{ databaseName: string }>;
   authMethod?: string;
+  connLimit?: string;
 }
 
 function createYandexMdbStub(options: {
@@ -818,6 +819,7 @@ function createYandexMdbStub(options: {
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
           authMethod?: string;
+          connLimit?: string;
         };
       };
       const spec = body.userSpec;
@@ -829,6 +831,7 @@ function createYandexMdbStub(options: {
         grants: [...(spec.grants ?? [])],
         permissions: (spec.permissions ?? []).map((p) => ({ ...p })),
         authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+        ...(spec.connLimit !== undefined ? { connLimit: spec.connLimit } : {}),
       });
       const opId = `op-${++opSeq}`;
       pendingOps.set(opId, 1);
@@ -850,6 +853,7 @@ function createYandexMdbStub(options: {
           login?: boolean;
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
+          connLimit?: string;
         };
         const fields = new Set((body.updateMask ?? "").split(",").filter(Boolean));
         if (fields.has("login") && typeof body.login === "boolean") user.login = body.login;
@@ -857,6 +861,7 @@ function createYandexMdbStub(options: {
         if (fields.has("permissions") && Array.isArray(body.permissions)) {
           user.permissions = body.permissions.map((p) => ({ ...p }));
         }
+        if (fields.has("connLimit")) user.connLimit = body.connLimit;
         const opId = `op-${++opSeq}`;
         pendingOps.set(opId, 1);
         return json({ id: opId, done: false });
@@ -1008,6 +1013,7 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       grants: [],
       permissions: [{ databaseName: dbName }],
       authMethod: "AUTH_METHOD_IAM",
+      connLimit: "10",
     });
     await expect(personalConnector.ensureAccount(person("yandex.alice"))).resolves.toEqual({
       result: "already",
@@ -1141,6 +1147,31 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     } finally {
       await jitSession.end();
     }
+
+    // connLimit is sent once at creation: the default or the system's value, never rewritten afterwards.
+    expect(stub.users.get("yandex_jit_new")?.connLimit).toBe("10");
+    expect(stub.users.get("yandex.alice")?.connLimit).toBe("10");
+    expect(stub.users.get("yandex_session_user")?.connLimit).toBeUndefined();
+    const limitedConnector = makeYandexConnector({
+      auth: { provider: "yandex_mdb", clusterId, connLimit: 25 },
+    });
+    const limited = account("yandex.limited");
+    await expect(limitedConnector.ensureAccount(person("Yandex.Limited"))).resolves.toEqual({
+      result: "changed",
+      account: { externalId: "yandex.limited", login: "yandex.limited" },
+    });
+    expect(stub.users.get("yandex.limited")?.connLimit).toBe("25");
+    await expect(personalConnector.ensureAccount(person("Yandex.Limited"))).resolves.toEqual({
+      result: "already",
+      account: { externalId: "yandex.limited", login: "yandex.limited" },
+    });
+    await expect(personalConnector.grant(limited, role)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.disableAccount(limited)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.enableAccount?.(limited)).resolves.toEqual({
+      result: "changed",
+    });
+    await expect(personalConnector.revoke(limited, role)).resolves.toEqual({ result: "changed" });
+    expect(stub.users.get("yandex.limited")?.connLimit).toBe("25");
 
     // check() error mapping against live SQL + stubbed MDB API errors.
     stub.setFailMode("401");

@@ -418,6 +418,7 @@ describe("createYandexMdbClient", () => {
 
     const client = createYandexMdbClient({
       clusterId: TEST_CLUSTER_ID,
+      connLimit: 10,
       saKeyJson: makeSaKeyJson(),
       clock,
       fetch: stubFetch,
@@ -447,6 +448,7 @@ describe("createYandexMdbClient", () => {
       userSpec: {
         name: "carol",
         login: false,
+        connLimit: "10",
         authMethod: "AUTH_METHOD_IAM",
         grants: ["auth_role"],
         permissions: [{ databaseName: "app" }],
@@ -506,6 +508,7 @@ describe("createYandexMdbClient", () => {
 
     const client = createYandexMdbClient({
       clusterId: TEST_CLUSTER_ID,
+      connLimit: 10,
       saKeyJson: makeSaKeyJson(),
       clock,
       fetch: stubFetch,
@@ -682,6 +685,30 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
     for (const invalid of invalidAuths) {
       expect(postgresConnectionSchema.safeParse(invalid).success).toBe(false);
     }
+  });
+
+  test("defaults connLimit to 10 and rejects zero, negative, fractional, and out-of-variant values", () => {
+    const yandexAuth = { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID };
+    const parse = (connection: Record<string, unknown>) =>
+      postgresConnectionSchema.safeParse({ roles: ["app_ro"], ...connection });
+
+    expect(parse({ auth: yandexAuth })).toMatchObject({
+      success: true,
+      data: { auth: { connLimit: 10 } },
+    });
+    expect(parse({ auth: { ...yandexAuth, connLimit: 25 } })).toMatchObject({
+      success: true,
+      data: { auth: { connLimit: 25 } },
+    });
+    expect(parse({ auth: { ...yandexAuth, connLimit: 1 } }).success).toBe(true);
+
+    for (const connLimit of [0, -1, 1.5, "10", null, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(parse({ auth: { ...yandexAuth, connLimit } }).success).toBe(false);
+    }
+    expect(parse({ connLimit: 10 }).success).toBe(false);
+    expect(
+      parse({ auth: { provider: "aws_rds_iam", region: "us-east-1", connLimit: 10 } }).success,
+    ).toBe(false);
   });
 });
 

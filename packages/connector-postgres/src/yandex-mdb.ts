@@ -155,6 +155,7 @@ export interface YandexIamTokenProvider {
 
 export interface YandexMdbClientOptions extends YandexIamTokenProviderOptions {
   readonly clusterId: string;
+  readonly connLimit: number;
   readonly mdbEndpoint?: string;
   readonly operationEndpoint?: string;
   readonly pollIntervalMs?: number;
@@ -715,6 +716,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
             userSpec: {
               name: spec.name,
               login: spec.login,
+              connLimit: String(options.connLimit),
               authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
               ...(spec.grants && spec.grants.length > 0 ? { grants: [...spec.grants] } : {}),
               ...(spec.permissions && spec.permissions.length > 0
