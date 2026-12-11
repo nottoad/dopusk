@@ -12,6 +12,7 @@ import {
   type ConnectorErrorReason,
   type ConnectorSchema,
   ConnectorSecretRejectedError,
+  type FederatedUserResult,
 } from "@dopusk/connector-kit";
 import {
   type AccountDirectRoleRemoval,
@@ -48,7 +49,7 @@ import {
 import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
 import { classifyConnectorFailureKind, recordConnectorError } from "../metrics";
-import { resolveSystemAndConnector, toTaskError } from "./common";
+import { resolveConfiguredConnector, resolveSystemAndConnector, toTaskError } from "./common";
 import { collectMembershipProtectedAccounts, loadDefaultProtectedAccounts } from "./reconcile";
 
 type DbTransaction = Parameters<
@@ -80,6 +81,127 @@ export interface AccountHandlerDeps {
 
 function isPlainRecord(value: Json): value is Record<string, Json | undefined> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// The sign-in account a federated user is named after. An account dopusk has just created has no
+// snapshot row yet, so only an explicit "disabled" in the snapshot rules it out.
+async function requireSignInAccount(
+  trx: DbTransaction,
+  personId: string,
+  signInSystemCode: string,
+): Promise<ConnectorAccount> {
+  const account = await trx
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .leftJoin("external_object", (join) =>
+      join
+        .onRef("external_object.system_id", "=", "external_account.system_id")
+        .onRef("external_object.external_id", "=", "external_account.external_id")
+        .on("external_object.kind", "=", "account")
+        .on("external_object.parent_external_id", "=", ""),
+    )
+    .select(["external_account.external_id", "external_account.login", "external_object.attrs"])
+    .where("target_system.code", "=", signInSystemCode)
+    .where("external_account.person_id", "=", personId)
+    .where("external_account.disabled_at", "is", null)
+    .executeTakeFirst();
+  if (!account || (isPlainRecord(account.attrs) && account.attrs.enabled === false)) {
+    throw new TaskError("permanent", `Person ${personId} has no enabled sign-in account`, {
+      code: "yandex_mdb_iam_subject_missing",
+    });
+  }
+  return {
+    externalId: account.external_id,
+    ...(account.login !== null ? { login: account.login } : {}),
+  };
+}
+
+function requireConnectorMethod<T>(method: T | undefined, systemCode: string, name: string): T {
+  if (method === undefined) {
+    throw new TaskError("permanent", `Connector for system "${systemCode}" does not have ${name}`, {
+      code: "unknown",
+    });
+  }
+  return method;
+}
+
+// Writes the NameID into the sign-in account, then adds or finds the federated user it names.
+async function ensureFederatedSubject(
+  trx: DbTransaction,
+  deps: AccountHandlerDeps,
+  input: { readonly personId: string; readonly systemCode: string; readonly connector: Connector },
+): Promise<FederatedUserResult> {
+  const secretValues = deps.secretValues ?? [];
+  const signInCode = deps.config.auth.identitySystem;
+  const account = await requireSignInAccount(trx, input.personId, signInCode);
+  const signIn = await resolveConfiguredConnector({ systemCode: signInCode }, deps);
+  const writeNameId = requireConnectorMethod(
+    signIn.ensureFederationNameId?.bind(signIn),
+    signInCode,
+    "ensureFederationNameId",
+  );
+  const addUser = requireConnectorMethod(
+    input.connector.ensureFederatedUser?.bind(input.connector),
+    input.systemCode,
+    "ensureFederatedUser",
+  );
+  try {
+    await writeNameId(account);
+  } catch (error) {
+    await deps.onSecretRejected(signInCode, error);
+    toTaskError(error, secretValues, signInCode);
+  }
+  try {
+    return await addUser(account.externalId);
+  } catch (error) {
+    await deps.onSecretRejected(input.systemCode, error);
+    toTaskError(error, secretValues, input.systemCode);
+  }
+}
+
+// Database access is already closed, so this is the second barrier: a permanent refusal is returned
+// for the audit record instead of undoing the disable, and a retryable one repeats the task.
+async function suspendUnusedFederatedUser(
+  trx: DbTransaction,
+  deps: AccountHandlerDeps,
+  input: {
+    readonly personId: string;
+    readonly systemId: string;
+    readonly systemCode: string;
+    readonly subjectId: string;
+    readonly connector: Connector;
+  },
+): Promise<string | undefined> {
+  const stillUsed = await trx
+    .selectFrom("external_account")
+    .select("id")
+    .where("person_id", "=", input.personId)
+    .where("external_id", "=", input.subjectId)
+    .where("system_id", "!=", input.systemId)
+    .where("disabled_at", "is", null)
+    .executeTakeFirst();
+  if (stillUsed) {
+    return undefined;
+  }
+  try {
+    const suspend = requireConnectorMethod(
+      input.connector.suspendFederatedUser?.bind(input.connector),
+      input.systemCode,
+      "suspendFederatedUser",
+    );
+    await suspend(input.subjectId);
+    return undefined;
+  } catch (error) {
+    await deps.onSecretRejected(input.systemCode, error);
+    if (
+      (error instanceof ConnectorError || error instanceof TaskError) &&
+      error.kind === "permanent"
+    ) {
+      recordConnectorError(input.systemCode, classifyConnectorFailureKind(error));
+      return error instanceof ConnectorError ? error.reason : (error.code ?? "unknown");
+    }
+    toTaskError(error, deps.secretValues ?? [], input.systemCode);
+  }
 }
 
 function isResendEmailTask(task: OutboxTaskFor<"ensure_account">): boolean {
@@ -822,12 +944,30 @@ export function registerAccountHandlers(
         }
 
         let iamSubjectId: string | undefined;
-        if (connector.describe().namesAccountsByIamSubject) {
-          iamSubjectId = await requireIamSubject(trx, {
-            personId: person.id,
-            signInSystemCode: deps.config.auth.identitySystem,
-            accountName: existingForPerson?.external_id,
-          });
+        let federatedUser: FederatedUserResult["result"] | undefined;
+        const accountSchema = connector.describe();
+        if (accountSchema.namesAccountsByIamSubject) {
+          if (accountSchema.iamSubjectFromFederation) {
+            ({ subjectId: iamSubjectId, result: federatedUser } = await ensureFederatedSubject(
+              trx,
+              deps,
+              { personId: person.id, systemCode, connector },
+            ));
+            // Refused before a second cluster user is created next to the linked one.
+            if (existingForPerson && existingForPerson.external_id !== iamSubjectId) {
+              throw new TaskError(
+                "permanent",
+                `The account of person ${person.id} is not named by their federated user ID`,
+                { code: "yandex_mdb_iam_subject_conflict" },
+              );
+            }
+          } else {
+            iamSubjectId = await requireIamSubject(trx, {
+              personId: person.id,
+              signInSystemCode: deps.config.auth.identitySystem,
+              accountName: existingForPerson?.external_id,
+            });
+          }
           const holder = await trx
             .selectFrom("external_account")
             .select("person_id")
@@ -946,6 +1086,7 @@ export function registerAccountHandlers(
           externalId: ensured.account.externalId,
           createdByDopusk,
           ...(inviteSent ? { inviteSent: true } : {}),
+          ...(federatedUser !== undefined ? { federatedUser } : {}),
         };
         await audit(
           trx,
@@ -1002,11 +1143,15 @@ export function registerAccountHandlers(
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
         const now = ctx.clock.now();
+        // Federated disables of one person take turns: side by side, each would still see the other
+        // account enabled and neither would suspend the federated user.
         const person = await trx
           .selectFrom("person")
           .select(["id", "login", "full_name", "status", "email"])
           .where("id", "=", task.personId)
-          .forShare()
+          .$call((query) =>
+            schema?.iamSubjectFromFederation ? query.forNoKeyUpdate() : query.forShare(),
+          )
           .executeTakeFirst();
         const driftEventId = extractDriftEventId(task);
         const isDriftTask = driftEventId !== null;
@@ -1332,6 +1477,16 @@ export function registerAccountHandlers(
           .where("id", "=", account.id)
           .execute();
 
+        const federatedUserError = schema?.iamSubjectFromFederation
+          ? await suspendUnusedFederatedUser(trx, deps, {
+              personId: task.personId,
+              systemId,
+              systemCode,
+              subjectId: account.external_id,
+              connector,
+            })
+          : undefined;
+
         let removedMemberships: readonly string[] = [];
         let remainingMemberships: readonly OffboardingRemainingMembership[] = [];
         let removedDirectRoles: readonly string[] = [];
@@ -1398,6 +1553,7 @@ export function registerAccountHandlers(
             ? { remainingDirectRoles: serializeRemainingDirectRoles(remainingDirectRoles) }
             : {}),
           ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
+          ...(federatedUserError !== undefined ? { federatedUserError } : {}),
         };
         await audit(
           trx,
@@ -1663,7 +1819,19 @@ export function registerAccountHandlers(
           );
         }
 
-        if (schema?.namesAccountsByIamSubject) {
+        if (schema?.iamSubjectFromFederation) {
+          const reactivate = requireConnectorMethod(
+            connector.reactivateFederatedUser?.bind(connector),
+            systemCode,
+            "reactivateFederatedUser",
+          );
+          try {
+            await reactivate(account.external_id);
+          } catch (error) {
+            await deps.onSecretRejected(systemCode, error);
+            toTaskError(error, secretValues, systemCode);
+          }
+        } else if (schema?.namesAccountsByIamSubject) {
           await requireIamSubject(trx, {
             personId: person.id,
             signInSystemCode: deps.config.auth.identitySystem,

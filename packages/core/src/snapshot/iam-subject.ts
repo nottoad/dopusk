@@ -97,8 +97,9 @@ export async function resolveIamSubject(
   return account.duplicated ? { refusal: "subject_duplicated" } : { subjectId };
 }
 
-// An account named by the IAM subject ID is created, granted and enabled only under the ID the
-// resolver returns now. Revocation and disabling use the stored name and never call this.
+// Without a federation, an account named by the IAM subject ID is created, granted and enabled only
+// under the ID the resolver returns now. Revocation and disabling use the stored name and never
+// call this.
 export async function requireIamSubject(
   db: SnapshotDb,
   input: {

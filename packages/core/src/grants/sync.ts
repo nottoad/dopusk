@@ -664,7 +664,9 @@ export async function executeSyncGrant(
       );
     }
 
-    if (connectorSchema.namesAccountsByIamSubject) {
+    // A federated account is named after the immutable ID of the sign-in account and already linked
+    // to the person, so there is no editable attribute to check its name against.
+    if (connectorSchema.namesAccountsByIamSubject && !connectorSchema.iamSubjectFromFederation) {
       await requireIamSubject(trx, {
         personId: grant.person_id,
         signInSystemCode: deps.reconcileConfig.auth?.identitySystem,
