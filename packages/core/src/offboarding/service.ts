@@ -243,7 +243,7 @@ export function normalizeOwnershipTransfer(
   };
 }
 
-async function lockPersonAndRecipients(
+export async function lockPersonAndRecipients(
   trx: Transaction<DB>,
   targetPersonId: string,
   uniqueRecipientIds: readonly string[],
@@ -927,12 +927,20 @@ export async function lockAndValidateOffboardingTarget(
   ownershipTransfer: NormalizedOwnershipTransfer | undefined,
   now: Date,
 ): Promise<OffboardingTarget> {
-  const { person, lockedRecipients } = await lockPersonAndRecipients(
+  const locked = await lockPersonAndRecipients(
     trx,
     targetPersonId,
     ownershipTransfer?.uniqueRecipientIds ?? [],
   );
+  return validateLockedOffboardingTarget(trx, locked, ownershipTransfer, now);
+}
 
+export async function validateLockedOffboardingTarget(
+  trx: Transaction<DB>,
+  { person, lockedRecipients }: Awaited<ReturnType<typeof lockPersonAndRecipients>>,
+  ownershipTransfer: NormalizedOwnershipTransfer | undefined,
+  now: Date,
+): Promise<OffboardingTarget> {
   if (!person) {
     throw new AppError("not_found", "Person not found");
   }

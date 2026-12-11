@@ -1,4 +1,4 @@
-import type { MeResponse, OffboardingPlan, PersonCard } from "@dopusk/contract";
+import type { MeResponse, OffboardingPlan, PeopleListResponse, PersonCard } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
 import {
   Banner,
@@ -9,9 +9,9 @@ import {
   TextField,
   useToast,
 } from "@dopusk/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { getErrorDisplay } from "../../../lib/errors";
+import { ApiError, getErrorDisplay } from "../../../lib/errors";
 import { useI18n } from "../../../lib/i18n";
 import {
   adminSettingsQueryOptions,
@@ -19,6 +19,7 @@ import {
   cancelOffboardMutationOptions,
   peopleKeys,
   peopleListQueryOptions,
+  personDetailQueryOptions,
   rejectOffboardMutationOptions,
   requestKeys,
   rescheduleOffboardMutationOptions,
@@ -63,6 +64,63 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
   const transferInvalid = plan.blockedReason === "transfer_invalid";
   const needsOwner = blockedBySuccessor || transferInvalid;
   const canDecide = pending && me?.person.id !== plan.initiatedBy.id;
+  const transfer = plan.ownershipTransfer;
+  const recipientIds = Array.from(
+    new Set([
+      ...(transfer?.defaultToPersonId !== undefined ? [transfer.defaultToPersonId] : []),
+      ...(transfer?.systems?.map((entry) => entry.toPersonId) ?? []),
+      ...(transfer?.entitlements?.map((entry) => entry.toPersonId) ?? []),
+    ]),
+  );
+  const knownPeople = [
+    card.person,
+    plan.initiatedBy,
+    plan.approvedBy,
+    plan.blockedPerson,
+    me?.person,
+    ...queryClient
+      .getQueriesData<PeopleListResponse>({ queryKey: ["people", "list"] })
+      .flatMap(([, data]) => data?.items ?? []),
+  ];
+  const recipientQueries = useQueries({
+    queries: recipientIds.map((id) => ({
+      ...personDetailQueryOptions(id),
+      enabled: !knownPeople.some((person) => person?.id === id),
+      retry: false,
+    })),
+  });
+  const recipientsLoading = recipientQueries.some((query) => query.isFetching);
+  const recipientName = (id: number) =>
+    knownPeople.find((person) => person?.id === id)?.fullName ??
+    recipientQueries[recipientIds.indexOf(id)]?.data?.person.fullName ??
+    t("offboarding.plan.transferPersonId", { id });
+  const handoff = transfer
+    ? [
+        ...(transfer.defaultToPersonId !== undefined
+          ? [
+              t("offboarding.plan.transferDefault", {
+                person: recipientName(transfer.defaultToPersonId),
+              }),
+            ]
+          : []),
+        ...(transfer.systems?.map((entry) =>
+          t("offboarding.plan.transferSystem", {
+            system:
+              card.ownedSystems?.find((system) => system.code === entry.systemCode)?.name ??
+              entry.systemCode,
+            person: recipientName(entry.toPersonId),
+          }),
+        ) ?? []),
+        ...(transfer.entitlements?.map((entry) =>
+          t("offboarding.plan.transferResource", {
+            resource:
+              card.owns.find((item) => item.id === entry.entitlementId)?.name ??
+              String(entry.entitlementId),
+            person: recipientName(entry.toPersonId),
+          }),
+        ) ?? []),
+      ]
+    : [];
 
   const peopleQuery = useQuery({
     ...peopleListQueryOptions({ status: "active", limit: 100 }),
@@ -102,7 +160,16 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
       setDialog(null);
       toast.showSuccess(t(toastKey, { person: person.fullName }));
     } catch (err) {
-      const message = getErrorDisplay(err, locale).description;
+      const message =
+        toastKey === "offboarding.plan.toastApproved" &&
+        err instanceof ApiError &&
+        err.reason === "stale_revision"
+          ? t("offboarding.plan.changed")
+          : toastKey === "offboarding.plan.toastApproved" &&
+              err instanceof ApiError &&
+              err.reason === "own_request"
+            ? t("offboarding.plan.ownApproval")
+            : getErrorDisplay(err, locale).description;
       if (dialog === null) {
         toast.showConflict(message);
       } else {
@@ -130,6 +197,7 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
     <>
       <PlanText
         plan={plan}
+        handoff={handoff}
         tone={plan.blockedReason ? "err" : "warn"}
         action={
           isOwnPage ? undefined : (
@@ -139,9 +207,18 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
                   variant="primary"
                   size="sm"
                   busy={approveMutation.isPending}
+                  disabled={recipientsLoading}
                   onClick={() =>
                     void run(
-                      () => approveMutation.mutateAsync(person.id),
+                      () =>
+                        approveMutation.mutateAsync({
+                          id: person.id,
+                          body: {
+                            planId: plan.id,
+                            effectiveAt: plan.effectiveAt ?? null,
+                            ownershipTransfer: plan.ownershipTransfer ?? null,
+                          },
+                        }),
                       "offboarding.plan.toastApproved",
                     )
                   }
@@ -294,10 +371,12 @@ type ToastKey =
 
 function PlanText({
   plan,
+  handoff,
   tone,
   action,
 }: {
   plan: OffboardingPlan;
+  handoff: string[];
   tone: "warn" | "err";
   action?: ReactNode;
 }) {
@@ -325,7 +404,8 @@ function PlanText({
 
   return (
     <Banner tone={tone} action={action}>
-      {body}
+      <span>{body}</span>
+      {handoff.length > 0 ? ` ${t("offboarding.plan.transferTitle")} ${handoff.join("; ")}` : null}
     </Banner>
   );
 }
