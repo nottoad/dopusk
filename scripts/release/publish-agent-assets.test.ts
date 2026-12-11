@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planAssets } from "./publish-agent-assets";
+import { assetUploadUrl, parseCreatedDraft, planAssets } from "./publish-agent-assets";
 
 const directory = mkdtempSync(join(tmpdir(), "dopusk-release-assets-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -44,4 +44,53 @@ it("only permits an empty starter in a draft", () => {
   expect(() => planAssets(directory, names, [{ ...starter, size: 1 }], true)).toThrow(
     "Remote asset differs",
   );
+});
+
+it("builds an HTTPS asset upload URL from the release upload_url template", () => {
+  expect(
+    assetUploadUrl(
+      "https://uploads.github.com/repos/example/project/releases/1/assets{?name,label}",
+      "dopusk-vpn-agent-2026.12.1-linux-x64",
+    ),
+  ).toBe(
+    "https://uploads.github.com/repos/example/project/releases/1/assets?name=dopusk-vpn-agent-2026.12.1-linux-x64",
+  );
+  expect(() =>
+    assetUploadUrl(
+      "http://uploads.github.com/repos/example/project/releases/1/assets{?name,label}",
+      "SHA256SUMS",
+    ),
+  ).toThrow("Invalid release upload URL");
+  expect(() =>
+    assetUploadUrl(
+      "https://uploads.github.com/repos/{owner}/project/releases/1/assets{?name,label}",
+      "SHA256SUMS",
+    ),
+  ).toThrow("Invalid release upload URL");
+  expect(() =>
+    assetUploadUrl("https://uploads.github.com/repos/example/project/releases/1", "SHA256SUMS"),
+  ).toThrow("Invalid release upload URL");
+});
+
+it("validates the created draft response before using it", () => {
+  const draft = {
+    id: 42,
+    tag_name: "v2026.12.1",
+    draft: true,
+    body: "notes\n<!-- dopusk-release-run=123 sha=abc -->\n",
+    upload_url: "https://uploads.github.com/repos/example/project/releases/42/assets{?name,label}",
+  };
+  expect(parseCreatedDraft(JSON.stringify(draft), "v2026.12.1")).toEqual(draft);
+  expect(() => parseCreatedDraft(JSON.stringify({ ...draft, draft: false }), "v2026.12.1")).toThrow(
+    "Invalid created draft response",
+  );
+  expect(() =>
+    parseCreatedDraft(JSON.stringify({ ...draft, tag_name: "v2026.12.2" }), "v2026.12.1"),
+  ).toThrow("Invalid created draft response");
+  expect(() => parseCreatedDraft(JSON.stringify({ ...draft, id: 0 }), "v2026.12.1")).toThrow(
+    "Invalid created draft response",
+  );
+  expect(() =>
+    parseCreatedDraft(JSON.stringify({ ...draft, upload_url: "http://example.com" }), "v2026.12.1"),
+  ).toThrow("Invalid release upload URL");
 });
