@@ -98,7 +98,7 @@ export const reason = {
     "ユーザーの接続上限の合計とmax_connectionsを確認し、予約した接続を解放するかconnLimitを下げてから再試行してください",
   "reason.connector.yandex_mdb_iam_subject_missing": "IAMサブジェクトIDがありません",
   "reason.connector.yandex_mdb_iam_subject_missing.action":
-    "サインインシステムで対象者のIAMサブジェクトIDを設定し（フェデレーションを使う場合は対象者のアカウントを有効にし）、スナップショットを更新してから再試行してください",
+    "サインインシステムで対象者のIAMサブジェクトIDを設定するか、フェデレーションを使う場合は代わりに対象者のアカウントを有効にし、スナップショットを更新してから再試行してください",
   "reason.connector.yandex_mdb_iam_subject_conflict": "IAMサブジェクトIDが競合しています",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "IAMサブジェクトIDの所有者とクラスターの同名ユーザーを確認し、古いアカウントを移行してから再試行してください",
