@@ -87,7 +87,7 @@ export const reason = {
     "检查各用户连接限额之和与 max_connections，释放预留连接或调低 connLimit，然后重试",
   "reason.connector.yandex_mdb_iam_subject_missing": "缺少 IAM 主体 ID",
   "reason.connector.yandex_mdb_iam_subject_missing.action":
-    "在登录系统中填写该人员的 IAM 主体 ID，刷新其快照，然后重试",
+    "在登录系统中填写该人员的 IAM 主体 ID（使用联合身份时则启用其账号），刷新该系统的快照，然后重试",
   "reason.connector.yandex_mdb_iam_subject_conflict": "IAM 主体 ID 冲突",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "核对 IAM 主体 ID 的归属以及集群中的同名用户，迁移旧账号，然后重试",
