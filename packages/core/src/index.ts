@@ -314,6 +314,7 @@ export {
 } from "./reconcile";
 export { snapshotGroupEnforceBlock } from "./reconcile/group-membership";
 export {
+  archiveRequest,
   autoCancelRequests,
   cancelRequest,
   cancelRequestItem,

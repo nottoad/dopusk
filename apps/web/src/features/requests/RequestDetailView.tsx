@@ -30,6 +30,7 @@ import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
 import {
+  archiveRequestMutationOptions,
   cancelRequestItemMutationOptions,
   cancelRequestMutationOptions,
   canRequestForOthers,
@@ -54,6 +55,7 @@ import { ItemStageTimeline } from "./ItemStageTimeline";
 import { buildItemStages } from "./itemStages";
 import {
   ApproveItemsDialog,
+  ArchiveRequestDialog,
   CancelItemDialog,
   CancelRequestDialog,
   CloseFailedItemDialog,
@@ -211,6 +213,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
     refetchIntervalInBackground: false,
   });
 
+  const archiveMutation = useMutation(archiveRequestMutationOptions());
   const cancelRequestMutation = useMutation(cancelRequestMutationOptions());
   const cancelItemMutation = useMutation(cancelRequestItemMutationOptions());
   const decideMutation = useMutation(decideRequestItemMutationOptions());
@@ -218,6 +221,8 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const closeGrantMutation = useMutation(closeGrantMutationOptions());
 
   const [cancelRequestOpen, setCancelRequestOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | undefined>();
   const [cancelRequestError, setCancelRequestError] = useState<string | undefined>(undefined);
   const [cancelItemTarget, setCancelItemTarget] = useState<RequestItemDetail | null>(null);
   const [cancelItemError, setCancelItemError] = useState<string | undefined>(undefined);
@@ -272,7 +277,19 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
       { id: requestId, body: comment ? { comment } : {} },
       {
         onSuccess: (updated) => {
-          queryClient.setQueryData(requestKeys.detail(requestId), updated);
+          queryClient.setQueryData<RequestDetail>(requestKeys.detail(requestId), (current) =>
+            current
+              ? {
+                  ...updated,
+                  items: updated.items.map((item) => ({
+                    ...item,
+                    timeline:
+                      current.items.find((previous) => previous.id === item.id)?.timeline ??
+                      item.timeline,
+                  })),
+                }
+              : updated,
+          );
           invalidateRequestQueries();
           setCancelRequestOpen(false);
           toast.showSuccess(
@@ -291,6 +308,30 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
             invalidateRequestQueries();
           }
           setCancelRequestError(display.description);
+        },
+      },
+    );
+  };
+
+  const handleArchive = (comment: string) => {
+    setArchiveError(undefined);
+    archiveMutation.mutate(
+      { id: requestId, body: { comment } },
+      {
+        onSuccess: (updated) => {
+          queryClient.setQueryData<RequestDetail>(requestKeys.detail(requestId), (current) =>
+            current
+              ? { ...current, archivedAt: updated.archivedAt, canArchive: updated.canArchive }
+              : updated,
+          );
+          invalidateRequestQueries();
+          void queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
+          setArchiveOpen(false);
+          toast.showSuccess(t("requests.archiveSuccess"));
+        },
+        onError: (error) => {
+          setArchiveError(getErrorDisplay(error, locale).description);
+          invalidateRequestQueries();
         },
       },
     );
@@ -706,7 +747,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const isReadOnlyViewer = !isRequester && !isRecipient && !isApprover && !isAdmin;
   const canRequestAgain =
     !isReadOnlyViewer && detail.kind === "access" && detail.items.length > 0 && !isLevelChange;
-  const showHeaderActions = detail.canCancel || canRequestAgain;
+  const showHeaderActions = detail.canCancel || detail.canArchive || canRequestAgain;
 
   const requestAgainIds = detail.items.map((item) => item.entitlement.id).join(",");
   const requestAgainLabel = canRequestForOthers(effectiveSettings, me)
@@ -827,6 +868,11 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         actions={
           showHeaderActions ? (
             <div className="acts d-only">
+              {detail.canArchive ? (
+                <Button variant="secondary" size="sm" onClick={() => setArchiveOpen(true)}>
+                  {t("requests.archiveRequest")}
+                </Button>
+              ) : null}
               {detail.canCancel ? (
                 <Button
                   variant="danger"
@@ -1398,6 +1444,12 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                   </div>
                 ) : null}
                 <div>
+                  {detail.archivedAt ? (
+                    <>
+                      <dt>{t("requests.archivedRequests")}</dt>
+                      <dd>{formatDateTime(detail.archivedAt, locale)}</dd>
+                    </>
+                  ) : null}
                   <dt>{t("requests.aboutVisibleTo")}</dt>
                   <dd className="sm mu">
                     {effectiveSettings?.requestVisibility === "participants"
@@ -1414,6 +1466,11 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
 
       {showHeaderActions ? (
         <div className="m-bar">
+          {detail.canArchive ? (
+            <Button variant="secondary" size="sm" onClick={() => setArchiveOpen(true)}>
+              {t("requests.archiveRequest")}
+            </Button>
+          ) : null}
           {detail.canCancel && canRequestAgain ? (
             <>
               <PopoverMenu
@@ -1448,14 +1505,21 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
             >
               {t("requests.cancelRequest")}
             </Button>
-          ) : (
+          ) : canRequestAgain ? (
             <CatalogCartLink itemIds={requestAgainIds} className="btn s flex-1">
               {requestAgainLabel}
             </CatalogCartLink>
-          )}
+          ) : null}
         </div>
       ) : null}
 
+      <ArchiveRequestDialog
+        open={archiveOpen}
+        onOpenChange={setArchiveOpen}
+        busy={archiveMutation.isPending}
+        error={archiveError}
+        onConfirm={handleArchive}
+      />
       <CancelRequestDialog
         open={cancelRequestOpen}
         onOpenChange={setCancelRequestOpen}

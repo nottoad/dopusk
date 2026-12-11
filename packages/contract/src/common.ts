@@ -1,7 +1,13 @@
+/// <reference lib="es2024.string" />
+
 import { SUPPORTED_LOCALES } from "@dopusk/i18n";
 import { z } from "zod";
 
 const MAX_RESOURCE_LINK_LENGTH = 2048;
+
+export const pgTextSchema = z
+  .string()
+  .refine((value) => value.isWellFormed() && !value.includes("\0"), "Invalid PostgreSQL text");
 
 export function parseResourceLink(value: string): URL | undefined {
   if (
@@ -64,8 +70,11 @@ export const REJECTION_REASONS = [
   "own_request",
   "own_role",
   "last_admin",
+  "last_group_owner",
   "own_account",
   "author_only",
+  "archive_not_allowed",
+  "not_archivable",
   "already_decided",
   "stale_revision",
   "visibility",
@@ -346,6 +355,7 @@ export const revokeReasonSchema = z.enum(["expired", "manual", "given_up", "offb
 export type RevokeReason = z.infer<typeof revokeReasonSchema>;
 
 export const connectorErrorReasonSchema = z.enum([
+  "last_group_owner",
   "account_missing",
   "group_missing",
   "role_missing",

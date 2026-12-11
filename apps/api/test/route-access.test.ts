@@ -39,6 +39,7 @@ const CALLER_ACCESS: Record<string, RouteAccess> = {
   visibility: "visibility",
   "all (mine); others per request visibility": "request_visibility",
   "request visibility (participant and admin always)": "request_visibility",
+  "author, beneficiary, admin": "request_visibility",
   "admin, owner": "owner_or_admin",
   "owner, admin": "owner_or_admin",
   admin: "admin",
@@ -750,7 +751,9 @@ describe("Route access matrix over the contract", () => {
     const addRequest = async (
       key: string,
       author: string,
-      items: Array<[itemKey: string, entitlement: string, status?: "pending" | "approved"]>,
+      items: Array<
+        [itemKey: string, entitlement: string, status?: "pending" | "approved" | "failed"]
+      >,
       opts: { kind?: "access" | "onboarding" | "offboarding"; status?: "pending" | "failed" } = {},
     ) => {
       const req = await db
@@ -783,6 +786,12 @@ describe("Route access matrix over the contract", () => {
     await addRequest("reqEmp", "employee", [["itemEmp", "entOwn"]]);
     await addRequest("reqEmpCancel", "employee", [["itemEmpCancel", "entForeign"]]);
     await addRequest("reqEmpItemCancel", "employee", [["itemEmpItemCancel", "entForeign"]]);
+    await addRequest("reqEmpArchive", "employee", [["itemEmpArchive", "entOwn", "failed"]], {
+      status: "failed",
+    });
+    await addRequest("reqAdminArchive", "other", [["itemAdminArchive", "entOwn", "failed"]], {
+      status: "failed",
+    });
     await addRequest("reqOther", "other", [
       ["itemOtherOwn", "entOwn"],
       ["itemOtherForeign", "entForeign"],
@@ -1281,6 +1290,29 @@ describe("Route access matrix over the contract", () => {
         employee: [{ kind: "mine", path: `/api/requests/${id("reqEmpCancel")}/cancel`, body: {} }],
         owner: [{ kind: "foreign", path: `/api/requests/${id("reqEmp")}/cancel`, body: {} }],
         admin: [{ kind: "foreign", path: `/api/requests/${id("reqEmp")}/cancel`, body: {} }],
+      },
+      "requests.archive": {
+        employee: [
+          {
+            kind: "mine",
+            path: `/api/requests/${id("reqEmpArchive")}/archive`,
+            body: { comment: "Done" },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/requests/${id("reqEmpArchive")}/archive`,
+            body: { comment: "Done" },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/requests/${id("reqAdminArchive")}/archive`,
+            body: { comment: "Done" },
+          },
+        ],
       },
       "requestItems.cancel": {
         employee: [

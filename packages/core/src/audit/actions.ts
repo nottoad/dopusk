@@ -37,6 +37,7 @@ const AUDIT_REASON_CODES = [
   "role_missing",
   "level_not_allowed",
   "system_denied",
+  "last_group_owner",
   "protected_account",
   "unmanaged_access",
   "email_missing",

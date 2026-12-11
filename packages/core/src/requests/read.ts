@@ -30,7 +30,9 @@ import { getSettings } from "../settings";
 import {
   type Caller,
   callerOf,
+  isArchivableRequest,
   loadRequestRow,
+  mayArchiveRequest,
   PERSON_COLUMNS,
   type PersonSummaryRow,
   type RequestRow,
@@ -279,6 +281,11 @@ export async function buildRequestDetail(
     status: request.status as RequestStatus,
     createdAt: request.created_at.toISOString(),
     ...(request.closed_at !== null ? { closedAt: request.closed_at.toISOString() } : {}),
+    ...(request.archived_at !== null ? { archivedAt: request.archived_at.toISOString() } : {}),
+    canArchive:
+      identitySystemCode !== undefined &&
+      mayArchiveRequest(request, caller) &&
+      (await isArchivableRequest(db, request, identitySystemCode)),
     ...(accountStep !== undefined ? { accountStep } : {}),
     canCancel:
       isAuthor &&
@@ -470,7 +477,10 @@ export async function listRequests(
   const limit = pageLimit(query.limit);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
 
-  let builder = db.selectFrom("request").selectAll();
+  let builder = db
+    .selectFrom("request")
+    .selectAll()
+    .where("request.archived_at", query.archive === "archived" ? "is not" : "is", null);
   if (query.scope !== "all") {
     builder = builder.where((eb) =>
       eb.or([eb("request.author_id", "=", pid), eb("request.beneficiary_id", "=", pid)]),
@@ -603,6 +613,7 @@ export async function listRequests(
         status: row.status as RequestStatus,
         createdAt: row.created_at.toISOString(),
         ...(row.closed_at !== null ? { closedAt: row.closed_at.toISOString() } : {}),
+        ...(row.archived_at !== null ? { archivedAt: row.archived_at.toISOString() } : {}),
       };
     }),
     nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,

@@ -347,6 +347,7 @@ export interface ReconcileRun {
 }
 
 export interface Request {
+  archived_at: Timestamp | null;
   author_id: Int8;
   beneficiary_id: Int8;
   closed_at: Timestamp | null;

@@ -157,6 +157,41 @@ export function CancelRequestDialog({
   );
 }
 
+export function ArchiveRequestDialog({
+  open,
+  onOpenChange,
+  busy,
+  error,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  busy: boolean;
+  error?: string;
+  onConfirm: (comment: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <CommentActionDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("requests.archiveRequest")}
+      description={t("requests.archiveDescription")}
+      fieldId="archive-request-comment"
+      label={t("requests.archiveComment")}
+      hint={t("requests.archiveCommentRequired")}
+      confirmLabel={t("requests.archiveRequest")}
+      cancelLabel={t("common.keep")}
+      busyLabel={t("common.sending")}
+      busy={busy}
+      intent="default"
+      serverError={error}
+      minLength={1}
+      onSubmitComment={(comment) => onConfirm(comment ?? "")}
+    />
+  );
+}
+
 export function CancelItemDialog({
   item,
   onOpenChange,

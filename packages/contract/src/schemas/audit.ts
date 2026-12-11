@@ -13,6 +13,7 @@ import {
 export const AUDIT_ACTION = {
   REQUEST_SENT: "request.sent",
   REQUEST_CANCELLED: "request.cancelled",
+  REQUEST_ARCHIVED: "request.archived",
   REQUEST_ITEM_CANCELLED: "request_item.cancelled",
   REQUEST_AUTO_CANCELLED: "request.auto_cancelled",
   DECISION_RECORDED: "request_item.decided",
@@ -83,6 +84,7 @@ export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
 export const AUDIT_ACTIONS = [
   AUDIT_ACTION.REQUEST_SENT,
   AUDIT_ACTION.REQUEST_CANCELLED,
+  AUDIT_ACTION.REQUEST_ARCHIVED,
   AUDIT_ACTION.REQUEST_ITEM_CANCELLED,
   AUDIT_ACTION.REQUEST_AUTO_CANCELLED,
   AUDIT_ACTION.DECISION_RECORDED,

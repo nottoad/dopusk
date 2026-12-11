@@ -13,6 +13,7 @@ import {
 } from "../extension";
 import type { OutboxService } from "../outbox";
 import { grantChangeAuthority, submitGrantChange } from "./change";
+import { assertKeepsGitLabGroupOwner } from "./gitlab-owner";
 import { normalizeGrantId } from "./service";
 import { cancelUndeliveredItems } from "./undelivered";
 
@@ -155,6 +156,8 @@ async function revokeGrantOnce(
           reason: "grant_not_active",
         });
       }
+
+      await assertKeepsGitLabGroupOwner(trx, grant);
 
       if (peerApproval) {
         const { result, audit } = await submitGrantChange(

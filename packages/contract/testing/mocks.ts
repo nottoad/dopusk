@@ -948,6 +948,20 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       });
     }),
 
+    "requests.archive": http.post(url("requests.archive"), ({ params }) => {
+      const err = maybeScenarioError("requests.archive");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({
+          id: parsePositiveParam(params.id, 214),
+          status: "failed",
+          canCancel: false,
+          canArchive: false,
+          archivedAt: "2026-11-27T12:30:00Z",
+        }),
+      );
+    }),
+
     "requests.cancel": http.post(url("requests.cancel"), ({ params }) => {
       const err = maybeScenarioError("requests.cancel");
       if (err) return err;

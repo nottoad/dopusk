@@ -159,6 +159,7 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "requests.list": { status: 200, schema: requestsListResponseSchema },
   "requests.get": { status: 200, schema: requestDetailSchema },
   "requests.cancel": { status: 200, schema: requestDetailSchema },
+  "requests.archive": { status: 200, schema: requestDetailSchema },
   "requestItems.cancel": { status: 200, schema: requestItemDetailSchema },
   "approvals.list": { status: 200, schema: approvalsListResponseSchema },
   "approvals.decided": { status: 200, schema: approvalsDecidedResponseSchema },

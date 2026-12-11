@@ -284,9 +284,11 @@ import {
 import {
   type ApprovalsDecidedResponse,
   type ApprovalsListResponse,
+  type ArchiveRequestBody,
   approvalsDecidedResponseSchema,
   approvalsListQuerySchema,
   approvalsListResponseSchema,
+  archiveRequestBodySchema,
   type CancelCommentBody,
   type CreateRequestBody,
   cancelCommentBodySchema,
@@ -534,6 +536,10 @@ export interface ContractHandlers {
   "requests.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, RequestDetail>;
   "requests.cancel": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: CancelCommentBody },
+    RequestDetail
+  >;
+  "requests.archive": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: ArchiveRequestBody },
     RequestDetail
   >;
   "requestItems.cancel": RouteHandler<
@@ -1249,6 +1255,16 @@ function registerRoutes(
       {
         params: requestIdParamsSchema,
         body: cancelCommentBodySchema,
+        response: withErrors(200, requestDetailSchema),
+      },
+    )
+    .post(
+      "/requests/:id/archive",
+      ({ request, headers, params, body }) =>
+        getHandler("requests.archive")({ request, headers, params, body }),
+      {
+        params: requestIdParamsSchema,
+        body: archiveRequestBodySchema,
         response: withErrors(200, requestDetailSchema),
       },
     )

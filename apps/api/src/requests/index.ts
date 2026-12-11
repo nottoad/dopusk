@@ -3,6 +3,7 @@ import type { ContractHandlers } from "@dopusk/contract";
 import {
   type Actor,
   AppError,
+  archiveRequest,
   type Clock,
   cancelRequest,
   cancelRequestItem,
@@ -30,6 +31,7 @@ export interface RequestHandlersDeps {
 export type RequestHandlerKeys =
   | "requestItems.cancel"
   | "requests.cancel"
+  | "requests.archive"
   | "requests.create"
   | "requests.get"
   | "requests.list";
@@ -60,6 +62,15 @@ export function createRequestHandlers(
   };
 
   return {
+    "requests.archive": async ({ request, params, body }) => {
+      const actor = await deps.resolveRequestActor(request);
+      return archiveRequest(deps.db, actor, params.id, body, {
+        clock: deps.clock,
+        correlationId: getAuditCorrelationId(),
+        secretValues: deps.secretValues,
+        identitySystemCode: deps.config.auth.identitySystem,
+      });
+    },
     "requests.create": async ({ request, body }) => {
       const actor = await deps.resolveRequestActor(request);
       return createRequest(deps.db, actor, body, await mutationOptions());

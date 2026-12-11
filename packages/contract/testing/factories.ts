@@ -446,6 +446,7 @@ export function createRequestDetail(overrides: Partial<RequestDetail> = {}): Req
     status: "pending",
     createdAt: "2026-11-27T12:30:00Z",
     canCancel: true,
+    canArchive: false,
     items: [createRequestItemDetail()],
     ...overrides,
   };

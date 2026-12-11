@@ -105,6 +105,7 @@ export const audit = {
   "audit.object.numberPrefix": "#{id}",
   "audit.action.requestSent": "申請を送信",
   "audit.action.requestCancelled": "申請をキャンセル",
+  "audit.action.requestArchived": "申請をアーカイブ",
   "audit.action.requestItemCancelled": "項目をキャンセル",
   "audit.action.requestAutoCancelled": "申請を自動でキャンセル",
   "audit.action.decisionRecorded": "決定を記録",
