@@ -54,6 +54,9 @@ systems:
       # Users must not be able to edit it, see docs/INSTALL.md.
       # personAttributes:
       #   yandexIamSubjectId: iamSubjectId
+      #   # Required when a yandex_mdb system sets auth.federationId: the user attribute that holds the
+      #   # federation NameID (the Keycloak user ID).
+      #   federationNameId: yandexFederationNameId
     secrets:
       clientSecretEnv: DOPUSK_KEYCLOAK_CLIENT_SECRET
     # Day the secrets expire: dopusk warns 30 and 7 days before it.
