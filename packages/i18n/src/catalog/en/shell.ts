@@ -29,6 +29,7 @@ export const shell = {
   "shell.projectLinkAria": "Star dopusk on GitHub (opens in a new tab)",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "My sessions",
+  "shell.agentKeys.title": "Agent keys",
   "shell.sessions.current": "This session",
   "shell.sessions.ended": "Session ended",
   "shell.sessions.end": "End",

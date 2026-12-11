@@ -47,6 +47,7 @@ import {
   catalogListQueryOptions,
   meKeys,
   meQueryOptions,
+  myServiceIdentitiesQueryOptions,
   peopleListQueryOptions,
   recertificationTasksQueryOptions,
   setupStateQueryOptions,
@@ -57,6 +58,7 @@ import {
 import { useRequestDraftCount } from "../catalog/draftStore";
 import { DemoBanner } from "../demo/DemoBanner";
 import { canLinkToEntity } from "../links";
+import { MyAgentCredentialsPanel } from "../sessions/MyAgentCredentialsPanel";
 import { MySessionsPanel } from "../sessions/MySessionsPanel";
 import { UsageStatisticsNotice } from "../settings/UsageStatisticsNotice";
 import {
@@ -240,12 +242,22 @@ export function AppShell({ productName, children }: AppShellProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const sessionsOpen = useRouterState({
-    select: (state) => new URLSearchParams(state.location.searchStr).get("panel") === "sessions",
+  const activePanel = useRouterState({
+    select: (state) => new URLSearchParams(state.location.searchStr).get("panel"),
   });
+  const sessionsOpen = activePanel === "sessions";
+  const agentCredentialsOpen = activePanel === "agent-credentials";
 
   const meQuery = useQuery(meQueryOptions());
   const me: MeResponse | undefined = meQuery.data;
+  const effectiveSettingsQuery = useEffectiveSettings();
+  const myServiceIdentitiesQuery = useQuery({
+    ...myServiceIdentitiesQueryOptions(),
+    enabled: Boolean(me),
+  });
+  const showServiceIdentities =
+    effectiveSettingsQuery.data?.serviceIdentitiesEnabled === true ||
+    (myServiceIdentitiesQuery.data?.items.length ?? 0) > 0;
 
   const canSeeApprovals = me ? isOwnerOrAdmin(me) : false;
   const approvalsQuery = useQuery({
@@ -477,6 +489,7 @@ export function AppShell({ productName, children }: AppShellProps) {
             recertificationEnabled,
             hasRecertificationTasks,
             recertificationPendingCount,
+            showServiceIdentities,
           })
         : [],
     [
@@ -486,6 +499,7 @@ export function AppShell({ productName, children }: AppShellProps) {
       recertificationEnabled,
       hasRecertificationTasks,
       recertificationPendingCount,
+      showServiceIdentities,
     ],
   );
 
@@ -536,9 +550,30 @@ export function AppShell({ productName, children }: AppShellProps) {
     }
   };
 
+  const setSidePanel = (panel: "sessions" | "agent-credentials" | null) => {
+    setDrawerOpen(false);
+    const location = router.state.location;
+    const search = new URLSearchParams(location.searchStr);
+    if (panel) search.set("panel", panel);
+    else search.delete("panel");
+    const query = search.toString();
+    router.history.push(
+      `${location.pathname}${query ? `?${query}` : ""}${location.hash ? `#${location.hash}` : ""}`,
+    );
+  };
+
   const userMenuItems = [
     ...(profileHref ? [{ id: "profile", label: t("shell.myProfile"), onSelect: openProfile }] : []),
-    { id: "sessions", label: t("shell.sessions.title"), onSelect: () => setSessionsOpen(true) },
+    {
+      id: "sessions",
+      label: t("shell.sessions.title"),
+      onSelect: () => setSidePanel("sessions"),
+    },
+    {
+      id: "agent-credentials",
+      label: t("shell.agentKeys.title"),
+      onSelect: () => setSidePanel("agent-credentials"),
+    },
     {
       id: "sign-out",
       label: t("shell.signOut"),
@@ -546,18 +581,6 @@ export function AppShell({ productName, children }: AppShellProps) {
       onSelect: handleSignOut,
     },
   ];
-
-  const setSessionsOpen = (open: boolean) => {
-    setDrawerOpen(false);
-    const location = router.state.location;
-    const search = new URLSearchParams(location.searchStr);
-    if (open) search.set("panel", "sessions");
-    else search.delete("panel");
-    const query = search.toString();
-    router.history.push(
-      `${location.pathname}${query ? `?${query}` : ""}${location.hash ? `#${location.hash}` : ""}`,
-    );
-  };
 
   const renderSideFoot = (languageControl: ReactNode) => (
     <>
@@ -787,8 +810,15 @@ export function AppShell({ productName, children }: AppShellProps) {
                   {t("shell.myProfile")}
                 </Button>
               ) : null}
-              <Button variant="secondary" size="md" onClick={() => setSessionsOpen(true)}>
+              <Button variant="secondary" size="md" onClick={() => setSidePanel("sessions")}>
                 {t("shell.sessions.title")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => setSidePanel("agent-credentials")}
+              >
+                {t("shell.agentKeys.title")}
               </Button>
               <Button variant="secondary" size="md" onClick={handleSignOut}>
                 <LogOutIcon />
@@ -805,7 +835,8 @@ export function AppShell({ productName, children }: AppShellProps) {
         </nav>
       </SlideDrawer>
 
-      <MySessionsPanel open={sessionsOpen} onClose={() => setSessionsOpen(false)} />
+      <MySessionsPanel open={sessionsOpen} onClose={() => setSidePanel(null)} />
+      <MyAgentCredentialsPanel open={agentCredentialsOpen} onClose={() => setSidePanel(null)} />
 
       <SearchModal
         open={mobileSearchOpen}

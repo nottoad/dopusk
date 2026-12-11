@@ -20,6 +20,7 @@ import { peopleImportHandlers } from "./peopleImportHandlers";
 import { createRecertificationMockHandlers } from "./recertification";
 import { requestsDevHandlers, saveCreatedRequest } from "./requestsHandlers";
 import { createResourceCardDevHandlers } from "./resourceCardHandlers";
+import { createServiceIdentitiesMockHandlers } from "./serviceIdentities";
 import { sessionDevHandlers } from "./sessionHandlers";
 import { setupDevHandlers } from "./setup";
 import { sshCaAccess, sshHistoryFilterAccess } from "./sshHandlers";
@@ -45,6 +46,7 @@ const handlers = [
   ...applicationsMock.handlers,
   ...adminDevHandlers,
   ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
+  ...createServiceIdentitiesMockHandlers(),
   ...devPeopleHandlers,
   ...peopleImportHandlers,
   ...createCatalogMockHandlers(

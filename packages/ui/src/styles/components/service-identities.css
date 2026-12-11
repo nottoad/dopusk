@@ -1,0 +1,44 @@
+@layer components {
+  .tbl.people-directory-table td.people-col-owner > .cell-cut {
+    max-inline-size: var(--size-220);
+  }
+
+  .tbl.service-identities-table td.si-col-login > .cell-cut {
+    max-inline-size: var(--size-200);
+  }
+
+  .tbl.service-identities-table td.si-col-purpose > .cell-cut {
+    max-inline-size: var(--size-320);
+  }
+
+  .agent-token-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-8);
+    padding: var(--size-12);
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+  }
+
+  .agent-token-value {
+    font-family: var(--fm);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    word-break: break-all;
+    user-select: all;
+  }
+
+  .agent-scopes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4);
+  }
+
+  @variant app-mobile {
+    .tbl.people-directory-table td.people-col-owner > .cell-cut,
+    .tbl.service-identities-table td.si-col-login > .cell-cut,
+    .tbl.service-identities-table td.si-col-purpose > .cell-cut {
+      max-inline-size: none;
+    }
+  }
+}

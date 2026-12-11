@@ -63,6 +63,10 @@ import {
   summarizeOffboarding,
 } from "../offboarding";
 import { accessLevelLabel } from "../request-form/accessLevel";
+import {
+  ChangeServiceIdentityOwnerDialog,
+  RetireServiceIdentityDialog,
+} from "../service-identities";
 import { PersonSignInMethodsPanel } from "../sessions/PersonSignInMethodsPanel";
 import {
   BlockErrorState,
@@ -955,6 +959,8 @@ export function PersonCardView({
   const setMergeOpen = onMergeOpenChange ?? setLocalMergeOpen;
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [offboardOpen, setOffboardOpen] = useState(false);
+  const [retireServiceOpen, setRetireServiceOpen] = useState(false);
+  const [changeOwnerOpen, setChangeOwnerOpen] = useState(false);
   const meQuery = useQuery(meQueryOptions());
   const isAdminUser = meQuery.data?.role === "admin";
   const settingsQuery = useQuery(effectiveSettingsQueryOptions());
@@ -1040,9 +1046,19 @@ export function PersonCardView({
   const isAdmin = meQuery.data?.role === "admin";
   const isOwnPage = meQuery.data?.person.id === person.id;
   const isMerged = Boolean(person.mergedInto);
+  const isServiceIdentity = person.kind === "service";
+  const isServiceIdentityOwner = isServiceIdentity && person.owner?.id === meQuery.data?.person.id;
+  const canRetireServiceIdentity =
+    isServiceIdentity &&
+    person.status === "active" &&
+    !isMerged &&
+    (isAdmin || isServiceIdentityOwner);
+  const canChangeServiceOwner =
+    isServiceIdentity && person.status === "active" && !isMerged && isAdmin && !card.authUser;
   const canMergePerson =
     isAdmin &&
     !isOwnPage &&
+    !(isServiceIdentity && person.owner) &&
     person.status !== "disabled" &&
     !isMerged &&
     !card.offboarding &&
@@ -1061,7 +1077,7 @@ export function PersonCardView({
   const canRequestForPerson =
     person.status !== "disabled" &&
     !isMerged &&
-    (isOwnPage || canRequestForOthers(settingsQuery.data, meQuery.data));
+    (isOwnPage || isServiceIdentityOwner || canRequestForOthers(settingsQuery.data, meQuery.data));
 
   const offboardingSummary = card.offboarding ? summarizeOffboarding(card.offboarding) : null;
   const showSummary = card.accessVisible && activeGrants.length > 0;
@@ -1130,7 +1146,10 @@ export function PersonCardView({
   const activeTab: PersonTab = tab;
   const showAdminActionSlot = isAdmin && !isMerged;
   const headerActions =
-    showAdminActionSlot || canRequestForPerson ? (
+    showAdminActionSlot ||
+    canChangeServiceOwner ||
+    canRetireServiceIdentity ||
+    canRequestForPerson ? (
       <>
         {showAdminActionSlot ? (
           <PersonAdminActions
@@ -1144,6 +1163,18 @@ export function PersonCardView({
             onOpenOffboardingTab={() => onTabChange("offboarding")}
             showProgressShortcut={activeTab !== "offboarding"}
           />
+        ) : null}
+        {canChangeServiceOwner ? (
+          <Button variant="secondary" size="sm" onClick={() => setChangeOwnerOpen(true)}>
+            {person.owner
+              ? t("serviceIdentities.owner.changeAction")
+              : t("serviceIdentities.owner.assignAction")}
+          </Button>
+        ) : null}
+        {canRetireServiceIdentity ? (
+          <Button variant="danger" size="sm" onClick={() => setRetireServiceOpen(true)}>
+            {t("serviceIdentities.retire.action")}
+          </Button>
         ) : null}
         {canRequestForPerson ? (
           <SpaHrefLink
@@ -1209,6 +1240,12 @@ export function PersonCardView({
             {isMerged ? <Tag>{t("people.mergedTag")}</Tag> : null}
             <span>{t(getPersonKindLabelKey(person.kind))}</span>
             <span className="mono">{person.login}</span>
+            {isServiceIdentity && person.owner ? (
+              <span>
+                {t("people.sidebar.owner")}:{" "}
+                <PersonLink person={person.owner} viewer={viewer} variant="inline" />
+              </span>
+            ) : null}
             {departmentRole ? <span>{departmentRole}</span> : null}
             {isOwnPage ? <Link to="/access">{t("nav.myAccess")}</Link> : null}
           </>
@@ -1332,6 +1369,66 @@ export function PersonCardView({
               ) : null}
 
               {isAdmin ? <VpnDevicesPanel personId={person.id} readOnly={isMerged} /> : null}
+
+              {!isServiceIdentity &&
+              card.serviceIdentities !== undefined &&
+              (card.serviceIdentities.length > 0 ||
+                (isOwnPage && settingsQuery.data?.serviceIdentitiesEnabled === true)) ? (
+                <Panel>
+                  <PanelHeader
+                    title={t("people.serviceIdentities.title")}
+                    actions={
+                      isOwnPage ? (
+                        <Link to="/service-identities" className="btn t">
+                          {t("people.serviceIdentities.manageLink")}
+                        </Link>
+                      ) : undefined
+                    }
+                  />
+                  <PanelBody>
+                    {card.serviceIdentities.length === 0 ? (
+                      <EmptyState
+                        variant="inline"
+                        title={t("people.serviceIdentities.emptyTitle")}
+                        description={t("people.serviceIdentities.emptyBody")}
+                      />
+                    ) : (
+                      card.serviceIdentities.map((si) => {
+                        const siActive = si.status === "active";
+                        return (
+                          <div key={si.id} className="li items-start">
+                            <Avatar seed={si.login} kind="service" size={24} label={si.fullName} />
+                            <div className="col flex-fill min-w-0 gap-ui-4">
+                              <div className="row gap-ui-8 flex-wrap">
+                                <SpaHrefLink
+                                  href={`/people/${si.id}`}
+                                  className="b cut"
+                                  title={si.fullName}
+                                >
+                                  {si.fullName}
+                                </SpaHrefLink>
+                                <span className="sm mu mono cut" title={si.login}>
+                                  {si.login}
+                                </span>
+                              </div>
+                              {si.purpose ? <span className="sm mu">{si.purpose}</span> : null}
+                            </div>
+                            <StatusBadge
+                              label={
+                                siActive
+                                  ? t("serviceIdentities.statusActive")
+                                  : t("serviceIdentities.statusRetired")
+                              }
+                              tone={siActive ? "default" : "muted"}
+                              shape={siActive ? "check" : "cross"}
+                            />
+                          </div>
+                        );
+                      })
+                    )}
+                  </PanelBody>
+                </Panel>
+              ) : null}
 
               <Panel>
                 <PanelHeader
@@ -1542,14 +1639,36 @@ export function PersonCardView({
                     />
                   </dd>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="sm mu">{t("people.colDepartment")}</dt>
-                  <dd className="m-0">{person.team ?? "\u2014"}</dd>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="sm mu">{t("people.colTitle")}</dt>
-                  <dd className="m-0">{person.title ?? "\u2014"}</dd>
-                </div>
+                {isServiceIdentity ? (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      <dt className="sm mu">{t("people.sidebar.owner")}</dt>
+                      <dd className="m-0">
+                        {person.owner ? (
+                          <PersonLink person={person.owner} viewer={viewer} variant="inline" />
+                        ) : (
+                          "\u2014"
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <dt className="sm mu">{t("people.sidebar.purpose")}</dt>
+                      <dd className="m-0">{person.purpose ?? "\u2014"}</dd>
+                    </div>
+                  </>
+                ) : null}
+                {!isServiceIdentity || person.team ? (
+                  <div className="flex flex-col gap-1">
+                    <dt className="sm mu">{t("people.colDepartment")}</dt>
+                    <dd className="m-0">{person.team ?? "\u2014"}</dd>
+                  </div>
+                ) : null}
+                {!isServiceIdentity || person.title ? (
+                  <div className="flex flex-col gap-1">
+                    <dt className="sm mu">{t("people.colTitle")}</dt>
+                    <dd className="m-0">{person.title ?? "\u2014"}</dd>
+                  </div>
+                ) : null}
                 {isAdmin && person.email ? (
                   <div className="flex flex-col gap-1">
                     <dt className="sm mu">{t("people.colEmail")}</dt>
@@ -1588,6 +1707,23 @@ export function PersonCardView({
           grant={levelTarget}
           person={person}
           onClose={() => setLevelTarget(null)}
+        />
+      ) : null}
+
+      {canRetireServiceIdentity ? (
+        <RetireServiceIdentityDialog
+          open={retireServiceOpen}
+          target={{ id: person.id, fullName: person.fullName, login: person.login }}
+          scope={isAdmin ? "admin" : "me"}
+          onOpenChange={setRetireServiceOpen}
+        />
+      ) : null}
+
+      {canChangeServiceOwner ? (
+        <ChangeServiceIdentityOwnerDialog
+          open={changeOwnerOpen}
+          serviceIdentity={{ id: person.id, fullName: person.fullName, owner: person.owner }}
+          onOpenChange={setChangeOwnerOpen}
         />
       ) : null}
 

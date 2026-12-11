@@ -9,6 +9,7 @@ export * from "./panelSystems";
 export * from "./people";
 export * from "./recertification";
 export * from "./requests";
+export * from "./serviceIdentities";
 export * from "./settings";
 export * from "./setup";
 export * from "./systems";

@@ -26,6 +26,7 @@ export const shell = {
   "shell.projectLinkAria": "在 GitHub 上为 dopusk 点亮 Star（在新标签页中打开）",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "我的会话",
+  "shell.agentKeys.title": "智能体密钥",
   "shell.sessions.current": "当前会话",
   "shell.sessions.ended": "会话已终止",
   "shell.sessions.end": "终止",

@@ -1,4 +1,5 @@
 import {
+  type CreateAgentCredentialBody,
   connectSignInMethodResponseSchema,
   type RedeemLoginLinkBody,
   type RedeemLoginLinkResponse,
@@ -17,7 +18,29 @@ export const meKeys = {
   all: ["me"] as const,
   sessions: ["me", "sessions"] as const,
   signInMethods: ["me", "signInMethods"] as const,
+  agentCredentials: ["me", "agentCredentials"] as const,
 };
+
+export function myAgentCredentialsQueryOptions() {
+  return queryOptions({
+    queryKey: meKeys.agentCredentials,
+    queryFn: async () => unwrapEden(await api.api.me["agent-credentials"].get()),
+  });
+}
+
+export function createAgentCredentialMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (body: CreateAgentCredentialBody) =>
+      unwrapEden(await api.api.me["agent-credentials"].post(body)),
+  });
+}
+
+export function revokeMyAgentCredentialMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (id: string) =>
+      unwrapEden(await api.api.me["agent-credentials"]({ id }).delete()),
+  });
+}
 
 export function mySessionsQueryOptions() {
   return queryOptions({

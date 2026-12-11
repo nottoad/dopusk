@@ -227,4 +227,11 @@ export const people = {
   "people.admin.merge.confirm": "メンバーを統合",
   "people.admin.merge.busy": "統合中…",
   "people.admin.merge.toast": "統合しました · {person} · 移動：{count}件",
+  "people.colOwner": "オーナー",
+  "people.sidebar.owner": "オーナー",
+  "people.sidebar.purpose": "用途",
+  "people.serviceIdentities.title": "サービスID",
+  "people.serviceIdentities.emptyTitle": "サービスIDはありません",
+  "people.serviceIdentities.emptyBody": "このメンバーが所有するサービスIDはありません。",
+  "people.serviceIdentities.manageLink": "管理",
 } as const;

@@ -41,6 +41,8 @@ export const effectiveSettingsResponseSchema = z.object({
   }),
   accessVisibility: accessVisibilitySchema,
   requestVisibility: requestVisibilitySchema,
+  serviceIdentitiesEnabled: z.boolean(),
+  agentsEnabled: z.boolean(),
 });
 export type EffectiveSettingsResponse = z.infer<typeof effectiveSettingsResponseSchema>;
 

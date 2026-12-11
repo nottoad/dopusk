@@ -229,4 +229,11 @@ export const people = {
   "people.admin.merge.confirm": "Объединить сотрудников",
   "people.admin.merge.busy": "Объединяем…",
   "people.admin.merge.toast": "Объединено\u00a0· {person}\u00a0· перенесено: {count}",
+  "people.colOwner": "Владелец",
+  "people.sidebar.owner": "Владелец",
+  "people.sidebar.purpose": "Назначение",
+  "people.serviceIdentities.title": "Служебные идентичности",
+  "people.serviceIdentities.emptyTitle": "Служебных идентичностей нет",
+  "people.serviceIdentities.emptyBody": "У\u00a0этого человека нет служебных идентичностей.",
+  "people.serviceIdentities.manageLink": "Управлять",
 } as const;

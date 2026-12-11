@@ -34078,6 +34078,55 @@
                               "status"
                             ],
                             "additionalProperties": false
+                          },
+                          "owner": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "employee",
+                                  "guest",
+                                  "legacy",
+                                  "service"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "active",
+                                  "disabled"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "team": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "fullName",
+                              "kind",
+                              "status"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -34286,6 +34335,55 @@
                                   "status"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "owner": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "login": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "fullName": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "employee",
+                                      "guest",
+                                      "legacy",
+                                      "service"
+                                    ]
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "pending",
+                                      "active",
+                                      "disabled"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "team": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "login",
+                                  "fullName",
+                                  "kind",
+                                  "status"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -34340,6 +34438,55 @@
                                 "type": "string"
                               },
                               "mergedInto": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "login": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "fullName": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "employee",
+                                      "guest",
+                                      "legacy",
+                                      "service"
+                                    ]
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "pending",
+                                      "active",
+                                      "disabled"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "team": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "login",
+                                  "fullName",
+                                  "kind",
+                                  "status"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "owner": {
                                 "type": "object",
                                 "properties": {
                                   "id": {
@@ -34699,6 +34846,55 @@
                         "status"
                       ],
                       "additionalProperties": false
+                    },
+                    "owner": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "login": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "fullName": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "employee",
+                            "guest",
+                            "legacy",
+                            "service"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "active",
+                            "disabled"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "team": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "login",
+                        "fullName",
+                        "kind",
+                        "status"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -34901,6 +35097,59 @@
                           ],
                           "additionalProperties": false
                         },
+                        "owner": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "login": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "fullName": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "employee",
+                                "guest",
+                                "legacy",
+                                "service"
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "active",
+                                "disabled"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "team": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "login",
+                            "fullName",
+                            "kind",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "purpose": {
+                          "type": "string",
+                          "minLength": 1
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time",
@@ -35011,6 +35260,106 @@
                           "code",
                           "name",
                           "mark"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "serviceIdentities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "login": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "fullName": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "active",
+                              "disabled"
+                            ]
+                          },
+                          "owner": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "employee",
+                                  "guest",
+                                  "legacy",
+                                  "service"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "active",
+                                  "disabled"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "team": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "fullName",
+                              "kind",
+                              "status"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "purpose": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "disabledAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "login",
+                          "fullName",
+                          "status",
+                          "createdAt"
                         ],
                         "additionalProperties": false
                       }
@@ -56032,6 +56381,12 @@
                         "all",
                         "participants"
                       ]
+                    },
+                    "serviceIdentitiesEnabled": {
+                      "type": "boolean"
+                    },
+                    "agentsEnabled": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -56039,7 +56394,9 @@
                     "justificationRequired",
                     "terms",
                     "accessVisibility",
-                    "requestVisibility"
+                    "requestVisibility",
+                    "serviceIdentitiesEnabled",
+                    "agentsEnabled"
                   ],
                   "additionalProperties": false
                 }

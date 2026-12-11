@@ -43,6 +43,7 @@ const KEPT_AS_EN = new Set<Key>([
   "onboarding.loginPlaceholder",
   "requests.quotedComment",
   "resourceCard.requests.numberPrefix",
+  "serviceIdentities.create.loginPlaceholder",
   "settings.approvals.one",
   "settings.registration.domains.placeholder",
   "settings.telemetry.report.deployment.compose",

@@ -1,9 +1,19 @@
-import type { CatalogItem, PersonSummary } from "@dopusk/contract";
+import type { CatalogItem, PersonSummary, ServiceIdentity } from "@dopusk/contract";
 import { formatUtcDate, selectPlural } from "@dopusk/i18n";
-import { Avatar, Button, EmptyState, PillGroup, SystemMark, Tag, XIcon } from "@dopusk/ui";
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  PillGroup,
+  SelectField,
+  SystemMark,
+  Tag,
+  XIcon,
+} from "@dopusk/ui";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { ActionHint } from "../lists/ActionHint";
+import { mapPersonAvatarKind } from "../people/peopleHelpers";
 import { allowedRequestLevels } from "../request-form/accessLevel";
 import { formatCatalogLocation } from "./CatalogItemSummary";
 import { CatalogSidePanel } from "./CatalogSidePanel";
@@ -43,6 +53,7 @@ export interface CartPanelProps {
   isAdmin: boolean;
   requestForOthersAllowed: boolean;
   requestForOthersClosed: boolean;
+  ownServiceIdentities?: readonly ServiceIdentity[];
   recipientResetNotice: boolean;
   draft: RequestDraft;
   requestAgainPending: boolean;
@@ -64,6 +75,7 @@ export function CartPanel({
   isAdmin,
   requestForOthersAllowed,
   requestForOthersClosed,
+  ownServiceIdentities = [],
   recipientResetNotice,
   draft,
   requestAgainPending,
@@ -141,7 +153,7 @@ export function CartPanel({
             <p className="hint err-tx">{t("cart.recipientResetNotice")}</p>
           ) : null}
 
-          {requestForOthersAllowed ? (
+          {requestForOthersAllowed || ownServiceIdentities.length > 0 ? (
             <>
               <div className="col gap-ui-4">
                 <span className="lab">{t("cart.requestForLabel")}</span>
@@ -154,7 +166,12 @@ export function CartPanel({
                   }}
                   options={[
                     { value: "me", label: t("common.forMe") },
-                    { value: "other", label: t("common.forSomeoneElse") },
+                    {
+                      value: "other",
+                      label: requestForOthersAllowed
+                        ? t("common.forSomeoneElse")
+                        : t("requestForm.forMyServiceIdentity"),
+                    },
                   ]}
                 />
               </div>
@@ -166,7 +183,7 @@ export function CartPanel({
                       <div className="row min-w-0 flex-1 gap-ui-8">
                         <Avatar
                           seed={draft.recipient.login}
-                          kind={draft.recipient.kind === "guest" ? "external" : "person"}
+                          kind={mapPersonAvatarKind(draft.recipient.kind)}
                           size={24}
                         />
                         <div className="col min-w-0 flex-1">
@@ -192,19 +209,72 @@ export function CartPanel({
                       {t("cart.recipientHint", { person: draft.recipient.fullName })}
                     </span>
                   </div>
+                ) : requestForOthersAllowed ? (
+                  <div className="col gap-ui-12">
+                    <PersonPicker
+                      currentUserId={currentUser.id}
+                      isAdmin={isAdmin}
+                      cartEntitlementIds={draft.items.map((i) => i.entitlementId)}
+                      autoFocus
+                      onSelectPerson={(person) => {
+                        setProceedError(null);
+                        onSelectRecipient(person);
+                      }}
+                      onSwitchToMe={() => {
+                        setProceedError(null);
+                        onChangeRecipientMode("me");
+                      }}
+                    />
+                    {ownServiceIdentities.length > 0 ? (
+                      <SelectField
+                        id="cart-own-service-identity"
+                        label={t("requestForm.forMyServiceIdentity")}
+                        value=""
+                        options={[
+                          { value: "", label: t("requestForm.chooseServiceIdentity") },
+                          ...ownServiceIdentities.map((si) => ({
+                            value: String(si.id),
+                            label: `${si.fullName} (${si.login})`,
+                          })),
+                        ]}
+                        onValueChange={(nextId) => {
+                          const match = ownServiceIdentities.find((si) => String(si.id) === nextId);
+                          if (!match) return;
+                          setProceedError(null);
+                          onSelectRecipient({
+                            id: match.id,
+                            login: match.login,
+                            fullName: match.fullName,
+                            kind: "service",
+                            status: match.status,
+                          });
+                        }}
+                      />
+                    ) : null}
+                  </div>
                 ) : (
-                  <PersonPicker
-                    currentUserId={currentUser.id}
-                    isAdmin={isAdmin}
-                    cartEntitlementIds={draft.items.map((i) => i.entitlementId)}
-                    autoFocus
-                    onSelectPerson={(person) => {
+                  <SelectField
+                    id="cart-own-service-identity"
+                    label={t("requestForm.chooseServiceIdentity")}
+                    value=""
+                    options={[
+                      { value: "", label: t("requestForm.chooseServiceIdentity") },
+                      ...ownServiceIdentities.map((si) => ({
+                        value: String(si.id),
+                        label: `${si.fullName} (${si.login})`,
+                      })),
+                    ]}
+                    onValueChange={(nextId) => {
+                      const match = ownServiceIdentities.find((si) => String(si.id) === nextId);
+                      if (!match) return;
                       setProceedError(null);
-                      onSelectRecipient(person);
-                    }}
-                    onSwitchToMe={() => {
-                      setProceedError(null);
-                      onChangeRecipientMode("me");
+                      onSelectRecipient({
+                        id: match.id,
+                        login: match.login,
+                        fullName: match.fullName,
+                        kind: "service",
+                        status: match.status,
+                      });
                     }}
                   />
                 )

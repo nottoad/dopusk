@@ -224,4 +224,11 @@ export const people = {
   "people.admin.merge.confirm": "Merge people",
   "people.admin.merge.busy": "Merging…",
   "people.admin.merge.toast": "Merged · {person} · moved: {count}",
+  "people.colOwner": "Owner",
+  "people.sidebar.owner": "Owner",
+  "people.sidebar.purpose": "Purpose",
+  "people.serviceIdentities.title": "Service identities",
+  "people.serviceIdentities.emptyTitle": "No service identities",
+  "people.serviceIdentities.emptyBody": "This person does not own any service identities.",
+  "people.serviceIdentities.manageLink": "Manage",
 } as const;

@@ -1167,6 +1167,8 @@ export function createEffectiveSettings(
     },
     accessVisibility: "all",
     requestVisibility: "all",
+    serviceIdentitiesEnabled: false,
+    agentsEnabled: false,
     ...overrides,
   };
 }

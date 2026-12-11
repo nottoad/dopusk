@@ -32,6 +32,7 @@ export type SignInDeniedReason = Extract<
   | "login_link_invalid"
   | "rate_limited"
   | "admin_required"
+  | "service_identity"
 >;
 
 const SIGN_IN_DENIED_REASONS = new Set<string>([
@@ -44,6 +45,7 @@ const SIGN_IN_DENIED_REASONS = new Set<string>([
   "login_link_invalid",
   "rate_limited",
   "admin_required",
+  "service_identity",
 ]);
 
 export function extractLoginLinkToken(hash: string): string | null {
