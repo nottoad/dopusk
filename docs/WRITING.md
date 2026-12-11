@@ -224,6 +224,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `role_missing` | role or client not found in the system | Fix the resource roles in the catalog, then retry |
 | `level_not_allowed` | level outside the allowed range | Review the catalog item's level range, then retry |
 | `system_denied` | the system denied the operation | Check the service account permissions, then retry |
+| `last_group_owner` | the account is the only owner of the top-level group | Add another owner in GitLab and refresh the snapshot, then retry |
 | `protected_account` | account is protected | — |
 | `unmanaged_access` | access is also granted outside dopusk | Remove the access in the system, then retry |
 | `email_missing` | person has no email | Add the person's email, then retry |
@@ -348,6 +349,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `own_request` | You cannot approve or reject your own request: another approver decides | Approval queue, request progress, offboarding approval |
 | `own_role` | You cannot change your own role | Users and roles |
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card |
+| `last_group_owner` | This is the only owner of the top-level group: add another owner in GitLab first | Level change, revocation, extension |
 | `own_account` | Your own account: another admin decides | Reconciliation |
 | `author_only` | Only the requester can cancel | Request progress |
 | `already_decided` | Already decided by {person} | Approval queue (toast) |
@@ -419,6 +421,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `level_not_allowed` | This access level is outside the allowed range. | Request, reconciliation |
 | `level_changed` | The access level changed after this item was detected. Reload the list. | Reconciliation (accept) |
 | `open_grant_exists` | The person already has this access | Request step 3, reconciliation, retry |
+| `archive_not_allowed` | Only the requester, recipient or an administrator can archive | Request detail |
+| `not_archivable` | This request cannot be archived | Request detail |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
 | `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval |

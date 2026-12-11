@@ -46,6 +46,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = {
   [AUDIT_ACTION.REQUEST_SENT]: "audit.action.requestSent",
   [AUDIT_ACTION.REQUEST_CANCELLED]: "audit.action.requestCancelled",
+  [AUDIT_ACTION.REQUEST_ARCHIVED]: "audit.action.requestArchived",
   [AUDIT_ACTION.REQUEST_ITEM_CANCELLED]: "audit.action.requestItemCancelled",
   [AUDIT_ACTION.REQUEST_AUTO_CANCELLED]: "audit.action.requestAutoCancelled",
   [AUDIT_ACTION.DECISION_RECORDED]: "audit.action.decisionRecorded",

@@ -125,6 +125,72 @@ function sanitizeText(text: string, token: string, extraSecrets: readonly string
   return redactSecrets(text, candidates);
 }
 
+function isCanonicalSinglePage(
+  headers: Headers,
+  members: z.output<typeof gitlabMemberSchema>[],
+  requestUrl: URL,
+  groupId: string,
+): boolean {
+  const allowedHeaders = new Set([
+    "x-page",
+    "x-per-page",
+    "x-total",
+    "x-total-pages",
+    "x-next-page",
+    "x-prev-page",
+    "link",
+  ]);
+  for (const name of headers.keys()) {
+    if (/page|cursor|link|pagination|total/.test(name) && !allowedHeaders.has(name)) return false;
+  }
+  const total = headers.get("x-total");
+  if (
+    headers.get("x-page") !== "1" ||
+    headers.get("x-per-page") !== "100" ||
+    headers.get("x-total-pages") !== "1" ||
+    total === null ||
+    !/^\d+$/.test(total) ||
+    !Number.isSafeInteger(Number(total)) ||
+    Number(total) !== members.length ||
+    members.length > 100 ||
+    ![null, ""].includes(headers.get("x-next-page")) ||
+    ![null, ""].includes(headers.get("x-prev-page")) ||
+    new Set(members.map((member) => member.id)).size !== members.length
+  ) {
+    return false;
+  }
+  const link = headers.get("link");
+  if (link === null) return true;
+  const seen = new Set<string>();
+  return link.split(",").every((entry) => {
+    const match = /^\s*<([^<>]+)>\s*;\s*rel\s*=\s*(?:"(first|last)"|(first|last))\s*$/i.exec(entry);
+    if (!match?.[1]) return false;
+    const relation = (match[2] ?? match[3])?.toLowerCase();
+    if (!relation || seen.has(relation)) return false;
+    seen.add(relation);
+    try {
+      const url = new URL(match[1]);
+      const pages = url.searchParams.getAll("page");
+      const perPages = url.searchParams.getAll("per_page");
+      const ids = url.searchParams.getAll("id");
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.origin === requestUrl.origin &&
+        url.pathname === requestUrl.pathname &&
+        [...url.searchParams].length === 2 + ids.length &&
+        ids.length <= 1 &&
+        (ids.length === 0 || ids[0] === groupId) &&
+        pages.length === 1 &&
+        pages[0] === "1" &&
+        perPages.length === 1 &&
+        perPages[0] === "100"
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
 function generateRandomPassword(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
@@ -509,7 +575,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       throw new ConnectorError("permanent", "unknown", "Invalid GitLab grant level");
     }
     const level = selected.data;
-    await this.assertAccountNotProtected(account);
+    const targetBot = await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
@@ -543,6 +609,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
             expires_at: desiredExpires,
           },
           allowStatuses: [404],
+          diagnoseOwner: { targetBot },
         },
       );
       if (updateResp.status === 404) {
@@ -586,6 +653,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
           access_level: targetLevel,
           expires_at: desiredExpires,
         },
+        diagnoseOwner: { targetBot },
       });
       return {
         result: "changed",
@@ -622,14 +690,14 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
 
     this.assertScopeAllowed(parsedObj.canonical);
     assertNumericUserId(account.externalId);
-    await this.assertAccountNotProtected(account);
+    const targetBot = await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
     const resp = await this.rawRequest(
       "DELETE",
       `/${resource}/${encodedPath}/members/${account.externalId}`,
-      { allowStatuses: [404] },
+      { allowStatuses: [404], diagnoseOwner: { targetBot } },
     );
 
     if (resp.status === 404) {
@@ -725,7 +793,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       if (concurrentByLogin) {
         return this.resolveExistingUserByLogin(concurrentByLogin, oidcProvider, externUid, email);
       }
-      const detail = extractGitLabErrorDetail(createResp.bodyText);
+      const detail = extractGitLabErrorDetail(createResp.bodyText, this.token, [randomPassword]);
       const reason: ConnectorErrorReason = createResp.status === 409 ? "email_mismatch" : "unknown";
       throw new ConnectorError(
         "permanent",
@@ -882,7 +950,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     );
   }
 
-  private async assertAccountNotProtected(account: ConnectorAccount): Promise<void> {
+  private async assertAccountNotProtected(account: ConnectorAccount): Promise<boolean | undefined> {
     const isRoot = (identifiers: readonly (string | undefined)[]) =>
       identifiers.some((id) => id?.trim().toLowerCase() === "root");
     if (isRoot([account.externalId, account.login])) {
@@ -905,7 +973,9 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       if (isRoot(identifiers) || this.isTokenUserMatch(tokenUser, identifiers)) {
         this.throwProtectedAccount(user.username);
       }
+      return user.id === Number(account.externalId) ? user.bot : undefined;
     }
+    return undefined;
   }
 
   private async assertResolvedUserNotProtected(user: GitLabUser): Promise<void> {
@@ -1217,6 +1287,56 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return parsed.data;
   }
 
+  private async fetchCompleteGroupMembers(
+    group: string,
+  ): Promise<z.output<typeof gitlabMemberSchema>[]> {
+    const path = `/groups/${group}/members?per_page=100&page=1`;
+    const response = await this.rawRequest("GET", path);
+    if (response.status !== 200) throw new Error("Invalid member list status");
+    const members = this.parseJson(
+      response.bodyText,
+      z.array(gitlabMemberSchema),
+      "GET group members",
+    );
+    if (
+      !isCanonicalSinglePage(
+        response.headers,
+        members,
+        new URL(`${this.baseUrl}/api/v4${path}`),
+        group,
+      )
+    )
+      throw new Error("Unverifiable member list");
+    return members;
+  }
+
+  private async isLastRootGroupOwner(group: string, userId: string): Promise<boolean> {
+    try {
+      if (/^\d+$/.test(group)) {
+        const response = await this.rawRequest("GET", `/groups/${group}`);
+        const resolved = this.parseJson(
+          response.bodyText,
+          gitlabGroupSchema,
+          `GET /groups/${group}`,
+        );
+        if (String(resolved.id) !== group || resolved.full_path.includes("/")) return false;
+      }
+      const members = await this.fetchCompleteGroupMembers(group);
+      if (!members.some((member) => String(member.id) === userId && member.access_level === 50)) {
+        return false;
+      }
+      for (const member of members) {
+        if (String(member.id) === userId || member.access_level !== 50) continue;
+        const response = await this.rawRequest("GET", `/users/${member.id}`);
+        const user = this.parseJson(response.bodyText, gitlabUserSchema, `GET /users/${member.id}`);
+        if (user.id !== member.id || user.bot !== true) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async rawRequest(
     method: string,
     path: string,
@@ -1224,6 +1344,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       body?: Record<string, unknown>;
       allowStatuses?: readonly number[];
       extraSecrets?: readonly string[];
+      diagnoseOwner?: { targetBot: boolean | undefined };
     } = {},
   ): Promise<HttpResult> {
     const url = `${this.baseUrl}/api/v4${path}`;
@@ -1317,10 +1438,16 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     }
 
     if (response.status === 403) {
-      const detail = extractGitLabErrorDetail(bodyText);
+      const detail = extractGitLabErrorDetail(bodyText, this.token, extraSecrets);
+      const groupMember = /^\/groups\/([\w.-]+)\/members\/(\d+)$/.exec(path);
+      const lastOwner =
+        (method === "PUT" || method === "DELETE") &&
+        options.diagnoseOwner?.targetBot === false &&
+        groupMember !== null &&
+        (await this.isLastRootGroupOwner(groupMember[1] ?? "", groupMember[2] ?? ""));
       throw new ConnectorError(
         "permanent",
-        "system_denied",
+        lastOwner ? "last_group_owner" : "system_denied",
         sanitizeText(
           `GitLab denied operation (HTTP 403 on ${method} ${path})${detail ? `: ${detail}` : ""}`,
           this.token,
@@ -1329,7 +1456,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       );
     }
 
-    const detail = extractGitLabErrorDetail(bodyText);
+    const detail = extractGitLabErrorDetail(bodyText, this.token, extraSecrets);
     throw new ConnectorError(
       "permanent",
       "unknown",
@@ -1342,7 +1469,11 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   }
 }
 
-function extractGitLabErrorDetail(bodyText: string): string | undefined {
+function extractGitLabErrorDetail(
+  bodyText: string,
+  token: string,
+  extraSecrets: readonly string[],
+): string | undefined {
   if (!bodyText) {
     return undefined;
   }
@@ -1358,7 +1489,7 @@ function extractGitLabErrorDetail(bodyText: string): string | undefined {
       return JSON.stringify(parsed.message);
     }
   } catch {
-    return bodyText.slice(0, 200);
+    return sanitizeText(bodyText, token, extraSecrets).slice(0, 200);
   }
   return undefined;
 }

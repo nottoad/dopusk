@@ -345,6 +345,25 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = moveToCurrentHour([
   ...buildGeneratedEvents(),
 ]);
 
+// Archive fixtures use a separate range to avoid IDs referenced by other demo data.
+export const DEMO_ARCHIVE_ID_BASE = 1_000_000;
+const archivedRequestEvents: AuditEvent[] = [];
+let nextAuditEventId =
+  Math.max(DEMO_ARCHIVE_ID_BASE + 1, ...MOCK_AUDIT_EVENTS.map((event) => event.id)) + 1;
+
+export function recordArchivedRequest(requestId: number, comment: string, occurredAt: string) {
+  archivedRequestEvents.push(
+    createAuditEvent({
+      id: nextAuditEventId++,
+      occurredAt,
+      action: AUDIT_ACTION.REQUEST_ARCHIVED,
+      objectType: AUDIT_OBJECT_TYPE.REQUEST,
+      objectId: requestId,
+      details: { comment },
+    }),
+  );
+}
+
 function parseFromBoundary(raw: string): number | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const ms = Date.parse(`${raw}T00:00:00.000Z`);
@@ -377,12 +396,6 @@ function decodeCursor(cursor: string): { occurredAtMs: number; id: number } | nu
 }
 
 export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUDIT_EVENTS) {
-  const sorted = [...events].sort((a, b) => {
-    const diff = Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
-    if (diff !== 0) return diff;
-    return b.id - a.id;
-  });
-
   return [
     http.get("*/api/audit", ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
@@ -404,7 +417,7 @@ export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUD
       const toMs = toParam ? parseToBoundary(toParam) : null;
       const objectIdNum = objectIdParam ? Number(objectIdParam) : null;
 
-      let filtered = sorted.filter((event) => {
+      let filtered = [...archivedRequestEvents, ...events].filter((event) => {
         const ts = Date.parse(event.occurredAt);
         if (fromMs !== null && ts < fromMs) return false;
         if (toMs !== null && ts > toMs) return false;
@@ -427,6 +440,11 @@ export function createAuditMockHandlers(events: readonly AuditEvent[] = MOCK_AUD
         }
         if (correlationIdParam && event.correlationId !== correlationIdParam) return false;
         return true;
+      });
+
+      filtered.sort((a, b) => {
+        const diff = Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
+        return diff !== 0 ? diff : b.id - a.id;
       });
 
       if (cursorParam) {

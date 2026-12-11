@@ -1,4 +1,5 @@
 import type {
+  ArchiveRequestBody,
   CancelCommentBody,
   CreateRequestBody,
   ItemDecisionBody,
@@ -41,6 +42,13 @@ export function cancelRequestMutationOptions() {
   return mutationOptions({
     mutationFn: async ({ id, body }: { id: number; body?: CancelCommentBody }) =>
       unwrapEden(await api.api.requests({ id }).cancel.post(body ?? {})),
+  });
+}
+
+export function archiveRequestMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({ id, body }: { id: number; body: ArchiveRequestBody }) =>
+      unwrapEden(await api.api.requests({ id }).archive.post(body)),
   });
 }
 

@@ -5,6 +5,7 @@ export const CONNECTOR_ERROR_REASONS = [
   "role_missing",
   "level_not_allowed",
   "system_denied",
+  "last_group_owner",
   "protected_account",
   "unmanaged_access",
   "email_missing",

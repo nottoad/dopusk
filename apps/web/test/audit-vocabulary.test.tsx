@@ -32,6 +32,7 @@ import { routeTree } from "../src/routeTree.gen";
 const BACKEND_AUDIT_ACTIONS = [
   "request.sent",
   "request.cancelled",
+  "request.archived",
   "request_item.cancelled",
   "request.auto_cancelled",
   "request_item.decided",

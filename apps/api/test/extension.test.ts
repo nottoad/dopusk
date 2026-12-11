@@ -23,6 +23,7 @@ import {
   syncTargetSystems,
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
 import { createExtensionHandlers } from "../src/extension";
 import type { ApiApp } from "../src/index";
@@ -90,6 +91,8 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
   const entitlementIds: Record<string, number> = {};
   let mainGrantId: string;
   let mainRequest: RequestDetail;
+  let queueAvailable = true;
+  let queueChecks = 0;
 
   const plusDays = (days: number): Date => new Date(clock.now().getTime() + days * DAY_MS);
 
@@ -195,6 +198,8 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
     boss.on("error", () => {});
     let started: Promise<boolean> | undefined;
     const bossReady = () => {
+      queueChecks += 1;
+      if (!queueAvailable) return Promise.resolve(false);
       started ??= boss.start({ attempts: 3 }).then(
         () => true,
         () => false,
@@ -266,6 +271,93 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
   const extendBody = (days: number) => ({
     requestedUntil: plusDays(days).toISOString(),
     justification: "Extension needed for the project",
+  });
+
+  it("refuses extending the last root group owner before writing anything", async () => {
+    const system = await db
+      .insertInto("target_system")
+      .values({ code: "gitlab-owner", name: "GitLab", connector_type: "gitlab", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const holder = String(actors.holder?.personId ?? 0);
+    await db
+      .insertInto("external_account")
+      .values({ system_id: system.id, external_id: "extend-owner", person_id: holder })
+      .execute();
+    const make = async (path: string) => {
+      const object = `group:${path}`;
+      const ent = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: system.id,
+          code: path.replaceAll("/", "-"),
+          name: "Group",
+          external_ref: JSON.stringify({ object, level: "developer", maxLevel: "owner" }),
+          term_policy: "fixed",
+          default_term_days: 30,
+          max_term_days: 90,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values([
+          { system_id: system.id, kind: "group", external_id: object, attrs: "{}" },
+          {
+            system_id: system.id,
+            kind: "membership",
+            external_id: "extend-owner",
+            parent_external_id: object,
+            attrs: JSON.stringify({ accessLevelCode: 50 }),
+          },
+        ])
+        .execute();
+      return db
+        .insertInto("access_grant")
+        .values({
+          entitlement_id: ent.id,
+          person_id: holder,
+          origin: "import",
+          status: "active",
+          level: "owner",
+          valid_from: clock.now(),
+          expires_at: plusDays(7),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+    };
+    const root = await make("extend-root");
+    const counts = async () => ({
+      request: (await db.selectFrom("request").select("id").execute()).length,
+      item: (await db.selectFrom("request_item").select("id").execute()).length,
+      audit: (await db.selectFrom("audit_event").select("id").execute()).length,
+      notification: (await db.selectFrom("notification").select("id").execute()).length,
+      task: (await db.selectFrom("outbox_task").select("id").execute()).length,
+      jobs: (
+        await sql<{ count: string }>`SELECT count(*)::text AS count FROM pgboss.job`.execute(
+          testDb.ownerDb,
+        )
+      ).rows[0]?.count,
+    });
+    queueAvailable = false;
+    const checksBefore = queueChecks;
+    const before = await counts();
+    const denied = await call("POST", `/api/grants/${root.id}/extend`, "holder", extendBody(30));
+    expect(denied.status).toBe(409);
+    expect(denied.body).toMatchObject({ details: { reason: "last_group_owner" } });
+    expect(queueChecks).toBe(checksBefore);
+    expect(await counts()).toEqual(before);
+    const subgroup = await make("extend-root/sub");
+    const beforeAllowed = await counts();
+    expect(
+      (await call("POST", `/api/grants/${subgroup.id}/extend`, "holder", extendBody(30))).status,
+    ).toBe(500);
+    expect(queueChecks).toBeGreaterThan(checksBefore);
+    expect(await counts()).toEqual(beforeAllowed);
+    queueAvailable = true;
+    expect(
+      (await call("POST", `/api/grants/${subgroup.id}/extend`, "holder", extendBody(30))).status,
+    ).toBe(201);
   });
 
   it("creates an access request with one extension item and refuses a second pending one", async () => {

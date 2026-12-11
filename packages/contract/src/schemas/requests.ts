@@ -14,6 +14,7 @@ import {
   optionalQueryString,
   paramIdSchema,
   personSummarySchema,
+  pgTextSchema,
   positiveIdSchema,
   requestItemKindSchema,
   requestItemStatusSchema,
@@ -40,6 +41,7 @@ export type CreateRequestBody = z.infer<typeof createRequestBodySchema>;
 export const requestsListQuerySchema = createListQuerySchema({
   filters: {
     scope: z.enum(["mine", "all"]).optional(),
+    archive: z.enum(["active", "archived"]).optional(),
     person: optionalQueryPositiveId,
     entitlement: optionalQueryPositiveId,
     status: requestStatusSchema.optional(),
@@ -62,6 +64,7 @@ const requestListItemSchema = z.object({
   status: requestStatusSchema,
   createdAt: isoDatetimeSchema,
   closedAt: isoDatetimeSchema.optional(),
+  archivedAt: isoDatetimeSchema.optional(),
 });
 export type RequestListItem = z.infer<typeof requestListItemSchema>;
 
@@ -202,6 +205,8 @@ export const requestDetailSchema = z.object({
   status: requestStatusSchema,
   createdAt: isoDatetimeSchema,
   closedAt: isoDatetimeSchema.optional(),
+  archivedAt: isoDatetimeSchema.optional(),
+  canArchive: z.boolean(),
   canCancel: z.boolean(),
   accountStep: onboardingAccountStepSchema.optional(),
   items: z.array(requestItemDetailSchema),
@@ -212,6 +217,11 @@ export const cancelCommentBodySchema = z.object({
   comment: z.string().optional(),
 });
 export type CancelCommentBody = z.infer<typeof cancelCommentBodySchema>;
+
+export const archiveRequestBodySchema = z.object({
+  comment: pgTextSchema.trim().min(1),
+});
+export type ArchiveRequestBody = z.infer<typeof archiveRequestBodySchema>;
 
 const approvalQueueItemSchema = z.object({
   itemId: positiveIdSchema,

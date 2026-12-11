@@ -46,6 +46,7 @@ type RequestsTypeFilter = "all" | "access" | "extension" | "onboarding" | "offbo
 
 export interface RequestsSearchState {
   tab: RequestsTab;
+  archive: "active" | "archived";
   status: RequestsStatusFilter;
   type: RequestsTypeFilter;
   q?: string;
@@ -365,11 +366,11 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
   };
 
   const listQuery = useMemo(() => {
-    const query: RequestsListQuery = { scope: apiScope };
+    const query: RequestsListQuery = { scope: apiScope, archive: search.archive };
     if (apiKind) query.kind = apiKind;
     if (apiQ) query.q = apiQ;
     return query;
-  }, [apiKind, apiQ, apiScope]);
+  }, [apiKind, apiQ, apiScope, search.archive]);
 
   const getRequestKey = useCallback((item: RequestListItem) => item.id, []);
   const locallyFiltered =
@@ -394,7 +395,7 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
   });
 
   const summaryQuery = useQuery({
-    ...requestsListQueryOptions({ scope: apiScope }),
+    ...requestsListQueryOptions({ scope: apiScope, archive: search.archive }),
     enabled: Boolean(me) && (activeTab !== "all" || canSeeAll),
   });
 
@@ -460,7 +461,13 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
     Boolean(queryNormalized) || search.status !== "all" || search.type !== "all";
 
   const resetFilters = () => {
-    handleSearchChange({ tab: search.tab, status: "all", type: "all", q: undefined });
+    handleSearchChange({
+      tab: search.tab,
+      archive: search.archive,
+      status: "all",
+      type: "all",
+      q: undefined,
+    });
   };
 
   const tabItemsConfig = useMemo(() => {
@@ -597,6 +604,16 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
                 }
               />
             </div>
+            <FilterSelect
+              id="requests-archive-filter"
+              ariaLabel={t("requests.archiveFilter")}
+              value={search.archive}
+              onValueChange={(archive) => handleSearchChange({ ...search, archive }, false)}
+              options={[
+                { value: "active", label: t("requests.activeRequests") },
+                { value: "archived", label: t("requests.archivedRequests") },
+              ]}
+            />
             <PillGroup
               label={t("requests.filterStatusAria")}
               value={search.status}

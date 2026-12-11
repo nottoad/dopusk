@@ -105,6 +105,7 @@ export const audit = {
   "audit.object.numberPrefix": "#{id}",
   "audit.action.requestSent": "申请已提交",
   "audit.action.requestCancelled": "申请已撤回",
+  "audit.action.requestArchived": "申请已归档",
   "audit.action.requestItemCancelled": "申请项已撤回",
   "audit.action.requestAutoCancelled": "申请已自动撤回",
   "audit.action.decisionRecorded": "已记录审批决定",

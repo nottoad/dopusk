@@ -7,6 +7,7 @@ import type {
   RequestListItem,
   TaskResponse,
 } from "@dopusk/contract";
+import { archiveRequestBodySchema } from "@dopusk/contract";
 import {
   createGitLabSystemRef,
   createPersonSummary,
@@ -19,6 +20,7 @@ import {
   MOCK_NOW,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
+import { DEMO_ARCHIVE_ID_BASE, recordArchivedRequest } from "./auditHandlers";
 import { BASE_CATALOG_ITEMS } from "./catalogHandlers";
 import { getMockScenario } from "./controller";
 import { matchesMockPersonSearch, mockPersonEmail, mockPersonLogin } from "./demoPeople";
@@ -88,6 +90,28 @@ const SONAR_SYS = createSystemSummaryRef({
 
 function buildInitialRequests(): Map<number, RequestDetail> {
   const map = new Map<number, RequestDetail>();
+
+  map.set(
+    DEMO_ARCHIVE_ID_BASE,
+    createRequestDetail({
+      id: DEMO_ARCHIVE_ID_BASE,
+      author: ELENA,
+      beneficiary: ELENA,
+      status: "failed",
+      canCancel: false,
+      justification: "Access for a completed project",
+      createdAt: "2026-11-29T11:00:00Z",
+      items: [
+        createRequestItemDetail({
+          id: DEMO_ARCHIVE_ID_BASE + 1,
+          status: "failed",
+          canCancel: false,
+          canDecide: false,
+          timeline: [{ stage: "failed", reason: "system_denied" }],
+        }),
+      ],
+    }),
+  );
 
   // #214: partially decided + granting failure (3 items)
   map.set(
@@ -729,9 +753,13 @@ const createdOnboardingPeople: { id: number; login: string; email: string }[] = 
 ];
 const SNAPSHOT_TAKEN_LOGINS = new Set(["ivan.petrov", "kc.existing"]);
 let nextDevTaskId = 1901;
-let nextRequestId = 225;
+let nextRequestId = Math.max(0, ...requestsStore.keys()) + 1;
 let nextPersonId = 20;
-let nextItemId = 520;
+let nextItemId =
+  Math.max(
+    0,
+    ...Array.from(requestsStore.values()).flatMap((detail) => detail.items.map((item) => item.id)),
+  ) + 1;
 
 function recomputeRequestStatus(detail: RequestDetail): RequestDetail {
   if (detail.items.length === 0) return detail;
@@ -768,6 +796,7 @@ function toListItem(detail: RequestDetail): RequestListItem {
     status: detail.status,
     createdAt: detail.createdAt,
     closedAt: detail.closedAt,
+    archivedAt: detail.archivedAt,
   };
 }
 
@@ -868,7 +897,13 @@ export const requestsDevHandlers = [
     const limit =
       Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
 
-    let items = Array.from(requestsStore.values()).map(toListItem);
+    let items = Array.from(requestsStore.values())
+      .map(toListItem)
+      .filter((item) =>
+        url.searchParams.get("archive") === "archived"
+          ? Boolean(item.archivedAt)
+          : !item.archivedAt,
+      );
     if (scope === "mine") {
       items = items.filter((r) => r.author.id === ELENA.id || r.beneficiary.id === ELENA.id);
     }
@@ -908,7 +943,44 @@ export const requestsDevHandlers = [
         { status: 404 },
       );
     }
-    return HttpResponse.json(advanceMockLevelRequest(detail));
+    const canArchive =
+      !detail.archivedAt &&
+      detail.items.some((item) => item.status === "failed") &&
+      detail.items.every((item) =>
+        ["failed", "cancelled", "rejected", "provisioned"].includes(item.status),
+      ) &&
+      detail.accountStep?.status !== "creating" &&
+      (detail.author.id === ELENA.id || detail.beneficiary.id === ELENA.id);
+    return HttpResponse.json({ ...advanceMockLevelRequest(detail), canArchive });
+  }),
+
+  http.post("*/api/requests/:id/archive", async ({ params, request }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const id = Number(params.id);
+    const detail = requestsStore.get(id);
+    if (!detail)
+      return HttpResponse.json({ code: "not_found", message: "Not found" }, { status: 404 });
+    const body = archiveRequestBodySchema.safeParse(await request.json());
+    if (!body.success)
+      return HttpResponse.json({ code: "validation", message: "Invalid comment" }, { status: 422 });
+    if (
+      detail.archivedAt ||
+      !detail.items.some((item) => item.status === "failed") ||
+      detail.items.some((item) => item.status === "approved" || item.status === "pending")
+    ) {
+      return HttpResponse.json(
+        {
+          code: "conflict",
+          message: "Request cannot be archived",
+          details: { reason: "not_archivable" },
+        },
+        { status: 409 },
+      );
+    }
+    const updated = { ...detail, archivedAt: new Date().toISOString(), canArchive: false };
+    requestsStore.set(id, updated);
+    recordArchivedRequest(id, body.data.comment, updated.archivedAt);
+    return HttpResponse.json(updated);
   }),
 
   http.post("*/api/requests/:id/cancel", async ({ params, request }) => {

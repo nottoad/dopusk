@@ -936,6 +936,7 @@ CREATE TABLE public.request (
     status text DEFAULT 'pending'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     closed_at timestamp with time zone,
+    archived_at timestamp with time zone,
     CONSTRAINT request_kind_check CHECK ((kind = ANY (ARRAY['access'::text, 'onboarding'::text, 'offboarding'::text]))),
     CONSTRAINT request_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'in_progress'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text])))
 );

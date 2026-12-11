@@ -738,6 +738,12 @@ export async function retryOnboardingAccount(
         payload: { onboardingRequestId: Number(request.id) },
       });
 
+      await trx
+        .updateTable("request")
+        .set({ archived_at: null })
+        .where("id", "=", request.id)
+        .execute();
+
       await deriveOnboardingRequestStatus(trx, request.id, identitySystem.code, now);
 
       const receipt = await record({
