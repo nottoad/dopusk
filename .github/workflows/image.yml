@@ -274,19 +274,93 @@ jobs:
         shell: bash
         run: docker rm -f "dopusk-api-${CONTAINER_SUFFIX}" "dopusk-worker-${CONTAINER_SUFFIX}" "dopusk-migrate-${CONTAINER_SUFFIX}" >/dev/null 2>&1 || true
 
+  build-agent:
+    name: Build and verify VPN agent (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            machine: Advanced Micro Devices X86-64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: AArch64
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Resolve VPN agent version
+        id: version
+        env:
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [ "$EVENT_NAME" = "push" ]; then
+            test "$sha" = "$PUSH_SHA"
+          fi
+          args=(--ref "$REF" --sha "$sha")
+          if [ -n "$BASE_REF" ]; then
+            args+=(--base-ref "$BASE_REF")
+          fi
+          echo "version=$(bun scripts/release/agent-version.ts "${args[@]}")" >> "$GITHUB_OUTPUT"
+
+      - name: Build and verify
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          mkdir -p "$RUNNER_TEMP/agent"
+          file="$RUNNER_TEMP/agent/dopusk-vpn-agent-${VERSION}-linux-${ARCH}"
+          bun run vpn-agent:build -- --version "$VERSION" --target "bun-linux-${ARCH}" --outfile "$file"
+          readelf -h "$file" | grep -F "Machine:" | grep -Fx "  Machine:                           ${MACHINE}"
+          "$file" --version > "$RUNNER_TEMP/version"
+          printf '%s\n' "$VERSION" > "$RUNNER_TEMP/expected-version"
+          cmp "$RUNNER_TEMP/expected-version" "$RUNNER_TEMP/version"
+
+      - name: Keep the binary
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpn-agent-${{ matrix.arch }}
+          path: ${{ runner.temp }}/agent/*
+          if-no-files-found: error
+          retention-days: 7
+
   image-gate:
     name: Build, scan, and verify image
-    needs: [build-and-verify]
+    needs: [build-and-verify, build-agent]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Require both architecture checks
+      - name: Require image and VPN agent checks
         env:
           BUILD_RESULT: ${{ needs.build-and-verify.result }}
-        run: test "$BUILD_RESULT" = success
+          AGENT_RESULT: ${{ needs.build-agent.result }}
+        run: test "$BUILD_RESULT" = success && test "$AGENT_RESULT" = success
 
   publish:
     name: Publish image to GHCR
@@ -303,6 +377,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up QEMU
@@ -397,3 +472,86 @@ jobs:
           SECOND: ${{ steps.attest-second.outcome }}
           THIRD: ${{ steps.attest-third.outcome }}
         run: test "$FIRST" = success || test "$SECOND" = success || test "$THIRD" = success
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .tool-versions
+
+      - name: Resolve VPN agent version
+        id: agent-version
+        env:
+          REF: ${{ github.ref }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PUSH_SHA"
+          rm -rf "$RUNNER_TEMP/agent"
+          echo "version=$(bun scripts/release/agent-version.ts --ref "$REF" --sha "$PUSH_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Download VPN agent binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vpn-agent-*
+          path: ${{ runner.temp }}/agent
+          merge-multiple: true
+
+      - name: Check and checksum VPN agent assets
+        env:
+          VERSION: ${{ steps.agent-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/agent"
+          sha256sum "dopusk-vpn-agent-${VERSION}-linux-x64" "dopusk-vpn-agent-${VERSION}-linux-arm64" > SHA256SUMS
+          bun "$GITHUB_WORKSPACE/scripts/release/agent-assets.ts" "$PWD" "$VERSION"
+
+      # Sigstore's transparency log answers 500 now and then, so the attestation gets three attempts.
+      - name: Attest VPN agent assets
+        id: attest-agent
+        if: ${{ !github.event.repository.private }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/agent/*
+          create-storage-record: false
+
+      - name: Wait before the second VPN agent attestation
+        if: steps.attest-agent.outcome == 'failure'
+        run: sleep 30
+
+      - name: Attest VPN agent assets (second attempt)
+        id: attest-agent-second
+        if: steps.attest-agent.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/agent/*
+          create-storage-record: false
+
+      - name: Wait before the third VPN agent attestation
+        if: steps.attest-agent-second.outcome == 'failure'
+        run: sleep 60
+
+      - name: Attest VPN agent assets (third attempt)
+        id: attest-agent-third
+        if: steps.attest-agent-second.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/agent/*
+          create-storage-record: false
+
+      - name: Require a VPN agent attestation
+        if: ${{ !github.event.repository.private }}
+        env:
+          FIRST: ${{ steps.attest-agent.outcome }}
+          SECOND: ${{ steps.attest-agent-second.outcome }}
+          THIRD: ${{ steps.attest-agent-third.outcome }}
+        run: test "$FIRST" = success || test "$SECOND" = success || test "$THIRD" = success
+
+      - name: Keep verified VPN agent assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpn-agent-release
+          path: ${{ runner.temp }}/agent/*
+          if-no-files-found: error
+          retention-days: 90

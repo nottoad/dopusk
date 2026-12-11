@@ -54,7 +54,7 @@ const artifacts = [
   `sha=$(git ls-remote https://github.com/${GITHUB_REPOSITORY}.git 'refs/tags/${TAG}^{}' | cut -f1)`,
   'test -n "$sha"',
   `for file in dopusk-vpn-agent-${VERSION}-linux-* SHA256SUMS; do`,
-  `  gh attestation verify "$file" -R ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/release.yml --source-digest "$sha"`,
+  `  gh attestation verify "$file" -R ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/image.yml --source-digest "$sha"`,
   "done",
   "sha256sum -c SHA256SUMS",
   "```",

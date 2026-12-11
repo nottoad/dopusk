@@ -3,7 +3,7 @@ title: "Releasing dopusk"
 description: "How the maintainer cuts a release with the Release workflow, writes release notes and publishes the documentation site."
 ---
 
-For the maintainer. A release is cut only by the maintainer, with the **Release** workflow (`.github/workflows/release.yml`). Nothing else publishes versions: pushes to `main` publish snapshot images, and tags never trigger a publish. A published release from `main` also publishes the site dopusk.dev: see [The site](#the-site).
+For the maintainer. A release is cut only by the maintainer, with the **Release** workflow (`.github/workflows/release.yml`). Nothing else publishes versions: pushes to `main` publish snapshot images and verified VPN agent artifacts, and tags never trigger a publish. A published release from `main` also publishes the site dopusk.dev: see [The site](#the-site).
 
 ## Versions
 
@@ -35,22 +35,23 @@ The change log is the list of GitHub Releases: no `CHANGELOG.md`, no release com
 1. Before merging the pull request that prepares the release, run `bun run docs:translations` to inspect translations (`README.ru.md`, `README.zh.md`, `docs/ru/`, `docs/zh/`, and future `docs/<lang>/` mirrors) that have fallen behind their English source so you can update them or ship knowingly.
 2. Merge the pull request that prepares the release, including its [written notes](#release-notes). Open Actions → **Release** → **Run workflow**. Choose `main` for a regular release or `release/YYYY.M` for a fix of a past series.
 3. The **Plan the release** job takes a minute or two. It refuses, with a reason in the log, when:
-   - the commit has no successful push run of **CI** and of **Container Image**. Only a push run publishes and attests the image of the commit, and a pull request run checks a trial merge, not the commit that lands on the branch, so a green pull request is not enough;
+   - the commit has no successful push run of **CI** and of **Container Image**. Only a push run publishes and attests the image and VPN agent binaries of the commit, and a pull request run checks a trial merge, not the commit that lands on the branch, so a green pull request is not enough;
    - the run is from a tag, not from a branch;
    - the commit is not on `origin/main` (or on `origin/release/YYYY.M` for a fix);
    - the commit is already released;
    - the commit is on `main` but does not contain the last release from `main`, for example on a re-run of an older run;
    - a branch rule from [Fixing a past series](#fixing-a-past-series) is broken;
    - the notes file for the computed version is missing, lacks a required section, or has open markup that would interfere with the release page;
-   - the image tagged with the full commit hash has no provenance attestation from `image.yml` for this commit.
+   - the image tagged with the full commit hash has no provenance attestation from `image.yml` for this commit;
+   - the **Container Image** run has no retained `vpn-agent-release` artifact, its binaries do not match the computed version or `SHA256SUMS` (for example, a commit without release notes built in a previous month and released after UTC month rollover, which needs a release-prep commit in the current month), or any asset lacks a provenance attestation from `image.yml` for this commit.
 
    The run summary shows the tag, the commit and the release page as it will be published. The chart digest reads `pending` in the artifact list and provenance command until Helm pushes the chart after approval.
-4. The VPN agent jobs build and run each Linux architecture and retain the checked asset set for seven days. The **Tag and publish** job waits for the `release` environment and for both builds. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
+4. **Plan the release** retains the release notes and verified VPN agent assets for seven days. The **Tag and publish** job waits only for the `release` environment. Review deployments → **Approve** publishes, **Reject** stops: no tag exists yet and the version stays free.
 5. After the approval the job:
    - creates the annotated tag with the token of the release app;
    - tags the verified image digest with the version (and `latest` from `main`) without rebuilding it, then checks the digest;
    - packages the chart from the same commit, pushes it to `oci://ghcr.io/nottoad/charts` and attests its provenance;
-   - verifies the downloaded VPN agent assets and their provenance, creates a draft Release, and uploads and checks all three assets before publishing. A release from `main` is marked Latest; a fix of a past series is not;
+   - verifies the downloaded VPN agent assets and their provenance from `image.yml`, creates a draft Release, and uploads and checks all three assets before publishing. A release from `main` is marked Latest; a fix of a past series is not;
    - the published release starts **Site**, which builds dopusk.dev from the tag and deploys it to Cloudflare. A fix of a past series leaves the site alone.
 
 Release runs are serialized; cancelling a run that waits for approval is safe.
@@ -87,7 +88,7 @@ A `release/YYYY.M` branch exists only when an installation needs a fix without t
    ```
 
 3. The maintainer backports on a branch from `release/YYYY.M`, for example `fix/<issue>-backport-2026.11`. Run `git cherry-pick -x -s -S <commit>`: `-x` records the original commit, `-s` and `-S` add the sign-off and the signature. Open a pull request into `release/2026.11`.
-4. After the merge, the push to the branch runs **CI** and **Container Image**, which publishes the image of the commit.
+4. After the merge, the push to the branch runs **CI** and **Container Image**, which publishes and attests the image and VPN agent artifacts of the commit.
 5. Run **Release** from `release/2026.11`. It ships the next `MICRO` of that series, for example `v2026.11.5`, and does not touch `latest`.
 
 The plan job enforces the rules of a release branch:
@@ -104,7 +105,7 @@ Supported series: the latest release. A fix to a past series is the maintainer's
 ## When a run fails
 
 - **Plan the release** failed: nothing was published. Fix the cause and run **Release** again.
-- **Tag and publish** failed after the tag was created: use **Re-run failed jobs** within seven days, while the notes and agent artifacts are kept. Do not use "Re-run all jobs": the plan job refuses a commit that already carries a tag. On a re-run:
+- **Tag and publish** failed after the tag was created: use **Re-run failed jobs** within seven days, while the notes and verified agent artifacts retained by the release run are kept (source artifacts in **Container Image** are kept for 90 days). Do not use "Re-run all jobs": the plan job refuses a commit that already carries a tag. On a re-run:
   - the tag step accepts a tag that already points at the same commit and refuses one that points elsewhere;
   - the image is tagged again with the same digest;
   - the chart is packaged and pushed again under the same version.
@@ -180,7 +181,7 @@ The maintainer configures this in the organization and repository settings:
 
 The workflows publish signed provenance to GitHub and GHCR. They skip the optional storage records used by the organization's Linked Artifacts page.
 
-Anyone can check that an image or a chart was built by this repository from the commit of the release:
+Anyone can check that an image, VPN agent asset or chart was built by this repository from the commit of the release (the image and VPN agent binaries are attested by `image.yml`, and the chart by `release.yml`; see [Download and verify `dopusk-vpn-agent`](./ADMIN.md#download-and-verify-dopusk-vpn-agent) for the VPN agent commands):
 
 ```sh
 gh attestation verify oci://ghcr.io/nottoad/dopusk:2026.12.1 --repo Nottoad/dopusk \

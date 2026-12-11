@@ -584,7 +584,7 @@ test -n "$sha"
 gh release download "$tag" -R nottoad/dopusk -p "$asset" -p SHA256SUMS
 for file in "$asset" SHA256SUMS; do
   gh attestation verify "$file" -R nottoad/dopusk \
-    --signer-workflow nottoad/dopusk/.github/workflows/release.yml --source-digest "$sha"
+    --signer-workflow nottoad/dopusk/.github/workflows/image.yml --source-digest "$sha"
 done
 awk -v name="$asset" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
 sha256sum -c selected.sha256
