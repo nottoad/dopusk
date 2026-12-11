@@ -96,7 +96,7 @@ export const reason = {
     "Проверьте сумму лимитов подключений пользователей и\u00a0max_connections, освободите резерв или уменьшите connLimit, затем повторите",
   "reason.connector.yandex_mdb_iam_subject_missing": "нет идентификатора IAM",
   "reason.connector.yandex_mdb_iam_subject_missing.action":
-    "Заполните ID субъекта IAM человека в\u00a0системе входа, обновите её снимок, затем повторите",
+    "Заполните ID субъекта IAM человека или, при федерации, включите его учётную запись в\u00a0системе входа, обновите снимок этой системы, затем повторите",
   "reason.connector.yandex_mdb_iam_subject_conflict": "привязка IAM расходится",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "Проверьте владельца ID субъекта IAM и\u00a0пользователя кластера с\u00a0этим именем, перенесите старую учётную запись, затем повторите",

@@ -239,6 +239,16 @@ An account that dopusk created for `yandex_mdb` before it used IAM subject IDs i
 
 Delete the old user only after step 3: from then until step 5 is done the person has no database sign-in.
 
+### Yandex Managed PostgreSQL: moving to the identity federation
+
+On an installation that takes IAM subject IDs from the protected attribute, the cluster users are named by those IDs. With `connection.auth.federationId`, dopusk names a cluster user with the ID of the person's federated user instead, and does not rename or move the existing accounts.
+
+1. Set up the federation, its Keycloak SAML client, the roles, and the configuration keys as in [Through the identity federation](INSTALL.md#through-the-identity-federation), then apply the configuration.
+2. For each person who already has a cluster user on the system, first [set the NameID attribute by hand](INSTALL.md#through-the-identity-federation) if their Keycloak account is protected, then follow steps 3 to 5 of [moving old accounts](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): revoke the active grants, delete the old cluster user and unlink the account, then grant the access again. The worker writes the NameID attribute, adds the federated user, and creates the cluster user under its ID. Step 2 of that procedure, filling in the IAM subject ID, is not needed.
+3. Ask the person to sign in with `yc init --federation-id=<federation-id>`.
+
+The binding of `managed-postgresql.clusters.connector` to the system group of the federation covers the new cluster users, so you can remove the bindings of the old accounts. Keep `personAttributes.yandexIamSubjectId` while any `yandex_mdb` system has no `federationId`.
+
 ### SSH access items
 
 Each `ssh-ca` system represents one trust zone. In **Catalog management**, create an item for each host group and local account you want people to request. Choose the SSH system and set the target object to the exact principal, such as `web-prod.deploy`. Use the same principal in the host's `AuthorizedPrincipalsFile` for the `deploy` account. Local accounts, host groups and `sudo` rules are managed through infrastructure configuration. See [SSH CA installation](INSTALL.md#connecting-an-ssh-certificate-authority).
@@ -424,7 +434,7 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
-For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API, even while the sign-in account of the person is not restored yet, unless the account is an [old one](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): then it fails with `yandex_mdb_iam_subject_conflict` (`yandex_mdb_iam_subject_missing` while the attribute is empty).
+For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API, even while the sign-in account of the person is not restored yet, unless the account is an [old one](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): then it fails with `yandex_mdb_iam_subject_conflict` (`yandex_mdb_iam_subject_missing` while the attribute is empty). With `connection.auth.federationId`, disabling the account also suspends the person's [federated user](INSTALL.md#through-the-identity-federation) in Yandex Cloud, unless another enabled account of the person is named by the same ID, and a new grant or enabling the account reactivates that user. A failed suspension does not undo the disable and is recorded in the audit log.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage

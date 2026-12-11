@@ -13,6 +13,7 @@ import {
   ConnectorSecretRejectedError,
 } from "@dopusk/connector-kit";
 import { createPostgresConnector } from "@dopusk/connector-postgres";
+import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
@@ -59,6 +60,8 @@ class StubAccountConnector implements ResendEmailConnector {
   readonly revokeCalls: Array<{ externalId: string; object: string }> = [];
   readonly failRevokeByObject = new Map<string, ConnectorError>();
   smtpConfigured = true;
+  // Accounts whose NameID attribute was written for the federation.
+  readonly federationNameIds = new Set<string>();
   ensureCalls = 0;
   resendCalls = 0;
   disableCalls = 0;
@@ -118,6 +121,12 @@ class StubAccountConnector implements ResendEmailConnector {
     }
     members.delete(account.externalId);
     return { result: "changed" as const };
+  }
+
+  async ensureFederationNameId(account: { externalId: string }) {
+    const already = this.federationNameIds.has(account.externalId);
+    this.federationNameIds.add(account.externalId);
+    return { result: already ? ("already" as const) : ("changed" as const) };
   }
 
   async ensureAccount(person: ConnectorPerson) {
@@ -4580,12 +4589,18 @@ describe("worker ensure_account and disable_account handlers", () => {
     async function runAccountTask(
       operation: "ensure_account" | "disable_account" | "enable_account",
       personId: string,
+      systemId = ymdbSystemId,
+      retryLimit?: number,
     ) {
-      const task = await tdb.appDb
-        .transaction()
-        .execute((trx) =>
-          enqueueOutboxTask(trx, apiBoss, { operation, personId, systemId: ymdbSystemId }),
-        );
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation,
+          personId,
+          systemId,
+          retryDelaySeconds: 1,
+          ...(retryLimit !== undefined ? { retryLimit } : {}),
+        }),
+      );
       return waitForTaskDoneOrFailed(tdb, task.id);
     }
 
@@ -4784,5 +4799,285 @@ describe("worker ensure_account and disable_account handlers", () => {
       expect(await enableTask(old)).toMatchObject(refused(conflict));
       expect(users.get("ymdb.reactold")?.login).toBe(false);
     }, 40_000);
+
+    describe("through a federation", () => {
+      // Federated user ID → active. One federation serves both clusters.
+      const federatedUsers = new Map<string, boolean>();
+      const suspendCalls: string[] = [];
+      const suspendFailures: ConnectorError[] = [];
+      // Cluster user name → login, per cluster.
+      const firstCluster = new Map<string, boolean>();
+      const secondCluster = new Map<string, boolean>();
+      let beforeDisable = async () => {};
+      let secondSystemId: string;
+      const federatedId = (nameId: string) => `fed-${nameId}`;
+
+      function federatedCluster(users: Map<string, boolean>): Connector {
+        const setLogin = async (name: string, login: boolean) => {
+          const result = users.get(name) === login ? ("already" as const) : ("changed" as const);
+          users.set(name, login);
+          return { result };
+        };
+        return {
+          describe: () =>
+            createPostgresConnectorSchema({
+              roles: ["app_ro"],
+              auth: {
+                provider: "yandex_mdb",
+                clusterId: "c9qtestcluster123456",
+                federationId: "bpftestfederation123",
+              },
+            }),
+          check: async () => ({ reachable: true, missingPermissions: [], warnings: [] }),
+          listObjects: async () => [],
+          listMembers: async () => [],
+          grant: async () => ({ result: "changed" }),
+          revoke: async () => ({ result: "changed" }),
+          ensureAccount: async ({ iamSubjectId = "" }) => {
+            const result = users.has(iamSubjectId) ? "already" : "changed";
+            users.set(iamSubjectId, true);
+            return { result, account: { externalId: iamSubjectId, login: iamSubjectId } };
+          },
+          disableAccount: async ({ externalId }) => {
+            await beforeDisable();
+            return setLogin(externalId, false);
+          },
+          enableAccount: async ({ externalId }) => setLogin(externalId, true),
+          ensureFederatedUser: async (nameId) => {
+            const subjectId = federatedId(nameId);
+            const result = federatedUsers.has(subjectId) ? "already" : "changed";
+            if (result === "changed") federatedUsers.set(subjectId, true);
+            return { result, subjectId };
+          },
+          suspendFederatedUser: async (subjectId) => {
+            suspendCalls.push(subjectId);
+            const failure = suspendFailures.shift();
+            if (failure) throw failure;
+            federatedUsers.set(subjectId, false);
+            return { result: "changed" };
+          },
+          reactivateFederatedUser: async (subjectId) => {
+            federatedUsers.set(subjectId, true);
+            return { result: "changed" };
+          },
+        };
+      }
+
+      beforeAll(async () => {
+        secondSystemId = (
+          await tdb.ownerDb
+            .insertInto("target_system")
+            .values({
+              code: "ymdb-second",
+              name: "Second managed DB",
+              connector_type: "postgres",
+              mark: 4,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+        connectorsByCode.ymdb = federatedCluster(firstCluster);
+        connectorsByCode["ymdb-second"] = federatedCluster(secondCluster);
+      });
+
+      async function lastAccountAudit(personId: string, systemId = ymdbSystemId) {
+        const row = await tdb.appDb
+          .selectFrom("audit_event")
+          .innerJoin("external_account", (join) =>
+            join.on((eb) =>
+              eb("audit_event.object_id", "=", eb.ref("external_account.id")).and(
+                "audit_event.object_type",
+                "=",
+                AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+              ),
+            ),
+          )
+          .select("audit_event.details")
+          .where("external_account.person_id", "=", personId)
+          .where("external_account.system_id", "=", systemId)
+          .where("audit_event.action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+          .orderBy("audit_event.chain_position", "desc")
+          .limit(1)
+          .executeTakeFirstOrThrow();
+        return row.details;
+      }
+
+      const accountState = (personId: string, systemId: string) =>
+        tdb.appDb
+          .selectFrom("external_account")
+          .select("disabled_at")
+          .where("person_id", "=", personId)
+          .where("system_id", "=", systemId)
+          .executeTakeFirstOrThrow();
+
+      it("names the cluster user with the federated user of the person's own sign-in account", async () => {
+        const personId = await addPerson("fed.exact", "StaleAttributeSubject");
+
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        expect([...idpConnector.federationNameIds]).toEqual(["kc-fed.exact"]);
+        expect(await links(personId)).toEqual([
+          { external_id: "fed-kc-fed.exact", login: "fed-kc-fed.exact" },
+        ]);
+        expect(await lastAccountAudit(personId)).toMatchObject({ federatedUser: "changed" });
+        // The attribute holds another subject ID: reading it would fail the grant.
+        expect((await syncGrant(personId, appRoleId, "pending")).grantStatus).toBe("active");
+
+        // dopusk has just created the sign-in account, so no snapshot holds it yet.
+        const fresh = await addPerson("fed.fresh");
+        await tdb.appDb
+          .deleteFrom("external_object")
+          .where("system_id", "=", idpSystemId)
+          .where("external_id", "=", "kc-fed.fresh")
+          .execute();
+        expect((await runAccountTask("ensure_account", fresh)).status).toBe("done");
+        expect((await links(fresh))[0]?.external_id).toBe("fed-kc-fed.fresh");
+
+        const off = await addPerson("fed.off");
+        await tdb.appDb
+          .updateTable("external_account")
+          .set({ disabled_at: clock.now() })
+          .where("system_id", "=", idpSystemId)
+          .where("person_id", "=", off)
+          .execute();
+        // Enabled, but not in the sign-in system: it must not supply the NameID.
+        await tdb.appDb
+          .insertInto("external_account")
+          .values({ system_id: secondarySystemId, external_id: "other-fed.off", person_id: off })
+          .execute();
+        const blocked = await addPerson("fed.blocked");
+        await tdb.appDb
+          .updateTable("external_object")
+          .set({ attrs: JSON.stringify({ enabled: false }) })
+          .where("system_id", "=", idpSystemId)
+          .where("external_id", "=", "kc-fed.blocked")
+          .execute();
+        const holder = await addPerson("fed.holder");
+        await tdb.appDb
+          .insertInto("external_account")
+          .values({ system_id: ymdbSystemId, external_id: "fed-kc-fed.taken", person_id: holder })
+          .execute();
+        const taken = await addPerson("fed.taken");
+        // An account left from the attribute mode, under another name.
+        const old = await addPerson("fed.old");
+        await tdb.appDb
+          .insertInto("external_account")
+          .values({ system_id: ymdbSystemId, external_id: "AjeOldSubject", person_id: old })
+          .execute();
+        const clusterBefore = [...firstCluster.keys()];
+
+        expect(await runAccountTask("ensure_account", off)).toMatchObject(refused(missing));
+        expect(await runAccountTask("ensure_account", blocked)).toMatchObject(refused(missing));
+        expect(await runAccountTask("ensure_account", taken)).toMatchObject(refused(conflict));
+        expect(await runAccountTask("ensure_account", old)).toMatchObject(refused(conflict));
+
+        expect([...firstCluster.keys()]).toEqual(clusterBefore);
+        expect(idpConnector.federationNameIds).not.toContain("kc-fed.off");
+        expect(idpConnector.federationNameIds).not.toContain("kc-fed.blocked");
+        for (const id of [off, blocked, taken]) expect(await links(id)).toEqual([]);
+        expect((await links(old)).map((link) => link.external_id)).toEqual(["AjeOldSubject"]);
+      }, 40_000);
+
+      it("suspends the federated user only with the last enabled account named by it", async () => {
+        const personId = await addPerson("fed.two");
+        const subject = "fed-kc-fed.two";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        expect((await runAccountTask("ensure_account", personId, secondSystemId)).status).toBe(
+          "done",
+        );
+
+        expect((await runAccountTask("disable_account", personId)).status).toBe("done");
+        expect(firstCluster.get(subject)).toBe(false);
+        expect(suspendCalls).toEqual([]);
+        expect(federatedUsers.get(subject)).toBe(true);
+
+        suspendFailures.push(
+          new ConnectorError("retryable", "system_unavailable", "organization API is down"),
+        );
+        expect((await runAccountTask("disable_account", personId, secondSystemId)).status).toBe(
+          "done",
+        );
+        expect(suspendCalls).toEqual([subject, subject]);
+        expect(federatedUsers.get(subject)).toBe(false);
+
+        expect((await runAccountTask("enable_account", personId, secondSystemId)).status).toBe(
+          "done",
+        );
+        expect(federatedUsers.get(subject)).toBe(true);
+
+        suspendFailures.push(
+          new ConnectorError("permanent", "system_denied", "no federation role"),
+        );
+        expect((await runAccountTask("disable_account", personId, secondSystemId)).status).toBe(
+          "done",
+        );
+        expect(secondCluster.get(subject)).toBe(false);
+        expect((await accountState(personId, secondSystemId)).disabled_at).not.toBeNull();
+        expect(await lastAccountAudit(personId, secondSystemId)).toMatchObject({
+          operation: "disable_account",
+          federatedUserError: "system_denied",
+        });
+      }, 40_000);
+
+      it("keeps the disable and records a suspension that still fails on the last attempt", async () => {
+        const personId = await addPerson("fed.down");
+        const subject = "fed-kc-fed.down";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        await tdb.appDb
+          .insertInto("external_object")
+          .values({
+            system_id: ymdbSystemId,
+            kind: "membership",
+            external_id: subject,
+            parent_external_id: "app_ro",
+            name: subject,
+            attrs: {},
+            seen_at: clock.now(),
+          })
+          .execute();
+        const outage = () =>
+          new ConnectorError("retryable", "system_unavailable", "organization API is down");
+        suspendFailures.push(outage(), outage());
+        suspendCalls.length = 0;
+
+        expect((await runAccountTask("disable_account", personId, ymdbSystemId, 1)).status).toBe(
+          "done",
+        );
+        expect(suspendCalls).toEqual([subject, subject]);
+        expect((await accountState(personId, ymdbSystemId)).disabled_at).not.toBeNull();
+        expect(await lastAccountAudit(personId)).toMatchObject({
+          operation: "disable_account",
+          federatedUserError: "system_unavailable",
+          removedMemberships: ["app_ro"],
+        });
+      }, 40_000);
+
+      it("suspends the federated user when both accounts are disabled at the same time", async () => {
+        const personId = await addPerson("fed.race");
+        const subject = "fed-kc-fed.race";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        expect((await runAccountTask("ensure_account", personId, secondSystemId)).status).toBe(
+          "done",
+        );
+        // Hold each disable until the other one is running too, or until it clearly cannot start.
+        let arrived = 0;
+        const both = Promise.withResolvers<void>();
+        beforeDisable = async () => {
+          arrived += 1;
+          if (arrived === 2) both.resolve();
+          await Promise.race([both.promise, Bun.sleep(2000)]);
+        };
+        suspendCalls.length = 0;
+
+        const tasks = await Promise.all([
+          runAccountTask("disable_account", personId),
+          runAccountTask("disable_account", personId, secondSystemId),
+        ]);
+        beforeDisable = async () => {};
+
+        expect(tasks.map((task) => task.status)).toEqual(["done", "done"]);
+        expect(suspendCalls).toEqual([subject]);
+        expect(federatedUsers.get(subject)).toBe(false);
+      }, 40_000);
+    });
   });
 });

@@ -12,6 +12,7 @@ export type {
   ExternalMember,
   ExternalObject,
   ExternalRef,
+  FederatedUserResult,
   GrantOptions,
   MutationResult,
   ObjectDiff,

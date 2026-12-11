@@ -775,6 +775,7 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
         clusterId: TEST_CLUSTER_ID,
         iamEndpoint: "https://iam.api.yandexcloud.kz/",
         mdbEndpoint: "https://mdb.api.yandexcloud.kz:8443",
+        organizationEndpoint: "https://organization-manager.api.yandexcloud.kz",
         operationEndpoint: "https://operation.api.yandexcloud.kz",
       },
     };
@@ -822,12 +823,15 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
     ];
     for (const bad of unsafeEndpoints) {
       expect(parseYandexEndpoint(bad)).toBeNull();
-      expect(
-        postgresConnectionSchema.safeParse({
-          roles: ["app_ro"],
-          auth: { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID, mdbEndpoint: bad },
-        }).success,
-      ).toBe(false);
+      for (const key of ["mdbEndpoint", "organizationEndpoint"]) {
+        expect(
+          postgresConnectionSchema.safeParse({
+            roles: ["app_ro"],
+            auth: { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID, [key]: bad },
+          }).success,
+          `${key} ${bad}`,
+        ).toBe(false);
+      }
     }
 
     expect(parseYandexEndpoint("https://[2001:db8::1]")).toBe("https://[2001:db8::1]");

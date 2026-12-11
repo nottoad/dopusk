@@ -573,6 +573,22 @@ const DEFAULT_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_OUTBOX_RETRY_DELAY_MS = 30 * 1000;
 const DEFAULT_OUTBOX_RETRY_DELAY_MAX_MS = 10 * 60 * 1000;
 
+// Connectors own the shape of a connection: a cross-system check reads it as raw records.
+function rawRecord(value: unknown, key: string): Record<string, unknown> | undefined {
+  const nested =
+    value !== null && typeof value === "object"
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+  return nested !== null && typeof nested === "object" && !Array.isArray(nested)
+    ? (nested as Record<string, unknown>)
+    : undefined;
+}
+
+function rawText(record: Record<string, unknown> | undefined, key: string): string | undefined {
+  const value = record?.[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
 export const rawConfigSchema = z
   .object({
     env: z.enum(RUNTIME_ENVS).default("production"),
@@ -686,6 +702,25 @@ export const rawConfigSchema = z
         path: ["auth", "identitySystem"],
         message: "auth.identitySystem must match a configured system code",
       });
+    }
+
+    // With no identity system the check above already reports it.
+    const identitySystem = cfg.systems.find((system) => system.code === cfg.auth.identitySystem);
+    const identityAttributes = identitySystem
+      ? rawRecord(identitySystem.connection, "personAttributes")
+      : undefined;
+    if (identitySystem && rawText(identityAttributes, "federationNameId") === undefined) {
+      for (const [idx, system] of cfg.systems.entries()) {
+        const auth = rawRecord(system.connection, "auth");
+        const usesFederation =
+          auth?.provider === "yandex_mdb" && rawText(auth, "federationId") !== undefined;
+        if (!usesFederation) continue;
+        ctx.addIssue({
+          code: "custom",
+          path: ["systems", idx, "connection", "auth", "federationId"],
+          message: `A yandex_mdb system with federationId requires connection.personAttributes.federationNameId on the sign-in system "${cfg.auth.identitySystem}" (auth.identitySystem)`,
+        });
+      }
     }
 
     if (cfg.env === "production" && cfg.clockFile !== undefined) {

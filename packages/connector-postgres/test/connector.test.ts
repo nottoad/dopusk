@@ -6,6 +6,8 @@ import { ManualClock, startPostgres } from "@dopusk/testing";
 import { Client } from "pg";
 import { createPostgresConnector } from "../src/index";
 import { buildRdsIamAuthToken } from "../src/rds-iam";
+import { DEFAULT_YANDEX_ORGANIZATION_ENDPOINT } from "../src/schema";
+import type { YandexFetch } from "../src/yandex-mdb";
 
 const FIXTURE_PASSWORD = "connector-fixture";
 const role = { object: "app_ro" };
@@ -1257,5 +1259,137 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     await admin.query("DROP ROLE IF EXISTS yandex_jit_user").catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${yandexConnRole}`).catch(() => {});
     await admin.query("DROP ROLE IF EXISTS mdb_admin").catch(() => {});
+  }
+});
+
+test("Yandex MDB federation mode reactivates the federated user before a grant enables access", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const saKeyJson = JSON.stringify({
+    id: "aje11111111111111111",
+    service_account_id: "aje22222222222222222",
+    private_key: privateKey,
+  });
+  const clusterId = "c9qtestcluster123456";
+  const federationId = "dpgtestfederation12345";
+  const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
+  const yandexConnRole = "dopusk_yandex_fed_conn";
+  const dbName = decodeURIComponent(new URL(target.url).pathname.slice(1));
+  const federatedId = "ajeFederationSubject1";
+  const legacyId = "ajeLegacySubject9";
+  const plainId = "ajePlainSubject2";
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+
+  await admin.query(`
+    CREATE ROLE ${yandexConnRole} LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+    GRANT pg_signal_backend TO ${yandexConnRole} WITH INHERIT TRUE, SET FALSE;
+  `);
+
+  const stub = createYandexMdbStub({
+    clusterId,
+    clock,
+    initialUsers: [federatedId, legacyId, plainId].map((name) => ({
+      name,
+      login: name === plainId,
+      grants: [],
+      permissions: [{ databaseName: dbName }],
+      authMethod: "AUTH_METHOD_IAM",
+    })),
+  });
+  // The organization API knows the federated user (suspended) and nobody else from the cluster.
+  const federated = [{ id: federatedId, nameId: "keycloak-user-1", active: false }];
+  const mutations: string[] = [];
+  const federationUrl = `${DEFAULT_YANDEX_ORGANIZATION_ENDPOINT}/organization-manager/v1/saml/federations/${federationId}`;
+  const fetchImpl: YandexFetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (url.startsWith(`${federationUrl}:`)) {
+      const action = url.slice(federationUrl.length + 1).split("?")[0] ?? "";
+      if (action === "listUserAccounts") {
+        return json({
+          userAccounts: federated.map(({ id, nameId }) => ({
+            id,
+            samlUserAccount: { federationId, nameId },
+          })),
+        });
+      }
+      if (action === "reactivateUserAccounts") {
+        mutations.push(action);
+        const { subjectIds } = JSON.parse(String(init?.body ?? "{}")) as { subjectIds: string[] };
+        const reactivated: string[] = [];
+        for (const id of subjectIds) {
+          const user = federated.find((candidate) => candidate.id === id);
+          if (user && !user.active) {
+            user.active = true;
+            reactivated.push(id);
+          }
+        }
+        return json({
+          id: `fed-op-${mutations.length}`,
+          done: true,
+          response: { subjectIds: reactivated },
+        });
+      }
+    }
+    if (method === "PATCH") mutations.push(`PATCH ${new URL(url).pathname.split("/").at(-1)}`);
+    return stub.fetch(url, init);
+  };
+
+  const makeConnector = (auth: Record<string, unknown>) =>
+    createPostgresConnector(
+      {
+        connection: {
+          accounts: "jit",
+          roles: [role.object],
+          auth: { provider: "yandex_mdb", clusterId, ...auth },
+        },
+        secrets: { urlEnv: urlFor(yandexConnRole), yandexSaKeyJsonEnv: saKeyJson },
+      },
+      { clock, fetch: fetchImpl, yandexMdb: { pollIntervalMs: 1, sleep: async () => {} } },
+    );
+
+  try {
+    const federationConnector = makeConnector({ federationId });
+    expect(federationConnector.describe().iamSubjectFromFederation).toBe(true);
+
+    // A suspended federated user is reactivated before the grant enables sign-in.
+    await expect(federationConnector.grant(account(federatedId), role)).resolves.toEqual({
+      result: "changed",
+    });
+    expect(mutations).toEqual(["reactivateUserAccounts", `PATCH ${federatedId}`]);
+    expect(federated[0]?.active).toBe(true);
+    expect(stub.users.get(federatedId)).toMatchObject({ login: true, grants: ["app_ro"] });
+
+    // A repeated grant changes nothing and does not touch the federated user.
+    await expect(federationConnector.grant(account(federatedId), role)).resolves.toEqual({
+      result: "already",
+    });
+    expect(mutations).toHaveLength(2);
+
+    // An ID that is not a user of the federation never gets access enabled.
+    await expect(federationConnector.grant(account(legacyId), role)).rejects.toMatchObject(
+      permanent("yandex_mdb_iam_subject_conflict"),
+    );
+    expect(mutations.filter((entry) => entry.startsWith("PATCH "))).toEqual([
+      `PATCH ${federatedId}`,
+    ]);
+    expect(stub.users.get(legacyId)).toMatchObject({ login: false, grants: [] });
+
+    // Without a federationId no call reaches the organization API.
+    mutations.length = 0;
+    const plainConnector = makeConnector({});
+    expect(plainConnector.describe().iamSubjectFromFederation).toBeUndefined();
+    await expect(plainConnector.grant(account(plainId), role)).resolves.toEqual({
+      result: "changed",
+    });
+    expect(mutations).toEqual([`PATCH ${plainId}`]);
+    await expect(plainConnector.reactivateFederatedUser(plainId)).rejects.toMatchObject(
+      permanent("system_denied"),
+    );
+  } finally {
+    await admin.query(`DROP ROLE IF EXISTS ${yandexConnRole}`).catch(() => {});
   }
 });

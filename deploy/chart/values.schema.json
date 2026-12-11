@@ -1216,7 +1216,8 @@
           "properties": {
             "title": { "type": "string", "minLength": 1 },
             "team": { "type": "string", "minLength": 1 },
-            "yandexIamSubjectId": { "type": "string", "minLength": 1 }
+            "yandexIamSubjectId": { "type": "string", "minLength": 1 },
+            "federationNameId": { "type": "string", "minLength": 1 }
           }
         },
         "import": { "$ref": "#/definitions/connectionImport" },
@@ -1387,12 +1388,20 @@
                   "type": "string",
                   "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$"
                 },
+                "federationId": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$"
+                },
                 "connLimit": { "type": "integer", "minimum": 1 },
                 "iamEndpoint": {
                   "type": "string",
                   "pattern": "^https://[^\\s/@?#]+/?$"
                 },
                 "mdbEndpoint": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s/@?#]+/?$"
+                },
+                "organizationEndpoint": {
                   "type": "string",
                   "pattern": "^https://[^\\s/@?#]+/?$"
                 },
