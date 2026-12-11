@@ -1635,6 +1635,7 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
     const registry = registerSnapshotHandlers(createOutboxRegistry(), {
       config: autoConfig,
       resolveConnector: (code) => (code === "kc-auto" ? kcAutoConnector : kcOtherConnector),
+      faviconFetch: async () => new Response(null, { status: 404 }),
     });
     const runner = createWorkerRunner({
       db: tdb.appDb,

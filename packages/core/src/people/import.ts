@@ -299,11 +299,11 @@ async function applyAttempt(
     async ({ trx, audit }) => {
       const ids = params.externalIds;
       const initial = await loadPlan(trx, params.system, options, ids, false, auto);
-      if (initial.meta.snapshotMissing)
-        throw new AppError("conflict", "System snapshot is missing");
-      if (auto && initial.members.length === 0) {
+      if (auto && (initial.meta.snapshotMissing || initial.members.length === 0)) {
         throw new EmptyPeopleImport({ created: 0, linked: 0, skipped: initial.skipped });
       }
+      if (initial.meta.snapshotMissing)
+        throw new AppError("conflict", "System snapshot is missing");
       const initialPeople = await loadPeopleForMembers(
         trx,
         initial.system.id,
