@@ -11,6 +11,7 @@ const FIXTURE_PASSWORD = "connector-fixture";
 const role = { object: "app_ro" };
 const reportsRole = { object: "reports_ro" };
 const person = (login: string) => ({ login, fullName: "Example Person" });
+const iamPerson = (iamSubjectId: string) => ({ ...person("yandex.login"), iamSubjectId });
 const account = (externalId: string) => ({ externalId });
 const permanent = (reason: string) => ({ kind: "permanent", reason });
 
@@ -750,6 +751,7 @@ interface StubMdbUserRecord {
   grants: string[];
   permissions: Array<{ databaseName: string }>;
   authMethod?: string;
+  connLimit?: string;
 }
 
 function createYandexMdbStub(options: {
@@ -769,7 +771,9 @@ function createYandexMdbStub(options: {
   }
   let opSeq = 0;
   const pendingOps = new Map<string, number>();
+  const failedOps = new Map<string, { code: number; message: string }>();
   let failMode: null | "401" | "403" | "404" | "503" = null;
+  let createFailure: null | "budget_http" | "budget_operation" | "invalid" = null;
 
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -795,6 +799,8 @@ function createYandexMdbStub(options: {
     const opMatch = /\/operations\/([^/?]+)$/.exec(url);
     if (opMatch && method === "GET") {
       const id = decodeURIComponent(opMatch[1] ?? "");
+      const failure = failedOps.get(id);
+      if (failure) return json({ id, done: true, error: failure });
       const remaining = (pendingOps.get(id) ?? 0) - 1;
       pendingOps.set(id, remaining);
       return json({ id, done: remaining <= 0 });
@@ -818,19 +824,37 @@ function createYandexMdbStub(options: {
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
           authMethod?: string;
+          connLimit?: string;
         };
       };
       const spec = body.userSpec;
       if (!spec?.name) return json({ message: "missing name" }, 400);
       if (users.has(spec.name)) return json({ message: "exists" }, 409);
+      const opId = `op-${++opSeq}`;
+      if (createFailure === "budget_http") {
+        return json(
+          {
+            code: 400,
+            message: "max_connections is less than sum of users connection limit",
+          },
+          400,
+        );
+      }
+      if (createFailure === "invalid") {
+        return json({ code: 400, message: "conn_limit must be greater than or equal to 10" }, 400);
+      }
+      if (createFailure === "budget_operation") {
+        failedOps.set(opId, { code: 8, message: "max_connections conn_limit is too high" });
+        return json({ id: opId, done: false });
+      }
       users.set(spec.name, {
         name: spec.name,
         login: spec.login ?? true,
         grants: [...(spec.grants ?? [])],
         permissions: (spec.permissions ?? []).map((p) => ({ ...p })),
         authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+        ...(spec.connLimit !== undefined ? { connLimit: spec.connLimit } : {}),
       });
-      const opId = `op-${++opSeq}`;
       pendingOps.set(opId, 1);
       return json({ id: opId, done: false });
     }
@@ -850,6 +874,7 @@ function createYandexMdbStub(options: {
           login?: boolean;
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
+          connLimit?: string;
         };
         const fields = new Set((body.updateMask ?? "").split(",").filter(Boolean));
         if (fields.has("login") && typeof body.login === "boolean") user.login = body.login;
@@ -857,6 +882,7 @@ function createYandexMdbStub(options: {
         if (fields.has("permissions") && Array.isArray(body.permissions)) {
           user.permissions = body.permissions.map((p) => ({ ...p }));
         }
+        if (fields.has("connLimit")) user.connLimit = body.connLimit;
         const opId = `op-${++opSeq}`;
         pendingOps.set(opId, 1);
         return json({ id: opId, done: false });
@@ -871,6 +897,9 @@ function createYandexMdbStub(options: {
     fetch: fetchImpl,
     setFailMode: (next: typeof failMode) => {
       failMode = next;
+    },
+    setCreateFailure: (next: typeof createFailure) => {
+      createFailure = next;
     },
   };
 }
@@ -997,28 +1026,30 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     });
 
     // Personal lifecycle: ensureAccount -> listObjects -> grant -> listMembers -> revoke.
-    const created = await personalConnector.ensureAccount(person("Yandex.Alice"));
+    const aliceId = "7AjeAliceSubject";
+    const created = await personalConnector.ensureAccount(iamPerson(aliceId));
     expect(created).toEqual({
       result: "changed",
-      account: { externalId: "yandex.alice", login: "yandex.alice" },
+      account: { externalId: aliceId, login: aliceId },
     });
-    expect(stub.users.get("yandex.alice")).toEqual({
-      name: "yandex.alice",
+    expect(stub.users.get(aliceId)).toEqual({
+      name: aliceId,
       login: true,
       grants: [],
       permissions: [{ databaseName: dbName }],
       authMethod: "AUTH_METHOD_IAM",
+      connLimit: "10",
     });
-    await expect(personalConnector.ensureAccount(person("yandex.alice"))).resolves.toEqual({
+    await expect(personalConnector.ensureAccount(iamPerson(aliceId))).resolves.toEqual({
       result: "already",
-      account: { externalId: "yandex.alice", login: "yandex.alice" },
+      account: { externalId: aliceId, login: aliceId },
     });
 
     expect(await personalConnector.listObjects()).toContainEqual({
       kind: "account",
-      externalId: "yandex.alice",
-      name: "yandex.alice",
-      attrs: { login: "yandex.alice", canLogin: true, managed: true },
+      externalId: aliceId,
+      name: aliceId,
+      attrs: { login: aliceId, canLogin: true, managed: true },
     });
 
     await expect(personalConnector.grant(created.account, role)).resolves.toEqual({
@@ -1039,7 +1070,7 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     });
     expect(
       (await personalConnector.listMembers(role.object)).some(
-        (m) => m.account.externalId === "yandex.alice",
+        (m) => m.account.externalId === aliceId,
       ),
     ).toBe(false);
 
@@ -1074,14 +1105,19 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     await expect(
       personalConnector.grant(created.account, { object: "outside_role" }),
     ).rejects.toMatchObject(permanent("role_missing"));
-    await expect(personalConnector.ensureAccount(person("mdb_existing_pw"))).rejects.toMatchObject(
-      permanent("protected_account"),
-    );
     const adoptingConnector = makeYandexConnector({ adoptExisting: true });
-    await expect(adoptingConnector.ensureAccount(person("mdb_existing_pw"))).resolves.toEqual({
-      result: "already",
-      account: { externalId: "mdb_existing_pw", login: "mdb_existing_pw" },
-    });
+    const conflict = permanent("yandex_mdb_iam_subject_conflict");
+    for (const rejected of [
+      () => adoptingConnector.ensureAccount(iamPerson("mdb_existing_pw")),
+      () => adoptingConnector.grant(account("mdb_existing_pw"), role),
+      () => adoptingConnector.enableAccount?.(account("mdb_existing_pw")),
+    ]) {
+      await expect(rejected()).rejects.toMatchObject(conflict);
+    }
+    await expect(personalConnector.ensureAccount(person("yandex.noid"))).rejects.toMatchObject(
+      permanent("yandex_mdb_iam_subject_missing"),
+    );
+    expect(stub.users.has("yandex.noid")).toBe(false);
 
     // disableAccount sets login:false AND terminates active SQL session; enableAccount re-enables login.
     const personalSession = new Client({ connectionString: urlFor("yandex_session_user") });
@@ -1113,9 +1149,9 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     expect(jitConnector.describe().capabilities).toEqual(["ensureAccount", "disableAccount"]);
     expect(jitConnector.enableAccount).toBeUndefined();
 
-    const jitCreated = await jitConnector.ensureAccount(person("yandex_jit_new"));
+    const jitCreated = await jitConnector.ensureAccount(iamPerson("AjeJitSubject"));
     expect(jitCreated.result).toBe("changed");
-    expect(stub.users.get("yandex_jit_new")?.login).toBe(false);
+    expect(stub.users.get("AjeJitSubject")?.login).toBe(false);
 
     const jitMember = account("yandex_jit_user");
     await expect(jitConnector.grant(jitMember, role)).resolves.toEqual({ result: "changed" });
@@ -1141,6 +1177,47 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     } finally {
       await jitSession.end();
     }
+
+    // connLimit is sent once at creation: the default or the system's value, never rewritten afterwards.
+    expect(stub.users.get("AjeJitSubject")?.connLimit).toBe("10");
+    expect(stub.users.get(aliceId)?.connLimit).toBe("10");
+    expect(stub.users.get("yandex_session_user")?.connLimit).toBeUndefined();
+    const limitedConnector = makeYandexConnector({
+      auth: { provider: "yandex_mdb", clusterId, connLimit: 25 },
+    });
+    const limitedId = "AjeLimitedSubject";
+    const limited = account(limitedId);
+    await expect(limitedConnector.ensureAccount(iamPerson(limitedId))).resolves.toEqual({
+      result: "changed",
+      account: { externalId: limitedId, login: limitedId },
+    });
+    expect(stub.users.get(limitedId)?.connLimit).toBe("25");
+    await expect(personalConnector.ensureAccount(iamPerson(limitedId))).resolves.toEqual({
+      result: "already",
+      account: { externalId: limitedId, login: limitedId },
+    });
+    await expect(personalConnector.grant(limited, role)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.disableAccount(limited)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.enableAccount?.(limited)).resolves.toEqual({
+      result: "changed",
+    });
+    await expect(personalConnector.revoke(limited, role)).resolves.toEqual({ result: "changed" });
+    expect(stub.users.get(limitedId)?.connLimit).toBe("25");
+
+    // An exhausted connection budget fails user creation with its own reason; other failures keep theirs.
+    stub.setCreateFailure("budget_http");
+    await expect(
+      personalConnector.ensureAccount(iamPerson("AjeBudgetSubject")),
+    ).rejects.toMatchObject(permanent("yandex_mdb_connection_budget_exceeded"));
+    stub.setCreateFailure("budget_operation");
+    await expect(jitConnector.ensureAccount(iamPerson("AjeBudgetSubject"))).rejects.toMatchObject(
+      permanent("yandex_mdb_connection_budget_exceeded"),
+    );
+    stub.setCreateFailure("invalid");
+    await expect(
+      personalConnector.ensureAccount(iamPerson("AjeBudgetSubject")),
+    ).rejects.toMatchObject(permanent("system_denied"));
+    expect(stub.users.has("AjeBudgetSubject")).toBe(false);
 
     // check() error mapping against live SQL + stubbed MDB API errors.
     stub.setFailMode("401");

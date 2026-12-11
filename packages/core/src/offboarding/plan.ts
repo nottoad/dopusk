@@ -1,5 +1,6 @@
 import { systemClock } from "@dopusk/config";
 import {
+  type OffboardApproveBody,
   type OffboardBody,
   type OffboardDecisionBody,
   type OffboardingPlan,
@@ -16,7 +17,7 @@ import {
   type OffboardingPlan as OffboardingPlanRow,
 } from "@dopusk/db";
 import { getAppLogger } from "@dopusk/observability";
-import type { Selectable, Transaction } from "kysely";
+import { type Selectable, sql, type Transaction } from "kysely";
 import { fromKysely, type PgBoss } from "pg-boss";
 import type { Actor } from "../actor";
 import {
@@ -32,6 +33,7 @@ import { readOffboardingRequiresApproval } from "../settings/read-key";
 import {
   findOpenOffboardingPlanId,
   lockAndValidateOffboardingTarget,
+  lockPersonAndRecipients,
   type NormalizedOwnershipTransfer,
   normalizeJustification,
   normalizeOwnershipTransfer,
@@ -40,6 +42,7 @@ import {
   type OffboardOptions,
   offboardPerson,
   runOffboarding,
+  validateLockedOffboardingTarget,
   withDeadlockRetry,
 } from "./service";
 
@@ -365,6 +368,7 @@ export async function approveOffboarding(
   db: DopuskDatabase,
   actor: Actor | null,
   personId: number,
+  body: OffboardApproveBody,
   options: OffboardPlanOptions,
 ): Promise<OffboardingPlan> {
   const admin = requireAdmin(actor);
@@ -394,23 +398,53 @@ export async function approveOffboarding(
         }
         assertStatus(peek, "pending_approval");
         const transfer = normalizeOwnershipTransfer(storedTransfer(peek), targetPersonId);
-        const target = await lockAndValidateOffboardingTarget(trx, targetPersonId, transfer, now);
+        const locked = await lockPersonAndRecipients(
+          trx,
+          targetPersonId,
+          transfer?.uniqueRecipientIds ?? [],
+        );
         const plan = await lockPlan(trx, peek.id);
         assertStatus(plan, "pending_approval");
+        const sameTransfer = await trx
+          .selectFrom("offboarding_plan")
+          .select(
+            sql<boolean>`ownership_transfer IS NOT DISTINCT FROM ${body.ownershipTransfer === null ? null : JSON.stringify(body.ownershipTransfer)}::jsonb`.as(
+              "same",
+            ),
+          )
+          .where("id", "=", plan.id)
+          .executeTakeFirstOrThrow();
         if (
+          Number(plan.id) !== body.planId ||
+          (plan.effective_at?.getTime() ?? null) !==
+            (body.effectiveAt === null ? null : new Date(body.effectiveAt).getTime()) ||
+          !sameTransfer.same ||
           plan.effective_at?.getTime() !== peek.effective_at?.getTime() ||
           JSON.stringify(plan.ownership_transfer) !== JSON.stringify(peek.ownership_transfer)
         ) {
           throw new AppError(
             "conflict",
             "The offboarding plan changed; review it before approving",
+            { reason: "stale_revision" },
           );
         }
-        if (String(admin.personId) === plan.initiated_by) {
+        const rescheduledByAdmin = await trx
+          .selectFrom("audit_event")
+          .select("id")
+          .where("object_type", "=", AUDIT_OBJECT_TYPE.PERSON)
+          .where("object_id", "=", targetPersonId)
+          .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED)
+          .where("actor_kind", "=", "user")
+          .where("actor_id", "=", String(admin.personId))
+          .where(sql<string>`details->>'planId'`, "=", plan.id)
+          .where(sql<string | null>`details->>'previousEffectiveAt'`, "is not", null)
+          .executeTakeFirst();
+        if (String(admin.personId) === plan.initiated_by || rescheduledByAdmin) {
           throw new AppError("forbidden", "Cannot approve your own offboarding request", {
             reason: "own_request",
           });
         }
+        const target = await validateLockedOffboardingTarget(trx, locked, transfer, now);
 
         const approvedBy = String(admin.personId);
         const approved = await record({

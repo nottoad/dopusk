@@ -196,7 +196,7 @@ describe("worker connection check of a panel system", () => {
         await onRequest?.();
         if (url === "https://api.tailscale.com/api/v2/oauth/token") {
           return Response.json({
-            access_token: "tskey-api-panel-worker-access-token",
+            access_token: "panel-worker-test-token",
             token_type: "Bearer",
             expires_in: 7776000,
           });

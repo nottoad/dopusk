@@ -12,6 +12,7 @@ import {
   listQuerySchema,
   optionalQueryPositiveId,
   optionalQueryString,
+  outboxStatusSchema,
   paramIdSchema,
   personSummarySchema,
   pgTextSchema,
@@ -196,6 +197,71 @@ const requestPartySchema = personSummarySchema.extend({
   canOpenCard: z.boolean().optional(),
 });
 
+const offboardingRemainingMembershipSchema = z.object({
+  object: z.string().min(1),
+  name: z.string().min(1).optional(),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingMembership = z.infer<typeof offboardingRemainingMembershipSchema>;
+
+const offboardingRemainingDirectRoleSchema = z.object({
+  role: z.string().min(1),
+  reason: connectorErrorReasonSchema,
+});
+export type OffboardingRemainingDirectRole = z.infer<typeof offboardingRemainingDirectRoleSchema>;
+
+export const offboardingAccountResultShape = {
+  removedMemberships: z.array(z.string().min(1)).optional(),
+  remainingMemberships: z.array(offboardingRemainingMembershipSchema).optional(),
+  removedDirectRoles: z.array(z.string().min(1)).optional(),
+  remainingDirectRoles: z.array(offboardingRemainingDirectRoleSchema).optional(),
+};
+
+const offboardingStepFailureSchema = z.object({
+  at: isoDatetimeSchema,
+  error: connectorErrorReasonSchema,
+});
+
+const offboardingStepOutcomeShape = {
+  error: connectorErrorReasonSchema.optional(),
+  at: isoDatetimeSchema.optional(),
+  failures: z.array(offboardingStepFailureSchema).optional(),
+};
+
+// The steps one offboarding request can prove as its own.
+const requestOffboardingSchema = z.object({
+  canRetry: z.boolean(),
+  accounts: z.array(
+    z.object({
+      accountId: positiveIdSchema.optional(),
+      system: systemSummaryRefSchema,
+      login: z.string().optional(),
+      status: outboxStatusSchema,
+      ...offboardingStepOutcomeShape,
+      ...offboardingAccountResultShape,
+    }),
+  ),
+  grants: z.array(
+    z.object({
+      grantId: positiveIdSchema,
+      entitlementId: positiveIdSchema,
+      entitlementName: z.string(),
+      system: systemSummaryRefSchema,
+      // "unknown": the request queued the revocation, and nothing proves how it ended for it.
+      status: z.enum(["revoking", "revoked", "failed", "unknown"]),
+      ...offboardingStepOutcomeShape,
+      errorDetail: z
+        .object({
+          code: z.literal("vpn_endpoint_read_only"),
+          source: z.enum(["attempt", "snapshot"]),
+        })
+        .optional(),
+    }),
+  ),
+  retries: z.array(z.object({ at: isoDatetimeSchema, actor: personSummarySchema.optional() })),
+});
+export type RequestOffboarding = z.infer<typeof requestOffboardingSchema>;
+
 export const requestDetailSchema = z.object({
   id: positiveIdSchema,
   kind: requestKindSchema,
@@ -209,6 +275,7 @@ export const requestDetailSchema = z.object({
   canArchive: z.boolean(),
   canCancel: z.boolean(),
   accountStep: onboardingAccountStepSchema.optional(),
+  offboarding: requestOffboardingSchema.optional(),
   items: z.array(requestItemDetailSchema),
 });
 export type RequestDetail = z.infer<typeof requestDetailSchema>;

@@ -1,4 +1,4 @@
-import { redactSecrets, type SystemConfig } from "@dopusk/config";
+import { type AppConfig, redactSecrets, type SystemConfig } from "@dopusk/config";
 import {
   type Connector,
   type ConnectorAccount,
@@ -33,6 +33,7 @@ import {
   type OutboxTaskFor,
   TaskError,
 } from "../outbox";
+import { requireIamSubject } from "../snapshot/iam-subject";
 import { findVpnProfileEndpoint } from "../vpn/endpoint";
 import { levelChangeJobItemId } from "./change";
 import { derivedAccount, derivesAccountFromLogin } from "./derived-account";
@@ -75,6 +76,7 @@ export interface SyncGrantDeps {
   reconcileConfig: Omit<ExpiryReconcileConfig, "systems"> & {
     systems: readonly (ExpiryReconcileConfig["systems"][number] &
       Partial<Pick<SystemConfig, "connection">>)[];
+    auth?: Pick<AppConfig["auth"], "identitySystem">;
   };
   supportsAccountCreation?: (systemCode: string, connector: Connector) => boolean;
   onSecretRejected?: (systemCode: string, error: unknown) => Promise<void>;
@@ -141,6 +143,7 @@ function convertToTaskError(error: unknown, secretValues: readonly string[]): ne
     throw new TaskError(error.kind, redactSecrets(error.message, secretValues), {
       code: error.reason,
       cause: error,
+      ...(error.detail !== undefined ? { details: { connectorDetail: error.detail } } : {}),
     });
   }
   const message = error instanceof Error ? error.message : String(error);
@@ -659,6 +662,15 @@ export async function executeSyncGrant(
         `No external account for person ${person.id} in system "${entitlement.system_code}" and connector does not support account creation`,
         { code: "account_missing" },
       );
+    }
+
+    if (connectorSchema.namesAccountsByIamSubject) {
+      await requireIamSubject(trx, {
+        personId: grant.person_id,
+        signInSystemCode: deps.reconcileConfig.auth?.identitySystem,
+        accountName: connectorAccount.externalId,
+        anyAccountState: true,
+      });
     }
 
     const devices = connectorSchema.capabilities.includes("devices")

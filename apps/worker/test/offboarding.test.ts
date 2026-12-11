@@ -12,6 +12,7 @@ import {
   type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
+  type ExternalObject,
   type MutationResult,
 } from "@dopusk/connector-kit";
 import {
@@ -22,8 +23,10 @@ import {
   decideRequestItemWithExtension,
   enqueueOutboxTask,
   getPersonCard,
+  getRequestTimelineDetail,
   offboardPerson,
   retryOffboarding,
+  retryRequestOffboarding,
 } from "@dopusk/core";
 import {
   createApiBoss,
@@ -103,6 +106,7 @@ class StubSystemConnector implements Connector {
   readonly refusedDirectRoles = new Set<string>();
   readonly directRoleRemovalAccountDisabledStates: boolean[] = [];
   failRevoke: ConnectorError | undefined;
+  objects: ExternalObject[] = [];
   readonly failRevokeByObject = new Map<string, ConnectorError>();
   readonly failRevokeOnceByObject = new Map<string, ConnectorError>();
   failDisable: ConnectorError | undefined;
@@ -131,7 +135,7 @@ class StubSystemConnector implements Connector {
   }
 
   async listObjects() {
-    return [];
+    return this.objects;
   }
 
   async listMembers(object: string) {
@@ -1649,4 +1653,140 @@ describe("Offboarding end-to-end (createApp + worker + fake connectors)", () => 
       kcConnector.directRoleRemovalAccountDisabledStates.length = 0;
     }
   }, 40_000);
+
+  it("leaves a revocation refused as read-only to the admin: reconcile queues nothing, the retry finishes it under observe", async () => {
+    const entitlementId = kcEntIds[0];
+    if (!entitlementId) throw new Error("Missing seeded entitlements");
+    kcConnector.failDisable = undefined;
+    kcConnector.failRevoke = new ConnectorError(
+      "permanent",
+      "system_denied",
+      "VPN agent rejected the request: read_only",
+      { detail: "read_only" },
+    );
+
+    const person = await db
+      .insertInto("person")
+      .values({
+        login: "erin.readonly",
+        full_name: "Erin Readonly",
+        email: "erin.readonly@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    kcConnector.accounts.set("erin.readonly", {
+      externalId: "kc-erin",
+      login: "erin.readonly",
+      disabled: false,
+    });
+    kcConnector.memberships.set("/kc-1", new Set(["kc-erin"]));
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-erin",
+        login: "erin.readonly",
+        person_id: person.id,
+      })
+      .execute();
+    const grant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: person.id,
+        entitlement_id: entitlementId,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const request = await offboardPerson(
+      db,
+      adminActor,
+      Number(person.id),
+      { justification: "Read-only endpoint" },
+      offboardOptions(),
+    );
+    const requestStatus = async () =>
+      (
+        await db
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(request.id))
+          .executeTakeFirstOrThrow()
+      ).status;
+    const progress = async () =>
+      (
+        await getRequestTimelineDetail(db, adminActor, request.id, {
+          clock,
+          identitySystemCode: "keycloak",
+        })
+      ).offboarding;
+    const revokeTasks = async () =>
+      db
+        .selectFrom("outbox_task")
+        .select(["id", "status", "result"])
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "=", grant.id)
+        .orderBy("id")
+        .execute();
+
+    await waitUntil(async () => (await requestStatus()) === "failed", 20_000);
+    expect((await revokeTasks()).map((task) => task.result)).toEqual([
+      { kind: "permanent", code: "system_denied", connectorDetail: "read_only" },
+    ]);
+    expect((await progress())?.grants).toMatchObject([
+      {
+        status: "failed",
+        error: "system_denied",
+        errorDetail: { code: "vpn_endpoint_read_only", source: "attempt" },
+      },
+    ]);
+
+    // The endpoint allows changes now. A snapshot refresh reconciles and still queues no revocation.
+    kcConnector.failRevoke = undefined;
+    kcConnector.objects = [{ kind: "group", externalId: "/kc-1", name: "kc-1", attrs: {} }];
+    try {
+      const refresh = await db.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "refresh_snapshot",
+          systemId: kcSystemId,
+          requestedBy: Number(adminPersonId),
+        }),
+      );
+      await waitUntil(async () => {
+        const row = await db
+          .selectFrom("outbox_task")
+          .select("status")
+          .where("id", "=", refresh.id)
+          .executeTakeFirst();
+        return row?.status === "done";
+      });
+    } finally {
+      kcConnector.objects = [];
+    }
+    const run = await db
+      .selectFrom("reconcile_run")
+      .select(["status", "ceiling"])
+      .where("system_id", "=", kcSystemId)
+      .orderBy("id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    expect(run).toEqual({ status: "done", ceiling: "observe" });
+    expect(await revokeTasks()).toHaveLength(1);
+    expect(await requestStatus()).toBe("failed");
+
+    const retried = await retryRequestOffboarding(db, adminActor, request.id, offboardOptions());
+    expect(retried.tasks).toHaveLength(1);
+    await waitUntil(async () => (await requestStatus()) === "completed", 20_000);
+
+    expect(kcConnector.memberships.get("/kc-1")?.has("kc-erin")).toBe(false);
+    const after = await progress();
+    expect(after?.grants).toMatchObject([{ status: "revoked" }]);
+    expect(after?.retries).toHaveLength(1);
+    expect(after?.canRetry).toBe(false);
+  }, 60_000);
 });

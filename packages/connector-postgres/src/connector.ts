@@ -16,6 +16,7 @@ import {
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { Client, escapeIdentifier, Pool, type PoolClient, type PoolConfig } from "pg";
+import { z } from "zod";
 import {
   type AccountMembership,
   findWritableRoles,
@@ -70,6 +71,8 @@ const RETRYABLE_CODES = new Set([
 ]);
 
 const ACCOUNT_LOCK_KEY = "hashtextextended('dopusk:postgres:' || $1, 0)";
+// An IAM user name keeps its exact case; "." and ".." cannot be a segment of an API path.
+const yandexUserName = z.string().regex(/^(?!\.\.?$)[!-9;-~]{1,63}$/);
 
 type MissingReason = "role_missing" | "account_missing";
 
@@ -311,6 +314,7 @@ function createPool(
   } else if (config.auth?.provider === "yandex_mdb") {
     yandexMdbClient = createYandexMdbClient({
       clusterId: config.auth.clusterId,
+      connLimit: config.auth.connLimit,
       saKeyJson: secrets.yandexSaKeyJsonEnv,
       iamEndpoint: config.auth.iamEndpoint,
       mdbEndpoint: config.auth.mdbEndpoint,
@@ -381,6 +385,16 @@ function unsafeGroup(role: Role): boolean {
 
 function isPrivilegedMdbUser(user: YandexMdbUser | null | undefined): boolean {
   return user ? user.grants.some((grant) => PRIVILEGED_ROLE_SET.has(grant)) : false;
+}
+
+function requireIamUser(user: YandexMdbUser): void {
+  if (user.authMethod !== "AUTH_METHOD_IAM") {
+    throw new ConnectorError(
+      "permanent",
+      "yandex_mdb_iam_subject_conflict",
+      "Yandex Managed PostgreSQL user of this name does not use IAM authentication",
+    );
+  }
 }
 
 function requireAssignableGroup(role: Role | undefined, allowConnectorAccess = false): void {
@@ -810,7 +824,7 @@ class PostgresConnector implements Connector {
   }
 
   private accountName(raw: string): string {
-    const name = postgresRoleName.safeParse(raw);
+    const name = (this.yandexMdbClient ? yandexUserName : postgresRoleName).safeParse(raw);
     if (!name.success) {
       throw new ConnectorError("permanent", "unknown", "Invalid PostgreSQL account name");
     }
@@ -858,19 +872,26 @@ class PostgresConnector implements Connector {
     }
   }
 
-  private canAdoptMdbAccount(mdbUser: YandexMdbUser, sqlRole?: Role): boolean {
-    if (!this.config.adoptExisting) return false;
-    if (this.config.accounts === "personal") return mdbUser.login;
-    const hasConfiguredGrant = mdbUser.grants.some((grant) => this.groups.has(grant));
-    return !sqlRole?.hasOtherMembers && (!mdbUser.login || hasConfiguredGrant);
-  }
-
   private isManagedMdbAccount(mdbUser: YandexMdbUser, sqlRole?: Role): boolean {
     return sqlRole?.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM";
   }
 
+  private iamSubjectName(person: ConnectorPerson): string {
+    const name = yandexUserName.safeParse(person.iamSubjectId);
+    if (!name.success) {
+      throw new ConnectorError(
+        "permanent",
+        "yandex_mdb_iam_subject_missing",
+        "No usable IAM subject ID for the Yandex Managed PostgreSQL user",
+      );
+    }
+    return name.data;
+  }
+
   async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
-    const name = this.accountName(person.login).toLowerCase();
+    const name = this.yandexMdbClient
+      ? this.iamSubjectName(person)
+      : this.accountName(person.login).toLowerCase();
     this.requireUnprotectedAccount(name);
     const account = { externalId: name, login: name };
     if (this.yandexMdbClient) {
@@ -940,23 +961,14 @@ class PostgresConnector implements Connector {
           this.requireUnprotectedMdbAccount(name, sqlRole, mdbUser);
 
           if (mdbUser) {
-            if (
-              !this.isManagedMdbAccount(mdbUser, sqlRole) &&
-              !this.canAdoptMdbAccount(mdbUser, sqlRole)
-            ) {
-              throw new ConnectorError(
-                "permanent",
-                "protected_account",
-                "PostgreSQL role already exists without the dopusk marker",
-              );
-            }
+            requireIamUser(mdbUser);
             return { result: "already", account };
           }
 
           if (sqlRole) {
             throw new ConnectorError(
               "permanent",
-              "protected_account",
+              "yandex_mdb_iam_subject_conflict",
               "PostgreSQL role already exists outside Yandex Managed PostgreSQL user management",
             );
           }
@@ -1068,17 +1080,8 @@ class PostgresConnector implements Connector {
             "Yandex Managed PostgreSQL user does not exist",
           );
         }
+        requireIamUser(mdbUser);
         const jit = this.config.accounts === "jit";
-        const eligible =
-          this.isManagedMdbAccount(mdbUser, sqlMember) ||
-          (jit ? this.canAdoptMdbAccount(mdbUser, sqlMember) : mdbUser.login);
-        if (!eligible) {
-          throw new ConnectorError(
-            "permanent",
-            "protected_account",
-            "PostgreSQL member is not an eligible personal account",
-          );
-        }
         if (jit && !server.canTerminateSessions) {
           throw new ConnectorError(
             "permanent",
@@ -1355,6 +1358,7 @@ class PostgresConnector implements Connector {
             "Yandex Managed PostgreSQL user does not exist",
           );
         }
+        requireIamUser(mdbUser);
         if (mdbUser.login) return { result: "already" };
         await yandexMdb.updateUser(name, { login: true });
         return { result: "changed" };

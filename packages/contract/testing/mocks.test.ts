@@ -162,6 +162,7 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "requests.get": { status: 200, schema: requestDetailSchema },
   "requests.cancel": { status: 200, schema: requestDetailSchema },
   "requests.archive": { status: 200, schema: requestDetailSchema },
+  "requests.offboardingRetry": { status: 202, schema: offboardRetryResponseSchema },
   "requestItems.cancel": { status: 200, schema: requestItemDetailSchema },
   "approvals.list": { status: 200, schema: approvalsListResponseSchema },
   "approvals.decided": { status: 200, schema: approvalsDecidedResponseSchema },
@@ -282,6 +283,8 @@ function defaultQuery(path: string): string {
 function defaultBody(method: string, path: string): unknown {
   if (method === "GET" || method === "DELETE" || method === "*") return undefined;
   switch (path) {
+    case "/api/people/:id/offboard/approve":
+      return { planId: 71, effectiveAt: null, ownershipTransfer: null };
     case "/api/me":
       return { locale: "en" };
     case "/api/me/agent-credentials":

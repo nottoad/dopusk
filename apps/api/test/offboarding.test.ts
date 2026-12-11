@@ -7,7 +7,12 @@ import {
   personCardSchema,
   requestDetailSchema,
 } from "@dopusk/contract";
-import { type Actor, checkSessionAllowed, evaluateOidcSignIn } from "@dopusk/core";
+import {
+  type Actor,
+  checkSessionAllowed,
+  evaluateOidcSignIn,
+  recalculateOffboardingStatus,
+} from "@dopusk/core";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -16,6 +21,7 @@ import {
   syncTargetSystems,
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { ApiApp } from "../src/index";
 import { createTestApp } from "./app";
@@ -82,10 +88,11 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
   let app: ApiApp;
   const clock = new ManualClock("2026-10-15T10:00:00.000Z");
 
-  let currentActorKey: "admin" | "secondAdmin" | "regular" | "target" = "admin";
-  const actors = {} as Record<"admin" | "secondAdmin" | "regular" | "target", Actor>;
-  const personIds = {} as Record<"admin" | "secondAdmin" | "regular" | "target", number>;
-  const userIds = {} as Record<"admin" | "secondAdmin" | "regular" | "target", string>;
+  type ActorKey = "admin" | "secondAdmin" | "thirdAdmin" | "regular" | "target";
+  let currentActorKey: ActorKey = "admin";
+  const actors = {} as Record<ActorKey, Actor>;
+  const personIds = {} as Record<ActorKey, number>;
+  const userIds = {} as Record<ActorKey, string>;
 
   let kcSystemId: string;
   let glSystemId: string;
@@ -95,7 +102,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
   async function callApi(
     method: string,
     path: string,
-    asActor: "admin" | "secondAdmin" | "regular" | "target",
+    asActor: ActorKey,
     body?: unknown,
   ): Promise<Response> {
     currentActorKey = asActor;
@@ -167,7 +174,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
     ).id;
 
     const seedUser = async (
-      key: "admin" | "secondAdmin" | "regular" | "target",
+      key: ActorKey,
       login: string,
       fullName: string,
       role: "admin" | "user",
@@ -211,6 +218,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
 
     await seedUser("admin", "off.admin", "Off Admin", "admin");
     await seedUser("secondAdmin", "off.admin2", "Off Admin Two", "admin");
+    await seedUser("thirdAdmin", "off.admin3", "Off Admin Three", "admin");
     await seedUser("regular", "off.regular", "Off Regular", "user");
     await seedUser("target", "off.target", "Off Target", "user");
 
@@ -657,7 +665,8 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         justification: "Contract ended",
       });
       expect(created.status).toBe(202);
-      expect(offboardingPlanSchema.parse(await created.json())).toMatchObject({
+      const createdPlan = offboardingPlanSchema.parse(await created.json());
+      expect(createdPlan).toMatchObject({
         status: "pending_approval",
         personId: id,
         initiatedBy: { id: personIds.admin },
@@ -669,16 +678,26 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       );
       expect(card.offboardingPlan).toMatchObject({ status: "pending_approval" });
 
-      const self = await callApi("POST", `/api/people/${id}/offboard/approve`, "admin");
+      const body = {
+        planId: createdPlan.id,
+        effectiveAt: createdPlan.effectiveAt ?? null,
+        ownershipTransfer: createdPlan.ownershipTransfer ?? null,
+      };
+      const self = await callApi("POST", `/api/people/${id}/offboard/approve`, "admin", body);
       expect(self.status).toBe(403);
       expect(errorEnvelopeSchema.parse(await self.json())).toMatchObject({
         code: "forbidden",
         details: { reason: "own_request" },
       });
-      const regular = await callApi("POST", `/api/people/${id}/offboard/approve`, "regular");
+      const regular = await callApi("POST", `/api/people/${id}/offboard/approve`, "regular", body);
       expect(regular.status).toBe(403);
 
-      const approved = await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin");
+      const approved = await callApi(
+        "POST",
+        `/api/people/${id}/offboard/approve`,
+        "secondAdmin",
+        body,
+      );
       expect(approved.status).toBe(200);
       expect(offboardingPlanSchema.parse(await approved.json())).toMatchObject({
         status: "completed",
@@ -686,6 +705,185 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       });
       expect(await statusOf(id)).toBe("disabled");
     });
+
+    it("refuses an extra approval version field without changing the plan, audit or jobs", async () => {
+      await setApproval(true);
+      const id = await newLeaver();
+      const effectiveAt = new Date(clock.now().getTime() + 3 * 24 * 60 * 60_000).toISOString();
+      const created = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+        justification: "Contract ends",
+        effectiveAt,
+      });
+      expect(created.status).toBe(202);
+      const plan = offboardingPlanSchema.parse(await created.json());
+      const snapshot = async () => ({
+        plan: await db
+          .selectFrom("offboarding_plan")
+          .selectAll()
+          .where("id", "=", String(plan.id))
+          .executeTakeFirstOrThrow(),
+        audit: await db
+          .selectFrom("audit_event")
+          .selectAll()
+          .where("object_type", "=", "person")
+          .where("object_id", "=", String(id))
+          .orderBy("id")
+          .execute(),
+        jobs: (
+          await sql`SELECT id FROM pgboss.job WHERE data->>'planId' = ${String(plan.id)} ORDER BY id`.execute(
+            db,
+          )
+        ).rows,
+        tasks: await db
+          .selectFrom("outbox_task")
+          .selectAll()
+          .where("person_id", "=", String(id))
+          .execute(),
+      });
+      const before = await snapshot();
+      expect(before.plan.status).toBe("pending_approval");
+      expect(before.jobs).toEqual([]);
+      expect(before.tasks).toEqual([]);
+
+      const body = { planId: plan.id, effectiveAt, ownershipTransfer: null };
+      const refused = await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin", {
+        ...body,
+        version: "obsolete",
+      });
+      expect(refused.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await refused.json()).code).toBe("validation");
+      expect(await snapshot()).toEqual(before);
+
+      const approved = await callApi(
+        "POST",
+        `/api/people/${id}/offboard/approve`,
+        "secondAdmin",
+        body,
+      );
+      expect(approved.status).toBe(200);
+      expect(offboardingPlanSchema.parse(await approved.json()).status).toBe("scheduled");
+    });
+
+    it.each(["date", "transfer"] as const)(
+      "refuses the rescheduler and a stale %s before approving the current plan",
+      async (change) => {
+        await setApproval(true);
+        const id = await newLeaver();
+        const firstDate = new Date(clock.now().getTime() + 3 * 24 * 60 * 60_000).toISOString();
+        const nextDate =
+          change === "date"
+            ? new Date(clock.now().getTime() + 4 * 24 * 60 * 60_000).toISOString()
+            : firstDate;
+        const firstTransfer = { defaultToPersonId: personIds.admin };
+        const nextTransfer =
+          change === "transfer" ? { defaultToPersonId: personIds.regular } : firstTransfer;
+        const created = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+          justification: "Contract ends",
+          effectiveAt: firstDate,
+          ownershipTransfer: firstTransfer,
+        });
+        expect(created.status).toBe(202);
+        const first = offboardingPlanSchema.parse(await created.json());
+        const oldBody = {
+          planId: first.id,
+          effectiveAt: firstDate,
+          ownershipTransfer: firstTransfer,
+        };
+        expect(
+          (await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin", oldBody))
+            .status,
+        ).toBe(200);
+        const moved = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/reschedule`,
+          "secondAdmin",
+          {
+            effectiveAt: nextDate,
+            ownershipTransfer: nextTransfer,
+          },
+        );
+        expect(moved.status).toBe(200);
+        const pending = offboardingPlanSchema.parse(await moved.json());
+        expect(pending.status).toBe("pending_approval");
+        const currentBody = {
+          planId: pending.id,
+          effectiveAt: nextDate,
+          ownershipTransfer: nextTransfer,
+        };
+        const self = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "secondAdmin",
+          currentBody,
+        );
+        expect(self.status).toBe(403);
+        expect(errorEnvelopeSchema.parse(await self.json()).details).toMatchObject({
+          reason: "own_request",
+        });
+        if (change === "transfer") {
+          const staleTransfer = await callApi(
+            "POST",
+            `/api/people/${id}/offboard/approve`,
+            "thirdAdmin",
+            oldBody,
+          );
+          expect(staleTransfer.status).toBe(409);
+          expect(errorEnvelopeSchema.parse(await staleTransfer.json()).details).toMatchObject({
+            reason: "stale_revision",
+          });
+          await db
+            .updateTable("person")
+            .set({ status: "disabled", disabled_at: clock.now() })
+            .where("id", "=", String(personIds.regular))
+            .execute();
+        }
+        try {
+          const stale = await callApi(
+            "POST",
+            `/api/people/${id}/offboard/approve`,
+            "thirdAdmin",
+            oldBody,
+          );
+          expect(stale.status).toBe(409);
+          expect(errorEnvelopeSchema.parse(await stale.json()).details).toMatchObject({
+            reason: "stale_revision",
+          });
+        } finally {
+          if (change === "transfer") {
+            await db
+              .updateTable("person")
+              .set({ status: "active", disabled_at: null })
+              .where("id", "=", String(personIds.regular))
+              .execute();
+          }
+        }
+        const otherPlan = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "thirdAdmin",
+          { ...currentBody, planId: pending.id + 10000 },
+        );
+        expect(otherPlan.status).toBe(409);
+        expect(errorEnvelopeSchema.parse(await otherPlan.json()).details).toMatchObject({
+          reason: "stale_revision",
+        });
+        const card = personCardSchema.parse(
+          await (await callApi("GET", `/api/people/${id}`, "thirdAdmin")).json(),
+        );
+        expect(card.offboardingPlan).toEqual(pending);
+        const approved = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "thirdAdmin",
+          currentBody,
+        );
+        expect(approved.status).toBe(200);
+        expect(offboardingPlanSchema.parse(await approved.json())).toMatchObject({
+          status: "scheduled",
+          approvedBy: { id: personIds.thirdAdmin },
+        });
+      },
+    );
 
     it("rejects and cancels once and reports a second attempt as a conflict", async () => {
       await setApproval(false);
@@ -731,6 +929,631 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       expect(again.status).toBe(409);
       expect(errorEnvelopeSchema.parse(await again.json())).toMatchObject({
         details: { reason: "offboarding_not_open" },
+      });
+    });
+  });
+
+  describe("request card progress and retry", () => {
+    const MINUTE = 60_000;
+    let vpnSystemId: string;
+    const entitlements = {} as Record<"kcA" | "kcB" | "glA" | "glB" | "glC" | "vpn", string>;
+
+    beforeAll(async () => {
+      vpnSystemId = (
+        await db
+          .insertInto("target_system")
+          .values({ code: "vpn-card", name: "Office VPN", connector_type: "vpn", mark: 4 })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+      const systems = {
+        kcA: kcSystemId,
+        kcB: kcSystemId,
+        glA: glSystemId,
+        glB: glSystemId,
+        glC: glSystemId,
+        vpn: vpnSystemId,
+      };
+      for (const [key, systemId] of Object.entries(systems)) {
+        entitlements[key as keyof typeof entitlements] = (
+          await db
+            .insertInto("entitlement")
+            .values({
+              system_id: systemId,
+              code: `card-${key.toLowerCase()}`,
+              name: `Card ${key}`,
+              external_ref: { object: key === "vpn" ? "wg" : `/card/${key}` },
+              approval_class: "standard",
+              term_policy: "perpetual",
+              reconcile_mode: "observe",
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+      }
+    });
+
+    async function newHolder(login: string): Promise<string> {
+      const person = await db
+        .insertInto("person")
+        .values({
+          login,
+          full_name: `Holder ${login}`,
+          email: `${login}@example.com`,
+          kind: "employee",
+          status: "active",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_account")
+        .values(
+          [kcSystemId, glSystemId].map((systemId) => ({
+            system_id: systemId,
+            external_id: `${login}-${systemId}`,
+            login,
+            person_id: person.id,
+          })),
+        )
+        .execute();
+      return person.id;
+    }
+
+    async function addGrant(
+      personId: string,
+      key: keyof typeof entitlements,
+      status: "active" | "revoked" = "active",
+    ): Promise<string> {
+      const grant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entitlements[key],
+          origin: "import",
+          status,
+          valid_from: clock.now(),
+          ...(status === "revoked" ? { revoked_at: clock.now(), revoke_reason: "manual" } : {}),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return grant.id;
+    }
+
+    async function offboard(personId: string): Promise<number> {
+      const res = await callApi("POST", `/api/people/${personId}/offboard`, "admin", {
+        justification: "Leaving",
+      });
+      expect(res.status).toBe(201);
+      return requestDetailSchema.parse(await res.json()).id;
+    }
+
+    // The outcomes the worker would store, written directly: no worker runs in this suite.
+    async function finishDisable(personId: string, systemId: string, error?: string) {
+      if (!error) {
+        await db
+          .updateTable("external_account")
+          .set({ disabled_at: clock.now() })
+          .where("person_id", "=", personId)
+          .where("system_id", "=", systemId)
+          .execute();
+      }
+      await db
+        .updateTable("outbox_task")
+        .set({
+          status: error ? "failed" : "done",
+          result: error ? { kind: "permanent", code: error } : null,
+          finished_at: clock.now(),
+        })
+        .where("operation", "=", "disable_account")
+        .where("person_id", "=", personId)
+        .where("system_id", "=", systemId)
+        .where("status", "=", "queued")
+        .execute();
+    }
+
+    async function finishRevoke(grantId: string, error?: string) {
+      if (!error) {
+        await db
+          .updateTable("access_grant")
+          .set({ status: "revoked", revoked_at: clock.now() })
+          .where("id", "=", grantId)
+          .execute();
+      }
+      await db
+        .updateTable("outbox_task")
+        .set({
+          status: error ? "failed" : "done",
+          result: error
+            ? { kind: "permanent", code: error }
+            : { status: "revoked", result: "changed" },
+          last_error: error ? "VPN agent rejected the request: read_only" : null,
+          finished_at: clock.now(),
+        })
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "=", grantId)
+        .where("status", "=", "queued")
+        .execute();
+    }
+
+    async function recalculate(personId: string) {
+      await db
+        .transaction()
+        .execute((trx) => recalculateOffboardingStatus(trx, personId, clock.now()));
+    }
+
+    async function card(requestId: number, as: "admin" | "regular" = "admin") {
+      const res = await callApi("GET", `/api/requests/${requestId}`, as);
+      expect(res.status).toBe(200);
+      const raw = await res.text();
+      return { raw, detail: requestDetailSchema.parse(JSON.parse(raw)) };
+    }
+
+    async function retry(requestId: number, as: "admin" | "regular" = "admin") {
+      const res = await callApi("POST", `/api/requests/${requestId}/offboarding/retry`, as);
+      return { status: res.status, body: await res.json() };
+    }
+
+    async function writes() {
+      const count = async (table: "outbox_task" | "audit_event") =>
+        (
+          await db
+            .selectFrom(table)
+            .select((eb) => eb.fn.countAll<string>().as("count"))
+            .executeTakeFirstOrThrow()
+        ).count;
+      const jobs = await sql<{ count: string }>`SELECT count(*) AS count FROM pgboss.job`.execute(
+        db,
+      );
+      return {
+        tasks: await count("outbox_task"),
+        audit: await count("audit_event"),
+        jobs: jobs.rows[0]?.count,
+      };
+    }
+
+    it("shows an admin the steps of exactly this offboarding and shows others none", async () => {
+      const personId = await newHolder("card.read");
+      const manual = await addGrant(personId, "kcB", "revoked");
+      clock.advanceBy(MINUTE);
+      const revoked: string[] = [];
+      for (const key of ["kcA", "kcB", "glA", "glB", "glC"] as const) {
+        revoked.push(await addGrant(personId, key));
+      }
+      const stuck = await addGrant(personId, "vpn");
+      const requestId = await offboard(personId);
+      // Revocation tasks queued by earlier releases name no request.
+      await db
+        .updateTable("outbox_task")
+        .set({ payload: {} })
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "in", [...revoked, stuck])
+        .execute();
+      const firstRunAt = clock.now().toISOString();
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId);
+      for (const grantId of revoked) await finishRevoke(grantId);
+      await finishRevoke(stuck, "system_denied");
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: vpnSystemId,
+          kind: "group",
+          external_id: "wg",
+          name: "wg",
+          attrs: { mode: "readOnly" },
+        })
+        .execute();
+      await recalculate(personId);
+
+      const before = await writes();
+      const first = await card(requestId);
+      expect(first.detail).toMatchObject({ status: "failed", items: [], canArchive: false });
+      const progress = first.detail.offboarding;
+      expect(progress?.canRetry).toBe(true);
+      expect(progress?.accounts.map((a) => [a.system.code, a.status])).toEqual([
+        ["gitlab", "done"],
+        ["keycloak", "done"],
+      ]);
+      expect(progress?.grants.map((g) => g.grantId).sort()).toEqual(
+        [...revoked, stuck].map(Number).sort(),
+      );
+      expect(progress?.grants.map((g) => g.grantId)).not.toContain(Number(manual));
+      expect(progress?.grants.filter((g) => g.status === "revoked")).toHaveLength(5);
+      const failedStep = progress?.grants.find((g) => g.grantId === Number(stuck));
+      expect(failedStep).toMatchObject({
+        status: "failed",
+        error: "system_denied",
+        at: clock.now().toISOString(),
+        errorDetail: { code: "vpn_endpoint_read_only", source: "snapshot" },
+      });
+      expect(first.raw).not.toContain("VPN agent rejected");
+      const stuckRow = await db
+        .selectFrom("access_grant")
+        .select("status")
+        .where("id", "=", stuck)
+        .executeTakeFirstOrThrow();
+      expect(stuckRow.status).toBe("revoking");
+
+      const regular = await card(requestId, "regular");
+      expect(regular.detail.status).toBe("failed");
+      expect(JSON.parse(regular.raw)).not.toHaveProperty("offboarding");
+      expect(regular.raw).not.toContain("Card vpn");
+      expect(await writes()).toEqual(before);
+
+      const ordinary = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: personId,
+          beneficiary_id: personId,
+          justification: "Ordinary",
+          status: "completed",
+          created_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      expect(JSON.parse((await card(Number(ordinary.id))).raw)).not.toHaveProperty("offboarding");
+
+      // A refusal that stored another detail is not explained by the endpoint's mode.
+      const storeRefusal = (detail?: string) =>
+        db
+          .updateTable("outbox_task")
+          .set({
+            result: {
+              kind: "permanent",
+              code: "system_denied",
+              ...(detail ? { connectorDetail: detail } : {}),
+            },
+          })
+          .where("operation", "=", "sync_grant")
+          .where("grant_id", "=", stuck)
+          .execute();
+      await storeRefusal("other_refusal");
+      const other = (await card(requestId)).detail.offboarding;
+      expect(other?.grants.find((g) => g.grantId === Number(stuck))).not.toHaveProperty(
+        "errorDetail",
+      );
+      await storeRefusal();
+
+      // An offboarding with an unfinished revocation stays out of the archive.
+      const archive = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {
+        comment: "Hide it",
+      });
+      expect(archive.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await archive.json()).details).toMatchObject({
+        reason: "not_archivable",
+      });
+      expect((await card(requestId)).detail.archivedAt).toBeUndefined();
+
+      // A later offboarding of the same person disables the same accounts and ends the revocation.
+      clock.advanceBy(MINUTE);
+      const reactivated = await callApi("POST", `/api/people/${personId}/reactivate`, "admin");
+      expect(reactivated.status).toBe(200);
+      await db
+        .updateTable("external_account")
+        .set({ disabled_at: null })
+        .where("person_id", "=", personId)
+        .execute();
+      const inactive = (await card(requestId)).detail.offboarding;
+      expect(inactive?.canRetry).toBe(false);
+
+      clock.advanceBy(MINUTE);
+      const added = await addGrant(personId, "kcA");
+      const laterId = await offboard(personId);
+      // A revocation of the first offboarding that, going by the stored data, ended only now.
+      const unproven = revoked[4] ?? "";
+      await db
+        .updateTable("access_grant")
+        .set({ revoked_at: clock.now() })
+        .where("id", "=", unproven)
+        .execute();
+      await db
+        .updateTable("outbox_task")
+        .set({ finished_at: clock.now() })
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "=", unproven)
+        .execute();
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId, "system_unavailable");
+      await finishRevoke(added);
+      const queued = await retry(laterId);
+      expect(queued.status).toBe(202);
+      await finishDisable(personId, glSystemId);
+      await finishRevoke(stuck);
+      await db
+        .updateTable("external_object")
+        .set({ attrs: { mode: "enforce" } })
+        .where("system_id", "=", vpnSystemId)
+        .execute();
+      await recalculate(personId);
+
+      const history = (await card(requestId)).detail.offboarding;
+      expect(history?.canRetry).toBe(false);
+      expect(history?.retries).toEqual([]);
+      expect(history?.accounts.map((a) => [a.system.code, a.status, a.at])).toEqual([
+        ["gitlab", "done", firstRunAt],
+        ["keycloak", "done", firstRunAt],
+      ]);
+      expect(history?.grants.map((g) => g.grantId)).not.toContain(Number(added));
+      expect(history?.grants).toHaveLength(6);
+      expect(history?.grants.filter((g) => g.status === "revoked")).toHaveLength(4);
+      expect(history?.grants.find((g) => g.grantId === Number(unproven))?.status).toBe("unknown");
+      const historic = history?.grants.find((g) => g.grantId === Number(stuck));
+      expect(historic).toMatchObject({ status: "failed", error: "system_denied" });
+      expect(historic).not.toHaveProperty("errorDetail");
+
+      const later = (await card(laterId)).detail;
+      expect(later.status).toBe("completed");
+      expect(new Map(later.offboarding?.grants.map((g) => [g.grantId, g.status]))).toEqual(
+        new Map([
+          [Number(added), "revoked"],
+          [Number(stuck), "revoked"],
+          [Number(unproven), "revoked"],
+        ]),
+      );
+    });
+
+    it("queues only the failed steps again, once, together with the audit record", async () => {
+      const personId = await newHolder("card.retry");
+      const done = await addGrant(personId, "kcA");
+      const failed = await addGrant(personId, "glA");
+      const requestId = await offboard(personId);
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId, "system_unavailable");
+      await finishRevoke(done);
+      await finishRevoke(failed, "system_denied");
+      await recalculate(personId);
+      expect((await card(requestId)).detail.status).toBe("failed");
+
+      const before = await writes();
+      const forbidden = await retry(requestId, "regular");
+      expect(forbidden.status).toBe(403);
+
+      await sql`
+        CREATE FUNCTION refuse_retry_audit() RETURNS trigger LANGUAGE plpgsql
+        AS 'BEGIN RAISE EXCEPTION ''audit refused''; END'
+      `.execute(testDb.ownerDb);
+      await sql`
+        CREATE TRIGGER refuse_retry_audit BEFORE INSERT ON audit_event
+        FOR EACH ROW WHEN (NEW.action = 'person.offboarded') EXECUTE FUNCTION refuse_retry_audit()
+      `.execute(testDb.ownerDb);
+      try {
+        expect((await retry(requestId)).status).toBe(500);
+      } finally {
+        await sql`DROP TRIGGER refuse_retry_audit ON audit_event`.execute(testDb.ownerDb);
+        await sql`DROP FUNCTION refuse_retry_audit()`.execute(testDb.ownerDb);
+      }
+      expect(await writes()).toEqual(before);
+      expect((await card(requestId)).detail.status).toBe("failed");
+
+      const answers = await Promise.all([retry(requestId), retry(requestId)]);
+      expect(answers.map((a) => a.status).sort()).toEqual([202, 409]);
+      const accepted = answers.find((a) => a.status === 202);
+      const { tasks } = offboardRetryResponseSchema.parse(accepted?.body);
+      expect(errorEnvelopeSchema.parse(answers.find((a) => a.status === 409)?.body)).toMatchObject({
+        details: { reason: "not_retryable" },
+      });
+      const queued = await db
+        .selectFrom("outbox_task")
+        .select(["operation", "grant_id", "system_id", "payload", "status"])
+        .where("id", "in", tasks.map(String))
+        .orderBy("operation")
+        .execute();
+      expect(queued).toEqual([
+        {
+          operation: "disable_account",
+          grant_id: null,
+          system_id: glSystemId,
+          payload: { requestId },
+          status: "queued",
+        },
+        {
+          operation: "sync_grant",
+          grant_id: failed,
+          system_id: null,
+          payload: { requestId },
+          status: "queued",
+        },
+      ]);
+      const after = await writes();
+      expect(Number(after.tasks) - Number(before.tasks)).toBe(2);
+      expect(Number(after.audit) - Number(before.audit)).toBe(1);
+      const event = await db
+        .selectFrom("audit_event")
+        .select(["action", "object_id", "details"])
+        .orderBy("id", "desc")
+        .limit(1)
+        .executeTakeFirstOrThrow();
+      expect(event).toMatchObject({
+        action: "person.offboarded",
+        object_id: personId,
+        details: { requestId, retry: true, taskIds: tasks },
+      });
+
+      const running = (await card(requestId)).detail;
+      expect(running.status).toBe("in_progress");
+      expect(running.offboarding?.canRetry).toBe(false);
+      expect(running.offboarding?.retries).toEqual([
+        {
+          at: clock.now().toISOString(),
+          actor: expect.objectContaining({ id: personIds.admin }),
+        },
+      ]);
+      expect(running.offboarding?.grants.find((g) => g.grantId === Number(failed))).toMatchObject({
+        status: "revoking",
+        failures: [{ error: "system_denied" }],
+      });
+
+      const idle = await retry(requestId);
+      expect(idle.status).toBe(409);
+      expect(await writes()).toEqual(after);
+
+      // Something to retry again, but the person is back: the card is stale.
+      await finishDisable(personId, glSystemId, "system_unavailable");
+      await finishRevoke(failed, "system_denied");
+      clock.advanceBy(MINUTE);
+      await callApi("POST", `/api/people/${personId}/reactivate`, "admin");
+      const settled = await writes();
+      const reactivated = await retry(requestId);
+      expect(reactivated.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(reactivated.body).details).toMatchObject({
+        reason: "not_offboarded",
+      });
+      expect(await writes()).toEqual(settled);
+      expect((await card(requestId)).detail.offboarding?.canRetry).toBe(false);
+
+      // And once a newer offboarding exists, the old request retries nothing.
+      clock.advanceBy(MINUTE);
+      await offboard(personId);
+      await finishDisable(personId, glSystemId, "system_unavailable");
+      const superseded = await writes();
+      const old = await retry(requestId);
+      expect(old.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(old.body).details).toMatchObject({
+        reason: "not_retryable",
+      });
+      expect(await writes()).toEqual(superseded);
+
+      const ordinary = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(personIds.regular),
+          beneficiary_id: String(personIds.regular),
+          justification: "Ordinary",
+          status: "failed",
+          created_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      expect(errorEnvelopeSchema.parse((await retry(Number(ordinary.id))).body)).toMatchObject({
+        details: { reason: "not_retryable" },
+      });
+      expect((await retry(requestId + 100_000)).status).toBe(404);
+    });
+
+    // One fixture with both traps of a second offboarding, checked through every reader.
+    it("keeps every reader to this offboarding's own steps, a reused task included", async () => {
+      const personId = await newHolder("card.periods");
+      const earlier = await addGrant(personId, "kcA");
+      const firstId = await offboard(personId);
+      await finishDisable(personId, kcSystemId);
+      await finishRevoke(earlier);
+      clock.advanceBy(MINUTE);
+      // A failed disable as the reconcile queues it, naming no request.
+      await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "disable_account",
+          person_id: personId,
+          system_id: kcSystemId,
+          payload: { driftEventId: 4242 },
+          idempotency_key: `disable_account:${personId}:${kcSystemId}:drift:4242`,
+          status: "failed",
+          result: {
+            kind: "permanent",
+            code: "system_denied",
+            removedMemberships: ["/first-period-group"],
+          },
+          finished_at: clock.now(),
+        })
+        .execute();
+      await recalculate(personId);
+
+      // The person comes back while the GitLab disable is still queued and Keycloak is not yet
+      // enabled again, and a grant is being revoked by hand when the second offboarding starts.
+      clock.advanceBy(MINUTE);
+      const back = await callApi("POST", `/api/people/${personId}/reactivate`, "admin");
+      expect(back.status).toBe(200);
+      await db
+        .updateTable("external_account")
+        .set({ disabled_at: clock.now() })
+        .where("person_id", "=", personId)
+        .where("system_id", "=", kcSystemId)
+        .execute();
+      const early = await addGrant(personId, "glA");
+      const revoke = await callApi("POST", `/api/grants/${early}/revoke`, "admin", {
+        comment: "No longer needed",
+      });
+      expect(revoke.status).toBe(200);
+      clock.advanceBy(MINUTE);
+      const secondId = await offboard(personId);
+      const reused = await db
+        .selectFrom("outbox_task")
+        .select("payload")
+        .where("operation", "=", "disable_account")
+        .where("person_id", "=", personId)
+        .where("system_id", "=", glSystemId)
+        .execute();
+      expect(reused).toEqual([{ payload: { requestId: firstId } }]);
+
+      const status = async () => (await card(secondId)).detail.status;
+      await finishRevoke(early);
+      await recalculate(personId);
+      expect(await status()).toBe("in_progress");
+      await finishDisable(personId, glSystemId, "system_denied");
+      await recalculate(personId);
+      expect(await status()).toBe("failed");
+
+      const second = await card(secondId);
+      expect(
+        second.detail.offboarding?.accounts.map((a) => [a.system.code, a.status, a.error]),
+      ).toEqual([["gitlab", "failed", "system_denied"]]);
+      expect(second.raw).not.toContain("/first-period-group");
+      expect(second.detail.offboarding?.grants.map((g) => [g.grantId, g.status])).toEqual([
+        [Number(early), "revoked"],
+      ]);
+      expect(second.detail.offboarding?.canRetry).toBe(true);
+
+      const res = await callApi("GET", `/api/people/${personId}`, "admin");
+      const person = personCardSchema.parse(await res.json()).offboarding;
+      expect(person?.accounts.map((a) => [a.system.code, a.status, a.removedMemberships])).toEqual([
+        ["gitlab", "failed", undefined],
+        ["keycloak", "done", undefined],
+      ]);
+      expect(person?.grants.map((g) => [g.grantId, g.status])).toEqual([
+        [Number(early), "revoked"],
+      ]);
+
+      const archive = await callApi("POST", `/api/requests/${secondId}/archive`, "admin", {
+        comment: "Hide it",
+      });
+      expect(archive.status).toBe(409);
+
+      const queued = (tasks: number[]) =>
+        db
+          .selectFrom("outbox_task")
+          .select(["system_id", "payload"])
+          .where("id", "in", tasks.map(String))
+          .execute();
+      const onlyGitlab = [{ system_id: glSystemId, payload: { requestId: secondId } }];
+      const byRequest = await retry(secondId);
+      expect(byRequest.status).toBe(202);
+      expect(await queued(offboardRetryResponseSchema.parse(byRequest.body).tasks)).toEqual(
+        onlyGitlab,
+      );
+
+      const byPerson = async () => {
+        const answer = await callApi("POST", `/api/people/${personId}/offboard/retry`, "admin");
+        expect(answer.status).toBe(202);
+        return offboardRetryResponseSchema.parse(await answer.json()).tasks;
+      };
+      // A retry by person that queued nothing is no retry of the card.
+      expect(await byPerson()).toEqual([]);
+      expect((await card(secondId)).detail.offboarding?.retries).toHaveLength(1);
+      await finishDisable(personId, glSystemId, "system_denied");
+      await recalculate(personId);
+      expect(await queued(await byPerson())).toEqual(onlyGitlab);
+      await finishDisable(personId, glSystemId);
+      await recalculate(personId);
+      expect(await status()).toBe("completed");
+
+      // What happened during the first offboarding stays on its card.
+      const first = (await card(firstId)).detail.offboarding;
+      expect(first?.accounts.find((a) => a.system.code === "keycloak")).toMatchObject({
+        status: "failed",
+        error: "system_denied",
+        removedMemberships: ["/first-period-group"],
       });
     });
   });

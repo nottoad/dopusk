@@ -238,6 +238,7 @@ export const yandexMdbAuthSchema = z.strictObject({
     .string()
     .trim()
     .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Managed PostgreSQL cluster ID"),
+  connLimit: z.number().int().positive().default(10),
   iamEndpoint: yandexEndpointSchema.optional(),
   mdbEndpoint: yandexEndpointSchema.optional(),
   operationEndpoint: yandexEndpointSchema.optional(),
@@ -312,6 +313,7 @@ export function createPostgresConnectorSchema(
     capabilities,
     secretKeys,
     ...(awsRdsIam ? { optionalSecretKeys: AWS_RDS_IAM_OPTIONAL_SECRET_KEYS } : {}),
+    ...(yandexMdb ? { namesAccountsByIamSubject: true } : {}),
     externalRef: postgresExternalRef
       .refine(({ object }) => roles.has(object), {
         path: ["object"],

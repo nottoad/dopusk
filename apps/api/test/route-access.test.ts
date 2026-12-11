@@ -612,7 +612,7 @@ describe("Route access matrix over the contract", () => {
       ["planReschedule", "scheduled"],
     ] as const) {
       await addPerson(key, { role: "user" });
-      await db
+      const plan = await db
         .insertInto("offboarding_plan")
         .values({
           person_id: ids[key] ?? "",
@@ -621,7 +621,9 @@ describe("Route access matrix over the contract", () => {
           effective_at: status === "scheduled" ? new Date(now.getTime() + 7 * DAY_MS) : null,
           initiated_by: ids.other ?? "",
         })
-        .execute();
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`${key}Id`] = plan.id;
     }
     await addPerson("left", { role: "user", status: "disabled" });
     await addPerson("drifter", {});
@@ -812,7 +814,7 @@ describe("Route access matrix over the contract", () => {
       key: string,
       person: string,
       entitlement: string,
-      opts: { status?: "active" | "failed"; expiresAt?: Date; level?: string } = {},
+      opts: { status?: "active" | "failed" | "revoking"; expiresAt?: Date; level?: string } = {},
     ) => {
       const grant = await db
         .insertInto("access_grant")
@@ -838,6 +840,8 @@ describe("Route access matrix over the contract", () => {
     });
     await addGrant("grantRetry", "retryHolder", "entFail", { status: "failed" });
     await addGrant("grantClose", "closeHolder", "entFail", { status: "failed" });
+    // A revocation without a task: the step the offboarding retry of reqLeft queues.
+    await addGrant("grantLeftRevoking", "left", "entOwn", { status: "revoking" });
     await addGrant("grantLevelHolder", "employee", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelForeign", "other", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelOwned", "other", "entLevelOwned", { level: "developer" });
@@ -1363,6 +1367,7 @@ describe("Route access matrix over the contract", () => {
           },
         ],
       },
+      "requests.offboardingRetry": any(`/api/requests/${id("reqLeft")}/offboarding/retry`),
       "requestItems.cancel": {
         employee: [
           { kind: "mine", path: `/api/request-items/${id("itemEmpItemCancel")}/cancel`, body: {} },
@@ -1583,7 +1588,11 @@ describe("Route access matrix over the contract", () => {
       "people.offboard": any(`/api/people/${id("leaver")}/offboard`, {
         justification: "Contract ended",
       }),
-      "people.offboardApprove": any(`/api/people/${id("planApprove")}/offboard/approve`),
+      "people.offboardApprove": any(`/api/people/${id("planApprove")}/offboard/approve`, {
+        planId: Number(id("planApproveId")),
+        effectiveAt: null,
+        ownershipTransfer: null,
+      }),
       "people.offboardReject": any(`/api/people/${id("planReject")}/offboard/reject`, {}),
       "people.offboardCancel": any(`/api/people/${id("planCancel")}/offboard/cancel`, {}),
       "people.offboardReschedule": any(`/api/people/${id("planReschedule")}/offboard/reschedule`, {

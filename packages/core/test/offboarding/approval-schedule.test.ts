@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import { FAKE_CONNECTOR_SCHEMA } from "@dopusk/connector-kit/testing";
+import { offboardOwnershipTransferSchema } from "@dopusk/contract";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -13,7 +14,7 @@ import type { PgBoss } from "pg-boss";
 import {
   type Actor,
   AUDIT_ACTION,
-  approveOffboarding,
+  approveOffboarding as approvePlan,
   cancelOffboarding,
   createOutbox,
   executeScheduledOffboarding,
@@ -117,6 +118,34 @@ describe("offboarding approval and scheduled effective date", () => {
 
   const planOf = (personId: string) =>
     db.selectFrom("offboarding_plan").selectAll().where("person_id", "=", personId).execute();
+
+  async function approveOffboarding(
+    database: DopuskDatabase,
+    actor: Actor,
+    personId: number,
+    opts: OffboardPlanOptions,
+  ) {
+    const plan = await database
+      .selectFrom("offboarding_plan")
+      .selectAll()
+      .where("person_id", "=", String(personId))
+      .where("status", "in", ["pending_approval", "scheduled"])
+      .executeTakeFirst();
+    return approvePlan(
+      database,
+      actor,
+      personId,
+      {
+        planId: Number(plan?.id ?? 1),
+        effectiveAt: plan?.effective_at?.toISOString() ?? null,
+        ownershipTransfer:
+          plan?.ownership_transfer == null
+            ? null
+            : offboardOwnershipTransferSchema.parse(plan.ownership_transfer),
+      },
+      opts,
+    );
+  }
 
   const auditActions = async (personId: string) =>
     (

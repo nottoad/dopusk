@@ -243,6 +243,9 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `vpn_device_limit` | too many VPN devices | Remove a VPN device before sending a new profile |
 | `vpn_key_in_use` | the VPN public key is already in use | — |
 | `vpn_account_unsupported` | the VPN account cannot be used for OpenVPN | Use 1–44 Latin letters, digits, dots, hyphens, or underscores, starting with a letter or digit, then retry |
+| `yandex_mdb_connection_budget_exceeded` | connection limit exhausted | Check the sum of user connection limits against max_connections, free reserved connections or lower connLimit, then retry |
+| `yandex_mdb_iam_subject_missing` | no IAM subject ID | Set the person's IAM subject ID in the sign-in system, refresh its snapshot, then retry |
+| `yandex_mdb_iam_subject_conflict` | IAM subject ID conflict | Check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |

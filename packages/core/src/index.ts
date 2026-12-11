@@ -221,6 +221,7 @@ export {
   requestOffboarding,
   rescheduleOffboarding,
   retryOffboarding,
+  retryRequestOffboarding,
   runOffboardingSweep,
   type ScheduledOffboardingOutcome,
   type SnapshotAccountMembership,
@@ -370,8 +371,12 @@ export {
   applySystemSnapshot,
   getSystemIcon,
   getSystemSnapshotMeta,
+  type IamSubjectRefusal,
+  type IamSubjectResolution,
   listAdminSystems,
   listSnapshotObjects,
+  requireIamSubject,
+  resolveIamSubject,
   saveSystemFavicon,
 } from "./snapshot";
 export {

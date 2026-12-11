@@ -230,6 +230,7 @@ import {
   externalAccountLookupQuerySchema,
   externalAccountLookupResponseSchema,
   externalAccountSchema,
+  type OffboardApproveBody,
   type OffboardBody,
   type OffboardDecisionBody,
   type OffboardingPlan,
@@ -239,6 +240,7 @@ import {
   type OnboardingCheckQuery,
   type OnboardingCheckResponse,
   type OnboardingCreateBody,
+  offboardApproveBodySchema,
   offboardBodySchema,
   offboardDecisionBodySchema,
   offboardingPlanSchema,
@@ -553,6 +555,10 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number }; body: ArchiveRequestBody },
     RequestDetail
   >;
+  "requests.offboardingRetry": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    OffboardRetryResponse
+  >;
   "requestItems.cancel": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: CancelCommentBody },
     RequestItemDetail
@@ -671,7 +677,7 @@ export interface ContractHandlers {
     OffboardResponse
   >;
   "people.offboardApprove": RouteHandler<
-    HandlerBaseContext & { params: { id: number } },
+    HandlerBaseContext & { params: { id: number }; body: OffboardApproveBody },
     OffboardingPlan
   >;
   "people.offboardReject": RouteHandler<
@@ -1294,6 +1300,15 @@ function registerRoutes(
       },
     )
     .post(
+      "/requests/:id/offboarding/retry",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("requests.offboardingRetry")({ request, headers, params })),
+      {
+        params: requestIdParamsSchema,
+        response: withErrors(202, offboardRetryResponseSchema),
+      },
+    )
+    .post(
       "/request-items/:id/cancel",
       ({ request, headers, params, body }) =>
         getHandler("requestItems.cancel")({ request, headers, params, body }),
@@ -1610,10 +1625,11 @@ function registerRoutes(
     )
     .post(
       "/people/:id/offboard/approve",
-      ({ request, headers, params }) =>
-        getHandler("people.offboardApprove")({ request, headers, params }),
+      ({ request, headers, params, body }) =>
+        getHandler("people.offboardApprove")({ request, headers, params, body }),
       {
         params: personIdParamsSchema,
+        body: offboardApproveBodySchema,
         response: withErrors(200, offboardingPlanSchema),
       },
     )

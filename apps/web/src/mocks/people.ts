@@ -1161,12 +1161,26 @@ export const devPeopleHandlers = [
     return HttpResponse.json(executeMockOffboarding(id, card, justification), { status: 201 });
   }),
 
-  http.post("*/api/people/:id/offboard/approve", ({ params }) => {
+  http.post("*/api/people/:id/offboard/approve", async ({ params, request }) => {
     if (getMockScenario() !== "default") return undefined;
     const open = openPlanFor(Number(params.id));
     if (open instanceof Response) return open;
     if (open.status !== "pending_approval") {
       return HttpResponse.json(createErrorEnvelope("conflict", {}, "offboarding_not_pending"), {
+        status: 409,
+      });
+    }
+    const body = (await request.json()) as {
+      planId: number;
+      effectiveAt: string | null;
+      ownershipTransfer: OffboardOwnershipTransfer | null;
+    };
+    if (
+      body.planId !== open.id ||
+      body.effectiveAt !== (open.effectiveAt ?? null) ||
+      JSON.stringify(body.ownershipTransfer) !== JSON.stringify(open.ownershipTransfer ?? null)
+    ) {
+      return HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), {
         status: 409,
       });
     }
@@ -1219,13 +1233,27 @@ export const devPeopleHandlers = [
       effectiveAt?: string;
       ownershipTransfer?: OffboardOwnershipTransfer;
     };
-    const { blockedReason: _reason, blockedPerson: _person, ...rest } = open;
+    const {
+      blockedReason: _reason,
+      blockedPerson: _person,
+      approvedBy,
+      approvedAt,
+      ...rest
+    } = open;
+    const pending = getDevAdminSettings().settings.offboardingRequiresApproval;
     const rescheduled: OffboardingPlan = {
       ...rest,
+      status: pending ? "pending_approval" : "scheduled",
+      ...(!pending && approvedBy ? { approvedBy } : {}),
+      ...(!pending && approvedAt ? { approvedAt } : {}),
       ...(body.effectiveAt ? { effectiveAt: body.effectiveAt } : {}),
       ...(body.ownershipTransfer ? { ownershipTransfer: body.ownershipTransfer } : {}),
     };
-    if (rescheduled.effectiveAt && new Date(rescheduled.effectiveAt).getTime() <= Date.now()) {
+    if (
+      !pending &&
+      rescheduled.effectiveAt &&
+      new Date(rescheduled.effectiveAt).getTime() <= Date.now()
+    ) {
       return HttpResponse.json(completeMockPlan(rescheduled), { status: 200 });
     }
     offboardingPlans.set(open.personId, rescheduled);

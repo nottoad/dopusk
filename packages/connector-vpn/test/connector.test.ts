@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import { ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
 import { createOpenVpnCa, createVpnConnector } from "../src/index";
@@ -145,5 +145,49 @@ test("builds OpenVPN CA signer on connector creation and validates required secr
         days: 90,
       }),
     ).toThrow(ConnectorError);
+  }
+});
+
+test("keeps the agent's read-only refusal apart from its other refusals on revoke", async () => {
+  const pin = selfSignedLeafCert();
+  const connector = createVpnConnector(
+    vpnConnectorContext("https://gateway.example.test", pin, { cert: pin, key: "client-key" }),
+  );
+  const info = {
+    version: "2026.1.1",
+    endpoints: [
+      {
+        id: "wg",
+        protocol: "wireguard",
+        mode: "readOnly",
+        server: null,
+        health: { interface: "ok" },
+      },
+    ],
+  };
+  let refusal = { status: 403, code: "read_only" };
+  const agent = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (_url: string | URL | Request, init?: RequestInit) =>
+        init?.method === "DELETE"
+          ? Response.json({ code: refusal.code }, { status: refusal.status })
+          : Response.json(info),
+      { preconnect: () => {} },
+    ),
+  );
+  try {
+    const revoke = () => connector.revoke({ externalId: "alice" }, { object: "wg" });
+    await expect(revoke()).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+      detail: "read_only",
+    });
+    refusal = { status: 409, code: "credential_in_use" };
+    await expect(revoke()).rejects.toMatchObject({
+      reason: "system_denied",
+      detail: "other_refusal",
+    });
+  } finally {
+    agent.mockRestore();
   }
 });
