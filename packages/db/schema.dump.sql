@@ -302,7 +302,9 @@ CREATE TABLE public.agent_token (
     created_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
+    label text,
     CONSTRAINT agent_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '2160:00:00'::interval)))),
+    CONSTRAINT agent_token_label_check CHECK (((label IS NULL) OR ((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 64)))),
     CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 4)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text]))),
     CONSTRAINT agent_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
 );
@@ -841,9 +843,13 @@ CREATE TABLE public.person (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
     merged_into bigint,
+    owner_id bigint,
+    purpose text,
     CONSTRAINT person_check CHECK (((status = 'disabled'::text) = (disabled_at IS NOT NULL))),
     CONSTRAINT person_kind_check CHECK ((kind = ANY (ARRAY['employee'::text, 'guest'::text, 'legacy'::text, 'service'::text]))),
     CONSTRAINT person_merged_into_check CHECK (((merged_into IS NULL) OR ((merged_into <> id) AND (status = 'disabled'::text)))),
+    CONSTRAINT person_owner_check CHECK (((owner_id IS NULL) OR ((kind = 'service'::text) AND (owner_id <> id)))),
+    CONSTRAINT person_purpose_check CHECK (((purpose IS NULL) OR ((owner_id IS NOT NULL) AND ((char_length(btrim(purpose)) >= 1) AND (char_length(btrim(purpose)) <= 500))))),
     CONSTRAINT person_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'disabled'::text])))
 );
 
@@ -1919,6 +1925,13 @@ CREATE UNIQUE INDEX person_email_uq ON public.person USING btree (email) WHERE (
 
 
 --
+-- Name: person_owner_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_owner_idx ON public.person USING btree (owner_id) WHERE (owner_id IS NOT NULL);
+
+
+--
 -- Name: recertification_campaign_entitlement_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2422,6 +2435,14 @@ ALTER TABLE ONLY public.outbox_task
 
 ALTER TABLE ONLY public.person
     ADD CONSTRAINT person_merged_into_fkey FOREIGN KEY (merged_into) REFERENCES public.person(id);
+
+
+--
+-- Name: person person_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.person(id);
 
 
 --
