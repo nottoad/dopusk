@@ -702,7 +702,7 @@ The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them fo
 
 ### Yandex IAM subject ID of a person
 
-A person signs in to the cluster with an IAM token only as a user named with their IAM subject ID, in its exact case. dopusk takes that ID from one source: a protected user attribute of the Keycloak sign-in system (`auth.identitySystem`). It never derives it from the login, the Keycloak user ID, or the email. dopusk does not yet name cluster users with it: they are still created under the lowercased login.
+A person signs in to the cluster with an IAM token only as a user named with their IAM subject ID, in its exact case. dopusk takes that ID from one source: a protected user attribute of the Keycloak sign-in system (`auth.identitySystem`). It never derives it from the login, the Keycloak user ID, or the email. dopusk names each cluster user it creates with that ID, never with the login: the user name keeps the exact case and is not shortened.
 
 1. In the realm, declare the attribute under **Realm settings → User profile**, for example `iamSubjectId`, with view and edit permissions for administrators only. Users must not be able to edit it: the value decides which database user is theirs. Do not leave it as an unmanaged attribute, and do not fill it through a mapper from a source the user controls.
 2. Set one value for each person: the ID of their user in Yandex Cloud (the **ID** field in Identity Hub), not the user name, the email, or the federation ID, and without the `federatedUser:` or `userAccount:` prefix of a role binding. A usable value has 1 to 63 visible ASCII characters without `:`. No two users of the realm may hold the same ID, whether or not dopusk knows them as people. A missing, repeated or malformed value is not replaced by anything else.
@@ -719,6 +719,10 @@ A person signs in to the cluster with an IAM token only as a user named with the
 
 4. Refresh the snapshot of the sign-in system: **Systems → Keycloak → Refresh snapshot**, or wait for `snapshot.interval` (15 minutes by default). dopusk sees a changed value only after a successful refresh. The admin snapshot API does not return the attribute.
 5. Grant each person the `managed-postgresql.clusters.connector` role on the cluster in Yandex Cloud. This is the installation's job: dopusk manages the database users of the cluster and never changes IAM access bindings.
+
+With `yandex_mdb`, dopusk creates, grants and re-enables a user only under the ID the sign-in snapshot holds at that moment. Without a usable ID the task fails with `yandex_mdb_iam_subject_missing`: set the attribute, refresh the snapshot, then retry. When the ID belongs to another account or another person, or a cluster user of that name already exists and does not use IAM authentication, it fails with `yandex_mdb_iam_subject_conflict`. In both cases dopusk changes neither the cluster nor the link of the account. `adoptExisting` does not adopt such a user: only a user that already uses IAM authentication under the ID is linked as it is.
+
+Accounts created before this naming rule carry the lowercased login as their name. New grants and re-enabling on them fail with `yandex_mdb_iam_subject_conflict`; revocation and disabling keep working on the stored name, even when the attribute is missing. Move them one by one with the [administrator procedure](ADMIN.md#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids).
 
 ## Connecting a Kubernetes cluster
 
