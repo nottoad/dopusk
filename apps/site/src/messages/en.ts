@@ -171,6 +171,11 @@ export const en = {
         text: "Each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.",
       },
       {
+        icon: "key",
+        title: "Service identities & agent keys",
+        text: "Create owned non-human identities for pipelines and bots with normal approval, expiry, retirement and audit, and issue one-time scoped MCP keys for agents from your profile.",
+      },
+      {
         icon: "terminal",
         title: "MCP endpoint",
         text: "`api` serves `https://<panel>/mcp` with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit. No separate process.",
