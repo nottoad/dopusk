@@ -1128,6 +1128,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         .where("operation", "=", "sync_grant")
         .where("grant_id", "in", [...revoked, stuck])
         .execute();
+      const firstRunAt = clock.now().toISOString();
       await finishDisable(personId, kcSystemId);
       await finishDisable(personId, glSystemId);
       for (const grantId of revoked) await finishRevoke(grantId);
@@ -1218,6 +1219,19 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       clock.advanceBy(MINUTE);
       const added = await addGrant(personId, "kcA");
       const laterId = await offboard(personId);
+      // A revocation of the first offboarding that, going by the stored data, ended only now.
+      const unproven = revoked[4] ?? "";
+      await db
+        .updateTable("access_grant")
+        .set({ revoked_at: clock.now() })
+        .where("id", "=", unproven)
+        .execute();
+      await db
+        .updateTable("outbox_task")
+        .set({ finished_at: clock.now() })
+        .where("operation", "=", "sync_grant")
+        .where("grant_id", "=", unproven)
+        .execute();
       await finishDisable(personId, kcSystemId);
       await finishDisable(personId, glSystemId, "system_unavailable");
       await finishRevoke(added);
@@ -1235,12 +1249,14 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       const history = (await card(requestId)).detail.offboarding;
       expect(history?.canRetry).toBe(false);
       expect(history?.retries).toEqual([]);
-      expect(history?.accounts.map((a) => [a.system.code, a.status])).toEqual([
-        ["gitlab", "done"],
-        ["keycloak", "done"],
+      expect(history?.accounts.map((a) => [a.system.code, a.status, a.at])).toEqual([
+        ["gitlab", "done", firstRunAt],
+        ["keycloak", "done", firstRunAt],
       ]);
       expect(history?.grants.map((g) => g.grantId)).not.toContain(Number(added));
       expect(history?.grants).toHaveLength(6);
+      expect(history?.grants.filter((g) => g.status === "revoked")).toHaveLength(4);
+      expect(history?.grants.find((g) => g.grantId === Number(unproven))?.status).toBe("unknown");
       const historic = history?.grants.find((g) => g.grantId === Number(stuck));
       expect(historic).toMatchObject({ status: "failed", error: "system_denied" });
       expect(historic).not.toHaveProperty("errorDetail");
@@ -1251,6 +1267,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         new Map([
           [Number(added), "revoked"],
           [Number(stuck), "revoked"],
+          [Number(unproven), "revoked"],
         ]),
       );
     });
@@ -1351,6 +1368,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       expect(await writes()).toEqual(after);
 
       // Something to retry again, but the person is back: the card is stale.
+      await finishDisable(personId, glSystemId, "system_unavailable");
       await finishRevoke(failed, "system_denied");
       clock.advanceBy(MINUTE);
       await callApi("POST", `/api/people/${personId}/reactivate`, "admin");
@@ -1361,6 +1379,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         reason: "not_offboarded",
       });
       expect(await writes()).toEqual(settled);
+      expect((await card(requestId)).detail.offboarding?.canRetry).toBe(false);
 
       // And once a newer offboarding exists, the old request retries nothing.
       clock.advanceBy(MINUTE);
@@ -1373,6 +1392,21 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       });
       expect(await writes()).toEqual(superseded);
 
+      const ordinary = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(personIds.regular),
+          beneficiary_id: String(personIds.regular),
+          justification: "Ordinary",
+          status: "failed",
+          created_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      expect(errorEnvelopeSchema.parse((await retry(Number(ordinary.id))).body)).toMatchObject({
+        details: { reason: "not_retryable" },
+      });
       expect((await retry(requestId + 100_000)).status).toBe(404);
     });
   });
