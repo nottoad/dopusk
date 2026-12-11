@@ -275,6 +275,8 @@ function defaultQuery(path: string): string {
 function defaultBody(method: string, path: string): unknown {
   if (method === "GET" || method === "DELETE" || method === "*") return undefined;
   switch (path) {
+    case "/api/people/:id/offboard/approve":
+      return { planId: 71, effectiveAt: null, ownershipTransfer: null };
     case "/api/me":
       return { locale: "en" };
     case "/api/me/agent-credentials":

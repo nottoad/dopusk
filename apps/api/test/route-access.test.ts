@@ -611,7 +611,7 @@ describe("Route access matrix over the contract", () => {
       ["planReschedule", "scheduled"],
     ] as const) {
       await addPerson(key, { role: "user" });
-      await db
+      const plan = await db
         .insertInto("offboarding_plan")
         .values({
           person_id: ids[key] ?? "",
@@ -620,7 +620,9 @@ describe("Route access matrix over the contract", () => {
           effective_at: status === "scheduled" ? new Date(now.getTime() + 7 * DAY_MS) : null,
           initiated_by: ids.other ?? "",
         })
-        .execute();
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`${key}Id`] = plan.id;
     }
     await addPerson("left", { role: "user", status: "disabled" });
     await addPerson("drifter", {});
@@ -1502,7 +1504,11 @@ describe("Route access matrix over the contract", () => {
       "people.offboard": any(`/api/people/${id("leaver")}/offboard`, {
         justification: "Contract ended",
       }),
-      "people.offboardApprove": any(`/api/people/${id("planApprove")}/offboard/approve`),
+      "people.offboardApprove": any(`/api/people/${id("planApprove")}/offboard/approve`, {
+        planId: Number(id("planApproveId")),
+        effectiveAt: null,
+        ownershipTransfer: null,
+      }),
       "people.offboardReject": any(`/api/people/${id("planReject")}/offboard/reject`, {}),
       "people.offboardCancel": any(`/api/people/${id("planCancel")}/offboard/cancel`, {}),
       "people.offboardReschedule": any(`/api/people/${id("planReschedule")}/offboard/reschedule`, {

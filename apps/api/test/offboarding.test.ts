@@ -16,6 +16,7 @@ import {
   syncTargetSystems,
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { ApiApp } from "../src/index";
 import { createTestApp } from "./app";
@@ -698,6 +699,64 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         approvedBy: { id: personIds.secondAdmin },
       });
       expect(await statusOf(id)).toBe("disabled");
+    });
+
+    it("refuses an extra approval version field without changing the plan, audit or jobs", async () => {
+      await setApproval(true);
+      const id = await newLeaver();
+      const effectiveAt = new Date(clock.now().getTime() + 3 * 24 * 60 * 60_000).toISOString();
+      const created = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+        justification: "Contract ends",
+        effectiveAt,
+      });
+      expect(created.status).toBe(202);
+      const plan = offboardingPlanSchema.parse(await created.json());
+      const snapshot = async () => ({
+        plan: await db
+          .selectFrom("offboarding_plan")
+          .selectAll()
+          .where("id", "=", String(plan.id))
+          .executeTakeFirstOrThrow(),
+        audit: await db
+          .selectFrom("audit_event")
+          .selectAll()
+          .where("object_type", "=", "person")
+          .where("object_id", "=", String(id))
+          .orderBy("id")
+          .execute(),
+        jobs: (
+          await sql`SELECT id FROM pgboss.job WHERE data->>'planId' = ${String(plan.id)} ORDER BY id`.execute(
+            db,
+          )
+        ).rows,
+        tasks: await db
+          .selectFrom("outbox_task")
+          .selectAll()
+          .where("person_id", "=", String(id))
+          .execute(),
+      });
+      const before = await snapshot();
+      expect(before.plan.status).toBe("pending_approval");
+      expect(before.jobs).toEqual([]);
+      expect(before.tasks).toEqual([]);
+
+      const body = { planId: plan.id, effectiveAt, ownershipTransfer: null };
+      const refused = await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin", {
+        ...body,
+        version: "obsolete",
+      });
+      expect(refused.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await refused.json()).code).toBe("validation");
+      expect(await snapshot()).toEqual(before);
+
+      const approved = await callApi(
+        "POST",
+        `/api/people/${id}/offboard/approve`,
+        "secondAdmin",
+        body,
+      );
+      expect(approved.status).toBe(200);
+      expect(offboardingPlanSchema.parse(await approved.json()).status).toBe("scheduled");
     });
 
     it.each(["date", "transfer"] as const)(
