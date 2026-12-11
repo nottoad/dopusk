@@ -316,7 +316,10 @@ it.each(paginatedCases)(
         }
         return HttpResponse.json({ status: "pending", requestId: 99 });
       }),
-      http.post("*/api/admin/governance/99/approve", () => {
+      http.post("*/api/admin/governance/99/approve", ({ request }) => {
+        if (request.headers.get("x-test-actor") !== "second-admin") {
+          return HttpResponse.json({}, { status: 403 });
+        }
         approved = true;
         return HttpResponse.json({});
       }),
@@ -349,7 +352,10 @@ it.each(paginatedCases)(
       screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
     ).toBe(true);
     if (result === "pending") {
-      const response = await fetch("/api/admin/governance/99/approve", { method: "POST" });
+      const response = await fetch("/api/admin/governance/99/approve", {
+        method: "POST",
+        headers: { "x-test-actor": "second-admin" },
+      });
       expect(response.status).toBe(200);
     }
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
