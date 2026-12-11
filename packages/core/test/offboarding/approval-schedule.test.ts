@@ -709,6 +709,71 @@ describe("offboarding approval and scheduled effective date", () => {
       },
     );
 
+    it("rejects an approval queued behind a reschedule of a scheduled plan", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const first = at(DAY);
+      const second = at(2 * DAY);
+      await request(adminOne, leaver, { effectiveAt: first });
+      expect(await approveOffboarding(db, adminTwo, Number(leaver), options)).toMatchObject({
+        status: "scheduled",
+      });
+
+      const operations: Array<Promise<PromiseSettledResult<unknown>>> = [];
+      const settle = (promise: Promise<unknown>) =>
+        promise.then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason: unknown) => ({ status: "rejected" as const, reason }),
+        );
+      let secondSettled = false;
+      const waitForLocks = async (count: number, allowSettled = false) => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const result = await sql<{
+            count: string;
+          }>`SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%person%'`.execute(
+            tdb.ownerDb,
+          );
+          if (Number(result.rows[0]?.count) >= count || (allowSettled && secondSettled)) return;
+          await Bun.sleep(20);
+        }
+        throw new Error(`expected ${count} operations waiting on a person lock`);
+      };
+      await tdb.ownerDb.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("person")
+          .select("id")
+          .where("id", "=", leaver)
+          .forUpdate()
+          .executeTakeFirstOrThrow();
+        operations.push(
+          settle(
+            rescheduleOffboarding(db, adminOne, Number(leaver), { effectiveAt: second }, options),
+          ),
+        );
+        await waitForLocks(1);
+        operations.push(
+          settle(approveOffboarding(db, adminTwo, Number(leaver), options)).then((result) => {
+            secondSettled = true;
+            return result;
+          }),
+        );
+        await waitForLocks(2, true);
+      });
+      const [moved, secondApproval] = await Promise.all(operations);
+      expect(moved).toMatchObject({
+        status: "fulfilled",
+        value: { status: "pending_approval", effectiveAt: second },
+      });
+      expect(secondApproval).toMatchObject({
+        status: "rejected",
+        reason: { code: "conflict", details: { reason: "offboarding_not_pending" } },
+      });
+      expect((await planOf(leaver))[0]).toMatchObject({
+        status: "pending_approval",
+        effective_at: new Date(second),
+      });
+    });
+
     it("invalidates an approval that races with a reschedule", async () => {
       await setApproval(true);
       const leaver = await newLeaver();
