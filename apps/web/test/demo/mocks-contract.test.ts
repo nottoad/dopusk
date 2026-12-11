@@ -302,7 +302,7 @@ describe("browser mocks shipped in the demo", () => {
     }
   });
 
-  it("preserves every seeded request and audit event when creating after an archive", async () => {
+  it("resolves demo references against request GET and preserves seeded data after archive", async () => {
     const referenceIds = new Set<number>();
     const references: RequestReference[] = [];
     const observedRoutes = new Set<string>();
