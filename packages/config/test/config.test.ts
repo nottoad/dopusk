@@ -1612,4 +1612,47 @@ describe("strict config keys and schedule intervals", () => {
       ),
     ).toThrow(/systems\.2\.connection\.auth\.privateKey/);
   });
+
+  it("requires federationNameId on the sign-in system when a yandex_mdb system sets federationId", () => {
+    const pgMdb = `
+  - code: pg-mdb
+    name: Yandex MDB PG
+    type: postgres
+    connection:
+      roles: [app_ro]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        federationId: dpgfedcba09876543210
+    secrets:
+      urlEnv: PG_MDB_URL
+      yandexSaKeyJsonEnv: PG_MDB_SA_KEY_JSON`;
+    const keycloakWithFederationNameId = BASE_YAML.replace(
+      "      clientId: dopusk-service",
+      "      clientId: dopusk-service\n      personAttributes:\n        federationNameId: yandexFederationNameId",
+    );
+
+    let caught: unknown;
+    try {
+      loadConfig({}, { yaml: `${BASE_YAML}${pgMdb}` });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect((caught as ConfigError).issues).toEqual([
+      {
+        path: "systems.2.connection.auth.federationId",
+        message:
+          'A yandex_mdb system with federationId requires connection.personAttributes.federationNameId on the sign-in system "keycloak" (auth.identitySystem)',
+      },
+    ]);
+
+    const loaded = loadConfig({}, { yaml: `${keycloakWithFederationNameId}${pgMdb}` });
+    expect(loaded.systems[0]?.connection).toMatchObject({
+      personAttributes: { federationNameId: "yandexFederationNameId" },
+    });
+    expect(loaded.systems[2]?.connection).toMatchObject({
+      auth: { federationId: "dpgfedcba09876543210" },
+    });
+  });
 });
