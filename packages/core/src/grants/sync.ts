@@ -141,6 +141,7 @@ function convertToTaskError(error: unknown, secretValues: readonly string[]): ne
     throw new TaskError(error.kind, redactSecrets(error.message, secretValues), {
       code: error.reason,
       cause: error,
+      ...(error.detail !== undefined ? { details: { connectorDetail: error.detail } } : {}),
     });
   }
   const message = error instanceof Error ? error.message : String(error);

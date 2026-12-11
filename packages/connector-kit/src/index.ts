@@ -17,8 +17,9 @@ export type {
   ObjectDiff,
   TargetedDirectRoleRemovalResult,
 } from "./connector";
-export type { ConnectorErrorReason } from "./error";
+export type { ConnectorErrorDetail, ConnectorErrorReason } from "./error";
 export {
+  CONNECTOR_ERROR_DETAILS,
   CONNECTOR_ERROR_REASONS,
   ConnectorError,
   ConnectorSecretRejectedError,
