@@ -13,6 +13,7 @@ import {
   type ConnectorSchema,
   ConnectorSecretRejectedError,
   type FederatedUserResult,
+  type MutationResult,
 } from "@dopusk/connector-kit";
 import {
   type AccountDirectRoleRemoval,
@@ -159,20 +160,78 @@ async function ensureFederatedSubject(
   }
 }
 
-// Database access is already closed, so this is the second barrier: a failure no retry can follow is
-// returned for the audit record instead of undoing the disable; any other one repeats the task.
+interface Federation {
+  readonly systemCode: string;
+  readonly connector: Connector;
+}
+
+// The system that manages the federated user an account is named by: its own or, for a cluster
+// without a federation, one where the same person has an account under the same ID.
+async function findFederation(
+  trx: DbTransaction,
+  deps: AccountHandlerDeps,
+  input: Federation & {
+    readonly personId: string;
+    readonly systemId: string;
+    readonly externalId: string;
+    readonly schema: ConnectorSchema | undefined;
+  },
+): Promise<Federation | undefined> {
+  if (input.schema?.iamSubjectFromFederation) {
+    return { systemCode: input.systemCode, connector: input.connector };
+  }
+  if (!input.schema?.namesAccountsByIamSubject) {
+    return undefined;
+  }
+  const namesakes = await trx
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select("target_system.code")
+    .where("external_account.person_id", "=", input.personId)
+    .where("external_account.external_id", "=", input.externalId)
+    .where("external_account.system_id", "!=", input.systemId)
+    .orderBy("target_system.code")
+    .execute();
+  for (const { code } of namesakes) {
+    let connector: Connector;
+    try {
+      connector = deps.resolveConnector(code);
+    } catch {
+      // A system dropped from the configuration is not managed any more.
+      continue;
+    }
+    if (connector.describe().iamSubjectFromFederation) {
+      return { systemCode: code, connector };
+    }
+  }
+  return undefined;
+}
+
+interface FederatedSuspension {
+  readonly result?: MutationResult["result"];
+  // Given up on: recorded in the audit log.
+  readonly errorCode?: string;
+  // Thrown only after the commit, so that the disable and the cleanup are kept.
+  readonly retry?: TaskError;
+}
+
+// The federated user stays active while an enabled account of the person is named by it. Database
+// access is already closed, so this is the second barrier: a failure never undoes the disable.
 async function suspendUnusedFederatedUser(
   trx: DbTransaction,
   deps: AccountHandlerDeps,
   input: {
     readonly personId: string;
     readonly systemId: string;
-    readonly systemCode: string;
     readonly subjectId: string;
-    readonly connector: Connector;
+    readonly federation: Federation | undefined;
     readonly lastAttempt: boolean;
   },
-): Promise<string | undefined> {
+): Promise<FederatedSuspension> {
+  if (input.federation === undefined) {
+    return {};
+  }
+  const { systemCode, connector } = input.federation;
   const stillUsed = await trx
     .selectFrom("external_account")
     .select("id")
@@ -182,28 +241,30 @@ async function suspendUnusedFederatedUser(
     .where("disabled_at", "is", null)
     .executeTakeFirst();
   if (stillUsed) {
-    return undefined;
+    return {};
   }
   try {
     const suspend = requireConnectorMethod(
-      input.connector.suspendFederatedUser?.bind(input.connector),
-      input.systemCode,
+      connector.suspendFederatedUser?.bind(connector),
+      systemCode,
       "suspendFederatedUser",
     );
-    await suspend(input.subjectId);
-    return undefined;
+    return { result: (await suspend(input.subjectId)).result };
   } catch (error) {
-    await deps.onSecretRejected(input.systemCode, error);
-    const permanent =
-      (error instanceof ConnectorError || error instanceof TaskError) && error.kind === "permanent";
-    if (permanent || input.lastAttempt) {
-      recordConnectorError(input.systemCode, classifyConnectorFailureKind(error));
-      if (error instanceof ConnectorError) {
-        return error.reason;
-      }
-      return (error instanceof TaskError ? error.code : undefined) ?? "unknown";
+    await deps.onSecretRejected(systemCode, error);
+    recordConnectorError(systemCode, classifyConnectorFailureKind(error));
+    const typed = error instanceof ConnectorError || error instanceof TaskError ? error : undefined;
+    const code = typed instanceof ConnectorError ? typed.reason : typed?.code;
+    if (typed?.kind === "permanent" || input.lastAttempt) {
+      return { errorCode: code ?? "unknown" };
     }
-    toTaskError(error, deps.secretValues ?? [], input.systemCode);
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      retry: new TaskError("retryable", redactSecrets(message, deps.secretValues ?? []), {
+        ...(code !== undefined ? { code } : {}),
+        cause: error,
+      }),
+    };
   }
 }
 
@@ -487,6 +548,7 @@ function buildUnmanagedAccessCleanupError(
   cleanup: UnmanagedAccessCleanup,
   hasRetryableFailure: boolean,
   directRolesError?: DirectRoleFailure,
+  suspensionRetry?: TaskError,
 ): TaskError {
   const parts = [
     ...(cleanup.remainingMemberships.length > 0
@@ -499,13 +561,18 @@ function buildUnmanagedAccessCleanupError(
   const message =
     parts.length > 0
       ? `Failed to remove ${parts.join(" and ")} for account "${accountLabel}"`
-      : (directRolesError?.message ?? `Failed to remove access for account "${accountLabel}"`);
-  return new TaskError(hasRetryableFailure ? "retryable" : "permanent", message, {
+      : (directRolesError?.message ??
+        suspensionRetry?.message ??
+        `Failed to remove access for account "${accountLabel}"`);
+  const retryable = hasRetryableFailure || suspensionRetry !== undefined;
+  return new TaskError(retryable ? "retryable" : "permanent", message, {
     code:
       cleanup.remainingMemberships[0]?.reason ??
       cleanup.remainingDirectRoles[0]?.reason ??
       directRolesError?.code ??
+      suspensionRetry?.code ??
       "unknown",
+    ...(suspensionRetry !== undefined ? { cause: suspensionRetry.cause } : {}),
     details: {
       externalId,
       ...(cleanup.removedMemberships.length > 0
@@ -641,6 +708,14 @@ interface SnapshotMembershipCleanupResult {
   readonly hasRetryableFailure: boolean;
 }
 
+const NO_MEMBERSHIP_CLEANUP: SnapshotMembershipCleanupResult = {
+  tokenAccount: false,
+  inScopeObjects: [],
+  removedMemberships: [],
+  remainingMemberships: [],
+  hasRetryableFailure: false,
+};
+
 async function cleanupAccountSnapshotMemberships(input: {
   readonly trx: DbTransaction;
   readonly systemId: string;
@@ -665,13 +740,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   );
   const inScopeObjects = inScopeTargets.map(({ membership }) => membership.object);
   if (inScopeTargets.length === 0) {
-    return {
-      tokenAccount: false,
-      inScopeObjects: [],
-      removedMemberships: [],
-      remainingMemberships: [],
-      hasRetryableFailure: false,
-    };
+    return NO_MEMBERSHIP_CLEANUP;
   }
 
   const tokenCheck = await checkConnectorTokenAccount({
@@ -1146,14 +1215,14 @@ export function registerAccountHandlers(
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
         const now = ctx.clock.now();
-        // Federated disables of one person take turns: side by side, each would still see the other
-        // account enabled and neither would suspend the federated user.
+        // Disables of accounts named by a federated user take turns for one person: side by side, each
+        // would still see the other account enabled and neither would suspend the user.
         const person = await trx
           .selectFrom("person")
           .select(["id", "login", "full_name", "status", "email"])
           .where("id", "=", task.personId)
           .$call((query) =>
-            schema?.iamSubjectFromFederation ? query.forNoKeyUpdate() : query.forShare(),
+            schema?.namesAccountsByIamSubject ? query.forNoKeyUpdate() : query.forShare(),
           )
           .executeTakeFirst();
         const driftEventId = extractDriftEventId(task);
@@ -1263,9 +1332,17 @@ export function registerAccountHandlers(
         };
         const accountLabel = account.login ?? account.external_id;
         const personEmail = person?.email ?? null;
+        const federation = await findFederation(trx, deps, {
+          personId: task.personId,
+          systemId,
+          systemCode,
+          externalId: account.external_id,
+          connector,
+          schema,
+        });
 
         if (account.disabled_at !== null && !isDriftTask) {
-          if (!removeUnmanagedAccess) {
+          if (!removeUnmanagedAccess && federation === undefined) {
             return {
               taskResult: {
                 result: "already" as const,
@@ -1295,38 +1372,38 @@ export function registerAccountHandlers(
           const priorRemovedDirectRoles = extractOffboardingDirectRoleResult(
             task.result,
           ).removedDirectRoles;
-          if (protection.membershipsSkipped) {
-            return {
-              taskResult: {
-                result: "already" as const,
-                externalId: account.external_id,
-                ...(priorRemoved.length > 0 ? { removedMemberships: [...priorRemoved] } : {}),
-                ...(priorRemovedDirectRoles.length > 0
-                  ? { removedDirectRoles: [...priorRemovedDirectRoles] }
-                  : {}),
-              },
-            };
-          }
-
-          const directRoles = await removeAccountDirectRoles({
-            connector,
-            account: connectorAccount,
-            systemCode,
-            secretValues,
-            onSecretRejected: deps.onSecretRejected,
-          });
-          const cleanup = await cleanupAccountSnapshotMemberships({
-            trx,
+          // Tried again here: an earlier attempt may have left the federated user active.
+          const suspension = await suspendUnusedFederatedUser(trx, deps, {
+            personId: task.personId,
             systemId,
-            systemCode,
-            account,
-            connectorAccount,
-            emails: protection.emails,
-            connection,
-            schema,
-            connector,
-            onSecretRejected: deps.onSecretRejected,
+            subjectId: account.external_id,
+            federation,
+            lastAttempt: ctx.retryCount >= ctx.retryLimit,
           });
+          const cleanupSkipped = !removeUnmanagedAccess || protection.membershipsSkipped;
+          const directRoles = cleanupSkipped
+            ? NO_DIRECT_ROLE_REMOVAL
+            : await removeAccountDirectRoles({
+                connector,
+                account: connectorAccount,
+                systemCode,
+                secretValues,
+                onSecretRejected: deps.onSecretRejected,
+              });
+          const cleanup = cleanupSkipped
+            ? NO_MEMBERSHIP_CLEANUP
+            : await cleanupAccountSnapshotMemberships({
+                trx,
+                systemId,
+                systemCode,
+                account,
+                connectorAccount,
+                emails: protection.emails,
+                connection,
+                schema,
+                connector,
+                onSecretRejected: deps.onSecretRejected,
+              });
           if (cleanup.tokenAccount) {
             throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
               code: "protected_account",
@@ -1343,31 +1420,30 @@ export function registerAccountHandlers(
             directRoles.hasRetryableFailure ||
             (directRoles.error?.retryable ?? false);
 
-          if (
-            cleanup.removedMemberships.length === 0 &&
-            cleanup.remainingMemberships.length === 0 &&
-            directRoles.removedDirectRoles.length === 0 &&
-            directRoles.remainingDirectRoles.length === 0 &&
-            directRoles.error === undefined
-          ) {
-            return {
-              taskResult: {
-                result: "already" as const,
-                externalId: account.external_id,
-                ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
-                ...(mergedRemovedDirectRoles.length > 0
-                  ? { removedDirectRoles: mergedRemovedDirectRoles }
-                  : {}),
-              },
-            };
+          const changed =
+            cleanup.removedMemberships.length > 0 ||
+            directRoles.removedDirectRoles.length > 0 ||
+            suspension.result === "changed";
+          const failed =
+            cleanup.remainingMemberships.length > 0 ||
+            directRoles.remainingDirectRoles.length > 0 ||
+            directRoles.error !== undefined;
+          const taskResult = {
+            result: changed ? ("changed" as const) : ("already" as const),
+            externalId: account.external_id,
+            ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
+            ...(mergedRemovedDirectRoles.length > 0
+              ? { removedDirectRoles: mergedRemovedDirectRoles }
+              : {}),
+          };
+          const nothingToRecord = !changed && !failed && suspension.errorCode === undefined;
+          if (nothingToRecord && suspension.retry === undefined) {
+            return { taskResult };
           }
 
           const details: AuditDetails = {
             operation: "disable_account",
-            result:
-              cleanup.removedMemberships.length > 0 || directRoles.removedDirectRoles.length > 0
-                ? "changed"
-                : "already",
+            result: changed ? "changed" : "already",
             systemCode,
             personId: task.personId,
             externalId: account.external_id,
@@ -1392,24 +1468,26 @@ export function registerAccountHandlers(
             ...(directRoles.error !== undefined
               ? { directRolesError: directRoles.error.code }
               : {}),
+            ...(suspension.result === "changed" ? { federatedUser: suspension.result } : {}),
+            ...(suspension.errorCode !== undefined
+              ? { federatedUserError: suspension.errorCode }
+              : {}),
           };
-          await audit(
-            trx,
-            SYSTEM_ACTOR,
-            {
-              action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
-              objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
-              objectId: Number(account.id),
-              details,
-            },
-            { clock: ctx.clock, secretValues },
-          );
+          if (!nothingToRecord) {
+            await audit(
+              trx,
+              SYSTEM_ACTOR,
+              {
+                action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+                objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+                objectId: Number(account.id),
+                details,
+              },
+              { clock: ctx.clock, secretValues },
+            );
+          }
 
-          if (
-            cleanup.remainingMemberships.length > 0 ||
-            directRoles.remainingDirectRoles.length > 0 ||
-            directRoles.error !== undefined
-          ) {
+          if (failed || suspension.retry !== undefined) {
             return {
               failure: buildUnmanagedAccessCleanupError(
                 accountLabel,
@@ -1422,20 +1500,12 @@ export function registerAccountHandlers(
                 },
                 hasRetryableFailure,
                 directRoles.error,
+                suspension.retry,
               ),
             };
           }
 
-          return {
-            taskResult: {
-              result: "changed" as const,
-              externalId: account.external_id,
-              ...(mergedRemoved.length > 0 ? { removedMemberships: mergedRemoved } : {}),
-              ...(mergedRemovedDirectRoles.length > 0
-                ? { removedDirectRoles: mergedRemovedDirectRoles }
-                : {}),
-            },
-          };
+          return { taskResult };
         }
 
         const protection = await resolveAccountProtection(
@@ -1480,16 +1550,13 @@ export function registerAccountHandlers(
           .where("id", "=", account.id)
           .execute();
 
-        const federatedUserError = schema?.iamSubjectFromFederation
-          ? await suspendUnusedFederatedUser(trx, deps, {
-              personId: task.personId,
-              systemId,
-              systemCode,
-              subjectId: account.external_id,
-              connector,
-              lastAttempt: ctx.retryCount >= ctx.retryLimit,
-            })
-          : undefined;
+        const suspension = await suspendUnusedFederatedUser(trx, deps, {
+          personId: task.personId,
+          systemId,
+          subjectId: account.external_id,
+          federation,
+          lastAttempt: ctx.retryCount >= ctx.retryLimit,
+        });
 
         let removedMemberships: readonly string[] = [];
         let remainingMemberships: readonly OffboardingRemainingMembership[] = [];
@@ -1557,7 +1624,9 @@ export function registerAccountHandlers(
             ? { remainingDirectRoles: serializeRemainingDirectRoles(remainingDirectRoles) }
             : {}),
           ...(directRolesError !== undefined ? { directRolesError: directRolesError.code } : {}),
-          ...(federatedUserError !== undefined ? { federatedUserError } : {}),
+          ...(suspension.errorCode !== undefined
+            ? { federatedUserError: suspension.errorCode }
+            : {}),
         };
         await audit(
           trx,
@@ -1571,7 +1640,13 @@ export function registerAccountHandlers(
           { clock: ctx.clock, secretValues },
         );
 
-        if (drift && drift.kind === "account" && drift.resolved_at === null) {
+        // A resolved drift makes the retry skip: it stays open until the suspension is settled.
+        if (
+          drift &&
+          drift.kind === "account" &&
+          drift.resolved_at === null &&
+          suspension.retry === undefined
+        ) {
           await trx
             .updateTable("drift_event")
             .set({ resolved_at: now, resolution: "enforced", last_error: null })
@@ -1624,7 +1699,8 @@ export function registerAccountHandlers(
         if (
           remainingMemberships.length > 0 ||
           remainingDirectRoles.length > 0 ||
-          directRolesError !== undefined
+          directRolesError !== undefined ||
+          suspension.retry !== undefined
         ) {
           return {
             failure: buildUnmanagedAccessCleanupError(
@@ -1638,6 +1714,7 @@ export function registerAccountHandlers(
               },
               hasRetryableFailure,
               directRolesError,
+              suspension.retry,
             ),
           };
         }
@@ -1790,7 +1867,7 @@ export function registerAccountHandlers(
 
         const account = await trx
           .selectFrom("external_account")
-          .select(["id", "external_id", "login"])
+          .select(["id", "external_id", "login", "disabled_at"])
           .where("system_id", "=", systemId)
           .where("person_id", "=", task.personId)
           .forUpdate()
@@ -1823,25 +1900,47 @@ export function registerAccountHandlers(
           );
         }
 
-        if (schema?.iamSubjectFromFederation) {
-          const reactivate = requireConnectorMethod(
-            connector.reactivateFederatedUser?.bind(connector),
-            systemCode,
-            "reactivateFederatedUser",
-          );
-          try {
-            await reactivate(account.external_id);
-          } catch (error) {
-            await deps.onSecretRejected(systemCode, error);
-            toTaskError(error, secretValues, systemCode);
-          }
-        } else if (schema?.namesAccountsByIamSubject) {
+        if (schema?.namesAccountsByIamSubject && !schema.iamSubjectFromFederation) {
           await requireIamSubject(trx, {
             personId: person.id,
             signInSystemCode: deps.config.auth.identitySystem,
             accountName: account.external_id,
             anyAccountState: true,
           });
+        }
+        const federation = await findFederation(trx, deps, {
+          personId: person.id,
+          systemId,
+          systemCode,
+          externalId: account.external_id,
+          connector,
+          schema,
+        });
+        let reactivated: Federation | undefined;
+        let federatedUserError: string | undefined;
+        if (federation) {
+          const reactivate = requireConnectorMethod(
+            federation.connector.reactivateFederatedUser?.bind(federation.connector),
+            federation.systemCode,
+            "reactivateFederatedUser",
+          );
+          try {
+            await reactivate(account.external_id);
+            reactivated = federation;
+          } catch (error) {
+            // Reached through a namesake, the ID may come from the attribute and name no federated
+            // user: there is nothing to reactivate.
+            if (
+              !schema?.iamSubjectFromFederation &&
+              error instanceof ConnectorError &&
+              error.reason === "yandex_mdb_iam_subject_conflict"
+            ) {
+              federatedUserError = error.reason;
+            } else {
+              await deps.onSecretRejected(federation.systemCode, error);
+              toTaskError(error, secretValues, federation.systemCode);
+            }
+          }
         }
 
         let enabled: Awaited<ReturnType<NonNullable<Connector["enableAccount"]>>>;
@@ -1852,6 +1951,20 @@ export function registerAccountHandlers(
           });
         } catch (error) {
           await deps.onSecretRejected(systemCode, error);
+          const final =
+            ctx.retryCount >= ctx.retryLimit ||
+            ((error instanceof ConnectorError || error instanceof TaskError) &&
+              error.kind === "permanent");
+          // The reactivation above is already applied, and no retry will follow to use it.
+          if (final && account.disabled_at !== null) {
+            await suspendUnusedFederatedUser(trx, deps, {
+              personId: task.personId,
+              systemId,
+              subjectId: account.external_id,
+              federation: reactivated,
+              lastAttempt: true,
+            });
+          }
           toTaskError(error, secretValues, systemCode);
         }
 
@@ -1867,6 +1980,7 @@ export function registerAccountHandlers(
           systemCode,
           personId: task.personId,
           externalId: account.external_id,
+          ...(federatedUserError !== undefined ? { federatedUserError } : {}),
         };
         await audit(
           trx,

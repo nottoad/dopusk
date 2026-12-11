@@ -2147,7 +2147,8 @@ describe("Keycloak 26.8.2 connector integration", () => {
               name,
               displayName: name,
               permissions: { view: ["admin"], edit: ["admin"] },
-              multivalued: false,
+              // Two values can only be left in the NameID attribute when it takes them.
+              multivalued: name === attrName,
             })),
           ],
         }),
@@ -2204,13 +2205,19 @@ describe("Keycloak 26.8.2 connector integration", () => {
 
     it("writes the user ID into the attribute once and keeps every other attribute and field", async () => {
       const user = await createTestUser(fixture, nextId("nameid-user"), {
-        attributes: { [declaredAttr]: ["CC-42"], employeeNumber: ["117"], desk: ["B-4"] },
+        attributes: {
+          [declaredAttr]: ["CC-42"],
+          employeeNumber: ["117"],
+          desk: ["B-4"],
+          languages: ["de", "en"],
+        },
       });
       const before = await readUser(user.id);
       expect(before.attributes).toEqual({
         [declaredAttr]: ["CC-42"],
         employeeNumber: ["117"],
         desk: ["B-4"],
+        languages: ["de", "en"],
       });
 
       // A failed or refused write leaves the account as it was.
@@ -2240,6 +2247,21 @@ describe("Keycloak 26.8.2 connector integration", () => {
       });
       // Three writes that did not take and one that did; the repeated call wrote nothing.
       expect(userPuts).toBe(4);
+
+      // Another ID next to the right one is replaced by the user ID alone.
+      const written = await readUser(user.id);
+      await fixture.adminApi.expectOk(`/users/${user.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          ...written,
+          attributes: { ...written.attributes, [attrName]: [user.id, "someone-else"] },
+        }),
+      });
+      expect((await readUser(user.id)).attributes?.[attrName]).toHaveLength(2);
+      await expect(connector.ensureFederationNameId({ externalId: user.id })).resolves.toEqual({
+        result: "changed",
+      });
+      expect(await readUser(user.id)).toEqual(written);
     });
 
     it("refuses a protected account until an administrator sets the attribute", async () => {
