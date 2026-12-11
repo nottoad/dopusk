@@ -311,6 +311,8 @@ features** on the groups you manage.
 | **Allow users to request access** | Free and above, Self-Managed and GitLab.com | Clear it to route new requests through dopusk. On public projects, clear **Users can request access** under **Visibility, project features, permissions**. Review pending requests separately. [Group requests](https://docs.gitlab.com/user/group/access_and_permissions/#prevent-users-from-requesting-access-to-a-group), [project requests](https://docs.gitlab.com/user/project/members/#prevent-users-from-requesting-access-to-a-project) |
 | **Minimum role required to create projects** and **Roles allowed to create subgroups** | Free and above, Self-Managed and GitLab.com | Require at least Maintainer for project creation and restrict subgroup creation to Owners. [Project creation](https://docs.gitlab.com/user/group/#specify-who-can-add-projects-to-a-group), [subgroup creation](https://docs.gitlab.com/user/group/subgroups/#change-who-can-create-subgroups), [Groups API](https://docs.gitlab.com/api/groups/#update-group-attributes) |
 
+When adopting GitLab service identities with project or group access tokens (`connection.serviceCredentials`), keep `scopes` restricted to the minimal allowlist (default `["read_api"]`), cap `maxLevel` (default `developer`) and `maxDays` (≤ 365), and pair it with `connection.scope`. GitLab retains a revoked resource token bot as a member for up to 30 days before garbage collection; dopusk revokes all active tokens of the bot on the resource and omits resource token bots without an active token in `listMembers`, so post-revocation reconciliation does not raise false `extra` drift.
+
 ### GitHub
 
 Organization owners can invite people to join the organization. Team maintainers

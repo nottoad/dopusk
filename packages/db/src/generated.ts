@@ -153,6 +153,13 @@ export interface AuthVerification {
   value: string;
 }
 
+export interface CredentialPickup {
+  credential_id: Int8;
+  expires_at: Timestamp;
+  owner_person_id: Int8;
+  sealed: Buffer;
+}
+
 export interface DopuskAuditChainHead {
   chain_position: Int8;
   event_hash: Buffer | null;
@@ -394,6 +401,18 @@ export interface RequestItem {
   status: Generated<string>;
 }
 
+export interface ServiceCredential {
+  delivered_at: Timestamp | null;
+  expires_at: Timestamp;
+  external_account_id: Int8;
+  external_id: string;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  issued_at: Generated<Timestamp>;
+  issued_by: Int8 | null;
+  revoked_at: Timestamp | null;
+}
+
 export interface Setting {
   key: string;
   revision: Generated<number>;
@@ -488,6 +507,7 @@ export interface DB {
   auth_session: AuthSession;
   auth_user: AuthUser;
   auth_verification: AuthVerification;
+  credential_pickup: CredentialPickup;
   "dopusk_audit.chain_head": DopuskAuditChainHead;
   drift_event: DriftEvent;
   entitlement: Entitlement;
@@ -505,6 +525,7 @@ export interface DB {
   reconcile_run: ReconcileRun;
   request: Request;
   request_item: RequestItem;
+  service_credential: ServiceCredential;
   setting: Setting;
   ssh_certificate: SshCertificate;
   ssh_certificate_grant: SshCertificateGrant;

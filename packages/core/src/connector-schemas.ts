@@ -3,7 +3,10 @@ import {
   createGitHubConnectorSchema,
   GITHUB_CONNECTOR_SCHEMA,
 } from "@dopusk/connector-github/schema";
-import { GITLAB_CONNECTOR_SCHEMA } from "@dopusk/connector-gitlab/schema";
+import {
+  createGitLabConnectorSchema,
+  GITLAB_CONNECTOR_SCHEMA,
+} from "@dopusk/connector-gitlab/schema";
 import { GOOGLE_WORKSPACE_CONNECTOR_SCHEMA } from "@dopusk/connector-google-workspace/schema";
 import {
   createKeycloakConnectorSchema,
@@ -51,7 +54,10 @@ const registrations = new Map<string, SchemaRegistration>([
     GITHUB_CONNECTOR_SCHEMA.type,
     { schema: GITHUB_CONNECTOR_SCHEMA, forConnection: createGitHubConnectorSchema },
   ],
-  [GITLAB_CONNECTOR_SCHEMA.type, { schema: GITLAB_CONNECTOR_SCHEMA }],
+  [
+    GITLAB_CONNECTOR_SCHEMA.type,
+    { schema: GITLAB_CONNECTOR_SCHEMA, forConnection: createGitLabConnectorSchema },
+  ],
   [GOOGLE_WORKSPACE_CONNECTOR_SCHEMA.type, { schema: GOOGLE_WORKSPACE_CONNECTOR_SCHEMA }],
   [
     KUBERNETES_CONNECTOR_SCHEMA.type,

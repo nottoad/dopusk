@@ -58,3 +58,13 @@ export class ConnectorSecretRejectedError extends ConnectorError {
     this.name = "ConnectorSecretRejectedError";
   }
 }
+
+// TEMP(own credential_inactive reason code in contract/i18n, #74 R5, remove when R5 adds credential error codes)
+export class ConnectorCredentialInactiveError extends ConnectorError {
+  readonly credentialReason = "credential_inactive" as const;
+
+  constructor(technical: string) {
+    super("permanent", "account_missing", technical);
+    this.name = "ConnectorCredentialInactiveError";
+  }
+}
