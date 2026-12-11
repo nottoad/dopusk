@@ -34,7 +34,7 @@ The NameID decides which cloud account, and therefore which database user, is a 
 ## Consequences
 
 - `organization-manager.federations.userAdmin` applies to the whole organization: Yandex Cloud does not offer the role on a single federation. Beyond adding federated users, it lets its holder remove them, delete the MFA factors of federated and local users, and end their sessions. This is the accepted cost; the key stays with `worker`.
-- Writing the attribute needs no new Keycloak permission: the service client already edits users with `Users:manage` ([ADR-0002](./0002-keycloak-service-client.md)), and Keycloak denies it that on protected accounts.
+- Writing the attribute needs no new Keycloak permission: the service client already edits users with `Users:manage` ([ADR-0002](./0002-keycloak-service-client.md)). The deny on protected accounts applies to this write too.
 - A person signs in to Yandex Cloud with `yc init --federation-id=<federation-id>` once dopusk has added them.
 - dopusk deletes no federated user. After offboarding it stays suspended.
 - Moving an installation from the attribute to the federation changes the names of its cluster users ([procedure](../ADMIN.md#yandex-managed-postgresql-moving-to-the-identity-federation)).

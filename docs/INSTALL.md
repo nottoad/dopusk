@@ -744,11 +744,11 @@ dopusk manages the person's account in Yandex Cloud through a SAML federation fr
 
    Keycloak applies the mapper only when the two formats match; otherwise it sends its own value, and the person cannot sign in. A person whose attribute is still empty cannot sign in through this client.
 
-Keycloak denies the service client any change to a protected account (see [Keycloak realm](#2-keycloak-realm)), so dopusk cannot write the attribute of a dopusk administrator, the break-glass account, or another protected account.
+Keycloak does not let the service client edit a protected account (see [Keycloak realm](#2-keycloak-realm)), so dopusk cannot write the attribute of a dopusk administrator, the break-glass account, or another protected account.
 
 **Yandex Cloud**
 
-1. In the organization, create a SAML federation for the realm with automatic user creation turned off (with `yc`, do not pass `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts.
+1. In the organization, create a SAML federation for the realm as in the same guide, but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts.
 2. Bind the connection role once to the system group of the federation, instead of to each person:
 
    ```sh
