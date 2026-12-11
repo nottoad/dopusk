@@ -352,6 +352,16 @@ export {
 } from "./roles";
 export { reactivatePerson } from "./roles/cli";
 export {
+  createServiceIdentity,
+  listAdminServiceIdentities,
+  listMyServiceIdentities,
+  type RetireServiceIdentityOptions,
+  retireMyServiceIdentity,
+  retireServiceIdentityAsAdmin,
+  type ServiceIdentityOptions,
+  setServiceIdentityOwner,
+} from "./service-identities";
+export {
   DEFAULT_ADMIN_SETTINGS,
   getAdminSettings,
   getEffectiveSettings,

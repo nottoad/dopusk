@@ -130,6 +130,7 @@ export async function listMyGrants(
 
   let builder = db
     .selectFrom("access_grant")
+    .innerJoin("person", "person.id", "access_grant.person_id")
     .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
     .innerJoin("target_system", "target_system.id", "entitlement.system_id")
     .leftJoin("external_object", (join) =>
@@ -152,6 +153,7 @@ export async function listMyGrants(
     )
     .select((eb) => [
       "access_grant.id",
+      "access_grant.person_id",
       "access_grant.request_item_id",
       "access_grant.origin",
       "access_grant.status",
@@ -160,6 +162,12 @@ export async function listMyGrants(
       "access_grant.expires_at",
       "access_grant.revoked_at",
       "access_grant.revoke_reason",
+      eb.ref("person.login").as("holder_login"),
+      eb.ref("person.full_name").as("holder_full_name"),
+      eb.ref("person.kind").as("holder_kind"),
+      eb.ref("person.status").as("holder_status"),
+      eb.ref("person.title").as("holder_title"),
+      eb.ref("person.team").as("holder_team"),
       eb.ref("entitlement.id").as("entitlement_id"),
       eb.ref("entitlement.code").as("entitlement_code"),
       eb.ref("entitlement.name").as("entitlement_name"),
@@ -180,7 +188,12 @@ export async function listMyGrants(
       eb.ref("target_system.mark").as("system_mark"),
       eb.ref("target_system.icon_at").as("system_icon_at"),
     ])
-    .where("access_grant.person_id", "=", String(principal.personId));
+    .where((eb) =>
+      eb.or([
+        eb("access_grant.person_id", "=", String(principal.personId)),
+        eb("person.owner_id", "=", String(principal.personId)),
+      ]),
+    );
 
   if (isHistory) {
     builder = builder.where("access_grant.status", "=", "revoked");
@@ -222,6 +235,7 @@ export async function listMyGrants(
         (row.expires_at === null || row.expires_at > now),
     )
     .map((row) => ({
+      person_id: row.person_id,
       id: row.entitlement_id,
       system_id: row.system_id,
     }));
@@ -260,17 +274,29 @@ export async function listMyGrants(
       ? loadCoverageGraph(db, [...new Set(activeTargets.map(({ system_id }) => system_id))])
       : undefined,
   ]);
-  const coverage = coverageGraph
-    ? await loadCoveringGrants(
-        db,
-        coverageGraph,
-        activeTargets,
-        String(principal.personId),
-        now,
-        settings,
-        { personId: principal.personId, isAdmin: false },
-      )
-    : undefined;
+  const coverageByHolder = new Map<string, Awaited<ReturnType<typeof loadCoveringGrants>>>();
+  if (coverageGraph) {
+    const targetsByHolder = new Map<string, Array<{ id: string; system_id: string }>>();
+    for (const target of activeTargets) {
+      const list = targetsByHolder.get(target.person_id) ?? [];
+      list.push({ id: target.id, system_id: target.system_id });
+      targetsByHolder.set(target.person_id, list);
+    }
+    await Promise.all(
+      [...targetsByHolder.entries()].map(async ([holderId, holderTargets]) => {
+        const result = await loadCoveringGrants(
+          db,
+          coverageGraph,
+          holderTargets,
+          holderId,
+          now,
+          settings,
+          { personId: Number(holderId), isAdmin: false },
+        );
+        coverageByHolder.set(holderId, result);
+      }),
+    );
+  }
 
   const approversByItem = new Map<string, PersonSummary[]>();
   for (const row of approvalRows) {
@@ -289,10 +315,23 @@ export async function listMyGrants(
 
   const openChangeByGrant = new Map(changeRows.map((row) => [row.grant_id, row]));
   const items: MyGrant[] = page.map((row) => {
+    const isOwnGrant = row.person_id === String(principal.personId);
+    const holder: PersonSummary | undefined = isOwnGrant
+      ? undefined
+      : {
+          id: Number(row.person_id),
+          login: row.holder_login,
+          fullName: row.holder_full_name,
+          kind: row.holder_kind as PersonKind,
+          status: row.holder_status as PersonStatus,
+          ...(row.holder_title !== null ? { title: row.holder_title } : {}),
+          ...(row.holder_team !== null ? { team: row.holder_team } : {}),
+        };
     const openChange = openChangeByGrant.get(row.id);
     const pendingExt = openChange?.kind === "extension" ? openChange : undefined;
     const pendingLevel = openChange?.kind === "level" ? openChange : undefined;
     const canChangeLevel =
+      isOwnGrant &&
       row.status === "active" &&
       row.retired_at === null &&
       (row.expires_at === null || row.expires_at > now) &&
@@ -308,12 +347,14 @@ export async function listMyGrants(
       row.expires_at.getTime() > now.getTime() &&
       row.expires_at.getTime() - now.getTime() <= settings.extensionWindowDays * DAY_MS;
     const canExtend =
+      isOwnGrant &&
       row.status === "active" &&
       row.retired_at === null &&
       openChange === undefined &&
       withinWindow;
 
     const link = resolveLink(row, row.attrs);
+    const coverage = coverageByHolder.get(row.person_id);
     const covered =
       coverageGraph &&
       bestCoverage(
@@ -328,6 +369,7 @@ export async function listMyGrants(
       );
     return {
       id: Number(row.id),
+      ...(holder !== undefined ? { holder } : {}),
       entitlement: {
         id: Number(row.entitlement_id),
         code: row.entitlement_code,

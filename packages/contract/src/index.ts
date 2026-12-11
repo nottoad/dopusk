@@ -26,6 +26,7 @@ export * from "./schemas/panel-systems";
 export * from "./schemas/people";
 export * from "./schemas/recertification";
 export * from "./schemas/requests";
+export * from "./schemas/service-identities";
 export * from "./schemas/settings";
 export * from "./schemas/setup";
 export * from "./schemas/ssh";

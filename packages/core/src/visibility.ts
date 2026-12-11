@@ -23,14 +23,23 @@ async function canCallerSee(
 
   const grant = await db
     .selectFrom("access_grant")
+    .innerJoin("person", "person.id", "access_grant.person_id")
     .leftJoin("request_item", "request_item.id", "access_grant.request_item_id")
-    .select(["access_grant.person_id", "access_grant.entitlement_id", "request_item.request_id"])
+    .select([
+      "access_grant.person_id",
+      "person.owner_id as holder_owner_id",
+      "access_grant.entitlement_id",
+      "request_item.request_id",
+    ])
     .where("access_grant.id", "=", String(subject.grantId))
     .executeTakeFirst();
   if (!grant) {
     return false;
   }
-  if (grant.person_id === String(caller.personId)) {
+  if (
+    grant.person_id === String(caller.personId) ||
+    grant.holder_owner_id === String(caller.personId)
+  ) {
     return true;
   }
   // The request behind the access shows it to everyone who may read that request.
