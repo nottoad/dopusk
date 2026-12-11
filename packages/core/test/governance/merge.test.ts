@@ -87,7 +87,7 @@ it("transfers both governance person references on a merge", async () => {
     .executeTakeFirstOrThrow();
   await mergePersons(db, admin, Number(targetId), Number(sourceId), {
     connectorSchemas: {},
-    identitySystem: "identity",
+    signInSystems: ["identity"],
     clock,
   });
   const rows = await db
