@@ -559,7 +559,6 @@ export function cancelOffboarding(
   return closeOpenPlan(db, actor, personId, body, "cancelled", options);
 }
 
-// Moves the date of an open offboarding plan.
 export async function rescheduleOffboarding(
   db: DopuskDatabase,
   actor: Actor | null,
