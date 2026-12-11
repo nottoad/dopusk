@@ -311,5 +311,10 @@ export const reason = {
     "共同负责人的权限需通过向另一位负责人或管理员提交申请来回收",
   "reason.auth.agents_disabled": "设置中已关闭智能体访问",
   "reason.auth.scope_beyond_role": "权限范围超出你的角色",
+  "reason.auth.service_identities_disabled": "设置中已关闭服务身份",
+  "reason.auth.service_identity_has_sign_in": "该服务身份已有登录账号，不能指定负责人",
+  "reason.auth.owner_not_eligible": "负责人必须是启用状态的员工或访客",
+  "reason.auth.service_account_missing": "该服务身份在此系统中没有关联账号",
+  "reason.auth.service_identity": "服务身份不能登录控制台",
   "reason.auth.person_merged": "该人员已合并到另一位人员，且无法恢复",
 } as const;

@@ -360,6 +360,7 @@ export {
   getSettingsState,
   readAgentsEnabled,
   readDefaultLanguage,
+  readServiceIdentitiesEnabled,
   type SettingsChangedNotifier,
   updateAdminSettings,
   updateHierarchySettings,

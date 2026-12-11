@@ -1197,6 +1197,7 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     requestForOthers: "all",
     leadsManagementEnabled: false,
     agentsEnabled: false,
+    serviceIdentitiesEnabled: false,
     autoCancelDays: 14,
     registration: { mode: "domain", allowedDomains: ["example.com"] },
     extensionWindowDays: 14,

@@ -116,6 +116,9 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED]: "audit.action.recertificationItemDecided",
   [AUDIT_ACTION.AGENT_CREDENTIAL_ISSUED]: "audit.action.agentCredentialIssued",
   [AUDIT_ACTION.AGENT_CREDENTIAL_REVOKED]: "audit.action.agentCredentialRevoked",
+  [AUDIT_ACTION.SERVICE_IDENTITY_CREATED]: "audit.action.serviceIdentityCreated",
+  [AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED]: "audit.action.serviceIdentityOwnerChanged",
+  [AUDIT_ACTION.SERVICE_IDENTITY_RETIRED]: "audit.action.serviceIdentityRetired",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;

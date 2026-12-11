@@ -371,4 +371,11 @@ export const reason = {
     "共同オーナーのアクセスは、別のオーナーまたは管理者への申請を通じて取り上げられます",
   "reason.auth.agents_disabled": "エージェントによるアクセスは設定でオフになっています",
   "reason.auth.scope_beyond_role": "スコープが自分のロールの範囲を超えています",
+  "reason.auth.service_identities_disabled": "サービスIDは設定でオフになっています",
+  "reason.auth.service_identity_has_sign_in":
+    "このサービスIDにはサインインアカウントがあるため、オーナーを設定できません",
+  "reason.auth.owner_not_eligible": "オーナーは有効な従業員またはゲストである必要があります",
+  "reason.auth.service_account_missing":
+    "このシステムにサービスIDの紐付け済みアカウントがありません",
+  "reason.auth.service_identity": "サービスIDはパネルにサインインできません",
 } as const;

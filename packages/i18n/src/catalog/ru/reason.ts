@@ -375,6 +375,13 @@ export const reason = {
     "Доступ совладельца отзывается через запрос другому владельцу или администратору",
   "reason.auth.agents_disabled": "Доступ агентов выключен в\u00a0настройках",
   "reason.auth.scope_beyond_role": "Права токена шире вашей роли",
+  "reason.auth.service_identities_disabled": "Служебные идентичности выключены в\u00a0настройках",
+  "reason.auth.service_identity_has_sign_in":
+    "У\u00a0этой служебной идентичности есть учётная запись входа, ей нельзя назначить владельца",
+  "reason.auth.owner_not_eligible": "Владельцем может быть только активный сотрудник или гость",
+  "reason.auth.service_account_missing":
+    "У\u00a0служебной идентичности нет привязанной учётной записи в\u00a0этой системе",
+  "reason.auth.service_identity": "Служебная идентичность не\u00a0может входить в\u00a0панель",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

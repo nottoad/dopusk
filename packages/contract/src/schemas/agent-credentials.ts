@@ -11,9 +11,20 @@ export const agentScopeSchema = z.enum(AGENT_SCOPES);
 export type AgentScope = z.infer<typeof agentScopeSchema>;
 
 export const MAX_AGENT_CREDENTIAL_TTL_DAYS = 90;
+export const MAX_AGENT_CREDENTIAL_LABEL_LENGTH = 64;
+
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+export const agentCredentialLabelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_AGENT_CREDENTIAL_LABEL_LENGTH)
+  .refine((value) => !CONTROL_CHARACTER.test(value), "Must not contain control characters");
 
 export const agentCredentialSchema = z.object({
   id: z.uuid(),
+  label: z.string().min(1).optional(),
   scopes: z.array(agentScopeSchema).min(1),
   createdAt: isoDatetimeSchema,
   expiresAt: isoDatetimeSchema,
@@ -42,6 +53,7 @@ export type AdminAgentCredentialsListResponse = z.infer<
 >;
 
 export const createAgentCredentialBodySchema = z.object({
+  label: agentCredentialLabelSchema.optional(),
   scopes: z.array(agentScopeSchema).min(1).max(AGENT_SCOPES.length),
   ttlDays: z.number().int().min(1).max(MAX_AGENT_CREDENTIAL_TTL_DAYS),
 });

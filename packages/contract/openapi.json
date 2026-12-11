@@ -1658,6 +1658,10 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          },
                           "scopes": {
                             "minItems": 1,
                             "type": "array",
@@ -1787,6 +1791,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "scopes": {
                     "minItems": 1,
                     "maxItems": 4,
@@ -1819,6 +1828,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "scopes": {
                     "minItems": 1,
                     "maxItems": 4,
@@ -1851,6 +1865,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "scopes": {
                     "minItems": 1,
                     "maxItems": 4,
@@ -1896,6 +1915,10 @@
                           "type": "string",
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1
                         },
                         "scopes": {
                           "minItems": 1,
@@ -26015,6 +26038,55 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "holder": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "employee",
+                                  "guest",
+                                  "legacy",
+                                  "service"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "active",
+                                  "disabled"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "team": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "fullName",
+                              "kind",
+                              "status"
+                            ],
+                            "additionalProperties": false
+                          },
                           "entitlement": {
                             "type": "object",
                             "properties": {
@@ -41570,6 +41642,10 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          },
                           "scopes": {
                             "minItems": 1,
                             "type": "array",
@@ -51554,6 +51630,9 @@
                         "agentsEnabled": {
                           "type": "boolean"
                         },
+                        "serviceIdentitiesEnabled": {
+                          "type": "boolean"
+                        },
                         "autoCancelDays": {
                           "type": "integer",
                           "minimum": 0,
@@ -51648,6 +51727,7 @@
                         "requestForOthers",
                         "leadsManagementEnabled",
                         "agentsEnabled",
+                        "serviceIdentitiesEnabled",
                         "autoCancelDays",
                         "registration",
                         "extensionWindowDays",
@@ -52247,6 +52327,9 @@
                       "agentsEnabled": {
                         "type": "boolean"
                       },
+                      "serviceIdentitiesEnabled": {
+                        "type": "boolean"
+                      },
                       "autoCancelDays": {
                         "type": "integer",
                         "minimum": 0,
@@ -52482,6 +52565,9 @@
                       "agentsEnabled": {
                         "type": "boolean"
                       },
+                      "serviceIdentitiesEnabled": {
+                        "type": "boolean"
+                      },
                       "autoCancelDays": {
                         "type": "integer",
                         "minimum": 0,
@@ -52715,6 +52801,9 @@
                         "type": "boolean"
                       },
                       "agentsEnabled": {
+                        "type": "boolean"
+                      },
+                      "serviceIdentitiesEnabled": {
                         "type": "boolean"
                       },
                       "autoCancelDays": {
@@ -52970,6 +53059,9 @@
                         "agentsEnabled": {
                           "type": "boolean"
                         },
+                        "serviceIdentitiesEnabled": {
+                          "type": "boolean"
+                        },
                         "autoCancelDays": {
                           "type": "integer",
                           "minimum": 0,
@@ -53064,6 +53156,7 @@
                         "requestForOthers",
                         "leadsManagementEnabled",
                         "agentsEnabled",
+                        "serviceIdentitiesEnabled",
                         "autoCancelDays",
                         "registration",
                         "extensionWindowDays",
@@ -54634,7 +54727,10 @@
                 "recertification.campaign_cancelled",
                 "recertification.item_decided",
                 "agent_credential.issued",
-                "agent_credential.revoked"
+                "agent_credential.revoked",
+                "service_identity.created",
+                "service_identity.owner_changed",
+                "service_identity.retired"
               ]
             }
           },
@@ -54800,7 +54896,10 @@
                               "recertification.campaign_cancelled",
                               "recertification.item_decided",
                               "agent_credential.issued",
-                              "agent_credential.revoked"
+                              "agent_credential.revoked",
+                              "service_identity.created",
+                              "service_identity.owner_changed",
+                              "service_identity.retired"
                             ]
                           },
                           "objectType": {
@@ -55490,7 +55589,12 @@
                   "recertification_campaign_not_open",
                   "recertification_peer_approval_required",
                   "agents_disabled",
-                  "scope_beyond_role"
+                  "scope_beyond_role",
+                  "service_identities_disabled",
+                  "service_identity_has_sign_in",
+                  "owner_not_eligible",
+                  "service_account_missing",
+                  "service_identity"
                 ]
               }
             },
