@@ -1668,6 +1668,7 @@ export function registerAccountHandlers(
             personId: person.id,
             signInSystemCode: deps.config.auth.identitySystem,
             accountName: account.external_id,
+            anyAccountState: true,
           });
         }
 

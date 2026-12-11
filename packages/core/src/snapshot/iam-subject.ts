@@ -24,7 +24,13 @@ const IAM_SUBJECT_ID_PATTERN = /^[!-9;-~]{1,63}$/;
 // the caller either gets this exact value or a refusal.
 export async function resolveIamSubject(
   db: SnapshotDb,
-  input: { readonly personId: string | number; readonly signInSystemCode: string },
+  input: {
+    readonly personId: string | number;
+    readonly signInSystemCode: string;
+    // Reads the attribute of the linked account even when it is disabled or marked off in the
+    // snapshot: a reactivated person is `active` before the sign-in account is restored.
+    readonly anyAccountState?: boolean;
+  },
 ): Promise<IamSubjectResolution> {
   // One statement: a snapshot replaced between two reads could hide the other holder of the ID.
   const account = await db
@@ -64,8 +70,11 @@ export async function resolveIamSubject(
     })
     .where("target_system.code", "=", input.signInSystemCode)
     .where("external_account.person_id", "=", String(input.personId))
-    .where("external_account.disabled_at", "is", null)
-    .where(sql<boolean>`${sql.ref("external_object.attrs")} @> '{"enabled": true}'::jsonb`)
+    .$if(input.anyAccountState !== true, (query) =>
+      query
+        .where("external_account.disabled_at", "is", null)
+        .where(sql<boolean>`${sql.ref("external_object.attrs")} @> '{"enabled": true}'::jsonb`),
+    )
     .executeTakeFirst();
 
   if (!account) {
@@ -96,6 +105,7 @@ export async function requireIamSubject(
     readonly personId: string;
     readonly signInSystemCode: string | undefined;
     readonly accountName?: string;
+    readonly anyAccountState?: boolean;
   },
 ): Promise<string> {
   const resolution: IamSubjectResolution =
@@ -104,6 +114,7 @@ export async function requireIamSubject(
       : await resolveIamSubject(db, {
           personId: input.personId,
           signInSystemCode: input.signInSystemCode,
+          ...(input.anyAccountState === true ? { anyAccountState: true } : {}),
         });
   if ("refusal" in resolution) {
     throw new TaskError(

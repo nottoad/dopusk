@@ -722,7 +722,7 @@ A person signs in to the cluster with an IAM token only as a user named with the
 
 With `yandex_mdb`, dopusk creates, grants and re-enables a user only under the ID the sign-in snapshot holds at that moment. Without a usable ID the task fails with `yandex_mdb_iam_subject_missing`: set the attribute, refresh the snapshot, then retry. When the ID belongs to another account or another person, or a cluster user of that name already exists and does not use IAM authentication, it fails with `yandex_mdb_iam_subject_conflict`. In both cases dopusk changes neither the cluster nor the link of the account. `adoptExisting` does not adopt such a user: only a user that already uses IAM authentication under the ID is linked as it is.
 
-Accounts created before this naming rule carry the lowercased login as their name. New grants and re-enabling on them fail with `yandex_mdb_iam_subject_conflict`; revocation and disabling keep working on the stored name, even when the attribute is missing. Move them one by one with the [administrator procedure](ADMIN.md#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids).
+Accounts created before this naming rule carry the lowercased login as their name. New grants and re-enabling on them fail: with `yandex_mdb_iam_subject_missing` while the attribute of the person is empty, and with `yandex_mdb_iam_subject_conflict` once it holds an ID that differs from the stored name; revocation and disabling keep working on the stored name, even when the attribute is missing. Move them one by one with the [administrator procedure](ADMIN.md#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids).
 
 ## Connecting a Kubernetes cluster
 

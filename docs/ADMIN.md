@@ -219,12 +219,12 @@ For PostgreSQL targets in `jit` mode, set a fixed duration in days. The first gr
 
 ### Yandex Managed PostgreSQL: moving old accounts to IAM subject IDs
 
-An account that dopusk created for `yandex_mdb` before it used IAM subject IDs is named by the lowercased login, so its owner cannot sign in with an IAM token. Until you move it, a new grant or re-enabling for that person fails with `yandex_mdb_iam_subject_conflict`. Existing access stays in place, and revocation and disabling keep working on the stored name. dopusk does not rename or move accounts by itself. For each person:
+An account that dopusk created for `yandex_mdb` before it used IAM subject IDs is named by the lowercased login, so its owner cannot sign in with an IAM token. Until you move it, a new grant or re-enabling for that person fails: with `yandex_mdb_iam_subject_missing` while the person's attribute is empty, and with `yandex_mdb_iam_subject_conflict` once it holds an ID that differs from the stored name. Existing access stays in place, and revocation and disabling keep working on the stored name. dopusk does not rename or move accounts by itself. For each person:
 
 1. Find the person: on the card, **Accounts** tab, the account of the system is named by the login instead of the IAM subject ID.
 2. Fill the person's attribute in the sign-in system and refresh its snapshot, as in [Yandex IAM subject ID of a person](INSTALL.md#yandex-iam-subject-id-of-a-person).
 3. Revoke the person's active grants on the system. The revocation removes the group roles from the old cluster user.
-4. Delete the old user in the Yandex Cloud console, then refresh the snapshot of the system. The account is now marked **Not in system**: click **Unlink account** on the person's card.
+4. Delete the old user in the Yandex Cloud console, then refresh the snapshot of the system. The account is now marked **Not in system**: click **Unlink account** on the person's card. You cannot unlink your own account: another administrator does it.
 5. Grant the access again with a new request. The worker creates the user under the ID and links it.
 
 Delete the old user only after step 3: from then until step 5 is done the person has no database sign-in.
@@ -296,7 +296,7 @@ VPN snapshots hold no account objects and no email, so import matches each membe
 
 For PostgreSQL targets in `personal` mode, import uses the current `connection.roles` list and direct memberships from the latest snapshot. It skips `NOLOGIN` roles, protected accounts and the connector account. A linked PostgreSQL account can be imported without email. Accounts without a person link appear under **Unlinked accounts** with the existing missing-email reason. Import requires the existing link even when an account and a person share a login.
 
-The drift **Link to person** action requires an email match. To establish a PostgreSQL account link through the regular grant workflow, verify the existing role belongs to the intended person, enable `adoptExisting` for the target, and submit an approved access request for that person. The worker links the existing role during account provisioning. Refresh the snapshot and import the remaining memberships after the link exists. Import records access in dopusk. Memberships granted by someone outside dopusk retain their original grantor, who must remove them at the source when that access is revoked.
+The drift **Link to person** action requires an email match. To establish a PostgreSQL account link through the regular grant workflow, verify the existing role belongs to the intended person, enable `adoptExisting` for the target, and submit an approved access request for that person. This does not apply to `yandex_mdb`: its user is named by the IAM subject ID, and a cluster user that does not use IAM authentication is a `yandex_mdb_iam_subject_conflict`, not adopted. The worker links the existing role during account provisioning. Refresh the snapshot and import the remaining memberships after the link exists. Import records access in dopusk. Memberships granted by someone outside dopusk retain their original grantor, who must remove them at the source when that access is revoked.
 
 After importing: open the drafts in **Catalog management**, assign owners and durations, enable **Can be requested in the catalog**, and observe drift in `observe` mode before enabling `enforce`.
 
@@ -414,7 +414,7 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
-For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API, unless the account is an [old one](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): then it fails with `yandex_mdb_iam_subject_conflict`.
+For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API, even while the sign-in account of the person is not restored yet, unless the account is an [old one](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): then it fails with `yandex_mdb_iam_subject_conflict` (`yandex_mdb_iam_subject_missing` while the attribute is empty).
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage

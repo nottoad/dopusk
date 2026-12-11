@@ -16,6 +16,8 @@ import { createPostgresConnector } from "@dopusk/connector-postgres";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
+  cliReactivatePerson,
+  createOutbox,
   createOutboxRegistry,
   enqueueOutboxTask,
 } from "@dopusk/core";
@@ -4707,5 +4709,80 @@ describe("worker ensure_account and disable_account handlers", () => {
       expect(writes).toEqual([...before, "PATCH ymdb.old", "PATCH ymdb.old"]);
       expect(await links(personId)).toEqual([{ external_id: "ymdb.old", login: null }]);
     }, 30_000);
+
+    it("re-enables a user named by the ID after a reactivation while the sign-in account is still disabled", async () => {
+      const fresh = await addPerson("ymdb.react", "ReactSubject");
+      const old = await addPerson("ymdb.reactold", "ReactOldSubject");
+      expect((await runAccountTask("ensure_account", fresh)).status).toBe("done");
+      await tdb.appDb
+        .insertInto("external_account")
+        .values({ system_id: ymdbSystemId, external_id: "ymdb.reactold", person_id: old })
+        .execute();
+      users.set("ymdb.reactold", {
+        name: "ymdb.reactold",
+        login: true,
+        grants: [],
+        authMethod: "AUTH_METHOD_IAM",
+      });
+
+      // Offboarded: the sign-in accounts are disabled and off in the snapshot, the cluster ones are disabled.
+      const people = [
+        { id: fresh, login: "ymdb.react", subject: "ReactSubject", cluster: "ReactSubject" },
+        { id: old, login: "ymdb.reactold", subject: "ReactOldSubject", cluster: "ymdb.reactold" },
+      ];
+      for (const { id, login, subject, cluster } of people) {
+        await tdb.appDb
+          .updateTable("person")
+          .set({ status: "disabled", disabled_at: clock.now() })
+          .where("id", "=", id)
+          .execute();
+        await tdb.appDb
+          .updateTable("external_account")
+          .set({ disabled_at: clock.now() })
+          .where("person_id", "=", id)
+          .execute();
+        await tdb.appDb
+          .updateTable("external_object")
+          .set({ attrs: JSON.stringify({ enabled: false, yandexIamSubjectId: subject }) })
+          .where("system_id", "=", idpSystemId)
+          .where("external_id", "=", `kc-${login}`)
+          .execute();
+        idpConnector.accountsById.set(`kc-${login}`, {
+          externalId: `kc-${login}`,
+          login,
+          email: `${login}@example.com`,
+          fullName: login,
+          enabled: false,
+          emailsSent: 0,
+          passwordSetupPending: false,
+        });
+        const user = users.get(cluster);
+        if (user) user.login = false;
+      }
+
+      const outbox = createOutbox({ boss: apiBoss });
+      const connectorSchemas = {
+        "keycloak-idp": idpConnector.describe(),
+        ymdb: connectorsByCode.ymdb?.describe() as ConnectorSchema,
+      };
+      for (const { login } of people) {
+        await cliReactivatePerson(tdb.appDb, { login, clock, outbox, connectorSchemas });
+      }
+
+      const enableTask = async (personId: string) => {
+        const task = await tdb.appDb
+          .selectFrom("outbox_task")
+          .select("id")
+          .where("operation", "=", "enable_account")
+          .where("person_id", "=", personId)
+          .where("system_id", "=", ymdbSystemId)
+          .executeTakeFirstOrThrow();
+        return waitForTaskDoneOrFailed(tdb, task.id);
+      };
+      expect(await enableTask(fresh)).toMatchObject({ status: "done" });
+      expect(users.get("ReactSubject")?.login).toBe(true);
+      expect(await enableTask(old)).toMatchObject(refused(conflict));
+      expect(users.get("ymdb.reactold")?.login).toBe(false);
+    }, 40_000);
   });
 });

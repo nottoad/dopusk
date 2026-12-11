@@ -668,6 +668,7 @@ export async function executeSyncGrant(
         personId: grant.person_id,
         signInSystemCode: deps.reconcileConfig.auth?.identitySystem,
         accountName: connectorAccount.externalId,
+        anyAccountState: true,
       });
     }
 
