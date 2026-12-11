@@ -4809,6 +4809,9 @@ describe("worker ensure_account and disable_account handlers", () => {
       const firstCluster = new Map<string, boolean>();
       const secondCluster = new Map<string, boolean>();
       let beforeDisable = async () => {};
+      let beforeSuspend = async () => {};
+      let enableFailure: ConnectorError | undefined;
+      const revoked: string[] = [];
       let secondSystemId: string;
       const federatedId = (nameId: string) => `fed-${nameId}`;
 
@@ -4832,7 +4835,10 @@ describe("worker ensure_account and disable_account handlers", () => {
           listObjects: async () => [],
           listMembers: async () => [],
           grant: async () => ({ result: "changed" }),
-          revoke: async () => ({ result: "changed" }),
+          revoke: async ({ externalId }) => {
+            revoked.push(externalId);
+            return { result: "changed" };
+          },
           ensureAccount: async ({ iamSubjectId = "" }) => {
             const result = users.has(iamSubjectId) ? "already" : "changed";
             users.set(iamSubjectId, true);
@@ -4842,7 +4848,10 @@ describe("worker ensure_account and disable_account handlers", () => {
             await beforeDisable();
             return setLogin(externalId, false);
           },
-          enableAccount: async ({ externalId }) => setLogin(externalId, true),
+          enableAccount: async ({ externalId }) => {
+            if (enableFailure) throw enableFailure;
+            return setLogin(externalId, true);
+          },
           ensureFederatedUser: async (nameId) => {
             const subjectId = federatedId(nameId);
             const result = federatedUsers.has(subjectId) ? "already" : "changed";
@@ -4851,6 +4860,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           },
           suspendFederatedUser: async (subjectId) => {
             suspendCalls.push(subjectId);
+            await beforeSuspend();
             const failure = suspendFailures.shift();
             if (failure) throw failure;
             federatedUsers.set(subjectId, false);
@@ -5049,6 +5059,70 @@ describe("worker ensure_account and disable_account handlers", () => {
           federatedUserError: "system_unavailable",
           removedMemberships: ["app_ro"],
         });
+      }, 40_000);
+
+      it("does not hold the cleanup back while a suspension waits for its retry", async () => {
+        const personId = await addPerson("fed.retry");
+        const subject = "fed-kc-fed.retry";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        await tdb.appDb
+          .insertInto("external_object")
+          .values({
+            system_id: ymdbSystemId,
+            kind: "membership",
+            external_id: subject,
+            parent_external_id: "app_ro",
+            name: subject,
+            attrs: {},
+            seen_at: clock.now(),
+          })
+          .execute();
+        suspendFailures.push(
+          new ConnectorError("retryable", "system_unavailable", "organization API is down"),
+        );
+        // What is committed and revoked each time the suspension is tried.
+        const seen: { disabled: boolean; revoked: boolean }[] = [];
+        beforeSuspend = async () => {
+          seen.push({
+            disabled: (await accountState(personId, ymdbSystemId)).disabled_at !== null,
+            revoked: revoked.includes(subject),
+          });
+        };
+
+        const task = await runAccountTask("disable_account", personId);
+        beforeSuspend = async () => {};
+
+        expect(task).toMatchObject({ status: "done" });
+        expect(seen).toEqual([
+          { disabled: false, revoked: false },
+          { disabled: true, revoked: true },
+        ]);
+        expect(federatedUsers.get(subject)).toBe(false);
+      }, 40_000);
+
+      it("retries a suspension that failed for good when the account is disabled again", async () => {
+        const personId = await addPerson("fed.denied");
+        const subject = "fed-kc-fed.denied";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        suspendFailures.push(
+          new ConnectorError("permanent", "system_denied", "no federation role"),
+        );
+        expect((await runAccountTask("disable_account", personId)).status).toBe("done");
+        expect(federatedUsers.get(subject)).toBe(true);
+
+        expect(await runAccountTask("disable_account", personId)).toMatchObject({
+          status: "done",
+          result: { result: "changed" },
+        });
+        expect(federatedUsers.get(subject)).toBe(false);
+        expect(await lastAccountAudit(personId)).toMatchObject({ federatedUser: "changed" });
+
+        // The reactivation of a re-enable that then fails for good is taken back.
+        enableFailure = new ConnectorError("permanent", "system_denied", "no cluster role");
+        const enabled = await runAccountTask("enable_account", personId);
+        enableFailure = undefined;
+        expect(enabled.status).toBe("failed");
+        expect(federatedUsers.get(subject)).toBe(false);
       }, 40_000);
 
       it("suspends the federated user when both accounts are disabled at the same time", async () => {
