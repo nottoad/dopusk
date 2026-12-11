@@ -15,11 +15,11 @@ import {
 
 export const YANDEX_JWT_TTL_SECONDS = 3600;
 const YANDEX_IAM_REFRESH_MARGIN_MS = 300_000;
-const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
-const DEFAULT_POLL_INTERVAL_MS = 1_000;
-const DEFAULT_MAX_POLL_ATTEMPTS = 60;
-const DEFAULT_OPERATION_TIMEOUT_MS = 120_000;
-const MAX_LIST_PAGES = 200;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+export const DEFAULT_POLL_INTERVAL_MS = 1_000;
+export const DEFAULT_MAX_POLL_ATTEMPTS = 60;
+export const DEFAULT_OPERATION_TIMEOUT_MS = 120_000;
+export const MAX_LIST_PAGES = 200;
 const MAX_TRACKED_DYNAMIC_SECRETS = 40;
 const PEM_PRIVATE_KEY_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY"] as const;
 
@@ -103,7 +103,7 @@ const CONNECTION_BUDGET_SIGNATURES = [
   "conn_limit is too high",
 ];
 
-const yandexOperationSchema = z.object({
+export const yandexOperationSchema = z.object({
   id: z.string().min(1),
   done: z.boolean().default(false),
   error: yandexOperationErrorSchema.optional(),
@@ -163,15 +163,19 @@ export interface YandexIamTokenProvider {
   scrubbedSecrets(): readonly string[];
 }
 
-export interface YandexMdbClientOptions extends YandexIamTokenProviderOptions {
+export interface YandexMdbClientOptions extends Omit<YandexIamTokenProviderOptions, "saKeyJson"> {
   readonly clusterId: string;
   readonly connLimit: number;
+  // Unused when `tokenProvider` is given.
+  readonly saKeyJson?: string;
   readonly mdbEndpoint?: string;
   readonly operationEndpoint?: string;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
   readonly operationTimeoutMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
+  // Shares one token cache with the organization client; without it a provider is created from the key.
+  readonly tokenProvider?: YandexIamTokenProvider;
 }
 
 export interface YandexMdbClient {
@@ -190,7 +194,7 @@ function encodeJwtSegment(value: Readonly<Record<string, string | number>>): str
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
-function parseRetryAfterMs(header: string | null, nowMs: number): number | undefined {
+export function parseRetryAfterMs(header: string | null, nowMs: number): number | undefined {
   if (!header) return undefined;
   const trimmed = header.trim();
   if (/^\d+$/.test(trimmed)) {
@@ -300,7 +304,11 @@ export function buildYandexIamJwt(params: {
   return `${signingInput}.${signature.toString("base64url")}`;
 }
 
-function normalizeEndpoint(raw: string | undefined, fallback: string, label: string): string {
+export function normalizeEndpoint(
+  raw: string | undefined,
+  fallback: string,
+  label: string,
+): string {
   const value = raw ?? fallback;
   const normalized = parseYandexEndpoint(value);
   if (!normalized) {
@@ -507,7 +515,7 @@ function mapOperationError(
   );
 }
 
-function defaultSleep(ms: number): Promise<void> {
+export function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -528,7 +536,9 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
   const clusterUrl = `${mdbEndpoint}/managed-postgresql/v1/clusters/${encodedClusterId}`;
   const usersUrl = `${clusterUrl}/users`;
 
-  const tokenProvider = createYandexIamTokenProvider(options);
+  const tokenProvider =
+    options.tokenProvider ??
+    createYandexIamTokenProvider({ ...options, saKeyJson: options.saKeyJson });
 
   async function requestJson<T>(
     url: string,

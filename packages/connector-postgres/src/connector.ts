@@ -13,6 +13,7 @@ import {
   type ExternalMember,
   type ExternalObject,
   type ExternalRef,
+  type FederatedUserResult,
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { Client, escapeIdentifier, Pool, type PoolClient, type PoolConfig } from "pg";
@@ -43,6 +44,13 @@ import {
   postgresRoleName,
 } from "./schema";
 import {
+  createYandexFederationClient,
+  type YandexFederatedUser,
+  YandexFederatedUserAlreadyExistsError,
+  type YandexFederationClient,
+} from "./yandex-federation";
+import {
+  createYandexIamTokenProvider,
   createYandexMdbClient,
   InvalidYandexMdbCredentialsError,
   type YandexFetch,
@@ -246,6 +254,7 @@ function createPool(
   readonly pool: Pool;
   readonly tokenProvider?: RdsIamTokenProvider;
   readonly yandexMdbClient?: YandexMdbClient;
+  readonly yandexFederationClient?: YandexFederationClient;
   readonly usesYandexIamSqlPassword: boolean;
   readonly databaseName: string;
   readonly staticSecrets: readonly string[];
@@ -269,6 +278,7 @@ function createPool(
 
   let tokenProvider: RdsIamTokenProvider | undefined;
   let yandexMdbClient: YandexMdbClient | undefined;
+  let yandexFederationClient: YandexFederationClient | undefined;
   let usesYandexIamSqlPassword = false;
   let pool: Pool;
 
@@ -312,17 +322,34 @@ function createPool(
     );
     pool = new Pool(poolConfig);
   } else if (config.auth?.provider === "yandex_mdb") {
+    const yandexTokenProvider = createYandexIamTokenProvider({
+      saKeyJson: secrets.yandexSaKeyJsonEnv,
+      iamEndpoint: config.auth.iamEndpoint,
+      clock,
+      fetch: options?.fetch,
+      requestTimeoutMs: options?.yandexMdb?.requestTimeoutMs,
+    });
     yandexMdbClient = createYandexMdbClient({
       clusterId: config.auth.clusterId,
       connLimit: config.auth.connLimit,
-      saKeyJson: secrets.yandexSaKeyJsonEnv,
-      iamEndpoint: config.auth.iamEndpoint,
       mdbEndpoint: config.auth.mdbEndpoint,
       operationEndpoint: config.auth.operationEndpoint,
       clock,
       fetch: options?.fetch,
       ...options?.yandexMdb,
+      tokenProvider: yandexTokenProvider,
     });
+    if (config.auth.federationId) {
+      yandexFederationClient = createYandexFederationClient({
+        federationId: config.auth.federationId,
+        organizationEndpoint: config.auth.organizationEndpoint,
+        operationEndpoint: config.auth.operationEndpoint,
+        tokenProvider: yandexTokenProvider,
+        clock,
+        fetch: options?.fetch,
+        ...options?.yandexMdb,
+      });
+    }
 
     if (url.password === "") {
       usesYandexIamSqlPassword = true;
@@ -353,6 +380,7 @@ function createPool(
     pool,
     tokenProvider,
     yandexMdbClient,
+    yandexFederationClient,
     usesYandexIamSqlPassword,
     databaseName,
     staticSecrets,
@@ -525,6 +553,7 @@ class PostgresConnector implements Connector {
   private readonly pool: Pool;
   private readonly tokenProvider?: RdsIamTokenProvider;
   private readonly yandexMdbClient?: YandexMdbClient;
+  private readonly yandexFederationClient?: YandexFederationClient;
   private readonly usesYandexIamSqlPassword: boolean;
   private readonly databaseName: string;
   private readonly staticSecrets: readonly string[];
@@ -545,6 +574,7 @@ class PostgresConnector implements Connector {
       pool,
       tokenProvider,
       yandexMdbClient,
+      yandexFederationClient,
       usesYandexIamSqlPassword,
       databaseName,
       staticSecrets,
@@ -552,6 +582,7 @@ class PostgresConnector implements Connector {
     this.pool = pool;
     this.tokenProvider = tokenProvider;
     this.yandexMdbClient = yandexMdbClient;
+    this.yandexFederationClient = yandexFederationClient;
     this.usesYandexIamSqlPassword = usesYandexIamSqlPassword;
     this.databaseName = databaseName;
     this.staticSecrets = staticSecrets;
@@ -1007,6 +1038,63 @@ class PostgresConnector implements Connector {
     );
   }
 
+  private requireFederation(): YandexFederationClient {
+    if (!this.yandexFederationClient) {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        "PostgreSQL connector does not manage federated users without a Yandex MDB federationId",
+      );
+    }
+    return this.yandexFederationClient;
+  }
+
+  async ensureFederatedUser(nameId: string): Promise<FederatedUserResult> {
+    const federation = this.requireFederation();
+    const existing = await federation.findUserAccountByNameId(nameId);
+    if (existing) return { result: "already", subjectId: existing.subjectId };
+
+    let added = true;
+    let created: readonly YandexFederatedUser[] | undefined;
+    try {
+      created = await federation.addUserAccounts([nameId]);
+    } catch (error) {
+      if (!(error instanceof YandexFederatedUserAlreadyExistsError)) throw error;
+      added = false;
+    }
+    const user =
+      created?.find((candidate) => candidate.nameId === nameId) ??
+      (await federation.findUserAccountByNameId(nameId));
+    if (!user) {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Cloud did not return the federated user after adding it",
+      );
+    }
+    return { result: added ? "changed" : "already", subjectId: user.subjectId };
+  }
+
+  async suspendFederatedUser(subjectId: string): Promise<MutationResult> {
+    const suspended = await this.requireFederation().suspendUserAccounts([subjectId]);
+    return { result: suspended?.includes(subjectId) === false ? "already" : "changed" };
+  }
+
+  async reactivateFederatedUser(subjectId: string): Promise<MutationResult> {
+    const federation = this.requireFederation();
+    const reactivated = await federation.reactivateUserAccounts([subjectId]);
+    if (reactivated?.includes(subjectId)) return { result: "changed" };
+    // The provider skips a subject that is not a user of the federation; only a listed one is active.
+    if (!(await federation.findUserAccountBySubjectId(subjectId))) {
+      throw new ConnectorError(
+        "permanent",
+        "yandex_mdb_iam_subject_conflict",
+        "Yandex Cloud federation has no federated user with this ID",
+      );
+    }
+    return { result: reactivated === undefined ? "changed" : "already" };
+  }
+
   async grant(account: ConnectorAccount, ref: ExternalRef): Promise<MutationResult> {
     const group = this.groupName(ref.object);
     const name = this.accountName(account.externalId);
@@ -1094,6 +1182,7 @@ class PostgresConnector implements Connector {
         if (!needsGrant && !needsLogin) {
           return { result: "already" };
         }
+        if (this.yandexFederationClient) await this.reactivateFederatedUser(name);
         await yandexMdb.updateUser(name, {
           ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
           ...(needsLogin ? { login: true } : {}),
