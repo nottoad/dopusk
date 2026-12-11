@@ -144,6 +144,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Requests and auto-cancel** | Who can request for someone else | `All employees` | `All employees`, `Owners and admins`, or `Admins only` |
 | **Requests and auto-cancel** | Auto-cancel undecided requests | `14` days | Number of days without a decision before pending items cancel automatically (`0` disables) |
 | **Catalog** | Access managed by leads | `Off` | Lets administrators select **Leads manage** for catalog items. Keep it off to manage all access through dopusk. |
+| **Service identities** | Allow service identities (`serviceIdentitiesEnabled`) | `Off` | Lets active employees and guests with a sign-in create service identities via `POST /api/me/service-identities`; listing, retiring, and admin ownership changes remain available while off |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
 | **Language** | Default language | `English` | `English`, `Russian`, `Simplified Chinese` or `Japanese` (see [Default language](#default-language)) |
@@ -165,7 +166,13 @@ Agents connect to `https://<panel>/mcp` with a credential that a person issues f
 
 While it is off, `/mcp` answers `404` to every request, issuing a credential is refused (`agents_disabled`) and credentials that already exist do not work. Listing and revoking credentials keep working. Turning it on again restores the credentials that are neither revoked nor expired, so revoke the ones you do not want back before switching it on.
 
-An administrator sees the credentials of every person with `GET /api/admin/agent-credentials` and revokes any of them with `DELETE /api/admin/agent-credentials/:id`. Credentials are not listed with a label or a last-use time yet. The audit log records each issue (`agent_credential.issued`) and revocation (`agent_credential.revoked`), never the token. A sign-in ban or the deactivation of a person revokes their credentials permanently.
+An administrator sees the credentials of every person with `GET /api/admin/agent-credentials` and revokes any of them with `DELETE /api/admin/agent-credentials/:id`. Credentials can carry an optional `label` (1–64 characters); a last-use time is not recorded yet. The audit log records each issue (`agent_credential.issued`) and revocation (`agent_credential.revoked`), never the token. A sign-in ban or the deactivation of a person revokes their credentials permanently.
+
+## Service identities
+
+Service identities represent non-human identities (CI jobs, bots, scripts) owned by an active employee or guest ([ADR-0020](./adr/0020-service-identities.md)). The setting `serviceIdentitiesEnabled` is `Off` on every installation until an administrator enables it via `PUT /api/admin/settings` (`{ "settings": { "serviceIdentitiesEnabled": true }, "revision": <current revision> }`).
+
+While `serviceIdentitiesEnabled` is off, `POST /api/me/service-identities` returns `403 service_identities_disabled` before writing; listing, retiring, and administrator ownership changes stay available. An administrator lists all service identities (including ownerless `service` records) with `GET /api/admin/service-identities`, assigns or changes an owner with `PUT /api/admin/service-identities/:id/owner`, and retires any service identity with `POST /api/admin/service-identities/:id/retire`. Creation, ownership change, and retirement write `service_identity.created`, `service_identity.owner_changed`, and `service_identity.retired` audit events in the same transaction.
 
 ## Default language
 
