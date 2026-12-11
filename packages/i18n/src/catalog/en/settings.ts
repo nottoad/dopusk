@@ -156,6 +156,13 @@ export const settings = {
   "settings.leadsManagement.enable": "Allow leads to manage access",
   "settings.leadsManagement.on": "On",
   "settings.leadsManagement.off": "Off",
+  "settings.section.peopleImport": "People import",
+  "settings.peopleImportAuto.label": "Automatic people import",
+  "settings.peopleImportAuto.desc":
+    "After each snapshot of {system}, new employee and guest accounts become active people without email or access. Possible duplicates, service accounts and legacy accounts stay for manual review. Default: off.",
+  "settings.peopleImportAuto.enable": "Import new people automatically",
+  "settings.peopleImportAuto.on": "On",
+  "settings.peopleImportAuto.off": "Off",
   "settings.section.offboarding": "Offboarding",
   "settings.offboardingApproval.label": "Second-admin approval",
   "settings.offboardingApproval.desc":
@@ -216,6 +223,8 @@ export const settings = {
     "Any user of the sign-in service gets a dopusk account without access, even with an unverified email.",
   "settings.warn.registrationTightened":
     "New people without an invitation or from removed domains cannot sign in. People who already signed in keep signing in.",
+  "settings.warn.peopleImportAuto":
+    "Every new {system} account will become a person and can sign in to the panel.",
   "settings.toastSaved": "Settings saved · changes: {count}",
   "settings.conflictBanner":
     "{person} changed the settings at {time}. Your changes are not saved and remain in the fields.",

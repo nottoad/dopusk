@@ -148,6 +148,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Recertification** | Periodic recertification | `Off` | Optional. Turns on scheduled all-access campaigns and lets administrators create campaigns (`recertificationEnabled`, `recertificationPeriodDays` default `90`, `recertificationDueDays` default `14`). |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
+| **People import** | Automatic people import | `Off` | Stored as `peopleImportAuto`. When on, each snapshot refresh of the sign-in system (`auth.identitySystem`) automatically imports new `employee` and `guest` accounts as active people without email or access (leaving possible duplicates, service and legacy accounts for manual review) |
 | **Language** | Default language | `English` | `English`, `Russian`, `Simplified Chinese` or `Japanese` (see [Default language](#default-language)) |
 | **Usage statistics** | Send usage reports | `On` | Stored as `telemetry.enabled`. Lets the worker send the daily anonymous [usage report](TELEMETRY.md); the panel also shows the report preview, the first send date and the last attempt. Locked off on test and demo installations (`DOPUSK_ENV` other than `production`) and when reports are disabled in the installation configuration (`telemetry.enabled: false`); turning it off deletes the stored installation ID |
 
@@ -160,6 +161,9 @@ When automatic approval is on, an access owner can request the standard items th
 **System owners** are configured on each system's detail page (`/systems/:code`, linked from **Settings** and **Systems**). System owners are saved immediately, recorded in the audit log, keep read and oversight visibility across all items and requests in that system, serve as primary approvers for items without access-specific owners, and act as fallback approvers when all item-specific owners are unavailable or excluded.
 
 The **From configuration** section at the bottom of **Settings** displays installation values read-only (systems and their reconciliation ceilings, global reconciliation override, and notification channels). These require updating the installation configuration and restarting processes.
+
+> [!WARNING]
+> Turning on **Automatic people import** (`peopleImportAuto`) lets every new account in the sign-in system (`auth.identitySystem`) become an active person and sign in to dopusk, even under **Invite only** (`closed`). If self-registration or external identity-provider brokering with automatic account creation is enabled in the IdP, anyone who creates an account there will be able to sign in to the panel; keep `peopleImportAuto` off or disable self-registration and brokering in the IdP first.
 
 ## Agent access
 

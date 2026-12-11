@@ -56720,6 +56720,9 @@
                             "own_account",
                             "all"
                           ]
+                        },
+                        "peopleImportAuto": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -56742,7 +56745,8 @@
                         "recertificationDueDays",
                         "offboardingRequiresApproval",
                         "reconcileModeRequiresApproval",
-                        "memberImportApproval"
+                        "memberImportApproval",
+                        "peopleImportAuto"
                       ],
                       "additionalProperties": false
                     },
@@ -56830,6 +56834,10 @@
                             "additionalProperties": false
                           }
                         },
+                        "identitySystem": {
+                          "type": "string",
+                          "minLength": 1
+                        },
                         "reconcileCeiling": {
                           "type": "string",
                           "enum": [
@@ -56840,7 +56848,8 @@
                       },
                       "required": [
                         "systems",
-                        "notifyChannels"
+                        "notifyChannels",
+                        "identitySystem"
                       ],
                       "additionalProperties": false
                     },
@@ -57413,6 +57422,9 @@
                           "own_account",
                           "all"
                         ]
+                      },
+                      "peopleImportAuto": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -57651,6 +57663,9 @@
                           "own_account",
                           "all"
                         ]
+                      },
+                      "peopleImportAuto": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -57889,6 +57904,9 @@
                           "own_account",
                           "all"
                         ]
+                      },
+                      "peopleImportAuto": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -58149,6 +58167,9 @@
                             "own_account",
                             "all"
                           ]
+                        },
+                        "peopleImportAuto": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -58171,7 +58192,8 @@
                         "recertificationDueDays",
                         "offboardingRequiresApproval",
                         "reconcileModeRequiresApproval",
-                        "memberImportApproval"
+                        "memberImportApproval",
+                        "peopleImportAuto"
                       ],
                       "additionalProperties": false
                     },

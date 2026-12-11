@@ -1,5 +1,10 @@
 export { getHierarchySettings, updateHierarchySettings } from "./hierarchy";
-export { readAgentsEnabled, readDefaultLanguage, readServiceIdentitiesEnabled } from "./read-key";
+export {
+  readAgentsEnabled,
+  readDefaultLanguage,
+  readPeopleImportAuto,
+  readServiceIdentitiesEnabled,
+} from "./read-key";
 export { DEFAULT_ADMIN_SETTINGS } from "./schema";
 export {
   getAdminSettings,

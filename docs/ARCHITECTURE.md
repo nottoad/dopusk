@@ -124,6 +124,8 @@ When people import creates a person, `person_imported_at` records the account pr
 
 For `auth.identitySystem`, matching and creating a person use only a confirmed snapshot email. Other systems use the snapshot email for matching and creation as member import does. When an administrator creates a person from an account in another configured sign-in provider, the import also records that account's snapshot email in `synced_email`: the administrator selected this particular account and its import mark must preserve its holder's ability to sign in. This does not mark links to existing people as imported.
 
+When the `peopleImportAuto` setting is enabled, each `refresh_snapshot` job for `auth.identitySystem` runs the people import in a separate transaction as the `system` actor immediately after `applySystemSnapshot`. It creates or links only default `employee` and `guest` rows (writing `person.imported` with `source: auto` and reporting `peopleCreated` and `peopleLinked` in the task result), leaves `possible_duplicate`, `service`, and `legacy` rows for manual review, and creates zero notifications or outbox tasks.
+
 ### Entities
 
 | Group | Tables | Purpose and key invariants |

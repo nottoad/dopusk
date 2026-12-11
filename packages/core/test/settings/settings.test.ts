@@ -14,6 +14,7 @@ import {
   getSettingsState,
   readAgentsEnabled,
   readDefaultLanguage,
+  readPeopleImportAuto,
   updateAdminSettings,
 } from "../../src/index";
 
@@ -207,6 +208,7 @@ describe("core settings", () => {
         },
       ],
       notifyChannels: [],
+      identitySystem: "keycloak",
       reconcileCeiling: "observe",
     });
     const configJson = JSON.stringify(adminView.config);
@@ -539,5 +541,36 @@ describe("core settings", () => {
       recertificationPeriodDays: 30,
       recertificationDueDays: 7,
     });
+  }, 60_000);
+
+  it("keeps peopleImportAuto off by default, notifies settings.changed, and fails closed on invalid value", async () => {
+    await testDb.ownerDb.deleteFrom("setting").where("key", "=", "peopleImportAuto").execute();
+    expect(await getSettings(db)).toMatchObject({ peopleImportAuto: false });
+    expect(await readPeopleImportAuto(db)).toBe(false);
+
+    const notified: string[] = [];
+    const { revision } = await getSettingsState(db);
+    const updated = await updateAdminSettings(
+      db,
+      adminActor,
+      { settings: { peopleImportAuto: true }, revision },
+      {
+        clock,
+        notify: async (_trx, event) => {
+          notified.push(event.event);
+        },
+      },
+    );
+    expect(updated.settings.peopleImportAuto).toBe(true);
+    expect(await readPeopleImportAuto(db)).toBe(true);
+    expect(notified).toEqual(["settings.changed"]);
+
+    await testDb.ownerDb
+      .updateTable("setting")
+      .set({ value: JSON.stringify("yes") })
+      .where("key", "=", "peopleImportAuto")
+      .execute();
+    expect(await readPeopleImportAuto(db)).toBe(false);
+    await testDb.ownerDb.deleteFrom("setting").where("key", "=", "peopleImportAuto").execute();
   }, 60_000);
 });

@@ -130,3 +130,14 @@ export function readServiceIdentitiesEnabled(db: SettingsReader) {
     false,
   );
 }
+
+// Fails closed: an unreadable value keeps automatic people import off.
+export function readPeopleImportAuto(db: SettingsReader, logger?: SettingReadLogger) {
+  return readSettingKey(
+    db,
+    "peopleImportAuto",
+    adminSettingsSchema.shape.peopleImportAuto,
+    false,
+    logger,
+  );
+}

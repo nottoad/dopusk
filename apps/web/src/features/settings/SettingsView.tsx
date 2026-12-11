@@ -202,6 +202,9 @@ export function SettingsView() {
         ? t("governance.import.own")
         : t("governance.import.all");
 
+  const peopleImportAutoLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.peopleImportAuto.on" : "settings.peopleImportAuto.off");
+
   const requestForOthersLabel = (value: RequestForOthersPolicy): string => {
     switch (value) {
       case "all":
@@ -385,6 +388,13 @@ export function SettingsView() {
         willBe: memberImportLabel(values.memberImportApproval),
       });
     }
+    if (modifiedFields.has("peopleImportAuto")) {
+      entries.push({
+        field: "peopleImportAuto",
+        was: peopleImportAutoLabel(serverSettings.peopleImportAuto),
+        willBe: peopleImportAutoLabel(values.peopleImportAuto),
+      });
+    }
     if (modifiedFields.has("autoCancelDays")) {
       const parsed = parseNonNegativeInt(values.autoCancelDays);
       entries.push({
@@ -506,6 +516,8 @@ export function SettingsView() {
         return t("governance.mode.label");
       case "memberImportApproval":
         return t("governance.import.label");
+      case "peopleImportAuto":
+        return t("settings.peopleImportAuto.label");
       case "autoCancelDays":
         return t("settings.autoCancel.label");
       case "registrationMode":
@@ -748,6 +760,11 @@ export function SettingsView() {
   }
 
   const config = serverData?.config;
+  const identitySystemName =
+    config?.systems.find((sys) => sys.code === config.identitySystem)?.name ??
+    config?.identitySystem ??
+    "";
+  const showPeopleImportAutoWarning = !serverSettings.peopleImportAuto && values.peopleImportAuto;
   const overrideSummary = (() => {
     if (!config?.reconcileCeiling) return t("settings.config.overrideNone");
     return config.reconcileCeiling === "observe"
@@ -985,6 +1002,36 @@ export function SettingsView() {
             onServerDomainErrorClear={() => setServerDomainError(undefined)}
             draft={domainDraft}
           />
+
+          <Panel>
+            <PanelHeader title={t("settings.section.peopleImport")} />
+            <PanelBody pad>
+              <form.Field name="peopleImportAuto">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.peopleImportAuto.label")}
+                    description={t("settings.peopleImportAuto.desc", {
+                      system: identitySystemName,
+                    })}
+                    modified={modifiedFields.has("peopleImportAuto")}
+                    meta={renderFieldMeta(
+                      "peopleImportAuto",
+                      peopleImportAutoLabel(serverSettings.peopleImportAuto),
+                      previousServerSettings
+                        ? peopleImportAutoLabel(previousServerSettings.peopleImportAuto)
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.peopleImportAuto.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.visibility")} />
@@ -1733,12 +1780,15 @@ export function SettingsView() {
         onConfirm={handleConfirmSave}
       >
         <div className="col dialog-stack">
-          {tighteningWarnings.length > 0 ? (
+          {tighteningWarnings.length > 0 || showPeopleImportAutoWarning ? (
             <Banner tone="warn">
               <div className="col dialog-stack-tight">
                 {tighteningWarnings.map((warning) => (
                   <span key={warning.key}>{warningText(warning)}</span>
                 ))}
+                {showPeopleImportAutoWarning ? (
+                  <span>{t("settings.warn.peopleImportAuto", { system: identitySystemName })}</span>
+                ) : null}
               </div>
             </Banner>
           ) : null}

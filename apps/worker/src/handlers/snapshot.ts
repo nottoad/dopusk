@@ -13,11 +13,14 @@ import {
 } from "@dopusk/connector-kit";
 import { SENTRY_CONNECTOR_TYPE, SENTRY_ORG_ROLE_OBJECT } from "@dopusk/connector-sentry/schema";
 import {
+  AppError,
+  applyAutoPeopleImport,
   applySystemSnapshot,
   enqueueOutboxTask,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type PersonNameFormat,
+  readPeopleImportAuto,
   saveSystemFavicon,
   type WorkerLogger,
   type WorkerScheduleRegistration,
@@ -209,6 +212,41 @@ export function registerSnapshotHandlers(
         secretValues,
       });
 
+      let peopleCreated = 0;
+      let peopleLinked = 0;
+      let peopleImportError: string | undefined;
+      if (systemCode === deps.config.auth.identitySystem) {
+        try {
+          if (await readPeopleImportAuto(ctx.db, deps.logger)) {
+            const autoImport = await applyAutoPeopleImport(ctx.db, systemCode, {
+              config: deps.config,
+              clock: ctx.clock,
+              secretValues,
+            });
+            peopleCreated = autoImport.created;
+            peopleLinked = autoImport.linked;
+          }
+        } catch (error) {
+          const code =
+            error instanceof AppError
+              ? error.code
+              : error instanceof Error
+                ? error.name
+                : "unknown";
+          const detail = error instanceof Error ? error.message : String(error);
+          peopleImportError = redactSecrets(`failed: ${code}`, secretValues)
+            .replaceAll(/[\r\n]+/g, " ")
+            .trim();
+          deps.logger?.error("Automatic people import failed", {
+            system: systemCode,
+            code,
+            error: redactSecrets(detail, secretValues)
+              .replaceAll(/[\r\n]+/g, " ")
+              .trim(),
+          });
+        }
+      }
+
       const baseUrl =
         systemConfig && typeof systemConfig.connection.baseUrl === "string"
           ? systemConfig.connection.baseUrl
@@ -249,6 +287,9 @@ export function registerSnapshotHandlers(
         accountsLinked: snapshotResult.counts.accountsLinked,
         peopleUpdated: snapshotResult.counts.peopleUpdated,
         peopleEmailConflicts: snapshotResult.counts.peopleEmailConflicts,
+        peopleCreated,
+        peopleLinked,
+        ...(peopleImportError !== undefined ? { peopleImport: peopleImportError } : {}),
         favicon: faviconSummary,
       };
     },

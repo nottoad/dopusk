@@ -157,6 +157,13 @@ export const settings = {
   "settings.leadsManagement.enable": "Разрешить руководителям вести доступы",
   "settings.leadsManagement.on": "Включено",
   "settings.leadsManagement.off": "Выключено",
+  "settings.section.peopleImport": "Импорт людей",
+  "settings.peopleImportAuto.label": "Автоматический импорт людей",
+  "settings.peopleImportAuto.desc":
+    "После каждого снимка {system} новые учётки сотрудников и\u00a0гостей становятся активными людьми без\u00a0писем и\u00a0выдач. Возможные дубли, служебные и\u00a0наследованные учётки остаются для\u00a0ручного разбора. По\u00a0умолчанию\u00a0— выключено.",
+  "settings.peopleImportAuto.enable": "Импортировать новых людей автоматически",
+  "settings.peopleImportAuto.on": "Включено",
+  "settings.peopleImportAuto.off": "Выключено",
   "settings.section.offboarding": "Отключение сотрудников",
   "settings.offboardingApproval.label": "Согласование вторым администратором",
   "settings.offboardingApproval.desc":
@@ -219,6 +226,8 @@ export const settings = {
     "Любой пользователь службы входа получит учётную запись dopusk без доступов, даже с\u00a0неподтверждённой почтой.",
   "settings.warn.registrationTightened":
     "Новые люди без приглашения или из\u00a0убранных доменов войти не\u00a0смогут. Кто уже входил, входит дальше.",
+  "settings.warn.peopleImportAuto":
+    "Каждая новая учётка {system} станет человеком и\u00a0сможет войти в\u00a0панель.",
   "settings.toastSaved": "Настройки сохранены\u00a0· изменений: {count}",
   "settings.conflictBanner":
     "Настройки изменил {person} в\u00a0{time}. Ваши изменения не\u00a0сохранены и\u00a0остались в\u00a0полях.",

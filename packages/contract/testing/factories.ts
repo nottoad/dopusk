@@ -1212,6 +1212,7 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     offboardingRequiresApproval: false,
     reconcileModeRequiresApproval: false,
     memberImportApproval: "off",
+    peopleImportAuto: false,
     ...overrides,
   };
 }
@@ -1241,6 +1242,7 @@ function createReadonlyConfigSummary(
       },
     ],
     notifyChannels: [{ name: "access-ops", adapter: "pachka" }],
+    identitySystem: "keycloak",
     ...overrides,
   };
 }
