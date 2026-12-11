@@ -554,7 +554,7 @@ describe("Snapshot and task HTTP API (/api/tasks/:id, /api/admin/systems*)", () 
           kind: "account",
           externalId: "kc-iam-2",
           name: "iam.two",
-          attrs: { login: "iam.two", yandexIamSubjectIdAmbiguous: true },
+          attrs: { login: "iam.two", yandexIamSubjectIdAmbiguous: ["FirstHidden", "SecondHidden"] },
         },
       ],
       membersByGroup: new Map(),

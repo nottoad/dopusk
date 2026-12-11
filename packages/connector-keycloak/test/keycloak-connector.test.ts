@@ -393,7 +393,10 @@ describe("Keycloak 26.8.2 connector integration", () => {
     const configured = await snapshotAttrs({ yandexIamSubjectId: "iamSubjectId" });
     expect(configured(single.id).yandexIamSubjectId).toBe("Ab0MixedCaseSubject");
     expect(configured(single.id)).not.toHaveProperty("yandexIamSubjectIdAmbiguous");
-    expect(configured(several.id).yandexIamSubjectIdAmbiguous).toBe(true);
+    expect(configured(several.id).yandexIamSubjectIdAmbiguous).toHaveLength(2);
+    expect(configured(several.id).yandexIamSubjectIdAmbiguous).toEqual(
+      expect.arrayContaining(["FirstSubject", "SecondSubject"]),
+    );
     expect(configured(several.id)).not.toHaveProperty("yandexIamSubjectId");
     expect(configured(without.id)).not.toHaveProperty("yandexIamSubjectId");
     expect(configured(without.id)).not.toHaveProperty("yandexIamSubjectIdAmbiguous");

@@ -116,7 +116,7 @@ describe("IAM subject ID of a person from the sign-in snapshot", () => {
     };
 
     expect(await resolveWith({})).toEqual({ refusal: "subject_missing" });
-    expect(await resolveWith({ yandexIamSubjectIdAmbiguous: true })).toEqual({
+    expect(await resolveWith({ yandexIamSubjectIdAmbiguous: ["First", "Second"] })).toEqual({
       refusal: "subject_ambiguous",
     });
     for (const value of [
@@ -144,6 +144,9 @@ describe("IAM subject ID of a person from the sign-in snapshot", () => {
     for (const other of [
       account("kc-unlinked", null, { yandexIamSubjectId: "SharedSubject" }),
       account("kc-unlinked-off", null, { enabled: false, yandexIamSubjectId: "SharedSubject" }),
+      account("kc-several", null, {
+        yandexIamSubjectIdAmbiguous: ["SharedSubject", "AnotherSubject"],
+      }),
       account("kc-second", second.email, { yandexIamSubjectId: "SharedSubject" }),
     ]) {
       await snapshot([own, other]);

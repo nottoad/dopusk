@@ -49,7 +49,7 @@ export async function resolveIamSubject(
     account.attrs !== null && typeof account.attrs === "object" && !Array.isArray(account.attrs)
       ? account.attrs
       : {};
-  if (attrs[IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY] === true) {
+  if (attrs[IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY] !== undefined) {
     return { refusal: "subject_ambiguous" };
   }
   const subjectId = attrs[IAM_SUBJECT_ID_SNAPSHOT_KEY];
@@ -68,8 +68,13 @@ export async function resolveIamSubject(
     .where("kind", "=", "account")
     .where("parent_external_id", "=", "")
     .where("external_id", "!=", account.external_id)
-    .where(
-      sql<boolean>`${sql.ref("attrs")} @> ${JSON.stringify({ [IAM_SUBJECT_ID_SNAPSHOT_KEY]: subjectId })}::jsonb`,
+    .where((eb) =>
+      eb.or(
+        [
+          { [IAM_SUBJECT_ID_SNAPSHOT_KEY]: subjectId },
+          { [IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY]: [subjectId] },
+        ].map((held) => sql<boolean>`${sql.ref("attrs")} @> ${JSON.stringify(held)}::jsonb`),
+      ),
     )
     .limit(1)
     .executeTakeFirst();

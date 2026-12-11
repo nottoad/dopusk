@@ -281,7 +281,8 @@ function readUserAttribute(
 }
 
 // The value names a database account: it is exported exactly as stored, and only when it is the
-// only one. Picking one of several would let the order of the list decide.
+// only one. Picking one of several would let the order of the list decide. Several values are kept
+// under their own key, so an ID that is also among them still counts as held by this account.
 function readIamSubjectAttrs(
   attributes: Readonly<Record<string, unknown>> | undefined,
   attrName: string,
@@ -292,7 +293,7 @@ function readIamSubjectAttrs(
   const raw = attributes[attrName];
   const values: unknown[] = Array.isArray(raw) ? raw : [raw];
   if (values.length > 1) {
-    return { [IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY]: true };
+    return { [IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY]: values };
   }
   const [value] = values;
   return typeof value === "string" ? { [IAM_SUBJECT_ID_SNAPSHOT_KEY]: value } : {};
