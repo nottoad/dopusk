@@ -128,3 +128,11 @@ If you own a system or specific access item, **Approvals** appears in your navig
 ![Approvals queue](screens/en/light/08-approvals.png)
 
 Owners can initiate revocation or a downgrade directly, including for their own access. If the holder is another owner of the resource, an administrator or a third owner must approve the change, including for privileged access. Administrators can initiate these changes directly.
+
+### Recertification tasks
+
+When recertification is enabled by an administrator and there are tasks assigned to you, **Recertification** appears under **For owners** in navigation (`/recertification`) with the count of tasks awaiting your decision.
+
+- **Confirm** keeps the holder's active access unchanged and records your optional note in the audit log.
+- **Revoke access** (in the `⋯` row menu) opens a confirmation dialog with an optional note, revokes the grant, and queues removal in the target system.
+- Nobody can decide their own access. A non-admin owner who needs to revoke a co-owner's access submits a peer revocation request from the resource or person page instead.

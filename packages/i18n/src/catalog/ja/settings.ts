@@ -147,6 +147,8 @@ export const settings = {
     "有効期限の何日前からアクセスを延長できるかです。デフォルト：14日。",
   "settings.extensionWindow.hint": "有効期限の{days}前から延長できます",
   "settings.error.windowRange": "1〜365の整数を入力してください",
+  "settings.error.recertificationPeriodRange": "1〜3650の整数を入力してください",
+  "settings.error.recertificationDueRange": "1〜365の整数を入力してください",
 
   "settings.section.catalog": "カタログ",
   "settings.leadsManagement.label": "リードによるアクセス管理",
@@ -162,6 +164,21 @@ export const settings = {
   "settings.offboardingApproval.enable": "オフボーディングに2人目の管理者の承認を必須にする",
   "settings.offboardingApproval.on": "オン",
   "settings.offboardingApproval.off": "オフ",
+  "settings.section.recertification": "再認定",
+  "settings.recertification.label": "定期再認定",
+  "settings.recertification.desc":
+    "オンにすると、ワーカーがスケジュールに沿って全アクセスのキャンペーンを開始し、管理者もキャンペーンを作成できます。",
+  "settings.recertification.enable": "再認定を有効にする",
+  "settings.recertification.on": "オン",
+  "settings.recertification.off": "オフ",
+  "settings.recertification.period.label": "キャンペーン間隔",
+  "settings.recertification.period.desc":
+    "全アクセスの自動キャンペーンを開く間隔（日数）。デフォルト：90日。",
+  "settings.recertification.period.hint": "{days}ごと",
+  "settings.recertification.due.label": "確認期限",
+  "settings.recertification.due.desc":
+    "キャンペーン作成から期限までのデフォルト日数。デフォルト：14日。",
+  "settings.recertification.due.hint": "期限まで{days}",
   "settings.section.language": "言語",
   "settings.language.label": "デフォルトの言語",
   "settings.language.desc":

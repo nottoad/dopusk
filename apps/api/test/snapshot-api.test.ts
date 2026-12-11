@@ -248,6 +248,7 @@ describe("Snapshot and task HTTP API (/api/tasks/:id, /api/admin/systems*)", () 
 
     const kc = parsedList.items.find((item) => item.code === "keycloak");
     expect(kc).toEqual({
+      id: expect.any(Number),
       code: "keycloak",
       name: "Keycloak",
       type: "keycloak",

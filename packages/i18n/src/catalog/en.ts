@@ -26,6 +26,7 @@ import { panelSystems } from "./en/panelSystems";
 import { people } from "./en/people";
 import { peopleImport } from "./en/peopleImport";
 import { reason } from "./en/reason";
+import { recertification } from "./en/recertification";
 import { requestForm } from "./en/requestForm";
 import { requests } from "./en/requests";
 import { resourceCard } from "./en/resourceCard";
@@ -69,6 +70,7 @@ export const en = {
   ...people,
   ...peopleImport,
   ...reason,
+  ...recertification,
   ...requestForm,
   ...requests,
   ...resourceCard,

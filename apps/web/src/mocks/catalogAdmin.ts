@@ -128,6 +128,7 @@ const SYSTEM_INHERITED_OWNERS: Record<string, readonly OwnerPerson[]> = {
 function createInitialSystems(): AdminSystemSummary[] {
   return [
     createAdminSystemSummary({
+      id: 1,
       code: "keycloak",
       name: "Keycloak",
       type: "keycloak",
@@ -140,6 +141,7 @@ function createInitialSystems(): AdminSystemSummary[] {
       lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
     }),
     createAdminSystemSummary({
+      id: 2,
       code: "gitlab",
       name: "GitLab",
       type: "gitlab",
@@ -151,8 +153,9 @@ function createInitialSystems(): AdminSystemSummary[] {
       mark: 1,
       lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
     }),
-    githubMockSystem,
+    { ...githubMockSystem, id: 3 },
     createAdminSystemSummary({
+      id: 4,
       code: "ssh-prod",
       name: "Production servers",
       type: "ssh-ca",
@@ -172,8 +175,8 @@ function createInitialSystems(): AdminSystemSummary[] {
       mark: 2,
       lastCheck: { ok: true, checkedAt: MOCK_NOW, warnings: [] },
     }),
-    kubernetesMockSystem,
-    vpnMockSystem,
+    { ...kubernetesMockSystem, id: 5 },
+    { ...vpnMockSystem, id: 6 },
   ];
 }
 

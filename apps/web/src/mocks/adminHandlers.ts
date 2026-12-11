@@ -91,9 +91,11 @@ const devSystemOwners = new Map<string, OwnerPerson[]>([
 function getDevSystems(): AdminSystemSummary[] {
   return [
     createAdminSystemSummary({
+      id: 1,
       owners: devSystemOwners.get("keycloak") ?? [],
     }),
     createAdminSystemSummary({
+      id: 2,
       code: "gitlab",
       name: "GitLab",
       type: "gitlab",
