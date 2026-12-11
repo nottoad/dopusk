@@ -544,6 +544,10 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number }; body: ArchiveRequestBody },
     RequestDetail
   >;
+  "requests.offboardingRetry": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    OffboardRetryResponse
+  >;
   "requestItems.cancel": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: CancelCommentBody },
     RequestItemDetail
@@ -1268,6 +1272,15 @@ function registerRoutes(
         params: requestIdParamsSchema,
         body: archiveRequestBodySchema,
         response: withErrors(200, requestDetailSchema),
+      },
+    )
+    .post(
+      "/requests/:id/offboarding/retry",
+      async ({ request, headers, params, status }) =>
+        status(202, await getHandler("requests.offboardingRetry")({ request, headers, params })),
+      {
+        params: requestIdParamsSchema,
+        response: withErrors(202, offboardRetryResponseSchema),
       },
     )
     .post(

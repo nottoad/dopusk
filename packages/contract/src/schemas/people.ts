@@ -31,7 +31,11 @@ import {
   systemSummaryRefSchema,
   userRoleSchema,
 } from "../common";
-import { createRequestItemInputSchema, type RequestDetail } from "./requests";
+import {
+  createRequestItemInputSchema,
+  offboardingAccountResultShape,
+  type RequestDetail,
+} from "./requests";
 
 export const peopleListQuerySchema = createListQuerySchema({
   filters: {
@@ -173,19 +177,6 @@ const personHistoryEntrySchema = z.object({
 });
 export type PersonHistoryEntry = z.infer<typeof personHistoryEntrySchema>;
 
-const offboardingRemainingMembershipSchema = z.object({
-  object: z.string().min(1),
-  name: z.string().min(1).optional(),
-  reason: connectorErrorReasonSchema,
-});
-export type OffboardingRemainingMembership = z.infer<typeof offboardingRemainingMembershipSchema>;
-
-const offboardingRemainingDirectRoleSchema = z.object({
-  role: z.string().min(1),
-  reason: connectorErrorReasonSchema,
-});
-export type OffboardingRemainingDirectRole = z.infer<typeof offboardingRemainingDirectRoleSchema>;
-
 const offboardingProgressSchema = z.object({
   requestId: positiveIdSchema,
   status: requestStatusSchema,
@@ -198,10 +189,7 @@ const offboardingProgressSchema = z.object({
       login: z.string().optional(),
       status: outboxStatusSchema,
       error: connectorErrorReasonSchema.optional(),
-      removedMemberships: z.array(z.string().min(1)).optional(),
-      remainingMemberships: z.array(offboardingRemainingMembershipSchema).optional(),
-      removedDirectRoles: z.array(z.string().min(1)).optional(),
-      remainingDirectRoles: z.array(offboardingRemainingDirectRoleSchema).optional(),
+      ...offboardingAccountResultShape,
     }),
   ),
   grants: z.array(

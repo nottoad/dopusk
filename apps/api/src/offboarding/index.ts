@@ -12,6 +12,7 @@ import {
   requestOffboarding,
   rescheduleOffboarding,
   retryOffboarding,
+  retryRequestOffboarding,
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import type { PgBoss } from "pg-boss";
@@ -37,7 +38,8 @@ export type OffboardingHandlerKeys =
   | "people.offboardReject"
   | "people.offboardCancel"
   | "people.offboardReschedule"
-  | "people.offboardRetry";
+  | "people.offboardRetry"
+  | "requests.offboardingRetry";
 
 export function createOffboardingHandlers(
   deps: OffboardingHandlersDeps,
@@ -84,6 +86,10 @@ export function createOffboardingHandlers(
     "people.offboardRetry": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);
       return retryOffboarding(deps.db, actor, params.id, options());
+    },
+    "requests.offboardingRetry": async ({ request, params }) => {
+      const actor = await deps.resolveRequestActor(request);
+      return retryRequestOffboarding(deps.db, actor, params.id, options());
     },
   };
 }

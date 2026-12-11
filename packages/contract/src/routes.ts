@@ -336,6 +336,12 @@ export const ROUTES = {
     access: "request_visibility",
     caller: "author, beneficiary, admin",
   },
+  "requests.offboardingRetry": {
+    method: "POST",
+    path: "/api/requests/:id/offboarding/retry",
+    access: "admin",
+    caller: "admin",
+  },
   "requestItems.cancel": {
     method: "POST",
     path: "/api/request-items/:id/cancel",

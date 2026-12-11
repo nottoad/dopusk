@@ -143,7 +143,10 @@ function credentials(protocol: Endpoint["protocol"], id: string, devices: Device
 
 function responseError(status: number, content: unknown): ConnectorError {
   if (status === 401)
-    return new ConnectorSecretRejectedError("VPN agent rejected client credentials");
+    return new ConnectorSecretRejectedError(
+      "VPN agent rejected client credentials",
+      "other_refusal",
+    );
   if (status >= 500) return new AgentUnavailable("server_error", true);
   const error = agentErrorSchema.safeParse(content);
   if (status === 404 && error.data?.code === "endpoint_unknown") return missingEndpoint();
@@ -152,6 +155,7 @@ function responseError(status: number, content: unknown): ConnectorError {
       "permanent",
       "system_denied",
       `VPN agent rejected the request: ${error.data?.code ?? status}`,
+      { detail: error.data?.code === "read_only" ? "read_only" : "other_refusal" },
     );
   }
   return new AgentUnavailable("unexpected_response", true);
@@ -245,7 +249,10 @@ export function createVpnConnector(
     } catch (error) {
       const code = error instanceof Error && "code" in error ? error.code : undefined;
       if (typeof code === "string" && tlsDenial.test(code)) {
-        throw new ConnectorSecretRejectedError("VPN agent TLS authentication failed");
+        throw new ConnectorSecretRejectedError(
+          "VPN agent TLS authentication failed",
+          "other_refusal",
+        );
       }
       throw new AgentUnavailable("no_response", false);
     }

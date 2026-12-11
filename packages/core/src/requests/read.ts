@@ -25,6 +25,7 @@ import {
 import { asApprovalClass, asApprovals } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { loadRequestOffboarding } from "../offboarding/request-progress";
 import { resolveOnboardingAccountStep } from "../onboarding/status";
 import { getSettings } from "../settings";
 import {
@@ -217,6 +218,11 @@ export async function buildRequestDetail(
     identitySystemCode === undefined
       ? undefined
       : await resolveOnboardingAccountStep(db, request, identitySystemCode);
+  // The steps name accounts and access of the person, which request visibility does not open.
+  const offboarding =
+    request.kind === "offboarding" && caller.isAdmin
+      ? await loadRequestOffboarding(db, request)
+      : undefined;
   const isAuthor = author.id === String(caller.personId);
   const isOpen = request.closed_at === null;
   const hasCardLink = await canOpenCard(settings, caller, request, async () => {
@@ -287,6 +293,7 @@ export async function buildRequestDetail(
       mayArchiveRequest(request, caller) &&
       (await isArchivableRequest(db, request, identitySystemCode)),
     ...(accountStep !== undefined ? { accountStep } : {}),
+    ...(offboarding !== undefined ? { offboarding } : {}),
     canCancel:
       isAuthor &&
       isOpen &&

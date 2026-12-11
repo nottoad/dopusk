@@ -814,7 +814,7 @@ describe("Route access matrix over the contract", () => {
       key: string,
       person: string,
       entitlement: string,
-      opts: { status?: "active" | "failed"; expiresAt?: Date; level?: string } = {},
+      opts: { status?: "active" | "failed" | "revoking"; expiresAt?: Date; level?: string } = {},
     ) => {
       const grant = await db
         .insertInto("access_grant")
@@ -840,6 +840,8 @@ describe("Route access matrix over the contract", () => {
     });
     await addGrant("grantRetry", "retryHolder", "entFail", { status: "failed" });
     await addGrant("grantClose", "closeHolder", "entFail", { status: "failed" });
+    // A revocation without a task: the step the offboarding retry of reqLeft queues.
+    await addGrant("grantLeftRevoking", "left", "entOwn", { status: "revoking" });
     await addGrant("grantLevelHolder", "employee", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelForeign", "other", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelOwned", "other", "entLevelOwned", { level: "developer" });
@@ -1316,6 +1318,7 @@ describe("Route access matrix over the contract", () => {
           },
         ],
       },
+      "requests.offboardingRetry": any(`/api/requests/${id("reqLeft")}/offboarding/retry`),
       "requestItems.cancel": {
         employee: [
           { kind: "mine", path: `/api/request-items/${id("itemEmpItemCancel")}/cancel`, body: {} },

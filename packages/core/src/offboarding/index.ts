@@ -43,4 +43,5 @@ export {
   offboardPerson,
   recalculateOffboardingStatus,
   retryOffboarding,
+  retryRequestOffboarding,
 } from "./service";
