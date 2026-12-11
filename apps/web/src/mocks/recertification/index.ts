@@ -15,8 +15,8 @@ import {
   createSystemSummaryRef,
   MOCK_NOW,
 } from "@dopusk/contract/testing";
-import { getResponse, HttpResponse, http } from "msw";
-import { adminDevHandlers, getDevAdminSettings } from "../adminHandlers";
+import { HttpResponse, http } from "msw";
+import { getDevAdminSettings } from "../adminHandlers";
 import { getMockScenario } from "../controller";
 import { getMockPersonById } from "../people";
 import { getMockActor } from "../sessionHandlers";
@@ -24,12 +24,15 @@ import { getMockActor } from "../sessionHandlers";
 const DEMO_SYSTEMS = new Map<number, { id: number; code: string; name: string; mark: number }>([
   [1, { id: 1, code: "keycloak", name: "Keycloak", mark: 0 }],
   [2, { id: 2, code: "gitlab", name: "GitLab", mark: 1 }],
+  [3, { id: 3, code: "github", name: "GitHub", mark: 3 }],
+  [4, { id: 4, code: "ssh-prod", name: "Production servers", mark: 2 }],
+  [5, { id: 5, code: "sandbox-cluster", name: "Kubernetes Sandbox", mark: 8 }],
+  [6, { id: 6, code: "office-vpn", name: "Office VPN", mark: 6 }],
 ]);
 
-const SYSTEM_ID_BY_CODE = new Map<string, number>([
-  ["keycloak", 1],
-  ["gitlab", 2],
-]);
+const SYSTEM_ID_BY_CODE = new Map<string, number>(
+  Array.from(DEMO_SYSTEMS.values()).map((sys) => [sys.code, sys.id]),
+);
 
 function makeCampaigns(): RecertificationCampaign[] {
   return [
@@ -142,27 +145,6 @@ export function createRecertificationMockHandlers(
   };
 
   return [
-    http.get("*/api/admin/systems", async ({ request }) => {
-      if (getMockScenario() !== "default") return undefined;
-      const response = await getResponse(adminDevHandlers, request.clone());
-      if (!response?.ok) return response;
-      const payload = (await response.json()) as {
-        items?: Array<Record<string, unknown> & { code?: string; id?: number }>;
-      };
-      if (!Array.isArray(payload.items)) return HttpResponse.json(payload);
-      return HttpResponse.json({
-        ...payload,
-        items: payload.items.map((item) => ({
-          ...item,
-          ...(item.id === undefined &&
-          typeof item.code === "string" &&
-          SYSTEM_ID_BY_CODE.has(item.code)
-            ? { id: SYSTEM_ID_BY_CODE.get(item.code) }
-            : {}),
-        })),
-      });
-    }),
-
     http.get("*/api/recertification/campaigns", ({ request }) => {
       if (getMockScenario() !== "default") return undefined;
       if (getMockActor().role !== "admin") return forbiddenAdmin();
