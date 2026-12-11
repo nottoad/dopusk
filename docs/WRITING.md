@@ -375,6 +375,11 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `recertification_peer_approval_required` | A co-owner's access is revoked through a request to another owner or an admin | Recertification (review task) |
 | `agents_disabled` | Agent access is turned off in the settings | Issuing an agent credential (the profile screen follows) |
 | `scope_beyond_role` | A scope goes beyond your role | Issuing an agent credential (the profile screen follows) |
+| `service_identities_disabled` | Service identities are turned off in the settings | Creating a service identity |
+| `service_identity_has_sign_in` | This service identity has a sign-in account and cannot take an owner | Assigning an owner to a service identity |
+| `owner_not_eligible` | Owner must be an active employee or guest | Creating a service identity or assigning its owner |
+| `service_account_missing` | The service identity has no linked account in this system | Submitting an access request for a service identity |
+| `service_identity` | A service identity cannot sign in to the panel | Sign-in denial page (OIDC or GitHub sign-in to an owned service identity) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |
@@ -714,6 +719,8 @@ as plain link labels.
 | сотрудник отключён | person offboarded | Requests, My access | Cancel/revoke reason `offboarding` |
 | не отозвано / не применён | Not revoked / Not applied | Catalog admin, Offboarding | Failure prefixes |
 | служебная учётная запись | service account | Connectors | Connector account in target system |
+| служебная идентичность | service identity | Service identities, People, API | Owned non-human identity (`person.kind = 'service'` with `owner_id`) |
+| токен доступа | access token | Service identities, target systems | Scoped credential issued for a service identity in a target system |
 | аварийный выключатель сверки | reconciliation override | Drift, Settings | `DOPUSK_RECONCILE_CEILING`; banner: `"Reconciliation is limited: …"`. In `observe` and `off`, an expired grant is closed in dopusk only and the system is not written; `off` also disables reconciliation. |
 
 ### Tone Rules

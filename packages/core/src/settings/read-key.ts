@@ -120,3 +120,13 @@ export function readMemberImportApproval(db: SettingsReader) {
 export function readAgentsEnabled(db: SettingsReader) {
   return readSettingKey(db, "agentsEnabled", adminSettingsSchema.shape.agentsEnabled, false);
 }
+
+// Fails closed: an unreadable value keeps service identity creation off.
+export function readServiceIdentitiesEnabled(db: SettingsReader) {
+  return readSettingKey(
+    db,
+    "serviceIdentitiesEnabled",
+    adminSettingsSchema.shape.serviceIdentitiesEnabled,
+    false,
+  );
+}

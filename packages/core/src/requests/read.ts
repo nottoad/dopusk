@@ -359,6 +359,15 @@ export async function canReadRequest(
   if (caller.isAdmin || request.author_id === pid || request.beneficiary_id === pid) {
     return true;
   }
+  const ownedBeneficiary = await db
+    .selectFrom("person")
+    .select("id")
+    .where("id", "=", request.beneficiary_id)
+    .where("owner_id", "=", pid)
+    .executeTakeFirst();
+  if (ownedBeneficiary) {
+    return true;
+  }
   if ((await getSettings(db)).requestVisibility === "all") {
     return true;
   }
@@ -470,11 +479,22 @@ export async function listRequests(
   const restricted =
     (await getSettings(db)).requestVisibility === "participants" && !caller.isAdmin;
   const person = query.person;
+  const ownsFilteredPerson =
+    restricted && person !== undefined && person !== caller.personId
+      ? Boolean(
+          await db
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", String(person))
+            .where("owner_id", "=", pid)
+            .executeTakeFirst(),
+        )
+      : false;
   if (
     restricted &&
     (query.scope === "all" ||
       query.entitlement !== undefined ||
-      (person !== undefined && person !== caller.personId))
+      (person !== undefined && person !== caller.personId && !ownsFilteredPerson))
   ) {
     throw new AppError("forbidden", "Requests are hidden by the request visibility setting", {
       reason: "visibility",
@@ -490,7 +510,17 @@ export async function listRequests(
     .where("request.archived_at", query.archive === "archived" ? "is not" : "is", null);
   if (query.scope !== "all") {
     builder = builder.where((eb) =>
-      eb.or([eb("request.author_id", "=", pid), eb("request.beneficiary_id", "=", pid)]),
+      eb.or([
+        eb("request.author_id", "=", pid),
+        eb("request.beneficiary_id", "=", pid),
+        eb.exists(
+          eb
+            .selectFrom("person")
+            .select("person.id")
+            .whereRef("person.id", "=", "request.beneficiary_id")
+            .where("person.owner_id", "=", pid),
+        ),
+      ]),
     );
   }
   if (person !== undefined) {

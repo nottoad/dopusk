@@ -71,6 +71,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   requestForOthers: "all",
   leadsManagementEnabled: false,
   agentsEnabled: false,
+  serviceIdentitiesEnabled: false,
   autoCancelDays: 14,
   registration: {
     mode: "closed",

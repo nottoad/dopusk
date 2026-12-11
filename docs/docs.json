@@ -129,7 +129,8 @@
               "adr/0012-static-landing-page",
               "adr/0013-oidc-provider-list",
               "adr/0014-oidc-email-trust-and-linking",
-              "adr/0015-account-state"
+              "adr/0015-account-state",
+              "adr/0020-service-identities"
             ]
           },
           {

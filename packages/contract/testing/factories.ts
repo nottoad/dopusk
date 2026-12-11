@@ -71,6 +71,7 @@ import type {
   RevokeAgentCredentialResponse,
   RevokeGrantResponse,
   RevokeSessionsResponse,
+  ServiceIdentity,
   SetupStateResponse,
   SignInMethod,
   SignInMethodsResponse,
@@ -1197,6 +1198,7 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     requestForOthers: "all",
     leadsManagementEnabled: false,
     agentsEnabled: false,
+    serviceIdentitiesEnabled: false,
     autoCancelDays: 14,
     registration: { mode: "domain", allowedDomains: ["example.com"] },
     extensionWindowDays: 14,
@@ -1434,6 +1436,19 @@ export function createRecertificationItem(
     person: createPersonSummary(),
     entitlement: { id: 10, code: "grafana-editor", name: "Grafana Editor" },
     system: { id: 1, ...createSystemSummaryRef() },
+    createdAt: MOCK_NOW,
+    ...overrides,
+  };
+}
+
+export function createServiceIdentity(overrides: Partial<ServiceIdentity> = {}): ServiceIdentity {
+  return {
+    id: 41,
+    login: "ci-deploy",
+    fullName: "CI Deploy Bot",
+    status: "active",
+    owner: createPersonSummary(),
+    purpose: "Automated deployment pipeline",
     createdAt: MOCK_NOW,
     ...overrides,
   };

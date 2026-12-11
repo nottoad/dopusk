@@ -118,6 +118,24 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "me.serviceIdentities": {
+    method: "GET",
+    path: "/api/me/service-identities",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.createServiceIdentity": {
+    method: "POST",
+    path: "/api/me/service-identities",
+    access: "authenticated",
+    caller: "all",
+  },
+  "me.retireServiceIdentity": {
+    method: "POST",
+    path: "/api/me/service-identities/:id/retire",
+    access: "authenticated",
+    caller: "all",
+  },
   "tasks.get": {
     method: "GET",
     path: "/api/tasks/:id",
@@ -588,6 +606,24 @@ export const ROUTES = {
   "adminAgentCredentials.revoke": {
     method: "DELETE",
     path: "/api/admin/agent-credentials/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminServiceIdentities.list": {
+    method: "GET",
+    path: "/api/admin/service-identities",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminServiceIdentities.setOwner": {
+    method: "PUT",
+    path: "/api/admin/service-identities/:id/owner",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminServiceIdentities.retire": {
+    method: "POST",
+    path: "/api/admin/service-identities/:id/retire",
     access: "admin",
     caller: "admin",
   },

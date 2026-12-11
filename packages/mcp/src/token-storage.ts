@@ -52,6 +52,7 @@ export function createPgAgentCredentials(
           person_id: String(credential.personId),
           auth_user_id: credential.authUserId,
           token_hash: credential.digest,
+          label: credential.label ?? null,
           scopes: [...credential.scopes],
           created_at: credential.createdAt,
           expires_at: credential.expiresAt,

@@ -55,6 +55,7 @@ export interface AgentToken {
   created_at: Timestamp;
   expires_at: Timestamp;
   id: string;
+  label: string | null;
   person_id: Int8;
   revoked_at: Timestamp | null;
   scopes: string[];
@@ -317,6 +318,8 @@ export interface Person {
   kind: Generated<string>;
   login: string;
   merged_into: Int8 | null;
+  owner_id: Int8 | null;
+  purpose: string | null;
   status: Generated<string>;
   team: string | null;
   title: string | null;

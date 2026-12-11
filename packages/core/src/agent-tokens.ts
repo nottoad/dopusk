@@ -61,7 +61,12 @@ interface CredentialOwnerFilter {
 export interface AgentCredentialStore {
   insert: (
     trx: Transaction<DB>,
-    credential: AgentCredential & { authUserId: string; digest: string; createdAt: Date },
+    credential: AgentCredential & {
+      authUserId: string;
+      digest: string;
+      createdAt: Date;
+      label?: string | null;
+    },
   ) => Promise<void>;
   // Resolves to null when no active credential matches, including one that is already revoked.
   revoke: (
@@ -206,6 +211,7 @@ export async function issueAgentCredential(
       }
 
       const id = crypto.randomUUID();
+      const label = parsed.data.label;
       const expiresAt = new Date(now.getTime() + parsed.data.ttlDays * DAY_MS);
       await options.store.insert(ctx.trx, {
         id,
@@ -215,6 +221,7 @@ export async function issueAgentCredential(
         scopes,
         createdAt: now,
         expiresAt,
+        label: label ?? null,
       });
       const audit = await ctx.audit({
         action: AUDIT_ACTION.AGENT_CREDENTIAL_ISSUED,
@@ -222,6 +229,7 @@ export async function issueAgentCredential(
         details: {
           credentialId: id,
           personId: issuer.personId,
+          ...(label !== undefined ? { label } : {}),
           scopes,
           expiresAt: expiresAt.toISOString(),
         },
@@ -230,6 +238,7 @@ export async function issueAgentCredential(
         result: {
           credential: {
             id,
+            ...(label !== undefined ? { label } : {}),
             scopes,
             createdAt: now.toISOString(),
             expiresAt: expiresAt.toISOString(),
@@ -244,6 +253,7 @@ export async function issueAgentCredential(
 
 interface CredentialRow {
   id: string;
+  label: string | null;
   scopes: string[];
   created_at: Date;
   expires_at: Date;
@@ -253,6 +263,7 @@ interface CredentialRow {
 function toAgentCredential(row: CredentialRow) {
   return {
     id: row.id,
+    ...(row.label !== null ? { label: row.label } : {}),
     scopes: AGENT_SCOPES.filter((scope) => row.scopes.includes(scope)),
     createdAt: row.created_at.toISOString(),
     expiresAt: row.expires_at.toISOString(),
@@ -267,7 +278,7 @@ export async function listMyAgentCredentials(
   const owner = requireUser(actor);
   const rows = await db
     .selectFrom("agent_token")
-    .select(["id", "scopes", "created_at", "expires_at", "revoked_at"])
+    .select(["id", "label", "scopes", "created_at", "expires_at", "revoked_at"])
     .where("person_id", "=", String(owner.personId))
     .orderBy("created_at", "desc")
     .orderBy("id", "desc")
@@ -325,6 +336,7 @@ export async function listAdminAgentCredentials(
     .innerJoin("person", "person.id", "agent_token.person_id")
     .select([
       "agent_token.id",
+      "agent_token.label",
       "agent_token.scopes",
       "agent_token.created_at",
       "agent_token.expires_at",

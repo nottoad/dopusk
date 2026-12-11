@@ -322,6 +322,23 @@ import {
   requestsListResponseSchema,
 } from "./schemas/requests";
 import {
+  type AdminServiceIdentitiesListQuery,
+  type AdminServiceIdentitiesListResponse,
+  adminServiceIdentitiesListQuerySchema,
+  adminServiceIdentitiesListResponseSchema,
+  type CreateServiceIdentityBody,
+  createServiceIdentityBodySchema,
+  type MyServiceIdentitiesResponse,
+  myServiceIdentitiesResponseSchema,
+  type RetireServiceIdentityBody,
+  retireServiceIdentityBodySchema,
+  type ServiceIdentity,
+  type SetServiceIdentityOwnerBody,
+  serviceIdentityParamsSchema,
+  serviceIdentitySchema,
+  setServiceIdentityOwnerBodySchema,
+} from "./schemas/service-identities";
+import {
   type AdminSettingsResponse,
   adminSettingsResponseSchema,
   type EffectiveSettingsResponse,
@@ -429,6 +446,15 @@ export interface ContractHandlers {
   "me.revokeAgentCredential": RouteHandler<
     HandlerBaseContext & { params: { id: string } },
     RevokeAgentCredentialResponse
+  >;
+  "me.serviceIdentities": RouteHandler<HandlerBaseContext, MyServiceIdentitiesResponse>;
+  "me.createServiceIdentity": RouteHandler<
+    HandlerBaseContext & { body: CreateServiceIdentityBody },
+    ServiceIdentity
+  >;
+  "me.retireServiceIdentity": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: RetireServiceIdentityBody },
+    RequestDetail
   >;
   "tasks.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskResponse>;
   "ssh.create": RouteHandler<
@@ -704,6 +730,18 @@ export interface ContractHandlers {
   "adminAgentCredentials.revoke": RouteHandler<
     HandlerBaseContext & { params: { id: string } },
     RevokeAgentCredentialResponse
+  >;
+  "adminServiceIdentities.list": RouteHandler<
+    HandlerBaseContext & { query: AdminServiceIdentitiesListQuery },
+    AdminServiceIdentitiesListResponse
+  >;
+  "adminServiceIdentities.setOwner": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: SetServiceIdentityOwnerBody },
+    ServiceIdentity
+  >;
+  "adminServiceIdentities.retire": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: RetireServiceIdentityBody },
+    RequestDetail
   >;
   "adminUsers.list": RouteHandler<
     HandlerBaseContext & { query: AdminUsersListQuery },
@@ -997,6 +1035,33 @@ function registerRoutes(
       {
         params: agentCredentialParamsSchema,
         response: withErrors(200, revokeAgentCredentialResponseSchema),
+      },
+    )
+    .get(
+      "/me/service-identities",
+      ({ request, headers }) => getHandler("me.serviceIdentities")({ request, headers }),
+      { response: withErrors(200, myServiceIdentitiesResponseSchema) },
+    )
+    .post(
+      "/me/service-identities",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("me.createServiceIdentity")({ request, headers, body })),
+      {
+        body: createServiceIdentityBodySchema,
+        response: withErrors(201, serviceIdentitySchema),
+      },
+    )
+    .post(
+      "/me/service-identities/:id/retire",
+      async ({ request, headers, params, body, status }) =>
+        status(
+          201,
+          await getHandler("me.retireServiceIdentity")({ request, headers, params, body }),
+        ),
+      {
+        params: serviceIdentityParamsSchema,
+        body: retireServiceIdentityBodySchema,
+        response: withErrors(201, requestDetailSchema),
       },
     )
     .get(
@@ -1688,6 +1753,38 @@ function registerRoutes(
       {
         params: agentCredentialParamsSchema,
         response: withErrors(200, revokeAgentCredentialResponseSchema),
+      },
+    )
+    .get(
+      "/admin/service-identities",
+      ({ request, headers, query }) =>
+        getHandler("adminServiceIdentities.list")({ request, headers, query }),
+      {
+        query: adminServiceIdentitiesListQuerySchema,
+        response: withErrors(200, adminServiceIdentitiesListResponseSchema),
+      },
+    )
+    .put(
+      "/admin/service-identities/:id/owner",
+      ({ request, headers, params, body }) =>
+        getHandler("adminServiceIdentities.setOwner")({ request, headers, params, body }),
+      {
+        params: serviceIdentityParamsSchema,
+        body: setServiceIdentityOwnerBodySchema,
+        response: withErrors(200, serviceIdentitySchema),
+      },
+    )
+    .post(
+      "/admin/service-identities/:id/retire",
+      async ({ request, headers, params, body, status }) =>
+        status(
+          201,
+          await getHandler("adminServiceIdentities.retire")({ request, headers, params, body }),
+        ),
+      {
+        params: serviceIdentityParamsSchema,
+        body: retireServiceIdentityBodySchema,
+        response: withErrors(201, requestDetailSchema),
       },
     )
     .get(

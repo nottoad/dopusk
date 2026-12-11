@@ -50,7 +50,8 @@ type SignInRejectionCode =
   | "registration_closed"
   | "domain_not_allowed"
   | "account_not_linked"
-  | "membership_required";
+  | "membership_required"
+  | "service_identity";
 
 export type SignInMatchStep =
   | "auth_account"
@@ -277,6 +278,8 @@ async function findPersonByIdentityExternalAccount(
     .leftJoin("auth_user", "auth_user.person_id", "external_account.person_id")
     .select([
       "external_account.person_id as person_id",
+      "person.kind as person_kind",
+      "person.owner_id as person_owner_id",
       "person.status as person_status",
       "auth_user.id as auth_user_id",
     ])
@@ -358,6 +361,8 @@ export async function evaluateOidcSignIn(
         "auth_user.banned",
         "auth_user.ban_expires",
         "auth_user.person_id",
+        "person.kind as person_kind",
+        "person.owner_id as person_owner_id",
         "person.status as person_status",
       ])
       .where("auth_user.id", "=", params.userId)
@@ -365,6 +370,9 @@ export async function evaluateOidcSignIn(
 
     if (!row) {
       return { allowed: false, reason: "account_not_linked" };
+    }
+    if (row.person_kind === "service" && row.person_owner_id !== null) {
+      return { allowed: false, reason: "service_identity" };
     }
     if (isUserBanned(row.banned, row.ban_expires, params.clock.now())) {
       return { allowed: false, reason: "sign_in_blocked" };
@@ -404,6 +412,8 @@ export async function evaluateOidcSignIn(
         "auth_user.banned",
         "auth_user.ban_expires",
         "auth_user.person_id",
+        "person.kind as person_kind",
+        "person.owner_id as person_owner_id",
         "person.status as person_status",
       ])
       .where("auth_user.id", "=", params.userId)
@@ -411,6 +421,9 @@ export async function evaluateOidcSignIn(
 
     if (!row || isUserBanned(row.banned, row.ban_expires, params.clock.now())) {
       return { allowed: false, reason: "sign_in_blocked" };
+    }
+    if (row.person_kind === "service" && row.person_owner_id !== null) {
+      return { allowed: false, reason: "service_identity" };
     }
     if (row.person_status === "disabled") {
       return { allowed: false, reason: "person_disabled" };
@@ -427,6 +440,9 @@ export async function evaluateOidcSignIn(
   if (sub && params.identitySystem) {
     const extMatch = await findPersonByIdentityExternalAccount(db, params.identitySystem, sub);
     if (extMatch?.person_id) {
+      if (extMatch.person_kind === "service" && extMatch.person_owner_id !== null) {
+        return { allowed: false, reason: "service_identity" };
+      }
       if (extMatch.person_status === "disabled") {
         return { allowed: false, reason: "person_disabled" };
       }
@@ -514,7 +530,11 @@ export async function resolvePersonForNewAuthUser(
   const sub = params.sub?.trim() || null;
   if (sub && params.identitySystem) {
     const extMatch = await findPersonByIdentityExternalAccount(db, params.identitySystem, sub);
-    if (extMatch?.person_id && !extMatch.auth_user_id) {
+    if (
+      extMatch?.person_id &&
+      !extMatch.auth_user_id &&
+      !(extMatch.person_kind === "service" && extMatch.person_owner_id !== null)
+    ) {
       return extMatch.person_id;
     }
   }

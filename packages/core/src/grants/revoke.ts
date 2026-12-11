@@ -109,17 +109,14 @@ async function revokeGrantOnce(
           .executeTakeFirstOrThrow(),
         trx
           .selectFrom("person")
-          .select(["id", "login", "full_name"])
+          .select(["id", "login", "full_name", "owner_id"])
           .where("id", "=", grant.person_id)
           .executeTakeFirstOrThrow(),
       ]);
 
-      const { isHolder, managesAccess, peerApproval } = await grantChangeAuthority(
-        trx,
-        actor,
-        grant,
-        entitlement.system_id,
-      );
+      const authority = await grantChangeAuthority(trx, actor, grant, entitlement.system_id);
+      const isHolder = authority.isHolder || person.owner_id === String(actor.personId);
+      const { managesAccess, peerApproval } = authority;
 
       if (!managesAccess && !isHolder) {
         throw new AppError("forbidden", "You do not have permission to revoke this grant", {

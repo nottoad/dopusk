@@ -356,4 +356,11 @@ export const reason = {
     "A co-owner's access is revoked through a request to another owner or an admin",
   "reason.auth.agents_disabled": "Agent access is turned off in the settings",
   "reason.auth.scope_beyond_role": "A scope goes beyond your role",
+  "reason.auth.service_identities_disabled": "Service identities are turned off in the settings",
+  "reason.auth.service_identity_has_sign_in":
+    "This service identity has a sign-in account and cannot take an owner",
+  "reason.auth.owner_not_eligible": "Owner must be an active employee or guest",
+  "reason.auth.service_account_missing":
+    "The service identity has no linked account in this system",
+  "reason.auth.service_identity": "A service identity cannot sign in to the panel",
 } as const;

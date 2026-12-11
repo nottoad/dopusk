@@ -36,7 +36,7 @@ import {
 import { resolveRequestedLevel } from "../catalog/levels";
 import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
-import { findSystemConnection } from "../connector-schemas";
+import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
 import type { OutboxService, WorkerScheduleRegistration } from "../outbox";
 import { getEffectiveSettings, getSettings } from "../settings";
@@ -102,12 +102,79 @@ function mayKnowRecipientState(
   settings: AdminSettings,
   caller: Caller,
   beneficiaryId: string,
+  beneficiaryOwnerId: string | null,
 ): boolean {
   return (
     beneficiaryId === String(caller.personId) ||
+    beneficiaryOwnerId === String(caller.personId) ||
     caller.isAdmin ||
     (settings.accessVisibility === "all" && settings.requestVisibility === "all")
   );
+}
+
+async function assertServiceIdentityAccounts(
+  trx: Transaction<DB>,
+  beneficiaryId: string,
+  items: readonly CreateRequestItemInput[],
+  systems: readonly AppConfig["systems"][number][] | undefined,
+): Promise<void> {
+  const uniqueEntitlementIds = [...new Set(items.map((item) => String(item.entitlementId)))];
+  if (uniqueEntitlementIds.length === 0) {
+    return;
+  }
+
+  const entRows = await trx
+    .selectFrom("entitlement")
+    .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+    .select([
+      "entitlement.id",
+      "entitlement.system_id",
+      "target_system.connector_type",
+      "target_system.code as system_code",
+    ])
+    .where("entitlement.id", "in", uniqueEntitlementIds)
+    .execute();
+  const byEntId = new Map(entRows.map((row) => [row.id, row]));
+
+  const systemIds = [...new Set(entRows.map((row) => row.system_id))];
+  const accounts =
+    systemIds.length === 0
+      ? []
+      : await trx
+          .selectFrom("external_account")
+          .select("system_id")
+          .where("person_id", "=", beneficiaryId)
+          .where("system_id", "in", systemIds)
+          .where("disabled_at", "is", null)
+          .execute();
+  const linkedSystemIds = new Set(accounts.map((row) => row.system_id));
+
+  const missing: Array<{ index: number; entitlementId: number }> = [];
+  for (const [index, item] of items.entries()) {
+    const ent = byEntId.get(String(item.entitlementId));
+    if (!ent) {
+      continue;
+    }
+    const connection = findSystemConnection(systems, ent.system_code, ent.connector_type);
+    const schema = getConnectorSchema(ent.connector_type, connection);
+    const isDerived = schema?.accountDirectory === "derived";
+    const supportsCredentials =
+      (schema?.capabilities as readonly string[] | undefined)?.includes("credentials") === true;
+    if (isDerived || (!supportsCredentials && !linkedSystemIds.has(ent.system_id))) {
+      missing.push({ index, entitlementId: Number(ent.id) });
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new AppError("conflict", "The service identity has no linked account in this system", {
+      reason: "service_account_missing",
+      issues: missing.map((entry) => ({
+        path: `items.${entry.index}.entitlementId`,
+        message: "service_account_missing",
+      })),
+      items: missing,
+    });
+  }
 }
 
 function auditOptions(options: RequestOptions) {
@@ -194,7 +261,18 @@ export async function createRequest(
       const now = clock.now();
       const settings = await getSettings(trx);
       const beneficiaryId = String(input.beneficiaryId ?? principal.personId);
-      if (beneficiaryId !== String(principal.personId)) {
+      const beneficiaryPreview =
+        beneficiaryId !== String(principal.personId)
+          ? await trx
+              .selectFrom("person")
+              .select(["id", "kind", "status", "owner_id"])
+              .where("id", "=", beneficiaryId)
+              .executeTakeFirst()
+          : undefined;
+      const isOwnServiceIdentityPreview =
+        beneficiaryPreview?.kind === "service" &&
+        beneficiaryPreview.owner_id === String(principal.personId);
+      if (beneficiaryId !== String(principal.personId) && !isOwnServiceIdentityPreview) {
         // Both refusals precede the recipient lock and every conflict check. While requests are
         // visible only to participants, a refusal would reveal whether the recipient has a pending
         // item; admins read every request in that mode, so they may still request for others.
@@ -209,11 +287,24 @@ export async function createRequest(
           });
         }
       }
+      if (
+        beneficiaryPreview?.status === "active" &&
+        beneficiaryPreview.kind === "service" &&
+        beneficiaryPreview.owner_id !== null
+      ) {
+        // Reject missing service accounts and derived-account systems before acquiring row locks.
+        await assertServiceIdentityAccounts(
+          trx,
+          beneficiaryId,
+          input.items,
+          options.config?.systems,
+        );
+      }
       // The recipient row lock serializes request creation for one recipient, so two
       // concurrent submissions cannot both pass the pending-item check below.
       const beneficiary = await trx
         .selectFrom("person")
-        .select(PERSON_COLUMNS)
+        .select([...PERSON_COLUMNS, "owner_id"])
         .where("id", "=", beneficiaryId)
         .forUpdate()
         .executeTakeFirst();
@@ -226,6 +317,32 @@ export async function createRequest(
             },
           ],
         });
+      }
+      const isOwnServiceIdentity =
+        beneficiary.kind === "service" && beneficiary.owner_id === String(principal.personId);
+      if (
+        beneficiaryId !== String(principal.personId) &&
+        !isOwnServiceIdentity &&
+        isOwnServiceIdentityPreview
+      ) {
+        if (settings.requestVisibility === "participants" && !caller.isAdmin) {
+          throw new AppError("forbidden", "Requesting for another person is closed", {
+            reason: "request_for_others_closed",
+          });
+        }
+        if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
+          throw new AppError("forbidden", "Requesting for another person is not allowed", {
+            reason: "request_for_others_off",
+          });
+        }
+      }
+      if (beneficiary.kind === "service" && beneficiary.owner_id !== null) {
+        await assertServiceIdentityAccounts(
+          trx,
+          beneficiaryId,
+          input.items,
+          options.config?.systems,
+        );
       }
 
       // Entitlement rows are locked in id order: a concurrent retirement either completes
@@ -382,7 +499,7 @@ export async function createRequest(
       }
       if (conflicts.length > 0) {
         // One answer for any conflict, so neither its kind, its item nor an identifier leaks.
-        if (!mayKnowRecipientState(settings, caller, beneficiaryId)) {
+        if (!mayKnowRecipientState(settings, caller, beneficiaryId, beneficiary.owner_id)) {
           throw new AppError("conflict", "The request cannot be sent for this person", {
             reason: "request_unavailable",
           });

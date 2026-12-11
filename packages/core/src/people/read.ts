@@ -908,17 +908,24 @@ export async function getPersonCard(
   }
 
   const isSelf = caller.personId !== null && caller.personId === Number(person.id);
+  const isServiceOwner = caller.personId !== null && person.owner_id === String(caller.personId);
+  const isSelfOrServiceOwner = isSelf || isServiceOwner;
   const isAdmin = caller.isAdmin;
   const settings = await getSettings(db);
 
   const callerIsOwner =
-    !isSelf && !isAdmin && settings.accessVisibility === "owners_admins" && caller.personId !== null
+    !isSelfOrServiceOwner &&
+    !isAdmin &&
+    settings.accessVisibility === "owners_admins" &&
+    caller.personId !== null
       ? await isResourceOwner(db, caller.personId)
       : false;
 
-  const accessVisible = isSelf || isAdmin || settings.accessVisibility === "all" || callerIsOwner;
-  const historyInFull = isSelf || isAdmin || settings.requestVisibility === "all";
-  const ownerScopePersonId = !isSelf && !isAdmin && callerIsOwner ? caller.personId : null;
+  const accessVisible =
+    isSelfOrServiceOwner || isAdmin || settings.accessVisibility === "all" || callerIsOwner;
+  const historyInFull = isSelfOrServiceOwner || isAdmin || settings.requestVisibility === "all";
+  const ownerScopePersonId =
+    !isSelfOrServiceOwner && !isAdmin && callerIsOwner ? caller.personId : null;
 
   const [
     owns,

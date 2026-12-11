@@ -27,6 +27,7 @@ export type GrantsMineQuery = z.infer<typeof grantsMineQuerySchema>;
 
 const myGrantSchema = z.object({
   id: positiveIdSchema,
+  holder: personSummarySchema.optional(),
   entitlement: z.object({
     id: positiveIdSchema,
     code: z.string().min(1),
