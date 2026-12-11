@@ -128,7 +128,9 @@ function defaultSupportsAccountCreation(connector: Connector): boolean {
   );
 }
 
-function toConnectorErrorReason(error: OutboxFailureInfo): ConnectorErrorReason {
+function toConnectorErrorReason(
+  error: Pick<OutboxFailureInfo, "kind" | "code">,
+): ConnectorErrorReason {
   if (error.code !== undefined && CONNECTOR_ERROR_REASON_SET.has(error.code)) {
     return error.code as ConnectorErrorReason;
   }
@@ -314,15 +316,25 @@ async function withdrawChangingGrant(
   return withdrawBeforeGranting(trx, target, reason, { ...options, outbox: deps.outbox });
 }
 
+type EnsureAccountOutcome =
+  | "enqueued"
+  | "account_created"
+  | "person_disabled"
+  // The account task this sync waited for was refused for good; a later sync task is a new attempt.
+  | { refused: ConnectorErrorReason };
+
 // Holds no grant lock, so it may wait for the person row: an in-flight ensure_account keeps that
 // row from its first statement until its account commits, and the read after the lock sees that
 // commit. The idempotency key deduplicates only queued jobs, so a finished one needs that read.
+// The sign-in account stays requested for an administrator's retry; for any other system a refusal
+// ends the sync here, so no retry calls user creation on a system that already said no.
 async function enqueueEnsureAccount(
   ctx: OutboxHandlerContext,
   task: OutboxTaskFor<"sync_grant">,
   outbox: OutboxService,
   target: MissingAccount["missingAccount"],
-): Promise<"enqueued" | "account_created" | "person_disabled"> {
+  identitySystem: string | undefined,
+): Promise<EnsureAccountOutcome> {
   return ctx.db.transaction().execute(async (trx) => {
     const person = await trx
       .selectFrom("person")
@@ -341,6 +353,31 @@ async function enqueueEnsureAccount(
       .executeTakeFirst();
     if (account) {
       return "account_created";
+    }
+    if (target.systemCode !== identitySystem) {
+      const newest = await trx
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("operation", "=", "ensure_account")
+        .where("person_id", "=", target.personId)
+        .where("system_id", "=", target.systemId)
+        .where("id", ">", task.id)
+        .orderBy("id", "desc")
+        .limit(1)
+        .executeTakeFirst();
+      if (
+        newest?.status === "failed" &&
+        isPlainObject(newest.result) &&
+        newest.result.kind === "permanent"
+      ) {
+        const { code } = newest.result;
+        return {
+          refused: toConnectorErrorReason({
+            kind: "permanent",
+            code: typeof code === "string" ? code : undefined,
+          }),
+        };
+      }
     }
     await outbox.enqueue(trx, {
       operation: "ensure_account",
@@ -871,8 +908,23 @@ export async function executeSyncGrant(
 
   if ("missingAccount" in result) {
     const target = result.missingAccount;
-    const outcome = await enqueueEnsureAccount(ctx, task, deps.outbox, target);
+    const outcome = await enqueueEnsureAccount(
+      ctx,
+      task,
+      deps.outbox,
+      target,
+      deps.reconcileConfig.auth?.identitySystem,
+    );
     const missing = `No external account for person ${target.personId} in system "${target.systemCode}"`;
+    if (typeof outcome === "object") {
+      throw new TaskError(
+        "permanent",
+        `${missing}; account creation was refused: ${outcome.refused}`,
+        {
+          code: outcome.refused,
+        },
+      );
+    }
     const message =
       outcome === "enqueued"
         ? `${missing}; ensure_account enqueued`
@@ -898,9 +950,12 @@ export async function executeSyncGrant(
   return result;
 }
 
+// An account task that refused creation for good stands in for the sync tasks that waited for it.
+type FailedSyncTask = Pick<OutboxTaskFor<"sync_grant">, "id" | "grantId" | "idempotencyKey">;
+
 export async function failSyncGrant(
   trx: Transaction<DB>,
-  task: OutboxTaskFor<"sync_grant">,
+  task: FailedSyncTask,
   error: OutboxFailureInfo,
   deps: SyncGrantFailureDeps,
   ctx: { clock: Clock },
@@ -1135,4 +1190,70 @@ export async function failSyncGrant(
     },
     { clock: ctx.clock, secretValues },
   );
+}
+
+// The counterpart of the onboarding failure for any other system: a refused account creation ends
+// the pending grants that waited for it with its reason, as their own last attempt would have.
+export async function failGrantsAwaitingAccount(
+  trx: Transaction<DB>,
+  task: OutboxTaskFor<"ensure_account">,
+  error: OutboxFailureInfo,
+  deps: SyncGrantFailureDeps & { identitySystem?: string },
+  ctx: { clock: Clock },
+): Promise<void> {
+  if (error.kind !== "permanent") {
+    return;
+  }
+  const system = await trx
+    .selectFrom("target_system")
+    .select("code")
+    .where("id", "=", task.systemId)
+    .executeTakeFirst();
+  if (!system || system.code === deps.identitySystem) {
+    return;
+  }
+
+  // A newer account task is a new attempt; a linked account ends the wait.
+  const [newerTask, account] = await Promise.all([
+    trx
+      .selectFrom("outbox_task")
+      .select("id")
+      .where("operation", "=", "ensure_account")
+      .where("person_id", "=", task.personId)
+      .where("system_id", "=", task.systemId)
+      .where("id", ">", task.id)
+      .limit(1)
+      .executeTakeFirst(),
+    trx
+      .selectFrom("external_account")
+      .select("id")
+      .where("system_id", "=", task.systemId)
+      .where("person_id", "=", task.personId)
+      .executeTakeFirst(),
+  ]);
+  if (newerTask || account) {
+    return;
+  }
+
+  // Only grants still waiting to be granted: an expired one follows the expiry rules in its own sync.
+  const grants = await trx
+    .selectFrom("access_grant")
+    .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+    .select("access_grant.id")
+    .where("entitlement.system_id", "=", task.systemId)
+    .where("access_grant.person_id", "=", task.personId)
+    .where("access_grant.status", "=", "pending")
+    .where((eb) => eb.or([eb("expires_at", "is", null), eb("expires_at", ">", ctx.clock.now())]))
+    .orderBy("access_grant.id", "asc")
+    .forUpdate("access_grant")
+    .execute();
+  for (const grant of grants) {
+    await failSyncGrant(
+      trx,
+      { id: task.id, grantId: grant.id, idempotencyKey: task.idempotencyKey },
+      error,
+      deps,
+      ctx,
+    );
+  }
 }

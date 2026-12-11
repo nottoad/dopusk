@@ -1,6 +1,7 @@
 import type { AppConfig } from "@dopusk/config";
 import {
   type Clock,
+  failGrantsAwaitingAccount,
   handleOnboardingEnsureAccountFailure,
   handleOnboardingEnsureAccountSuccess,
   type OutboxFailureInfo,
@@ -61,6 +62,31 @@ async function onOnboardingEnsureAccountSuccess(
   await handleOnboardingEnsureAccountSuccess(trx, task, { config: deps.config }, ctx);
 }
 
+async function onWaitingGrantsFailure(
+  trx: DbTransaction,
+  task: OutboxTaskFor<"ensure_account">,
+  error: OutboxFailureInfo,
+  deps: OnboardingHandlerDeps,
+  ctx: { clock: Clock },
+): Promise<void> {
+  const notifier = createNotifier({
+    boss: deps.boss,
+    config: deps.config,
+    outboxConfig: deps.config.outbox,
+  });
+  await failGrantsAwaitingAccount(
+    trx,
+    task,
+    error,
+    {
+      identitySystem: deps.config.auth.identitySystem,
+      notify: (t, event) => notifier.notify(t, event),
+      secretValues: deps.secretValues,
+    },
+    ctx,
+  );
+}
+
 export function registerOnboardingAccountHandlers(
   registry: OutboxRegistry,
   accountDeps: AccountHandlerDeps,
@@ -98,6 +124,7 @@ export function registerOnboardingAccountHandlers(
           await ensureReg.onFailure(trx, task, error, ctx);
         }
         await onOnboardingEnsureAccountFailure(trx, task, error, onboardingDeps, ctx);
+        await onWaitingGrantsFailure(trx, task, error, onboardingDeps, ctx);
       },
     });
   }

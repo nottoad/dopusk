@@ -157,6 +157,7 @@ export {
   type ExpiryRunResult,
   executeSyncGrant,
   expireGrants,
+  failGrantsAwaitingAccount,
   failSyncGrant,
   type GrantMutationOptions,
   listMyGrants,

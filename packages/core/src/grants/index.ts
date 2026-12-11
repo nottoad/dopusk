@@ -14,6 +14,7 @@ export {
 } from "./service";
 export {
   executeSyncGrant,
+  failGrantsAwaitingAccount,
   failSyncGrant,
   type SyncGrantDeps,
 } from "./sync";
