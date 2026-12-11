@@ -1661,6 +1661,56 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     return { result: "changed" };
   }
 
+  // The attribute holds the Keycloak user ID, which the SAML client sends as the federation NameID.
+  async ensureFederationNameId(account: ConnectorAccount): Promise<MutationResult> {
+    if (!account.externalId || account.externalId.trim() === "") {
+      throw new ConnectorError("permanent", "account_missing", "Keycloak user ID is required");
+    }
+    const attrName = this.personAttributes.federationNameId;
+    if (!attrName) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "Keycloak connection has no personAttributes.federationNameId, the name of the attribute that holds the federation NameID",
+      );
+    }
+
+    const user = await this.realmRequestJson<KeycloakUserRep>(
+      `/users/${encodeURIComponent(account.externalId)}`,
+      { method: "GET", notFoundReason: "account_missing" },
+    );
+    const current = user.attributes?.[attrName];
+    if (Array.isArray(current) && current.length === 1 && current[0] === account.externalId) {
+      return { result: "already" };
+    }
+
+    // A protected account gets the attribute from an administrator, once.
+    const setByHand = "set the federation NameID attribute by hand";
+    this.assertNotProtected(
+      [account.externalId, account.login],
+      account.login ?? account.externalId,
+      setByHand,
+    );
+    this.assertNotProtected([user.id, user.username, user.email], user.username, setByHand);
+    await this.assertNotPrivileged(user, setByHand);
+
+    // Keycloak takes the attribute map as the whole set and deletes what it omits, and it takes username, email and
+    // the names only from the top-level fields: absent, the email and the names are emptied. The other fields stay
+    // out: an echoed `enabled` would also end a temporary lockout.
+    await this.realmRequestVoid(`/users/${encodeURIComponent(user.id)}`, {
+      method: "PUT",
+      body: {
+        username: user.username,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        attributes: { ...user.attributes, [attrName]: [account.externalId] },
+      },
+      notFoundReason: "account_missing",
+    });
+    return { result: "changed" };
+  }
+
   async ensureEntitlement(ref: KeycloakExternalRef): Promise<MutationResult> {
     const validated = this.validateEntitlementRef(ref);
     const desired = await this.resolveDesiredRoles(validated);
@@ -1980,17 +2030,18 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
   private assertNotProtected(
     identifiers: readonly (string | undefined)[],
     accountLabel: string,
+    hint?: string,
   ): void {
     if (this.isProtectedAccount(identifiers)) {
       throw new ConnectorError(
         "permanent",
         "protected_account",
-        `Keycloak account "${accountLabel}" is protected`,
+        `Keycloak account "${accountLabel}" is protected${hint ? `; ${hint}` : ""}`,
       );
     }
   }
 
-  private async assertNotPrivileged(user: KeycloakUserRep): Promise<void> {
+  private async assertNotPrivileged(user: KeycloakUserRep, hint?: string): Promise<void> {
     const clients = await this.realmRequestJson<KeycloakClientRep[]>(
       "/clients?clientId=realm-management",
       { method: "GET" },
@@ -2016,7 +2067,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       throw new ConnectorError(
         "permanent",
         "protected_account",
-        `Keycloak account "${user.username}" is protected`,
+        `Keycloak account "${user.username}" is protected${hint ? `; ${hint}` : ""}`,
       );
     }
   }
