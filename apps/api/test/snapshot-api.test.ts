@@ -538,6 +538,39 @@ describe("Snapshot and task HTTP API (/api/tasks/:id, /api/admin/systems*)", () 
     expect(errorEnvelopeSchema.parse(unknownObjects.body).code).toBe("not_found");
   }, 60_000);
 
+  it("never returns the IAM subject ID of a snapshot account", async () => {
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "account",
+          externalId: "kc-iam-1",
+          name: "iam.one",
+          attrs: { login: "iam.one", yandexIamSubjectId: "SubjectNeverReturned" },
+        },
+        {
+          kind: "account",
+          externalId: "kc-iam-2",
+          name: "iam.two",
+          attrs: { login: "iam.two", yandexIamSubjectIdAmbiguous: true },
+        },
+      ],
+      membersByGroup: new Map(),
+      clock,
+    });
+
+    for (const query of ["", "?kind=account"]) {
+      const res = await call("GET", `/api/admin/systems/keycloak/objects${query}`, "admin");
+      expect(res.status).toBe(200);
+      expect(systemObjectsResponseSchema.parse(res.body).items.map((item) => item.attrs)).toEqual([
+        { login: "iam.one" },
+        { login: "iam.two" },
+      ]);
+    }
+  });
+
   it("enforces requester/admin access on GET /api/tasks/:id and validates task id", async () => {
     const userTask = await db
       .insertInto("outbox_task")

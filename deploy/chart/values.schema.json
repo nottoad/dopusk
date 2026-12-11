@@ -1215,7 +1215,8 @@
           "additionalProperties": false,
           "properties": {
             "title": { "type": "string", "minLength": 1 },
-            "team": { "type": "string", "minLength": 1 }
+            "team": { "type": "string", "minLength": 1 },
+            "yandexIamSubjectId": { "type": "string", "minLength": 1 }
           }
         },
         "import": { "$ref": "#/definitions/connectionImport" },

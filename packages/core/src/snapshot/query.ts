@@ -1,5 +1,9 @@
 import { type AppConfig, getEffectiveSystemCeiling } from "@dopusk/config";
 import {
+  IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY,
+  IAM_SUBJECT_ID_SNAPSHOT_KEY,
+} from "@dopusk/connector-keycloak/schema";
+import {
   type AdminSystemSummary,
   type AdminSystemsListResponse,
   type ConnectionCheckWarning,
@@ -261,7 +265,12 @@ export async function listSnapshotObjects(
   const systemConfig = config?.systems.find((entry) => entry.code === system.code);
 
   const items: SnapshotObject[] = pageRows.map((row) => {
-    const attrs = isPlainRecord(row.attrs) ? row.attrs : {};
+    // Stripped whatever the configuration says now: a stored snapshot may predate its change.
+    const {
+      [IAM_SUBJECT_ID_SNAPSHOT_KEY]: _subjectId,
+      [IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY]: _subjectAmbiguous,
+      ...attrs
+    } = isPlainRecord(row.attrs) ? row.attrs : {};
     const kind = row.kind as "group" | "role" | "account";
     return {
       externalId: row.external_id,

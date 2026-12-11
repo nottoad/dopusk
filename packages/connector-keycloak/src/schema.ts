@@ -56,6 +56,10 @@ export const DEFAULT_PERSON_ATTRIBUTES = {
   team: "department",
 } as const;
 
+// Keys of a snapshot account that never leave the server: the admin snapshot API strips them.
+export const IAM_SUBJECT_ID_SNAPSHOT_KEY = "yandexIamSubjectId";
+export const IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY = "yandexIamSubjectIdAmbiguous";
+
 // Keycloak keeps the spaces around a role or client name, but dopusk stores and grants the trimmed
 // name: roles that differ only by those spaces are one role here, and every forbidden-role check
 // compares this form.
@@ -81,6 +85,7 @@ const keycloakPersonAttributesSchema = z
   .object({
     title: z.string().trim().min(1).default(DEFAULT_PERSON_ATTRIBUTES.title),
     team: z.string().trim().min(1).default(DEFAULT_PERSON_ATTRIBUTES.team),
+    yandexIamSubjectId: z.string().trim().min(1).optional(),
   })
   .strict();
 
