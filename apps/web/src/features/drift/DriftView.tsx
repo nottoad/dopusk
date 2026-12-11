@@ -36,6 +36,7 @@ import {
   refreshSystemSnapshotMutationOptions,
   systemKeys,
 } from "../../services";
+import { ModeListState } from "../governance/ModeListState";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
@@ -556,7 +557,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
   const lostConnectionQuery =
     summaryQuery.isError && summaryQuery.data
       ? summaryQuery
-      : activeTabQuery.isError && activeTabQuery.data
+      : filters.tab === "runs" && activeTabQuery.isError && activeTabQuery.data
         ? activeTabQuery
         : null;
 
@@ -742,11 +743,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
         }
       />
 
-      {activeTabQuery.isFetching && activeTabQuery.data && !activeTabQuery.isFetchingNextPage ? (
-        <p className="sm mu" role="status">
-          {t("common.loadingMore")}
-        </p>
-      ) : null}
+      {filters.tab !== "runs" ? <ModeListState query={activeTabQuery} /> : null}
       {activeBanner ? (
         <div>
           {activeBanner}
@@ -840,13 +837,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
           {filters.tab === "drift" ? (
             openDriftQuery.isLoading ? (
               <SkeletonRows rows={4} />
-            ) : openDriftQuery.isError && !openDriftQuery.data ? (
-              <BlockErrorState
-                title={t("drift.errorTitle")}
-                description={getErrorDisplay(openDriftQuery.error, locale).description}
-                onRetry={() => void openDriftQuery.refetch()}
-              />
-            ) : normalizedQuery &&
+            ) : openDriftQuery.isError && !openDriftQuery.data ? null : normalizedQuery &&
               openCanLoadMore &&
               !openDriftQuery.isFetchNextPageError &&
               filteredOpenItems.length === 0 ? (
@@ -891,13 +882,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
           ) : filters.tab === "closed" ? (
             closedDriftQuery.isLoading ? (
               <SkeletonRows rows={4} />
-            ) : closedDriftQuery.isError && !closedDriftQuery.data ? (
-              <BlockErrorState
-                title={t("drift.errorTitle")}
-                description={getErrorDisplay(closedDriftQuery.error, locale).description}
-                onRetry={() => void closedDriftQuery.refetch()}
-              />
-            ) : normalizedQuery &&
+            ) : closedDriftQuery.isError && !closedDriftQuery.data ? null : normalizedQuery &&
               closedCanLoadMore &&
               !closedDriftQuery.isFetchNextPageError &&
               filteredClosedItems.length === 0 ? (

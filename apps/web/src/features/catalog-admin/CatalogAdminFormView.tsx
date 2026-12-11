@@ -50,7 +50,6 @@ import {
   catalogKeys,
   createEntitlementMutationOptions,
   deleteEntitlementMutationOptions,
-  driftKeys,
   meQueryOptions,
   refreshSystemSnapshotMutationOptions,
   restoreEntitlementMutationOptions,
@@ -63,6 +62,7 @@ import { isDirectOwner } from "../catalog/owners";
 import { getConnectorActionHint } from "../drift/driftHelpers";
 import { governanceErrorDisplay } from "../governance/errors";
 import { ModeChangeControl } from "../governance/ModeChangeControl";
+import { refreshModeViews } from "../governance/modeViews";
 import { BlockErrorState, NoAccessState, NotFoundState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -696,13 +696,7 @@ function CatalogAdminForm({
       t("requestId" in result ? "governance.pending.submitted" : "catalogAdmin.toast.saved"),
     );
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    void queryClient.invalidateQueries({ queryKey: catalogKeys.adminList() });
-    void queryClient.invalidateQueries({ queryKey: driftKeys.list() });
-    void queryClient.resetQueries({
-      queryKey: catalogKeys.adminDetail(entitlementId),
-      exact: true,
-    });
-    void queryClient.resetQueries({ queryKey: catalogKeys.detail(entitlementId), exact: true });
+    refreshModeViews(queryClient, "resource", entitlementId);
     onModeChanged();
   };
 

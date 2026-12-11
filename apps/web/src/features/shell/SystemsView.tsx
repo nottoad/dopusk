@@ -31,6 +31,7 @@ import {
   refreshSystemSnapshotMutationOptions,
   systemKeys,
 } from "../../services";
+import { ModeListState } from "../governance/ModeListState";
 import { TableMeta } from "../lists/TableMeta";
 import {
   type ConnectionCheckOutcome,
@@ -542,6 +543,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
         </PanelHeader>
 
         <PanelBody>
+          <ModeListState query={panelSystemsQuery} />
           {systemsQuery.isLoading ? (
             <SkeletonRows rows={3} />
           ) : systemsQuery.isError && !systemsQuery.data ? (
@@ -549,13 +551,9 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
               description={getErrorDisplay(systemsQuery.error, locale).description}
               onRetry={() => void systemsQuery.refetch()}
             />
-          ) : // Configuration systems stay usable when the panel systems cannot be read.
-          panelSystemsQuery.isError && !panelSystemsQuery.data && configSystems.length === 0 ? (
-            <BlockErrorState
-              description={getErrorDisplay(panelSystemsQuery.error, locale).description}
-              onRetry={() => void panelSystemsQuery.refetch()}
-            />
-          ) : rows.length === 0 ? (
+          ) : panelSystemsQuery.isError &&
+            !panelSystemsQuery.data &&
+            configSystems.length === 0 ? null : rows.length === 0 ? (
             <EmptyState
               art="empty"
               title={t("systems.emptyTitle")}

@@ -64,11 +64,12 @@ import {
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "../catalog/grouping";
+import { ModeListState } from "../governance/ModeListState";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { useInfiniteList } from "../lists/useInfiniteList";
-import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
+import { NoAccessState } from "../shell/StateScreens";
 import { useJobPoll } from "../tasks/useJobPoll";
 import { openItemsForRequests } from "./bulkOpen";
 import {
@@ -937,21 +938,7 @@ export function CatalogAdminListView({
         }
       />
 
-      {catalogQuery.isFetching && catalogQuery.data && !catalogQuery.isFetchingNextPage ? (
-        <p className="sm mu" role="status">
-          {t("common.loadingMore")}
-        </p>
-      ) : null}
-      {catalogQuery.isError && catalogQuery.data ? (
-        <LostConnectionBanner
-          lastDataAt={catalogQuery.dataUpdatedAt}
-          onRetry={() =>
-            void (catalogQuery.isFetchNextPageError
-              ? catalogQuery.fetchNextPage()
-              : catalogQuery.refetch())
-          }
-        />
-      ) : null}
+      <ModeListState query={catalogQuery} />
 
       {Object.entries(applyTaskIds).map(([idStr, taskId]) => (
         <ApplyTaskPoller
@@ -1087,12 +1074,8 @@ export function CatalogAdminListView({
         <PanelBody>
           {catalogQuery.isLoading ? (
             <SkeletonRows rows={4} />
-          ) : catalogQuery.isError && !catalogQuery.data ? (
-            <BlockErrorState
-              description={getErrorDisplay(catalogQuery.error, locale).description}
-              onRetry={() => void catalogQuery.refetch()}
-            />
-          ) : items.length === 0 && hasActiveFilters ? (
+          ) : catalogQuery.isError && !catalogQuery.data ? null : items.length === 0 &&
+            hasActiveFilters ? (
             <EmptyState
               art="search"
               title={t("kit.state.searchTitle")}

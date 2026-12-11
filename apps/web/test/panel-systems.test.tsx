@@ -290,6 +290,9 @@ describe("panel systems on the Systems screen", () => {
     release();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
     expect(
+      await screen.findByText("Request sent for approval. The change has not been applied."),
+    ).toBeDefined();
+    expect(
       ((await screen.findByDisplayValue("concurrent-group")) as HTMLTextAreaElement).value,
     ).toBe("concurrent-group");
     fireEvent.change(screen.getByLabelText("Projects"), { target: { value: "new-project" } });
@@ -325,6 +328,7 @@ describe("panel systems on the Systems screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(await screen.findByText(`${server.name}: draft saved`)).toBeDefined();
     expect(screen.queryByLabelText("Groups")).toBeNull();
     expect(client.getQueryData(["panel-systems", "list"])).toBeUndefined();
     fail = false;

@@ -43,7 +43,6 @@ import {
   adminSettingsQueryOptions,
   adminSystemsQueryOptions,
   catalogKeys,
-  driftKeys,
   refreshSystemSnapshotMutationOptions,
   setEntitlementOwnersMutationOptions,
   systemKeys,
@@ -92,6 +91,7 @@ import {
 } from "../catalog-admin/sshCatalogModel";
 import { governanceErrorDisplay } from "../governance/errors";
 import { ModeChangeControl } from "../governance/ModeChangeControl";
+import { refreshModeViews } from "../governance/modeViews";
 import { BlockErrorState } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -572,13 +572,7 @@ function ResourceEditForm({
       t("requestId" in result ? "governance.pending.submitted" : "catalogAdmin.toast.saved"),
     );
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    void queryClient.invalidateQueries({ queryKey: catalogKeys.adminList() });
-    void queryClient.invalidateQueries({ queryKey: driftKeys.list() });
-    void queryClient.resetQueries({
-      queryKey: catalogKeys.adminDetail(entitlementId),
-      exact: true,
-    });
-    void queryClient.resetQueries({ queryKey: catalogKeys.detail(entitlementId), exact: true });
+    refreshModeViews(queryClient, "resource", entitlementId);
     onModeChanged();
   };
 

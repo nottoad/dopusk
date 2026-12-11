@@ -43,6 +43,7 @@ import {
 } from "../../services";
 import { governanceErrorDisplay } from "../governance/errors";
 import { ModeChangeControl } from "../governance/ModeChangeControl";
+import { refreshModeViews } from "../governance/modeViews";
 import { BlockErrorState } from "../shell/StateScreens";
 import { connectionCheckPollFailure } from "../snapshot/ConnectionCheckStatus";
 import { type JobFailure, useJobFailureText } from "../tasks/jobFailure";
@@ -382,7 +383,7 @@ function PanelSystemWizardForm({
     if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
     else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    void queryClient.resetQueries({ queryKey: panelSystemKeys.list, exact: true });
+    refreshModeViews(queryClient, "system", base.id);
     onModeChanged();
   };
 
