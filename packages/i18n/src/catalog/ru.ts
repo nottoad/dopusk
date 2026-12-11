@@ -28,6 +28,7 @@ import { panelSystems } from "./ru/panelSystems";
 import { people } from "./ru/people";
 import { peopleImport } from "./ru/peopleImport";
 import { reason } from "./ru/reason";
+import { recertification } from "./ru/recertification";
 import { requestForm } from "./ru/requestForm";
 import { requests } from "./ru/requests";
 import { resourceCard } from "./ru/resourceCard";
@@ -71,6 +72,7 @@ export const ru = {
   ...people,
   ...peopleImport,
   ...reason,
+  ...recertification,
   ...requestForm,
   ...requests,
   ...resourceCard,

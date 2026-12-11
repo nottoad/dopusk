@@ -102,8 +102,9 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
     const { router } = renderShellApp("/?tab=history&filter=expiring&q=team");
     const ownerNav = await screen.findByRole("navigation", { name: "Primary navigation" });
     await waitFor(() => {
-      expect(within(ownerNav).getByText("Approvals")).toBeDefined();
-      expect(within(ownerNav).getByText("1")).toBeDefined();
+      const approvalsLink = within(ownerNav).getByRole("link", { name: /Approvals/ });
+      expect(within(approvalsLink).getByText("1")).toBeDefined();
+      expect(within(ownerNav).getByRole("link", { name: /Recertification/ })).toBeDefined();
     });
     const ownerHome = within(ownerNav).getByRole("link", { name: "Home" });
     expect(ownerHome.getAttribute("href")).toBe("/");

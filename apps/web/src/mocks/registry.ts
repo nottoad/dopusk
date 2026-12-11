@@ -17,6 +17,7 @@ import { createMyAccessMock } from "./myAccessHandlers";
 import { panelSystemAccess } from "./panelSystems";
 import { devPeopleHandlers } from "./people";
 import { peopleImportHandlers } from "./peopleImportHandlers";
+import { createRecertificationMockHandlers } from "./recertification";
 import { requestsDevHandlers, saveCreatedRequest } from "./requestsHandlers";
 import { createResourceCardDevHandlers } from "./resourceCardHandlers";
 import { sessionDevHandlers } from "./sessionHandlers";
@@ -56,6 +57,7 @@ const handlers = [
   ...createAuditMockHandlers(),
   ...createMetricsMockHandlers(),
   ...myAccessMock.handlers,
+  ...createRecertificationMockHandlers(catalogAdminMock.getEntitlement),
   ...sessionDevHandlers,
   ...setupDevHandlers,
   sshRequestMock,

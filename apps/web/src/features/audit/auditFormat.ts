@@ -357,6 +357,12 @@ export function resolveAuditObjectLink(event: AuditEvent): string | null {
   if (objectType === AUDIT_OBJECT_TYPE.APPLICATION) {
     return "/catalog?tab=applications";
   }
+  if (objectType === AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN) {
+    return "/admin/recertification";
+  }
+  if (objectType === AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM) {
+    return "/recertification";
+  }
   return null;
 }
 
@@ -452,6 +458,11 @@ export function resolveAuditObjectDisplay(
       title: snapshotName(details.after) ?? snapshotName(details.before) ?? typeLabel,
     };
   }
+  if (objectType === AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN) {
+    return {
+      title: readNonEmptyString(details.title) ?? formatNumberedObject(typeLabel, objectId, t),
+    };
+  }
 
   return {
     title: formatNumberedObject(typeLabel, objectId, t),
@@ -523,6 +534,9 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   justification: "settings.justification.label",
   requestForOthers: "settings.requestForOthers.label",
   leadsManagementEnabled: "settings.leadsManagement.label",
+  recertificationEnabled: "settings.recertification.label",
+  recertificationPeriodDays: "settings.recertification.period.label",
+  recertificationDueDays: "settings.recertification.due.label",
   autoCancelDays: "settings.autoCancel.label",
   extensionWindowDays: "settings.extensionWindow.label",
   defaultLanguage: "settings.language.label",

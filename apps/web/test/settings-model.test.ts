@@ -54,6 +54,18 @@ describe("settings model: sign-in, extension window and language", () => {
     expect(validateSettingsForm({ ...values, extensionWindowDays: "366" })).toEqual({
       extensionWindowDays: "windowRange",
     });
+    expect(validateSettingsForm({ ...values, recertificationPeriodDays: "0" })).toEqual({
+      recertificationPeriodDays: "recertificationPeriodRange",
+    });
+    expect(validateSettingsForm({ ...values, recertificationPeriodDays: "3651" })).toEqual({
+      recertificationPeriodDays: "recertificationPeriodRange",
+    });
+    expect(validateSettingsForm({ ...values, recertificationDueDays: "0" })).toEqual({
+      recertificationDueDays: "recertificationDueRange",
+    });
+    expect(validateSettingsForm({ ...values, recertificationDueDays: "366" })).toEqual({
+      recertificationDueDays: "recertificationDueRange",
+    });
   });
 
   it("sends only what changed and keeps the list when the mode changes", () => {
@@ -84,6 +96,22 @@ describe("settings model: sign-in, extension window and language", () => {
     expect(getModifiedFieldSet(domain, { ...values, allowedDomains: ["example.com"] }).size).toBe(
       0,
     );
+
+    const recertBody = buildUpdateSettingsBody(
+      domain,
+      {
+        ...values,
+        recertificationEnabled: true,
+        recertificationPeriodDays: "30",
+        recertificationDueDays: "7",
+      },
+      4,
+    );
+    expect(recertBody.settings).toEqual({
+      recertificationEnabled: true,
+      recertificationPeriodDays: 30,
+      recertificationDueDays: 7,
+    });
   });
 
   it("warns about what a looser rule lets in and what a tighter one stops", () => {
