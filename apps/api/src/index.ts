@@ -76,6 +76,7 @@ import { createPeopleHandlers, createPeopleReadHandlers } from "./people";
 import { createRecertificationHandlers } from "./recertification";
 import { createRequestHandlers } from "./requests";
 import { createAdminUserHandlers } from "./roles";
+import { createServiceIdentityHandlers } from "./service-identities";
 import { createSettingsHandlers } from "./settings";
 import { createHierarchyHandlers } from "./settings/hierarchy";
 import { createSetupHandlers } from "./setup";
@@ -628,6 +629,15 @@ export function createApp(deps: ApiDeps): ApiApp {
     ...createAgentCredentialHandlers({
       db: deps.db,
       clock,
+      resolveRequestActor,
+      secretValues,
+    }),
+    ...createServiceIdentityHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      outbox,
+      notify: offboardingNotify,
       resolveRequestActor,
       secretValues,
     }),

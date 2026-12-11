@@ -1011,6 +1011,7 @@ describe("Route access matrix over the contract", () => {
         { key: "accessVisibility", value: JSON.stringify("owners_admins") },
         { key: "requestVisibility", value: JSON.stringify("participants") },
         { key: "agentsEnabled", value: "true" },
+        { key: "serviceIdentitiesEnabled", value: "true" },
       ])
       .execute();
 
@@ -1096,6 +1097,39 @@ describe("Route access matrix over the contract", () => {
         expires_at: new Date(now.getTime() + 30 * DAY_MS),
       })
       .execute();
+
+    for (const role of ROLES) {
+      const svc = await db
+        .insertInto("person")
+        .values({
+          login: `routes.svc.${role}`,
+          full_name: `Routes Service ${role}`,
+          email: null,
+          kind: "service",
+          status: "active",
+          owner_id: ids[role] ?? "",
+          purpose: `Probe service identity for ${role}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`svc-${role}`] = svc.id;
+    }
+    for (const key of ["svcAdminOwner", "svcAdminRetire"] as const) {
+      const svc = await db
+        .insertInto("person")
+        .values({
+          login: `routes.${key}`,
+          full_name: `Routes ${key}`,
+          email: null,
+          kind: "service",
+          status: "active",
+          owner_id: ids.employee ?? "",
+          purpose: `Admin probe ${key}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = svc.id;
+    }
 
     const governanceSystem = await db
       .selectFrom("target_system")
@@ -1230,6 +1264,57 @@ describe("Route access matrix over the contract", () => {
         employee: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-employee")}` }],
         owner: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-owner")}` }],
         admin: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-admin")}` }],
+      },
+      "me.serviceIdentities": any("/api/me/service-identities"),
+      "me.createServiceIdentity": {
+        employee: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-employee",
+              fullName: "Routes New Employee Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+        owner: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-owner",
+              fullName: "Routes New Owner Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+        admin: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-admin",
+              fullName: "Routes New Admin Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+      },
+      "me.retireServiceIdentity": {
+        employee: [
+          {
+            kind: "any",
+            path: `/api/me/service-identities/${id("svc-employee")}/retire`,
+            body: {},
+          },
+        ],
+        owner: [
+          { kind: "any", path: `/api/me/service-identities/${id("svc-owner")}/retire`, body: {} },
+        ],
+        admin: [
+          { kind: "any", path: `/api/me/service-identities/${id("svc-admin")}/retire`, body: {} },
+        ],
       },
       "me.connectSignInMethod": any("/api/me/sign-in-methods/github/connect"),
       "me.unlinkSignInMethod": {
@@ -1611,6 +1696,15 @@ describe("Route access matrix over the contract", () => {
       "adminAgentCredentials.list": any("/api/admin/agent-credentials"),
       "adminAgentCredentials.revoke": any(
         `/api/admin/agent-credentials/${id("agentTokenAdminRevoke")}`,
+      ),
+      "adminServiceIdentities.list": any("/api/admin/service-identities"),
+      "adminServiceIdentities.setOwner": any(
+        `/api/admin/service-identities/${id("svcAdminOwner")}/owner`,
+        { ownerId: Number(id("owner")) },
+      ),
+      "adminServiceIdentities.retire": any(
+        `/api/admin/service-identities/${id("svcAdminRetire")}/retire`,
+        {},
       ),
       "adminUsers.list": any("/api/admin/users"),
       "adminUsers.sessions": any("/api/admin/users/au-target/sessions"),

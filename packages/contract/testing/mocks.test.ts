@@ -8,6 +8,7 @@ import {
   adminAgentCredentialsListResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
+  adminServiceIdentitiesListResponseSchema,
   adminSettingsResponseSchema,
   adminSystemsListResponseSchema,
   adminUserSchema,
@@ -52,6 +53,7 @@ import {
   meResponseSchema,
   metricsReportResponseSchema,
   myAgentCredentialsResponseSchema,
+  myServiceIdentitiesResponseSchema,
   mySessionsResponseSchema,
   offboardingPlanSchema,
   offboardRetryResponseSchema,
@@ -82,6 +84,7 @@ import {
   revokeAgentCredentialResponseSchema,
   revokeGrantResponseSchema,
   revokeSessionsResponseSchema,
+  serviceIdentitySchema,
   setEntitlementCoversResponseSchema,
   setupStateResponseSchema,
   signInMethodsResponseSchema,
@@ -117,6 +120,9 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
   "me.agentCredentials": { status: 200, schema: myAgentCredentialsResponseSchema },
   "me.createAgentCredential": { status: 201, schema: createAgentCredentialResponseSchema },
   "me.revokeAgentCredential": { status: 200, schema: revokeAgentCredentialResponseSchema },
+  "me.serviceIdentities": { status: 200, schema: myServiceIdentitiesResponseSchema },
+  "me.createServiceIdentity": { status: 201, schema: serviceIdentitySchema },
+  "me.retireServiceIdentity": { status: 201, schema: requestDetailSchema },
   "me.sessions": { status: 200, schema: mySessionsResponseSchema },
   "me.revokeSession": { status: 200, schema: revokeSessionsResponseSchema },
   "me.revokeOtherSessions": { status: 200, schema: revokeSessionsResponseSchema },
@@ -207,6 +213,12 @@ const RESPONSE_SCHEMAS: Record<RouteKey, { status: number; schema?: z.ZodType }>
     schema: adminAgentCredentialsListResponseSchema,
   },
   "adminAgentCredentials.revoke": { status: 200, schema: revokeAgentCredentialResponseSchema },
+  "adminServiceIdentities.list": {
+    status: 200,
+    schema: adminServiceIdentitiesListResponseSchema,
+  },
+  "adminServiceIdentities.setOwner": { status: 200, schema: serviceIdentitySchema },
+  "adminServiceIdentities.retire": { status: 201, schema: requestDetailSchema },
   "adminUsers.list": { status: 200, schema: adminUsersListResponseSchema },
   "adminUsers.sessions": { status: 200, schema: userSessionsResponseSchema },
   "adminUsers.grantAdmin": { status: 200, schema: adminUserSchema },
@@ -289,6 +301,17 @@ function defaultBody(method: string, path: string): unknown {
       return { locale: "en" };
     case "/api/me/agent-credentials":
       return { scopes: ["mcp:read"], ttlDays: 30 };
+    case "/api/me/service-identities":
+      return {
+        login: "ci-deploy",
+        fullName: "CI Deploy Bot",
+        purpose: "Automated deployment pipeline",
+      };
+    case "/api/me/service-identities/:id/retire":
+    case "/api/admin/service-identities/:id/retire":
+      return {};
+    case "/api/admin/service-identities/:id/owner":
+      return { ownerId: 2 };
     case "/api/admin/entitlements":
       return {
         system: "keycloak",
