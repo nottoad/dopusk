@@ -4590,6 +4590,7 @@ describe("worker ensure_account and disable_account handlers", () => {
       operation: "ensure_account" | "disable_account" | "enable_account",
       personId: string,
       systemId = ymdbSystemId,
+      retryLimit?: number,
     ) {
       const task = await tdb.appDb.transaction().execute((trx) =>
         enqueueOutboxTask(trx, apiBoss, {
@@ -4597,6 +4598,7 @@ describe("worker ensure_account and disable_account handlers", () => {
           personId,
           systemId,
           retryDelaySeconds: 1,
+          ...(retryLimit !== undefined ? { retryLimit } : {}),
         }),
       );
       return waitForTaskDoneOrFailed(tdb, task.id);
@@ -4937,6 +4939,11 @@ describe("worker ensure_account and disable_account handlers", () => {
           .where("system_id", "=", idpSystemId)
           .where("person_id", "=", off)
           .execute();
+        // Enabled, but not in the sign-in system: it must not supply the NameID.
+        await tdb.appDb
+          .insertInto("external_account")
+          .values({ system_id: secondarySystemId, external_id: "other-fed.off", person_id: off })
+          .execute();
         const blocked = await addPerson("fed.blocked");
         await tdb.appDb
           .updateTable("external_object")
@@ -5008,6 +5015,39 @@ describe("worker ensure_account and disable_account handlers", () => {
         expect(await lastAccountAudit(personId, secondSystemId)).toMatchObject({
           operation: "disable_account",
           federatedUserError: "system_denied",
+        });
+      }, 40_000);
+
+      it("keeps the disable and records a suspension that still fails on the last attempt", async () => {
+        const personId = await addPerson("fed.down");
+        const subject = "fed-kc-fed.down";
+        expect((await runAccountTask("ensure_account", personId)).status).toBe("done");
+        await tdb.appDb
+          .insertInto("external_object")
+          .values({
+            system_id: ymdbSystemId,
+            kind: "membership",
+            external_id: subject,
+            parent_external_id: "app_ro",
+            name: subject,
+            attrs: {},
+            seen_at: clock.now(),
+          })
+          .execute();
+        const outage = () =>
+          new ConnectorError("retryable", "system_unavailable", "organization API is down");
+        suspendFailures.push(outage(), outage());
+        suspendCalls.length = 0;
+
+        expect((await runAccountTask("disable_account", personId, ymdbSystemId, 1)).status).toBe(
+          "done",
+        );
+        expect(suspendCalls).toEqual([subject, subject]);
+        expect((await accountState(personId, ymdbSystemId)).disabled_at).not.toBeNull();
+        expect(await lastAccountAudit(personId)).toMatchObject({
+          operation: "disable_account",
+          federatedUserError: "system_unavailable",
+          removedMemberships: ["app_ro"],
         });
       }, 40_000);
 

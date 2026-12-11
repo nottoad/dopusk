@@ -159,8 +159,8 @@ async function ensureFederatedSubject(
   }
 }
 
-// Database access is already closed, so this is the second barrier: a permanent refusal is returned
-// for the audit record instead of undoing the disable, and a retryable one repeats the task.
+// Database access is already closed, so this is the second barrier: a failure no retry can follow is
+// returned for the audit record instead of undoing the disable; any other one repeats the task.
 async function suspendUnusedFederatedUser(
   trx: DbTransaction,
   deps: AccountHandlerDeps,
@@ -170,6 +170,7 @@ async function suspendUnusedFederatedUser(
     readonly systemCode: string;
     readonly subjectId: string;
     readonly connector: Connector;
+    readonly lastAttempt: boolean;
   },
 ): Promise<string | undefined> {
   const stillUsed = await trx
@@ -193,12 +194,14 @@ async function suspendUnusedFederatedUser(
     return undefined;
   } catch (error) {
     await deps.onSecretRejected(input.systemCode, error);
-    if (
-      (error instanceof ConnectorError || error instanceof TaskError) &&
-      error.kind === "permanent"
-    ) {
+    const permanent =
+      (error instanceof ConnectorError || error instanceof TaskError) && error.kind === "permanent";
+    if (permanent || input.lastAttempt) {
       recordConnectorError(input.systemCode, classifyConnectorFailureKind(error));
-      return error instanceof ConnectorError ? error.reason : (error.code ?? "unknown");
+      if (error instanceof ConnectorError) {
+        return error.reason;
+      }
+      return (error instanceof TaskError ? error.code : undefined) ?? "unknown";
     }
     toTaskError(error, deps.secretValues ?? [], input.systemCode);
   }
@@ -1484,6 +1487,7 @@ export function registerAccountHandlers(
               systemCode,
               subjectId: account.external_id,
               connector,
+              lastAttempt: ctx.retryCount >= ctx.retryLimit,
             })
           : undefined;
 
