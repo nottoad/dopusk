@@ -636,9 +636,11 @@ describe("createYandexFederationClient", () => {
       clock,
       fetch: stub.fetch,
     });
+    // The key is at hand too: the client must still take the shared provider instead of its own.
     const mdb = createYandexMdbClient({
       clusterId: CLUSTER_ID,
       connLimit: 10,
+      saKeyJson: SA_KEY_JSON,
       tokenProvider,
       clock,
       fetch: stub.fetch,

@@ -1307,7 +1307,7 @@ test("Yandex MDB federation mode reactivates the federated user before a grant e
   const fetchImpl: YandexFetch = async (url, init) => {
     const method = init?.method ?? "GET";
     if (url.startsWith(`${federationUrl}:`)) {
-      const action = url.slice(federationUrl.length + 1);
+      const action = url.slice(federationUrl.length + 1).split("?")[0] ?? "";
       if (action === "listUserAccounts") {
         return json({
           userAccounts: federated.map(({ id, nameId }) => ({
