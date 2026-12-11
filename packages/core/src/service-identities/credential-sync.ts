@@ -27,6 +27,11 @@ export interface SyncServiceCredentialInput {
     readonly login: string;
     readonly purpose: string | null;
   };
+  readonly existingAccount?: {
+    readonly id: string;
+    readonly external_id: string;
+    readonly login: string | null;
+  };
   readonly targetLevel: string | null;
   readonly now: Date;
   readonly secretValues: readonly string[];
@@ -48,9 +53,13 @@ function convertServiceCredentialError(error: unknown, secretValues: readonly st
   throw new TaskError("retryable", redactSecrets(message, secretValues), { cause: error });
 }
 
+// Returns undefined only when the service identity already has a manually linked non-token-bot
+// account, so the caller continues through connector.grant. Token-bot accounts never fall back to
+// connector.grant: at most one unrevoked service credential may exist per service identity in a
+// system, and after revocation a new grant issues a new bot and rebinds external_account.
 export async function syncServiceCredentialGrant(
   input: SyncServiceCredentialInput,
-): Promise<MutationResult> {
+): Promise<MutationResult | undefined> {
   const {
     trx,
     connector,
@@ -58,11 +67,49 @@ export async function syncServiceCredentialGrant(
     grant,
     entitlement,
     person,
+    existingAccount,
     targetLevel,
     now,
     secretValues,
     onSecretRejected,
   } = input;
+
+  if (existingAccount !== undefined) {
+    const lockedAccount = await trx
+      .selectFrom("external_account")
+      .select(["id", "external_id"])
+      .where("id", "=", existingAccount.id)
+      .forUpdate()
+      .executeTakeFirst();
+
+    const accountCredentials = lockedAccount
+      ? await trx
+          .selectFrom("service_credential")
+          .select(["id", "grant_id", "revoked_at"])
+          .where("external_account_id", "=", lockedAccount.id)
+          .forUpdate()
+          .execute()
+      : [];
+
+    if (accountCredentials.length === 0) {
+      return undefined;
+    }
+
+    const activeOtherGrant = accountCredentials.find(
+      (row) => row.revoked_at === null && row.grant_id !== grant.id,
+    );
+    if (activeOtherGrant) {
+      // TEMP(own reason code in contract/i18n, #74 R5, when R5 adds credential codes)
+      throw new TaskError(
+        "permanent",
+        `Service identity ${person.id} already has an active service credential on grant ${activeOtherGrant.grant_id} in system "${entitlement.system_code}"`,
+        {
+          code: "system_denied",
+          details: { credentialReason: "service_credential_exists" },
+        },
+      );
+    }
+  }
 
   const schema = connector.describe();
   if (
@@ -89,7 +136,20 @@ export async function syncServiceCredentialGrant(
     convertServiceCredentialError(error, secretValues);
   }
 
-  const existingAccount = await trx
+  // Rebind to a newly created bot by detaching the previous revoked bot first so
+  // external_account_person_uq is preserved while historical service_credential FKs stay intact.
+  if (
+    existingAccount !== undefined &&
+    existingAccount.external_id !== provisioned.account.externalId
+  ) {
+    await trx
+      .updateTable("external_account")
+      .set({ person_id: null })
+      .where("id", "=", existingAccount.id)
+      .execute();
+  }
+
+  const targetAccount = await trx
     .selectFrom("external_account")
     .select(["id", "person_id", "login"])
     .where("system_id", "=", entitlement.system_id)
@@ -98,8 +158,8 @@ export async function syncServiceCredentialGrant(
     .executeTakeFirst();
 
   let externalAccountId: string;
-  if (existingAccount) {
-    if (existingAccount.person_id !== null && existingAccount.person_id !== person.id) {
+  if (targetAccount) {
+    if (targetAccount.person_id !== null && targetAccount.person_id !== person.id) {
       throw new TaskError(
         "permanent",
         `External account "${provisioned.account.externalId}" in system "${entitlement.system_code}" is already linked to another person`,
@@ -110,13 +170,13 @@ export async function syncServiceCredentialGrant(
       .updateTable("external_account")
       .set({
         person_id: person.id,
-        login: provisioned.account.login ?? existingAccount.login,
+        login: provisioned.account.login ?? targetAccount.login,
         created_by_dopusk: true,
         disabled_at: null,
       })
-      .where("id", "=", existingAccount.id)
+      .where("id", "=", targetAccount.id)
       .execute();
-    externalAccountId = existingAccount.id;
+    externalAccountId = targetAccount.id;
   } else {
     const inserted = await trx
       .insertInto("external_account")

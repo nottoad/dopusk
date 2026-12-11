@@ -877,4 +877,108 @@ describe("GitLab service credentials (R4)", () => {
       .executeTakeFirstOrThrow();
     expect(humanGrantRow.status).toBe("active");
   }, 60_000);
+
+  it("F1: refuses a second GitLab grant while an unrevoked token bot exists, and rebinds to a new bot after revocation without calling members mutations", async () => {
+    const svc = await createServiceIdentity(
+      db,
+      owner,
+      { login: "bot-f1-repeat", fullName: "Bot F1 Repeat", purpose: "Single token bot invariant" },
+      { clock },
+    );
+
+    const firstGrantId = await createPendingGrant(String(svc.id), projectEntId, {
+      level: "developer",
+    });
+    expect(await runDirectSync(firstGrantId)).toEqual({ status: "active", result: "changed" });
+
+    const firstAccount = await db
+      .selectFrom("external_account")
+      .select(["id", "external_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("person_id", "=", String(svc.id))
+      .executeTakeFirstOrThrow();
+    const firstCred = await db
+      .selectFrom("service_credential")
+      .select(["id", "external_id", "external_account_id"])
+      .where("grant_id", "=", firstGrantId)
+      .executeTakeFirstOrThrow();
+
+    // (i) Second grant on another resource while the first token is active -> permanent refusal before HTTP.
+    const secondGrantId = await createPendingGrant(String(svc.id), groupEntId, {
+      level: "reporter",
+    });
+    stub.clearRequests();
+    await expect(runDirectSync(secondGrantId, { failOnError: true })).rejects.toMatchObject({
+      kind: "permanent",
+      code: "system_denied",
+      details: { credentialReason: "service_credential_exists" },
+    });
+    expect(stub.requests).toHaveLength(0);
+    const secondGrantRow = await db
+      .selectFrom("access_grant")
+      .select("status")
+      .where("id", "=", secondGrantId)
+      .executeTakeFirstOrThrow();
+    expect(secondGrantRow.status).toBe("failed");
+    const secondCred = await db
+      .selectFrom("service_credential")
+      .select("id")
+      .where("grant_id", "=", secondGrantId)
+      .executeTakeFirst();
+    expect(secondCred).toBeUndefined();
+
+    // (ii) After revoking the first grant, a new grant on the same resource creates a new token & bot
+    // and rebinds external_account without any POST/PUT members calls for a bot.
+    const outbox = createOutbox({ boss: apiBoss, outboxConfig: config.outbox });
+    await revokeGrant(
+      db,
+      admin,
+      Number(firstGrantId),
+      { comment: "Replace token" },
+      { clock, outbox, notify: noopNotify },
+    );
+    expect(await runDirectSync(firstGrantId)).toEqual({ status: "revoked", result: "changed" });
+
+    const thirdGrantId = await createPendingGrant(String(svc.id), projectEntId, {
+      level: "developer",
+    });
+    stub.clearRequests();
+    expect(await runDirectSync(thirdGrantId)).toEqual({ status: "active", result: "changed" });
+
+    expect(
+      stub.requests.filter(
+        (r) => (r.method === "POST" || r.method === "PUT") && r.path.includes("/members"),
+      ),
+    ).toHaveLength(0);
+
+    const oldAccount = await db
+      .selectFrom("external_account")
+      .select(["id", "person_id"])
+      .where("id", "=", firstAccount.id)
+      .executeTakeFirstOrThrow();
+    expect(oldAccount.person_id).toBeNull();
+
+    const newAccount = await db
+      .selectFrom("external_account")
+      .select(["id", "external_id", "created_by_dopusk"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("person_id", "=", String(svc.id))
+      .executeTakeFirstOrThrow();
+    expect(newAccount.id).not.toBe(firstAccount.id);
+    expect(newAccount.external_id).not.toBe(firstAccount.external_id);
+    expect(newAccount.created_by_dopusk).toBe(true);
+
+    const thirdCred = await db
+      .selectFrom("service_credential")
+      .select(["external_id", "external_account_id", "revoked_at"])
+      .where("grant_id", "=", thirdGrantId)
+      .executeTakeFirstOrThrow();
+    expect(thirdCred.external_account_id).toBe(newAccount.id);
+    expect(thirdCred.external_id).not.toBe(firstCred.external_id);
+    expect(thirdCred.revoked_at).toBeNull();
+
+    const thirdToken = stub.state.accessTokens.get(Number(thirdCred.external_id));
+    expect(thirdToken?.active).toBe(true);
+    expect(thirdToken?.name).toBe(`bot-f1-repeat-g${thirdGrantId}`);
+  });
 });

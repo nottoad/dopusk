@@ -700,44 +700,47 @@ export async function executeSyncGrant(
 
     let devices: GrantOptions["devices"] | undefined;
     let mutation: MutationResult;
-    if (!connectorAccount) {
-      if (person.kind === "service") {
-        mutation = await syncServiceCredentialGrant({
-          trx,
-          connector,
-          externalRef,
-          grant,
-          entitlement,
-          person,
-          targetLevel,
-          now,
-          secretValues,
-          onSecretRejected: deps.onSecretRejected,
-        });
-      } else {
-        const canCreate = deps.supportsAccountCreation
-          ? deps.supportsAccountCreation(entitlement.system_code, connector)
-          : defaultSupportsAccountCreation(connector);
+    const serviceCredentialResult =
+      person.kind === "service"
+        ? await syncServiceCredentialGrant({
+            trx,
+            connector,
+            externalRef,
+            grant,
+            entitlement,
+            person,
+            existingAccount: account,
+            targetLevel,
+            now,
+            secretValues,
+            onSecretRejected: deps.onSecretRejected,
+          })
+        : undefined;
+    if (serviceCredentialResult !== undefined) {
+      mutation = serviceCredentialResult;
+    } else if (!connectorAccount) {
+      const canCreate = deps.supportsAccountCreation
+        ? deps.supportsAccountCreation(entitlement.system_code, connector)
+        : defaultSupportsAccountCreation(connector);
 
-        if (canCreate) {
-          // Enqueued after this transaction lets the grant go: offboarding locks the person, then the
-          // grant, and PostgreSQL cannot see a cycle that passes through an await on another
-          // transaction. Nothing has been written here yet.
-          return {
-            missingAccount: {
-              personId: grant.person_id,
-              systemId: entitlement.system_id,
-              systemCode: entitlement.system_code,
-            },
-          };
-        }
-
-        throw new TaskError(
-          "permanent",
-          `No external account for person ${person.id} in system "${entitlement.system_code}" and connector does not support account creation`,
-          { code: "account_missing" },
-        );
+      if (canCreate) {
+        // Enqueued after this transaction lets the grant go: offboarding locks the person, then the
+        // grant, and PostgreSQL cannot see a cycle that passes through an await on another
+        // transaction. Nothing has been written here yet.
+        return {
+          missingAccount: {
+            personId: grant.person_id,
+            systemId: entitlement.system_id,
+            systemCode: entitlement.system_code,
+          },
+        };
       }
+
+      throw new TaskError(
+        "permanent",
+        `No external account for person ${person.id} in system "${entitlement.system_code}" and connector does not support account creation`,
+        { code: "account_missing" },
+      );
     } else {
       // A federated account is named after the immutable ID of the sign-in account and already linked
       // to the person, so there is no editable attribute to check its name against.
