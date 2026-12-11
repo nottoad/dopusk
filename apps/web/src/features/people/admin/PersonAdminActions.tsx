@@ -84,6 +84,19 @@ export function PersonAdminActions({
     );
   }
 
+  if (card.person.kind === "service") {
+    return (
+      <>
+        {editButton}
+        {!card.person.owner ? (
+          <Button variant="secondary" size="sm" onClick={onMergeClick}>
+            {t("people.admin.merge.action")}
+          </Button>
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <>
       {editButton}
