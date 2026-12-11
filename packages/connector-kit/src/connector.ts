@@ -49,6 +49,8 @@ export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
   readonly membershipProtectedAccounts?: readonly string[];
   // An account is named by the IAM subject ID of the person, never by the login.
   readonly namesAccountsByIamSubject?: boolean;
+  // That account is named by the ID of the federated user dopusk adds by NameID.
+  readonly iamSubjectFromFederation?: boolean;
   readonly connectionSchema?: z.ZodType;
   readonly secretKeys?: readonly string[];
   readonly optionalSecretKeys?: readonly string[];
@@ -210,6 +212,11 @@ export interface AccountResult {
   readonly passwordSetupPending?: boolean;
 }
 
+export interface FederatedUserResult {
+  readonly result: "changed" | "already";
+  readonly subjectId: string;
+}
+
 export interface Connector<TRef extends ExternalRef = ExternalRef> {
   describe(): ConnectorSchema<TRef>;
   check(): Promise<ConnectionCheck>;
@@ -225,4 +232,8 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
     account: ConnectorAccount,
     roleKeys: readonly string[],
   ): Promise<TargetedDirectRoleRemovalResult>;
+  ensureFederatedUser?(nameId: string): Promise<FederatedUserResult>;
+  suspendFederatedUser?(subjectId: string): Promise<MutationResult>;
+  reactivateFederatedUser?(subjectId: string): Promise<MutationResult>;
+  ensureFederationNameId?(account: ConnectorAccount): Promise<MutationResult>;
 }
