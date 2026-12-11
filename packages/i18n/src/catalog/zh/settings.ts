@@ -146,6 +146,13 @@ export const settings = {
   "settings.leadsManagement.enable": "允许团队负责人管理权限",
   "settings.leadsManagement.on": "开",
   "settings.leadsManagement.off": "关",
+  "settings.section.peopleImport": "导入人员",
+  "settings.peopleImportAuto.label": "自动导入人员",
+  "settings.peopleImportAuto.desc":
+    "每次更新 {system} 快照后，新的员工和访客账号将自动成为活跃人员，不发送邮件也不创建权限授权。可能重复、服务账号和旧账号仍留待人工确认。默认：关闭。",
+  "settings.peopleImportAuto.enable": "自动导入新人员",
+  "settings.peopleImportAuto.on": "开启",
+  "settings.peopleImportAuto.off": "关闭",
   "settings.section.offboarding": "离职回收",
   "settings.offboardingApproval.label": "第二位管理员批准",
   "settings.offboardingApproval.desc":
@@ -203,6 +210,7 @@ export const settings = {
     "登录服务的任何用户都会获得一个不含任何权限的 dopusk 账号，即使邮箱未经验证。",
   "settings.warn.registrationTightened":
     "未受邀或来自已移除域名的新人员将无法登录。已登录过的人员可以继续登录。",
+  "settings.warn.peopleImportAuto": "每个新的 {system} 账号都会成为人员并能够登录面板。",
   "settings.toastSaved": "设置已保存 · 更改：{count}",
   "settings.conflictBanner":
     "{person} 已于 {time} 更改了设置。您的更改尚未保存，仍保留在各字段中。",
