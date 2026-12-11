@@ -733,7 +733,7 @@ Accounts created before this naming rule carry the lowercased login as their nam
 
 #### Through the identity federation
 
-dopusk manages the person's account in Yandex Cloud through a SAML federation from the Keycloak sign-in system (`auth.identitySystem`) to your organization ([ADR-0019](./adr/0019-yandex-identity-federation.md)). When it creates the cluster account, `worker` writes the person's Keycloak user ID into a user attribute, adds the federated user with that NameID to the federation or finds the existing one, and names the cluster user with the ID of that federated user. The person does not have to sign in to Yandex Cloud first. Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID; enabling the account reactivates the federated user.
+dopusk manages the person's account in Yandex Cloud through a SAML federation from the Keycloak sign-in system (`auth.identitySystem`) to your organization ([ADR-0019](./adr/0019-yandex-identity-federation.md)). When it creates the cluster account, `worker` writes the person's Keycloak user ID into a user attribute, adds the federated user with that NameID to the federation or finds the existing one, and names the cluster user with the ID of that federated user. The person does not have to sign in to Yandex Cloud first. Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID; a new grant or enabling the account reactivates the federated user. A failed suspension does not undo the disable and is recorded in the audit log.
 
 **Keycloak**
 
@@ -744,7 +744,7 @@ dopusk manages the person's account in Yandex Cloud through a SAML federation fr
 
    Keycloak applies the mapper only when the two formats match; otherwise it sends its own value, and the person cannot sign in. A person whose attribute is still empty cannot sign in through this client.
 
-Keycloak does not let the service client edit a protected account (see [Keycloak realm](#2-keycloak-realm)), so dopusk cannot write the attribute of a dopusk administrator, the break-glass account, or another protected account.
+dopusk cannot write the attribute of a protected account, such as a dopusk administrator, the break-glass account, or a holder of a `realm-management` role (see [Keycloak realm](#2-keycloak-realm)). An administrator sets it once by hand to the person's Keycloak user ID: dopusk accepts a value that already matches, and otherwise refuses with `protected_account`.
 
 **Yandex Cloud**
 

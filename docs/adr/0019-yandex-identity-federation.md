@@ -17,7 +17,7 @@ With `connection.auth.federationId`, dopusk manages the cloud account of a perso
 
 - **Federation.** The installation creates it with automatic user creation turned off. The Keycloak SAML client sends as NameID the value of a user attribute that holds the Keycloak user ID (mapper **User Attribute Mapper For NameID**). The attribute is declared in the realm user profile with view and edit permissions for administrators only. `connection.personAttributes.federationNameId` of the sign-in system names it. A `yandex_mdb` system with `federationId` and a sign-in system without that key fail at startup.
 - **Creating the account.** When it creates the cluster account, the worker writes the person's Keycloak user ID into that attribute, adds the federated user with that NameID to the federation or finds the existing one, and names the cluster user with the ID of the federated user. The person does not have to sign in to Yandex Cloud first. A person without an enabled Keycloak account gets `yandex_mdb_iam_subject_missing`; an ID that already names another person's account gets `yandex_mdb_iam_subject_conflict`. The grant path does not read the protected attribute.
-- **Disabling and enabling.** Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID. Enabling the account reactivates the federated user.
+- **Disabling and enabling.** Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID. A new grant or enabling the account reactivates the federated user. A failed suspension does not undo the disable; it is recorded in the audit log.
 - **Without a federation.** The protected attribute named by `personAttributes.yandexIamSubjectId` stays the source for installations without `federationId`.
 - **Roles.** The service account of the worker holds `organization-manager.federations.userAdmin` on the organization, besides `managed-postgresql.editor` on the cluster. `managed-postgresql.clusters.connector` is bound once to the system group of the federation, `system:group:federation:<federation-id>:users`.
 
@@ -34,7 +34,7 @@ The NameID decides which cloud account, and therefore which database user, is a 
 ## Consequences
 
 - `organization-manager.federations.userAdmin` applies to the whole organization: Yandex Cloud does not offer the role on a single federation. Beyond adding federated users, it lets its holder remove them, delete the MFA factors of federated and local users, and end their sessions. This is the accepted cost; the key stays with `worker`.
-- Writing the attribute needs no new Keycloak permission: the service client already edits users with `Users:manage` ([ADR-0002](./0002-keycloak-service-client.md)). The deny on protected accounts applies to this write too.
+- Writing the attribute needs no new Keycloak permission: the service client already edits users with `Users:manage` ([ADR-0002](./0002-keycloak-service-client.md)). The deny on protected accounts applies to this write too, so an administrator sets the attribute of such an account by hand once. dopusk accepts a value that is already the user's Keycloak ID and refuses with `protected_account` otherwise.
 - A person signs in to Yandex Cloud with `yc init --federation-id=<federation-id>` once dopusk has added them.
-- dopusk deletes no federated user. After offboarding it stays suspended.
+- dopusk deletes no federated user. After offboarding it stays suspended until a new grant or enabling the account reactivates it.
 - Moving an installation from the attribute to the federation changes the names of its cluster users ([procedure](../ADMIN.md#yandex-managed-postgresql-moving-to-the-identity-federation)).
