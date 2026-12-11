@@ -810,6 +810,49 @@ describe("Route access matrix over the contract", () => {
       .execute();
     await addRequest("reqLeft", "left", [], { kind: "offboarding", status: "failed" });
 
+    for (const key of ["bundleSeen", "bundleMut", "bundleDel"]) {
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({
+          code: `routes-${key.toLowerCase()}`,
+          name: `Routes ${key}`,
+          is_requestable: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = bundle.id;
+      await db
+        .insertInto("access_bundle_item")
+        .values({ bundle_id: bundle.id, entitlement_id: ids.entForeign ?? "" })
+        .execute();
+    }
+    for (const holder of ["employee", "owner", "other"]) {
+      const request = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: ids[holder] ?? "",
+          beneficiary_id: ids[holder] ?? "",
+          justification: "Route access matrix",
+          status: "completed",
+          created_at: now,
+          bundle_id: ids.bundleSeen ?? "",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundleGrant = await db
+        .insertInto("bundle_grant")
+        .values({
+          person_id: ids[holder] ?? "",
+          bundle_id: ids.bundleSeen ?? "",
+          request_id: request.id,
+          valid_from: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`bundleGrant-${holder}`] = bundleGrant.id;
+    }
+
     const addGrant = async (
       key: string,
       person: string,
@@ -1155,6 +1198,14 @@ describe("Route access matrix over the contract", () => {
           .where("id", "=", id("entMut"))
           .executeTakeFirstOrThrow()
       ).revision;
+    const bundleRevision = async () =>
+      (
+        await db
+          .selectFrom("access_bundle")
+          .select("revision")
+          .where("id", "=", id("bundleMut"))
+          .executeTakeFirstOrThrow()
+      ).revision;
     const panelRevision = async () =>
       (
         await db
@@ -1247,6 +1298,60 @@ describe("Route access matrix over the contract", () => {
       "catalog.tags": any("/api/catalog/tags"),
       "catalog.applications": any("/api/catalog/applications"),
       "catalog.get": any(`/api/catalog/${id("entOwn")}`),
+      "catalogBundles.list": any("/api/catalog/bundles"),
+      "catalogBundles.get": any(`/api/catalog/bundles/${id("bundleSeen")}`),
+      "adminBundles.list": any("/api/admin/bundles"),
+      "adminBundles.get": any(`/api/admin/bundles/${id("bundleSeen")}`),
+      "adminBundles.create": any("/api/admin/bundles", {
+        code: "routes-created-bundle",
+        name: "Routes created bundle",
+        isRequestable: true,
+        items: [{ entitlementId: Number(id("entForeign")) }],
+      }),
+      "adminBundles.update": any(`/api/admin/bundles/${id("bundleMut")}`, async () => ({
+        name: "Routes renamed bundle",
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.retire": any(`/api/admin/bundles/${id("bundleMut")}/retire`, async () => ({
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.restore": any(`/api/admin/bundles/${id("bundleMut")}/restore`, async () => ({
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.delete": any(`/api/admin/bundles/${id("bundleDel")}`),
+      "bundleGrants.revoke": {
+        employee: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+          {
+            kind: "mine",
+            path: `/api/bundle-grants/${id("bundleGrant-employee")}/revoke`,
+            body: { giveUp: true },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+          {
+            kind: "mine",
+            path: `/api/bundle-grants/${id("bundleGrant-owner")}/revoke`,
+            body: { giveUp: true },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+        ],
+      },
       "entitlements.holders": {
         employee: [{ kind: "foreign", path: `/api/entitlements/${id("entOwn")}/holders` }],
         owner: [

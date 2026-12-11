@@ -81,6 +81,25 @@ export {
   updateMyProfile,
 } from "./auth";
 export {
+  type ActivatedComponent,
+  activateBundle,
+  type BundleCatalogOptions,
+  type BundleComponentInput,
+  type BundleGrantOptions,
+  bundleTerm,
+  createBundle,
+  deleteBundle,
+  getAdminBundle,
+  getCatalogBundle,
+  isBundleRequestable,
+  listAdminBundles,
+  listCatalogBundles,
+  restoreBundle,
+  retireBundle,
+  revokeBundleGrant,
+  updateBundle,
+} from "./bundles";
+export {
   type CatalogOptions,
   createEntitlement,
   deleteEntitlement,

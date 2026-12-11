@@ -699,6 +699,7 @@ export function createPersonMergePreviewResponse(
     moves: {
       accounts: 1,
       grants: 2,
+      bundleGrants: 0,
       requests: 0,
       approvals: 1,
       owners: 0,

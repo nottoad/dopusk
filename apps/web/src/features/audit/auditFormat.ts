@@ -106,6 +106,13 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.APPLICATION_UPDATED]: "audit.action.applicationUpdated",
   [AUDIT_ACTION.APPLICATION_DELETED]: "audit.action.applicationDeleted",
   [AUDIT_ACTION.APPLICATION_ASSIGNED]: "audit.action.applicationAssigned",
+  [AUDIT_ACTION.BUNDLE_CREATED]: "audit.action.bundleCreated",
+  [AUDIT_ACTION.BUNDLE_CHANGED]: "audit.action.bundleChanged",
+  [AUDIT_ACTION.BUNDLE_RETIRED]: "audit.action.bundleRetired",
+  [AUDIT_ACTION.BUNDLE_RESTORED]: "audit.action.bundleRestored",
+  [AUDIT_ACTION.BUNDLE_DELETED]: "audit.action.bundleDeleted",
+  [AUDIT_ACTION.BUNDLE_GRANT_GRANTED]: "audit.action.bundleGrantGranted",
+  [AUDIT_ACTION.BUNDLE_GRANT_REVOKED]: "audit.action.bundleGrantRevoked",
   [AUDIT_ACTION.PANEL_SYSTEM_CREATED]: "audit.action.panelSystemCreated",
   [AUDIT_ACTION.PANEL_SYSTEM_CHANGED]: "audit.action.panelSystemChanged",
   [AUDIT_ACTION.PANEL_SYSTEM_ENABLED]: "audit.action.panelSystemEnabled",
@@ -141,6 +148,8 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN]: "audit.object.recertificationCampaign",
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM]: "audit.object.recertificationItem",
   [AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL]: "audit.object.agentCredential",
+  [AUDIT_OBJECT_TYPE.ACCESS_BUNDLE]: "audit.object.accessBundle",
+  [AUDIT_OBJECT_TYPE.BUNDLE_GRANT]: "audit.object.bundleGrant",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;

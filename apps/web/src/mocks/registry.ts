@@ -3,6 +3,7 @@ import { adminDevHandlers, createAdminSettingsDevHandlers } from "./adminHandler
 import { createApplicationsMock } from "./applications";
 import { approvalsDevHandlers } from "./approvals";
 import { createAuditMockHandlers } from "./auditHandlers";
+import { createBundleMockHandlers } from "./bundles";
 import { createCatalogAdminMock } from "./catalogAdmin";
 import { createCatalogMockHandlers } from "./catalogHandlers";
 import { getMockController } from "./controller";
@@ -47,6 +48,7 @@ const handlers = [
   ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
   ...devPeopleHandlers,
   ...peopleImportHandlers,
+  ...createBundleMockHandlers(getMockController().handlerMap),
   ...createCatalogMockHandlers(
     catalogAdminMock.getEntitlement,
     saveCreatedRequest,

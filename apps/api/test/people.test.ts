@@ -1351,7 +1351,7 @@ describe("People directory, person cards and access holders API", () => {
       const expected = {
         canMerge: true,
         blockers: [],
-        moves: { accounts: 1, grants: 1, requests: 0, approvals: 0, owners: 0 },
+        moves: { accounts: 1, grants: 1, bundleGrants: 0, requests: 0, approvals: 0, owners: 0 },
       };
       const tasksBefore = await outboxCount();
 

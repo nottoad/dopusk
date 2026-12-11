@@ -9,6 +9,7 @@ import {
   audit,
   flushTransactionAuditLogs,
 } from "../audit";
+import { closeBundleGrant, lockBundleGrants } from "../bundles/grants";
 import type { Clock } from "../clock";
 import {
   cancelPendingGrantChanges,
@@ -35,6 +36,7 @@ export interface ExpiryRunOptions {
   outbox: OutboxService;
   notify?: ExtensionNotifier & GrantNotifier;
   reconcileConfig: ExpiryReconcileConfig;
+  systems?: readonly SystemConfig[];
 }
 
 export interface ExpiryRunResult {
@@ -173,6 +175,7 @@ async function releaseDueSources(
         outbox: options.outbox,
         requestedBy: null,
         notify: options.notify,
+        systems: options.systems,
         expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
         correlationId,
         secretValues: options.secretValues,
@@ -180,6 +183,70 @@ async function releaseDueSources(
     );
   }
   return due.length > 0;
+}
+
+// A package grant whose term passed is revoked as expired and releases its sources; a grant
+// another transaction holds waits for the next run.
+async function expireSingleBundleGrant(
+  db: DopuskDatabase,
+  bundleGrantId: string,
+  now: Date,
+  correlationId: string,
+  options: ExpiryRunOptions,
+): Promise<boolean> {
+  const clock = options.clock ?? systemClock;
+  let committedTrx: Transaction<DB> | undefined;
+
+  const expiry = db.transaction().execute(async (trx) => {
+    committedTrx = trx;
+    const row = await trx
+      .selectFrom("bundle_grant")
+      .selectAll()
+      .where("id", "=", bundleGrantId)
+      .forUpdate()
+      .skipLocked()
+      .executeTakeFirst();
+    if (
+      row?.status !== "active" ||
+      row.expires_at === null ||
+      row.expires_at.getTime() > now.getTime()
+    ) {
+      return false;
+    }
+    if ((await lockBundleGrants(trx, row.id, true)) === undefined) {
+      return false;
+    }
+    const auditOptions = { clock, correlationId, secretValues: options.secretValues };
+    await closeBundleGrant(
+      trx,
+      row,
+      { reason: "expired" },
+      {
+        now,
+        clock,
+        record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
+        outbox: options.outbox,
+        requestedBy: null,
+        notify: options.notify,
+        systems: options.systems,
+        expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
+        correlationId,
+        secretValues: options.secretValues,
+      },
+    );
+    return true;
+  });
+  const transitioned = await expiry.catch((error: unknown) => {
+    if (error instanceof ExtensionBusyError) {
+      return false;
+    }
+    throw error;
+  });
+
+  if (transitioned && committedTrx) {
+    flushTransactionAuditLogs(committedTrx, options.logger);
+  }
+  return transitioned;
 }
 
 async function expireSingleGrant(
@@ -278,6 +345,21 @@ export async function expireGrants(
   const now = clock.now();
   const correlationId = options.correlationId ?? crypto.randomUUID();
 
+  // Packages go first, so a package that ended releases its sources as one package.
+  const bundleCandidates = await db
+    .selectFrom("bundle_grant")
+    .select("id")
+    .where("status", "=", "active")
+    .where("expires_at", "<=", now)
+    .orderBy("id", "asc")
+    .execute();
+  let transitioned = 0;
+  for (const candidate of bundleCandidates) {
+    if (await expireSingleBundleGrant(db, candidate.id, now, correlationId, options)) {
+      transitioned += 1;
+    }
+  }
+
   // The grant ends when its effective expiry passes; a source that ends earlier leaves the rest.
   const candidates = await db
     .selectFrom("access_grant")
@@ -299,14 +381,13 @@ export async function expireGrants(
     .orderBy("id", "asc")
     .execute();
 
-  let transitioned = 0;
   for (const candidate of candidates) {
     if (await expireSingleGrant(db, candidate.id, now, correlationId, options)) {
       transitioned += 1;
     }
   }
 
-  return { scanned: candidates.length, transitioned };
+  return { scanned: bundleCandidates.length + candidates.length, transitioned };
 }
 
 export async function countExpiredUnrevokedGrants(

@@ -443,6 +443,12 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `extension_pending` | An extension is already pending | My access (extend) |
 | `bundle_managed` | Managed by an access package: change the package instead | My access (extend, change level, give up), Revoke dialog, Reconciliation (accept level) |
 | `bundle_component_busy` | Another change of this access is in progress. Retry later. | Approval queue (access package) |
+| `bundle_already_granted` | The person already has this access package | Approval queue (access package) |
+| `bundle_grant_not_active` | The access package is no longer active | My access (give up a package), Revoke dialog (package) |
+| `bundle_has_history` | Cannot delete: the access package has requests or grants. Retire it instead. | Access packages admin (delete) |
+| `bundle_level_conflict` | The level is below the level of a parent group in the same package. | Access packages admin (item level) |
+| `bundle_not_requestable` | This access package cannot be requested | Request step 3 (access package) |
+| `entitlement_in_bundle` | Cannot delete: the access is part of an access package. Remove it from the package first. | Catalog admin (delete) |
 | `not_retryable` | Only access that failed to be granted or revoked can be retried | Request progress (retry) |
 | `not_failed` | Only access that failed to be granted can be closed | Request progress (close item) |
 | `not_offboarded` | The person is not offboarded | Person card (retry offboarding) |
@@ -469,6 +475,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_blocked` | The two people cannot be merged. Fix the listed reasons and retry. | Person merge (confirm) |
 | `merge_same_system_account` | Both people have an account in the same system | Person merge (preview, confirm) |
 | `merge_open_grant_conflict` | Both people have the same access | Same |
+| `merge_open_bundle_conflict` | Both people have the same access package | Same |
 | `merge_source_has_sign_in` | The person being merged has a sign-in. Keep that person instead | Same |
 | `merge_in_progress` | Access changes of the person being merged are still running. Retry later. | Same |
 | `merge_open_request` | The person being merged has an open request | Same |

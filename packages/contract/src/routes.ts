@@ -155,6 +155,18 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "catalogBundles.list": {
+    method: "GET",
+    path: "/api/catalog/bundles",
+    access: "authenticated",
+    caller: "all",
+  },
+  "catalogBundles.get": {
+    method: "GET",
+    path: "/api/catalog/bundles/:id",
+    access: "authenticated",
+    caller: "all",
+  },
   "catalog.get": {
     method: "GET",
     path: "/api/catalog/:id",
@@ -278,6 +290,48 @@ export const ROUTES = {
   "applications.delete": {
     method: "DELETE",
     path: "/api/admin/applications/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.list": {
+    method: "GET",
+    path: "/api/admin/bundles",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.get": {
+    method: "GET",
+    path: "/api/admin/bundles/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.create": {
+    method: "POST",
+    path: "/api/admin/bundles",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.update": {
+    method: "PATCH",
+    path: "/api/admin/bundles/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.retire": {
+    method: "POST",
+    path: "/api/admin/bundles/:id/retire",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.restore": {
+    method: "POST",
+    path: "/api/admin/bundles/:id/restore",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.delete": {
+    method: "DELETE",
+    path: "/api/admin/bundles/:id",
     access: "admin",
     caller: "admin",
   },
@@ -432,6 +486,12 @@ export const ROUTES = {
     path: "/api/grants/:id/close",
     access: "admin",
     caller: "admin",
+  },
+  "bundleGrants.revoke": {
+    method: "POST",
+    path: "/api/bundle-grants/:id/revoke",
+    access: "holder_or_admin",
+    caller: "holder, admin",
   },
   "vpn.sendProfile": {
     method: "POST",

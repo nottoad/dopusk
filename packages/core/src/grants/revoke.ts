@@ -1,3 +1,4 @@
+import type { SystemConfig } from "@dopusk/config";
 import type { RevokeGrantBody, RevokeGrantResponse } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import type { Actor } from "../actor";
@@ -21,6 +22,7 @@ export interface RevokeGrantOptions {
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify: ExtensionNotifier;
+  systems?: readonly SystemConfig[];
 }
 
 function normalizeComment(comment: string | undefined): string | undefined {
@@ -202,6 +204,7 @@ async function revokeGrantOnce(
           outbox: options.outbox,
           requestedBy: actor.personId,
           notify: options.notify,
+          systems: options.systems,
         },
       );
       const heldBy = released.status === "revoking" ? [] : await bundleHolders(trx, grant.id);
