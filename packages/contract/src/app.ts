@@ -79,6 +79,33 @@ import {
   updateMeBodySchema,
 } from "./schemas/auth";
 import {
+  type AdminBundle,
+  type AdminBundlesQuery,
+  type AdminBundlesResponse,
+  adminBundleSchema,
+  adminBundlesQuerySchema,
+  adminBundlesResponseSchema,
+  type BundleGrantSummary,
+  bundleGrantSummarySchema,
+  bundleParamsSchema,
+  type CatalogBundleDetail,
+  type CatalogBundlesQuery,
+  type CatalogBundlesResponse,
+  type CreateBundleBody,
+  catalogBundleDetailSchema,
+  catalogBundlesQuerySchema,
+  catalogBundlesResponseSchema,
+  createBundleBodySchema,
+  type DeleteBundleResponse,
+  deleteBundleResponseSchema,
+  type RetireBundleResponse,
+  type RevokeBundleGrantBody,
+  retireBundleResponseSchema,
+  revokeBundleGrantBodySchema,
+  type UpdateBundleBody,
+  updateBundleBodySchema,
+} from "./schemas/bundles";
+import {
   type AdminCatalogListQuery,
   type AdminCatalogListResponse,
   type AdminCatalogTagsQuery,
@@ -450,6 +477,14 @@ export interface ContractHandlers {
   >;
   "catalog.applications": RouteHandler<HandlerBaseContext, CatalogApplicationsResponse>;
   "catalog.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, CatalogDetail>;
+  "catalogBundles.list": RouteHandler<
+    HandlerBaseContext & { query: CatalogBundlesQuery },
+    CatalogBundlesResponse
+  >;
+  "catalogBundles.get": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; query: CatalogBundlesQuery },
+    CatalogBundleDetail
+  >;
   "entitlements.holders": RouteHandler<
     HandlerBaseContext & {
       params: { id: number };
@@ -533,6 +568,28 @@ export interface ContractHandlers {
     HandlerBaseContext & { params: { id: number }; body: SetEntitlementApplicationBody },
     BulkAssignApplicationResponse
   >;
+  "adminBundles.list": RouteHandler<
+    HandlerBaseContext & { query: AdminBundlesQuery },
+    AdminBundlesResponse
+  >;
+  "adminBundles.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, AdminBundle>;
+  "adminBundles.create": RouteHandler<HandlerBaseContext & { body: CreateBundleBody }, AdminBundle>;
+  "adminBundles.update": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: UpdateBundleBody },
+    AdminBundle
+  >;
+  "adminBundles.retire": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: RevisionBody },
+    RetireBundleResponse
+  >;
+  "adminBundles.restore": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: RevisionBody },
+    AdminBundle
+  >;
+  "adminBundles.delete": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    DeleteBundleResponse
+  >;
   "adminSystems.setOwners": RouteHandler<
     HandlerBaseContext & { params: { code: string }; body: SetOwnersBody },
     SystemOwnersResponse
@@ -611,6 +668,10 @@ export interface ContractHandlers {
   >;
   "grants.retry": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
   "grants.close": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "bundleGrants.revoke": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: RevokeBundleGrantBody },
+    BundleGrantSummary
+  >;
   "vpn.sendProfile": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: SendVpnProfileBody },
     TaskAccepted
@@ -1040,6 +1101,25 @@ function registerRoutes(
       { response: withErrors(200, catalogApplicationsResponseSchema) },
     )
     .get(
+      "/catalog/bundles",
+      ({ request, headers, query }) =>
+        getHandler("catalogBundles.list")({ request, headers, query }),
+      {
+        query: catalogBundlesQuerySchema,
+        response: withErrors(200, catalogBundlesResponseSchema),
+      },
+    )
+    .get(
+      "/catalog/bundles/:id",
+      ({ request, headers, params, query }) =>
+        getHandler("catalogBundles.get")({ request, headers, params, query }),
+      {
+        params: bundleParamsSchema,
+        query: catalogBundlesQuerySchema,
+        response: withErrors(200, catalogBundleDetailSchema),
+      },
+    )
+    .get(
       "/catalog/:id",
       ({ request, headers, params }) => getHandler("catalog.get")({ request, headers, params }),
       {
@@ -1228,6 +1308,59 @@ function registerRoutes(
         response: withErrors(200, deleteApplicationResponseSchema),
       },
     )
+    .get(
+      "/admin/bundles",
+      ({ request, headers, query }) => getHandler("adminBundles.list")({ request, headers, query }),
+      { query: adminBundlesQuerySchema, response: withErrors(200, adminBundlesResponseSchema) },
+    )
+    .post(
+      "/admin/bundles",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("adminBundles.create")({ request, headers, body })),
+      { body: createBundleBodySchema, response: withErrors(201, adminBundleSchema) },
+    )
+    .get(
+      "/admin/bundles/:id",
+      ({ request, headers, params }) =>
+        getHandler("adminBundles.get")({ request, headers, params }),
+      { params: bundleParamsSchema, response: withErrors(200, adminBundleSchema) },
+    )
+    .patch(
+      "/admin/bundles/:id",
+      ({ request, headers, params, body }) =>
+        getHandler("adminBundles.update")({ request, headers, params, body }),
+      {
+        params: bundleParamsSchema,
+        body: updateBundleBodySchema,
+        response: withErrors(200, adminBundleSchema),
+      },
+    )
+    .post(
+      "/admin/bundles/:id/retire",
+      ({ request, headers, params, body }) =>
+        getHandler("adminBundles.retire")({ request, headers, params, body }),
+      {
+        params: bundleParamsSchema,
+        body: revisionBodySchema,
+        response: withErrors(200, retireBundleResponseSchema),
+      },
+    )
+    .post(
+      "/admin/bundles/:id/restore",
+      ({ request, headers, params, body }) =>
+        getHandler("adminBundles.restore")({ request, headers, params, body }),
+      {
+        params: bundleParamsSchema,
+        body: revisionBodySchema,
+        response: withErrors(200, adminBundleSchema),
+      },
+    )
+    .delete(
+      "/admin/bundles/:id",
+      ({ request, headers, params }) =>
+        getHandler("adminBundles.delete")({ request, headers, params }),
+      { params: bundleParamsSchema, response: withErrors(200, deleteBundleResponseSchema) },
+    )
     .put(
       "/admin/systems/:code/owners",
       ({ request, headers, params, body }) =>
@@ -1409,6 +1542,16 @@ function registerRoutes(
         params: grantIdParamsSchema,
         body: revokeGrantBodySchema,
         response: withErrors(200, revokeGrantResponseSchema),
+      },
+    )
+    .post(
+      "/bundle-grants/:id/revoke",
+      ({ request, headers, params, body }) =>
+        getHandler("bundleGrants.revoke")({ request, headers, params, body }),
+      {
+        params: bundleParamsSchema,
+        body: revokeBundleGrantBodySchema,
+        response: withErrors(200, bundleGrantSummarySchema),
       },
     )
     .post(

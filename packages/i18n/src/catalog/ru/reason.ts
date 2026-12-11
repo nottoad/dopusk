@@ -320,6 +320,15 @@ export const reason = {
   "reason.auth.extension_pending": "Продление уже на\u00a0рассмотрении",
   "reason.auth.bundle_managed": "Доступ выдан пакетом доступа: меняйте пакет",
   "reason.auth.bundle_component_busy": "Этот доступ уже меняется. Повторите позже.",
+  "reason.auth.bundle_already_granted": "У\u00a0сотрудника уже есть этот пакет доступа",
+  "reason.auth.bundle_grant_not_active": "Пакет доступа уже не\u00a0действует",
+  "reason.auth.bundle_has_history":
+    "Удалить нельзя: у\u00a0пакета есть заявки или выдачи. Выведите его из\u00a0оборота.",
+  "reason.auth.bundle_level_conflict":
+    "Уровень ниже уровня родительской группы в\u00a0этом пакете.",
+  "reason.auth.bundle_not_requestable": "Этот пакет доступа нельзя запросить",
+  "reason.auth.entitlement_in_bundle":
+    "Удалить нельзя: доступ входит в\u00a0пакет доступа. Сначала уберите его из\u00a0пакета.",
   "reason.auth.not_retryable":
     "Повторить можно только доступ, который не\u00a0удалось выдать или отозвать",
   "reason.auth.not_failed": "Закрыть можно только доступ, который не\u00a0удалось выдать",
@@ -349,6 +358,8 @@ export const reason = {
     "У\u00a0обоих сотрудников есть учётная запись в\u00a0одной системе",
   "reason.auth.merge_open_grant_conflict":
     "У\u00a0обоих сотрудников есть один и\u00a0тот же доступ",
+  "reason.auth.merge_open_bundle_conflict":
+    "У\u00a0обоих сотрудников есть один и\u00a0тот же пакет доступа",
   "reason.auth.merge_source_has_sign_in": "У\u00a0объединяемого сотрудника есть вход. Оставьте его",
   "reason.auth.merge_in_progress":
     "Изменения доступа объединяемого сотрудника ещё выполняются. Повторите позже.",

@@ -92,6 +92,13 @@ const BACKEND_AUDIT_ACTIONS = [
   "application.updated",
   "application.deleted",
   "application.assigned",
+  "bundle.created",
+  "bundle.changed",
+  "bundle.retired",
+  "bundle.restored",
+  "bundle.deleted",
+  "bundle_grant.granted",
+  "bundle_grant.revoked",
   "panel_system.created",
   "panel_system.changed",
   "panel_system.enabled",
@@ -123,6 +130,8 @@ const BACKEND_OBJECT_TYPES = [
   "recertification_campaign",
   "recertification_item",
   "agent_credential",
+  "access_bundle",
+  "bundle_grant",
 ] as const;
 
 beforeAll(() => {

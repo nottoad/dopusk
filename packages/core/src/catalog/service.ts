@@ -949,6 +949,17 @@ export async function deleteEntitlement(
         reason: "has_history",
       });
     }
+    const bundleItem = await trx
+      .selectFrom("access_bundle_item")
+      .select("bundle_id")
+      .where("entitlement_id", "=", current.id)
+      .limit(1)
+      .executeTakeFirst();
+    if (bundleItem) {
+      throw new AppError("conflict", "Entitlement is part of an access package", {
+        reason: "entitlement_in_bundle",
+      });
+    }
 
     const pending = await trx
       .selectFrom("governance_request")

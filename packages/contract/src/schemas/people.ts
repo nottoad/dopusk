@@ -338,6 +338,7 @@ export type PersonCard = z.infer<typeof personCardSchema>;
 export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("merge_same_system_account"), systemCode: z.string().min(1) }),
   z.object({ reason: z.literal("merge_open_grant_conflict"), entitlementId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_open_bundle_conflict"), bundleId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_source_has_sign_in") }),
   z.object({
     reason: z.literal("merge_in_progress"),
@@ -359,6 +360,7 @@ export type PersonMergeBlocker = z.infer<typeof personMergeBlockerSchema>;
 export const personMergeMovesSchema = z.object({
   accounts: z.number().int().nonnegative(),
   grants: z.number().int().nonnegative(),
+  bundleGrants: z.number().int().nonnegative(),
   requests: z.number().int().nonnegative(),
   approvals: z.number().int().nonnegative(),
   owners: z.number().int().nonnegative(),

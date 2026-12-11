@@ -3,7 +3,7 @@ import type { ConnectorAccount, ExternalRef } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
 import { createApiBoss, type DB, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import { sql, type Transaction } from "kysely";
+import type { Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
 import { audit } from "../../src/audit";
 import { getConnectorSchema } from "../../src/connector-schemas";
@@ -29,6 +29,7 @@ import {
   type OutboxService,
 } from "../../src/index";
 import { runSystemReconcile } from "../../src/reconcile";
+import { assertSourceInvariants } from "./invariants";
 
 type UserActor = Extract<Actor, { kind: "user" }>;
 
@@ -359,38 +360,7 @@ describe("grant sources", () => {
       .execute();
   }
 
-  // I1: an open grant has a live source. I2: a closed one has none. I3: the grant row holds the
-  // union of its live sources.
-  async function assertInvariants() {
-    const violations = await sql<{ id: string; rule: string }>`
-      WITH live AS (
-        SELECT g.id,
-               count(s.id) AS sources,
-               bool_or(s.id IS NOT NULL AND s.expires_at IS NULL) AS perpetual,
-               max(s.expires_at) AS latest,
-               bool_and(s.level IS NULL) AS no_level,
-               (array_agg(coalesce(s.level, e.external_ref->>'level')
-                  ORDER BY coalesce(array_position(${LADDER}::text[],
-                                    coalesce(s.level, e.external_ref->>'level')), 0) DESC, s.id)
-                  FILTER (WHERE s.id IS NOT NULL))[1] AS top_level
-          FROM access_grant g
-          JOIN entitlement e ON e.id = g.entitlement_id
-          LEFT JOIN access_grant_source s ON s.grant_id = g.id AND s.released_at IS NULL
-         GROUP BY g.id
-      )
-      SELECT g.id, 'I1' AS rule FROM access_grant g JOIN live USING (id)
-       WHERE g.status IN ('pending', 'active', 'failed') AND live.sources = 0
-      UNION ALL
-      SELECT g.id, 'I2' FROM access_grant g JOIN live USING (id)
-       WHERE g.status IN ('revoking', 'revoked') AND live.sources > 0
-      UNION ALL
-      SELECT g.id, 'I3' FROM access_grant g JOIN live USING (id)
-       WHERE g.status IN ('pending', 'active', 'failed') AND live.sources > 0 AND (
-             g.expires_at IS DISTINCT FROM (CASE WHEN live.perpetual THEN NULL ELSE live.latest END)
-          OR g.level IS DISTINCT FROM (CASE WHEN live.no_level THEN NULL ELSE live.top_level END))
-    `.execute(tdb.appDb);
-    expect(violations.rows).toEqual([]);
-  }
+  const assertInvariants = () => assertSourceInvariants(tdb.appDb, LADDER);
 
   it("T1 keeps the right while another source holds it and revokes it with the last one", async () => {
     const holder = await createHolder();

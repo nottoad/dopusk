@@ -16,6 +16,7 @@ export * from "./schemas/agent-credentials";
 export * from "./schemas/applications";
 export * from "./schemas/audit";
 export * from "./schemas/auth";
+export * from "./schemas/bundles";
 export * from "./schemas/catalog";
 export * from "./schemas/drift";
 export * from "./schemas/governance";

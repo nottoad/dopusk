@@ -22,6 +22,7 @@ import {
   auditedTransaction,
 } from "../audit";
 import { isUserBanned, requireAdmin } from "../auth";
+import { revokeBundleGrantsForOffboarding } from "../bundles/grants";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -995,6 +996,9 @@ export async function runOffboarding(
     .returningAll()
     .executeTakeFirstOrThrow();
 
+  // The person's packages end here; revoking their grants below releases the package sources.
+  const revokedBundleGrants = await revokeBundleGrantsForOffboarding(trx, person.id, now);
+
   // Lock open grants before locking requests so in-flight sync_grant can finish recalculateRequestStatuses without deadlocking.
   const initialRevokingGrantIds = await revokeOpenGrantsInTrx(
     trx,
@@ -1086,6 +1090,21 @@ export async function runOffboarding(
     now,
   );
   const revokingGrantIds = [...initialRevokingGrantIds, ...racedRevokingGrantIds];
+  for (const bundleGrant of revokedBundleGrants) {
+    await record({
+      action: AUDIT_ACTION.BUNDLE_GRANT_REVOKED,
+      objectType: AUDIT_OBJECT_TYPE.BUNDLE_GRANT,
+      objectId: Number(bundleGrant.id),
+      details: {
+        bundleId: Number(bundleGrant.bundle_id),
+        bundleCode: bundleGrant.bundle_code,
+        bundleName: bundleGrant.bundle_name,
+        personId: Number(bundleGrant.person_id),
+        reason: "offboarding",
+        requestId: Number(offboardingRequest.id),
+      },
+    });
+  }
   // Revocations opened before this offboarding: it waits for them too, so its record names them.
   const alreadyRevokingGrantIds = (
     await trx

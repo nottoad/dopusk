@@ -41,6 +41,7 @@ const connectorSchemas: ConnectorSchemaMap = {
 const NO_REFERENCES = {
   accounts: 0,
   grants: 0,
+  bundleGrants: 0,
   requestAuthors: 0,
   requestBeneficiaries: 0,
   approvals: 0,
@@ -350,6 +351,7 @@ describe("admin merges one person into another", () => {
     const [
       accounts,
       grants,
+      bundleGrants,
       requestAuthors,
       requestBeneficiaries,
       approvals,
@@ -369,6 +371,7 @@ describe("admin merges one person into another", () => {
     ] = await Promise.all([
       count("external_account", "person_id"),
       count("access_grant", "person_id"),
+      count("bundle_grant", "person_id"),
       count("request", "author_id"),
       count("request", "beneficiary_id"),
       count("approval", "approver_id"),
@@ -389,6 +392,7 @@ describe("admin merges one person into another", () => {
     return {
       accounts,
       grants,
+      bundleGrants,
       requestAuthors,
       requestBeneficiaries,
       approvals,
@@ -415,6 +419,7 @@ describe("admin merges one person into another", () => {
       people,
       accounts,
       grants,
+      bundleGrants,
       requests,
       approvals,
       entitlementOwners,
@@ -436,6 +441,12 @@ describe("admin merges one person into another", () => {
         .execute(),
       db
         .selectFrom("access_grant")
+        .selectAll()
+        .where("person_id", "in", ids)
+        .orderBy("id")
+        .execute(),
+      db
+        .selectFrom("bundle_grant")
         .selectAll()
         .where("person_id", "in", ids)
         .orderBy("id")
@@ -496,6 +507,7 @@ describe("admin merges one person into another", () => {
       people,
       accounts,
       grants,
+      bundleGrants,
       requests,
       approvals,
       entitlementOwners,
@@ -723,7 +735,7 @@ describe("admin merges one person into another", () => {
     expect(result).toEqual({
       canMerge: true,
       blockers: [],
-      moves: { accounts: 2, grants: 3, requests: 1, approvals: 1, owners: 2 },
+      moves: { accounts: 2, grants: 3, bundleGrants: 0, requests: 1, approvals: 1, owners: 2 },
     });
     expect(await referencesTo(source)).toEqual({ ...NO_REFERENCES, sshCertificates: 1 });
     expect(await referencesTo(kept)).toEqual({
@@ -781,7 +793,7 @@ describe("admin merges one person into another", () => {
         login: "merge.kept.all",
         mergedPersonId: Number(source),
         mergedLogin: "merge.source.all",
-        moved: { accounts: 2, grants: 3, requests: 1, approvals: 1, owners: 2 },
+        moved: { accounts: 2, grants: 3, bundleGrants: 0, requests: 1, approvals: 1, owners: 2 },
         before: { email: null, title: null },
         after: { email: "source.all@example.com", title: "Engineer" },
       },
@@ -1133,7 +1145,7 @@ describe("admin merges one person into another", () => {
     expect(preview).toEqual({
       canMerge: true,
       blockers: [],
-      moves: { accounts: 0, grants: 0, requests: 1, approvals: 1, owners: 0 },
+      moves: { accounts: 0, grants: 0, bundleGrants: 0, requests: 1, approvals: 1, owners: 0 },
     });
     expect(await mergePersons(tdb.appDb, admin, Number(target), Number(source), options())).toEqual(
       preview,
@@ -1163,7 +1175,7 @@ describe("admin merges one person into another", () => {
       object_id: target,
       details: {
         mergedPersonId: Number(source),
-        moved: { accounts: 0, grants: 0, requests: 1, approvals: 1, owners: 0 },
+        moved: { accounts: 0, grants: 0, bundleGrants: 0, requests: 1, approvals: 1, owners: 0 },
       },
     });
 
@@ -1286,7 +1298,7 @@ describe("admin merges one person into another", () => {
     expect(preview).toEqual({
       canMerge: true,
       blockers: [],
-      moves: { accounts: 2, grants: 1, requests: 1, approvals: 1, owners: 0 },
+      moves: { accounts: 2, grants: 1, bundleGrants: 0, requests: 1, approvals: 1, owners: 0 },
     });
     expect(await mergePersons(tdb.appDb, admin, Number(target), Number(source), options())).toEqual(
       preview,
