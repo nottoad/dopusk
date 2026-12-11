@@ -36,7 +36,7 @@ import {
   refreshSystemSnapshotMutationOptions,
   systemKeys,
 } from "../../services";
-import { ModeListState } from "../governance/ModeListState";
+import { fetchModeNextPage, ModeListState } from "../governance/ModeListState";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
 import { BlockErrorState, LostConnectionBanner, NoAccessState } from "../shell/StateScreens";
@@ -743,7 +743,13 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
         }
       />
 
-      {filters.tab !== "runs" ? <ModeListState query={activeTabQuery} /> : null}
+      {filters.tab !== "runs" ? (
+        <ModeListState query={activeTabQuery} />
+      ) : runsQuery.isFetching && !runsQuery.isFetchingNextPage ? (
+        <p className="sm mu" role="status">
+          {t("common.loadingMore")}
+        </p>
+      ) : null}
       {activeBanner ? (
         <div>
           {activeBanner}
@@ -999,7 +1005,11 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
                   hasMore={activeCanLoadMore}
                   isFetchingNextPage={activeTabQuery.isFetchingNextPage}
                   isFetchNextPageError={activeTabQuery.isFetchNextPageError}
-                  onLoadMore={() => void activeTabQuery.fetchNextPage()}
+                  onLoadMore={() =>
+                    void (filters.tab === "runs"
+                      ? activeTabQuery.fetchNextPage()
+                      : fetchModeNextPage(activeTabQuery))
+                  }
                 />
               ) : undefined
             }

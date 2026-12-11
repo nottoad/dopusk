@@ -23,14 +23,16 @@ export const modeViews = [
     subject: "resource",
     strategy: "invalidate",
     key: () => catalogKeys.adminList(),
-    views: [{ id: "catalogAdminList", component: "CatalogAdminListView", kind: "list" }],
+    views: [
+      { id: "catalogAdminList", component: "CatalogAdminListView", kind: "list", paginated: true },
+    ],
   },
   {
     subject: "resource",
     strategy: "invalidate",
     key: () => driftKeys.list(),
     views: [
-      { id: "driftList", component: "DriftView", kind: "list" },
+      { id: "driftList", component: "DriftView", kind: "list", paginated: true },
       { id: "resourceDrift", component: "DriftTab", kind: "list" },
     ],
   },

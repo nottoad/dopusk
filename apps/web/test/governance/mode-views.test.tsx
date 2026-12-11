@@ -7,6 +7,8 @@ import {
   createDriftItem,
   createMeResponse,
   createPanelSystem,
+  createReconcileRun,
+  createSystemSummaryRef,
 } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
@@ -18,6 +20,7 @@ import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
 import { routeTree } from "../../src/routeTree.gen";
+import { driftKeys } from "../../src/services";
 
 beforeAll(() => mockServer.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
@@ -242,3 +245,170 @@ it.each(cases)(
     } else throw new Error("Missing final assertion for inventory view");
   },
 );
+
+const paginatedCases = modeViews.flatMap((entry) =>
+  entry.views.flatMap((view) =>
+    "paginated" in view && view.paginated
+      ? ["direct", "pending"].map((result) => ({ view, result }))
+      : [],
+  ),
+);
+
+it.each(paginatedCases)(
+  "keeps the first page refresh for $view.component during Show more after $result",
+  async ({ view, result }) => {
+    let resource = createAdminEntitlementDetail({
+      id: 10,
+      name: "Managed access",
+      reconcileMode: "observe",
+      effectiveMode: "observe",
+      owners: [],
+    });
+    let changed = false;
+    let approved = false;
+    let firstPageReads = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const list = async (request: Request, kind: "catalog" | "drift") => {
+      const cursor = new URL(request.url).searchParams.get("cursor");
+      if (changed && !cursor) {
+        firstPageReads += 1;
+        await gate;
+      }
+      const mode = approved ? "off" : "observe";
+      return HttpResponse.json({
+        items: cursor
+          ? []
+          : kind === "catalog"
+            ? [
+                createAdminCatalogItem({
+                  id: 10,
+                  name: resource.name,
+                  reconcileMode: mode,
+                  effectiveMode: mode,
+                }),
+              ]
+            : [createDriftItem({ effectiveMode: mode })],
+        nextCursor: cursor ? null : "next",
+      });
+    };
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+      ),
+      http.get("*/api/admin/settings", () => HttpResponse.json(createAdminSettingsResponse())),
+      http.get("*/api/admin/entitlements/10", () => HttpResponse.json(resource)),
+      http.get("*/api/admin/catalog", ({ request }) => list(request, "catalog")),
+      http.get("*/api/drift", ({ request }) => list(request, "drift")),
+      http.patch("*/api/admin/entitlements/10", () => {
+        changed = true;
+        if (result === "direct") {
+          approved = true;
+          resource = {
+            ...resource,
+            reconcileMode: "off",
+            effectiveMode: "off",
+            revision: resource.revision + 1,
+          };
+          return HttpResponse.json(resource);
+        }
+        return HttpResponse.json({ status: "pending", requestId: 99 });
+      }),
+      http.post("*/api/admin/governance/99/approve", () => {
+        approved = true;
+        return HttpResponse.json({});
+      }),
+    );
+    const path = view.id === "catalogAdminList" ? "/catalog?tab=manage" : "/drift";
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: [path] }),
+      context: { productName: "dopusk" },
+    });
+    const client = createQueryClient({ retry: false });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("button", { name: "Show more" });
+    router.history.push("/admin/catalog/10");
+    await screen.findByDisplayValue("Managed access");
+    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(changed).toBe(true));
+    router.history.back();
+    await waitFor(() => expect(firstPageReads).toBeGreaterThan(0));
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
+    ).toBe(true);
+    if (result === "pending") {
+      const response = await fetch("/api/admin/governance/99/approve", { method: "POST" });
+      expect(response.status).toBe(200);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
+    ).toBe(true);
+    release();
+    if (view.id === "catalogAdminList") {
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("row", { name: /Managed access/ })).getByText("Off"),
+        ).toBeDefined(),
+      );
+    } else {
+      await screen.findByText("Off");
+    }
+  },
+);
+
+it("shows background refresh on the Runs table", async () => {
+  let reads = 0;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mockServer.use(
+    http.get("*/api/me", () =>
+      HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+    ),
+    http.get("*/api/reconcile/runs", async () => {
+      reads += 1;
+      if (reads > 1) await gate;
+      return HttpResponse.json({
+        items: [createReconcileRun({ system: createSystemSummaryRef({ name: "History system" }) })],
+        nextCursor: null,
+      });
+    }),
+  );
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/drift?tab=runs"] }),
+    context: { productName: "dopusk" },
+  });
+  const client = createQueryClient({ retry: false });
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText("History system");
+  void client.invalidateQueries({ queryKey: driftKeys.runs() });
+  await waitFor(() => expect(reads).toBeGreaterThan(1));
+  expect(screen.getByText("History system")).toBeDefined();
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
+    ).toBe(true),
+  );
+  release();
+});
