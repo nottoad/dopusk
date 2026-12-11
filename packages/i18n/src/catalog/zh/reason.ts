@@ -234,6 +234,8 @@ export const reason = {
   "reason.auth.confirmation_required": "确认移除群组角色：该权限有持有人",
   "reason.auth.already_retired": "该权限已停用",
   "reason.auth.not_retired": "该权限未停用",
+  "reason.auth.governance_separate_change": "请先提交对账变更审批，再保存其他更改。",
+  "reason.auth.governance_pending": "存在待处理的审批请求，无法删除。请先处理该请求。",
   "reason.auth.has_history": "无法删除：该权限有关联的授权、申请或漂移。改为停用。",
   "reason.auth.apply_running": "无法删除：该权限的更改仍在应用中。稍后重试。",
   "reason.auth.already_resolved": "该漂移项已关闭",

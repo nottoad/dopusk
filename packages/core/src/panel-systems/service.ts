@@ -3,6 +3,7 @@ import type { TaskAccepted } from "@dopusk/contract";
 import {
   type AuditAction,
   type CreatePanelSystemBody,
+  type GovernancePending,
   PANEL_SECRET_FILE_NAME_RE,
   PANEL_SYSTEM_STATUSES,
   PANEL_SYSTEM_TYPES,
@@ -21,17 +22,20 @@ import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
+  type AuditedTransactionContext,
   type AuditLogger,
   type AuditReceipt,
   auditedTransaction,
   type RecordAuditInput,
   validateAuditDetails,
 } from "../audit";
-import { requireAdmin } from "../auth";
+import { requireAdmin, type UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError, type ValidationIssue } from "../errors";
+import { createGovernanceRequest } from "../governance/request";
 import { type EnqueueOptions, enqueueOutboxTask } from "../outbox";
+import { lockSettings, readReconcileModeRequiresApproval } from "../settings/read-key";
 
 const PANEL_SYSTEM_CODE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PANEL_SYSTEM_NAME_MAX = 200;
@@ -79,7 +83,13 @@ interface PanelFields {
   readonly secretRefs: Record<string, string>;
 }
 
-class UnchangedPanelSystem extends Error {}
+class UnchangedPanelSystem extends Error {
+  readonly record?: PanelSystemRecord;
+  constructor(record?: PanelSystemRecord) {
+    super();
+    this.record = record;
+  }
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -135,6 +145,24 @@ function jsonObject(value: Json | null, field: string): Record<string, unknown> 
     throw new AppError("internal", `Panel system ${field} is not a JSON object`);
   }
   return value;
+}
+
+function targetBinding(record: PanelSystemRecord) {
+  const keys = [
+    "baseUrl",
+    "org",
+    "installationId",
+    "domain",
+    "customerId",
+    "tailnet",
+    "oauthClientId",
+  ];
+  return {
+    connection: Object.fromEntries(
+      keys.filter((key) => key in record.connection).map((key) => [key, record.connection[key]]),
+    ),
+    scope: record.scope,
+  };
 }
 
 // The key order of a jsonb round trip differs from the parsed input; compare by content.
@@ -529,8 +557,29 @@ export async function updatePanelSystem(
   id: number,
   input: Readonly<UpdatePanelSystemBody>,
   options: PanelSystemOptions = {},
-): Promise<PanelSystemRecord> {
+): Promise<PanelSystemRecord | GovernancePending> {
   const admin = requireAdmin(actor);
+  try {
+    return await auditedTransaction(db, auditOptions(admin, options), (ctx) =>
+      updatePanelSystemInTransaction(ctx, admin, settings, id, input, options, false),
+    );
+  } catch (error) {
+    if (error instanceof UnchangedPanelSystem && error.record) return error.record;
+    throw error;
+  }
+}
+
+export async function updatePanelSystemInTransaction(
+  ctx: AuditedTransactionContext,
+  admin: UserActor,
+  settings: PanelSystemsSettings,
+  id: number,
+  input: Readonly<UpdatePanelSystemBody>,
+  options: PanelSystemOptions,
+  approved: boolean,
+  expectedPreviousMode?: PanelSystemCeiling,
+  expectedTarget?: unknown,
+): Promise<{ result: PanelSystemRecord | GovernancePending; audit: AuditReceipt }> {
   requirePanelSystems(settings);
   const name = input.name === undefined ? undefined : parseName(input.name);
   const reconcileCeiling =
@@ -540,77 +589,98 @@ export async function updatePanelSystem(
   if (name === undefined && reconcileCeiling === undefined && !touchesConnection) {
     throw validationError([{ path: "name", message: "At least one field must be provided" }]);
   }
-  let before: PanelSystemRecord | undefined;
-  try {
-    return await auditedTransaction(db, auditOptions(admin, options), async ({ trx, audit }) => {
-      const panel = trx;
-      const current = await lockRecord(panel, id);
-      before = current;
-      let fields: PanelFields | null = null;
-      if (touchesConnection) {
-        const next = validatePanelFields(
-          current.type,
-          {
-            connection: input.connection === undefined ? current.connection : input.connection,
-            scope: input.scope === undefined ? current.scope : input.scope,
-            secretRefs: input.secretRefs === undefined ? current.credentialRefs : input.secretRefs,
-          },
-          settings,
-          options.secretValues ?? [],
-        );
-        const changed =
-          !sameJson(current.connection, next.connection) ||
-          !sameJson(current.scope, next.scope) ||
-          !sameJson(current.credentialRefs, next.secretRefs);
-        fields = changed ? next : null;
-      } else {
-        // The allowlist may have narrowed since the system was saved.
-        const issues = addressIssues(current.connection, current.scope, settings.allowedHosts);
-        if (issues.length > 0) {
-          throw validationError(issues);
-        }
-      }
-      const status: PanelSystemStatus = fields ? "draft" : current.status;
-      const next: PanelSystemRecord = {
-        ...current,
-        status,
-        ...(name !== undefined ? { name } : {}),
-        ...(reconcileCeiling !== undefined ? { reconcileCeiling } : {}),
-        ...(fields
-          ? {
-              connection: fields.connection,
-              scope: fields.scope,
-              credentialRefs: fields.secretRefs,
-              lastCheckedAt: null,
-              lastCheckOk: null,
-            }
-          : {}),
-      };
-      if (sameJson(snapshotOf(current), snapshotOf(next))) {
-        throw new UnchangedPanelSystem();
-      }
-      await panel
-        .updateTable("target_system")
-        .set({
-          ...(name !== undefined ? { name } : {}),
-          ...(reconcileCeiling !== undefined ? { reconcile_ceiling: reconcileCeiling } : {}),
-          ...(fields ? connectionColumns(fields, status) : {}),
-        })
-        .where("id", "=", String(id))
-        .execute();
-      const stored = await selectRecord(panel, id);
-      const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_CHANGED, stored, {
-        before: snapshotOf(current),
-        after: snapshotOf(stored),
-      });
-      return { result: stored, audit: receipt };
-    });
-  } catch (error) {
-    if (error instanceof UnchangedPanelSystem && before) {
-      return before;
-    }
-    throw error;
+  const { trx, audit } = ctx;
+  await lockSettings(trx);
+  const panel = trx;
+  const current = await lockRecord(panel, id);
+  if (
+    approved &&
+    expectedPreviousMode !== undefined &&
+    (current.reconcileCeiling !== expectedPreviousMode ||
+      !sameJson(targetBinding(current), expectedTarget))
+  ) {
+    throw new AppError("conflict", "Governance request is stale", { reason: "stale_revision" });
   }
+  let fields: PanelFields | null = null;
+  if (touchesConnection) {
+    const next = validatePanelFields(
+      current.type,
+      {
+        connection: input.connection === undefined ? current.connection : input.connection,
+        scope: input.scope === undefined ? current.scope : input.scope,
+        secretRefs: input.secretRefs === undefined ? current.credentialRefs : input.secretRefs,
+      },
+      settings,
+      options.secretValues ?? [],
+    );
+    const changed =
+      !sameJson(current.connection, next.connection) ||
+      !sameJson(current.scope, next.scope) ||
+      !sameJson(current.credentialRefs, next.secretRefs);
+    fields = changed ? next : null;
+  } else {
+    // The allowlist may have narrowed since the system was saved.
+    const issues = addressIssues(current.connection, current.scope, settings.allowedHosts);
+    if (issues.length > 0) {
+      throw validationError(issues);
+    }
+  }
+  const status: PanelSystemStatus = fields ? "draft" : current.status;
+  const next: PanelSystemRecord = {
+    ...current,
+    status,
+    ...(name !== undefined ? { name } : {}),
+    ...(reconcileCeiling !== undefined ? { reconcileCeiling } : {}),
+    ...(fields
+      ? {
+          connection: fields.connection,
+          scope: fields.scope,
+          credentialRefs: fields.secretRefs,
+          lastCheckedAt: null,
+          lastCheckOk: null,
+        }
+      : {}),
+  };
+  if (sameJson(snapshotOf(current), snapshotOf(next))) {
+    throw new UnchangedPanelSystem(current);
+  }
+  if (
+    !approved &&
+    reconcileCeiling !== undefined &&
+    reconcileCeiling !== current.reconcileCeiling &&
+    (await readReconcileModeRequiresApproval(trx))
+  ) {
+    if ((name !== undefined && name !== current.name) || fields !== null) {
+      throw new AppError(
+        "conflict",
+        "Submit the ceiling change for approval before saving other changes",
+        { reason: "governance_separate_change" },
+      );
+    }
+    return createGovernanceRequest(ctx, admin, {
+      kind: "system_ceiling",
+      systemId: String(id),
+      previousMode: current.reconcileCeiling,
+      targetMode: reconcileCeiling,
+      payload: { input: { reconcileCeiling }, target: toJson(targetBinding(current)) },
+      summary: { code: current.code, name: current.name },
+    });
+  }
+  await panel
+    .updateTable("target_system")
+    .set({
+      ...(name !== undefined ? { name } : {}),
+      ...(reconcileCeiling !== undefined ? { reconcile_ceiling: reconcileCeiling } : {}),
+      ...(fields ? connectionColumns(fields, status) : {}),
+    })
+    .where("id", "=", String(id))
+    .execute();
+  const stored = await selectRecord(panel, id);
+  const receipt = await recordAudit(audit, AUDIT_ACTION.PANEL_SYSTEM_CHANGED, stored, {
+    before: snapshotOf(current),
+    after: snapshotOf(stored),
+  });
+  return { result: stored, audit: receipt };
 }
 
 export async function enablePanelSystem(

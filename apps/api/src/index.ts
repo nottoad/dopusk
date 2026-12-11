@@ -53,6 +53,7 @@ import { createCatalogImportHandlers } from "./catalog-import";
 import { createCatalogImportMembersHandlers } from "./catalog-import/members";
 import { createDriftHandlers } from "./drift";
 import { createExtensionHandlers } from "./extension";
+import { createGovernanceHandlers } from "./governance";
 import { createGrantHandlers } from "./grants";
 import { requireRouteRole } from "./http/access";
 import { extractClientIp, toRateLimitIpKey } from "./http/client-ip";
@@ -739,6 +740,15 @@ export function createApp(deps: ApiDeps): ApiApp {
       resolveRequestActor,
     }),
     ...createSystemHandlers({ db: deps.db, resolveRequestActor }),
+    ...createGovernanceHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      resolveRequestActor,
+      secretValues,
+      boss,
+      bossReady,
+    }),
     ...createPanelSystemHandlers({
       db: deps.db,
       config: deps.config,

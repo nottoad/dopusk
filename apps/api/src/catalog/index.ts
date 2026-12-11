@@ -38,9 +38,7 @@ export type CatalogHandlerKeys =
   | "adminEntitlements.delete"
   | "adminEntitlements.apply";
 
-export function createCatalogHandlers(
-  deps: CatalogHandlersDeps,
-): Pick<ContractHandlers, CatalogHandlerKeys> {
+export function createCatalogMutationOptions(deps: CatalogHandlersDeps): () => CatalogOptions {
   const schemas = buildConnectorSchemaMap(deps.config.systems);
   const rawOutbox = createOutbox({ boss: deps.boss, outboxConfig: deps.config.outbox });
   const notifier = createNotifier({
@@ -73,6 +71,13 @@ export function createCatalogHandlers(
     },
   });
 
+  return mutationOptions;
+}
+
+export function createCatalogHandlers(
+  deps: CatalogHandlersDeps,
+): Pick<ContractHandlers, CatalogHandlerKeys> {
+  const mutationOptions = createCatalogMutationOptions(deps);
   return {
     "adminEntitlements.create": async ({ request, body }) => {
       const actor = await deps.resolveRequestActor(request);

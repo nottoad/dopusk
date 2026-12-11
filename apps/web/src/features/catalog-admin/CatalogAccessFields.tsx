@@ -6,6 +6,7 @@ import {
   reconcileModeSchema,
 } from "@dopusk/contract";
 import { Checkbox, PillGroup, SelectField } from "@dopusk/ui";
+import type { ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import { getModeLabel } from "./CatalogAdminShared";
 
@@ -69,6 +70,7 @@ interface ReconciliationFieldsProps {
   reconcileOffOnly: boolean;
   systemName: string;
   systemCeiling: ReconcileMode;
+  modeControl?: ReactNode;
   onManagedByChange: (value: ManagedBy) => void;
   onModeChange: (value: ReconcileMode) => void;
 }
@@ -81,6 +83,7 @@ export function ReconciliationFields({
   reconcileOffOnly,
   systemName,
   systemCeiling,
+  modeControl,
   onManagedByChange,
   onModeChange,
 }: ReconciliationFieldsProps) {
@@ -95,7 +98,7 @@ export function ReconciliationFields({
   return (
     <div className="col gap-ui-16">
       {leadsManagementEnabled || canSwitchToDopusk ? (
-        <div className="col gap-ui-8">
+        <fieldset className="col gap-ui-8 border-0 m-0 p-0">
           <span className="lab">{t("common.managedBy")}</span>
           {leadsManagementEnabled ? (
             <PillGroup
@@ -116,29 +119,31 @@ export function ReconciliationFields({
               }
             />
           )}
-        </div>
+        </fieldset>
       ) : null}
-      <div className="col gap-ui-8">
-        <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
-        <PillGroup
-          label={t("catalogAdmin.form.reconcileMode")}
-          value={effectiveMode}
-          onValueChange={onModeChange}
-          options={modes.map((value) => ({ value, label: getModeLabel(value, t) }))}
-        />
-        <span className="hint">
-          {t("catalogAdmin.form.systemCeiling", {
-            system: systemName,
-            mode: getModeLabel(systemCeiling, t),
-          })}
-        </span>
-        {effectiveMode === "observe" ? (
-          <span className="hint">{t("resourceCard.sidebar.modeHint.observe")}</span>
-        ) : null}
-        {effectiveMode === "enforce" ? (
-          <span className="hint">{t("catalogAdmin.form.enforceHint")}</span>
-        ) : null}
-      </div>
+      {modeControl ?? (
+        <fieldset className="col gap-ui-8 border-0 m-0 p-0">
+          <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
+          <PillGroup
+            label={t("catalogAdmin.form.reconcileMode")}
+            value={effectiveMode}
+            onValueChange={onModeChange}
+            options={modes.map((value) => ({ value, label: getModeLabel(value, t) }))}
+          />
+          <span className="hint">
+            {t("catalogAdmin.form.systemCeiling", {
+              system: systemName,
+              mode: getModeLabel(systemCeiling, t),
+            })}
+          </span>
+          {effectiveMode === "observe" ? (
+            <span className="hint">{t("resourceCard.sidebar.modeHint.observe")}</span>
+          ) : null}
+          {effectiveMode === "enforce" ? (
+            <span className="hint">{t("catalogAdmin.form.enforceHint")}</span>
+          ) : null}
+        </fieldset>
+      )}
     </div>
   );
 }

@@ -30,6 +30,8 @@ import {
   importMembersApplyMutationOptions,
   importMembersPreviewQueryOptions,
 } from "../../services";
+import { governanceErrorDisplay } from "../governance/errors";
+import { refreshModeViews } from "../governance/modeViews";
 import { TableMeta } from "../lists/TableMeta";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
@@ -107,6 +109,7 @@ export function CatalogImportMembersStep({
 
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingId, setPendingId] = useState<number | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const initializedKeyRef = useRef<string | null>(null);
 
@@ -215,6 +218,15 @@ export function CatalogImportMembersStep({
         setDialogError(t("state.loadErrorBody"));
         return;
       }
+      if ("requestId" in result) {
+        setConfirmOpen(false);
+        setPendingId(result.requestId);
+        await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
+        return;
+      }
+      // An imported access leaves the off mode, so its views are reset like after a mode change,
+      // before any await: a slow or failing read must not keep old pages on screen.
+      refreshModeViews(queryClient, "resource", parsed.data.entitlementIds);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["admin", "importMembersPreview"] }),
@@ -231,9 +243,20 @@ export function CatalogImportMembersStep({
         entitlementNames,
       });
     } catch (err) {
-      setDialogError(getErrorDisplay(err, locale).description);
+      setDialogError(governanceErrorDisplay(err, locale).description);
     }
   };
+
+  if (pendingId !== null) {
+    return (
+      <Panel>
+        <PanelBody pad>
+          <p>{t("governance.pending.submitted")}</p>
+          <Link to="/admin/settings">{t("governance.pending.open")}</Link>
+        </PanelBody>
+      </Panel>
+    );
+  }
 
   if (stableIds.length === 0) {
     return (

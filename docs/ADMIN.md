@@ -2,6 +2,16 @@
 
 Operational guide for dopusk administrators and operators. For initial Kubernetes installation, Helm chart values, and connector verification, see [INSTALL.md](INSTALL.md).
 
+## Governance approvals
+
+In **Settings → Governance**, require a second active administrator for reconciliation mode changes and choose whether member imports need approval: off, only when the request includes the requester's own account, or every import. Both controls start off. Add a second active administrator before enabling a control. Changes of an access item's mode or a panel system's ceiling, and imports covered by the policy, remain pending without changing the mode or creating grants. An import that would automatically change a mode also requires approval when mode approval is enabled.
+
+The pending list in Settings shows the target, mode change or import summary, and whether the request contains the requester's account. A different active administrator may approve or reject it; an administrator may cancel it. Approval rechecks the previous mode or ceiling, the target binding (the resource system and external reference, or the panel system connection fields `baseUrl`, `org`, `installationId`, `domain`, `customerId`, `tailnet`, `oauthClientId` and scope), and the result of an import plan. A change to these leaves the request pending; other target edits do not make the request stale. Approval also validates that the transition is still allowed, for example when management changes to leads. The requester can cancel it and submit a fresh request. The audit log records the requester, decision, target and before/after mode. Installation configuration still limits the effective reconciliation ceiling.
+
+The `own_account` policy uses normal import matching, including linked accounts and matching by verified email or login where applicable. Use `all` to protect accounts that cannot be matched to the requester. Creating an access item in any mode, deleting and recreating an item, and disabling a panel system do not require governance approval. When mode approval is enabled, a combined change of mode or ceiling and other fields is refused. Change the mode of an existing item or panel system in a separate dialog. An access item cannot be deleted while a pending governance request or member import includes it.
+
+An administrator can disable or weaken these settings without a second approval; the change takes effect immediately and is recorded in the audit log. Existing pending requests remain open and can still be approved, rejected or cancelled.
+
 ## Roles and access control
 
 Administrators can archive a request with final items when at least one failed. A comment is required; the action records `request.archived` without sending notifications. A retry that starts work restores it to working lists.

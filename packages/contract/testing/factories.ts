@@ -1205,6 +1205,8 @@ export function createAdminSettings(overrides: Partial<AdminSettings> = {}): Adm
     recertificationPeriodDays: 90,
     recertificationDueDays: 14,
     offboardingRequiresApproval: false,
+    reconcileModeRequiresApproval: false,
+    memberImportApproval: "off",
     ...overrides,
   };
 }

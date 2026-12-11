@@ -21,13 +21,14 @@ import {
   PillGroup,
   ProgressSteps,
   type SelectOption,
+  SkeletonRows,
   StatusBadge,
   TextAreaField,
   TextField,
   useToast,
 } from "@dopusk/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { systemDocsUrl } from "../../lib/docs";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -37,8 +38,13 @@ import {
   disablePanelSystemMutationOptions,
   enablePanelSystemMutationOptions,
   panelSystemKeys,
+  panelSystemsQueryOptions,
   updatePanelSystemMutationOptions,
 } from "../../services";
+import { governanceErrorDisplay } from "../governance/errors";
+import { ModeChangeControl } from "../governance/ModeChangeControl";
+import { refreshModeViews } from "../governance/modeViews";
+import { BlockErrorState } from "../shell/StateScreens";
 import { connectionCheckPollFailure } from "../snapshot/ConnectionCheckStatus";
 import { type JobFailure, useJobFailureText } from "../tasks/jobFailure";
 import { useJobPoll } from "../tasks/useJobPoll";
@@ -165,6 +171,72 @@ export interface PanelSystemWizardProps {
 }
 
 export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState<Step>(system ? "connection" : "type");
+  const [initialSystem, setInitialSystem] = useState(system);
+  const [systemId, setSystemId] = useState(system?.id);
+  const [refreshing, setRefreshing] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const panels = useQuery({ ...panelSystemsQueryOptions(), enabled: systemId !== undefined });
+  const current = panels.data?.items.find((item) => item.id === systemId);
+  useEffect(() => {
+    if (
+      refreshing &&
+      current &&
+      queryClient.getQueryState(panelSystemKeys.list)?.status === "success" &&
+      queryClient
+        .getQueryData<{ items: PanelSystem[] }>(panelSystemKeys.list)
+        ?.items.find((item) => item.id === systemId) === current
+    ) {
+      setInitialSystem(current);
+      setGeneration((n) => n + 1);
+      setRefreshing(false);
+    }
+  }, [refreshing, current, queryClient, systemId]);
+
+  if (refreshing) {
+    return (
+      <Panel>
+        {panels.isLoading ? (
+          <SkeletonRows rows={6} />
+        ) : panels.isError || !current ? (
+          <BlockErrorState
+            description={t("state.loadErrorBody")}
+            onRetry={() => void panels.refetch()}
+          />
+        ) : (
+          <SkeletonRows rows={6} />
+        )}
+      </Panel>
+    );
+  }
+  return (
+    <PanelSystemWizardForm
+      key={generation}
+      system={initialSystem}
+      onClose={onClose}
+      initialStep={step}
+      onStepChange={setStep}
+      onSystemSaved={setSystemId}
+      onModeChanged={() => setRefreshing(true)}
+    />
+  );
+}
+
+function PanelSystemWizardForm({
+  system,
+  onClose,
+  initialStep,
+  onStepChange,
+  onSystemSaved,
+  onModeChanged,
+}: PanelSystemWizardProps & {
+  initialStep: Step;
+  onStepChange: (step: Step) => void;
+  onSystemSaved: (id: number) => void;
+  onModeChanged: () => void;
+}) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -176,12 +248,33 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const [values, setValues] = useState<PanelFormValues>(() =>
     panelFormValues(PANEL_SYSTEM_FORMS[system?.type ?? "gitlab"], system),
   );
-  const [step, setStep] = useState<Step>(editing ? "connection" : "type");
+  const [step, setLocalStep] = useState<Step>(initialStep);
+  const setStep = (next: Step) => {
+    setLocalStep(next);
+    onStepChange(next);
+  };
   const [draft, setDraft] = useState<PanelSystem | undefined>(system);
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
-
+  const base = draft ?? system;
+  const panelsQuery = useQuery({ ...panelSystemsQueryOptions(), enabled: base !== undefined });
+  const currentPanel = panelsQuery.data?.items.find((item) => item.id === base?.id) ?? base;
+  const editBody = base
+    ? {
+        ...(values.name.trim() !== base.name ? { name: values.name.trim() } : {}),
+        ...(sameJson(panelConnectionPayload(form, values, base.connection), base.connection)
+          ? {}
+          : { connection: panelConnectionPayload(form, values, base.connection) }),
+        ...(sameJson(panelScopePayload(form, values, base.scope), base.scope)
+          ? {}
+          : { scope: panelScopePayload(form, values, base.scope) }),
+        ...(sameJson(panelSecretRefsPayload(form, values), base.credentialRefs)
+          ? {}
+          : { secretRefs: panelSecretRefsPayload(form, values) }),
+      }
+    : {};
+  const otherFieldsDirty = Object.keys(editBody).length > 0;
   const createMutation = useMutation(createPanelSystemMutationOptions());
   const updateMutation = useMutation(updatePanelSystemMutationOptions());
   const checkMutation = useMutation(checkPanelSystemMutationOptions());
@@ -240,8 +333,6 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const runCheck = async () => {
     const base = draft ?? system;
     setError(null);
-    setStep("check");
-    setOutcome({ kind: "running" });
     try {
       const connection = panelConnectionPayload(form, values, base?.connection ?? {});
       const scope = panelScopePayload(form, values, base?.scope ?? null);
@@ -259,28 +350,41 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         });
         toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
       } else {
-        const name = values.name.trim();
-        const body = {
-          ...(name !== base.name ? { name } : {}),
-          ...(sameJson(connection, base.connection) ? {} : { connection }),
-          ...(sameJson(scope, base.scope) ? {} : { scope }),
-          ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
-          ...(values.ceiling !== base.reconcileCeiling ? { reconcileCeiling: values.ceiling } : {}),
-        };
-        saved =
+        const body = editBody;
+        const result =
           Object.keys(body).length === 0
             ? base
             : await updateMutation.mutateAsync({ id: base.id, body });
+        if ("requestId" in result) return;
+        saved = result;
       }
       setDraft(saved);
+      onSystemSaved(saved.id);
       refreshList();
-      const { taskId } = await checkMutation.mutateAsync(saved.id);
+      const check = checkMutation.mutateAsync(saved.id);
+      setStep("check");
+      setOutcome({ kind: "running" });
+      const { taskId } = await check;
       poll.start(taskId);
     } catch (e) {
       setError(e);
       setOutcome(null);
       setStep(stepOfError(e));
     }
+  };
+
+  const changeCeiling = async (mode: import("@dopusk/contract").ReconcileMode) => {
+    if (!base || mode === "enforce") return;
+    await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
+    const result = await updateMutation.mutateAsync({
+      id: base.id,
+      body: { reconcileCeiling: mode },
+    });
+    if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
+    else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
+    void queryClient.invalidateQueries({ queryKey: ["governance"] });
+    refreshModeViews(queryClient, "system", [base.id]);
+    onModeChanged();
   };
 
   const enable = async () => {
@@ -322,8 +426,12 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           ? ("current" as const)
           : ("upcoming" as const),
   }));
-  const modeLabel = t(values.ceiling === "off" ? "systems.mode.off" : "systems.mode.observe");
-  const errorText = error === null ? undefined : getErrorDisplay(error, locale).description;
+  const modeLabel = t(
+    (currentPanel?.reconcileCeiling ?? values.ceiling) === "off"
+      ? "systems.mode.off"
+      : "systems.mode.observe",
+  );
+  const errorText = error === null ? undefined : governanceErrorDisplay(error, locale).description;
   // Only a finished check names the status of the file written above; a status kept from an earlier
   // check may belong to another name.
   const secrets =
@@ -382,7 +490,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         <Panel>
           <PanelHeader title={t("panelSystems.step.connection")} />
           <PanelBody pad>
-            <div className="form-stack">
+            <fieldset className="form-stack border-0 m-0 p-0">
               {editing ? null : (
                 <TextField
                   id="panel-system-code"
@@ -421,7 +529,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                 autoComplete="off"
                 spellCheck={false}
               />
-            </div>
+            </fieldset>
           </PanelBody>
           <PanelFooter
             actions={
@@ -445,28 +553,40 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
           <PanelHeader title={t("panelSystems.step.scope")} />
           <PanelBody pad>
             <div className="form-stack">
-              {form.scope.map((field) => (
-                <TextAreaField
-                  key={field.key}
-                  id={`panel-system-scope-${field.key}`}
-                  label={t(field.label)}
-                  hint={t("panelSystems.field.scopeHint")}
-                  rows={4}
-                  value={values.scope[field.key] ?? ""}
-                  onChange={(e) => setField("scope", field.key, e.target.value)}
-                  error={scopeError(field.key)}
-                  textareaClassName="mono"
+              <fieldset className="form-stack border-0 m-0 p-0">
+                {form.scope.map((field) => (
+                  <TextAreaField
+                    key={field.key}
+                    id={`panel-system-scope-${field.key}`}
+                    label={t(field.label)}
+                    hint={t("panelSystems.field.scopeHint")}
+                    rows={4}
+                    value={values.scope[field.key] ?? ""}
+                    onChange={(e) => setField("scope", field.key, e.target.value)}
+                    error={scopeError(field.key)}
+                    textareaClassName="mono"
+                  />
+                ))}
+              </fieldset>
+              {base ? (
+                <ModeChangeControl
+                  value={currentPanel?.reconcileCeiling ?? base.reconcileCeiling}
+                  modes={CEILINGS}
+                  label={t("panelSystems.field.ceiling")}
+                  disabled={otherFieldsDirty || busy}
+                  onSave={changeCeiling}
                 />
-              ))}
-              <PillGroup<PanelSystemCeiling>
-                label={t("panelSystems.field.ceiling")}
-                options={CEILINGS.map((value) => ({
-                  value,
-                  label: t(value === "off" ? "systems.mode.off" : "systems.mode.observe"),
-                }))}
-                value={values.ceiling}
-                onValueChange={(ceiling) => patch({ ceiling })}
-              />
+              ) : (
+                <PillGroup<PanelSystemCeiling>
+                  label={t("panelSystems.field.ceiling")}
+                  options={CEILINGS.map((value) => ({
+                    value,
+                    label: t(value === "off" ? "systems.mode.off" : "systems.mode.observe"),
+                  }))}
+                  value={values.ceiling}
+                  onValueChange={(ceiling) => patch({ ceiling })}
+                />
+              )}
               <span className="hint">{t("panelSystems.ceilingHint")}</span>
             </div>
           </PanelBody>

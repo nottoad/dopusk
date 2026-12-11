@@ -151,6 +151,14 @@ export const importMembersApplyResponseSchema = z.object({
   emptyEntitlements: z.array(positiveIdSchema),
 });
 export type ImportMembersApplyResponse = z.infer<typeof importMembersApplyResponseSchema>;
+export const importMembersResultSchema = z.union([
+  importMembersApplyResponseSchema.extend({
+    status: z.literal("pending"),
+    requestId: positiveIdSchema,
+  }),
+  importMembersApplyResponseSchema,
+]);
+export type ImportMembersResult = z.infer<typeof importMembersResultSchema>;
 
 export const peopleImportPreviewQuerySchema = z.object({ system: z.string().min(1) });
 export type PeopleImportPreviewQuery = z.infer<typeof peopleImportPreviewQuerySchema>;

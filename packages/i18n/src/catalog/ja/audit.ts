@@ -177,4 +177,9 @@ export const audit = {
   "audit.emptyFilteredBody":
     "選択したフィルターに一致するイベントはありません。対象期間を変更するか、フィルターをリセットしてください。",
   "audit.errorTitle": "ログを読み込めませんでした",
+  "audit.action.governanceRequested": "ガバナンス承認を依頼",
+  "audit.action.governanceApproved": "ガバナンス申請を承認",
+  "audit.action.governanceRejected": "ガバナンス申請を却下",
+  "audit.action.governanceCancelled": "ガバナンス申請を取り消し",
+  "audit.object.governanceRequest": "ガバナンスリクエスト",
 } as const;

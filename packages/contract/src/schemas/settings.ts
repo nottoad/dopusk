@@ -121,6 +121,8 @@ export const adminSettingsSchema = z.object({
   recertificationPeriodDays: recertificationPeriodDaysSchema,
   recertificationDueDays: recertificationDueDaysSchema,
   offboardingRequiresApproval: z.boolean(),
+  reconcileModeRequiresApproval: z.boolean(),
+  memberImportApproval: z.enum(["off", "own_account", "all"]),
 });
 export type AdminSettings = z.infer<typeof adminSettingsSchema>;
 
@@ -205,6 +207,8 @@ export const updateAdminSettingsBodySchema = z.object({
     recertificationPeriodDays: recertificationPeriodDaysSchema.optional(),
     recertificationDueDays: recertificationDueDaysSchema.optional(),
     offboardingRequiresApproval: z.boolean().optional(),
+    reconcileModeRequiresApproval: z.boolean().optional(),
+    memberImportApproval: z.enum(["off", "own_account", "all"]).optional(),
   }),
   revision: z.number().int().positive(),
 });

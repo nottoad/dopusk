@@ -2,6 +2,7 @@ export * from "./admin";
 export * from "./applications";
 export * from "./catalog";
 export * from "./drift";
+export * from "./governance";
 export * from "./grants";
 export * from "./me";
 export * from "./panelSystems";

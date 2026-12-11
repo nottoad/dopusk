@@ -16,6 +16,8 @@ import {
   applyMemberImport,
   applySystemSnapshot,
   createOutbox,
+  decideGovernanceRequest,
+  getSettingsState,
   previewMemberImport,
   updateAdminSettings,
 } from "../../src/index";
@@ -494,6 +496,17 @@ describe("core member import: people resolution", () => {
       revision: 2,
     });
     expect(accessEvents[1]?.details).toMatchObject({ empty: true, created: 0 });
+  });
+
+  it("preserves the requested access order when approval is disabled", async () => {
+    const first = await insertAccess(keycloakSystemId, "order-first", "/import/order-first");
+    const second = await insertAccess(keycloakSystemId, "order-second", "/import/order-second");
+    const result = await apply([second, first]);
+    expect(result.byEntitlement.map((item) => item.entitlementId)).toEqual([second, first]);
+    await db
+      .deleteFrom("entitlement")
+      .where("id", "in", [String(first), String(second)])
+      .execute();
   });
 
   it("re-imports without duplicates, new people or mode changes", async () => {
@@ -1507,5 +1520,473 @@ systems:
       unicodeOptions,
     );
     expect(appliedTailscale).toMatchObject({ created: 0, skipped: 1, orphans: [] });
+  });
+  it("keeps an all-members import pending until another admin approves", async () => {
+    const group = "/governance-pending";
+    const entitlementId = await insertAccess(keycloakSystemId, "governance-pending", group);
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: group, name: "Governance", attrs: {} },
+        {
+          kind: "account",
+          externalId: "governance-user",
+          name: "governance-user",
+          attrs: {
+            login: "governance-user",
+            email: "governance.user@example.com",
+            emailVerified: true,
+          },
+        },
+      ],
+      membersByGroup: new Map([
+        [group, [{ account: { externalId: "governance-user" }, attrs: {} }]],
+      ]),
+      clock,
+    });
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: ADMIN.userId,
+        name: ADMIN.login,
+        email: "governance.admin@example.com",
+        email_verified: true,
+        role: "admin",
+        banned: false,
+        person_id: String(ADMIN.personId),
+        locale: "en",
+      })
+      .execute();
+    const reviewerPerson = await insertPerson(
+      "governance.reviewer",
+      "governance.reviewer@example.com",
+    );
+    const reviewer: Actor = {
+      kind: "user",
+      userId: "governance-reviewer",
+      personId: Number(reviewerPerson.id),
+      login: "governance.reviewer",
+      role: "admin",
+    };
+    await db
+      .insertInto("auth_user")
+      .values({
+        id: reviewer.userId,
+        name: reviewer.login,
+        email: "governance.reviewer@example.com",
+        email_verified: true,
+        role: "admin",
+        banned: false,
+        person_id: reviewerPerson.id,
+        locale: "en",
+      })
+      .execute();
+    await db
+      .insertInto("setting")
+      .values({
+        key: "memberImportApproval",
+        value: JSON.stringify("all"),
+        revision: 1000,
+        updated_by: String(ADMIN.personId),
+        updated_at: clock.now(),
+      })
+      .onConflict((oc) =>
+        oc.column("key").doUpdateSet({ value: JSON.stringify("all"), revision: 1000 }),
+      )
+      .execute();
+    const requested = await applyMemberImport(db, ADMIN, [entitlementId], options);
+    expect(requested).toHaveProperty("requestId");
+    if (!("requestId" in requested)) throw new Error("Expected a pending request");
+    await db
+      .updateTable("entitlement")
+      .set({ revision: 2 })
+      .where("id", "=", String(entitlementId))
+      .execute();
+    await expect(applyMemberImport(db, ADMIN, [entitlementId], options)).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "already_requested" },
+    });
+    await db
+      .updateTable("entitlement")
+      .set({ revision: 1 })
+      .where("id", "=", String(entitlementId))
+      .execute();
+    const grants = await db
+      .selectFrom("access_grant")
+      .select("id")
+      .where("entitlement_id", "=", String(entitlementId))
+      .execute();
+    expect(grants).toEqual([]);
+    const pending = await db
+      .selectFrom("governance_request")
+      .select("status")
+      .where("kind", "=", "member_import")
+      .executeTakeFirstOrThrow();
+    expect(pending.status).toBe("pending");
+    const settingsRevision = (await getSettingsState(db)).revision;
+    await updateAdminSettings(
+      db,
+      ADMIN,
+      { revision: settingsRevision, settings: { memberImportApproval: "off" } },
+      { clock },
+    );
+    const governance = {
+      clock,
+      memberImport: options,
+      panelSystems: { enabled: false, allowedHosts: [] },
+      catalog: {
+        config,
+        clock,
+        schemas: {},
+        outbox: {
+          enqueue: async () => {
+            throw new Error("Unexpected enqueue");
+          },
+        },
+        notify: async () => {},
+      },
+    };
+    await expect(
+      decideGovernanceRequest(db, ADMIN, requested.requestId, "approve", {}, governance),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+    const unrelated = await insertPerson(
+      "unrelated.governance",
+      "unrelated.governance@example.com",
+    );
+    await db
+      .updateTable("person")
+      .set({ full_name: "Unrelated renamed" })
+      .where("id", "=", unrelated.id)
+      .execute();
+    expect(
+      (await decideGovernanceRequest(db, reviewer, requested.requestId, "approve", {}, governance))
+        .status,
+    ).toBe("approved");
+    const decisionAudit = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "governance.approved")
+      .where("object_id", "=", String(requested.requestId))
+      .executeTakeFirstOrThrow();
+    expect(decisionAudit.details).toMatchObject({
+      initiatedBy: ADMIN.personId,
+      decidedBy: reviewer.personId,
+      scope: { system: "keycloak", entitlementIds: [entitlementId], memberCount: 1 },
+    });
+    const applied = await db
+      .selectFrom("access_grant")
+      .select("id")
+      .where("entitlement_id", "=", String(entitlementId))
+      .execute();
+    expect(applied).toHaveLength(1);
+
+    await db
+      .updateTable("setting")
+      .set({ value: JSON.stringify("all") })
+      .where("key", "=", "memberImportApproval")
+      .execute();
+    const levelId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-level",
+            name: "Level",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-level",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    await insertPerson("level-member", "level.member@example.com");
+    const levelSnapshot = (level: string) =>
+      applyGitlabSnapshot({
+        "group:governance-level": [
+          { id: "level-member", login: "level-member", email: "level.member@example.com", level },
+        ],
+      });
+    await levelSnapshot("developer");
+    const levelRequest = await applyMemberImport(db, ADMIN, [levelId], options);
+    if (!("requestId" in levelRequest)) throw new Error("Expected level approval");
+    await levelSnapshot("maintainer");
+    await expect(
+      decideGovernanceRequest(db, reviewer, levelRequest.requestId, "approve", {}, governance),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "stale_revision" },
+    });
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(levelId))
+        .execute(),
+    ).toEqual([]);
+    await decideGovernanceRequest(db, ADMIN, levelRequest.requestId, "cancel", {}, governance);
+
+    const linkedId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-linked",
+            name: "Linked",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-linked",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    const linkedSnapshot = () =>
+      applyGitlabSnapshot({
+        "group:governance-linked": [
+          {
+            id: "linked-member",
+            login: "linked-member",
+            email: "linked.member@example.com",
+            level: "developer",
+          },
+        ],
+      });
+    await linkedSnapshot();
+    const linkedPerson = await insertPerson("linked-member", "linked.member@example.com");
+    const linkedRequest = await applyMemberImport(db, ADMIN, [linkedId], options);
+    if (!("requestId" in linkedRequest)) throw new Error("Expected linked approval");
+    await linkedSnapshot();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          linkedRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("person_id")
+        .where("entitlement_id", "=", String(linkedId))
+        .execute(),
+    ).toEqual([{ person_id: linkedPerson.id }]);
+
+    const duplicateId = Number(
+      (
+        await db
+          .insertInto("entitlement")
+          .values({
+            system_id: await gitlabSystemId(),
+            code: "governance-duplicate",
+            name: "Duplicate",
+            reconcile_mode: "observe",
+            external_ref: {
+              object: "group:governance-duplicate",
+              level: "developer",
+              maxLevel: "maintainer",
+            },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    const duplicate = await insertPerson("duplicate-member", "different@example.com");
+    await applyGitlabSnapshot({
+      "group:governance-duplicate": [
+        {
+          id: "duplicate-member",
+          login: "duplicate-member",
+          email: "new.duplicate@example.com",
+          level: "developer",
+        },
+      ],
+    });
+    const duplicateRequest = await applyMemberImport(db, ADMIN, [duplicateId], options);
+    if (!("requestId" in duplicateRequest)) throw new Error("Expected duplicate approval");
+    await db
+      .updateTable("person")
+      .set({ full_name: "Renamed candidate" })
+      .where("id", "=", duplicate.id)
+      .execute();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          duplicateRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(duplicateId))
+        .execute(),
+    ).toEqual([]);
+
+    const holderGroup = "/governance-holder";
+    const holderId = await insertAccess(keycloakSystemId, "governance-holder", holderGroup);
+    const holderSnapshot = () =>
+      applySystemSnapshot(db, {
+        systemId: keycloakSystemId,
+        systemCode: "keycloak",
+        identitySystemCode: "keycloak",
+        clock,
+        objects: [
+          { kind: "group", externalId: holderGroup, name: "Holder", attrs: {} },
+          {
+            kind: "account",
+            externalId: "holder-account",
+            name: "holder-account",
+            attrs: {
+              login: "holder-account",
+              email: "holder.account@example.com",
+              emailVerified: true,
+            },
+          },
+        ],
+        membersByGroup: new Map([
+          [holderGroup, [{ account: { externalId: "holder-account" }, attrs: {} }]],
+        ]),
+      });
+    await holderSnapshot();
+    const holder = await insertPerson("holder-account", "holder.account@example.com");
+    await db
+      .insertInto("access_grant")
+      .values({
+        person_id: holder.id,
+        entitlement_id: String(holderId),
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+        expires_at: null,
+      })
+      .execute();
+    const holderRequest = await applyMemberImport(db, ADMIN, [holderId], options);
+    if (!("requestId" in holderRequest)) throw new Error("Expected holder approval");
+    await holderSnapshot();
+    expect(
+      (
+        await decideGovernanceRequest(
+          db,
+          reviewer,
+          holderRequest.requestId,
+          "approve",
+          {},
+          governance,
+        )
+      ).status,
+    ).toBe("approved");
+
+    const ownGroup = "/governance-own";
+    const otherGroup = "/governance-other";
+    const ownId = await insertAccess(keycloakSystemId, "governance-own", ownGroup);
+    const otherId = await insertAccess(keycloakSystemId, "governance-other", otherGroup);
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: ownGroup, name: "Own", attrs: {} },
+        { kind: "group", externalId: otherGroup, name: "Other", attrs: {} },
+        {
+          kind: "account",
+          externalId: "u-c2",
+          name: "carol",
+          attrs: { login: "carol", email: "carol@example.com", emailVerified: true },
+        },
+        {
+          kind: "account",
+          externalId: "other-account",
+          name: "other",
+          attrs: { login: "other", email: "other.import@example.com", emailVerified: true },
+        },
+      ],
+      membersByGroup: new Map([
+        [ownGroup, [{ account: { externalId: "u-c2" }, attrs: {} }]],
+        [otherGroup, [{ account: { externalId: "other-account" }, attrs: {} }]],
+      ]),
+      clock,
+    });
+    await db
+      .updateTable("external_account")
+      .set({ person_id: String(ADMIN.personId) })
+      .where("system_id", "=", keycloakSystemId)
+      .where("external_id", "=", "u-c2")
+      .execute();
+    await db
+      .updateTable("setting")
+      .set({ value: JSON.stringify("own_account") })
+      .where("key", "=", "memberImportApproval")
+      .execute();
+    const otherResult = await applyMemberImport(db, ADMIN, [otherId], options);
+    expect(otherResult.created).toBe(1);
+    const ownResult = await applyMemberImport(db, ADMIN, [ownId], options);
+    expect(ownResult).toHaveProperty("requestId");
+    if (!("requestId" in ownResult)) throw new Error("Expected own-account approval");
+    const ownPending = await db
+      .selectFrom("governance_request")
+      .select("contains_own_account")
+      .where("id", "=", String(ownResult.requestId))
+      .executeTakeFirstOrThrow();
+    expect(ownPending.contains_own_account).toBe(true);
+    await db
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", String(ADMIN.personId))
+      .execute();
+    await expect(
+      decideGovernanceRequest(db, reviewer, ownResult.requestId, "approve", {}, governance),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+    await db
+      .updateTable("person")
+      .set({ status: "active", disabled_at: null })
+      .where("id", "=", String(ADMIN.personId))
+      .execute();
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(ownId))
+        .execute(),
+    ).toEqual([]);
+    expect(
+      (await decideGovernanceRequest(db, ADMIN, ownResult.requestId, "cancel", {}, governance))
+        .status,
+    ).toBe("cancelled");
+    const ownAgain = await applyMemberImport(db, ADMIN, [ownId], options);
+    expect(ownAgain).toHaveProperty("requestId");
+    if (!("requestId" in ownAgain)) throw new Error("Expected own-account approval");
+    expect(
+      (await decideGovernanceRequest(db, reviewer, ownAgain.requestId, "approve", {}, governance))
+        .status,
+    ).toBe("approved");
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(ownId))
+        .execute(),
+    ).toHaveLength(1);
   });
 });

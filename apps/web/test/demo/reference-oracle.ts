@@ -122,7 +122,18 @@ export function collectReferences(
   }
   for (const [key, nested] of Object.entries(record)) {
     const childPath = `${path}.${key}`;
-    if (/^(id|.*Id|.*Ids)$/.test(key) && key !== "id" && key !== "externalId") {
+    if (
+      /^(id|.*Id|.*Ids)$/.test(key) &&
+      key !== "id" &&
+      key !== "externalId" &&
+      !(
+        key === "requestId" &&
+        record.status === "pending" &&
+        /^(PATCH \/api\/admin\/(?:entitlements|panel-systems)\/|POST \/api\/admin\/catalog\/import\/members)/.test(
+          source,
+        )
+      )
+    ) {
       const values = Array.isArray(nested) ? nested : [nested];
       const numbers = values.map(numericId);
       if (numbers.some((id) => id !== undefined)) {
@@ -162,4 +173,20 @@ export function collectReferences(
     const childKind = key === "items" && route?.root === kind ? route.items : "other";
     collectReferences(nested, source, references, ids, childPath, childKind, numericId(record.id));
   }
+}
+
+export function governanceReferences(request: import("@dopusk/contract").GovernanceRequest) {
+  const entitlements = [
+    request.entitlementId,
+    ...(Array.isArray(request.summary.entitlementIds) ? request.summary.entitlementIds : []),
+    ...(Array.isArray(request.summary.entitlements)
+      ? request.summary.entitlements.map((entry: unknown) => recordOf(entry)?.id)
+      : []),
+  ];
+  return {
+    id: request.id,
+    people: [request.initiatedBy, request.decidedBy].filter((id): id is number => id !== null),
+    systems: request.systemId === null ? [] : [request.systemId],
+    entitlements: entitlements.filter((id): id is number => typeof id === "number"),
+  };
 }

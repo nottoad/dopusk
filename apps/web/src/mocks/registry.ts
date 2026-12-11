@@ -1,3 +1,4 @@
+import { getResponse, http } from "msw";
 import { adminDevHandlers, createAdminSettingsDevHandlers } from "./adminHandlers";
 import { createApplicationsMock } from "./applications";
 import { approvalsDevHandlers } from "./approvals";
@@ -8,6 +9,7 @@ import { getMockController } from "./controller";
 import { createDemoMockHandlers } from "./demoHandlers";
 import { createDriftDevHandlers } from "./driftHandlers";
 import { githubMockHandlers } from "./githubHandlers";
+import { createGovernanceMockHandlers } from "./governance";
 import { hierarchyMockHandlers } from "./hierarchyHandlers";
 import { kubernetesMockHandlers } from "./kubernetes";
 import { createMetricsMockHandlers } from "./metrics";
@@ -30,12 +32,13 @@ const myAccessMock = createMyAccessMock(catalogAdminMock.getEntitlement);
 const { "ssh.create": sshRequestMock, ...fallbackMocks } = getMockController().handlerMap;
 
 // Order matters: a handler returning undefined falls through to the next section sharing its route.
-export const browserMockHandlers = [
+const handlers = [
   ...approvalsDevHandlers,
   ...createDriftDevHandlers(),
   ...githubMockHandlers,
   ...hierarchyMockHandlers,
   ...kubernetesMockHandlers,
+  ...createGovernanceMockHandlers(catalogAdminMock, getMockController().handlerMap),
   ...catalogAdminMock.handlers,
   ...catalogAdminMock.coverageHandlers,
   ...applicationsMock.handlers,
@@ -63,6 +66,17 @@ export const browserMockHandlers = [
   ...vpnDevHandlers,
   ...createVpnDownloadMockHandlers(),
   ...Object.values(fallbackMocks), // last: answers what the sections above left unanswered
+];
+
+export const browserMockHandlers = [
+  http.all("*/api/*", async ({ request }) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return undefined;
+    const response = await getResponse(handlers, request.clone());
+    if (!response) return undefined;
+    await catalogAdminMock.recordMutation(request, response);
+    return response;
+  }),
+  ...handlers,
 ];
 
 export const demoMockHandlers = createDemoMockHandlers(

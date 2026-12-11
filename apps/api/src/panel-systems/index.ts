@@ -89,17 +89,17 @@ export function createPanelSystemHandlers(
       }
       return toPanelSystem(record);
     },
-    "adminPanelSystems.update": async ({ request, params, body }) =>
-      toPanelSystem(
-        await updatePanelSystem(
-          db,
-          await deps.resolveRequestActor(request),
-          settings,
-          params.id,
-          body,
-          options(),
-        ),
-      ),
+    "adminPanelSystems.update": async ({ request, params, body }) => {
+      const result = await updatePanelSystem(
+        db,
+        await deps.resolveRequestActor(request),
+        settings,
+        params.id,
+        body,
+        options(),
+      );
+      return "requestId" in result ? result : toPanelSystem(result);
+    },
     "adminPanelSystems.enable": async ({ request, params }) =>
       toPanelSystem(
         await enablePanelSystem(

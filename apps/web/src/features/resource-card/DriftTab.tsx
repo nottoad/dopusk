@@ -14,13 +14,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
-import { ApiError, getErrorDisplay } from "../../lib/errors";
+import { ApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { driftListQueryOptions, meQueryOptions } from "../../services";
 import { getDriftLevelText, getNextRunText, getObjectDriftText } from "../drift/driftHelpers";
+import { ModeListState } from "../governance/ModeListState";
 import { PersonLink } from "../links";
 import { TableMeta } from "../lists/TableMeta";
-import { BlockErrorState } from "../shell/StateScreens";
 
 export interface DriftTabProps {
   entitlementId: number;
@@ -164,16 +164,12 @@ export function DriftTab({ entitlementId, isAdmin }: DriftTabProps) {
         }
       />
       <PanelBody>
+        {isAdmin && !isForbidden ? <ModeListState query={driftQuery} /> : null}
         {!isAdmin || isForbidden ? (
           <EmptyState variant="inline" title={t("resourceCard.drift.ownersCaption")} />
         ) : driftQuery.isLoading ? (
           <SkeletonRows rows={3} />
-        ) : driftQuery.isError ? (
-          <BlockErrorState
-            description={getErrorDisplay(driftQuery.error, locale).description}
-            onRetry={() => void driftQuery.refetch()}
-          />
-        ) : items.length === 0 ? (
+        ) : driftQuery.isError && !driftQuery.data ? null : items.length === 0 ? (
           <EmptyState variant="inline" title={t("resourceCard.drift.empty")} />
         ) : (
           <div className="tbl-scroll">

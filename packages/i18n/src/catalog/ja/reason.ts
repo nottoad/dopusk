@@ -271,6 +271,10 @@ export const reason = {
     "グループのロールの削除を確認してください：このアクセスには保持者がいます",
   "reason.auth.already_retired": "このアクセスは廃止済みです",
   "reason.auth.not_retired": "このアクセスは廃止されていません",
+  "reason.auth.governance_separate_change":
+    "先に照合の変更を承認申請し、その後で他の変更を保存してください。",
+  "reason.auth.governance_pending":
+    "承認待ちの申請があるため削除できません。先に申請を処理してください。",
   "reason.auth.has_history":
     "削除できません：このアクセスには付与、申請、ドリフトがあります。代わりに廃止してください。",
   "reason.auth.apply_running":

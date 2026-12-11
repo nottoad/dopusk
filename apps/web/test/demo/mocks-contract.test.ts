@@ -23,6 +23,9 @@ import {
   entitlementHoldersResponseSchema,
   errorEnvelopeSchema,
   externalAccountLookupResponseSchema,
+  governanceListSchema,
+  governancePendingSchema,
+  governanceRequestSchema,
   grantsMineResponseSchema,
   hierarchyResponseSchema,
   importGroupsPreviewResponseSchema,
@@ -76,7 +79,12 @@ import {
 } from "../../src/mocks/auditHandlers";
 import { demoMockHandlers } from "../../src/mocks/registry";
 import baseReferenceExceptions from "./base-reference-exceptions.json";
-import { collectReferences, type RequestReference, referenceKey } from "./reference-oracle";
+import {
+  collectReferences,
+  governanceReferences,
+  type RequestReference,
+  referenceKey,
+} from "./reference-oracle";
 
 type GetRouteKey = {
   [K in RouteKey]: (typeof ROUTES)[K]["method"] extends "GET" ? K : never;
@@ -114,6 +122,7 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "approvals.list": approvalsListResponseSchema,
   "approvals.decided": approvalsDecidedResponseSchema,
   "grants.mine": grantsMineResponseSchema,
+  "governance.list": governanceListSchema,
   "vpn.grantDevices": vpnGrantDevicesResponseSchema,
   "vpn.personDevices": vpnDevicesResponseSchema,
   "people.list": peopleListResponseSchema,
@@ -243,6 +252,7 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
     if (!schema) continue;
     const { status, body } = await call(paths[key]);
     const adminOnly =
+      key === "governance.list" ||
       key === "applications.list" ||
       key === "applications.match" ||
       key === "applications.get" ||
@@ -283,6 +293,107 @@ afterEach(() => {
 });
 
 describe("browser mocks shipped in the demo", () => {
+  it("validates governance pending and decision references", async () => {
+    await signInAs("admin", "en");
+    const settings = adminSettingsResponseSchema.parse((await call("/api/admin/settings")).body);
+    const updated = await call("/api/admin/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        revision: settings.revision,
+        settings: { reconcileModeRequiresApproval: true, memberImportApproval: "all" },
+      }),
+    });
+    expect(updated.status).toBe(200);
+    const item = adminEntitlementDetailSchema.parse(
+      (await call("/api/admin/entitlements/10")).body,
+    );
+    const pendingResponse = await call("/api/admin/entitlements/10", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        revision: item.revision,
+        reconcileMode: item.reconcileMode === "off" ? "observe" : "off",
+      }),
+    });
+    expect(pendingResponse.status).toBe(200);
+    const pending = governancePendingSchema.parse(pendingResponse.body);
+    const pendingReferences: RequestReference[] = [];
+    collectReferences(pending, "PATCH /api/admin/entitlements/10", pendingReferences, new Set());
+    expect(pendingReferences).toEqual([]);
+    const importResponse = await call("/api/admin/catalog/import/members/apply", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entitlementIds: [11] }),
+    });
+    expect(importResponse.status).toBe(200);
+    const imported = governancePendingSchema.parse(importResponse.body);
+    const ceilingResponse = await call("/api/admin/panel-systems/41", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reconcileCeiling: "off" }),
+    });
+    expect(ceilingResponse.status).toBe(200);
+    const ceiling = governancePendingSchema.parse(ceilingResponse.body);
+    const list = governanceListSchema.parse((await call("/api/admin/governance")).body);
+    const importEntry = list.requests.find((request) => request.id === imported.requestId);
+    expect(importEntry).toBeDefined();
+    if (!importEntry) throw new Error("Missing import governance request");
+    expect(governanceReferences(importEntry).entitlements).toEqual([11, 11]);
+    const ceilingEntry = list.requests.find((request) => request.id === ceiling.requestId);
+    if (!ceilingEntry) throw new Error("Missing ceiling governance request");
+    expect(governanceReferences(ceilingEntry).systems).toEqual([41]);
+    expect(
+      (
+        await call(`/api/admin/governance/${imported.requestId}/cancel`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+      ).status,
+    ).toBe(200);
+    const entry = list.requests.find((request) => request.id === pending.requestId);
+    expect(entry).toBeDefined();
+    if (!entry) throw new Error("Missing governance request");
+    const decisionResponse = await call(`/api/admin/governance/${entry.id}/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(decisionResponse.status).toBe(200);
+    const decision = governanceRequestSchema.parse(decisionResponse.body);
+    expect(decision.id).toBe(pending.requestId);
+    expect(decision.status).toBe("cancelled");
+    const decisionReferences = governanceReferences(decision);
+    expect(decisionReferences.people).toEqual([decision.initiatedBy, decision.decidedBy]);
+    expect(decisionReferences.entitlements).toEqual([10]);
+    for (const request of [...list.requests, decision]) {
+      const references = governanceReferences(request);
+      for (const id of references.people)
+        expect((await call(`/api/people/${id}`)).status).toBe(200);
+      for (const id of references.entitlements)
+        expect((await call(`/api/admin/entitlements/${id}`)).status).toBe(200);
+      for (const id of references.systems)
+        expect((await call(`/api/admin/panel-systems/${id}`)).status).toBe(200);
+    }
+    const current = adminSettingsResponseSchema.parse((await call("/api/admin/settings")).body);
+    expect(
+      (
+        await call("/api/admin/settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            revision: current.revision,
+            settings: {
+              reconcileModeRequiresApproval: settings.settings.reconcileModeRequiresApproval,
+              memberImportApproval: settings.settings.memberImportApproval,
+            },
+          }),
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("rejects invalid archive comments without changing the request or audit", async () => {
     await signInAs("admin", "en");
     const requestPath = `/api/requests/${DEMO_ARCHIVE_ID_BASE}`;
