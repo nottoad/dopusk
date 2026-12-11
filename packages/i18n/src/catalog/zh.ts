@@ -32,6 +32,7 @@ import { recertification } from "./zh/recertification";
 import { requestForm } from "./zh/requestForm";
 import { requests } from "./zh/requests";
 import { resourceCard } from "./zh/resourceCard";
+import { serviceIdentities } from "./zh/serviceIdentities";
 import { settings } from "./zh/settings";
 import { setup } from "./zh/setup";
 import { shell } from "./zh/shell";
@@ -76,6 +77,7 @@ export const zh = {
   ...requestForm,
   ...requests,
   ...resourceCard,
+  ...serviceIdentities,
   ...settings,
   ...setup,
   ...shell,

@@ -63,4 +63,6 @@ export const requestForm = {
   "requestForm.submitErrorNetwork": "Could not send the request. Your input is kept.",
   "requestForm.submitItemErrorsNote":
     "The server did not accept some items. Other items, durations and the justification are kept.",
+  "requestForm.forMyServiceIdentity": "For my service identity",
+  "requestForm.chooseServiceIdentity": "Choose a service identity",
 } as const;

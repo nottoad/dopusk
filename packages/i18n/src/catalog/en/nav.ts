@@ -6,6 +6,7 @@ export const nav = {
   "nav.catalog": "Catalog",
   "nav.requests": "Requests",
   "nav.people": "People",
+  "nav.serviceIdentities": "Service identities",
   "nav.group.owners": "For owners",
   "nav.approvals": "Approvals",
   "nav.recertification": "Recertification",

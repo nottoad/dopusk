@@ -23,6 +23,7 @@ import { Route as LoginRouteImport } from "./routes/login";
 import { Route as OnboardingRouteImport } from "./routes/onboarding";
 import { Route as PeopleRouteImport } from "./routes/people";
 import { Route as RecertificationRouteImport } from "./routes/recertification";
+import { Route as ServiceIdentitiesRouteImport } from "./routes/service-identities";
 import { Route as AdminCatalogRouteImport } from "./routes/admin/catalog";
 import { Route as AdminImportRouteImport } from "./routes/admin/import";
 import { Route as AdminMetricsRouteImport } from "./routes/admin/metrics";
@@ -94,6 +95,11 @@ const PeopleRoute = PeopleRouteImport.update({
 const RecertificationRoute = RecertificationRouteImport.update({
   id: "/recertification",
   path: "/recertification",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ServiceIdentitiesRoute = ServiceIdentitiesRouteImport.update({
+  id: "/service-identities",
+  path: "/service-identities",
   getParentRoute: () => rootRouteImport,
 } as any);
 const AdminCatalogRoute = AdminCatalogRouteImport.update({
@@ -218,6 +224,7 @@ export interface FileRoutesByFullPath {
   "/onboarding": typeof OnboardingRoute;
   "/people": typeof PeopleRouteWithChildren;
   "/recertification": typeof RecertificationRoute;
+  "/service-identities": typeof ServiceIdentitiesRoute;
   "/admin/catalog": typeof AdminCatalogRouteWithChildren;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
@@ -251,6 +258,7 @@ export interface FileRoutesByTo {
   "/login": typeof LoginRoute;
   "/onboarding": typeof OnboardingRoute;
   "/recertification": typeof RecertificationRoute;
+  "/service-identities": typeof ServiceIdentitiesRoute;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
   "/admin/recertification": typeof AdminRecertificationRoute;
@@ -285,6 +293,7 @@ export interface FileRoutesById {
   "/onboarding": typeof OnboardingRoute;
   "/people": typeof PeopleRouteWithChildren;
   "/recertification": typeof RecertificationRoute;
+  "/service-identities": typeof ServiceIdentitiesRoute;
   "/admin/catalog": typeof AdminCatalogRouteWithChildren;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
@@ -321,6 +330,7 @@ export interface FileRouteTypes {
     | "/onboarding"
     | "/people"
     | "/recertification"
+    | "/service-identities"
     | "/admin/catalog"
     | "/admin/import"
     | "/admin/metrics"
@@ -354,6 +364,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/onboarding"
     | "/recertification"
+    | "/service-identities"
     | "/admin/import"
     | "/admin/metrics"
     | "/admin/recertification"
@@ -387,6 +398,7 @@ export interface FileRouteTypes {
     | "/onboarding"
     | "/people"
     | "/recertification"
+    | "/service-identities"
     | "/admin/catalog"
     | "/admin/import"
     | "/admin/metrics"
@@ -422,6 +434,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute;
   PeopleRoute: typeof PeopleRouteWithChildren;
   RecertificationRoute: typeof RecertificationRoute;
+  ServiceIdentitiesRoute: typeof ServiceIdentitiesRoute;
   AdminCatalogRoute: typeof AdminCatalogRouteWithChildren;
   AdminImportRoute: typeof AdminImportRoute;
   AdminMetricsRoute: typeof AdminMetricsRoute;
@@ -509,6 +522,13 @@ declare module "@tanstack/react-router" {
       path: "/recertification";
       fullPath: "/recertification";
       preLoaderRoute: typeof RecertificationRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/service-identities": {
+      id: "/service-identities";
+      path: "/service-identities";
+      fullPath: "/service-identities";
+      preLoaderRoute: typeof ServiceIdentitiesRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/admin/catalog": {
@@ -682,7 +702,8 @@ const PeopleRouteChildren: PeopleRouteChildren = {
   PeopleImportSystemRoute: PeopleImportSystemRoute,
 };
 
-const PeopleRouteWithChildren = PeopleRoute._addFileChildren(PeopleRouteChildren);
+const PeopleRouteWithChildren =
+  PeopleRoute._addFileChildren(PeopleRouteChildren);
 
 interface AdminCatalogRouteChildren {
   AdminCatalogIdRoute: typeof AdminCatalogIdRoute;
@@ -696,7 +717,9 @@ const AdminCatalogRouteChildren: AdminCatalogRouteChildren = {
   AdminCatalogIndexRoute: AdminCatalogIndexRoute,
 };
 
-const AdminCatalogRouteWithChildren = AdminCatalogRoute._addFileChildren(AdminCatalogRouteChildren);
+const AdminCatalogRouteWithChildren = AdminCatalogRoute._addFileChildren(
+  AdminCatalogRouteChildren,
+);
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -709,6 +732,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   PeopleRoute: PeopleRouteWithChildren,
   RecertificationRoute: RecertificationRoute,
+  ServiceIdentitiesRoute: ServiceIdentitiesRoute,
   AdminCatalogRoute: AdminCatalogRouteWithChildren,
   AdminImportRoute: AdminImportRoute,
   AdminMetricsRoute: AdminMetricsRoute,

@@ -64,4 +64,6 @@ export const requestForm = {
   "requestForm.submitErrorNetwork": "Не\u00a0удалось отправить заявку. Данные сохранены.",
   "requestForm.submitItemErrorsNote":
     "Сервер не\u00a0принял часть позиций. Остальные позиции, сроки и\u00a0обоснование сохранены.",
+  "requestForm.forMyServiceIdentity": "Для моей служебной идентичности",
+  "requestForm.chooseServiceIdentity": "Выберите служебную идентичность",
 } as const;

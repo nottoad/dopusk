@@ -6,6 +6,7 @@ export const nav = {
   "nav.catalog": "カタログ",
   "nav.requests": "申請",
   "nav.people": "メンバー",
+  "nav.serviceIdentities": "サービスID",
   "nav.group.owners": "オーナー向け",
   "nav.approvals": "承認",
   "nav.recertification": "再認定",

@@ -213,4 +213,11 @@ export const people = {
   "people.admin.merge.confirm": "合并人员",
   "people.admin.merge.busy": "合并中…",
   "people.admin.merge.toast": "已合并 · {person} · 已迁移：{count}",
+  "people.colOwner": "负责人",
+  "people.sidebar.owner": "负责人",
+  "people.sidebar.purpose": "用途",
+  "people.serviceIdentities.title": "服务身份",
+  "people.serviceIdentities.emptyTitle": "暂无服务身份",
+  "people.serviceIdentities.emptyBody": "此人员未拥有任何服务身份。",
+  "people.serviceIdentities.manageLink": "管理",
 } as const;

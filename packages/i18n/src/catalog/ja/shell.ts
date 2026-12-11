@@ -28,6 +28,7 @@ export const shell = {
   "shell.projectLinkAria": "GitHubでdopuskにスターを付ける（新しいタブで開きます）",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "マイセッション",
+  "shell.agentKeys.title": "エージェントキー",
   "shell.sessions.current": "このセッション",
   "shell.sessions.ended": "セッションを終了しました",
   "shell.sessions.end": "終了",
