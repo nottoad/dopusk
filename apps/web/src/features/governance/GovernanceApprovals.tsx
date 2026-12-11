@@ -24,8 +24,9 @@ export function GovernanceApprovals({
       const request = queryClient
         .getQueryData(governancePendingQueryOptions().queryKey)
         ?.requests.find((item) => item.id === id);
-      await queryClient.invalidateQueries();
+      // Reset before any await: a slow or failing read must not keep old pages on screen.
       if (action === "approve" && request) refreshApprovedViews(queryClient, request);
+      await queryClient.invalidateQueries();
     },
   });
   return (

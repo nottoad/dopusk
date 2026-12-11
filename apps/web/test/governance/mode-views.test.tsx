@@ -624,6 +624,38 @@ it.each(
   },
 );
 
+it("drops the old list pages on a queue approval while an unrelated read is still pending", async () => {
+  const { state, release } = stubModeChange("direct", "resource", "adminCatalog");
+  let releaseSettings = () => {};
+  const settingsGate = new Promise<void>((resolve) => {
+    releaseSettings = resolve;
+  });
+  mockServer.use(
+    http.get("*/api/admin/settings", async () => {
+      if (state.changed) await settingsGate;
+      return HttpResponse.json(createAdminSettingsResponse());
+    }),
+  );
+  const { router } = renderRoute("/catalog?tab=manage");
+  await modeInRow(/Managed access/, "Observe");
+  await screen.findByRole("button", { name: "Show more" });
+
+  router.history.push("/admin/settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).toBeNull());
+  state.armed = true;
+  router.history.push("/catalog?tab=manage");
+
+  await waitFor(() => expect(state.reads).toBeGreaterThan(0));
+  await waitFor(() => {
+    noRow(/Managed access/);
+    expect(showMore()).toBeNull();
+  });
+  release();
+  await modeInRow(/Managed access/, "Off");
+  releaseSettings();
+});
+
 it("shows background refresh on the Runs table", async () => {
   let reads = 0;
   let release = () => {};

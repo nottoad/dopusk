@@ -1,4 +1,4 @@
-import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { unwrapEden } from "../lib/errors";
 
@@ -20,12 +20,4 @@ export function governanceDecisionMutationOptions() {
       return unwrapEden(await endpoint.cancel.post({}));
     },
   });
-}
-
-export async function invalidateGovernanceChanges(client: QueryClient) {
-  await Promise.all([
-    client.invalidateQueries({ queryKey: ["catalog"] }),
-    client.invalidateQueries({ queryKey: ["panel-systems"] }),
-    client.invalidateQueries({ queryKey: ["governance"] }),
-  ]);
 }

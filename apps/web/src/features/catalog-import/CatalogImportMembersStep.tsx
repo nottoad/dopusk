@@ -224,12 +224,13 @@ export function CatalogImportMembersStep({
         await queryClient.invalidateQueries({ queryKey: ["governance", "pending"] });
         return;
       }
+      // An imported access leaves the off mode, so its views are reset like after a mode change,
+      // before any await: a slow or failing read must not keep old pages on screen.
+      refreshModeViews(queryClient, "resource", parsed.data.entitlementIds);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["admin", "importMembersPreview"] }),
       ]);
-      // An imported access leaves the off mode, so its views are read again like after a mode change.
-      refreshModeViews(queryClient, "resource", parsed.data.entitlementIds);
       setConfirmOpen(false);
       toast.showSuccess(
         t("catalogImport.step2.toastMembersImported", {
