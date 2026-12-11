@@ -128,6 +128,10 @@ it.each([
   await screen.findByText(
     pending ? "Request sent for approval. The change has not been applied." : "Resource saved",
   );
+  expect(
+    screen.getByRole("button", { name: pending ? "Observe" : "Off" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(cleanName.closest("fieldset[disabled]")).toBeNull();
   expect(ownerBodies).toEqual([]);
   expect(cleanName.value).toBe("Access name");
   expect(screen.queryByText("New Owner")).toBeNull();
