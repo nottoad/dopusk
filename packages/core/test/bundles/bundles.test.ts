@@ -684,6 +684,59 @@ describe("access packages", () => {
     }
     await assertInvariants();
 
+    const stranded = await createPerson("stranded");
+    const strandedId = String(stranded.personId);
+    const failing = await newBundle([{ entitlementId: Number(shared) }]);
+    const strandedRequest = await approvedRequest(strandedId, failing, null);
+    const strandedPackage = await tdb.appDb
+      .transaction()
+      .execute((trx) => activateBundle(trx, strandedRequest, sourcesContext(trx)));
+    // The package component fails to sync, then the same access is granted directly.
+    const failedGrant = await grantOf(strandedId, shared);
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "failed" })
+      .where("id", "=", failedGrant.id)
+      .execute();
+    for (const component of strandedRequest.components) {
+      await tdb.ownerDb
+        .updateTable("request_item")
+        .set({ status: "failed" })
+        .where("id", "=", component.requestItemId)
+        .execute();
+    }
+    const directId = await directGrant(strandedId, shared);
+    await offboardPerson(
+      tdb.appDb,
+      admin,
+      stranded.personId,
+      { justification: "Contract ended" },
+      { clock, outbox, connectorSchemas: {} },
+    );
+    await assertInvariants();
+    expect(await bundleGrantRow(strandedPackage.bundleGrantId)).toMatchObject({
+      status: "revoked",
+      revoke_reason: "offboarding",
+    });
+    expect(
+      await tdb.appDb
+        .selectFrom("access_grant")
+        .select(["id", "status", "revoke_reason"])
+        .where("id", "in", [failedGrant.id, directId])
+        .orderBy("id")
+        .execute(),
+    ).toEqual([
+      { id: failedGrant.id, status: "revoked", revoke_reason: "offboarding" },
+      { id: directId, status: "revoking", revoke_reason: "offboarding" },
+    ]);
+    expect(
+      await tdb.appDb
+        .selectFrom("request_item")
+        .select(["status", "cancel_reason"])
+        .where("request_id", "=", strandedRequest.requestId)
+        .execute(),
+    ).toEqual([{ status: "cancelled", cancel_reason: "offboarding" }]);
+
     const single = await newBundle([{ entitlementId: Number(child) }]);
     const kept = await createPerson("kept");
     const source = await createPerson("source");

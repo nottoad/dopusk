@@ -26,6 +26,7 @@ import { revokeBundleGrantsForOffboarding } from "../bundles/grants";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { revokeGrantDevices } from "../grants/devices";
 import { releaseLiveSources } from "../grants/sources";
 import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { OutboxService } from "../outbox";
@@ -761,7 +762,8 @@ async function assertPersonNotLastAdmin(
 // may have reached the system with the answer lost, so it is revoked like an open one, but only
 // on the re-check: by then the person's requests are locked and no approval can add a grant of
 // the same access. One grant per access may be open, so the newest failed grant of an access
-// without an open grant is the one closed.
+// without an open grant is the one revoked; any other failed grant of an access being revoked is
+// closed locally with its sources, so none outlives the person's packages.
 async function revokeOpenGrantsInTrx(
   trx: Transaction<DB>,
   personId: string,
@@ -770,7 +772,7 @@ async function revokeOpenGrantsInTrx(
   outbox: OutboxService,
   pass: "first" | "recheck",
   now: Date,
-): Promise<number[]> {
+): Promise<{ revokingGrantIds: number[]; closedGrantIds: string[] }> {
   const lockedGrants = await trx
     .selectFrom("access_grant")
     .select(["id", "entitlement_id", "status", "expires_at"])
@@ -781,6 +783,7 @@ async function revokeOpenGrantsInTrx(
     .execute();
 
   const openGrants = lockedGrants.filter((g) => g.status !== "failed");
+  const closedGrantIds: string[] = [];
   if (pass === "recheck") {
     const revoking = await trx
       .selectFrom("access_grant")
@@ -790,15 +793,32 @@ async function revokeOpenGrantsInTrx(
       .execute();
     const openEntitlements = new Set([...revoking, ...openGrants].map((g) => g.entitlement_id));
     for (const grant of [...lockedGrants].reverse()) {
-      if (grant.status === "failed" && !openEntitlements.has(grant.entitlement_id)) {
+      if (grant.status !== "failed") {
+        continue;
+      }
+      if (openEntitlements.has(grant.entitlement_id)) {
+        closedGrantIds.push(grant.id);
+      } else {
         openEntitlements.add(grant.entitlement_id);
         openGrants.push(grant);
       }
     }
   }
 
+  if (closedGrantIds.length > 0) {
+    await trx
+      .updateTable("access_grant")
+      .set({ status: "revoked", revoked_at: now, revoke_reason: "offboarding" })
+      .where("id", "in", closedGrantIds)
+      .execute();
+    await releaseLiveSources(trx, closedGrantIds, "offboarding", now);
+    for (const grantId of closedGrantIds) {
+      await revokeGrantDevices(trx, grantId, now);
+    }
+  }
+
   if (openGrants.length === 0) {
-    return [];
+    return { revokingGrantIds: [], closedGrantIds };
   }
 
   const revokedIds = openGrants.map((g) => g.id);
@@ -821,7 +841,7 @@ async function revokeOpenGrantsInTrx(
     });
     revokingGrantIds.push(Number(grant.id));
   }
-  return revokingGrantIds;
+  return { revokingGrantIds, closedGrantIds };
 }
 
 export interface OffboardingTarget {
@@ -1000,7 +1020,7 @@ export async function runOffboarding(
   const revokedBundleGrants = await revokeBundleGrantsForOffboarding(trx, person.id, now);
 
   // Lock open grants before locking requests so in-flight sync_grant can finish recalculateRequestStatuses without deadlocking.
-  const initialRevokingGrantIds = await revokeOpenGrantsInTrx(
+  const { revokingGrantIds: initialRevokingGrantIds } = await revokeOpenGrantsInTrx(
     trx,
     person.id,
     offboardingRequest.id,
@@ -1080,7 +1100,7 @@ export async function runOffboarding(
   }
 
   // Re-check after locking requests to catch grants created by a concurrent approval between steps.
-  const racedRevokingGrantIds = await revokeOpenGrantsInTrx(
+  const { revokingGrantIds: racedRevokingGrantIds, closedGrantIds } = await revokeOpenGrantsInTrx(
     trx,
     person.id,
     offboardingRequest.id,
@@ -1117,10 +1137,12 @@ export async function runOffboarding(
   )
     .map((grant) => Number(grant.id))
     .filter((id) => !revokingGrantIds.includes(id));
-  await cancelUndeliveredItems(trx, revokingGrantIds.map(String), "offboarding", {
-    now,
-    record,
-  });
+  await cancelUndeliveredItems(
+    trx,
+    [...revokingGrantIds.map(String), ...closedGrantIds],
+    "offboarding",
+    { now, record },
+  );
 
   const accounts = await trx
     .selectFrom("external_account")

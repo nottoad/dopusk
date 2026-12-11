@@ -671,16 +671,30 @@ async function moveRows(
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
   );
-  const grants = await updated(
+  await trx
+    .selectFrom("bundle_grant")
+    .select("id")
+    .where("person_id", "=", sourceId)
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+  await trx
+    .selectFrom("access_grant")
+    .select("id")
+    .where("person_id", "=", sourceId)
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+  const bundleGrants = await updated(
     trx
-      .updateTable("access_grant")
+      .updateTable("bundle_grant")
       .set({ person_id: targetId })
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
   );
-  const bundleGrants = await updated(
+  const grants = await updated(
     trx
-      .updateTable("bundle_grant")
+      .updateTable("access_grant")
       .set({ person_id: targetId })
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
