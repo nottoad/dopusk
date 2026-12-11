@@ -194,11 +194,13 @@ async function changeMode(
 }
 
 // What one inventory view looks like with its current value, without any value, and with the new one.
+// `region` is the element that holds the list, so that a skeleton elsewhere on the page does not pass.
 interface Page {
   path: string;
   editor: string;
   read: string;
   tab?: string;
+  region?: () => HTMLElement;
   indicator?: boolean;
   shown: () => Promise<void>;
   bare: () => void;
@@ -214,6 +216,9 @@ const modeInRow = async (name: RegExp, mode: string) => {
 const showForm = async () => {
   await screen.findByDisplayValue("Managed access");
 };
+const panelOf = (anchor: HTMLElement) => anchor.closest("section.panel") as HTMLElement;
+const driftRegion = () =>
+  panelOf(screen.getByRole("searchbox", { name: "Search drift items and runs" }));
 
 const resourceForm = (path: string): Page => ({
   path,
@@ -232,6 +237,7 @@ const driftPage = (tab: "drift" | "closed"): Page => ({
   tab: tab === "closed" ? " (Closed tab)" : "",
   editor: "/admin/catalog/10",
   read: "drift",
+  region: driftRegion,
   shown: () => modeInRow(driftRow, "Observe"),
   bare: () => noRow(driftRow),
   fresh: () => modeInRow(driftRow, "Off"),
@@ -258,6 +264,7 @@ const pages: Record<string, readonly Page[]> = {
       path: "/catalog?tab=manage",
       editor: "/admin/catalog/10",
       read: "adminCatalog",
+      region: () => panelOf(screen.getByLabelText("Group by")),
       shown: () => modeInRow(/Managed access/, "Observe"),
       bare: () => noRow(/Managed access/),
       fresh: () => modeInRow(/Managed access/, "Off"),
@@ -269,6 +276,7 @@ const pages: Record<string, readonly Page[]> = {
       path: "/catalog/10?tab=drift",
       editor: "/catalog/10?tab=edit",
       read: "drift",
+      region: () => panelOf(screen.getByRole("heading", { name: "Open drift" })),
       shown: () =>
         screen.findByText("Review the drift and resolve it manually.").then(() => undefined),
       bare: () => {
@@ -318,14 +326,14 @@ const pages: Record<string, readonly Page[]> = {
   ],
 };
 
-function expectReading(page: Page, kind: "detail" | "list" | "wizard") {
+function expectReading(page: Page) {
   if (page.indicator) {
     expect(
       screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading")),
     ).toBe(true);
   } else {
-    const selector = kind === "list" ? ".sk-rows[aria-busy='true']" : '[aria-busy="true"]';
-    expect(document.querySelector(selector)).not.toBeNull();
+    const scope: ParentNode = page.region?.() ?? document;
+    expect(scope.querySelector(".sk-rows[aria-busy='true']")).not.toBeNull();
   }
 }
 
@@ -375,7 +383,7 @@ it.each(cases)(
       await waitFor(() => expect(state.reads).toBeGreaterThan(0));
       await waitFor(() => {
         expectNothingStale(page, paginated);
-        expectReading(page, kind);
+        expectReading(page);
       });
       release();
     }
@@ -454,7 +462,7 @@ it.each(
     await waitFor(() => expect(state.reads).toBeGreaterThan(0));
     await waitFor(() => {
       expectNothingStale(page, true);
-      expectReading(page, "list");
+      expectReading(page);
     });
     release();
     const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];

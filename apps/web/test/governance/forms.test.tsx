@@ -331,8 +331,10 @@ it.each(
     expect(client.getQueryData(["drift", "list", {}])).toBeUndefined();
     router.history.back();
     await waitFor(() => expect(listReads).toBeGreaterThan(initialReads));
+    const listPanel = (await screen.findByLabelText("Group by")).closest("section.panel");
+    if (!listPanel) throw new Error("Missing catalog list panel");
     await waitFor(() =>
-      expect(document.querySelector(".sk-rows[aria-busy='true']")).not.toBeNull(),
+      expect(listPanel.querySelector(".sk-rows[aria-busy='true']")).not.toBeNull(),
     );
     expect(screen.queryByRole("row", { name: /Managed access/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
