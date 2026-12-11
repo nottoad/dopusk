@@ -1,5 +1,9 @@
 import type { SystemConfig } from "@dopusk/config";
-import type { BundleGrantSummary, RevokeBundleGrantBody } from "@dopusk/contract";
+import {
+  type BundleGrantSummary,
+  type RevokeBundleGrantBody,
+  revokeReasonSchema,
+} from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import type { Selectable, Transaction } from "kysely";
 import type { Actor } from "../actor";
@@ -18,7 +22,6 @@ import {
   attachSource,
   type ReleaseCause,
   releaseSources,
-  type SourceReleaseReason,
   type SourcesContext,
 } from "../grants/sources";
 import type { OutboxService } from "../outbox";
@@ -54,7 +57,7 @@ function toSummary(
     ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),
     ...(row.revoked_at !== null ? { revokedAt: row.revoked_at.toISOString() } : {}),
     ...(row.revoke_reason !== null
-      ? { revokeReason: row.revoke_reason as SourceReleaseReason }
+      ? { revokeReason: revokeReasonSchema.parse(row.revoke_reason) }
       : {}),
   };
 }
