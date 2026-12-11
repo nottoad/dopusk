@@ -702,7 +702,14 @@ The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them fo
 
 ### Yandex IAM subject ID of a person
 
-A person signs in to the cluster with an IAM token only as a user named with their IAM subject ID, in its exact case. dopusk takes that ID from one source: a protected user attribute of the Keycloak sign-in system (`auth.identitySystem`). It never derives it from the login, the Keycloak user ID, or the email. dopusk names each cluster user it creates with that ID, never with the login: the user name keeps the exact case and is not shortened.
+A person signs in to the cluster with an IAM token only as a user named with their IAM subject ID, in its exact case. dopusk never uses the login, the Keycloak user ID, or the email as that ID. It names each cluster user it creates with the ID, never with the login: the user name keeps the exact case and is not shortened. Where the ID comes from depends on the `yandex_mdb` system:
+
+- with `connection.auth.federationId`, [through the identity federation](#through-the-identity-federation): dopusk manages the person's account in Yandex Cloud;
+- without it, [from a protected attribute](#without-a-federation): an administrator creates the account in Yandex Cloud and fills in its ID.
+
+#### Without a federation
+
+dopusk takes the ID from one source: a protected user attribute of the Keycloak sign-in system (`auth.identitySystem`).
 
 1. In the realm, declare the attribute under **Realm settings → User profile**, for example `iamSubjectId`, with view and edit permissions for administrators only. Users must not be able to edit it: the value decides which database user is theirs. Do not leave it as an unmanaged attribute, and do not fill it through a mapper from a source the user controls.
 2. Set one value for each person: the ID of their user in Yandex Cloud (the **ID** field in Identity Hub), not the user name, the email, or the federation ID, and without the `federatedUser:` or `userAccount:` prefix of a role binding. A usable value has 1 to 63 visible ASCII characters without `:`. No two users of the realm may hold the same ID, whether or not dopusk knows them as people. A missing, repeated or malformed value is not replaced by anything else.
@@ -720,9 +727,77 @@ A person signs in to the cluster with an IAM token only as a user named with the
 4. Refresh the snapshot of the sign-in system: **Systems → Keycloak → Refresh snapshot**, or wait for `snapshot.interval` (15 minutes by default). dopusk sees a changed value only after a successful refresh. The admin snapshot API does not return the attribute.
 5. Grant each person the `managed-postgresql.clusters.connector` role on the cluster in Yandex Cloud. This is the installation's job: dopusk manages the database users of the cluster and never changes IAM access bindings.
 
-With `yandex_mdb`, dopusk creates, grants and re-enables a user only under the ID the sign-in snapshot holds at that moment. Without a usable ID the task fails with `yandex_mdb_iam_subject_missing`: set the attribute, refresh the snapshot, then retry. When the ID belongs to another account or another person, or a cluster user of that name already exists and does not use IAM authentication, it fails with `yandex_mdb_iam_subject_conflict`. In both cases dopusk changes neither the cluster nor the link of the account. `adoptExisting` does not adopt such a user: only a user that already uses IAM authentication under the ID is linked as it is.
+On this path dopusk creates, grants and re-enables a user only under the ID the sign-in snapshot holds at that moment. Without a usable ID the task fails with `yandex_mdb_iam_subject_missing`: set the attribute, refresh the snapshot, then retry. When the ID belongs to another account or another person, or a cluster user of that name already exists and does not use IAM authentication, it fails with `yandex_mdb_iam_subject_conflict`. In both cases dopusk changes neither the cluster nor the link of the account. `adoptExisting` does not adopt such a user: only a user that already uses IAM authentication under the ID is linked as it is.
 
 Accounts created before this naming rule carry the lowercased login as their name. New grants and re-enabling on them fail: with `yandex_mdb_iam_subject_missing` while the attribute of the person is empty, and with `yandex_mdb_iam_subject_conflict` once it holds an ID that differs from the stored name; revocation and disabling keep working on the stored name, even when the attribute is missing. Move them one by one with the [administrator procedure](ADMIN.md#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids).
+
+#### Through the identity federation
+
+dopusk manages the person's account in Yandex Cloud through a SAML federation from the Keycloak sign-in system (`auth.identitySystem`) to your organization ([ADR-0019](./adr/0019-yandex-identity-federation.md)). When it creates the cluster account, `worker` writes the person's Keycloak user ID into a user attribute, adds the federated user with that NameID to the federation or finds the existing one, and names the cluster user with the ID of that federated user. The person does not have to sign in to Yandex Cloud first. Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID; enabling the account reactivates the federated user.
+
+**Keycloak**
+
+1. In the realm, declare an attribute under **Realm settings → User profile**, for example `yandexNameId`, with view and edit permissions for administrators only: a person who could edit it could enter another person's ID and take over their cloud account and database user. dopusk writes the value, the person's Keycloak user ID.
+2. Create a SAML client for the federation as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak). In the client:
+   - set **Name ID format** to `persistent` and turn on **Force Name ID format**;
+   - under **Client scopes**, open the dedicated scope of the client and add the **User Attribute Mapper For NameID** mapper by configuration, with **Name ID Format** `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent` and **User Attribute** `yandexNameId`.
+
+   Keycloak applies the mapper only when the two formats match; otherwise it sends its own value, and the person cannot sign in. A person whose attribute is still empty cannot sign in through this client.
+
+Keycloak denies the service client any change to a protected account (see [Keycloak realm](#2-keycloak-realm)), so dopusk cannot write the attribute of a dopusk administrator, the break-glass account, or another protected account.
+
+**Yandex Cloud**
+
+1. In the organization, create a SAML federation for the realm with automatic user creation turned off (with `yc`, do not pass `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts.
+2. Bind the connection role once to the system group of the federation, instead of to each person:
+
+   ```sh
+   yc managed-postgresql cluster add-access-binding <cluster-id> \
+     --role managed-postgresql.clusters.connector \
+     --subject system:group:federation:<federation-id>:users
+   ```
+
+3. Give the service account of `worker` the federation role on the organization, besides `managed-postgresql.editor` on the cluster:
+
+   ```sh
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.userAdmin \
+     --subject serviceAccount:<service-account-id>
+   ```
+
+   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions.
+
+**dopusk**
+
+Name the attribute in the connection of the sign-in system and the federation in the connection of each `yandex_mdb` system that uses it:
+
+```yaml
+systems:
+  - code: keycloak
+    type: keycloak
+    connection:
+      personAttributes:
+        federationNameId: yandexNameId
+  - code: pg-mdb
+    type: postgres
+    connection:
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        federationId: bpf1234567890abcdef0
+        # Optional custom HTTPS API origin (default: https://organization-manager.api.cloud.yandex.net):
+        # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
+```
+
+A `yandex_mdb` system with `federationId` while the sign-in system has no `federationNameId` is a configuration error at startup. A person without an enabled Keycloak account fails with `yandex_mdb_iam_subject_missing`; an ID that already names another person's account fails with `yandex_mdb_iam_subject_conflict`. To move an installation that already uses the attribute, see the [administrator procedure](ADMIN.md#yandex-managed-postgresql-moving-to-the-identity-federation).
+
+**People**
+
+After their first access is granted, each person signs in to Yandex Cloud with one command:
+
+```sh
+yc init --federation-id=<federation-id>
+```
 
 ## Connecting a Kubernetes cluster
 
@@ -1335,7 +1410,7 @@ The behavior and the secrets keys of [`deploy/chart/values.yaml`](https://github
 | `systems[].code` | — | Code of the system, unique among the systems; must not be `.` or `..` |
 | `systems[].name` | — | Name of the system in the panel |
 | `systems[].type` | — | Chart accepts `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry`, and `ssh-ca`. The chart does not include `vpn`; configure `kubernetes` and `vpn` only in `config.yaml` outside this chart (for VPN via Compose, see [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) and [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, and `personAttributes.yandexIamSubjectId` (no default) with the protected attribute that holds the [Yandex IAM subject ID](#yandex-iam-subject-id-of-a-person), `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (the connector refuses a change or removal of the organization role for these accounts; reconciliation still lists them, `import.excludeAccounts` skips an account), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].connection` | — | Address and settings of the system, without secrets. Keycloak and GitLab accept `protectedAccounts` (logins, emails, or external IDs protected from account disabling and password emails; ordinary membership is still reconciled). Keycloak: `baseUrl`, `realm`, `clientId` of the service client, `forbiddenRoles` (`realm`, `clients`) with the roles the connector never assigns on top of its built-in denylist (composite roles that contain them are recognised from the snapshot, see section 2), `personAttributes` (`title`, `team`) with the user attributes copied into the position and the team of a person, `personAttributes.yandexIamSubjectId` (no default) with the protected attribute that holds the [Yandex IAM subject ID](#yandex-iam-subject-id-of-a-person), and `personAttributes.federationNameId` (no default) with the attribute that holds the NameID of the [Yandex Cloud federation](#through-the-identity-federation), `actionLifespanSeconds` (lifetime in seconds of the "set password" email link, default `86400`), `nameFormat` (`lastFirst` default, or `firstLast`), `directRoles` (`mode`: `remove` default or `ignore`; `keep`: role identifiers `realm:<name>`, `client:<client>:<name>` to leave untouched), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (identity provider name on GitLab accounts; required when `createAccounts` is `true` or `oidcUidField` is set), `oidcUidField` (`sub` by default or `login`: the Keycloak account field GitLab keeps as the identity `extern_uid`), `createAccounts` (`true` to create missing GitLab accounts), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (the connector refuses a change or removal of the organization role for these accounts; reconciliation still lists them, `import.excludeAccounts` skips an account), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
 | `systems[].secrets` | — | Worker environment variable names: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (plus `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv`, and optional `awsSessionTokenEnv` when `connection.auth.provider` is `aws_rds_iam`; or `yandexSaKeyJsonEnv` when `connection.auth.provider` is `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, Sentry `tokenEnv`, SSH CA `caPrivateKeyEnv`, and (outside the chart) VPN `agentClientKeyEnv`, plus for OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv`, and optional `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | Day the secrets expire; warnings 30 and 7 days before |
 | `systems[].mark` | — | Number of the glyph of the system, 0 to 11; chosen when omitted |
