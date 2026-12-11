@@ -629,60 +629,85 @@ describe("offboarding approval and scheduled effective date", () => {
       expect(await executionJobs(plan.id)).toEqual([]);
     });
 
-    it("rejects an approval queued before a later reschedule", async () => {
-      await setApproval(true);
-      const leaver = await newLeaver();
-      const first = at(30 * DAY);
-      const past = at(-MINUTE);
-      const plan = await request(adminOne, leaver, { effectiveAt: first });
-      if ("kind" in plan) throw new Error("expected a plan");
-      const operations: Array<Promise<PromiseSettledResult<unknown>>> = [];
-      const settle = (promise: Promise<unknown>) =>
-        promise.then(
-          (value) => ({ status: "fulfilled" as const, value }),
-          (reason: unknown) => ({ status: "rejected" as const, reason }),
-        );
-      const waitForLocks = async (count: number) => {
-        for (let attempt = 0; attempt < 200; attempt++) {
-          const result = await sql<{
-            count: string;
-          }>`SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%person%'`.execute(
-            tdb.ownerDb,
+    it.each(["date", "recipient"] as const)(
+      "rejects an approval queued before a later %s change",
+      async (change) => {
+        await setApproval(true);
+        const leaver = await newLeaver();
+        const first = at(30 * DAY);
+        const past = at(-MINUTE);
+        const initialTransfer = { defaultToPersonId: Number(adminTwoId) };
+        const nextTransfer = { defaultToPersonId: Number(adminOneId) };
+        const effectiveAt = change === "date" ? past : first;
+        const plan = await request(adminOne, leaver, {
+          effectiveAt: first,
+          ownershipTransfer: initialTransfer,
+        });
+        if ("kind" in plan) throw new Error("expected a plan");
+        const operations: Array<Promise<PromiseSettledResult<unknown>>> = [];
+        const settle = (promise: Promise<unknown>) =>
+          promise.then(
+            (value) => ({ status: "fulfilled" as const, value }),
+            (reason: unknown) => ({ status: "rejected" as const, reason }),
           );
-          if (Number(result.rows[0]?.count) >= count) return;
-          await Bun.sleep(20);
-        }
-        throw new Error(`expected ${count} operations waiting on a person lock`);
-      };
-      await tdb.ownerDb.transaction().execute(async (trx) => {
-        await trx
-          .selectFrom("person")
-          .select("id")
-          .where("id", "=", leaver)
-          .forUpdate()
-          .executeTakeFirstOrThrow();
-        operations.push(settle(approveOffboarding(db, adminTwo, Number(leaver), options)));
-        await waitForLocks(1);
-        operations.push(
-          settle(
-            rescheduleOffboarding(db, adminOne, Number(leaver), { effectiveAt: past }, options),
-          ),
-        );
-        await waitForLocks(2);
-        operations.push(settle(approveOffboarding(db, adminTwo, Number(leaver), options)));
-        await waitForLocks(3);
-      });
-      const [firstApproval, moved, secondApproval] = await Promise.all(operations);
-      expect(firstApproval).toMatchObject({ status: "fulfilled", value: { status: "scheduled" } });
-      expect(moved).toMatchObject({
-        status: "fulfilled",
-        value: { status: "pending_approval", effectiveAt: past },
-      });
-      expect(secondApproval).toMatchObject({ status: "rejected", reason: { code: "conflict" } });
-      expect((await planOf(leaver))[0]).toMatchObject({ status: "pending_approval" });
-      expect(await statusOf(leaver)).toBe("active");
-      expect(await offboardingRequests(leaver)).toEqual([]);
-    });
+        const waitForLocks = async (count: number) => {
+          for (let attempt = 0; attempt < 200; attempt++) {
+            const result = await sql<{
+              count: string;
+            }>`SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%person%'`.execute(
+              tdb.ownerDb,
+            );
+            if (Number(result.rows[0]?.count) >= count) return;
+            await Bun.sleep(20);
+          }
+          throw new Error(`expected ${count} operations waiting on a person lock`);
+        };
+        await tdb.ownerDb.transaction().execute(async (trx) => {
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", leaver)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+          operations.push(settle(approveOffboarding(db, adminTwo, Number(leaver), options)));
+          await waitForLocks(1);
+          operations.push(
+            settle(
+              rescheduleOffboarding(
+                db,
+                adminOne,
+                Number(leaver),
+                {
+                  effectiveAt,
+                  ownershipTransfer: change === "recipient" ? nextTransfer : initialTransfer,
+                },
+                options,
+              ),
+            ),
+          );
+          await waitForLocks(2);
+          operations.push(settle(approveOffboarding(db, adminTwo, Number(leaver), options)));
+          await waitForLocks(3);
+        });
+        const [firstApproval, moved, secondApproval] = await Promise.all(operations);
+        expect(firstApproval).toMatchObject({
+          status: "fulfilled",
+          value: { status: "scheduled" },
+        });
+        expect(moved).toMatchObject({
+          status: "fulfilled",
+          value: { status: "pending_approval", effectiveAt },
+        });
+        expect(secondApproval).toMatchObject({ status: "rejected", reason: { code: "conflict" } });
+        expect((await planOf(leaver))[0]).toMatchObject({
+          status: "pending_approval",
+          effective_at: new Date(effectiveAt),
+          ownership_transfer: change === "recipient" ? nextTransfer : initialTransfer,
+        });
+        expect(await statusOf(leaver)).toBe("active");
+        expect(await offboardingRequests(leaver)).toEqual([]);
+      },
+    );
 
     it("invalidates an approval that races with a reschedule", async () => {
       await setApproval(true);
