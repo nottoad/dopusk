@@ -157,6 +157,13 @@ export const settings = {
   "settings.leadsManagement.enable": "リードによるアクセス管理を許可する",
   "settings.leadsManagement.on": "オン",
   "settings.leadsManagement.off": "オフ",
+  "settings.section.peopleImport": "メンバーのインポート",
+  "settings.peopleImportAuto.label": "メンバーの自動インポート",
+  "settings.peopleImportAuto.desc":
+    "{system} のスナップショット更新後、新しい従業員とゲストのアカウントはメール送信やアクセス付与なしで有効なメンバーになります。重複の可能性、サービス、旧アカウントは手動確認のために残ります。既定値：オフ。",
+  "settings.peopleImportAuto.enable": "新しいメンバーを自動的にインポート",
+  "settings.peopleImportAuto.on": "オン",
+  "settings.peopleImportAuto.off": "オフ",
   "settings.section.offboarding": "オフボーディング",
   "settings.offboardingApproval.label": "2人目の管理者による承認",
   "settings.offboardingApproval.desc":
@@ -217,6 +224,8 @@ export const settings = {
     "サインインサービスのユーザーは誰でも、メールアドレスが未確認でも、アクセスのないdopuskアカウントを取得します。",
   "settings.warn.registrationTightened":
     "招待されていない人や削除されたドメインの人は、新たにはサインインできません。既にサインインした人は引き続きサインインできます。",
+  "settings.warn.peopleImportAuto":
+    "{system} の新しいアカウントはすべてメンバーになり、パネルにサインインできるようになります。",
   "settings.toastSaved": "設定を保存しました · 変更点：{count}件",
   "settings.conflictBanner":
     "{person}が{time}に設定を変更しました。あなたの変更は保存されておらず、フィールドに残っています。",

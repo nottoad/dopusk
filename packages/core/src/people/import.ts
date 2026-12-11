@@ -87,6 +87,7 @@ async function loadPlan(
   options: PeopleImportOptions,
   ids?: readonly string[],
   lock = false,
+  unlinkedOnly = false,
 ) {
   const { system, configured, schema } = await loadSystem(db, code, options.config);
   const meta = await getSystemSnapshotMeta(db, system.id);
@@ -122,6 +123,7 @@ async function loadPlan(
     ])
     .where("external_account.system_id", "=", system.id);
   if (ids) query = query.where("external_account.external_id", "in", [...ids]);
+  else if (unlinkedOnly) query = query.where("external_account.person_id", "is", null);
   query = query.orderBy("external_account.id");
   if (lock) query = query.forUpdate("external_account");
   const rows = await query.execute();
@@ -270,28 +272,38 @@ export async function previewPeopleImport(
   };
 }
 
+interface ApplyParams {
+  system: string;
+  externalIds?: readonly string[];
+  createPossibleDuplicates?: boolean;
+  source: "manual" | "auto";
+}
+
 async function applyAttempt(
   db: DopuskDatabase,
-  actor: Actor | null,
-  body: PeopleImportApplyBody,
+  actor: Actor,
+  params: ApplyParams,
   options: PeopleImportOptions,
   forced: ReadonlySet<string>,
 ): Promise<PeopleImportApplyResponse> {
-  const admin = requireAdmin(actor);
   const clock = options.clock ?? systemClock;
+  const auto = params.source === "auto";
   return auditedTransaction(
     db,
     {
-      actor: admin,
+      actor,
       clock,
       correlationId: options.correlationId,
       secretValues: options.secretValues,
     },
     async ({ trx, audit }) => {
-      const ids = [...new Set(body.externalIds)];
-      const initial = await loadPlan(trx, body.system, options, ids);
+      const ids = params.externalIds;
+      const initial = await loadPlan(trx, params.system, options, ids, false, auto);
       if (initial.meta.snapshotMissing)
         throw new AppError("conflict", "System snapshot is missing");
+      if (auto && initial.members.length === 0) {
+        throw new EmptyPeopleImport({ created: 0, linked: 0, skipped: initial.skipped });
+      }
       const initialPeople = await loadPeopleForMembers(
         trx,
         initial.system.id,
@@ -300,7 +312,7 @@ async function applyAttempt(
         false,
       );
       const locked = await lockImportPeople(trx, initialPeople, forced);
-      const plan = await loadPlan(trx, body.system, options, ids, true);
+      const plan = await loadPlan(trx, params.system, options, ids, true, auto);
       const people = await loadPeopleForMembers(trx, plan.system.id, plan.members, plan.accounts);
       const missing = [...people.byId.keys()].filter((id) => !locked.has(id));
       if (missing.length) throw new RetryImportWithPeopleError(missing);
@@ -317,7 +329,11 @@ async function applyAttempt(
           continue;
         }
         const draft = draftPerson(member, member.email ?? member.externalId, plan.rules, people);
-        if (!matched && draft.candidate && !body.createPossibleDuplicates) {
+        const kind = matched ? matched.person.kind : draft.kind;
+        if (auto && kind !== "employee" && kind !== "guest") {
+          continue;
+        }
+        if (!matched && draft.candidate && (auto || !params.createPossibleDuplicates)) {
           result.skipped.push({
             externalId: member.externalId,
             ...(member.login ? { login: member.login } : {}),
@@ -384,14 +400,14 @@ async function applyAttempt(
             objectType: AUDIT_OBJECT_TYPE.PERSON,
             objectId: Number(person.id),
             details: {
-              system: body.system,
+              system: params.system,
               externalId: member.externalId,
               accountLogin: member.login,
               personLogin: person.login,
               personName: people.loginOwners.get(person.login)?.fullName ?? draft.fullName,
               kind: person.kind,
               outcome: matched ? "linked" : "created",
-              source: "manual",
+              source: params.source,
             },
           }),
         );
@@ -403,16 +419,16 @@ async function applyAttempt(
   );
 }
 
-export async function applyPeopleImport(
+async function runApplyPeopleImport(
   db: DopuskDatabase,
-  actor: Actor | null,
-  body: PeopleImportApplyBody,
+  actor: Actor,
+  params: ApplyParams,
   options: PeopleImportOptions,
 ): Promise<PeopleImportApplyResponse> {
   const forced = new Set<string>();
   for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
-      return await applyAttempt(db, actor, body, options, forced);
+      return await applyAttempt(db, actor, params, options, forced);
     } catch (error) {
       if (error instanceof EmptyPeopleImport) return error.result;
       if (!(error instanceof RetryImportWithPeopleError)) throw error;
@@ -420,4 +436,37 @@ export async function applyPeopleImport(
     }
   }
   throw new AppError("conflict", "People import exceeded lock retry limit");
+}
+
+export async function applyPeopleImport(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  body: PeopleImportApplyBody,
+  options: PeopleImportOptions,
+): Promise<PeopleImportApplyResponse> {
+  const admin = requireAdmin(actor);
+  return runApplyPeopleImport(
+    db,
+    admin,
+    {
+      system: body.system,
+      externalIds: [...new Set(body.externalIds)],
+      createPossibleDuplicates: body.createPossibleDuplicates,
+      source: "manual",
+    },
+    options,
+  );
+}
+
+export async function applyAutoPeopleImport(
+  db: DopuskDatabase,
+  system: string,
+  options: PeopleImportOptions,
+): Promise<PeopleImportApplyResponse> {
+  return runApplyPeopleImport(
+    db,
+    { kind: "system", login: "system" },
+    { system, source: "auto" },
+    options,
+  );
 }

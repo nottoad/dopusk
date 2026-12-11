@@ -13,11 +13,13 @@ import {
 } from "@dopusk/connector-kit";
 import { SENTRY_CONNECTOR_TYPE, SENTRY_ORG_ROLE_OBJECT } from "@dopusk/connector-sentry/schema";
 import {
+  applyAutoPeopleImport,
   applySystemSnapshot,
   enqueueOutboxTask,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type PersonNameFormat,
+  readPeopleImportAuto,
   saveSystemFavicon,
   type WorkerLogger,
   type WorkerScheduleRegistration,
@@ -209,6 +211,21 @@ export function registerSnapshotHandlers(
         secretValues,
       });
 
+      let peopleCreated = 0;
+      let peopleLinked = 0;
+      if (
+        systemCode === deps.config.auth.identitySystem &&
+        (await readPeopleImportAuto(ctx.db, deps.logger))
+      ) {
+        const autoImport = await applyAutoPeopleImport(ctx.db, systemCode, {
+          config: deps.config,
+          clock: ctx.clock,
+          secretValues,
+        });
+        peopleCreated = autoImport.created;
+        peopleLinked = autoImport.linked;
+      }
+
       const baseUrl =
         systemConfig && typeof systemConfig.connection.baseUrl === "string"
           ? systemConfig.connection.baseUrl
@@ -249,6 +266,8 @@ export function registerSnapshotHandlers(
         accountsLinked: snapshotResult.counts.accountsLinked,
         peopleUpdated: snapshotResult.counts.peopleUpdated,
         peopleEmailConflicts: snapshotResult.counts.peopleEmailConflicts,
+        peopleCreated,
+        peopleLinked,
         favicon: faviconSummary,
       };
     },

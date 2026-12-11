@@ -18,6 +18,7 @@ import {
   listSnapshotObjects,
   requestSystemCheck,
   requestSystemRefresh,
+  updateAdminSettings,
 } from "@dopusk/core";
 import { createApiBoss, createWorkerBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { initObservability } from "@dopusk/observability";
@@ -1436,5 +1437,365 @@ describe("worker snapshot, check_connection, and favicon handlers", () => {
       301: personId,
       302: null,
     });
+  }, 30_000);
+
+  it("auto-imports only default employee and guest accounts for auth.identitySystem when enabled, with zero notifications or extra tasks", async () => {
+    const kcAutoSys = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({ code: "kc-auto", name: "Keycloak Auto", connector_type: "keycloak", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const kcOtherSys = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({ code: "kc-other", name: "Keycloak Other", connector_type: "keycloak", mark: 1 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "dup-login",
+        full_name: "Dup Owner",
+        email: "dup-owner@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .execute();
+
+    const linkTarget = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "link-target",
+        full_name: "Link Target",
+        email: "link.target@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const emailHolder = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "email-holder",
+        full_name: "Email Holder",
+        email: "taken@example.com",
+        kind: "employee",
+        status: "active",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: kcAutoSys.id,
+        external_id: "id-holder",
+        login: "email-holder",
+        person_id: emailHolder.id,
+        created_by_dopusk: false,
+      })
+      .execute();
+
+    const autoConfig = loadConfig(
+      {
+        DOPUSK_ENV: "test",
+        DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+        DOPUSK_AUTH_IDENTITY_SYSTEM: "kc-auto",
+        DOPUSK_DATABASE_URL: tdb.appUrl,
+        KC_AUTO_SECRET: "kc-auto-secret-value",
+        KC_OTHER_SECRET: "kc-other-secret-value",
+      },
+      {
+        profile: "worker",
+        yaml: [
+          "app:",
+          "  baseUrl: https://dopusk.example.com",
+          "auth:",
+          "  providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }]",
+          "  identitySystem: kc-auto",
+          "systems:",
+          "  - code: kc-auto",
+          "    name: Keycloak Auto",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp.example.com",
+          "      realm: main",
+          "      import:",
+          "        serviceAccounts: [svc-bot]",
+          "        legacyAccounts: [legacy-user]",
+          "        externalAccounts: [guest-user]",
+          "        excludeAccounts: [excluded-user]",
+          "    secrets:",
+          "      clientSecretEnv: KC_AUTO_SECRET",
+          "  - code: kc-other",
+          "    name: Keycloak Other",
+          "    type: keycloak",
+          "    connection:",
+          "      baseUrl: https://idp-other.example.com",
+          "      realm: main",
+          "    secrets:",
+          "      clientSecretEnv: KC_OTHER_SECRET",
+        ].join("\n"),
+      },
+    );
+
+    const makeConnector = (
+      accounts: Array<{ externalId: string; login: string; attrs: Record<string, unknown> }>,
+    ) => {
+      const fake = new FakeConnector({ accounts: [], groups: {}, roles: [], members: {} });
+      return Object.assign(Object.create(fake), {
+        describe: () => ({ type: "keycloak", capabilities: new Set() }),
+        listObjects: async () =>
+          accounts.map((acc) => ({
+            kind: "account" as const,
+            externalId: acc.externalId,
+            name: acc.login,
+            attrs: { login: acc.login, ...acc.attrs },
+          })),
+        listMembers: async () => [],
+      });
+    };
+
+    const kcAutoConnector = makeConnector([
+      {
+        externalId: "id-holder",
+        login: "email-holder",
+        attrs: { enabled: true, email: "taken@example.com", emailVerified: true },
+      },
+      {
+        externalId: "acc-emp",
+        login: "new.emp",
+        attrs: {
+          enabled: true,
+          email: "new.emp@example.com",
+          emailVerified: true,
+          firstName: "Maria",
+          lastName: "Petrova",
+        },
+      },
+      {
+        externalId: "acc-unverified",
+        login: "unverified.emp",
+        attrs: { enabled: true, email: "unverified@example.com", emailVerified: false },
+      },
+      {
+        externalId: "acc-guest",
+        login: "guest-user",
+        attrs: { enabled: true },
+      },
+      {
+        externalId: "acc-link",
+        login: "acc.link",
+        attrs: { enabled: true, email: "link.target@example.com", emailVerified: true },
+      },
+      {
+        externalId: "acc-link-2",
+        login: "acc.link.disabled",
+        attrs: { enabled: false, email: "link.target@example.com", emailVerified: true },
+      },
+      {
+        externalId: "acc-dup",
+        login: "dup-login",
+        attrs: { enabled: true },
+      },
+      {
+        externalId: "acc-svc",
+        login: "svc-bot",
+        attrs: { enabled: true },
+      },
+      {
+        externalId: "acc-legacy-rule",
+        login: "legacy-user",
+        attrs: { enabled: true },
+      },
+      {
+        externalId: "acc-legacy-email",
+        login: "second.taken",
+        attrs: { enabled: true, email: "taken@example.com", emailVerified: true },
+      },
+      {
+        externalId: "acc-disabled",
+        login: "disabled.user",
+        attrs: { enabled: false },
+      },
+      {
+        externalId: "acc-excluded",
+        login: "excluded-user",
+        attrs: { enabled: true },
+      },
+    ]);
+    const kcOtherConnector = makeConnector([
+      {
+        externalId: "other-emp",
+        login: "other.emp",
+        attrs: { enabled: true, email: "other.emp@example.com", emailVerified: true },
+      },
+    ]);
+
+    const registry = registerSnapshotHandlers(createOutboxRegistry(), {
+      config: autoConfig,
+      resolveConnector: (code) => (code === "kc-auto" ? kcAutoConnector : kcOtherConnector),
+    });
+    const runner = createWorkerRunner({
+      db: tdb.appDb,
+      boss: createWorkerBoss(tdb.appUrl),
+      clock,
+      registry,
+      pollingIntervalSeconds: 0.5,
+    });
+    const actor = {
+      kind: "user" as const,
+      userId: "u-admin",
+      personId: adminPersonId,
+      login: "snap-admin",
+      role: "admin" as const,
+      locale: "en" as const,
+    };
+
+    const countRows = async () => {
+      const notifRow = await tdb.ownerDb
+        .selectFrom("notification")
+        .select(({ fn }) => fn.countAll<number | string>().as("count"))
+        .executeTakeFirstOrThrow();
+      const taskRow = await tdb.ownerDb
+        .selectFrom("outbox_task")
+        .select(({ fn }) => fn.countAll<number | string>().as("count"))
+        .executeTakeFirstOrThrow();
+      return { notifications: Number(notifRow.count), tasks: Number(taskRow.count) };
+    };
+
+    await runner.start();
+    try {
+      // 1. Default (peopleImportAuto = false): creates nobody.
+      const beforeDisabled = await countRows();
+      const disabledRefresh = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "kc-auto");
+      const disabledRow = await waitForTask(tdb, disabledRefresh.taskId);
+      expect(disabledRow.status).toBe("done");
+      expect(disabledRow.result).toMatchObject({ peopleCreated: 0, peopleLinked: 0 });
+      const unlinkedDisabled = await tdb.ownerDb
+        .selectFrom("external_account")
+        .select("external_id")
+        .where("system_id", "=", kcAutoSys.id)
+        .where("person_id", "is", null)
+        .execute();
+      expect(unlinkedDisabled).toHaveLength(11);
+      expect(await countRows()).toEqual({
+        notifications: beforeDisabled.notifications,
+        tasks: beforeDisabled.tasks + 1,
+      });
+
+      // 2. Enable peopleImportAuto: non-identity system creates nobody.
+      await updateAdminSettings(
+        tdb.appDb,
+        actor,
+        { revision: 1, settings: { peopleImportAuto: true } },
+        { clock },
+      );
+      const beforeOther = await countRows();
+      const otherRefresh = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "kc-other");
+      const otherRow = await waitForTask(tdb, otherRefresh.taskId);
+      expect(otherRow.status).toBe("done");
+      expect(otherRow.result).toMatchObject({ peopleCreated: 0, peopleLinked: 0 });
+      const otherAcc = await tdb.ownerDb
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("system_id", "=", kcOtherSys.id)
+        .where("external_id", "=", "other-emp")
+        .executeTakeFirstOrThrow();
+      expect(otherAcc.person_id).toBeNull();
+      expect(await countRows()).toEqual({
+        notifications: beforeOther.notifications,
+        tasks: beforeOther.tasks + 1,
+      });
+
+      // 3. Identity system with peopleImportAuto = true: imports default employee/guest rows only.
+      const beforeAuto = await countRows();
+      const autoRefresh = await requestSystemRefresh(tdb.appDb, apiBoss, actor, "kc-auto");
+      const autoRow = await waitForTask(tdb, autoRefresh.taskId);
+      expect(autoRow.status).toBe("done");
+      expect(autoRow.result).toMatchObject({ peopleCreated: 3, peopleLinked: 1 });
+      expect(await countRows()).toEqual({
+        notifications: beforeAuto.notifications,
+        tasks: beforeAuto.tasks + 1,
+      });
+
+      const autoAccounts = await tdb.ownerDb
+        .selectFrom("external_account")
+        .select(["external_id", "person_id", "person_imported_at", "synced_email"])
+        .where("system_id", "=", kcAutoSys.id)
+        .execute();
+      const byExtId = new Map(autoAccounts.map((row) => [row.external_id, row]));
+
+      const empId = byExtId.get("acc-emp")?.person_id;
+      const unverifiedId = byExtId.get("acc-unverified")?.person_id;
+      const guestId = byExtId.get("acc-guest")?.person_id;
+      if (!empId || !unverifiedId || !guestId) {
+        throw new Error("Expected auto-imported people to be linked");
+      }
+      expect(byExtId.get("acc-emp")?.person_imported_at).toBeInstanceOf(Date);
+      expect(byExtId.get("acc-emp")?.synced_email).toBe("new.emp@example.com");
+      expect(byExtId.get("acc-unverified")?.person_imported_at).toBeInstanceOf(Date);
+      expect(byExtId.get("acc-guest")?.person_imported_at).toBeInstanceOf(Date);
+      expect(byExtId.get("acc-link")?.person_id).toBe(linkTarget.id);
+      expect(byExtId.get("acc-link")?.person_imported_at).toBeNull();
+
+      for (const skippedId of [
+        "acc-dup",
+        "acc-svc",
+        "acc-legacy-rule",
+        "acc-legacy-email",
+        "acc-disabled",
+        "acc-excluded",
+        "acc-link-2",
+      ]) {
+        expect(byExtId.get(skippedId)?.person_id).toBeNull();
+      }
+
+      const createdPeople = await tdb.ownerDb
+        .selectFrom("person")
+        .select(["id", "login", "kind", "status", "email"])
+        .where("id", "in", [empId, unverifiedId, guestId])
+        .execute();
+      expect(createdPeople).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: empId,
+            login: "new.emp",
+            kind: "employee",
+            status: "active",
+            email: "new.emp@example.com",
+          }),
+          expect.objectContaining({
+            id: unverifiedId,
+            login: "unverified.emp",
+            kind: "employee",
+            status: "active",
+            email: null,
+          }),
+          expect.objectContaining({
+            id: guestId,
+            login: "guest-user",
+            kind: "guest",
+            status: "active",
+            email: null,
+          }),
+        ]),
+      );
+
+      const importedAudits = await tdb.ownerDb
+        .selectFrom("audit_event")
+        .select(["actor_kind", "actor_login", "object_id", "details"])
+        .where("action", "=", "person.imported")
+        .where("object_id", "in", [empId, unverifiedId, guestId, linkTarget.id])
+        .execute();
+      expect(importedAudits).toHaveLength(4);
+      for (const entry of importedAudits) {
+        expect(entry.actor_kind).toBe("system");
+        expect(entry.actor_login).toBe("system");
+        expect(entry.details).toMatchObject({ source: "auto", system: "kc-auto" });
+      }
+    } finally {
+      await runner.stop();
+    }
   }, 30_000);
 });
