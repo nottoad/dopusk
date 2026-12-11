@@ -735,20 +735,11 @@ Accounts created before this naming rule carry the lowercased login as their nam
 
 dopusk manages the person's account in Yandex Cloud through a SAML federation from the Keycloak sign-in system (`auth.identitySystem`) to your organization ([ADR-0019](./adr/0019-yandex-identity-federation.md)). When it creates the cluster account, `worker` writes the person's Keycloak user ID into a user attribute, adds the federated user with that NameID to the federation or finds the existing one, and names the cluster user with the ID of that federated user. The person does not have to sign in to Yandex Cloud first. Disabling the account also suspends the federated user, unless another enabled account of the person is named by the same ID; a new grant or enabling the account reactivates the federated user. A failed suspension does not undo the disable and is recorded in the audit log.
 
-**Keycloak**
-
-1. In the realm, declare an attribute under **Realm settings → User profile**, for example `yandexNameId`, with view and edit permissions for administrators only: a person who could edit it could enter another person's ID and take over their cloud account and database user. dopusk writes the value, the person's Keycloak user ID.
-2. Create a SAML client for the federation as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak). In the client:
-   - set **Name ID format** to `persistent` and turn on **Force Name ID format**;
-   - under **Client scopes**, open the dedicated scope of the client and add the **User Attribute Mapper For NameID** mapper by configuration, with **Name ID Format** `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent` and **User Attribute** `yandexNameId`.
-
-   Keycloak applies the mapper only when the two formats match; otherwise it sends its own value, and the person cannot sign in. A person whose attribute is still empty cannot sign in through this client.
-
-dopusk cannot write the attribute of a protected account, such as a dopusk administrator, the break-glass account, or a holder of a `realm-management` role (see [Keycloak realm](#2-keycloak-realm)). An administrator sets it once by hand to the person's Keycloak user ID: dopusk accepts a value that already matches, and otherwise refuses with `protected_account`.
-
 **Yandex Cloud**
 
-1. In the organization, create a SAML federation for the realm as in the same guide, but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts.
+Create the federation before the Keycloak SAML client: the client is registered under the federation's ACS URL, so the federation has to exist first.
+
+1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Its ACS URL, of the form `https://console.yandex.cloud/federations/<federation-id>`, is the Client ID of the Keycloak SAML client.
 2. Bind the connection role once to the system group of the federation, instead of to each person:
 
    ```sh
@@ -766,6 +757,17 @@ dopusk cannot write the attribute of a protected account, such as a dopusk admin
    ```
 
    Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions.
+
+**Keycloak**
+
+1. In the realm, declare an attribute under **Realm settings → User profile**, for example `yandexNameId`, with view and edit permissions for administrators only: a person who could edit it could enter another person's ID and take over their cloud account and database user. dopusk writes the value, the person's Keycloak user ID.
+2. Create the SAML client for the federation as in the same guide, with the federation's ACS URL as its **Client ID**. In the client:
+   - set **Name ID format** to `persistent` and turn on **Force Name ID format**;
+   - under **Client scopes**, open the dedicated scope of the client and add the **User Attribute Mapper For NameID** mapper by configuration, with **Name ID Format** `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent` and **User Attribute** `yandexNameId`.
+
+   Keycloak applies the mapper only when the two formats match; otherwise it sends its own value, and the person cannot sign in. A person whose attribute is still empty cannot sign in through this client.
+
+dopusk cannot write the attribute of a protected account, such as a dopusk administrator, the break-glass account, or a holder of a `realm-management` role (see [Keycloak realm](#2-keycloak-realm)). An administrator sets it once by hand to the person's Keycloak user ID: dopusk accepts a value that already matches, and otherwise refuses with `protected_account`.
 
 **dopusk**
 
