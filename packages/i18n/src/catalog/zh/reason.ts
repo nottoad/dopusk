@@ -77,6 +77,9 @@ export const reason = {
   "reason.connector.vpn_account_unsupported": "该 VPN 账号无法用于 OpenVPN",
   "reason.connector.vpn_account_unsupported.action":
     "使用 1–44 个拉丁字母、数字、点、连字符或下划线，并以字母或数字开头，然后重试",
+  "reason.connector.yandex_mdb_connection_budget_exceeded": "连接限额已用尽",
+  "reason.connector.yandex_mdb_connection_budget_exceeded.action":
+    "检查各用户连接限额之和与 max_connections，释放预留连接或调低 connLimit，然后重试",
   "reason.connector.system_unavailable": "系统不可用",
   "reason.connector.system_unavailable.action": "稍后重试",
   "reason.connector.ssh_grant_inactive": "所选 SSH 权限已失效",

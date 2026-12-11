@@ -93,6 +93,16 @@ const yandexOperationErrorSchema = z.object({
   message: z.string().optional(),
 });
 
+const yandexErrorSchema = z.object({
+  message: z.string().optional(),
+});
+
+// Known provider messages; the provider does not guarantee them as a contract.
+const CONNECTION_BUDGET_SIGNATURES = [
+  "max_connections is less than sum of users connection limit",
+  "conn_limit is too high",
+];
+
 const yandexOperationSchema = z.object({
   id: z.string().min(1),
   done: z.boolean().default(false),
@@ -437,12 +447,28 @@ export function createYandexIamTokenProvider(
   };
 }
 
+function connectionBudgetExceeded(detail: string): ConnectorError {
+  return new ConnectorError(
+    "permanent",
+    "yandex_mdb_connection_budget_exceeded",
+    `Yandex Managed PostgreSQL cluster has no free connection budget for a new user (${detail})`,
+  );
+}
+
+function isConnectionBudgetExceeded(message: string | undefined): boolean {
+  return (
+    message !== undefined &&
+    CONNECTION_BUDGET_SIGNATURES.some((signature) => message.includes(signature))
+  );
+}
+
 function mapOperationError(
-  code: number,
+  error: z.output<typeof yandexOperationErrorSchema>,
   missingReason: ConnectorErrorReason,
-  allowAlreadyExists: boolean,
+  createUser: boolean,
 ): never {
-  if (code === 6 && allowAlreadyExists) {
+  const { code } = error;
+  if (code === 6 && createUser) {
     throw new YandexMdbUserAlreadyExistsError();
   }
   if (code === 16) {
@@ -463,6 +489,9 @@ function mapOperationError(
       missingReason,
       "Yandex Managed PostgreSQL resource was not found (code 5)",
     );
+  }
+  if (createUser && isConnectionBudgetExceeded(error.message)) {
+    throw connectionBudgetExceeded(`code ${code}`);
   }
   if (code === 4 || code === 8 || code === 10 || code === 13 || code === 14) {
     throw new ConnectorError(
@@ -509,6 +538,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       readonly notFoundAsNull?: boolean;
       readonly notFoundReason?: ConnectorErrorReason;
       readonly conflictAsAlreadyExists?: boolean;
+      readonly detectConnectionBudget?: boolean;
     } = {},
   ): Promise<T | null> {
     const execute = async (token: string): Promise<Response> => {
@@ -580,6 +610,14 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           },
         );
       }
+      const providerError = yandexErrorSchema.safeParse(payload);
+      if (
+        opts.detectConnectionBudget &&
+        providerError.success &&
+        isConnectionBudgetExceeded(providerError.data.message)
+      ) {
+        throw connectionBudgetExceeded(`HTTP ${response.status}`);
+      }
       throw new ConnectorError(
         "permanent",
         "system_denied",
@@ -601,7 +639,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
   async function pollOperation(
     initial: z.output<typeof yandexOperationSchema>,
     missingReason: ConnectorErrorReason,
-    allowAlreadyExists = false,
+    createUser = false,
   ): Promise<void> {
     let op = initial;
     const startedAtMs = options.clock.now().getTime();
@@ -633,7 +671,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
     }
 
     if (op.error) {
-      mapOperationError(op.error.code, missingReason, allowAlreadyExists);
+      mapOperationError(op.error, missingReason, createUser);
     }
   }
 
@@ -726,7 +764,11 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           },
         },
         yandexOperationSchema,
-        { notFoundReason: "system_unavailable", conflictAsAlreadyExists: true },
+        {
+          notFoundReason: "system_unavailable",
+          conflictAsAlreadyExists: true,
+          detectConnectionBudget: true,
+        },
       );
       if (!op) {
         throw new ConnectorError(
