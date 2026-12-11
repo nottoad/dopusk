@@ -383,7 +383,7 @@ function PanelSystemWizardForm({
     if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
     else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    refreshModeViews(queryClient, "system", base.id);
+    refreshModeViews(queryClient, "system", [base.id]);
     onModeChanged();
   };
 

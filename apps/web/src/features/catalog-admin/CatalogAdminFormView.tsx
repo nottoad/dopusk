@@ -696,7 +696,7 @@ function CatalogAdminForm({
       t("requestId" in result ? "governance.pending.submitted" : "catalogAdmin.toast.saved"),
     );
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    refreshModeViews(queryClient, "resource", entitlementId);
+    refreshModeViews(queryClient, "resource", [entitlementId]);
     onModeChanged();
   };
 

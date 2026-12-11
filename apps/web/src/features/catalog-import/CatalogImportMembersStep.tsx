@@ -31,6 +31,7 @@ import {
   importMembersPreviewQueryOptions,
 } from "../../services";
 import { governanceErrorDisplay } from "../governance/errors";
+import { refreshModeViews } from "../governance/modeViews";
 import { TableMeta } from "../lists/TableMeta";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { SnapshotData } from "../snapshot/SnapshotData";
@@ -227,6 +228,8 @@ export function CatalogImportMembersStep({
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["admin", "importMembersPreview"] }),
       ]);
+      // An imported access leaves the off mode, so its views are read again like after a mode change.
+      refreshModeViews(queryClient, "resource", parsed.data.entitlementIds);
       setConfirmOpen(false);
       toast.showSuccess(
         t("catalogImport.step2.toastMembersImported", {

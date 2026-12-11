@@ -5,6 +5,7 @@ import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { governanceDecisionMutationOptions, governancePendingQueryOptions } from "../../services";
 import { governanceErrorDisplay } from "./errors";
+import { refreshApprovedViews } from "./modeViews";
 
 export function GovernanceApprovals({
   personId,
@@ -18,8 +19,13 @@ export function GovernanceApprovals({
   const query = useQuery({ ...governancePendingQueryOptions(), enabled });
   const decision = useMutation({
     ...governanceDecisionMutationOptions(),
-    onSuccess: async () => {
+    onSuccess: async (_result, { id, action }) => {
+      // The queue stops listing a decided request, so it is read before the invalidation.
+      const request = queryClient
+        .getQueryData(governancePendingQueryOptions().queryKey)
+        ?.requests.find((item) => item.id === id);
       await queryClient.invalidateQueries();
+      if (action === "approve" && request) refreshApprovedViews(queryClient, request);
     },
   });
   return (
