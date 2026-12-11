@@ -441,6 +441,8 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `email_mismatch` | The account email does not match the person's email | Same |
 | `person_has_account` | The person already has an account in this system | Same |
 | `extension_pending` | An extension is already pending | My access (extend) |
+| `bundle_managed` | Managed by an access package: change the package instead | My access (extend, change level, give up), Revoke dialog, Reconciliation (accept level) |
+| `bundle_component_busy` | Another change of this access is in progress. Retry later. | Approval queue (access package) |
 | `not_retryable` | Only access that failed to be granted or revoked can be retried | Request progress (retry) |
 | `not_failed` | Only access that failed to be granted can be closed | Request progress (close item) |
 | `not_offboarded` | The person is not offboarded | Person card (retry offboarding) |

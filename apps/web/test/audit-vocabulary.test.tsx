@@ -43,6 +43,8 @@ const BACKEND_AUDIT_ACTIONS = [
   "grant.failed",
   "grant.retried",
   "grant.revoked",
+  "grant.source_added",
+  "grant.source_released",
   "person.onboarded",
   "person.imported",
   "person.offboarded",

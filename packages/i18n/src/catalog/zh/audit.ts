@@ -116,6 +116,8 @@ export const audit = {
   "audit.action.grantFailed": "权限未授予",
   "audit.action.grantRetried": "已重试权限同步",
   "audit.action.grantRevoked": "权限已回收",
+  "audit.action.grantSourceAdded": "已添加授权来源",
+  "audit.action.grantSourceReleased": "已解除授权来源",
   "audit.action.personOnboarded": "已开始入职配置",
   "audit.action.personOffboarded": "人员已离职回收",
   "audit.action.personOffboardingRequested": "已申请离职回收",

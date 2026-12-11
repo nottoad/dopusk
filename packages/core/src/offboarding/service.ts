@@ -25,6 +25,7 @@ import { isUserBanned, requireAdmin } from "../auth";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { releaseLiveSources } from "../grants/sources";
 import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { OutboxService } from "../outbox";
 import { buildRequestDetail } from "../requests/read";
@@ -767,6 +768,7 @@ async function revokeOpenGrantsInTrx(
   requestedBy: number,
   outbox: OutboxService,
   pass: "first" | "recheck",
+  now: Date,
 ): Promise<number[]> {
   const lockedGrants = await trx
     .selectFrom("access_grant")
@@ -798,15 +800,13 @@ async function revokeOpenGrantsInTrx(
     return [];
   }
 
+  const revokedIds = openGrants.map((g) => g.id);
   await trx
     .updateTable("access_grant")
     .set({ status: "revoking", revoke_reason: "offboarding" })
-    .where(
-      "id",
-      "in",
-      openGrants.map((g) => g.id),
-    )
+    .where("id", "in", revokedIds)
     .execute();
+  await releaseLiveSources(trx, revokedIds, "offboarding", now);
 
   const revokingGrantIds: number[] = [];
   for (const grant of openGrants) {
@@ -1003,6 +1003,7 @@ export async function runOffboarding(
     admin.personId,
     options.outbox,
     "first",
+    now,
   );
 
   const personRequests = await trx
@@ -1082,6 +1083,7 @@ export async function runOffboarding(
     admin.personId,
     options.outbox,
     "recheck",
+    now,
   );
   const revokingGrantIds = [...initialRevokingGrantIds, ...racedRevokingGrantIds];
   // Revocations opened before this offboarding: it waits for them too, so its record names them.

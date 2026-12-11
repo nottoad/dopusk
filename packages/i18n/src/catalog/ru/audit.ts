@@ -116,6 +116,8 @@ export const audit = {
   "audit.action.grantFailed": "Доступ не\u00a0выдан",
   "audit.action.grantRetried": "Повтор синхронизации доступа",
   "audit.action.grantRevoked": "Доступ отозван",
+  "audit.action.grantSourceAdded": "Добавлен источник доступа",
+  "audit.action.grantSourceReleased": "Снят источник доступа",
   "audit.action.personOnboarded": "Онбординг запущен",
   "audit.action.personOffboarded": "Сотрудник отключён",
   "audit.action.personOffboardingRequested": "Отключение запрошено",

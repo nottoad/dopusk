@@ -318,6 +318,8 @@ export const reason = {
   "reason.auth.level_change_pending": "Заявка на\u00a0изменение уровня уже рассматривается",
   "reason.auth.level_unchanged": "Выберите другой уровень доступа",
   "reason.auth.extension_pending": "Продление уже на\u00a0рассмотрении",
+  "reason.auth.bundle_managed": "Доступ выдан пакетом доступа: меняйте пакет",
+  "reason.auth.bundle_component_busy": "Этот доступ уже меняется. Повторите позже.",
   "reason.auth.not_retryable":
     "Повторить можно только доступ, который не\u00a0удалось выдать или отозвать",
   "reason.auth.not_failed": "Закрыть можно только доступ, который не\u00a0удалось выдать",

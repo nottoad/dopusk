@@ -314,6 +314,9 @@ export const reason = {
   "reason.auth.level_change_pending": "アクセスレベルの変更は既に承認待ちです",
   "reason.auth.level_unchanged": "別のアクセスレベルを選択してください",
   "reason.auth.extension_pending": "延長申請は既に承認待ちです",
+  "reason.auth.bundle_managed":
+    "アクセスパッケージで付与されています。パッケージを変更してください",
+  "reason.auth.bundle_component_busy": "このアクセスは変更中です。後でもう一度お試しください。",
   "reason.auth.not_retryable": "再試行できるのは、付与または取り上げに失敗したアクセスだけです",
   "reason.auth.not_failed": "クローズできるのは、付与に失敗したアクセスだけです",
   "reason.auth.not_offboarded": "このメンバーはオフボーディングされていません",

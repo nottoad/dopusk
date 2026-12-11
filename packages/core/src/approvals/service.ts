@@ -30,7 +30,7 @@ import { asApprovalClass, asApprovals } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { enqueueLevelChange } from "../grants/change";
-import { cancelUndeliveredItems } from "../grants/undelivered";
+import { insertDirectSource, releaseSources } from "../grants/sources";
 import type { OutboxService } from "../outbox";
 import {
   type Caller,
@@ -696,6 +696,13 @@ async function approveGrant(
     .returning(["id", "expires_at"])
     .executeTakeFirst();
   if (!grant) return undefined;
+  await insertDirectSource(trx, {
+    grantId: grant.id,
+    requestItemId: item.id,
+    level: item.level,
+    expiresAt: item.requested_until,
+    createdAt: approval.now,
+  });
 
   await insertApprovalRecord(trx, {
     request_item_id: item.id,
@@ -1130,37 +1137,31 @@ export async function decideRequestItem(
           decided_at: now,
         });
         if (item.kind === "revocation") {
+          // Closed first, so the cancellation of the grant's open changes passes over it.
           await trx
-            .updateTable("access_grant")
-            .set({ status: "revoking", revoke_reason: "manual" })
-            .where("id", "=", changeGrant.id)
+            .updateTable("request_item")
+            .set({ status: "provisioned" })
+            .where("id", "=", item.id)
             .execute();
-          await options.outbox.enqueue(trx, {
-            operation: "sync_grant",
-            grantId: changeGrant.id,
-            grantStatus: "revoking",
-            expiresAt: changeGrant.expires_at,
-            requestedBy: principal.personId,
-          });
-          await cancelUndeliveredItems(trx, [changeGrant.id], "grant_revoked", {
-            now,
-            record,
-            comment: request.justification,
-          });
-          await record({
-            action: AUDIT_ACTION.GRANT_REVOKED,
-            objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-            objectId: Number(changeGrant.id),
-            details: {
-              requestId: Number(request.id),
-              requestItemId: Number(item.id),
-              personId: Number(changeGrant.person_id),
-              entitlementName: entitlement.name,
-              status: "revoking",
-              reason: "manual",
-              comment: request.justification,
+          await releaseSources(
+            trx,
+            {
+              grantId: changeGrant.id,
+              scope: "all",
+              cause: {
+                reason: "manual",
+                comment: request.justification,
+                details: { requestId: Number(request.id), requestItemId: Number(item.id) },
+              },
             },
-          });
+            {
+              now,
+              clock,
+              record,
+              outbox: options.outbox,
+              requestedBy: principal.personId,
+            },
+          );
         } else {
           await enqueueLevelChange(
             trx,

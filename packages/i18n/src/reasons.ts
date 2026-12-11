@@ -228,6 +228,8 @@ export const WRITING_REASON_CODES = {
     "person_has_account",
     "extension_pending",
     "level_change_pending",
+    "bundle_managed",
+    "bundle_component_busy",
     "level_unchanged",
     "not_retryable",
     "not_failed",
