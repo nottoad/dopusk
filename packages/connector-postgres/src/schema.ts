@@ -21,6 +21,8 @@ const YANDEX_MDB_SECRET_KEYS = ["urlEnv", "yandexSaKeyJsonEnv"] as const;
 
 export const DEFAULT_YANDEX_IAM_ENDPOINT = "https://iam.api.cloud.yandex.net";
 export const DEFAULT_YANDEX_MDB_ENDPOINT = "https://mdb.api.cloud.yandex.net";
+export const DEFAULT_YANDEX_ORGANIZATION_ENDPOINT =
+  "https://organization-manager.api.cloud.yandex.net";
 export const DEFAULT_YANDEX_OPERATION_ENDPOINT = "https://operation.api.cloud.yandex.net";
 
 function isForbiddenIpv4Octets(a: number, b: number, c: number, d: number): boolean {
@@ -238,9 +240,15 @@ export const yandexMdbAuthSchema = z.strictObject({
     .string()
     .trim()
     .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Managed PostgreSQL cluster ID"),
+  federationId: z
+    .string()
+    .trim()
+    .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Cloud federation ID")
+    .optional(),
   connLimit: z.number().int().positive().default(10),
   iamEndpoint: yandexEndpointSchema.optional(),
   mdbEndpoint: yandexEndpointSchema.optional(),
+  organizationEndpoint: yandexEndpointSchema.optional(),
   operationEndpoint: yandexEndpointSchema.optional(),
 });
 
@@ -298,7 +306,9 @@ export function createPostgresConnectorSchema(
   const roles = new Set(parsed.data.roles);
   const personal = parsed.data.accounts === "personal";
   const awsRdsIam = parsed.data.auth?.provider === "aws_rds_iam";
-  const yandexMdb = parsed.data.auth?.provider === "yandex_mdb";
+  const yandexMdbAuth = parsed.data.auth?.provider === "yandex_mdb" ? parsed.data.auth : undefined;
+  const yandexMdb = yandexMdbAuth !== undefined;
+  const federation = yandexMdbAuth?.federationId !== undefined;
   const secretKeys = awsRdsIam
     ? AWS_RDS_IAM_SECRET_KEYS
     : yandexMdb
@@ -314,6 +324,7 @@ export function createPostgresConnectorSchema(
     secretKeys,
     ...(awsRdsIam ? { optionalSecretKeys: AWS_RDS_IAM_OPTIONAL_SECRET_KEYS } : {}),
     ...(yandexMdb ? { namesAccountsByIamSubject: true } : {}),
+    ...(federation ? { iamSubjectFromFederation: true } : {}),
     externalRef: postgresExternalRef
       .refine(({ object }) => roles.has(object), {
         path: ["object"],

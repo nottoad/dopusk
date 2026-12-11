@@ -86,6 +86,7 @@ const keycloakPersonAttributesSchema = z
     title: z.string().trim().min(1).default(DEFAULT_PERSON_ATTRIBUTES.title),
     team: z.string().trim().min(1).default(DEFAULT_PERSON_ATTRIBUTES.team),
     yandexIamSubjectId: z.string().trim().min(1).optional(),
+    federationNameId: z.string().trim().min(1).optional(),
   })
   .strict();
 
