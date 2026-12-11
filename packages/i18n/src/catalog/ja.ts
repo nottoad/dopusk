@@ -28,6 +28,7 @@ import { panelSystems } from "./ja/panelSystems";
 import { people } from "./ja/people";
 import { peopleImport } from "./ja/peopleImport";
 import { reason } from "./ja/reason";
+import { recertification } from "./ja/recertification";
 import { requestForm } from "./ja/requestForm";
 import { requests } from "./ja/requests";
 import { resourceCard } from "./ja/resourceCard";
@@ -71,6 +72,7 @@ export const ja = {
   ...people,
   ...peopleImport,
   ...reason,
+  ...recertification,
   ...requestForm,
   ...requests,
   ...resourceCard,

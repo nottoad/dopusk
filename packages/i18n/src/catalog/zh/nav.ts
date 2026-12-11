@@ -8,6 +8,7 @@ export const nav = {
   "nav.people": "人员",
   "nav.group.owners": "负责人",
   "nav.approvals": "审批",
+  "nav.recertification": "权限复核",
   "nav.group.admin": "管理",
   "nav.setup": "初始设置",
   "nav.onboarding": "入职配置",

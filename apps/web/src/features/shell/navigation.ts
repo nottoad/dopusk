@@ -8,6 +8,7 @@ export type NavIconName =
   | "requests"
   | "people"
   | "approvals"
+  | "recertification"
   | "onboarding"
   | "reconciliation"
   | "audit"
@@ -48,6 +49,13 @@ const SETUP_ITEM: NavItem = {
   icon: "setup",
 };
 
+const ADMIN_RECERTIFICATION_ITEM: NavItem = {
+  id: "admin-recertification",
+  to: "/admin/recertification",
+  labelKey: "nav.recertification",
+  icon: "recertification",
+};
+
 const ADMIN_ITEMS: readonly NavItem[] = [
   { id: "onboarding", to: "/onboarding", labelKey: "nav.onboarding", icon: "onboarding" },
   { id: "reconciliation", to: "/drift", labelKey: "nav.reconciliation", icon: "reconciliation" },
@@ -62,11 +70,18 @@ export function isOwnerOrAdmin(me: MeResponse): boolean {
   return me.role === "admin" || me.owns.length > 0;
 }
 
+export interface NavVisibilityOptions {
+  recertificationEnabled?: boolean;
+  recertificationPendingCount?: number;
+  hasRecertificationTasks?: boolean;
+}
+
 // setupOpenSteps is defined only while initial setup is not finished; 0 hides the counter.
 export function getNavGroups(
   me: MeResponse,
   approvalsCount = 0,
   setupOpenSteps?: number,
+  options: NavVisibilityOptions = {},
 ): NavGroup[] {
   const groups: NavGroup[] = [
     {
@@ -76,35 +91,49 @@ export function getNavGroups(
   ];
 
   if (isOwnerOrAdmin(me)) {
+    const pendingCount = options.recertificationPendingCount ?? 0;
+    const ownerItems: NavItem[] = [
+      {
+        id: "approvals",
+        to: "/approvals",
+        labelKey: "nav.approvals",
+        icon: "approvals",
+        badgeCount: approvalsCount > 0 ? approvalsCount : undefined,
+      },
+    ];
+    if (options.hasRecertificationTasks) {
+      ownerItems.push({
+        id: "recertification",
+        to: "/recertification",
+        labelKey: "nav.recertification",
+        icon: "recertification",
+        badgeCount: pendingCount > 0 ? pendingCount : undefined,
+      });
+    }
     groups.push({
       id: "owners",
       labelKey: "nav.group.owners",
-      items: [
-        {
-          id: "approvals",
-          to: "/approvals",
-          labelKey: "nav.approvals",
-          icon: "approvals",
-          badgeCount: approvalsCount > 0 ? approvalsCount : undefined,
-        },
-      ],
+      items: ownerItems,
     });
   }
 
   if (me.role === "admin") {
+    const adminBase = options.recertificationEnabled
+      ? [...ADMIN_ITEMS.slice(0, -1), ADMIN_RECERTIFICATION_ITEM, ...ADMIN_ITEMS.slice(-1)]
+      : ADMIN_ITEMS;
     groups.push({
       id: "admin",
       labelKey: "nav.group.admin",
       items:
         setupOpenSteps === undefined
-          ? ADMIN_ITEMS
+          ? adminBase
           : [
               {
                 ...SETUP_ITEM,
                 badgeCount: setupOpenSteps > 0 ? setupOpenSteps : undefined,
                 badgeTone: "warn",
               },
-              ...ADMIN_ITEMS,
+              ...adminBase,
             ],
     });
   }
@@ -132,7 +161,12 @@ export function getRequiredRouteAccess(pathname: string): RequiredRouteAccess {
     return "admin";
   }
 
-  if (pathname === "/approvals" || pathname.startsWith("/approvals/")) {
+  if (
+    pathname === "/approvals" ||
+    pathname.startsWith("/approvals/") ||
+    pathname === "/recertification" ||
+    pathname.startsWith("/recertification/")
+  ) {
     return "owner_or_admin";
   }
 
@@ -162,7 +196,7 @@ export function isNavItemActive(pathname: string, itemTo: string): boolean {
 }
 
 export function findNavItemByPath(pathname: string): NavItem | undefined {
-  for (const item of [...PRIMARY_ITEMS, SETUP_ITEM, ...ADMIN_ITEMS]) {
+  for (const item of [...PRIMARY_ITEMS, SETUP_ITEM, ...ADMIN_ITEMS, ADMIN_RECERTIFICATION_ITEM]) {
     if (isNavItemActive(pathname, item.to)) {
       return item;
     }
@@ -173,6 +207,14 @@ export function findNavItemByPath(pathname: string): NavItem | undefined {
       to: "/approvals",
       labelKey: "nav.approvals",
       icon: "approvals",
+    };
+  }
+  if (isNavItemActive(pathname, "/recertification")) {
+    return {
+      id: "recertification",
+      to: "/recertification",
+      labelKey: "nav.recertification",
+      icon: "recertification",
     };
   }
   return undefined;

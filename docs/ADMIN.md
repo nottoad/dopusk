@@ -145,6 +145,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Requests and auto-cancel** | Auto-cancel undecided requests | `14` days | Number of days without a decision before pending items cancel automatically (`0` disables) |
 | **Catalog** | Access managed by leads | `Off` | Lets administrators select **Leads manage** for catalog items. Keep it off to manage all access through dopusk. |
 | **Service identities** | Allow service identities (`serviceIdentitiesEnabled`) | `Off` | Lets active employees and guests with a sign-in create service identities via `POST /api/me/service-identities`; listing, retiring, and admin ownership changes remain available while off |
+| **Recertification** | Periodic recertification | `Off` | Optional. Turns on scheduled all-access campaigns and lets administrators create campaigns (`recertificationEnabled`, `recertificationPeriodDays` default `90`, `recertificationDueDays` default `14`). |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
 | **Language** | Default language | `English` | `English`, `Russian`, `Simplified Chinese` or `Japanese` (see [Default language](#default-language)) |
@@ -173,6 +174,17 @@ An administrator sees the credentials of every person with `GET /api/admin/agent
 Service identities represent non-human identities (CI jobs, bots, scripts) owned by an active employee or guest ([ADR-0020](./adr/0020-service-identities.md)). The setting `serviceIdentitiesEnabled` is `Off` on every installation until an administrator enables it via `PUT /api/admin/settings` (`{ "settings": { "serviceIdentitiesEnabled": true }, "revision": <current revision> }`).
 
 While `serviceIdentitiesEnabled` is off, `POST /api/me/service-identities` returns `403 service_identities_disabled` before writing; listing, retiring, and administrator ownership changes stay available. An administrator lists all service identities (including ownerless `service` records) with `GET /api/admin/service-identities`, assigns or changes an owner with `PUT /api/admin/service-identities/:id/owner`, and retires any service identity with `POST /api/admin/service-identities/:id/retire`. Creation, ownership change, and retirement write `service_identity.created`, `service_identity.owner_changed`, and `service_identity.retired` audit events in the same transaction.
+
+## Recertification
+
+Access recertification is optional and starts `Off` on every installation. To enable it, open **Settings → Recertification** (`/admin/settings`), select **Enable recertification**, and set the **Campaign interval** (`1`–`3650` days, default `90`) and **Review deadline** (`1`–`365` days, default `14`).
+
+Once recertification is turned on:
+
+- **Scheduled campaigns.** The daily worker check (`recertification.check`) opens an **All access** campaign automatically every **Campaign interval** days unless an open all-access campaign already exists.
+- **Manual campaigns.** Open **Recertification** in the **Administration** menu (`/admin/recertification`) and click **Create campaign**. Enter a title, choose a scope (**All access**, a single **System**, or a single **Access item**), and optionally set a future **Deadline** (defaults to creation time plus **Review deadline**). If the scope has no active grants, the campaign completes immediately.
+- **Monitoring and cancelling.** The table shows each campaign's scope, status (`Open`, `Completed`, or `Cancelled`), deadline, and confirmed/revoked/skipped/pending counts. For an open campaign, click **Cancel campaign** to move all remaining pending tasks to `Skipped` while preserving decided tasks.
+- **What owners see.** When tasks exist for a resource they own, **Recertification** appears in the owner's **For owners** menu (`/recertification`) with a counter of pending tasks. Access-item owners decide tasks for their items; system owners decide tasks for items without other active item owners; administrators can decide any pending task except their own access. Confirming keeps the grant active; revoking moves it to `Revoking` (`manual` reason), queues revocation, and records `recertification.item_decided` and `grant.revoked` in the audit log. A non-admin owner cannot revoke a co-owner's access through recertification and must use a peer revocation request instead.
 
 ## Default language
 
@@ -255,6 +267,8 @@ On an installation that takes IAM subject IDs from the protected attribute, the 
 3. Ask the person to sign in with `yc init --federation-id=<federation-id>`.
 
 The binding of `managed-postgresql.clusters.connector` to the system group of the federation covers the new cluster users, so you can remove the bindings of the old accounts. Keep `personAttributes.yandexIamSubjectId` while any `yandex_mdb` system has no `federationId`.
+
+Until an account created under the attribute path is moved, the person keeps the access they already have, and revocation and disabling keep working on the stored name. A new grant and re-enabling the account fail with `yandex_mdb_iam_subject_conflict`: the stored ID comes from the attribute and names no federated user. A failed attempt changes nothing in the cluster: no second cluster user is created next to the linked one.
 
 ### SSH access items
 
@@ -442,6 +456,8 @@ In Keycloak, revoking grants under the default `connection.directRoles.mode: rem
 dopusk never disables a Keycloak account that holds a role of the `realm-management` client and leaves its direct roles alone: the account step fails with the reason `account is protected` (`protected_account`), and the account stays enabled with its memberships and roles. Remove the role in Keycloak, then click **Retry**.
 
 For PostgreSQL, offboarding keeps the role and its audit identity, switches it to `NOLOGIN` (or sets `login: false` through the Yandex Managed PostgreSQL API when `connection.auth.provider` is `yandex_mdb`), and ends its sessions. For plain and AWS RDS PostgreSQL, to allow dopusk to disable an adopted role, a database administrator must give the connector `ADMIN OPTION` on that role. In `yandex_mdb` personal-account mode, reactivating a person re-enables sign-in (`login: true`) through the provider API, even while the sign-in account of the person is not restored yet, unless the account is an [old one](#yandex-managed-postgresql-moving-old-accounts-to-iam-subject-ids): then it fails with `yandex_mdb_iam_subject_conflict` (`yandex_mdb_iam_subject_missing` while the attribute is empty). With `connection.auth.federationId`, disabling the account also suspends the person's [federated user](INSTALL.md#through-the-identity-federation) in Yandex Cloud, unless another enabled account of the person is named by the same ID, and a new grant or enabling the account reactivates that user. A failed suspension does not undo the disable and is recorded in the audit log.
+
+The federated user stays active while at least one enabled account of the person names its ID, on any cluster. An account of a cluster without `federationId` is named by the ID from the attribute; when that is the ID of a federated user, disabling the last enabled account named by it suspends the user and enabling such an account reactivates it, through a `yandex_mdb` system with `federationId` where the person has an account under the same ID. If enabling answers `yandex_mdb_iam_subject_conflict`, there is no federated user to reactivate: the account is enabled and the error is recorded in the audit log.
 
 For Tailscale, offboarding suspends the user. For Headscale, it expires the
 user's personal nodes and pre-auth keys and keeps the user record. Manage

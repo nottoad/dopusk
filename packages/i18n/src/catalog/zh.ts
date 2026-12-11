@@ -28,6 +28,7 @@ import { panelSystems } from "./zh/panelSystems";
 import { people } from "./zh/people";
 import { peopleImport } from "./zh/peopleImport";
 import { reason } from "./zh/reason";
+import { recertification } from "./zh/recertification";
 import { requestForm } from "./zh/requestForm";
 import { requests } from "./zh/requests";
 import { resourceCard } from "./zh/resourceCard";
@@ -71,6 +72,7 @@ export const zh = {
   ...people,
   ...peopleImport,
   ...reason,
+  ...recertification,
   ...requestForm,
   ...requests,
   ...resourceCard,

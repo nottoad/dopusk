@@ -146,6 +146,8 @@ export const settings = {
     "How many days before the expiry an access can be extended. Default: 14 days.",
   "settings.extensionWindow.hint": "Can be extended {days} before it expires",
   "settings.error.windowRange": "Enter a whole number from 1 to 365",
+  "settings.error.recertificationPeriodRange": "Enter a whole number from 1 to 3650",
+  "settings.error.recertificationDueRange": "Enter a whole number from 1 to 365",
 
   "settings.section.catalog": "Catalog",
   "settings.leadsManagement.label": "Access managed by leads",
@@ -161,6 +163,21 @@ export const settings = {
   "settings.offboardingApproval.enable": "Require a second admin to approve offboarding",
   "settings.offboardingApproval.on": "On",
   "settings.offboardingApproval.off": "Off",
+  "settings.section.recertification": "Recertification",
+  "settings.recertification.label": "Periodic recertification",
+  "settings.recertification.desc":
+    "When on, the worker opens an all-access campaign on schedule and admins can run campaigns.",
+  "settings.recertification.enable": "Enable recertification",
+  "settings.recertification.on": "On",
+  "settings.recertification.off": "Off",
+  "settings.recertification.period.label": "Campaign interval",
+  "settings.recertification.period.desc":
+    "Days between automatic all-access campaigns. Default: 90 days.",
+  "settings.recertification.period.hint": "Every {days}",
+  "settings.recertification.due.label": "Review deadline",
+  "settings.recertification.due.desc":
+    "Default days from creation until the campaign deadline. Default: 14 days.",
+  "settings.recertification.due.hint": "Due in {days}",
   "settings.section.language": "Language",
   "settings.language.label": "Default language",
   "settings.language.desc":

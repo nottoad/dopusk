@@ -267,7 +267,8 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "people.duplicates" ||
       key === "people.signInMethods" ||
       key === "adminPanelSystems.list" ||
-      key === "adminPanelSystems.get";
+      key === "adminPanelSystems.get" ||
+      key === "recertificationCampaigns.list";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {
       violations.push(`${key} ${paths[key]}: status ${status}`);
@@ -510,17 +511,7 @@ describe("browser mocks shipped in the demo", () => {
       if (!detail.items.some((item) => item.id === approval.itemId))
         approvalMismatches.push(`${approval.requestId}:${approval.itemId}:item`);
     }
-    const preExistingAuthorMismatches = new Set([
-      "214:501:author",
-      "214:502:author",
-      "218:503:author",
-      "218:504:author",
-    ]);
-    expect(
-      approvalMismatches.filter(
-        (mismatch) => mismatch.endsWith(":author") && !preExistingAuthorMismatches.has(mismatch),
-      ),
-    ).toEqual([]);
+    expect(approvalMismatches).toEqual([]);
     const auditMismatches: string[] = [];
     for (const event of audit.items) {
       const match = resolveAuditObjectLink(event)?.match(/^\/requests\/(\d+)$/);

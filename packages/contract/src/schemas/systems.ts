@@ -5,6 +5,7 @@ import {
   isoDatetimeSchema,
   optionalQueryString,
   ownerPersonSchema,
+  positiveIdSchema,
   reconcileModeSchema,
   systemMarkSchema,
 } from "../common";
@@ -82,6 +83,7 @@ export const systemLastCheckSchema = z.discriminatedUnion("ok", [
 export type SystemLastCheck = z.infer<typeof systemLastCheckSchema>;
 
 const adminSystemSummarySchema = z.object({
+  id: positiveIdSchema.optional(),
   code: z.string().min(1),
   name: z.string().min(1),
   type: z.string().min(1),

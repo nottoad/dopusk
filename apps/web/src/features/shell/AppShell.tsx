@@ -42,11 +42,13 @@ import { useI18n } from "../../lib/i18n";
 import { LANGUAGE_NAME_KEY } from "../../lib/language";
 import { createProfilePreference, type ProfilePreference } from "../../lib/profilePreference";
 import {
+  adminSettingsQueryOptions,
   approvalsListQueryOptions,
   catalogListQueryOptions,
   meKeys,
   meQueryOptions,
   peopleListQueryOptions,
+  recertificationTasksQueryOptions,
   setupStateQueryOptions,
   signOutMutationOptions,
   updateLocaleMutationOptions,
@@ -81,6 +83,8 @@ function renderNavIcon(name: NavIconName) {
     case "people":
       return <UsersIcon />;
     case "approvals":
+      return <CheckSquareIcon />;
+    case "recertification":
       return <CheckSquareIcon />;
     case "onboarding":
       return <UserPlusIcon />;
@@ -253,10 +257,26 @@ export function AppShell({ productName, children }: AppShellProps) {
     ...setupStateQueryOptions(),
     enabled: me?.role === "admin",
   });
+  const adminSettingsQuery = useQuery({
+    ...adminSettingsQueryOptions(),
+    enabled: me?.role === "admin",
+  });
+  const recertTasksQuery = useQuery({
+    ...recertificationTasksQueryOptions({ limit: 100 }),
+    enabled: canSeeApprovals,
+  });
   const setupOpenSteps =
     setupQuery.data && setupQuery.data.completedAt === undefined
       ? setupQuery.data.openSteps
       : undefined;
+  const recertificationEnabled = adminSettingsQuery.data?.settings.recertificationEnabled ?? false;
+  const hasRecertificationTasks = Boolean(
+    recertTasksQuery.data && recertTasksQuery.data.items.length > 0,
+  );
+  const recertificationPendingCount = useMemo(() => {
+    if (!recertTasksQuery.data) return 0;
+    return recertTasksQuery.data.items.filter((item) => item.status === "pending").length;
+  }, [recertTasksQuery.data]);
 
   const approvalsCount = useMemo(() => {
     if (!approvalsQuery.data) return 0;
@@ -451,8 +471,22 @@ export function AppShell({ productName, children }: AppShellProps) {
   );
 
   const navGroups = useMemo(
-    () => (me ? getNavGroups(me, approvalsCount, setupOpenSteps) : []),
-    [me, approvalsCount, setupOpenSteps],
+    () =>
+      me
+        ? getNavGroups(me, approvalsCount, setupOpenSteps, {
+            recertificationEnabled,
+            hasRecertificationTasks,
+            recertificationPendingCount,
+          })
+        : [],
+    [
+      me,
+      approvalsCount,
+      setupOpenSteps,
+      recertificationEnabled,
+      hasRecertificationTasks,
+      recertificationPendingCount,
+    ],
   );
 
   const renderNavItems = (onNavigate?: () => void) =>

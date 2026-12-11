@@ -428,6 +428,7 @@ export async function listAdminSystems(
     const owners = dbRow ? ownersBySystemId.get(dbRow.id) : undefined;
 
     items.push({
+      ...(dbRow ? { id: Number(dbRow.id) } : {}),
       code: system.code,
       name: system.name,
       type: system.type,

@@ -22,9 +22,11 @@ import { Route as DriftRouteImport } from "./routes/drift";
 import { Route as LoginRouteImport } from "./routes/login";
 import { Route as OnboardingRouteImport } from "./routes/onboarding";
 import { Route as PeopleRouteImport } from "./routes/people";
+import { Route as RecertificationRouteImport } from "./routes/recertification";
 import { Route as AdminCatalogRouteImport } from "./routes/admin/catalog";
 import { Route as AdminImportRouteImport } from "./routes/admin/import";
 import { Route as AdminMetricsRouteImport } from "./routes/admin/metrics";
+import { Route as AdminRecertificationRouteImport } from "./routes/admin/recertification";
 import { Route as AdminSettingsRouteImport } from "./routes/admin/settings";
 import { Route as AdminSetupRouteImport } from "./routes/admin/setup";
 import { Route as AdminSystemsRouteImport } from "./routes/admin/systems";
@@ -89,6 +91,11 @@ const PeopleRoute = PeopleRouteImport.update({
   path: "/people",
   getParentRoute: () => rootRouteImport,
 } as any);
+const RecertificationRoute = RecertificationRouteImport.update({
+  id: "/recertification",
+  path: "/recertification",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const AdminCatalogRoute = AdminCatalogRouteImport.update({
   id: "/admin/catalog",
   path: "/admin/catalog",
@@ -102,6 +109,11 @@ const AdminImportRoute = AdminImportRouteImport.update({
 const AdminMetricsRoute = AdminMetricsRouteImport.update({
   id: "/admin/metrics",
   path: "/admin/metrics",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const AdminRecertificationRoute = AdminRecertificationRouteImport.update({
+  id: "/admin/recertification",
+  path: "/admin/recertification",
   getParentRoute: () => rootRouteImport,
 } as any);
 const AdminSettingsRoute = AdminSettingsRouteImport.update({
@@ -205,9 +217,11 @@ export interface FileRoutesByFullPath {
   "/login": typeof LoginRoute;
   "/onboarding": typeof OnboardingRoute;
   "/people": typeof PeopleRouteWithChildren;
+  "/recertification": typeof RecertificationRoute;
   "/admin/catalog": typeof AdminCatalogRouteWithChildren;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
+  "/admin/recertification": typeof AdminRecertificationRoute;
   "/admin/settings": typeof AdminSettingsRoute;
   "/admin/setup": typeof AdminSetupRoute;
   "/admin/systems": typeof AdminSystemsRoute;
@@ -236,8 +250,10 @@ export interface FileRoutesByTo {
   "/drift": typeof DriftRoute;
   "/login": typeof LoginRoute;
   "/onboarding": typeof OnboardingRoute;
+  "/recertification": typeof RecertificationRoute;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
+  "/admin/recertification": typeof AdminRecertificationRoute;
   "/admin/settings": typeof AdminSettingsRoute;
   "/admin/setup": typeof AdminSetupRoute;
   "/admin/systems": typeof AdminSystemsRoute;
@@ -268,9 +284,11 @@ export interface FileRoutesById {
   "/login": typeof LoginRoute;
   "/onboarding": typeof OnboardingRoute;
   "/people": typeof PeopleRouteWithChildren;
+  "/recertification": typeof RecertificationRoute;
   "/admin/catalog": typeof AdminCatalogRouteWithChildren;
   "/admin/import": typeof AdminImportRoute;
   "/admin/metrics": typeof AdminMetricsRoute;
+  "/admin/recertification": typeof AdminRecertificationRoute;
   "/admin/settings": typeof AdminSettingsRoute;
   "/admin/setup": typeof AdminSetupRoute;
   "/admin/systems": typeof AdminSystemsRoute;
@@ -302,9 +320,11 @@ export interface FileRouteTypes {
     | "/login"
     | "/onboarding"
     | "/people"
+    | "/recertification"
     | "/admin/catalog"
     | "/admin/import"
     | "/admin/metrics"
+    | "/admin/recertification"
     | "/admin/settings"
     | "/admin/setup"
     | "/admin/systems"
@@ -333,8 +353,10 @@ export interface FileRouteTypes {
     | "/drift"
     | "/login"
     | "/onboarding"
+    | "/recertification"
     | "/admin/import"
     | "/admin/metrics"
+    | "/admin/recertification"
     | "/admin/settings"
     | "/admin/setup"
     | "/admin/systems"
@@ -364,9 +386,11 @@ export interface FileRouteTypes {
     | "/login"
     | "/onboarding"
     | "/people"
+    | "/recertification"
     | "/admin/catalog"
     | "/admin/import"
     | "/admin/metrics"
+    | "/admin/recertification"
     | "/admin/settings"
     | "/admin/setup"
     | "/admin/systems"
@@ -397,9 +421,11 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute;
   OnboardingRoute: typeof OnboardingRoute;
   PeopleRoute: typeof PeopleRouteWithChildren;
+  RecertificationRoute: typeof RecertificationRoute;
   AdminCatalogRoute: typeof AdminCatalogRouteWithChildren;
   AdminImportRoute: typeof AdminImportRoute;
   AdminMetricsRoute: typeof AdminMetricsRoute;
+  AdminRecertificationRoute: typeof AdminRecertificationRoute;
   AdminSettingsRoute: typeof AdminSettingsRoute;
   AdminSetupRoute: typeof AdminSetupRoute;
   AdminSystemsRoute: typeof AdminSystemsRoute;
@@ -478,6 +504,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PeopleRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/recertification": {
+      id: "/recertification";
+      path: "/recertification";
+      fullPath: "/recertification";
+      preLoaderRoute: typeof RecertificationRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/admin/catalog": {
       id: "/admin/catalog";
       path: "/admin/catalog";
@@ -497,6 +530,13 @@ declare module "@tanstack/react-router" {
       path: "/admin/metrics";
       fullPath: "/admin/metrics";
       preLoaderRoute: typeof AdminMetricsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/admin/recertification": {
+      id: "/admin/recertification";
+      path: "/admin/recertification";
+      fullPath: "/admin/recertification";
+      preLoaderRoute: typeof AdminRecertificationRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/admin/settings": {
@@ -668,9 +708,11 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   OnboardingRoute: OnboardingRoute,
   PeopleRoute: PeopleRouteWithChildren,
+  RecertificationRoute: RecertificationRoute,
   AdminCatalogRoute: AdminCatalogRouteWithChildren,
   AdminImportRoute: AdminImportRoute,
   AdminMetricsRoute: AdminMetricsRoute,
+  AdminRecertificationRoute: AdminRecertificationRoute,
   AdminSettingsRoute: AdminSettingsRoute,
   AdminSetupRoute: AdminSetupRoute,
   AdminSystemsRoute: AdminSystemsRoute,
