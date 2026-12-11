@@ -411,7 +411,7 @@ describe("OffboardingPlanBanner", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
-  it("shows the handoff recipients and approves the displayed plan through the API", async () => {
+  it("shows the handoff recipients and approves the displayed plan, not a newer one on the server", async () => {
     let submitted: unknown;
     mockServer.use(
       http.get("*/api/people/8", () =>
@@ -426,6 +426,12 @@ describe("OffboardingPlanBanner", () => {
       ),
       http.get("*/api/people/9", () =>
         HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 }),
+      ),
+      http.get("*/api/people/20", () =>
+        HttpResponse.json({
+          ...card,
+          offboardingPlan: { ...plan, effectiveAt: "2099-02-15T10:30:00.000Z" },
+        }),
       ),
       http.post("*/api/people/20/offboard/approve", async ({ request }) => {
         submitted = await request.json();
