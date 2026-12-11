@@ -195,6 +195,25 @@
     color: var(--muted);
   }
 
+  .offboarding-removed-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--panel-unit);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .offboarding-removed-item {
+    padding: calc(var(--panel-unit) / 2) calc(var(--panel-unit) * 1.5);
+    border-radius: var(--radius-xs);
+    background: var(--sunken);
+    color: var(--ink2);
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   @variant max-md {
     .request-item-head {
       grid-template-columns: auto minmax(0, 1fr);

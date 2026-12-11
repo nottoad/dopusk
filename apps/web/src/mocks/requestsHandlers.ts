@@ -9,6 +9,7 @@ import type {
 } from "@dopusk/contract";
 import { archiveRequestBodySchema } from "@dopusk/contract";
 import {
+  createErrorEnvelope,
   createGitLabSystemRef,
   createPersonSummary,
   createRequestDetail,
@@ -25,6 +26,7 @@ import { BASE_CATALOG_ITEMS } from "./catalogHandlers";
 import { getMockScenario } from "./controller";
 import { matchesMockPersonSearch, mockPersonEmail, mockPersonLogin } from "./demoPeople";
 import { getMockPeopleDirectory } from "./people";
+import { getMockActor } from "./sessionHandlers";
 
 const ELENA = createPersonSummary();
 const OLEG = createSecondPersonSummary();
@@ -85,6 +87,12 @@ const SONAR_SYS = createSystemSummaryRef({
   code: "sonarqube",
   name: "SonarQube",
   mark: 7,
+  iconAt: undefined,
+});
+const VPN_SYS = createSystemSummaryRef({
+  code: "vpn",
+  name: "Corporate VPN",
+  mark: 4,
   iconAt: undefined,
 });
 
@@ -492,7 +500,7 @@ function buildInitialRequests(): Map<number, RequestDetail> {
     }),
   );
 
-  // #220: Offboarding in progress
+  // #220: Offboarding with partial failure (VPN read-only refusal)
   map.set(
     220,
     createRequestDetail({
@@ -501,9 +509,61 @@ function buildInitialRequests(): Map<number, RequestDetail> {
       author: ELENA,
       beneficiary: TIMUR,
       justification: "Contract ended",
-      status: "in_progress",
+      status: "failed",
       createdAt: "2026-11-29T07:00:00Z",
       canCancel: false,
+      offboarding: {
+        canRetry: true,
+        accounts: [
+          {
+            accountId: 301,
+            system: KEYCLOAK_SYS,
+            login: TIMUR.login,
+            status: "done",
+            at: "2026-11-29T07:00:20Z",
+            removedMemberships: ["/grafana/editor", "/eng/design"],
+            removedDirectRoles: ["realm:design-viewer"],
+          },
+          {
+            accountId: 302,
+            system: GITLAB_SYS,
+            login: TIMUR.login,
+            status: "done",
+            at: "2026-11-29T07:00:35Z",
+            removedMemberships: ["group:design/assets"],
+          },
+        ],
+        grants: [
+          {
+            grantId: 901,
+            entitlementId: 10,
+            entitlementName: "Grafana Editor",
+            system: KEYCLOAK_SYS,
+            status: "revoked",
+            at: "2026-11-29T07:00:40Z",
+          },
+          {
+            grantId: 902,
+            entitlementId: 11,
+            entitlementName: "Core Repository",
+            system: GITLAB_SYS,
+            status: "revoked",
+            at: "2026-11-29T07:00:50Z",
+          },
+          {
+            grantId: 903,
+            entitlementId: 14,
+            entitlementName: "Engineering VPN",
+            system: VPN_SYS,
+            status: "failed",
+            error: "system_denied",
+            at: "2026-11-29T07:01:05Z",
+            failures: [{ at: "2026-11-29T07:01:05Z", error: "system_denied" }],
+            errorDetail: { code: "vpn_endpoint_read_only", source: "attempt" },
+          },
+        ],
+        retries: [],
+      },
       items: [],
     }),
   );
@@ -747,6 +807,7 @@ type DevTaskEntry =
   | { polls: number; targetPersonId: number; mode: "resend_invite" };
 
 const devTaskStore = new Map<number, DevTaskEntry>();
+const offboardingRetryPolls = new Map<number, number>();
 const createdOnboardingPeople: { id: number; login: string; email: string }[] = [
   { id: KIRA.id, login: KIRA.login, email: "kira.novikova@example.com" },
   { id: PAVEL.id, login: PAVEL.login, email: "pavel.morozov@example.com" },
@@ -936,12 +997,41 @@ export const requestsDevHandlers = [
   http.get("*/api/requests/:id", ({ params }) => {
     if (getMockScenario() !== "default") return undefined;
     const id = Number(params.id);
-    const detail = requestsStore.get(id);
+    let detail = requestsStore.get(id);
     if (!detail) {
       return HttpResponse.json(
         { code: "not_found", message: "Request not found" },
         { status: 404 },
       );
+    }
+    if (detail.kind === "offboarding" && detail.offboarding && offboardingRetryPolls.has(id)) {
+      const poll = (offboardingRetryPolls.get(id) ?? 0) + 1;
+      if (poll >= 2) {
+        const nowIso = new Date().toISOString();
+        detail = {
+          ...detail,
+          status: "completed",
+          closedAt: nowIso,
+          offboarding: {
+            ...detail.offboarding,
+            canRetry: false,
+            accounts: detail.offboarding.accounts.map((account) =>
+              account.status === "queued"
+                ? { ...account, status: "done" as const, at: nowIso }
+                : account,
+            ),
+            grants: detail.offboarding.grants.map((grant) =>
+              grant.status === "revoking"
+                ? { ...grant, status: "revoked" as const, at: nowIso }
+                : grant,
+            ),
+          },
+        };
+        requestsStore.set(id, detail);
+        offboardingRetryPolls.delete(id);
+      } else {
+        offboardingRetryPolls.set(id, poll);
+      }
     }
     const canArchive =
       !detail.archivedAt &&
@@ -951,7 +1041,80 @@ export const requestsDevHandlers = [
       ) &&
       detail.accountStep?.status !== "creating" &&
       (detail.author.id === ELENA.id || detail.beneficiary.id === ELENA.id);
-    return HttpResponse.json({ ...advanceMockLevelRequest(detail), canArchive });
+    const advanced = advanceMockLevelRequest(detail);
+    if (advanced.kind === "offboarding" && getMockActor().role !== "admin") {
+      const { offboarding: _offboarding, ...visible } = advanced;
+      return HttpResponse.json({ ...visible, canArchive });
+    }
+    return HttpResponse.json({ ...advanced, canArchive });
+  }),
+
+  http.post("*/api/requests/:id/offboarding/retry", ({ params }) => {
+    if (getMockScenario() !== "default") return undefined;
+    const actor = getMockActor();
+    if (actor.role !== "admin") {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "admin_required" } }),
+        { status: 403 },
+      );
+    }
+    const id = Number(params.id);
+    const detail = requestsStore.get(id);
+    if (!detail) {
+      return HttpResponse.json(
+        { code: "not_found", message: "Request not found" },
+        { status: 404 },
+      );
+    }
+    if (detail.kind !== "offboarding" || !detail.offboarding?.canRetry) {
+      return HttpResponse.json(
+        createErrorEnvelope("conflict", { details: { reason: "not_retryable" } }),
+        { status: 409 },
+      );
+    }
+    const nowIso = new Date().toISOString();
+    const tasks: number[] = [];
+    const accounts = detail.offboarding.accounts.map((account) => {
+      if (account.status !== "failed") return account;
+      tasks.push(nextDevTaskId++);
+      return {
+        ...account,
+        status: "queued" as const,
+        error: undefined,
+        at: undefined,
+      };
+    });
+    const grants = detail.offboarding.grants.map((grant) => {
+      if (grant.status !== "failed" && grant.status !== "revoking") return grant;
+      tasks.push(nextDevTaskId++);
+      return {
+        ...grant,
+        status: "revoking" as const,
+        error: undefined,
+        errorDetail: undefined,
+        at: undefined,
+      };
+    });
+    if (tasks.length === 0) {
+      return HttpResponse.json(
+        createErrorEnvelope("conflict", { details: { reason: "not_retryable" } }),
+        { status: 409 },
+      );
+    }
+    requestsStore.set(id, {
+      ...detail,
+      status: "in_progress",
+      closedAt: undefined,
+      offboarding: {
+        ...detail.offboarding,
+        canRetry: false,
+        accounts,
+        grants,
+        retries: [...detail.offboarding.retries, { at: nowIso, actor: actor.person }],
+      },
+    });
+    offboardingRetryPolls.set(id, 0);
+    return HttpResponse.json({ tasks }, { status: 202 });
   }),
 
   http.post("*/api/requests/:id/archive", async ({ params, request }) => {

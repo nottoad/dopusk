@@ -165,4 +165,38 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "オーナー権の引き継ぎ",
   "offboarding.audit.systemLabel": "システム：",
   "offboarding.audit.entitlementLabel": "リソース：",
+  "offboarding.summaryStepsUnit": "ステップ完了（全{total}ステップ）",
+  "offboarding.summarySegDone": "完了",
+  "offboarding.summarySegFailed": "失敗",
+  "offboarding.summarySegUnknown": "記録なし",
+  "offboarding.request.allRemoved": "すべてのアクセスを削除しました",
+  "offboarding.request.partlyCompleteActionNeeded":
+    "オフボーディングは一部のみ完了しました。対応が必要です",
+  "offboarding.request.actionNeeded": "対応が必要です",
+  "offboarding.request.remainingActionOne": "残り{count}件、対応が必要です",
+  "offboarding.request.remainingActionFew": "残り{count}件、対応が必要です",
+  "offboarding.request.remainingActionOther": "残り{count}件、対応が必要です",
+  "offboarding.request.needsAdminAction": "管理者の対応が必要です",
+  "offboarding.request.noStepHistoryTitle": "ステップの記録がありません",
+  "offboarding.request.noStepHistory":
+    "このオフボーディングのシステム別ステップの詳細は記録されていません。",
+  "offboarding.request.unknownHistorySummary":
+    "{count}件の取り上げステップは履歴で結果を確認できません。",
+  "offboarding.step.unknown": "データなし",
+  "offboarding.step.unknownHistory": "この申請におけるこのステップの結果は履歴で確認できません。",
+  "offboarding.step.removedMembershipsList": "削除したメンバーシップ：",
+  "offboarding.step.removedRolesList": "削除した直接ロール：",
+  "offboarding.step.vpnReadOnlySnapshot": "最新のスナップショットによると：{reason}",
+  "offboarding.step.vpnReadOnlyAction":
+    "VPNエンドポイントの変更を許可し、「システム」で接続を確認してから再試行してください。",
+  "offboarding.step.systemDeniedNoDetailAction":
+    "VPNエンドポイントのモードとサービスアカウントの権限を確認してから再試行してください。",
+  "offboarding.step.observeCeilingNote":
+    "調整はobserveモードのため取り上げを自動再試行しません。システムが変更を許可したら手動で再試行してください。",
+  "offboarding.activityAccountDisabled": "アカウントを無効化しました",
+  "offboarding.activityAccountFailed": "アカウントを無効化できませんでした",
+  "offboarding.activityGrantRevoked": "アクセスを取り上げました",
+  "offboarding.activityGrantFailed": "アクセスを取り上げられませんでした",
+  "offboarding.activityRetried": "失敗したステップを再試行しました",
+  "offboarding.activityCompleted": "オフボーディングが完了しました",
 } as const;

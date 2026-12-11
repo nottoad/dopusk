@@ -409,7 +409,7 @@ Open a person's page (`/people/:id`) and click **Offboard person**:
 
 1. Review the affected accounts and active access items, enter a required reason, and type the person's `login` to confirm. You cannot offboard yourself or the last administrator.
 2. In a single transaction, dopusk marks the person offboarded, blocks sign-in, deletes all active sessions, cancels pending request items, moves active grants to `revoking`, and enqueues `disable_account` (high priority) and revocation jobs.
-3. Track progress on `/people/:id?tab=offboarding`. If one target system is temporarily unavailable, the others still complete; click **Retry** on failed steps once the system recovers.
+3. Track progress on `/people/:id?tab=offboarding` or on the offboarding request card (`/requests/:id`). Both show account steps (including removed and remaining memberships and direct roles) and grant revocation steps. When a step fails, the request card shows the localized reason (such as a read-only VPN endpoint from the failed attempt or last snapshot) and notes when the system's `observe` ceiling prevents automatic retries. **Activity** records step completions, failures, and retries (who retried and when). If one target system is temporarily unavailable or read-only, the other steps still complete; once the system allows changes, click **Retry** on `/requests/:id` (`POST /api/requests/:id/offboarding/retry`) or `/people/:id?tab=offboarding` to re-queue only the failed steps.
 4. For accidental offboarding, see [First administrator and emergency CLI](#first-administrator-and-emergency-cli).
 
 #### Approval and scheduled date

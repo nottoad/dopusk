@@ -1,5 +1,17 @@
-import type { OffboardingProgress, PersonCard } from "@dopusk/contract";
-import { formatDateTime, getReasonText, selectPlural } from "@dopusk/i18n";
+import type {
+  ConnectorErrorReason,
+  OffboardingProgress,
+  PersonCard,
+  ReconcileMode,
+  RequestOffboarding,
+} from "@dopusk/contract";
+import {
+  formatDateTime,
+  getReasonText,
+  type Locale,
+  selectPlural,
+  type TranslationKey,
+} from "@dopusk/i18n";
 import {
   Button,
   EmptyState,
@@ -13,6 +25,7 @@ import {
   useToast,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -25,6 +38,56 @@ import {
 } from "../../services";
 import { ResourceLink, SystemLink } from "../links";
 import { summarizeOffboarding } from "./offboardingHelpers";
+
+export type OffboardingStepAccount =
+  | OffboardingProgress["accounts"][number]
+  | RequestOffboarding["accounts"][number];
+
+export type OffboardingStepGrant =
+  | OffboardingProgress["grants"][number]
+  | RequestOffboarding["grants"][number];
+
+function getConnectorActionText(reason: ConnectorErrorReason, locale: Locale): string | undefined {
+  if (reason === "protected_account") return undefined;
+  const actionKey = `reason.connector.${reason}.action` as TranslationKey;
+  const action = getReasonText(locale, "connector", `${reason}.action` as ConnectorErrorReason);
+  return action !== actionKey ? action : undefined;
+}
+
+function StepAdminGuidance({
+  reason,
+  actionText,
+  openSystemsLabel,
+  openCatalogLabel,
+}: {
+  reason: ConnectorErrorReason;
+  actionText?: string;
+  openSystemsLabel: string;
+  openCatalogLabel: string;
+}) {
+  const showCatalogLink = reason === "group_missing" || reason === "role_missing";
+  const showSystemsLink =
+    reason === "account_missing" ||
+    reason === "system_denied" ||
+    reason === "system_unavailable" ||
+    reason === "mail_not_configured";
+  if (!actionText && !showCatalogLink && !showSystemsLink) return null;
+
+  return (
+    <div className="row gap-ui-8 flex-wrap">
+      {actionText ? <span className="sm mu">{actionText}</span> : null}
+      {showCatalogLink ? (
+        <Link to="/catalog" search={{ tab: "manage" }} className="sm">
+          {openCatalogLabel}
+        </Link>
+      ) : showSystemsLink ? (
+        <Link to="/admin/systems" className="sm">
+          {openSystemsLabel}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
 
 function SidebarRequestLink({ requestId }: { requestId: number }) {
   return (
@@ -193,8 +256,6 @@ export function OffboardingProgressView({
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { data: me } = useQuery(meQueryOptions());
-  const viewer = { me };
   const retryMutation = useMutation(retryOffboardMutationOptions());
   const [retryError, setRetryError] = useState<string | null>(null);
 
@@ -364,256 +425,387 @@ export function OffboardingProgressView({
         ) : null}
       </Panel>
 
-      <Panel>
-        <PanelHeader
-          title={t("offboarding.stepsTitle")}
-          subtitle={summary.isInProgress ? t("offboarding.stepsAutoUpdate") : undefined}
-        />
-        <PanelBody>
-          {offboarding.accounts.length === 0 && offboarding.grants.length === 0 ? (
-            <EmptyState
-              variant="inline"
-              title={t("offboarding.stepsEmptyTitle")}
-              description={t("offboarding.stepsEmptyBody")}
-            />
-          ) : (
-            <div>
-              {offboarding.accounts.length > 0 ? (
-                <>
-                  <GroupHeader
-                    title={t("offboarding.groupAccounts")}
-                    count={offboarding.accounts.length}
-                    first
-                  />
-                  {offboarding.accounts.map((account) => {
-                    const isFailed = account.status === "failed";
-                    const isDone = account.status === "done";
-                    const badge = isFailed
-                      ? {
-                          label: t("offboarding.step.failed"),
-                          tone: "err" as const,
-                          shape: "cross" as const,
-                        }
-                      : isDone
-                        ? {
-                            label: t("offboarding.step.disabled"),
-                            tone: "default" as const,
-                            shape: "check" as const,
-                          }
-                        : {
-                            label: t("offboarding.step.inProgress"),
-                            tone: "now" as const,
-                            shape: "progress" as const,
-                          };
-                    const subtitle = account.login
-                      ? `${t("offboarding.step.accountRole")} · ${account.login}`
-                      : t("offboarding.step.accountRole");
-                    const removedCount = account.removedMemberships?.length ?? 0;
-                    const remainingMemberships = account.remainingMemberships ?? [];
-                    const removedLabel =
-                      removedCount > 0
-                        ? selectPlural(removedCount, locale, {
-                            one: t("offboarding.step.membershipsRemovedOne", {
-                              count: removedCount,
-                            }),
-                            few: t("offboarding.step.membershipsRemovedFew", {
-                              count: removedCount,
-                            }),
-                            other: t("offboarding.step.membershipsRemovedOther", {
-                              count: removedCount,
-                            }),
-                          })
-                        : undefined;
-                    const remainingLabel =
-                      remainingMemberships.length > 0
-                        ? selectPlural(remainingMemberships.length, locale, {
-                            one: t("offboarding.step.membershipsRemainingOne", {
-                              count: remainingMemberships.length,
-                            }),
-                            few: t("offboarding.step.membershipsRemainingFew", {
-                              count: remainingMemberships.length,
-                            }),
-                            other: t("offboarding.step.membershipsRemainingOther", {
-                              count: remainingMemberships.length,
-                            }),
-                          })
-                        : undefined;
-                    const removedRoleCount = account.removedDirectRoles?.length ?? 0;
-                    const remainingRoles = account.remainingDirectRoles ?? [];
-                    const removedRolesLabel =
-                      removedRoleCount > 0
-                        ? selectPlural(removedRoleCount, locale, {
-                            one: t("offboarding.step.rolesRemovedOne", { count: removedRoleCount }),
-                            few: t("offboarding.step.rolesRemovedFew", { count: removedRoleCount }),
-                            other: t("offboarding.step.rolesRemovedOther", {
-                              count: removedRoleCount,
-                            }),
-                          })
-                        : undefined;
-                    const remainingRolesLabel =
-                      remainingRoles.length > 0
-                        ? selectPlural(remainingRoles.length, locale, {
-                            one: t("offboarding.step.rolesRemainingOne", {
-                              count: remainingRoles.length,
-                            }),
-                            few: t("offboarding.step.rolesRemainingFew", {
-                              count: remainingRoles.length,
-                            }),
-                            other: t("offboarding.step.rolesRemainingOther", {
-                              count: remainingRoles.length,
-                            }),
-                          })
-                        : undefined;
-                    const accessSummary = [
-                      removedLabel,
-                      remainingLabel,
-                      removedRolesLabel,
-                      remainingRolesLabel,
-                    ]
-                      .filter((part): part is string => part !== undefined)
-                      .join(" · ");
-
-                    return (
-                      <div
-                        key={`account-${account.accountId}`}
-                        className="li justify-between flex-wrap"
-                      >
-                        <div className="row w-full sm:w-auto sm:flex-1 min-w-0 gap-ui-12">
-                          <SystemMark
-                            name={account.system.name}
-                            code={account.system.code}
-                            mark={account.system.mark}
-                            iconAt={account.system.iconAt}
-                            size={32}
-                          />
-                          <div className="col flex-1 min-w-0 gap-ui-4">
-                            <SystemLink system={account.system} viewer={viewer} className="b" />
-                            <span className="sm mu cut" title={subtitle}>
-                              {subtitle}
-                            </span>
-                            {accessSummary ? <span className="sm mu">{accessSummary}</span> : null}
-                            {remainingMemberships.length > 0 || remainingRoles.length > 0 ? (
-                              <div className="col gap-ui-4">
-                                {remainingMemberships.map((item) => (
-                                  <span key={item.object} className="hint err-tx">
-                                    {t("offboarding.step.remainingItem", {
-                                      object: item.name ?? item.object,
-                                      reason: getReasonText(locale, "connector", item.reason),
-                                    })}
-                                  </span>
-                                ))}
-                                {remainingRoles.map((item) => (
-                                  <span key={item.role} className="hint err-tx">
-                                    {t("offboarding.step.remainingRoleItem", {
-                                      role: item.role,
-                                      reason: getReasonText(locale, "connector", item.reason),
-                                    })}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : isFailed ? (
-                              <span className="hint err-tx">
-                                {getReasonText(locale, "connector", account.error ?? "unknown")}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="row shrink-0 gap-ui-8">
-                          <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
-                          {isFailed ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              busy={retryMutation.isPending}
-                              busyLabel={t("common.sending")}
-                              onClick={() => void handleRetryFailed()}
-                            >
-                              {t("common.retry")}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </>
-              ) : null}
-
-              {offboarding.grants.length > 0 ? (
-                <>
-                  <GroupHeader
-                    title={t("offboarding.groupAccess")}
-                    count={offboarding.grants.length}
-                    first={offboarding.accounts.length === 0}
-                  />
-                  {offboarding.grants.map((grant) => {
-                    const isFailed = grant.status === "failed";
-                    const isRevoked = grant.status === "revoked";
-                    const badge = isFailed
-                      ? {
-                          label: t("offboarding.step.failed"),
-                          tone: "err" as const,
-                          shape: "cross" as const,
-                        }
-                      : isRevoked
-                        ? {
-                            label: t("offboarding.step.revoked"),
-                            tone: "default" as const,
-                            shape: "check" as const,
-                          }
-                        : {
-                            label: t("offboarding.step.inProgress"),
-                            tone: "now" as const,
-                            shape: "progress" as const,
-                          };
-
-                    return (
-                      <div key={`grant-${grant.grantId}`} className="li justify-between flex-wrap">
-                        <div className="row w-full sm:w-auto sm:flex-1 min-w-0 gap-ui-12">
-                          <SystemMark
-                            name={grant.system.name}
-                            code={grant.system.code}
-                            mark={grant.system.mark}
-                            iconAt={grant.system.iconAt}
-                            size={32}
-                          />
-                          <div className="col flex-1 min-w-0 gap-ui-4">
-                            <ResourceLink
-                              resource={{ id: grant.entitlementId, name: grant.entitlementName }}
-                              viewer={viewer}
-                              className="b"
-                            />
-                            <SystemLink system={grant.system} viewer={viewer} className="sm mu" />
-                            {isFailed ? (
-                              <span className="hint err-tx">
-                                {getReasonText(locale, "connector", grant.error ?? "unknown")}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="row shrink-0 gap-ui-8">
-                          <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
-                          {isFailed ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              busy={retryMutation.isPending}
-                              busyLabel={t("common.sending")}
-                              onClick={() => void handleRetryFailed()}
-                            >
-                              {t("common.retry")}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </>
-              ) : null}
-            </div>
-          )}
-        </PanelBody>
-        <PanelFooter note={t("offboarding.stepsFooter")} />
-      </Panel>
+      <OffboardingStepsPanel
+        accounts={offboarding.accounts}
+        grants={offboarding.grants}
+        isInProgress={summary.isInProgress}
+        isAdmin
+        canRetry
+        retryBusy={retryMutation.isPending}
+        onRetry={() => void handleRetryFailed()}
+      />
     </>
+  );
+}
+
+export interface OffboardingStepsPanelProps {
+  accounts: readonly OffboardingStepAccount[];
+  grants: readonly OffboardingStepGrant[];
+  isInProgress: boolean;
+  isAdmin: boolean;
+  canRetry: boolean;
+  retryBusy?: boolean;
+  onRetry?: () => void;
+  systemCeilings?: ReadonlyMap<string, ReconcileMode>;
+  emptyTitle?: string;
+  emptyDescription?: string;
+  footerNote?: string;
+}
+
+export function OffboardingStepsPanel({
+  accounts,
+  grants,
+  isInProgress,
+  isAdmin,
+  canRetry,
+  retryBusy = false,
+  onRetry,
+  systemCeilings,
+  emptyTitle,
+  emptyDescription,
+  footerNote,
+}: OffboardingStepsPanelProps) {
+  const { t, locale } = useI18n();
+  const { data: me } = useQuery(meQueryOptions());
+  const viewer = { me };
+
+  return (
+    <Panel>
+      <PanelHeader
+        title={t("offboarding.stepsTitle")}
+        subtitle={isInProgress ? t("offboarding.stepsAutoUpdate") : undefined}
+      />
+      <PanelBody>
+        {accounts.length === 0 && grants.length === 0 ? (
+          <EmptyState
+            variant="inline"
+            title={emptyTitle ?? t("offboarding.stepsEmptyTitle")}
+            description={emptyDescription ?? t("offboarding.stepsEmptyBody")}
+          />
+        ) : (
+          <div>
+            {accounts.length > 0 ? (
+              <>
+                <GroupHeader title={t("offboarding.groupAccounts")} count={accounts.length} first />
+                {accounts.map((account, index) => {
+                  const isFailed = account.status === "failed";
+                  const isDone = account.status === "done";
+                  const badge = isFailed
+                    ? {
+                        label: t("offboarding.step.failed"),
+                        tone: "err" as const,
+                        shape: "cross" as const,
+                      }
+                    : isDone
+                      ? {
+                          label: t("offboarding.step.disabled"),
+                          tone: "default" as const,
+                          shape: "check" as const,
+                        }
+                      : {
+                          label: t("offboarding.step.inProgress"),
+                          tone: "now" as const,
+                          shape: "progress" as const,
+                        };
+                  const subtitle = account.login
+                    ? `${t("offboarding.step.accountRole")} · ${account.login}`
+                    : t("offboarding.step.accountRole");
+                  const removedMemberships = account.removedMemberships ?? [];
+                  const removedCount = removedMemberships.length;
+                  const remainingMemberships = account.remainingMemberships ?? [];
+                  const removedLabel =
+                    removedCount > 0
+                      ? selectPlural(removedCount, locale, {
+                          one: t("offboarding.step.membershipsRemovedOne", {
+                            count: removedCount,
+                          }),
+                          few: t("offboarding.step.membershipsRemovedFew", {
+                            count: removedCount,
+                          }),
+                          other: t("offboarding.step.membershipsRemovedOther", {
+                            count: removedCount,
+                          }),
+                        })
+                      : undefined;
+                  const remainingLabel =
+                    remainingMemberships.length > 0
+                      ? selectPlural(remainingMemberships.length, locale, {
+                          one: t("offboarding.step.membershipsRemainingOne", {
+                            count: remainingMemberships.length,
+                          }),
+                          few: t("offboarding.step.membershipsRemainingFew", {
+                            count: remainingMemberships.length,
+                          }),
+                          other: t("offboarding.step.membershipsRemainingOther", {
+                            count: remainingMemberships.length,
+                          }),
+                        })
+                      : undefined;
+                  const removedDirectRoles = account.removedDirectRoles ?? [];
+                  const removedRoleCount = removedDirectRoles.length;
+                  const remainingRoles = account.remainingDirectRoles ?? [];
+                  const removedRolesLabel =
+                    removedRoleCount > 0
+                      ? selectPlural(removedRoleCount, locale, {
+                          one: t("offboarding.step.rolesRemovedOne", { count: removedRoleCount }),
+                          few: t("offboarding.step.rolesRemovedFew", { count: removedRoleCount }),
+                          other: t("offboarding.step.rolesRemovedOther", {
+                            count: removedRoleCount,
+                          }),
+                        })
+                      : undefined;
+                  const remainingRolesLabel =
+                    remainingRoles.length > 0
+                      ? selectPlural(remainingRoles.length, locale, {
+                          one: t("offboarding.step.rolesRemainingOne", {
+                            count: remainingRoles.length,
+                          }),
+                          few: t("offboarding.step.rolesRemainingFew", {
+                            count: remainingRoles.length,
+                          }),
+                          other: t("offboarding.step.rolesRemainingOther", {
+                            count: remainingRoles.length,
+                          }),
+                        })
+                      : undefined;
+                  const accessSummary = [
+                    removedLabel,
+                    remainingLabel,
+                    removedRolesLabel,
+                    remainingRolesLabel,
+                  ]
+                    .filter((part): part is string => part !== undefined)
+                    .join(" · ");
+                  const accountError: ConnectorErrorReason = account.error ?? "unknown";
+                  const accountAction = isFailed
+                    ? getConnectorActionText(accountError, locale)
+                    : undefined;
+                  const isObserve = systemCeilings?.get(account.system.code) === "observe";
+
+                  return (
+                    <div
+                      key={`account-${account.accountId ?? `${account.system.code}-${index}`}`}
+                      className="li justify-between flex-wrap"
+                    >
+                      <div className="row w-full sm:w-auto sm:flex-1 min-w-0 gap-ui-12">
+                        <SystemMark
+                          name={account.system.name}
+                          code={account.system.code}
+                          mark={account.system.mark}
+                          iconAt={account.system.iconAt}
+                          size={32}
+                        />
+                        <div className="col flex-1 min-w-0 gap-ui-4">
+                          <SystemLink system={account.system} viewer={viewer} className="b" />
+                          <span className="sm mu cut" title={subtitle}>
+                            {subtitle}
+                          </span>
+                          {accessSummary ? <span className="sm mu">{accessSummary}</span> : null}
+                          {removedMemberships.length > 0 ? (
+                            <div className="col gap-ui-4">
+                              <span className="sm mu">
+                                {t("offboarding.step.removedMembershipsList")}
+                              </span>
+                              <ul className="offboarding-removed-list">
+                                {removedMemberships.map((item) => (
+                                  <li key={item} className="offboarding-removed-item mono sm">
+                                    {item}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                          {removedDirectRoles.length > 0 ? (
+                            <div className="col gap-ui-4">
+                              <span className="sm mu">
+                                {t("offboarding.step.removedRolesList")}
+                              </span>
+                              <ul className="offboarding-removed-list">
+                                {removedDirectRoles.map((role) => (
+                                  <li key={role} className="offboarding-removed-item mono sm">
+                                    {role}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                          {remainingMemberships.length > 0 || remainingRoles.length > 0 ? (
+                            <div className="col gap-ui-4">
+                              {remainingMemberships.map((item) => (
+                                <span key={item.object} className="hint err-tx">
+                                  {t("offboarding.step.remainingItem", {
+                                    object: item.name ?? item.object,
+                                    reason: getReasonText(locale, "connector", item.reason),
+                                  })}
+                                </span>
+                              ))}
+                              {remainingRoles.map((item) => (
+                                <span key={item.role} className="hint err-tx">
+                                  {t("offboarding.step.remainingRoleItem", {
+                                    role: item.role,
+                                    reason: getReasonText(locale, "connector", item.reason),
+                                  })}
+                                </span>
+                              ))}
+                            </div>
+                          ) : isFailed ? (
+                            <span className="hint err-tx">
+                              {getReasonText(locale, "connector", accountError)}
+                            </span>
+                          ) : null}
+                          {isFailed && isAdmin ? (
+                            <StepAdminGuidance
+                              reason={accountError}
+                              actionText={accountAction}
+                              openSystemsLabel={t("requests.openSystemsAdmin")}
+                              openCatalogLabel={t("requests.openCatalogAdmin")}
+                            />
+                          ) : null}
+                          {isFailed && isAdmin && isObserve ? (
+                            <span className="sm mu">
+                              {t("offboarding.step.observeCeilingNote")}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="row shrink-0 gap-ui-8">
+                        <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
+                        {isFailed && isAdmin && canRetry && onRetry ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            busy={retryBusy}
+                            busyLabel={t("common.sending")}
+                            onClick={onRetry}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            ) : null}
+
+            {grants.length > 0 ? (
+              <>
+                <GroupHeader
+                  title={t("offboarding.groupAccess")}
+                  count={grants.length}
+                  first={accounts.length === 0}
+                />
+                {grants.map((grant) => {
+                  const isFailed = grant.status === "failed";
+                  const isRevoked = grant.status === "revoked";
+                  const isUnknown = grant.status === "unknown";
+                  const badge = isFailed
+                    ? {
+                        label: t("offboarding.step.failed"),
+                        tone: "err" as const,
+                        shape: "cross" as const,
+                      }
+                    : isRevoked
+                      ? {
+                          label: t("offboarding.step.revoked"),
+                          tone: "default" as const,
+                          shape: "check" as const,
+                        }
+                      : isUnknown
+                        ? {
+                            label: t("offboarding.step.unknown"),
+                            tone: "muted" as const,
+                            shape: "circle" as const,
+                          }
+                        : {
+                            label: t("offboarding.step.inProgress"),
+                            tone: "now" as const,
+                            shape: "progress" as const,
+                          };
+                  const errorDetail = "errorDetail" in grant ? grant.errorDetail : undefined;
+                  const reasonCode: ConnectorErrorReason = grant.error ?? "unknown";
+                  const baseReason = getReasonText(locale, "connector", reasonCode);
+                  const readOnlyReason =
+                    errorDetail?.code === "vpn_endpoint_read_only"
+                      ? getReasonText(locale, "checkWarning", "vpn_endpoint_read_only")
+                      : undefined;
+                  const failureText =
+                    readOnlyReason !== undefined
+                      ? errorDetail?.source === "snapshot"
+                        ? `${baseReason} · ${t("offboarding.step.vpnReadOnlySnapshot", { reason: readOnlyReason })}`
+                        : `${baseReason} · ${readOnlyReason}`
+                      : baseReason;
+                  const grantAction =
+                    errorDetail?.code === "vpn_endpoint_read_only"
+                      ? t("offboarding.step.vpnReadOnlyAction")
+                      : reasonCode === "system_denied"
+                        ? t("offboarding.step.systemDeniedNoDetailAction")
+                        : getConnectorActionText(reasonCode, locale);
+                  const isObserve = systemCeilings?.get(grant.system.code) === "observe";
+
+                  return (
+                    <div key={`grant-${grant.grantId}`} className="li justify-between flex-wrap">
+                      <div className="row w-full sm:w-auto sm:flex-1 min-w-0 gap-ui-12">
+                        <SystemMark
+                          name={grant.system.name}
+                          code={grant.system.code}
+                          mark={grant.system.mark}
+                          iconAt={grant.system.iconAt}
+                          size={32}
+                        />
+                        <div className="col flex-1 min-w-0 gap-ui-4">
+                          <ResourceLink
+                            resource={{ id: grant.entitlementId, name: grant.entitlementName }}
+                            viewer={viewer}
+                            className="b"
+                          />
+                          <SystemLink system={grant.system} viewer={viewer} className="sm mu" />
+                          {isUnknown ? (
+                            <span className="sm mu">{t("offboarding.step.unknownHistory")}</span>
+                          ) : null}
+                          {isFailed ? (
+                            <>
+                              <span className="hint err-tx">{failureText}</span>
+                              {isAdmin ? (
+                                <StepAdminGuidance
+                                  reason={reasonCode}
+                                  actionText={grantAction}
+                                  openSystemsLabel={t("requests.openSystemsAdmin")}
+                                  openCatalogLabel={t("requests.openCatalogAdmin")}
+                                />
+                              ) : null}
+                              {isAdmin && isObserve ? (
+                                <span className="sm mu">
+                                  {t("offboarding.step.observeCeilingNote")}
+                                </span>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="row shrink-0 gap-ui-8">
+                        <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
+                        {isFailed && isAdmin && canRetry && onRetry ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            busy={retryBusy}
+                            busyLabel={t("common.sending")}
+                            onClick={onRetry}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            ) : null}
+          </div>
+        )}
+      </PanelBody>
+      <PanelFooter note={footerNote ?? t("offboarding.stepsFooter")} />
+    </Panel>
   );
 }

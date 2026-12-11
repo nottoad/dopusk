@@ -79,3 +79,10 @@ export function decideRequestItemMutationOptions() {
       unwrapEden(await api.api["request-items"]({ id }).decision.post(body)),
   });
 }
+
+export function retryRequestOffboardingMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (id: number) =>
+      unwrapEden(await api.api.requests({ id }).offboarding.retry.post()),
+  });
+}
