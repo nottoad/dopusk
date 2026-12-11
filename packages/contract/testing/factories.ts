@@ -942,6 +942,7 @@ export function createPanelSystem(overrides: Partial<PanelSystem> = {}): PanelSy
     lastCheckedAt: MOCK_NOW,
     lastCheckOk: true,
     secretStatus: { tokenEnv: "found" },
+    revision: 1,
     ...overrides,
   };
 }

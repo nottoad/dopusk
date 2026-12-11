@@ -328,10 +328,11 @@ describe("browser mocks shipped in the demo", () => {
     });
     expect(importResponse.status).toBe(200);
     const imported = governancePendingSchema.parse(importResponse.body);
+    const panelSystem = panelSystemSchema.parse((await call("/api/admin/panel-systems/41")).body);
     const ceilingResponse = await call("/api/admin/panel-systems/41", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ reconcileCeiling: "off" }),
+      body: JSON.stringify({ revision: panelSystem.revision, reconcileCeiling: "off" }),
     });
     expect(ceilingResponse.status).toBe(200);
     const ceiling = governancePendingSchema.parse(ceilingResponse.body);

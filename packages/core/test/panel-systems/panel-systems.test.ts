@@ -428,10 +428,16 @@ describe("panel systems", () => {
       admin,
       SETTINGS,
       system.id,
-      { name: "GitLab primary" },
+      { revision: system.revision, name: "GitLab primary" },
       { clock },
     );
-    expect(renamed).toMatchObject({ status: "enabled", name: "GitLab primary", lastCheckOk: true });
+    if ("requestId" in renamed) throw new Error("Unexpected pending request");
+    expect(renamed).toMatchObject({
+      status: "enabled",
+      name: "GitLab primary",
+      lastCheckOk: true,
+      revision: system.revision + 1,
+    });
     expect(await actionsOf(system.id)).toEqual([
       "panel_system.created",
       "panel_system.enabled",
@@ -448,6 +454,7 @@ describe("panel systems", () => {
       SETTINGS,
       system.id,
       {
+        revision: renamed.revision,
         connection: {
           ...gitlab.connection,
           baseUrl: "https://team.example.com",
@@ -457,12 +464,14 @@ describe("panel systems", () => {
       },
       { clock },
     );
+    if ("requestId" in moved) throw new Error("Unexpected pending request");
     expect(moved).toMatchObject({
       status: "draft",
       scope: null,
       lastCheckedAt: null,
       lastCheckOk: null,
       connection: { baseUrl: "https://team.example.com", protectedAccounts: ["root"] },
+      revision: renamed.revision + 1,
     });
     const rows = await auditRows(system.id);
     expect(rows).toHaveLength(4);
@@ -483,8 +492,9 @@ describe("panel systems", () => {
   it("writes no audit and changes nothing when the same values are sent again", async () => {
     const current = (await getPanelSystem(db, system.id)) as PanelSystemRecord;
     const resends: UpdatePanelSystemBody[] = [
-      { name: " GitLab primary " },
+      { revision: current.revision, name: " GitLab primary " },
       {
+        revision: current.revision,
         // jsonb and the connector schema order these keys differently.
         connection: {
           protectedAccounts: ["root"],
@@ -495,7 +505,7 @@ describe("panel systems", () => {
         scope: null,
         secretRefs: { tokenEnv: "gitlab-main.token" },
       },
-      { reconcileCeiling: "observe" },
+      { revision: current.revision, reconcileCeiling: "observe" },
     ];
     const auditCount = (await auditRows(system.id)).length;
     for (const input of resends) {
@@ -505,7 +515,16 @@ describe("panel systems", () => {
     }
     expect(await auditRows(system.id)).toHaveLength(auditCount);
     expect(
-      await refusal(updatePanelSystem(db, admin, SETTINGS, system.id, {}, { clock })),
+      await refusal(
+        updatePanelSystem(
+          db,
+          admin,
+          SETTINGS,
+          system.id,
+          { revision: current.revision },
+          { clock },
+        ),
+      ),
     ).toMatchObject({ code: "validation" });
   });
 
@@ -517,7 +536,7 @@ describe("panel systems", () => {
         admin,
         SETTINGS,
         system.id,
-        { connection: { baseUrl: "https://gitlab.evil.test" } },
+        { revision: current.revision, connection: { baseUrl: "https://gitlab.evil.test" } },
         { clock },
       ),
     );
@@ -550,13 +569,23 @@ describe("panel systems", () => {
     expect((await check(system.id, true)).recorded).toBe(true);
     await enablePanelSystem(db, admin, SETTINGS, system.id, { clock });
     const off = { ...SETTINGS, enabled: false };
-    expect((await disablePanelSystem(db, admin, system.id, { clock })).status).toBe("disabled");
+    const disabled = await disablePanelSystem(db, admin, system.id, { clock });
+    expect(disabled.status).toBe("disabled");
     expect(await refusal(enablePanelSystem(db, admin, off, system.id, { clock }))).toMatchObject({
       code: "forbidden",
       details: { reason: "panel_systems_disabled" },
     });
     expect(
-      await refusal(updatePanelSystem(db, admin, off, system.id, { name: "Nope" }, { clock })),
+      await refusal(
+        updatePanelSystem(
+          db,
+          admin,
+          off,
+          system.id,
+          { revision: disabled.revision, name: "Nope" },
+          { clock },
+        ),
+      ),
     ).toMatchObject({ code: "forbidden", details: { reason: "panel_systems_disabled" } });
     expect(await refusal(create({ ...gitlab, code: "while-off" }, admin, off))).toMatchObject({
       code: "forbidden",
@@ -570,7 +599,15 @@ describe("panel systems", () => {
   it("refuses to treat a configuration system as a panel system", async () => {
     for (const run of [
       () => enablePanelSystem(db, admin, SETTINGS, configSystemId, { clock }),
-      () => updatePanelSystem(db, admin, SETTINGS, configSystemId, { name: "Nope" }, { clock }),
+      () =>
+        updatePanelSystem(
+          db,
+          admin,
+          SETTINGS,
+          configSystemId,
+          { revision: 1, name: "Nope" },
+          { clock },
+        ),
       () => disablePanelSystem(db, admin, configSystemId, { clock }),
       () =>
         recordPanelSystemCheck(
@@ -605,6 +642,7 @@ describe("panel systems", () => {
         SETTINGS,
         system.id,
         {
+          revision: current.revision,
           connection: { baseUrl: "https://team.example.com", scope: { groups: ["sneaky"] } },
           scope: null,
         },
@@ -636,7 +674,7 @@ describe("panel systems", () => {
         admin,
         narrowed,
         created.id,
-        { reconcileCeiling: "observe" },
+        { revision: created.revision, reconcileCeiling: "observe" },
         { clock },
       ),
     );
@@ -653,7 +691,7 @@ describe("panel systems", () => {
       admin,
       legacy,
       created.id,
-      { reconcileCeiling: "observe" },
+      { revision: created.revision, reconcileCeiling: "observe" },
       { clock },
     );
     if ("requestId" in raisedLater) throw new Error("Unexpected pending request");
@@ -677,6 +715,7 @@ describe("panel systems", () => {
       SETTINGS,
       created.id,
       {
+        revision: startedFrom.revision,
         connection: { baseUrl: "https://team.example.com" },
         secretRefs: { tokenEnv: "raced-other.token" },
       },

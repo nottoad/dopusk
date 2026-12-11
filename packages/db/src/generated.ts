@@ -443,6 +443,7 @@ export interface TargetSystem {
   panel_secret_refs_json: Json | null;
   panel_status: string | null;
   reconcile_ceiling: string | null;
+  revision: Generated<number>;
   source: Generated<string>;
 }
 

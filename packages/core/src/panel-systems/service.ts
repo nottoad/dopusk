@@ -57,6 +57,7 @@ export interface PanelSystemRecord {
   readonly credentialRefs: Readonly<Record<string, string>>;
   readonly lastCheckedAt: string | null;
   readonly lastCheckOk: boolean | null;
+  readonly revision: number;
 }
 
 export interface PanelSystemsSettings {
@@ -117,6 +118,13 @@ function validationError(issues: readonly ValidationIssue[]): AppError {
 
 function notFound(): never {
   throw new AppError("not_found", "Panel system not found");
+}
+
+function staleRevision(currentRevision: number): AppError {
+  return new AppError("conflict", "Panel system revision conflict", {
+    reason: "stale_revision",
+    currentRevision,
+  });
 }
 
 function toJson(value: unknown): Json {
@@ -233,6 +241,7 @@ function toRecord(row: PanelRow): PanelSystemRecord {
     lastCheckedAt:
       row.last_checked_at === null ? null : new Date(row.last_checked_at).toISOString(),
     lastCheckOk: row.last_check_ok,
+    revision: row.revision,
   };
 }
 
@@ -593,6 +602,9 @@ export async function updatePanelSystemInTransaction(
   await lockSettings(trx);
   const panel = trx;
   const current = await lockRecord(panel, id);
+  if (!approved && input.revision !== current.revision) {
+    throw staleRevision(current.revision);
+  }
   if (
     approved &&
     expectedPreviousMode !== undefined &&
@@ -662,7 +674,10 @@ export async function updatePanelSystemInTransaction(
       systemId: String(id),
       previousMode: current.reconcileCeiling,
       targetMode: reconcileCeiling,
-      payload: { input: { reconcileCeiling }, target: toJson(targetBinding(current)) },
+      payload: {
+        input: { reconcileCeiling, revision: current.revision },
+        target: toJson(targetBinding(current)),
+      },
       summary: { code: current.code, name: current.name },
     });
   }
@@ -672,6 +687,7 @@ export async function updatePanelSystemInTransaction(
       ...(name !== undefined ? { name } : {}),
       ...(reconcileCeiling !== undefined ? { reconcile_ceiling: reconcileCeiling } : {}),
       ...(fields ? connectionColumns(fields, status) : {}),
+      revision: current.revision + 1,
     })
     .where("id", "=", String(id))
     .execute();

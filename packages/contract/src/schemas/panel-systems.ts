@@ -47,6 +47,7 @@ export const createPanelSystemBodySchema = z.strictObject({
 export type CreatePanelSystemBody = z.infer<typeof createPanelSystemBodySchema>;
 
 export const updatePanelSystemBodySchema = z.strictObject({
+  revision: z.number().int().positive(),
   name: z.string().trim().min(1).max(200).optional(),
   connection: panelConnectionSchema.optional(),
   scope: panelScopeSchema.nullable().optional(),
@@ -76,6 +77,7 @@ export const panelSystemSchema = z.strictObject({
   lastCheckOk: z.boolean().nullable(),
   // By credential slot, from the latest connection check; empty until the worker has run one.
   secretStatus: panelSecretStatusesSchema,
+  revision: z.number().int().positive(),
 });
 export type PanelSystem = z.infer<typeof panelSystemSchema>;
 

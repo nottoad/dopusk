@@ -220,7 +220,7 @@ describe("Panel systems over HTTP", () => {
       ["GET", BASE, undefined],
       ["POST", BASE, GITLAB],
       ["GET", systemPath(system.id), undefined],
-      ["PATCH", systemPath(system.id), { name: "Renamed" }],
+      ["PATCH", systemPath(system.id), { revision: system.revision, name: "Renamed" }],
       ["POST", `${systemPath(system.id)}/check`, undefined],
       ["POST", `${systemPath(system.id)}/enable`, undefined],
       ["POST", `${systemPath(system.id)}/disable`, undefined],
@@ -298,6 +298,7 @@ describe("Panel systems over HTTP", () => {
       "lastCheckedAt",
       "name",
       "reconcileCeiling",
+      "revision",
       "scope",
       "secretStatus",
       "status",
@@ -331,12 +332,14 @@ describe("Panel systems over HTTP", () => {
     ).toEqual([]);
 
     const moved = await call("PATCH", systemPath(allowed.id), "admin", {
+      revision: allowed.revision,
       connection: { baseUrl: "https://gitlab.other.test" },
     });
     expect(moved.status).toBe(422);
     expect((await stored(allowed.id)).panel_connection_json).toEqual(GITLAB.connection);
 
     const nested = await call("PATCH", systemPath(allowed.id), "admin", {
+      revision: allowed.revision,
       scope: { baseUrl: "https://gitlab.other.test" },
     });
     expect(nested.status).toBe(422);
@@ -376,6 +379,7 @@ describe("Panel systems over HTTP", () => {
             connection: { ...connection, baseUrl },
           }),
           PATCH: await call("PATCH", systemPath(system.id), "admin", {
+            revision: system.revision,
             connection: { ...connection, baseUrl },
           }),
         };
@@ -421,7 +425,12 @@ describe("Panel systems over HTTP", () => {
     }
     const system = await create({ code: "gitlab-ceiling" });
     expect(
-      (await call("PATCH", systemPath(system.id), "admin", { reconcileCeiling: "enforce" })).status,
+      (
+        await call("PATCH", systemPath(system.id), "admin", {
+          revision: system.revision,
+          reconcileCeiling: "enforce",
+        })
+      ).status,
     ).toBe(422);
     expect((await stored(system.id)).reconcile_ceiling).toBe("observe");
   });
@@ -452,11 +461,15 @@ describe("Panel systems over HTTP", () => {
       },
     ]);
 
-    const renamed = await call("PATCH", systemPath(system.id), "admin", { name: "GitLab main" });
+    const renamed = await call("PATCH", systemPath(system.id), "admin", {
+      revision: system.revision,
+      name: "GitLab main",
+    });
     expect(renamed.status).toBe(200);
     expect(panelSystemSchema.parse(renamed.body)).toMatchObject({
       name: "GitLab main",
       status: "draft",
+      revision: system.revision + 1,
     });
     const connected = {
       connection: GITLAB.connection,
@@ -556,7 +569,10 @@ describe("Panel systems over HTTP", () => {
       scope: GITLAB.scope,
       credentialRefs: GITLAB.secretRefs,
     };
-    await call("PATCH", path, "admin", { secretRefs: { tokenEnv: "gitlab-replaced.token" } });
+    await call("PATCH", path, "admin", {
+      revision: system.revision,
+      secretRefs: { tokenEnv: "gitlab-replaced.token" },
+    });
     expect(await recordPanelSystemCheck(db, system.id, snapshot, true, { clock })).toMatchObject({
       recorded: false,
     });
@@ -644,6 +660,7 @@ describe("Panel systems over HTTP", () => {
     });
 
     const renamed = await call("PATCH", path, "admin", {
+      revision: system.revision,
       secretRefs: { tokenEnv: "another-file.token" },
     });
     expect(renamed.status).toBe(200);
@@ -718,7 +735,7 @@ describe("Panel systems over HTTP", () => {
         .items.some((item) => item.id === system.id),
     ).toBe(false);
     for (const [method, suffix, body] of [
-      ["PATCH", "", { name: "Renamed" }],
+      ["PATCH", "", { revision: system.revision, name: "Renamed" }],
       ["POST", "/check", undefined],
       ["POST", "/enable", undefined],
       ["POST", "/disable", undefined],
@@ -743,7 +760,7 @@ describe("Panel systems over HTTP", () => {
 
     for (const [method, target, body, reason] of [
       ["POST", BASE, { ...GITLAB, code: "gitlab-while-off" }, "panel_systems_disabled"],
-      ["PATCH", path, { name: "Renamed" }, "panel_systems_disabled"],
+      ["PATCH", path, { revision: system.revision, name: "Renamed" }, "panel_systems_disabled"],
       ["POST", `${path}/check`, undefined, "panel_systems_disabled"],
       ["POST", `${path}/enable`, undefined, "panel_systems_disabled"],
     ] as const) {
@@ -753,5 +770,36 @@ describe("Panel systems over HTTP", () => {
     }
     expect((await call("POST", `${path}/disable`, "admin", undefined, appOff)).status).toBe(200);
     expect((await stored(system.id)).panel_status).toBe("disabled");
+  });
+
+  it("rejects a stale revision on PATCH with 409 stale_revision and applies nothing", async () => {
+    const system = await create({ code: "gitlab-revision" });
+    expect(system.revision).toBe(1);
+
+    const first = await call("PATCH", systemPath(system.id), "admin", {
+      revision: system.revision,
+      name: "First admin save",
+    });
+    expect(first.status).toBe(200);
+    const updated = panelSystemSchema.parse(first.body);
+    expect(updated.revision).toBe(2);
+    const auditsBeforeStale = await auditRows(system.id);
+
+    const stale = await call("PATCH", systemPath(system.id), "admin", {
+      revision: system.revision,
+      name: "Second admin overwrite",
+      connection: { baseUrl: "https://headscale.example.com" },
+    });
+    expect(stale.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(stale.body).details).toMatchObject({
+      reason: "stale_revision",
+    });
+
+    expect(await stored(system.id)).toMatchObject({
+      name: "First admin save",
+      revision: 2,
+      panel_connection_json: GITLAB.connection,
+    });
+    expect(await auditRows(system.id)).toEqual(auditsBeforeStale);
   });
 });
