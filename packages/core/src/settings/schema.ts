@@ -28,6 +28,7 @@ export const SETTING_KEYS = [
   "offboardingRequiresApproval",
   "reconcileModeRequiresApproval",
   "memberImportApproval",
+  "peopleImportAuto",
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -70,6 +71,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   offboardingRequiresApproval: false,
   reconcileModeRequiresApproval: false,
   memberImportApproval: "off",
+  peopleImportAuto: false,
 };
 
 function formatZodPath(prefix: string, path: readonly PropertyKey[]): string {
@@ -148,6 +150,7 @@ export function collectPatchedSettingKeys(
   if (patch.offboardingRequiresApproval !== undefined) keys.push("offboardingRequiresApproval");
   if (patch.reconcileModeRequiresApproval !== undefined) keys.push("reconcileModeRequiresApproval");
   if (patch.memberImportApproval !== undefined) keys.push("memberImportApproval");
+  if (patch.peopleImportAuto !== undefined) keys.push("peopleImportAuto");
   return keys;
 }
 
@@ -191,6 +194,7 @@ export function mergeAdminSettings(
     reconcileModeRequiresApproval:
       patch.reconcileModeRequiresApproval ?? current.reconcileModeRequiresApproval,
     memberImportApproval: patch.memberImportApproval ?? current.memberImportApproval,
+    peopleImportAuto: patch.peopleImportAuto ?? current.peopleImportAuto,
   };
 }
 

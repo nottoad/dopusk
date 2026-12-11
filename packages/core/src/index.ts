@@ -282,6 +282,7 @@ export {
   updatePanelSystem,
 } from "./panel-systems";
 export {
+  applyAutoPeopleImport,
   applyPeopleImport,
   getPersonCard,
   listDuplicatePersonSuggestions,
@@ -360,6 +361,7 @@ export {
   getSettingsState,
   readAgentsEnabled,
   readDefaultLanguage,
+  readPeopleImportAuto,
   type SettingsChangedNotifier,
   updateAdminSettings,
   updateHierarchySettings,

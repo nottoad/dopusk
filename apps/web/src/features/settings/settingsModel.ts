@@ -41,6 +41,7 @@ export interface SettingsFormValues {
   offboardingRequiresApproval: boolean;
   reconcileModeRequiresApproval: boolean;
   memberImportApproval: AdminSettings["memberImportApproval"];
+  peopleImportAuto: boolean;
   autoCancelDays: string;
   registrationMode: RegistrationMode;
   allowedDomains: string[];
@@ -90,6 +91,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   offboardingRequiresApproval: false,
   reconcileModeRequiresApproval: false,
   memberImportApproval: "off",
+  peopleImportAuto: false,
 };
 
 const positiveIntStringSchema = z
@@ -233,6 +235,7 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     offboardingRequiresApproval: settings.offboardingRequiresApproval,
     reconcileModeRequiresApproval: settings.reconcileModeRequiresApproval,
     memberImportApproval: settings.memberImportApproval,
+    peopleImportAuto: settings.peopleImportAuto,
     autoCancelDays: String(settings.autoCancelDays),
     registrationMode: settings.registration.mode,
     allowedDomains: [...settings.registration.allowedDomains],
@@ -265,6 +268,7 @@ export type SettingsFieldId =
   | "offboardingRequiresApproval"
   | "reconcileModeRequiresApproval"
   | "memberImportApproval"
+  | "peopleImportAuto"
   | "autoCancelDays"
   | "registrationMode"
   | "allowedDomains"
@@ -386,6 +390,9 @@ export function getModifiedFieldSet(
   }
   if (values.memberImportApproval !== baseline.memberImportApproval) {
     modified.add("memberImportApproval");
+  }
+  if (values.peopleImportAuto !== baseline.peopleImportAuto) {
+    modified.add("peopleImportAuto");
   }
 
   const nextAutoCancel = parseNonNegativeInt(values.autoCancelDays);
@@ -551,6 +558,9 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("memberImportApproval")) {
     settings.memberImportApproval = values.memberImportApproval;
+  }
+  if (modified.has("peopleImportAuto")) {
+    settings.peopleImportAuto = values.peopleImportAuto;
   }
   if (modified.has("autoCancelDays")) {
     const val = parseNonNegativeInt(values.autoCancelDays);

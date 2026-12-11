@@ -123,6 +123,7 @@ export const adminSettingsSchema = z.object({
   offboardingRequiresApproval: z.boolean(),
   reconcileModeRequiresApproval: z.boolean(),
   memberImportApproval: z.enum(["off", "own_account", "all"]),
+  peopleImportAuto: z.boolean(),
 });
 export type AdminSettings = z.infer<typeof adminSettingsSchema>;
 
@@ -144,6 +145,7 @@ const readonlyConfigSummarySchema = z.object({
       adapter: z.string().min(1),
     }),
   ),
+  identitySystem: z.string().min(1),
   reconcileCeiling: reconcileCeilingOverrideSchema.optional(),
 });
 export type ReadonlyConfigSummary = z.infer<typeof readonlyConfigSummarySchema>;
@@ -209,6 +211,7 @@ export const updateAdminSettingsBodySchema = z.object({
     offboardingRequiresApproval: z.boolean().optional(),
     reconcileModeRequiresApproval: z.boolean().optional(),
     memberImportApproval: z.enum(["off", "own_account", "all"]).optional(),
+    peopleImportAuto: z.boolean().optional(),
   }),
   revision: z.number().int().positive(),
 });

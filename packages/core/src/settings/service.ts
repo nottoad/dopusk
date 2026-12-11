@@ -134,6 +134,7 @@ async function buildReadonlyConfigSummary(
   return {
     systems,
     notifyChannels: [],
+    identitySystem: config.auth.identitySystem,
     ...(config.reconcileCeiling !== undefined ? { reconcileCeiling: config.reconcileCeiling } : {}),
   };
 }
