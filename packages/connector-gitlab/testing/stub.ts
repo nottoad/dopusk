@@ -37,6 +37,22 @@ interface GitLabStubMemberEntry {
   expiresAt: string | null;
 }
 
+export interface GitLabStubAccessToken {
+  id: number;
+  userId: number;
+  resourceKind: "group" | "project";
+  resourceKey: string;
+  name: string;
+  description?: string;
+  scopes: string[];
+  accessLevel: number;
+  expiresAt: string;
+  active: boolean;
+  revoked: boolean;
+  createdAt: string;
+  token: string;
+}
+
 interface GitLabStubFault {
   readonly method?: string;
   readonly pathPrefix?: string;
@@ -74,6 +90,7 @@ export interface GitLabStubOptions {
   readonly inheritedGroupMembers?: Readonly<Record<string, readonly GitLabStubMemberEntry[]>>;
   readonly projectMembers?: Readonly<Record<string, readonly GitLabStubMemberEntry[]>>;
   readonly inheritedProjectMembers?: Readonly<Record<string, readonly GitLabStubMemberEntry[]>>;
+  readonly accessTokens?: readonly GitLabStubAccessToken[];
 }
 
 interface GitLabStubState {
@@ -94,6 +111,7 @@ interface GitLabStubState {
   readonly inheritedGroupMembers: Map<string, Map<number, GitLabStubMemberEntry>>;
   readonly projectMembers: Map<string, Map<number, GitLabStubMemberEntry>>;
   readonly inheritedProjectMembers: Map<string, Map<number, GitLabStubMemberEntry>>;
+  readonly accessTokens: Map<number, GitLabStubAccessToken>;
 }
 
 export interface GitLabStub {
@@ -107,6 +125,30 @@ export interface GitLabStub {
 }
 
 const VALID_ACCESS_LEVELS = new Set([10, 20, 30, 40, 50]);
+const RESOURCE_TOKEN_BOT_RE = /^(?:project|group)_\d+_bot_[a-z0-9]+$/i;
+
+function formatAccessToken(token: GitLabStubAccessToken, includeSecret: boolean) {
+  return {
+    id: token.id,
+    user_id: token.userId,
+    name: token.name,
+    ...(token.description !== undefined ? { description: token.description } : {}),
+    scopes: token.scopes,
+    access_level: token.accessLevel,
+    expires_at: token.expiresAt,
+    active: token.active,
+    revoked: token.revoked,
+    state: token.active && !token.revoked ? "active" : "revoked",
+    created_at: token.createdAt,
+    ...(includeSecret ? { token: token.token } : {}),
+  };
+}
+
+function generateStubTokenSecret(tokenId: number): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `glpat-stub-${tokenId}-${Buffer.from(bytes).toString("hex")}`;
+}
 
 function jsonResponse(
   body: unknown,
@@ -302,6 +344,12 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
     ),
     projectMembers: seedMemberMap(options.projectMembers ?? defaults.projectMembers),
     inheritedProjectMembers: seedMemberMap(options.inheritedProjectMembers),
+    accessTokens: new Map(
+      (options.accessTokens ?? []).map((token) => [
+        token.id,
+        { ...token, scopes: [...token.scopes] },
+      ]),
+    ),
   };
 
   const requests: GitLabStubRequestRecord[] = [];
@@ -796,11 +844,197 @@ export function createGitLabStub(options: GitLabStubOptions = {}): GitLabStub {
           if (!hasApiScope) {
             return jsonResponse({ error: "insufficient_scope", message: "403 Forbidden" }, 403);
           }
+          const targetUser = state.users.get(userId);
+          if (targetUser?.bot === true && RESOURCE_TOKEN_BOT_RE.test(targetUser.username)) {
+            return jsonResponse(
+              { message: "403 Forbidden - Cannot remove project or group access token bot member" },
+              403,
+            );
+          }
           if (!directMap.delete(userId)) {
             return jsonResponse({ message: "404 Not found" }, 404);
           }
           return new Response(null, { status: 204 });
         }
+      }
+    }
+
+    // Resource access token endpoints:
+    // /(groups|projects)/:id/access_tokens[/:token_id[/rotate]]
+    if (
+      (segments[0] === "groups" || segments[0] === "projects") &&
+      segments[2] === "access_tokens" &&
+      (segments.length === 3 || segments.length === 4 || segments.length === 5)
+    ) {
+      const isGroup = segments[0] === "groups";
+      const resourceKind: "group" | "project" = isGroup ? "group" : "project";
+      const targetGroup = isGroup ? findGroup(state, segments[1] ?? "") : undefined;
+      const targetProject = !isGroup ? findProject(state, segments[1] ?? "") : undefined;
+      const targetId = isGroup ? targetGroup?.id : targetProject?.id;
+      const targetKey = isGroup ? targetGroup?.full_path : targetProject?.path_with_namespace;
+      if (targetId === undefined || !targetKey) {
+        return jsonResponse({ message: "404 Not found" }, 404);
+      }
+
+      if (segments.length === 3 && req.method === "GET") {
+        if (!hasReadApi) {
+          return jsonResponse({ error: "insufficient_scope", message: "403 Forbidden" }, 403);
+        }
+        const list = [...state.accessTokens.values()]
+          .filter((token) => token.resourceKind === resourceKind && token.resourceKey === targetKey)
+          .sort((a, b) => a.id - b.id)
+          .map((token) => formatAccessToken(token, false));
+        const paged = paginate(list, pageParam, perPageParam);
+        if (state.failOnPage === paged.page) {
+          return jsonResponse({ message: "500 Internal Server Error" }, 500);
+        }
+        return jsonResponse(paged.slice, 200, paged.headers);
+      }
+
+      if (segments.length === 3 && req.method === "POST") {
+        if (!hasApiScope) {
+          return jsonResponse({ error: "insufficient_scope", message: "403 Forbidden" }, 403);
+        }
+        const payload = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<
+          string,
+          unknown
+        >;
+        const name = typeof payload.name === "string" ? payload.name.trim() : "";
+        const scopes = Array.isArray(payload.scopes)
+          ? payload.scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        const accessLevel = Number(payload.access_level ?? 40);
+        const expiresAt = typeof payload.expires_at === "string" ? payload.expires_at.trim() : "";
+        const description =
+          typeof payload.description === "string" ? payload.description.trim() : undefined;
+
+        if (!name || scopes.length === 0 || !/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
+          return jsonResponse(
+            { message: "name, scopes, and YYYY-MM-DD expires_at are required" },
+            400,
+          );
+        }
+        if (!VALID_ACCESS_LEVELS.has(accessLevel)) {
+          return jsonResponse({ message: { access_level: ["is invalid"] } }, 400);
+        }
+
+        const nextTokenId = Math.max(0, ...state.accessTokens.keys()) + 1;
+        const nextUserId = Math.max(100, ...state.users.keys()) + 1;
+        const botUsername = `${resourceKind}_${targetId}_bot_${nextTokenId.toString(16).padStart(8, "0")}`;
+        const botUser: GitLabStubUser = {
+          id: nextUserId,
+          username: botUsername,
+          name,
+          state: "active",
+          email: `${botUsername}@noreply.example.com`,
+          identities: [],
+          bot: true,
+        };
+        state.users.set(botUser.id, botUser);
+
+        const directMap = isGroup
+          ? (state.groupMembers.get(targetKey) ?? new Map<number, GitLabStubMemberEntry>())
+          : (state.projectMembers.get(targetKey) ?? new Map<number, GitLabStubMemberEntry>());
+        directMap.set(botUser.id, { userId: botUser.id, level: accessLevel, expiresAt });
+        if (isGroup) {
+          state.groupMembers.set(targetKey, directMap);
+        } else {
+          state.projectMembers.set(targetKey, directMap);
+        }
+
+        const created: GitLabStubAccessToken = {
+          id: nextTokenId,
+          userId: botUser.id,
+          resourceKind,
+          resourceKey: targetKey,
+          name,
+          ...(description ? { description } : {}),
+          scopes,
+          accessLevel,
+          expiresAt,
+          active: true,
+          revoked: false,
+          createdAt: new Date().toISOString(),
+          token: generateStubTokenSecret(nextTokenId),
+        };
+        state.accessTokens.set(created.id, created);
+        return jsonResponse(formatAccessToken(created, true), 201);
+      }
+
+      if (segments.length === 4 && req.method === "DELETE") {
+        if (!hasApiScope) {
+          return jsonResponse({ error: "insufficient_scope", message: "403 Forbidden" }, 403);
+        }
+        const tokenId = Number(segments[3]);
+        const existing = Number.isInteger(tokenId) ? state.accessTokens.get(tokenId) : undefined;
+        if (
+          !existing ||
+          existing.resourceKind !== resourceKind ||
+          existing.resourceKey !== targetKey
+        ) {
+          return jsonResponse({ message: "404 Not found" }, 404);
+        }
+        // Real GitLab revokes the token while leaving the bot in members for up to 30 days.
+        existing.active = false;
+        existing.revoked = true;
+        return new Response(null, { status: 204 });
+      }
+
+      if (segments.length === 5 && segments[4] === "rotate" && req.method === "POST") {
+        if (!hasApiScope) {
+          return jsonResponse({ error: "insufficient_scope", message: "403 Forbidden" }, 403);
+        }
+        const tokenId = Number(segments[3]);
+        const existing = Number.isInteger(tokenId) ? state.accessTokens.get(tokenId) : undefined;
+        if (
+          !existing ||
+          existing.resourceKind !== resourceKind ||
+          existing.resourceKey !== targetKey
+        ) {
+          return jsonResponse({ message: "404 Not found" }, 404);
+        }
+        if (!existing.active || existing.revoked) {
+          return jsonResponse({ message: "Token has already been revoked" }, 400);
+        }
+        const payload = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<
+          string,
+          unknown
+        >;
+        const requestedExpiry =
+          typeof payload.expires_at === "string" ? payload.expires_at.trim() : "";
+        const nextExpiresAt = /^\d{4}-\d{2}-\d{2}$/.test(requestedExpiry)
+          ? requestedExpiry
+          : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+        existing.active = false;
+        existing.revoked = true;
+
+        const nextTokenId = Math.max(0, ...state.accessTokens.keys()) + 1;
+        const rotated: GitLabStubAccessToken = {
+          id: nextTokenId,
+          userId: existing.userId,
+          resourceKind,
+          resourceKey: targetKey,
+          name: existing.name,
+          ...(existing.description !== undefined ? { description: existing.description } : {}),
+          scopes: [...existing.scopes],
+          accessLevel: existing.accessLevel,
+          expiresAt: nextExpiresAt,
+          active: true,
+          revoked: false,
+          createdAt: new Date().toISOString(),
+          token: generateStubTokenSecret(nextTokenId),
+        };
+        state.accessTokens.set(rotated.id, rotated);
+
+        const directMap = isGroup
+          ? state.groupMembers.get(targetKey)
+          : state.projectMembers.get(targetKey);
+        const memberEntry = directMap?.get(existing.userId);
+        if (memberEntry) {
+          memberEntry.expiresAt = nextExpiresAt;
+        }
+        return jsonResponse(formatAccessToken(rotated, true), 200);
       }
     }
 

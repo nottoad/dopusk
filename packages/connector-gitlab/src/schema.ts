@@ -139,6 +139,55 @@ const gitlabImportSchema = z
   })
   .strict();
 
+export const GITLAB_SERVICE_CREDENTIAL_SCOPES = [
+  "api",
+  "read_api",
+  "read_repository",
+  "write_repository",
+  "read_registry",
+  "write_registry",
+  "read_virtual_registry",
+  "write_virtual_registry",
+  "create_runner",
+  "manage_runner",
+  "ai_features",
+  "k8s_proxy",
+  "self_rotate",
+  "read_observability",
+  "write_observability",
+] as const;
+
+export type GitLabServiceCredentialScope = (typeof GITLAB_SERVICE_CREDENTIAL_SCOPES)[number];
+
+export const DEFAULT_GITLAB_SERVICE_CREDENTIAL_SCOPES: readonly GitLabServiceCredentialScope[] = [
+  "read_api",
+];
+export const DEFAULT_GITLAB_SERVICE_CREDENTIAL_MAX_LEVEL: GitLabAccessLevel = "developer";
+export const DEFAULT_GITLAB_SERVICE_CREDENTIAL_MAX_DAYS = 365;
+
+const gitlabServiceCredentialsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    scopes: z
+      .array(z.enum(GITLAB_SERVICE_CREDENTIAL_SCOPES))
+      .min(1, "At least one scope is required")
+      .refine(
+        (scopes) => new Set(scopes).size === scopes.length,
+        "Service credential scopes must not contain duplicates",
+      )
+      .default([...DEFAULT_GITLAB_SERVICE_CREDENTIAL_SCOPES]),
+    maxLevel: gitlabLevelSchema.default(DEFAULT_GITLAB_SERVICE_CREDENTIAL_MAX_LEVEL),
+    maxDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(DEFAULT_GITLAB_SERVICE_CREDENTIAL_MAX_DAYS)
+      .default(DEFAULT_GITLAB_SERVICE_CREDENTIAL_MAX_DAYS),
+  })
+  .strict();
+
+export type GitLabServiceCredentialsConfig = z.output<typeof gitlabServiceCredentialsSchema>;
+
 const GITLAB_OIDC_UID_FIELDS = ["sub", "login"] as const;
 
 export type GitLabOidcUidField = (typeof GITLAB_OIDC_UID_FIELDS)[number];
@@ -153,6 +202,7 @@ export const gitlabConnectionSchema = z
     scope: gitlabScopeSchema.optional(),
     import: gitlabImportSchema.optional(),
     protectedAccounts: z.array(z.string().trim().min(1)).optional(),
+    serviceCredentials: gitlabServiceCredentialsSchema.optional(),
   })
   .strict()
   .superRefine((connection, ctx) => {
@@ -210,6 +260,19 @@ export const GITLAB_CONNECTOR_SCHEMA: ConnectorSchema<GitLabExternalRef> = {
   connectionSchema: gitlabConnectionSchema,
   secretKeys: ["tokenEnv"],
 };
+
+export function createGitLabConnectorSchema(
+  connection: Readonly<Record<string, unknown>>,
+): ConnectorSchema<GitLabExternalRef> {
+  const parsed = gitlabConnectionSchema.safeParse(connection);
+  if (!parsed.success || parsed.data.serviceCredentials?.enabled !== true) {
+    return GITLAB_CONNECTOR_SCHEMA;
+  }
+  return {
+    ...GITLAB_CONNECTOR_SCHEMA,
+    capabilities: [...GITLAB_CONNECTOR_CAPABILITIES, "credentials"] as const,
+  };
+}
 
 export interface GitLabAllowedScope {
   readonly restricted: boolean;

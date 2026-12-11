@@ -4,6 +4,7 @@ import {
   type ConnectorAccount,
   ConnectorError,
   type ExternalRef,
+  type GrantOptions,
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn/schema";
@@ -33,6 +34,10 @@ import {
   type OutboxTaskFor,
   TaskError,
 } from "../outbox";
+import {
+  revokeGrantServiceCredentials,
+  syncServiceCredentialGrant,
+} from "../service-identities/credential-sync";
 import { requireIamSubject } from "../snapshot/iam-subject";
 import { findVpnProfileEndpoint } from "../vpn/endpoint";
 import { levelChangeJobItemId } from "./change";
@@ -204,17 +209,33 @@ async function loadSyncTarget(trx: Transaction<DB>, grantId: string) {
       .executeTakeFirstOrThrow(),
     trx
       .selectFrom("person")
-      .select(["id", "login", "full_name", "status"])
+      .select(["id", "login", "full_name", "status", "kind", "purpose"])
       .where("id", "=", grant.person_id)
       .executeTakeFirstOrThrow(),
   ]);
 
-  const account = await trx
+  const directAccount = await trx
     .selectFrom("external_account")
     .select(["id", "external_id", "login"])
     .where("system_id", "=", entitlement.system_id)
     .where("person_id", "=", grant.person_id)
     .executeTakeFirst();
+  const account =
+    directAccount ??
+    (grant.status === "revoking"
+      ? await trx
+          .selectFrom("service_credential")
+          .innerJoin(
+            "external_account",
+            "external_account.id",
+            "service_credential.external_account_id",
+          )
+          .select(["external_account.id", "external_account.external_id", "external_account.login"])
+          .where("service_credential.grant_id", "=", grant.id)
+          .orderBy("service_credential.id", "desc")
+          .limit(1)
+          .executeTakeFirst()
+      : undefined);
 
   const requestItem =
     grant.request_item_id === null
@@ -598,6 +619,7 @@ export async function executeSyncGrant(
         .where("id", "=", grant.id)
         .execute();
       await revokeGrantDevices(trx, grant.id, now);
+      await revokeGrantServiceCredentials(trx, grant.id, now);
       if (connectorAccount && ancestors && person.status !== "disabled") {
         await enqueueDescendantSyncs(
           trx,
@@ -676,61 +698,77 @@ export async function executeSyncGrant(
       );
     }
 
+    let devices: GrantOptions["devices"] | undefined;
+    let mutation: MutationResult;
     if (!connectorAccount) {
-      const canCreate = deps.supportsAccountCreation
-        ? deps.supportsAccountCreation(entitlement.system_code, connector)
-        : defaultSupportsAccountCreation(connector);
+      if (person.kind === "service") {
+        mutation = await syncServiceCredentialGrant({
+          trx,
+          connector,
+          externalRef,
+          grant,
+          entitlement,
+          person,
+          targetLevel,
+          now,
+          secretValues,
+          onSecretRejected: deps.onSecretRejected,
+        });
+      } else {
+        const canCreate = deps.supportsAccountCreation
+          ? deps.supportsAccountCreation(entitlement.system_code, connector)
+          : defaultSupportsAccountCreation(connector);
 
-      if (canCreate) {
-        // Enqueued after this transaction lets the grant go: offboarding locks the person, then the
-        // grant, and PostgreSQL cannot see a cycle that passes through an await on another
-        // transaction. Nothing has been written here yet.
-        return {
-          missingAccount: {
-            personId: grant.person_id,
-            systemId: entitlement.system_id,
-            systemCode: entitlement.system_code,
-          },
-        };
+        if (canCreate) {
+          // Enqueued after this transaction lets the grant go: offboarding locks the person, then the
+          // grant, and PostgreSQL cannot see a cycle that passes through an await on another
+          // transaction. Nothing has been written here yet.
+          return {
+            missingAccount: {
+              personId: grant.person_id,
+              systemId: entitlement.system_id,
+              systemCode: entitlement.system_code,
+            },
+          };
+        }
+
+        throw new TaskError(
+          "permanent",
+          `No external account for person ${person.id} in system "${entitlement.system_code}" and connector does not support account creation`,
+          { code: "account_missing" },
+        );
+      }
+    } else {
+      // A federated account is named after the immutable ID of the sign-in account and already linked
+      // to the person, so there is no editable attribute to check its name against.
+      if (connectorSchema.namesAccountsByIamSubject && !connectorSchema.iamSubjectFromFederation) {
+        await requireIamSubject(trx, {
+          personId: grant.person_id,
+          signInSystemCode: deps.reconcileConfig.auth?.identitySystem,
+          accountName: connectorAccount.externalId,
+          anyAccountState: true,
+        });
       }
 
-      throw new TaskError(
-        "permanent",
-        `No external account for person ${person.id} in system "${entitlement.system_code}" and connector does not support account creation`,
-        { code: "account_missing" },
-      );
-    }
-
-    // A federated account is named after the immutable ID of the sign-in account and already linked
-    // to the person, so there is no editable attribute to check its name against.
-    if (connectorSchema.namesAccountsByIamSubject && !connectorSchema.iamSubjectFromFederation) {
-      await requireIamSubject(trx, {
-        personId: grant.person_id,
-        signInSystemCode: deps.reconcileConfig.auth?.identitySystem,
-        accountName: connectorAccount.externalId,
-        anyAccountState: true,
-      });
-    }
-
-    const devices = connectorSchema.capabilities.includes("devices")
-      ? await readActiveGrantDevices(trx, grant.id)
-      : undefined;
-    let mutation: MutationResult;
-    try {
-      mutation = await connector.grant(
-        connectorAccount,
-        externalRef,
-        grant.expires_at !== null || targetLevel !== null || devices !== undefined
-          ? {
-              ...(grant.expires_at !== null ? { expiresAt: grant.expires_at } : {}),
-              ...(targetLevel !== null ? { level: targetLevel } : {}),
-              ...(devices !== undefined ? { devices } : {}),
-            }
-          : undefined,
-      );
-    } catch (error) {
-      await deps.onSecretRejected?.(entitlement.system_code, error);
-      convertToTaskError(error, secretValues);
+      devices = connectorSchema.capabilities.includes("devices")
+        ? await readActiveGrantDevices(trx, grant.id)
+        : undefined;
+      try {
+        mutation = await connector.grant(
+          connectorAccount,
+          externalRef,
+          grant.expires_at !== null || targetLevel !== null || devices !== undefined
+            ? {
+                ...(grant.expires_at !== null ? { expiresAt: grant.expires_at } : {}),
+                ...(targetLevel !== null ? { level: targetLevel } : {}),
+                ...(devices !== undefined ? { devices } : {}),
+              }
+            : undefined,
+        );
+      } catch (error) {
+        await deps.onSecretRejected?.(entitlement.system_code, error);
+        convertToTaskError(error, secretValues);
+      }
     }
 
     if (levelItem) {

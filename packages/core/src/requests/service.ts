@@ -158,8 +158,7 @@ async function assertServiceIdentityAccounts(
     const connection = findSystemConnection(systems, ent.system_code, ent.connector_type);
     const schema = getConnectorSchema(ent.connector_type, connection);
     const isDerived = schema?.accountDirectory === "derived";
-    const supportsCredentials =
-      (schema?.capabilities as readonly string[] | undefined)?.includes("credentials") === true;
+    const supportsCredentials = schema?.capabilities.includes("credentials") === true;
     if (isDerived || (!supportsCredentials && !linkedSystemIds.has(ent.system_id))) {
       missing.push({ index, entitlementId: Number(ent.id) });
     }
