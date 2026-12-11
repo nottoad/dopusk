@@ -427,6 +427,102 @@ describe("panel systems on the Systems screen", () => {
     );
   });
 
+  it.each([
+    { source: "created", result: "direct", failRead: false },
+    { source: "created", result: "pending", failRead: false },
+    { source: "created", result: "direct", failRead: true },
+    { source: "created", result: "pending", failRead: true },
+    { source: "opened", result: "direct", failRead: false },
+    { source: "opened", result: "pending", failRead: false },
+    { source: "opened", result: "direct", failRead: true },
+    { source: "opened", result: "pending", failRead: true },
+  ])(
+    "restores $source system after $result mode change (read failure: $failRead)",
+    async ({ source, result, failRead }) => {
+      let server = createPanelSystem({
+        id: 77,
+        code: "gitlab-second",
+        name: "GitLab second",
+        status: "draft",
+        scope: null,
+      });
+      let created = source === "opened";
+      let fail = false;
+      mockServer.use(
+        http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+        http.get("*/api/admin/panel-systems", () =>
+          fail
+            ? HttpResponse.json({}, { status: 500 })
+            : HttpResponse.json({ items: created ? [server] : [] }),
+        ),
+        http.post("*/api/admin/panel-systems", async ({ request }) => {
+          const body = (await request.json()) as {
+            connection: typeof server.connection;
+            scope?: typeof server.scope;
+            secretRefs: typeof server.credentialRefs;
+          };
+          server = {
+            ...server,
+            connection: body.connection,
+            scope: body.scope ?? null,
+            credentialRefs: body.secretRefs,
+          };
+          created = true;
+          return HttpResponse.json(server, { status: 201 });
+        }),
+        http.post("*/api/admin/panel-systems/:id/check", () =>
+          HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID })),
+        ),
+        http.get(`*/api/tasks/${CHECK_JOB_ID}`, () =>
+          HttpResponse.json({
+            id: CHECK_JOB_ID,
+            operation: "check_connection",
+            status: "done",
+            attempts: 1,
+            createdAt: "2026-12-09T10:00:00.000Z",
+            finishedAt: "2026-12-09T10:00:01.000Z",
+            result: { ok: true, secrets: { tokenEnv: "found" } },
+          }),
+        ),
+        http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          if ("reconcileCeiling" in body) {
+            if (result === "direct") server = { ...server, reconcileCeiling: "off" };
+            fail = failRead;
+            return result === "pending"
+              ? HttpResponse.json({ status: "pending", requestId: 77 })
+              : HttpResponse.json(server);
+          }
+          return HttpResponse.json(server);
+        }),
+      );
+      renderSystems();
+      if (source === "created") {
+        await fillConnection();
+      } else {
+        fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+      await screen.findByText("Found");
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+      const dialog = screen.getByRole("dialog", { name: "Change mode" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
+      if (failRead) {
+        const retry = await screen.findByRole("button", { name: "Retry" });
+        expect(screen.queryByLabelText("Groups")).toBeNull();
+        fail = false;
+        fireEvent.click(retry);
+      }
+      expect(await screen.findByLabelText("Groups")).toBeDefined();
+      const mode = screen.getByRole("group", { name: "Mode ceiling" });
+      expect(within(mode).getByText(result === "direct" ? "Off" : "Observe")).toBeDefined();
+    },
+  );
+
   it("blocks system editing until a failed refresh can be retried", async () => {
     const server = createPanelSystem();
     let failRead = false;

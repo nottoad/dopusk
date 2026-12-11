@@ -174,10 +174,11 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>(system ? "connection" : "type");
   const [initialSystem, setInitialSystem] = useState(system);
+  const [systemId, setSystemId] = useState(system?.id);
   const [refreshing, setRefreshing] = useState(false);
   const [generation, setGeneration] = useState(0);
-  const panels = useQuery({ ...panelSystemsQueryOptions(), enabled: Boolean(system) });
-  const current = panels.data?.items.find((item) => item.id === system?.id);
+  const panels = useQuery({ ...panelSystemsQueryOptions(), enabled: systemId !== undefined });
+  const current = panels.data?.items.find((item) => item.id === systemId);
   useEffect(() => {
     if (
       refreshing &&
@@ -185,13 +186,13 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
       queryClient.getQueryState(panelSystemKeys.list)?.status === "success" &&
       queryClient
         .getQueryData<{ items: PanelSystem[] }>(panelSystemKeys.list)
-        ?.items.find((item) => item.id === system?.id) === current
+        ?.items.find((item) => item.id === systemId) === current
     ) {
       setInitialSystem(current);
       setGeneration((n) => n + 1);
       setRefreshing(false);
     }
-  }, [refreshing, current, queryClient, system?.id]);
+  }, [refreshing, current, queryClient, systemId]);
 
   if (refreshing) {
     return (
@@ -216,6 +217,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
       onClose={onClose}
       initialStep={step}
       onStepChange={setStep}
+      onSystemSaved={setSystemId}
       onModeChanged={() => setRefreshing(true)}
     />
   );
@@ -226,10 +228,12 @@ function PanelSystemWizardForm({
   onClose,
   initialStep,
   onStepChange,
+  onSystemSaved,
   onModeChanged,
 }: PanelSystemWizardProps & {
   initialStep: Step;
   onStepChange: (step: Step) => void;
+  onSystemSaved: (id: number) => void;
   onModeChanged: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -354,6 +358,7 @@ function PanelSystemWizardForm({
         saved = result;
       }
       setDraft(saved);
+      onSystemSaved(saved.id);
       refreshList();
       const check = checkMutation.mutateAsync(saved.id);
       setStep("check");

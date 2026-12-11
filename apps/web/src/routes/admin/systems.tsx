@@ -58,5 +58,5 @@ function PanelSystemTarget({ id, onClose }: { id: number; onClose: () => void })
       </Panel>
     );
   }
-  return <PanelSystemWizard system={panel} onClose={onClose} />;
+  return <PanelSystemWizard key={panel.id} system={panel} onClose={onClose} />;
 }

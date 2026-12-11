@@ -937,6 +937,11 @@ export function CatalogAdminListView({
         }
       />
 
+      {catalogQuery.isFetching && catalogQuery.data && !catalogQuery.isFetchingNextPage ? (
+        <p className="sm mu" role="status">
+          {t("common.loadingMore")}
+        </p>
+      ) : null}
       {catalogQuery.isError && catalogQuery.data ? (
         <LostConnectionBanner
           lastDataAt={catalogQuery.dataUpdatedAt}

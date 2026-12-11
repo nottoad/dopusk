@@ -742,6 +742,11 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
         }
       />
 
+      {activeTabQuery.isFetching && activeTabQuery.data && !activeTabQuery.isFetchingNextPage ? (
+        <p className="sm mu" role="status">
+          {t("common.loadingMore")}
+        </p>
+      ) : null}
       {activeBanner ? (
         <div>
           {activeBanner}

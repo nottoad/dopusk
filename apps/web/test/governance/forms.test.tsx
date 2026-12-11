@@ -1,4 +1,5 @@
 import {
+  createAdminCatalogItem,
   createAdminEntitlementDetail,
   createAdminSettingsResponse,
   createCatalogDetail,
@@ -241,6 +242,108 @@ it("hides the entire resource card when its public read fails after a direct mod
   fireEvent.click(retry);
   expect(await screen.findByDisplayValue("Access name")).toBeDefined();
 });
+
+it.each(
+  paths.flatMap((path) =>
+    ["direct", "pending"].flatMap((result) =>
+      [false, true].map((readFails) => ({ path, result, readFails })),
+    ),
+  ),
+)(
+  "refreshes the management list after a $result mode response at $path (read failure: $readFails)",
+  async ({ path, result, readFails }) => {
+    let detail = createAdminEntitlementDetail({
+      id: 10,
+      name: "Managed access",
+      reconcileMode: "observe",
+      effectiveMode: "observe",
+      owners: [],
+    });
+    let holdList = false;
+    let failList = false;
+    let listReads = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      ...commonHandlers(),
+      http.get("*/api/admin/catalog", async () => {
+        listReads += 1;
+        if (holdList) await gate;
+        if (failList) return HttpResponse.json({}, { status: 500 });
+        return HttpResponse.json({
+          items: [
+            createAdminCatalogItem({
+              id: 10,
+              name: detail.name,
+              reconcileMode: detail.reconcileMode,
+              effectiveMode: detail.effectiveMode,
+            }),
+          ],
+          nextCursor: null,
+        });
+      }),
+      http.get("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
+      http.patch("*/api/admin/entitlements/10", () => {
+        detail = {
+          ...detail,
+          reconcileMode: "off",
+          effectiveMode: "off",
+          revision: detail.revision + 1,
+        };
+        holdList = true;
+        failList = readFails;
+        return result === "pending"
+          ? HttpResponse.json({ status: "pending", requestId: 99 })
+          : HttpResponse.json(detail);
+      }),
+    );
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/catalog?tab=manage"] }),
+      context: { productName: "dopusk" },
+    });
+    const client = createQueryClient({ retry: false });
+    client.setQueryData(["drift", "list", {}], { items: [], nextCursor: null });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const initialRow = await screen.findByRole("row", { name: /Managed access/ });
+    expect(within(initialRow).getByText("Observe")).toBeDefined();
+    const initialReads = listReads;
+    router.history.push(path);
+    await screen.findByDisplayValue("Managed access");
+    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText(
+      result === "pending"
+        ? "Request sent for approval. The change has not been applied."
+        : "Resource saved",
+    );
+    expect(client.getQueryState(["drift", "list", {}])?.isInvalidated).toBe(true);
+    router.history.back();
+    await waitFor(() => expect(listReads).toBeGreaterThan(initialReads));
+    expect((await screen.findByRole("status")).textContent).toContain("Loading");
+    release();
+    if (readFails) {
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      failList = false;
+      fireEvent.click(retry);
+    }
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("row", { name: /Managed access/ })).getByText("Off"),
+      ).toBeDefined(),
+    );
+  },
+);
 
 it.each(paths)(
   "does not cache the direct mode response while a fresh read is pending at %s",

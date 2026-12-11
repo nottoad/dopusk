@@ -43,6 +43,7 @@ import {
   adminSettingsQueryOptions,
   adminSystemsQueryOptions,
   catalogKeys,
+  driftKeys,
   refreshSystemSnapshotMutationOptions,
   setEntitlementOwnersMutationOptions,
   systemKeys,
@@ -571,6 +572,8 @@ function ResourceEditForm({
       t("requestId" in result ? "governance.pending.submitted" : "catalogAdmin.toast.saved"),
     );
     void queryClient.invalidateQueries({ queryKey: ["governance"] });
+    void queryClient.invalidateQueries({ queryKey: catalogKeys.adminList() });
+    void queryClient.invalidateQueries({ queryKey: driftKeys.list() });
     void queryClient.resetQueries({
       queryKey: catalogKeys.adminDetail(entitlementId),
       exact: true,
