@@ -366,8 +366,11 @@ export {
   applySystemSnapshot,
   getSystemIcon,
   getSystemSnapshotMeta,
+  type IamSubjectRefusal,
+  type IamSubjectResolution,
   listAdminSystems,
   listSnapshotObjects,
+  resolveIamSubject,
   saveSystemFavicon,
 } from "./snapshot";
 export {

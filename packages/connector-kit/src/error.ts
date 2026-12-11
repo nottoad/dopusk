@@ -13,6 +13,7 @@ export const CONNECTOR_ERROR_REASONS = [
   "mail_not_configured",
   "account_ldap_blocked",
   "account_banned",
+  "yandex_mdb_connection_budget_exceeded",
   "system_unavailable",
   "unknown",
 ] as const;

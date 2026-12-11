@@ -347,6 +347,65 @@ describe("Keycloak 26.8.2 connector integration", () => {
     });
   });
 
+  it("exports the IAM subject ID only when its attribute is configured and holds exactly one value", async () => {
+    const profile = await fixture.adminApi.expectOk<UserProfileConfig>("/users/profile");
+    await fixture.adminApi.expectOk("/users/profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...profile,
+        attributes: [
+          ...(profile.attributes ?? []),
+          {
+            name: "iamSubjectId",
+            displayName: "iamSubjectId",
+            permissions: { view: ["admin"], edit: ["admin"] },
+            multivalued: true,
+          },
+        ],
+      }),
+    });
+    const single = await createTestUser(fixture, "iam-single", {
+      attributes: { iamSubjectId: ["Ab0MixedCaseSubject"] },
+    });
+    const several = await createTestUser(fixture, "iam-several", {
+      attributes: { iamSubjectId: ["FirstSubject", "SecondSubject"] },
+    });
+    const without = await createTestUser(fixture, "iam-without");
+
+    const snapshotAttrs = async (personAttributes?: { yandexIamSubjectId: string }) => {
+      const connector = createKeycloakConnector({
+        connection: {
+          baseUrl: fixture.baseUrl,
+          realm: fixture.realm,
+          clientId: fixture.serviceClient.clientId,
+          ...(personAttributes ? { personAttributes } : {}),
+        },
+        secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+      });
+      const objects = await connector.listObjects();
+      return (userId: string) => {
+        const account = objects.find((o) => o.kind === "account" && o.externalId === userId);
+        if (!account) throw new Error(`No snapshot account for user ${userId}`);
+        return account.attrs;
+      };
+    };
+
+    const configured = await snapshotAttrs({ yandexIamSubjectId: "iamSubjectId" });
+    expect(configured(single.id).yandexIamSubjectId).toBe("Ab0MixedCaseSubject");
+    expect(configured(single.id)).not.toHaveProperty("yandexIamSubjectIdAmbiguous");
+    expect(configured(several.id).yandexIamSubjectIdAmbiguous).toHaveLength(2);
+    expect(configured(several.id).yandexIamSubjectIdAmbiguous).toEqual(
+      expect.arrayContaining(["FirstSubject", "SecondSubject"]),
+    );
+    expect(configured(several.id)).not.toHaveProperty("yandexIamSubjectId");
+    expect(configured(without.id)).not.toHaveProperty("yandexIamSubjectId");
+    expect(configured(without.id)).not.toHaveProperty("yandexIamSubjectIdAmbiguous");
+
+    const unconfigured = await snapshotAttrs();
+    expect(unconfigured(single.id)).not.toHaveProperty("yandexIamSubjectId");
+    expect(unconfigured(several.id)).not.toHaveProperty("yandexIamSubjectIdAmbiguous");
+  });
+
   it("marks composite roles that contain a forbidden role as forbidden, directly or nested, and keeps benign composites", async () => {
     const [managementClient] = await fixture.adminApi.expectOk<ClientRep[]>(
       "/clients?clientId=realm-management",

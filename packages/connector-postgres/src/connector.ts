@@ -311,6 +311,7 @@ function createPool(
   } else if (config.auth?.provider === "yandex_mdb") {
     yandexMdbClient = createYandexMdbClient({
       clusterId: config.auth.clusterId,
+      connLimit: config.auth.connLimit,
       saKeyJson: secrets.yandexSaKeyJsonEnv,
       iamEndpoint: config.auth.iamEndpoint,
       mdbEndpoint: config.auth.mdbEndpoint,
