@@ -1194,6 +1194,27 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         .executeTakeFirstOrThrow();
       expect(JSON.parse((await card(Number(ordinary.id))).raw)).not.toHaveProperty("offboarding");
 
+      // A refusal that stored another detail is not explained by the endpoint's mode.
+      const storeRefusal = (detail?: string) =>
+        db
+          .updateTable("outbox_task")
+          .set({
+            result: {
+              kind: "permanent",
+              code: "system_denied",
+              ...(detail ? { connectorDetail: detail } : {}),
+            },
+          })
+          .where("operation", "=", "sync_grant")
+          .where("grant_id", "=", stuck)
+          .execute();
+      await storeRefusal("other_refusal");
+      const other = (await card(requestId)).detail.offboarding;
+      expect(other?.grants.find((g) => g.grantId === Number(stuck))).not.toHaveProperty(
+        "errorDetail",
+      );
+      await storeRefusal();
+
       // An offboarding with an unfinished revocation stays out of the archive.
       const archive = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {
         comment: "Hide it",
@@ -1384,6 +1405,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       // And once a newer offboarding exists, the old request retries nothing.
       clock.advanceBy(MINUTE);
       await offboard(personId);
+      await finishDisable(personId, glSystemId, "system_unavailable");
       const superseded = await writes();
       const old = await retry(requestId);
       expect(old.status).toBe(409);
