@@ -1,8 +1,10 @@
 import type {
+  GrantStatus,
   MeResponse,
-  OffboardingProgress,
   OffboardOwnershipTransfer,
+  OutboxStatus,
   PersonCard,
+  RequestStatus,
   SystemSummaryRef,
 } from "@dopusk/contract";
 
@@ -13,11 +15,19 @@ export interface OffboardingSummary {
   failedGrantsCount: number;
   failedCount: number;
   inProgressCount: number;
+  unknownCount: number;
+  remainingCount: number;
   isInProgress: boolean;
   isCompleted: boolean;
 }
 
-export function summarizeOffboarding(offboarding: OffboardingProgress): OffboardingSummary {
+export interface SummarizableOffboarding {
+  status: RequestStatus;
+  accounts: readonly { status: OutboxStatus }[];
+  grants: readonly { status: GrantStatus | "unknown" }[];
+}
+
+export function summarizeOffboarding(offboarding: SummarizableOffboarding): OffboardingSummary {
   const doneAccounts = offboarding.accounts.filter((a) => a.status === "done").length;
   const doneGrants = offboarding.grants.filter((g) => g.status === "revoked").length;
   const failedAccountsCount = offboarding.accounts.filter((a) => a.status === "failed").length;
@@ -26,11 +36,13 @@ export function summarizeOffboarding(offboarding: OffboardingProgress): Offboard
   const activeGrants = offboarding.grants.filter(
     (g) => g.status === "revoking" || g.status === "pending" || g.status === "active",
   ).length;
+  const unknownCount = offboarding.grants.filter((g) => g.status === "unknown").length;
 
   const totalSteps = offboarding.accounts.length + offboarding.grants.length;
   const doneSteps = doneAccounts + doneGrants;
   const failedCount = failedAccountsCount + failedGrantsCount;
   const inProgressCount = queuedAccounts + activeGrants;
+  const remainingCount = failedCount + inProgressCount;
   const isInProgress =
     inProgressCount > 0 || offboarding.status === "in_progress" || offboarding.status === "pending";
   const isCompleted = !isInProgress && failedCount === 0 && offboarding.status === "completed";
@@ -42,6 +54,8 @@ export function summarizeOffboarding(offboarding: OffboardingProgress): Offboard
     failedGrantsCount,
     failedCount,
     inProgressCount,
+    unknownCount,
+    remainingCount,
     isInProgress,
     isCompleted,
   };

@@ -107,6 +107,7 @@ Open a request (`/requests/:id`) to see item-by-item progress: submitted -> awai
 - While no decision has been made on the request, the requester can click **Cancel request** (or **Cancel item** on a single undecided item).
 - If someone else requested access for you, only the requester can cancel the pending request; once granted, you can return it via **Give up access** in **My access**.
 - On a rejected item, click **Request again** to reopen the cart with that item.
+- For an offboarding request, non-administrators see the overall status (**Offboarding in progress**, **All access removed**, or **Action needed** with **Requires administrator action**), without per-system account or access details.
 
 ![Request detail and progress](screens/en/light/07-request-detail.png)
 

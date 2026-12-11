@@ -1,4 +1,9 @@
-import type { ConnectorErrorReason, RequestDetail, RequestItemDetail } from "@dopusk/contract";
+import type {
+  ConnectorErrorReason,
+  ReconcileMode,
+  RequestDetail,
+  RequestItemDetail,
+} from "@dopusk/contract";
 import { formatDateTime, getReasonText } from "@dopusk/i18n";
 import {
   ActivityLog,
@@ -25,24 +30,30 @@ import {
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
+import { useApplyWait } from "../../lib/useApplyWait";
 import {
+  adminSystemsQueryOptions,
   archiveRequestMutationOptions,
   cancelRequestItemMutationOptions,
   cancelRequestMutationOptions,
   canRequestForOthers,
   closeGrantMutationOptions,
   decideRequestItemMutationOptions,
+  grantKeys,
   meQueryOptions,
+  peopleKeys,
   requestDetailQueryOptions,
   requestKeys,
   retryGrantMutationOptions,
+  retryRequestOffboardingMutationOptions,
   useEffectiveSettings,
 } from "../../services";
 import { type EntityLinkViewer, linkInText, PersonLink, ResourceLink } from "../links";
+import { summarizeOffboarding } from "../offboarding";
 import {
   getOnboardingBeneficiaryStatusBadge,
   getOnboardingPageLead,
@@ -53,6 +64,11 @@ import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { useJobPoll } from "../tasks/useJobPoll";
 import { ItemStageTimeline } from "./ItemStageTimeline";
 import { buildItemStages } from "./itemStages";
+import {
+  getOffboardingPageSummary,
+  OffboardingNowContent,
+  OffboardingRequestSteps,
+} from "./OffboardingRequestSection";
 import {
   ApproveItemsDialog,
   ArchiveRequestDialog,
@@ -196,6 +212,20 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
 
   const meQuery = useQuery(meQueryOptions());
   const settingsQuery = useEffectiveSettings();
+  const [retryOffboardingWaiting, setRetryOffboardingWaiting] = useState(false);
+  const [retryOffboardingError, setRetryOffboardingError] = useState<string | undefined>();
+
+  const offboardingWaitInterval = useApplyWait<RequestDetail>({
+    key: requestId,
+    isPending: (data) => {
+      if (data?.kind !== "offboarding") return false;
+      if (retryOffboardingWaiting) return true;
+      if (data.offboarding) {
+        return summarizeOffboarding({ ...data.offboarding, status: data.status }).isInProgress;
+      }
+      return data.status === "in_progress" || data.status === "pending";
+    },
+  });
 
   const detailQuery = useQuery({
     ...requestDetailQueryOptions(requestId),
@@ -203,6 +233,9 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
     refetchInterval: (q) => {
       const data = q.state.data;
       if (!data) return false;
+      if (data.kind === "offboarding") {
+        return offboardingWaitInterval(q);
+      }
       const hasUnfinishedItem = data.items.some(
         (item) => item.status === "pending" || item.status === "approved",
       );
@@ -219,6 +252,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const decideMutation = useMutation(decideRequestItemMutationOptions());
   const retryGrantMutation = useMutation(retryGrantMutationOptions());
   const closeGrantMutation = useMutation(closeGrantMutationOptions());
+  const retryOffboardingMutation = useMutation(retryRequestOffboardingMutationOptions());
 
   const [cancelRequestOpen, setCancelRequestOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -248,9 +282,67 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const linkViewer = { me, settings: effectiveSettings };
   const detail = detailQuery.data;
 
+  const adminSystemsQuery = useQuery({
+    ...adminSystemsQueryOptions(),
+    enabled: isAdmin && detail?.kind === "offboarding",
+  });
+  const systemCeilings = useMemo(() => {
+    const map = new Map<string, ReconcileMode>();
+    for (const sys of adminSystemsQuery.data?.items ?? []) {
+      map.set(sys.code, sys.effectiveCeiling);
+    }
+    return map;
+  }, [adminSystemsQuery.data]);
+
+  const prevOffboardingStatusRef = useRef<RequestDetail["status"] | undefined>(undefined);
+  useEffect(() => {
+    if (detail?.kind !== "offboarding") {
+      prevOffboardingStatusRef.current = undefined;
+      return;
+    }
+    const prev = prevOffboardingStatusRef.current;
+    prevOffboardingStatusRef.current = detail.status;
+    if (
+      (prev === "in_progress" || prev === "pending") &&
+      (detail.status === "completed" || detail.status === "failed")
+    ) {
+      void queryClient.invalidateQueries({ queryKey: requestKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: peopleKeys.all });
+      void queryClient.invalidateQueries({ queryKey: grantKeys.all });
+    }
+  }, [detail, queryClient]);
+
   const invalidateRequestQueries = () => {
     void queryClient.invalidateQueries({ queryKey: requestKeys.detail(requestId) });
     void queryClient.invalidateQueries({ queryKey: requestKeys.all });
+  };
+
+  const handleRetryOffboarding = () => {
+    if (detail?.kind !== "offboarding") return;
+    setRetryOffboardingError(undefined);
+    retryOffboardingMutation.mutate(requestId, {
+      onSuccess: async (res) => {
+        setRetryOffboardingWaiting(true);
+        toast.showSuccess(t("offboarding.toastRetryStarted", { count: res.tasks.length }));
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: requestKeys.detail(requestId) }),
+          queryClient.invalidateQueries({ queryKey: ["requests", "list"] }),
+          queryClient.invalidateQueries({ queryKey: peopleKeys.all }),
+          queryClient.invalidateQueries({ queryKey: grantKeys.all }),
+        ]);
+        setRetryOffboardingWaiting(false);
+      },
+      onError: (err) => {
+        setRetryOffboardingWaiting(false);
+        const display = getErrorDisplay(err, locale);
+        if (err instanceof ApiError && err.is("conflict")) {
+          toast.showConflict(display.description);
+        } else {
+          setRetryOffboardingError(display.description);
+        }
+        invalidateRequestQueries();
+      },
+    });
   };
 
   const clearItemActionError = (itemId: number) => {
@@ -849,21 +941,25 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
           </>
         }
         summary={
-          detailQuery.isError || detail.items.length === 0
+          detailQuery.isError
             ? { state: "unavailable", label: summaryLabel }
-            : {
-                state: "ready",
-                label: summaryLabel,
-                figure: grantedCount,
-                unit: formatSummaryGrantedUnit(grantedCount, detail.items.length, locale, t),
-                tone:
-                  (failedCount > 0 || detail.accountStep?.status === "failed") && isAdmin
-                    ? "err"
-                    : needsDecisionCount > 0
-                      ? "now"
-                      : "default",
-                segments: summarySegments,
-              }
+            : detail.kind === "offboarding"
+              ? getOffboardingPageSummary(detail, isAdmin, summaryLabel, t)
+              : detail.items.length === 0
+                ? { state: "unavailable", label: summaryLabel }
+                : {
+                    state: "ready",
+                    label: summaryLabel,
+                    figure: grantedCount,
+                    unit: formatSummaryGrantedUnit(grantedCount, detail.items.length, locale, t),
+                    tone:
+                      (failedCount > 0 || detail.accountStep?.status === "failed") && isAdmin
+                        ? "err"
+                        : needsDecisionCount > 0
+                          ? "now"
+                          : "default",
+                    segments: summarySegments,
+                  }
         }
         actions={
           showHeaderActions ? (
@@ -921,343 +1017,218 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
               }
             />
             <PanelBody>
-              <OnboardingNowAccountRow
-                detail={detail}
-                isAdmin={isAdmin}
-                isRequester={isRequester}
-                onUpdated={invalidateRequestQueries}
-              />
-
-              {nowItems.length === 0 ? (
-                detail.kind === "onboarding" &&
-                (detail.accountStep?.status === "creating" ||
-                  detail.accountStep?.status === "failed") ? null : (
-                  <div className="li">
-                    <StatusBadge
-                      label={
-                        grantedCount === detail.items.length && detail.items.length > 0
-                          ? formatAllGrantedLabel(detail.items.length, locale, t)
-                          : t("requests.nowClosed", {
-                              date: formatDateTime(detail.closedAt ?? detail.createdAt, locale),
-                            })
-                      }
-                      tone="default"
-                      shape={grantedCount === detail.items.length ? "check" : "circle"}
-                    />
-                  </div>
-                )
+              {detail.kind === "offboarding" ? (
+                <OffboardingNowContent
+                  detail={detail}
+                  isAdmin={isAdmin}
+                  retryBusy={retryOffboardingMutation.isPending}
+                  retryWaiting={retryOffboardingWaiting}
+                  retryError={retryOffboardingError}
+                  onRetry={handleRetryOffboarding}
+                />
               ) : (
-                nowItems.map((item) => {
-                  if (item.status === "failed") {
-                    const reason = getFailedReasonFromItem(item);
-                    const detailReason = getConnectorReasonDetail(reason, locale, isAdmin);
-                    const failedStep = [...item.timeline]
-                      .reverse()
-                      .find((step) => step.stage === "failed");
-                    const failedAttempts =
-                      failedStep?.attempts && failedStep.attempts > 0
-                        ? formatAttemptsCount(failedStep.attempts, locale, t)
-                        : undefined;
-                    const inlineError =
-                      itemActionErrors[item.id] ??
-                      (item.grantId ? grantTaskErrors[item.grantId] : undefined);
+                <>
+                  <OnboardingNowAccountRow
+                    detail={detail}
+                    isAdmin={isAdmin}
+                    isRequester={isRequester}
+                    onUpdated={invalidateRequestQueries}
+                  />
 
-                    return (
-                      <div key={`now-${item.id}`} className="li flex-wrap">
-                        <SystemMark
-                          name={item.entitlement.system.name}
-                          code={item.entitlement.system.code}
-                          mark={item.entitlement.system.mark}
-                          iconAt={item.entitlement.system.iconAt}
-                          size={32}
+                  {nowItems.length === 0 ? (
+                    detail.kind === "onboarding" &&
+                    (detail.accountStep?.status === "creating" ||
+                      detail.accountStep?.status === "failed") ? null : (
+                      <div className="li">
+                        <StatusBadge
+                          label={
+                            grantedCount === detail.items.length && detail.items.length > 0
+                              ? formatAllGrantedLabel(detail.items.length, locale, t)
+                              : t("requests.nowClosed", {
+                                  date: formatDateTime(detail.closedAt ?? detail.createdAt, locale),
+                                })
+                          }
+                          tone="default"
+                          shape={grantedCount === detail.items.length ? "check" : "circle"}
                         />
-                        <div className="col flex-1 min-w-0 gap-ui-4">
-                          <div className="row gap-ui-8 flex-wrap">
-                            <span className="b">
-                              {linkInText(
-                                t("requests.nowNotGranted"),
-                                "resource",
-                                <ResourceLink
-                                  resource={item.entitlement}
-                                  viewer={linkViewer}
-                                  variant="inline"
-                                />,
+                      </div>
+                    )
+                  ) : (
+                    nowItems.map((item) => {
+                      if (item.status === "failed") {
+                        const reason = getFailedReasonFromItem(item);
+                        const detailReason = getConnectorReasonDetail(reason, locale, isAdmin);
+                        const failedStep = [...item.timeline]
+                          .reverse()
+                          .find((step) => step.stage === "failed");
+                        const failedAttempts =
+                          failedStep?.attempts && failedStep.attempts > 0
+                            ? formatAttemptsCount(failedStep.attempts, locale, t)
+                            : undefined;
+                        const inlineError =
+                          itemActionErrors[item.id] ??
+                          (item.grantId ? grantTaskErrors[item.grantId] : undefined);
+
+                        return (
+                          <div key={`now-${item.id}`} className="li flex-wrap">
+                            <SystemMark
+                              name={item.entitlement.system.name}
+                              code={item.entitlement.system.code}
+                              mark={item.entitlement.system.mark}
+                              iconAt={item.entitlement.system.iconAt}
+                              size={32}
+                            />
+                            <div className="col flex-1 min-w-0 gap-ui-4">
+                              <div className="row gap-ui-8 flex-wrap">
+                                <span className="b">
+                                  {linkInText(
+                                    t("requests.nowNotGranted"),
+                                    "resource",
+                                    <ResourceLink
+                                      resource={item.entitlement}
+                                      viewer={linkViewer}
+                                      variant="inline"
+                                    />,
+                                  )}
+                                </span>
+                                <Tag tone="err">{t("status.notGranted")}</Tag>
+                              </div>
+                              {isAdmin ? (
+                                <div className="col gap-ui-4">
+                                  <span className="sm mu">
+                                    {[detailReason.short, failedAttempts]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </span>
+                                  <AdminFailureGuidance
+                                    reason={reason}
+                                    actionText={detailReason.action}
+                                  />
+                                </div>
+                              ) : (
+                                <span className="sm mu">
+                                  {t("requests.nowNotGrantedEmployee", {
+                                    reason: detailReason.short,
+                                  })}
+                                </span>
+                              )}
+                              {inlineError ? (
+                                <span className="sm hint err-tx" role="alert">
+                                  {inlineError}
+                                </span>
+                              ) : null}
+                            </div>
+                            {renderGrantActions(
+                              item,
+                              needsDecisionCount <= 1 && item.id === primaryNowItemId,
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (item.status === "approved") {
+                        const provisioningStep = [...item.timeline]
+                          .reverse()
+                          .find((step) => step.stage === "provisioning");
+                        const retrySummary = [
+                          provisioningStep?.attempts && provisioningStep.attempts > 0
+                            ? t("requests.grantAttempt", { count: provisioningStep.attempts })
+                            : "",
+                          provisioningStep?.reason
+                            ? getReasonText(locale, "connector", provisioningStep.reason)
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <div key={`now-${item.id}`} className="li flex-wrap">
+                            <SystemMark
+                              name={item.entitlement.system.name}
+                              code={item.entitlement.system.code}
+                              mark={item.entitlement.system.mark}
+                              iconAt={item.entitlement.system.iconAt}
+                              size={32}
+                            />
+                            <div className="col flex-1 min-w-0 gap-ui-4">
+                              <span className="b">
+                                {linkInText(
+                                  t("requests.nowIsGranting", {
+                                    system: item.entitlement.system.name,
+                                  }),
+                                  "resource",
+                                  <ResourceLink
+                                    resource={item.entitlement}
+                                    viewer={linkViewer}
+                                    variant="inline"
+                                  />,
+                                )}
+                              </span>
+                              <span className="sm mu">
+                                {retrySummary || t("requests.nowGrantingHint")}
+                              </span>
+                            </div>
+                            <StatusBadge label={t("status.granting")} tone="now" shape="progress" />
+                          </div>
+                        );
+                      }
+
+                      const approverPeople = item.currentApprovers?.people ?? [];
+                      const approvedCount = item.decisions.filter(
+                        (d) => d.decision === "approved",
+                      ).length;
+                      const pendingStep =
+                        item.currentStep ?? Math.min(item.stepsTotal, approvedCount + 1);
+                      const pendingEscalation = getApproversEscalation(item.currentApprovers);
+                      const inlineError = itemActionErrors[item.id];
+
+                      return (
+                        <div key={`now-${item.id}`} className="li flex-wrap">
+                          {approverPeople.length === 0 ? (
+                            <span className="av sunk" aria-hidden="true">
+                              {item.currentApprovers?.kind === "admins" ? (
+                                <UserCogIcon size={16} />
+                              ) : (
+                                <UsersIcon size={16} />
                               )}
                             </span>
-                            <Tag tone="err">{t("status.notGranted")}</Tag>
-                          </div>
-                          {isAdmin ? (
-                            <div className="col gap-ui-4">
-                              <span className="sm mu">
-                                {[detailReason.short, failedAttempts].filter(Boolean).join(" · ")}
+                          ) : null}
+                          <div className="col flex-1 min-w-0 gap-ui-4">
+                            <div className="row gap-ui-8 flex-wrap">
+                              <span className="b">
+                                {linkInText(
+                                  t("requests.nowAwaitsDecision"),
+                                  "resource",
+                                  <ResourceLink
+                                    resource={item.entitlement}
+                                    viewer={linkViewer}
+                                    variant="inline"
+                                  />,
+                                )}
                               </span>
-                              <AdminFailureGuidance
-                                reason={reason}
-                                actionText={detailReason.action}
-                              />
+                              {item.canDecide ? (
+                                <Tag tone="now">{t("common.needsYourDecision")}</Tag>
+                              ) : null}
                             </div>
-                          ) : (
                             <span className="sm mu">
-                              {t("requests.nowNotGrantedEmployee", { reason: detailReason.short })}
+                              {t("requests.nowStepOf", {
+                                step: pendingStep,
+                                total: item.stepsTotal,
+                              })}{" "}
+                              · <CurrentApprovers item={item} viewer={linkViewer} />
                             </span>
-                          )}
-                          {inlineError ? (
-                            <span className="sm hint err-tx" role="alert">
-                              {inlineError}
-                            </span>
-                          ) : null}
-                        </div>
-                        {renderGrantActions(
-                          item,
-                          needsDecisionCount <= 1 && item.id === primaryNowItemId,
-                        )}
-                      </div>
-                    );
-                  }
-
-                  if (item.status === "approved") {
-                    const provisioningStep = [...item.timeline]
-                      .reverse()
-                      .find((step) => step.stage === "provisioning");
-                    const retrySummary = [
-                      provisioningStep?.attempts && provisioningStep.attempts > 0
-                        ? t("requests.grantAttempt", { count: provisioningStep.attempts })
-                        : "",
-                      provisioningStep?.reason
-                        ? getReasonText(locale, "connector", provisioningStep.reason)
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <div key={`now-${item.id}`} className="li flex-wrap">
-                        <SystemMark
-                          name={item.entitlement.system.name}
-                          code={item.entitlement.system.code}
-                          mark={item.entitlement.system.mark}
-                          iconAt={item.entitlement.system.iconAt}
-                          size={32}
-                        />
-                        <div className="col flex-1 min-w-0 gap-ui-4">
-                          <span className="b">
-                            {linkInText(
-                              t("requests.nowIsGranting", { system: item.entitlement.system.name }),
-                              "resource",
-                              <ResourceLink
-                                resource={item.entitlement}
-                                viewer={linkViewer}
-                                variant="inline"
-                              />,
-                            )}
-                          </span>
-                          <span className="sm mu">
-                            {retrySummary || t("requests.nowGrantingHint")}
-                          </span>
-                        </div>
-                        <StatusBadge label={t("status.granting")} tone="now" shape="progress" />
-                      </div>
-                    );
-                  }
-
-                  const approverPeople = item.currentApprovers?.people ?? [];
-                  const approvedCount = item.decisions.filter(
-                    (d) => d.decision === "approved",
-                  ).length;
-                  const pendingStep =
-                    item.currentStep ?? Math.min(item.stepsTotal, approvedCount + 1);
-                  const pendingEscalation = getApproversEscalation(item.currentApprovers);
-                  const inlineError = itemActionErrors[item.id];
-
-                  return (
-                    <div key={`now-${item.id}`} className="li flex-wrap">
-                      {approverPeople.length === 0 ? (
-                        <span className="av sunk" aria-hidden="true">
-                          {item.currentApprovers?.kind === "admins" ? (
-                            <UserCogIcon size={16} />
-                          ) : (
-                            <UsersIcon size={16} />
-                          )}
-                        </span>
-                      ) : null}
-                      <div className="col flex-1 min-w-0 gap-ui-4">
-                        <div className="row gap-ui-8 flex-wrap">
-                          <span className="b">
-                            {linkInText(
-                              t("requests.nowAwaitsDecision"),
-                              "resource",
-                              <ResourceLink
-                                resource={item.entitlement}
-                                viewer={linkViewer}
-                                variant="inline"
-                              />,
-                            )}
-                          </span>
+                            {pendingEscalation === "no_other_owner" ? (
+                              <span className="sm mu">
+                                {t("requests.nowEscalatedNoOtherOwner")}
+                              </span>
+                            ) : null}
+                            {inlineError ? (
+                              <span className="sm hint err-tx" role="alert">
+                                {inlineError}
+                              </span>
+                            ) : null}
+                          </div>
                           {item.canDecide ? (
-                            <Tag tone="now">{t("common.needsYourDecision")}</Tag>
-                          ) : null}
-                        </div>
-                        <span className="sm mu">
-                          {t("requests.nowStepOf", {
-                            step: pendingStep,
-                            total: item.stepsTotal,
-                          })}{" "}
-                          · <CurrentApprovers item={item} viewer={linkViewer} />
-                        </span>
-                        {pendingEscalation === "no_other_owner" ? (
-                          <span className="sm mu">{t("requests.nowEscalatedNoOtherOwner")}</span>
-                        ) : null}
-                        {inlineError ? (
-                          <span className="sm hint err-tx" role="alert">
-                            {inlineError}
-                          </span>
-                        ) : null}
-                      </div>
-                      {item.canDecide ? (
-                        <div className="acts">
-                          <Button
-                            variant="tertiary"
-                            size="sm"
-                            disabled={approving}
-                            onClick={() => {
-                              setRejectError(undefined);
-                              setRejectTarget(item);
-                            }}
-                          >
-                            {t("common.reject")}
-                          </Button>
-                          <Button
-                            variant={
-                              needsDecisionCount === 1 && item.id === primaryNowItemId
-                                ? "primary"
-                                : "secondary"
-                            }
-                            size="sm"
-                            disabled={approving}
-                            onClick={() => setApprovalTargets([item])}
-                          >
-                            {t("common.approve")}
-                          </Button>
-                        </div>
-                      ) : item.canCancel ? (
-                        <div className="acts">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => {
-                              setCancelItemError(undefined);
-                              setCancelItemTarget(item);
-                            }}
-                          >
-                            {t("requests.cancelItem")}
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })
-              )}
-            </PanelBody>
-          </Panel>
-
-          <OnboardingStepsPanel
-            detail={detail}
-            isAdmin={isAdmin}
-            onUpdated={invalidateRequestQueries}
-          />
-
-          <Panel>
-            <PanelHeader title={t("requests.itemsTitle")} subtitle={t("requests.itemsSubtitle")} />
-            <PanelBody>
-              {detail.items.map((item, idx) => {
-                const progress = buildItemStages(
-                  item,
-                  detail,
-                  locale,
-                  t,
-                  isRecipient ? "myAccess" : "person",
-                );
-                const badge = getItemStatusBadgeProps(item, t);
-                const isExpanded =
-                  expandedOverrides[item.id] ??
-                  (item.status === "failed" || detail.items.length === 1);
-                const timelineId = `request-item-${item.id}-timeline`;
-                const failedReason =
-                  item.status === "failed" ? getFailedReasonFromItem(item) : undefined;
-                const inlineItemError = itemActionErrors[item.id];
-                const applied = item.timeline.find((step) => step.stage === "provisioned");
-                const levelLabel = formatRequestItemLevel(
-                  { ...item, currentLevel: applied?.previousLevel ?? item.currentLevel },
-                  t,
-                );
-
-                return (
-                  <div key={item.id} className={idx === 0 ? undefined : "border-t border-line"}>
-                    <div className="li request-item-head">
-                      <SystemMark
-                        name={item.entitlement.system.name}
-                        code={item.entitlement.system.code}
-                        mark={item.entitlement.system.mark}
-                        iconAt={item.entitlement.system.iconAt}
-                        size={32}
-                      />
-
-                      <div className="col flex-1 min-w-0 gap-ui-4">
-                        <div className="row gap-ui-8 flex-wrap">
-                          <ResourceLink
-                            resource={item.entitlement}
-                            viewer={linkViewer}
-                            variant="cell"
-                            className="b"
-                          />
-                          {item.entitlement.approvalClass === "privileged" ? (
-                            <Tag>{t("common.privileged")}</Tag>
-                          ) : null}
-                          {item.kind === "extension" ? (
-                            <Tag>{t("requests.typeExtension")}</Tag>
-                          ) : null}
-                          {item.kind === "level" ? (
-                            <Tag>{t("requests.typeLevelChange")}</Tag>
-                          ) : null}
-                        </div>
-
-                        <div className="request-item-meta sm mu">
-                          <span>{item.entitlement.system.name}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="mono">{item.entitlement.code}</span>
-                          {levelLabel ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{levelLabel}</span>
-                            </>
-                          ) : null}
-                        </div>
-                        <div
-                          className={
-                            item.status === "failed" || item.status === "rejected"
-                              ? "sm text-err"
-                              : "sm"
-                          }
-                        >
-                          {progress.summary}
-                        </div>
-
-                        {inlineItemError ? (
-                          <span className="sm hint err-tx" role="alert">
-                            {inlineItemError}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div className="request-item-controls">
-                        <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
-                        <MiniProgress
-                          states={progress.miniStates}
-                          ariaLabel={t("requests.stagesSummary", { stage: progress.stageNumber })}
-                        />
-
-                        <div className="acts">
-                          {item.canDecide ? (
-                            <>
+                            <div className="acts">
                               <Button
                                 variant="tertiary"
                                 size="sm"
@@ -1270,101 +1241,261 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                                 {t("common.reject")}
                               </Button>
                               <Button
-                                variant="secondary"
+                                variant={
+                                  needsDecisionCount === 1 && item.id === primaryNowItemId
+                                    ? "primary"
+                                    : "secondary"
+                                }
                                 size="sm"
                                 disabled={approving}
                                 onClick={() => setApprovalTargets([item])}
                               >
                                 {t("common.approve")}
                               </Button>
-                            </>
-                          ) : null}
-
-                          {item.canCancel ? (
-                            <PopoverMenu
-                              trigger={<MoreHorizontalIcon />}
-                              triggerLabel={t("common.moreActions")}
-                              triggerClassName="btn t i"
-                              items={[
-                                {
-                                  id: `cancel-item-${item.id}`,
-                                  label: t("requests.cancelItem"),
-                                  danger: true,
-                                  onSelect: () => {
-                                    setCancelItemError(undefined);
-                                    setCancelItemTarget(item);
-                                  },
-                                },
-                              ]}
-                            />
-                          ) : null}
-
-                          <Button
-                            variant="tertiary"
-                            size="sm"
-                            iconOnly
-                            aria-expanded={isExpanded}
-                            aria-controls={isExpanded ? timelineId : undefined}
-                            aria-label={
-                              isExpanded
-                                ? t("requests.collapseItem", { resource: item.entitlement.name })
-                                : t("requests.expandItem", { resource: item.entitlement.name })
-                            }
-                            onClick={() =>
-                              setExpandedOverrides((prev) => ({
-                                ...prev,
-                                [item.id]: !isExpanded,
-                              }))
-                            }
-                          >
-                            <ChevronDownIcon />
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {isExpanded ? (
-                      <ItemStageTimeline
-                        id={timelineId}
-                        stages={progress.stages}
-                        accessLink={
-                          isRecipient ? (
-                            <Link to="/access">{t("requests.openInMyAccess")}</Link>
-                          ) : (
-                            <Link to="/people/$id" params={{ id: String(detail.beneficiary.id) }}>
-                              {t("requests.openInPerson")}
-                            </Link>
-                          )
-                        }
-                        rejectedAction={
-                          isReadOnlyViewer || item.kind === "level" ? undefined : (
-                            <CatalogCartLink itemIds={String(item.entitlement.id)}>
-                              {t("requests.requestAgainItem")}
-                            </CatalogCartLink>
-                          )
-                        }
-                        failureAction={
-                          failedReason && isAdmin ? (
-                            <div className="col gap-2">
-                              <AdminFailureGuidance
-                                reason={failedReason}
-                                actionText={
-                                  getConnectorReasonDetail(failedReason, locale, true).action
-                                }
-                              />
-                              {renderGrantActions(item, false)}
                             </div>
-                          ) : (
-                            <span className="mu">{t("requests.failureNext")}</span>
-                          )
-                        }
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
+                          ) : item.canCancel ? (
+                            <div className="acts">
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                onClick={() => {
+                                  setCancelItemError(undefined);
+                                  setCancelItemTarget(item);
+                                }}
+                              >
+                                {t("requests.cancelItem")}
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </>
+              )}
             </PanelBody>
           </Panel>
+
+          <OnboardingStepsPanel
+            detail={detail}
+            isAdmin={isAdmin}
+            onUpdated={invalidateRequestQueries}
+          />
+
+          {detail.kind === "offboarding" ? (
+            <OffboardingRequestSteps
+              detail={detail}
+              isAdmin={isAdmin}
+              retryBusy={retryOffboardingMutation.isPending}
+              retryWaiting={retryOffboardingWaiting}
+              onRetry={handleRetryOffboarding}
+              systemCeilings={systemCeilings}
+            />
+          ) : (
+            <Panel>
+              <PanelHeader
+                title={t("requests.itemsTitle")}
+                subtitle={t("requests.itemsSubtitle")}
+              />
+              <PanelBody>
+                {detail.items.map((item, idx) => {
+                  const progress = buildItemStages(
+                    item,
+                    detail,
+                    locale,
+                    t,
+                    isRecipient ? "myAccess" : "person",
+                  );
+                  const badge = getItemStatusBadgeProps(item, t);
+                  const isExpanded =
+                    expandedOverrides[item.id] ??
+                    (item.status === "failed" || detail.items.length === 1);
+                  const timelineId = `request-item-${item.id}-timeline`;
+                  const failedReason =
+                    item.status === "failed" ? getFailedReasonFromItem(item) : undefined;
+                  const inlineItemError = itemActionErrors[item.id];
+                  const applied = item.timeline.find((step) => step.stage === "provisioned");
+                  const levelLabel = formatRequestItemLevel(
+                    { ...item, currentLevel: applied?.previousLevel ?? item.currentLevel },
+                    t,
+                  );
+
+                  return (
+                    <div key={item.id} className={idx === 0 ? undefined : "border-t border-line"}>
+                      <div className="li request-item-head">
+                        <SystemMark
+                          name={item.entitlement.system.name}
+                          code={item.entitlement.system.code}
+                          mark={item.entitlement.system.mark}
+                          iconAt={item.entitlement.system.iconAt}
+                          size={32}
+                        />
+
+                        <div className="col flex-1 min-w-0 gap-ui-4">
+                          <div className="row gap-ui-8 flex-wrap">
+                            <ResourceLink
+                              resource={item.entitlement}
+                              viewer={linkViewer}
+                              variant="cell"
+                              className="b"
+                            />
+                            {item.entitlement.approvalClass === "privileged" ? (
+                              <Tag>{t("common.privileged")}</Tag>
+                            ) : null}
+                            {item.kind === "extension" ? (
+                              <Tag>{t("requests.typeExtension")}</Tag>
+                            ) : null}
+                            {item.kind === "level" ? (
+                              <Tag>{t("requests.typeLevelChange")}</Tag>
+                            ) : null}
+                          </div>
+
+                          <div className="request-item-meta sm mu">
+                            <span>{item.entitlement.system.name}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="mono">{item.entitlement.code}</span>
+                            {levelLabel ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{levelLabel}</span>
+                              </>
+                            ) : null}
+                          </div>
+                          <div
+                            className={
+                              item.status === "failed" || item.status === "rejected"
+                                ? "sm text-err"
+                                : "sm"
+                            }
+                          >
+                            {progress.summary}
+                          </div>
+
+                          {inlineItemError ? (
+                            <span className="sm hint err-tx" role="alert">
+                              {inlineItemError}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="request-item-controls">
+                          <StatusBadge label={badge.label} tone={badge.tone} shape={badge.shape} />
+                          <MiniProgress
+                            states={progress.miniStates}
+                            ariaLabel={t("requests.stagesSummary", { stage: progress.stageNumber })}
+                          />
+
+                          <div className="acts">
+                            {item.canDecide ? (
+                              <>
+                                <Button
+                                  variant="tertiary"
+                                  size="sm"
+                                  disabled={approving}
+                                  onClick={() => {
+                                    setRejectError(undefined);
+                                    setRejectTarget(item);
+                                  }}
+                                >
+                                  {t("common.reject")}
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={approving}
+                                  onClick={() => setApprovalTargets([item])}
+                                >
+                                  {t("common.approve")}
+                                </Button>
+                              </>
+                            ) : null}
+
+                            {item.canCancel ? (
+                              <PopoverMenu
+                                trigger={<MoreHorizontalIcon />}
+                                triggerLabel={t("common.moreActions")}
+                                triggerClassName="btn t i"
+                                items={[
+                                  {
+                                    id: `cancel-item-${item.id}`,
+                                    label: t("requests.cancelItem"),
+                                    danger: true,
+                                    onSelect: () => {
+                                      setCancelItemError(undefined);
+                                      setCancelItemTarget(item);
+                                    },
+                                  },
+                                ]}
+                              />
+                            ) : null}
+
+                            <Button
+                              variant="tertiary"
+                              size="sm"
+                              iconOnly
+                              aria-expanded={isExpanded}
+                              aria-controls={isExpanded ? timelineId : undefined}
+                              aria-label={
+                                isExpanded
+                                  ? t("requests.collapseItem", { resource: item.entitlement.name })
+                                  : t("requests.expandItem", { resource: item.entitlement.name })
+                              }
+                              onClick={() =>
+                                setExpandedOverrides((prev) => ({
+                                  ...prev,
+                                  [item.id]: !isExpanded,
+                                }))
+                              }
+                            >
+                              <ChevronDownIcon />
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {isExpanded ? (
+                        <ItemStageTimeline
+                          id={timelineId}
+                          stages={progress.stages}
+                          accessLink={
+                            isRecipient ? (
+                              <Link to="/access">{t("requests.openInMyAccess")}</Link>
+                            ) : (
+                              <Link to="/people/$id" params={{ id: String(detail.beneficiary.id) }}>
+                                {t("requests.openInPerson")}
+                              </Link>
+                            )
+                          }
+                          rejectedAction={
+                            isReadOnlyViewer || item.kind === "level" ? undefined : (
+                              <CatalogCartLink itemIds={String(item.entitlement.id)}>
+                                {t("requests.requestAgainItem")}
+                              </CatalogCartLink>
+                            )
+                          }
+                          failureAction={
+                            failedReason && isAdmin ? (
+                              <div className="col gap-2">
+                                <AdminFailureGuidance
+                                  reason={failedReason}
+                                  actionText={
+                                    getConnectorReasonDetail(failedReason, locale, true).action
+                                  }
+                                />
+                                {renderGrantActions(item, false)}
+                              </div>
+                            ) : (
+                              <span className="mu">{t("requests.failureNext")}</span>
+                            )
+                          }
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </PanelBody>
+            </Panel>
+          )}
 
           <Panel>
             <PanelHeader

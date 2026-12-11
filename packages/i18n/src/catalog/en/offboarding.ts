@@ -161,4 +161,37 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "Ownership handoff",
   "offboarding.audit.systemLabel": "System:",
   "offboarding.audit.entitlementLabel": "Resource:",
+  "offboarding.summaryStepsUnit": "of {total} steps done",
+  "offboarding.summarySegDone": "done",
+  "offboarding.summarySegFailed": "failed",
+  "offboarding.summarySegUnknown": "unconfirmed",
+  "offboarding.request.allRemoved": "All access removed",
+  "offboarding.request.partlyCompleteActionNeeded": "Offboarding partly complete. Action needed",
+  "offboarding.request.actionNeeded": "Action needed",
+  "offboarding.request.remainingActionOne": "{count} left, action needed",
+  "offboarding.request.remainingActionFew": "{count} left, action needed",
+  "offboarding.request.remainingActionOther": "{count} left, action needed",
+  "offboarding.request.needsAdminAction": "Requires administrator action",
+  "offboarding.request.noStepHistoryTitle": "No step details recorded",
+  "offboarding.request.noStepHistory":
+    "Detailed per-system steps are unavailable for this offboarding.",
+  "offboarding.request.unknownHistorySummary":
+    "{count} revocation steps have no confirmed outcome in stored history.",
+  "offboarding.step.unknown": "No data",
+  "offboarding.step.unknownHistory": "Outcome for this request is not confirmed in stored history.",
+  "offboarding.step.removedMembershipsList": "Removed memberships:",
+  "offboarding.step.removedRolesList": "Removed direct roles:",
+  "offboarding.step.vpnReadOnlySnapshot": "By the last snapshot: {reason}",
+  "offboarding.step.vpnReadOnlyAction":
+    "Allow changes on the VPN endpoint, check the connection in Systems, then retry.",
+  "offboarding.step.systemDeniedNoDetailAction":
+    "Check the VPN endpoint mode and service account permissions, then retry.",
+  "offboarding.step.observeCeilingNote":
+    "Reconciliation is in observe mode and will not retry revocation. Retry manually once the system allows changes.",
+  "offboarding.activityAccountDisabled": "Account disabled",
+  "offboarding.activityAccountFailed": "Account not disabled",
+  "offboarding.activityGrantRevoked": "Access revoked",
+  "offboarding.activityGrantFailed": "Access not revoked",
+  "offboarding.activityRetried": "Failed steps retried",
+  "offboarding.activityCompleted": "Offboarding completed",
 } as const;

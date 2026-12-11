@@ -167,4 +167,39 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "Передача полномочий",
   "offboarding.audit.systemLabel": "Система:",
   "offboarding.audit.entitlementLabel": "Ресурс:",
+  "offboarding.summaryStepsUnit": "из\u00a0{total}\u00a0шагов",
+  "offboarding.summarySegDone": "выполнено",
+  "offboarding.summarySegFailed": "с\u00a0ошибкой",
+  "offboarding.summarySegUnknown": "нет данных",
+  "offboarding.request.allRemoved": "Весь доступ снят",
+  "offboarding.request.partlyCompleteActionNeeded":
+    "Оффбординг выполнен частично. Требуются действия",
+  "offboarding.request.actionNeeded": "Требуются действия",
+  "offboarding.request.remainingActionOne": "Остался {count}, нужны действия",
+  "offboarding.request.remainingActionFew": "Осталось {count}, нужны действия",
+  "offboarding.request.remainingActionOther": "Осталось {count}, нужны действия",
+  "offboarding.request.needsAdminAction": "Требует действий администратора",
+  "offboarding.request.noStepHistoryTitle": "Данных о\u00a0шагах нет",
+  "offboarding.request.noStepHistory":
+    "Подробные шаги по\u00a0системам для этого отключения не\u00a0сохранились.",
+  "offboarding.request.unknownHistorySummary":
+    "Для {count}\u00a0шагов отзыва нет подтверждённого результата в\u00a0истории.",
+  "offboarding.step.unknown": "Нет данных",
+  "offboarding.step.unknownHistory":
+    "Результат этого шага для этой заявки не\u00a0подтверждён в\u00a0истории.",
+  "offboarding.step.removedMembershipsList": "Снятые членства:",
+  "offboarding.step.removedRolesList": "Снятые прямые роли:",
+  "offboarding.step.vpnReadOnlySnapshot": "По\u00a0последнему снимку: {reason}",
+  "offboarding.step.vpnReadOnlyAction":
+    "Разрешите изменения на\u00a0точке VPN, проверьте подключение в\u00a0разделе «Системы» и\u00a0повторите.",
+  "offboarding.step.systemDeniedNoDetailAction":
+    "Проверьте режим точки VPN и\u00a0права, затем повторите.",
+  "offboarding.step.observeCeilingNote":
+    "Сверка работает в\u00a0режиме наблюдения и\u00a0не\u00a0повторит отзыв. Повторите вручную, когда система разрешит изменения.",
+  "offboarding.activityAccountDisabled": "Учётная запись отключена",
+  "offboarding.activityAccountFailed": "Учётная запись не\u00a0отключена",
+  "offboarding.activityGrantRevoked": "Доступ отозван",
+  "offboarding.activityGrantFailed": "Доступ не\u00a0отозван",
+  "offboarding.activityRetried": "Повтор шагов с\u00a0ошибкой",
+  "offboarding.activityCompleted": "Отключение завершено",
 } as const;

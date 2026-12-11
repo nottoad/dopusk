@@ -403,6 +403,121 @@ export function buildRequestActivity(
     }
   }
 
+  if (detail.kind === "offboarding" && detail.offboarding) {
+    for (const [accIdx, account] of detail.offboarding.accounts.entries()) {
+      const accountKey = account.accountId ?? `${account.system.code}-${accIdx}`;
+      const failures =
+        account.failures ??
+        (account.status === "failed" && account.at
+          ? [{ at: account.at, error: account.error ?? ("unknown" as const) }]
+          : []);
+      for (const [idx, failure] of failures.entries()) {
+        events.push({
+          id: `offboard-acc-fail-${accountKey}-${idx}`,
+          at: failure.at,
+          marker: "error",
+          title: formatRequestEntityText([
+            t("offboarding.activityAccountFailed"),
+            account.system.name,
+          ]).content,
+          subtitle: [
+            t("requests.activityAutomatically"),
+            account.login ?? "",
+            getReasonText(locale, "connector", failure.error),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        });
+      }
+      if (account.status === "done" && account.at) {
+        events.push({
+          id: `offboard-acc-done-${accountKey}`,
+          at: account.at,
+          marker: "system",
+          title: formatRequestEntityText([
+            t("offboarding.activityAccountDisabled"),
+            account.system.name,
+          ]).content,
+          subtitle: [t("requests.activityAutomatically"), account.login ?? ""]
+            .filter(Boolean)
+            .join(" · "),
+        });
+      }
+    }
+
+    for (const grant of detail.offboarding.grants) {
+      const failures =
+        grant.failures ??
+        (grant.status === "failed" && grant.at
+          ? [{ at: grant.at, error: grant.error ?? ("unknown" as const) }]
+          : []);
+      for (const [idx, failure] of failures.entries()) {
+        const isLatestFailure = grant.status === "failed" && idx === failures.length - 1;
+        const readOnlyReason =
+          isLatestFailure && grant.errorDetail?.code === "vpn_endpoint_read_only"
+            ? getReasonText(locale, "checkWarning", "vpn_endpoint_read_only")
+            : undefined;
+        const readOnlyText =
+          readOnlyReason !== undefined
+            ? grant.errorDetail?.source === "snapshot"
+              ? t("offboarding.step.vpnReadOnlySnapshot", { reason: readOnlyReason })
+              : readOnlyReason
+            : undefined;
+        events.push({
+          id: `offboard-grant-fail-${grant.grantId}-${idx}`,
+          at: failure.at,
+          marker: "error",
+          title: formatRequestEntityText([
+            t("offboarding.activityGrantFailed"),
+            { id: grant.entitlementId, name: grant.entitlementName },
+          ]).content,
+          subtitle: [
+            t("requests.activityAutomatically"),
+            grant.system.name,
+            getReasonText(locale, "connector", failure.error),
+            readOnlyText ?? "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        });
+      }
+      if (grant.status === "revoked" && grant.at) {
+        events.push({
+          id: `offboard-grant-revoked-${grant.grantId}`,
+          at: grant.at,
+          marker: "system",
+          title: formatRequestEntityText([
+            t("offboarding.activityGrantRevoked"),
+            { id: grant.entitlementId, name: grant.entitlementName },
+          ]).content,
+          subtitle: [t("requests.activityAutomatically"), grant.system.name].join(" · "),
+        });
+      }
+    }
+
+    for (const [idx, retry] of detail.offboarding.retries.entries()) {
+      events.push({
+        id: `offboard-retry-${idx}-${retry.at}`,
+        at: retry.at,
+        marker: retry.actor ? "human" : "system",
+        title: t("offboarding.activityRetried"),
+        subtitle: retry.actor
+          ? formatRequestEntityText([retry.actor]).content
+          : t("requests.activityAutomatically"),
+      });
+    }
+
+    if (detail.status === "completed" && detail.closedAt) {
+      events.push({
+        id: `offboard-completed-${detail.id}`,
+        at: detail.closedAt,
+        marker: "system",
+        title: t("offboarding.activityCompleted"),
+        subtitle: t("requests.activityAutomatically"),
+      });
+    }
+  }
+
   for (const item of detail.items) {
     const itemTitle = (key: TranslationKey) =>
       formatRequestEntityText([t(key), item.entitlement]).content;
