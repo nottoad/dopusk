@@ -90,6 +90,12 @@ export const reason = {
   "reason.connector.yandex_mdb_connection_budget_exceeded": "connection limit exhausted",
   "reason.connector.yandex_mdb_connection_budget_exceeded.action":
     "Check the sum of user connection limits against max_connections, free reserved connections or lower connLimit, then retry",
+  "reason.connector.yandex_mdb_iam_subject_missing": "no IAM subject ID",
+  "reason.connector.yandex_mdb_iam_subject_missing.action":
+    "Set the person's IAM subject ID in the sign-in system, refresh its snapshot, then retry",
+  "reason.connector.yandex_mdb_iam_subject_conflict": "IAM subject ID conflict",
+  "reason.connector.yandex_mdb_iam_subject_conflict.action":
+    "Check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry",
   "reason.connector.system_unavailable": "the system is unavailable",
   "reason.connector.system_unavailable.action": "Retry later",
   "reason.connector.ssh_grant_inactive": "the selected SSH access is no longer active",

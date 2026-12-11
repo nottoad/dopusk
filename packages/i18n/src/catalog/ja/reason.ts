@@ -96,6 +96,12 @@ export const reason = {
   "reason.connector.yandex_mdb_connection_budget_exceeded": "接続上限に空きがありません",
   "reason.connector.yandex_mdb_connection_budget_exceeded.action":
     "ユーザーの接続上限の合計とmax_connectionsを確認し、予約した接続を解放するかconnLimitを下げてから再試行してください",
+  "reason.connector.yandex_mdb_iam_subject_missing": "IAMサブジェクトIDがありません",
+  "reason.connector.yandex_mdb_iam_subject_missing.action":
+    "サインインシステムで対象者のIAMサブジェクトIDを設定し、スナップショットを更新してから再試行してください",
+  "reason.connector.yandex_mdb_iam_subject_conflict": "IAMサブジェクトIDが競合しています",
+  "reason.connector.yandex_mdb_iam_subject_conflict.action":
+    "IAMサブジェクトIDの所有者とクラスターの同名ユーザーを確認し、古いアカウントを移行してから再試行してください",
   "reason.connector.system_unavailable": "システムを利用できません",
   "reason.connector.system_unavailable.action": "しばらくしてから再試行してください",
   "reason.connector.ssh_grant_inactive": "選択したSSHアクセスは有効ではなくなりました",

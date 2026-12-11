@@ -47,6 +47,8 @@ export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
   readonly materializeImportedGrants?: boolean;
   readonly memberImportRequiresLoginRole?: boolean;
   readonly membershipProtectedAccounts?: readonly string[];
+  // An account is named by the IAM subject ID of the person, never by the login.
+  readonly namesAccountsByIamSubject?: boolean;
   readonly connectionSchema?: z.ZodType;
   readonly secretKeys?: readonly string[];
   readonly optionalSecretKeys?: readonly string[];
@@ -63,6 +65,7 @@ export interface ConnectorPerson {
   readonly email?: string;
   readonly fullName: string;
   readonly externUid?: string;
+  readonly iamSubjectId?: string;
 }
 
 // Closed lists: docs/WRITING.md, section 4.4.

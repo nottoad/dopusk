@@ -370,6 +370,7 @@ export {
   type IamSubjectResolution,
   listAdminSystems,
   listSnapshotObjects,
+  requireIamSubject,
   resolveIamSubject,
   saveSystemFavicon,
 } from "./snapshot";

@@ -96,6 +96,8 @@ export const WRITING_REASON_CODES = {
     "account_ldap_blocked",
     "account_banned",
     "yandex_mdb_connection_budget_exceeded",
+    "yandex_mdb_iam_subject_missing",
+    "yandex_mdb_iam_subject_conflict",
     "smtp_insecure",
     "smtp_unavailable",
     "smtp_rejected",
