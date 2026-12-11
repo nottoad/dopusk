@@ -152,39 +152,137 @@ it.each(paths)(
     expect(name.closest("[data-base-ui-inert]")).not.toBeNull();
     release();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
-    expect(name.value).toBe("Access name");
+    expect(
+      await screen.findByText("Request sent for approval. The change has not been applied."),
+    ).toBeDefined();
+    expect(await screen.findByDisplayValue("Access name")).toBeDefined();
   },
 );
 
-it.each(paths)("uses the PATCH DTO even when a later GET fails at %s", async (path) => {
+it.each(paths)(
+  "blocks editing when the read after a direct mode change fails at %s",
+  async (path) => {
+    const detail = createAdminEntitlementDetail({
+      id: 10,
+      name: "Access name",
+      reconcileMode: "observe",
+      owners: [],
+    });
+    let failRead = false;
+    mockServer.use(
+      ...commonHandlers(),
+      http.get("*/api/admin/entitlements/10", () =>
+        failRead ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(detail),
+      ),
+      http.patch("*/api/admin/entitlements/10", () => {
+        failRead = true;
+        return HttpResponse.json({
+          ...detail,
+          revision: detail.revision + 1,
+          reconcileMode: "off",
+        });
+      }),
+    );
+    const queryClient = renderForm(path);
+    await screen.findByDisplayValue("Access name");
+    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Resource saved")).toBeDefined();
+    expect((await screen.findAllByRole("button", { name: "Retry" })).length).toBeGreaterThan(0);
+    expect(screen.queryByDisplayValue("Access name")).toBeNull();
+    expect(queryClient.getQueryData(["catalog", "adminDetail", 10])).toBeUndefined();
+    failRead = false;
+    const retry = screen.getAllByRole("button", { name: "Retry" })[0];
+    if (!retry) throw new Error("Missing Retry");
+    fireEvent.click(retry);
+    expect(await screen.findByDisplayValue("Access name")).toBeDefined();
+  },
+);
+
+it("hides the entire resource card when its public read fails after a direct mode change", async () => {
   const detail = createAdminEntitlementDetail({
     id: 10,
     name: "Access name",
     reconcileMode: "observe",
     owners: [],
   });
-  let failRead = false;
+  let failPublic = false;
   mockServer.use(
-    ...commonHandlers(),
-    http.get("*/api/admin/entitlements/10", () =>
-      failRead ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(detail),
+    http.get("*/api/catalog/10", () =>
+      failPublic
+        ? HttpResponse.json({}, { status: 500 })
+        : HttpResponse.json(createCatalogDetail({ id: 10, reconcileMode: "observe" })),
     ),
+    ...commonHandlers(),
+    http.get("*/api/admin/entitlements/10", () => HttpResponse.json(detail)),
     http.patch("*/api/admin/entitlements/10", () => {
-      failRead = true;
+      failPublic = true;
       return HttpResponse.json({ ...detail, revision: detail.revision + 1, reconcileMode: "off" });
     }),
   );
-  const queryClient = renderForm(path);
+  renderForm("/catalog/10?tab=edit");
   await screen.findByDisplayValue("Access name");
   fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
   const dialog = screen.getByRole("dialog", { name: "Change mode" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
-  await queryClient.refetchQueries({ queryKey: ["catalog", "adminDetail", 10] });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByText("Observe")).toBeNull();
+  expect(screen.queryByDisplayValue("Access name")).toBeNull();
+  failPublic = false;
+  fireEvent.click(retry);
   expect(await screen.findByDisplayValue("Access name")).toBeDefined();
-  expect(screen.getByText("Off")).toBeDefined();
 });
+
+it.each(paths)(
+  "does not cache the direct mode response while a fresh read is pending at %s",
+  async (path) => {
+    const detail = createAdminEntitlementDetail({
+      id: 10,
+      name: "Access name",
+      reconcileMode: "observe",
+      owners: [],
+    });
+    let hold = false;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      ...commonHandlers(),
+      http.get("*/api/admin/entitlements/10", async () => {
+        if (hold) await gate;
+        return HttpResponse.json({ ...detail, name: "Fresh read" });
+      }),
+      http.patch("*/api/admin/entitlements/10", () => {
+        hold = true;
+        return HttpResponse.json({ ...detail, name: "Response only", reconcileMode: "off" });
+      }),
+    );
+    const client = renderForm(path);
+    await screen.findByDisplayValue("Fresh read");
+    const observed: unknown[] = [];
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] === "catalog" && event.query.queryKey[1] === "adminDetail")
+        observed.push(event.query.state.data);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText("Resource saved");
+    await waitFor(() =>
+      expect(client.getQueryData(["catalog", "adminDetail", 10])).toBeUndefined(),
+    );
+    expect(observed).not.toContainEqual(expect.objectContaining({ name: "Response only" }));
+    expect(screen.queryByDisplayValue("Response only")).toBeNull();
+    release();
+    expect(await screen.findByDisplayValue("Fresh read")).toBeDefined();
+    unsubscribe();
+  },
+);
 
 it.each(paths)(
   "refreshes concurrent access edits after pending mode approval at %s",
@@ -231,9 +329,9 @@ it.each(paths)(
     server = { ...server, description: "Concurrent summary", revision: server.revision + 1 };
     release();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
-    expect((screen.getByDisplayValue("Concurrent summary") as HTMLTextAreaElement).value).toBe(
-      "Concurrent summary",
-    );
+    expect(
+      ((await screen.findByDisplayValue("Concurrent summary")) as HTMLTextAreaElement).value,
+    ).toBe("Concurrent summary");
     fireEvent.change(screen.getByDisplayValue("Access name"), { target: { value: "Edited name" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies).toHaveLength(2));
@@ -269,7 +367,8 @@ it.each(paths)(
     const dialog = screen.getByRole("dialog", { name: "Change mode" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    const retry = await screen.findByRole("button", { name: "Retry" });
+    const retry = (await screen.findAllByRole("button", { name: "Retry" }))[0];
+    if (!retry) throw new Error("Missing Retry");
     expect(screen.queryByDisplayValue("Access name")).toBeNull();
     await waitFor(() =>
       expect(client.getQueryData(["catalog", "adminDetail", 10])).toBeUndefined(),

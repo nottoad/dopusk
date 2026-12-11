@@ -236,7 +236,7 @@ describe("panel systems on the Systems screen", () => {
   });
 
   it("keeps pending ceiling changes separate and refreshes concurrent scope", async () => {
-    let server = createPanelSystem({ scope: { groups: ["original-group"], projects: [] } });
+    let server = createPanelSystem({ scope: { groups: ["original-group"] } });
     const bodies: Record<string, unknown>[] = [];
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -282,10 +282,12 @@ describe("panel systems on the Systems screen", () => {
     );
     expect(groups.closest("[data-base-ui-inert]")).not.toBeNull();
     expect(groups.value).toBe("original-group");
-    server = { ...server, scope: { groups: ["concurrent-group"], projects: [] } };
+    server = { ...server, scope: { groups: ["concurrent-group"] } };
     release();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
-    expect((screen.getByLabelText("Groups") as HTMLTextAreaElement).value).toBe("concurrent-group");
+    expect(
+      ((await screen.findByDisplayValue("concurrent-group")) as HTMLTextAreaElement).value,
+    ).toBe("concurrent-group");
     fireEvent.change(screen.getByLabelText("Projects"), { target: { value: "new-project" } });
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
     await waitFor(() => expect(bodies).toHaveLength(2));
@@ -296,7 +298,7 @@ describe("panel systems on the Systems screen", () => {
     expect(server.scope).toMatchObject({ groups: ["concurrent-group"] });
   });
 
-  it("keeps the returned ceiling when a later systems read fails", async () => {
+  it("blocks system editing when the read after a direct mode change fails", async () => {
     const server = createPanelSystem();
     let fail = false;
     mockServer.use(
@@ -316,12 +318,107 @@ describe("panel systems on the Systems screen", () => {
     const dialog = screen.getByRole("dialog", { name: "Change mode" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change mode" })).toBeNull());
-    await client.refetchQueries({ queryKey: ["panel-systems", "list"] });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByLabelText("Groups")).toBeNull();
+    expect(client.getQueryData(["panel-systems", "list"])).toBeUndefined();
+    fail = false;
+    fireEvent.click(retry);
     expect(await screen.findByLabelText("Groups")).toBeDefined();
-    expect(
-      within(screen.getByRole("group", { name: "Mode ceiling" })).getByText("Off"),
-    ).toBeDefined();
+  });
+
+  it("keeps concurrent scope after a delayed direct mode response", async () => {
+    let server = createPanelSystem({ scope: { groups: ["original-group"] } });
+    const bodies: Record<string, unknown>[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [server] })),
+      http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        if ("reconcileCeiling" in body) {
+          server = { ...server, reconcileCeiling: "off" };
+          const response = server;
+          await gate;
+          return HttpResponse.json(response);
+        }
+        server = { ...server, scope: body.scope as typeof server.scope };
+        return HttpResponse.json(server);
+      }),
+      http.post("*/api/admin/panel-systems/:id/check", () =>
+        HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID })),
+      ),
+    );
+    const client = renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Change mode" }));
+    const dialog = screen.getByRole("dialog", { name: "Change mode" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    server = { ...server, scope: { groups: ["concurrent-group"] } };
+    await client.refetchQueries({ queryKey: ["panel-systems", "list"] });
+    const observed: unknown[] = [];
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] === "panel-systems") observed.push(event.query.state.data);
+    });
+    release();
+    await screen.findByDisplayValue("concurrent-group");
+    expect(observed).not.toContainEqual(
+      expect.objectContaining({
+        items: [expect.objectContaining({ scope: { groups: ["original-group"] } })],
+      }),
+    );
+    unsubscribe();
+    fireEvent.change(screen.getByLabelText("Projects"), { target: { value: "new-project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({
+      scope: { groups: ["concurrent-group"], projects: ["new-project"] },
+    });
+  });
+
+  it("allows changing mode after saving normalized scope", async () => {
+    let server = createPanelSystem({ scope: null });
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [server] })),
+      http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+        const body = (await request.json()) as { scope: typeof server.scope };
+        server = { ...server, scope: body.scope };
+        return HttpResponse.json(server);
+      }),
+      http.post("*/api/admin/panel-systems/:id/check", () =>
+        HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID })),
+      ),
+      http.get(`*/api/tasks/${CHECK_JOB_ID}`, () =>
+        HttpResponse.json({
+          id: CHECK_JOB_ID,
+          operation: "check_connection",
+          status: "done",
+          attempts: 1,
+          createdAt: "2026-12-09T10:00:00.000Z",
+          finishedAt: "2026-12-09T10:00:01.000Z",
+          result: { ok: true, secrets: { tokenEnv: "found" } },
+        }),
+      ),
+    );
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.change(await screen.findByLabelText("Groups"), {
+      target: { value: "  normalized-group  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await screen.findByText("Found");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Change mode" }).hasAttribute("disabled")).toBe(
+      false,
+    );
   });
 
   it("blocks system editing until a failed refresh can be retried", async () => {
@@ -409,7 +506,7 @@ describe("panel systems on the Systems screen", () => {
     expect(screen.queryByDisplayValue("Draft target")).toBeNull();
     failRead = false;
     fireEvent.click(retry);
-    expect(await screen.findByDisplayValue("Draft target")).toBeDefined();
+    expect(await screen.findByLabelText("Groups")).toBeDefined();
   });
 
   it("opens a draft panel system from its approval link through the router", async () => {

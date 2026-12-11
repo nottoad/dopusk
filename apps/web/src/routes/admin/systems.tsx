@@ -1,6 +1,8 @@
+import type { PanelSystem } from "@dopusk/contract";
 import { Panel, SkeletonRows } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useRef } from "react";
 import { z } from "zod";
 import { BlockErrorState } from "../../features/shell/StateScreens";
 import { SystemsView } from "../../features/shell/SystemsView";
@@ -41,7 +43,10 @@ function SystemsRoute() {
 
 function PanelSystemTarget({ id, onClose }: { id: number; onClose: () => void }) {
   const panels = useQuery(panelSystemsQueryOptions());
-  const panel = panels.data?.items.find((item) => item.id === id);
+  const previous = useRef<PanelSystem | undefined>(undefined);
+  const fresh = panels.data?.items.find((item) => item.id === id);
+  if (fresh) previous.current = fresh;
+  const panel = fresh ?? (previous.current?.id === id ? previous.current : undefined);
   if (!panel) {
     return (
       <Panel>

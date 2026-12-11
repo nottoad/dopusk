@@ -21,13 +21,14 @@ import {
   PillGroup,
   ProgressSteps,
   type SelectOption,
+  SkeletonRows,
   StatusBadge,
   TextAreaField,
   TextField,
   useToast,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { systemDocsUrl } from "../../lib/docs";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -169,6 +170,68 @@ export interface PanelSystemWizardProps {
 }
 
 export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState<Step>(system ? "connection" : "type");
+  const [initialSystem, setInitialSystem] = useState(system);
+  const [refreshing, setRefreshing] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const panels = useQuery({ ...panelSystemsQueryOptions(), enabled: Boolean(system) });
+  const current = panels.data?.items.find((item) => item.id === system?.id);
+  useEffect(() => {
+    if (
+      refreshing &&
+      current &&
+      queryClient.getQueryState(panelSystemKeys.list)?.status === "success" &&
+      queryClient
+        .getQueryData<{ items: PanelSystem[] }>(panelSystemKeys.list)
+        ?.items.find((item) => item.id === system?.id) === current
+    ) {
+      setInitialSystem(current);
+      setGeneration((n) => n + 1);
+      setRefreshing(false);
+    }
+  }, [refreshing, current, queryClient, system?.id]);
+
+  if (refreshing) {
+    return (
+      <Panel>
+        {panels.isLoading ? (
+          <SkeletonRows rows={6} />
+        ) : panels.isError || !current ? (
+          <BlockErrorState
+            description={t("state.loadErrorBody")}
+            onRetry={() => void panels.refetch()}
+          />
+        ) : (
+          <SkeletonRows rows={6} />
+        )}
+      </Panel>
+    );
+  }
+  return (
+    <PanelSystemWizardForm
+      key={generation}
+      system={initialSystem}
+      onClose={onClose}
+      initialStep={step}
+      onStepChange={setStep}
+      onModeChanged={() => setRefreshing(true)}
+    />
+  );
+}
+
+function PanelSystemWizardForm({
+  system,
+  onClose,
+  initialStep,
+  onStepChange,
+  onModeChanged,
+}: PanelSystemWizardProps & {
+  initialStep: Step;
+  onStepChange: (step: Step) => void;
+  onModeChanged: () => void;
+}) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -180,19 +243,33 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const [values, setValues] = useState<PanelFormValues>(() =>
     panelFormValues(PANEL_SYSTEM_FORMS[system?.type ?? "gitlab"], system),
   );
-  const [step, setStep] = useState<Step>(editing ? "connection" : "type");
+  const [step, setLocalStep] = useState<Step>(initialStep);
+  const setStep = (next: Step) => {
+    setLocalStep(next);
+    onStepChange(next);
+  };
   const [draft, setDraft] = useState<PanelSystem | undefined>(system);
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
-  const [refreshRequired, setRefreshRequired] = useState(false);
   const base = draft ?? system;
   const panelsQuery = useQuery({ ...panelSystemsQueryOptions(), enabled: base !== undefined });
   const currentPanel = panelsQuery.data?.items.find((item) => item.id === base?.id) ?? base;
-  const originalValues = base ? panelFormValues(form, base) : undefined;
-  const otherFieldsDirty =
-    originalValues !== undefined &&
-    !sameJson({ ...values, ceiling: originalValues.ceiling }, originalValues);
+  const editBody = base
+    ? {
+        ...(values.name.trim() !== base.name ? { name: values.name.trim() } : {}),
+        ...(sameJson(panelConnectionPayload(form, values, base.connection), base.connection)
+          ? {}
+          : { connection: panelConnectionPayload(form, values, base.connection) }),
+        ...(sameJson(panelScopePayload(form, values, base.scope), base.scope)
+          ? {}
+          : { scope: panelScopePayload(form, values, base.scope) }),
+        ...(sameJson(panelSecretRefsPayload(form, values), base.credentialRefs)
+          ? {}
+          : { secretRefs: panelSecretRefsPayload(form, values) }),
+      }
+    : {};
+  const otherFieldsDirty = Object.keys(editBody).length > 0;
   const createMutation = useMutation(createPanelSystemMutationOptions());
   const updateMutation = useMutation(updatePanelSystemMutationOptions());
   const checkMutation = useMutation(checkPanelSystemMutationOptions());
@@ -268,13 +345,7 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
         });
         toast.showSuccess(t("panelSystems.toast.saved", { system: saved.name }));
       } else {
-        const name = values.name.trim();
-        const body = {
-          ...(name !== base.name ? { name } : {}),
-          ...(sameJson(connection, base.connection) ? {} : { connection }),
-          ...(sameJson(scope, base.scope) ? {} : { scope }),
-          ...(sameJson(secretRefs, base.credentialRefs) ? {} : { secretRefs }),
-        };
+        const body = editBody;
         const result =
           Object.keys(body).length === 0
             ? base
@@ -296,15 +367,6 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
     }
   };
 
-  const refreshPanel = async () => {
-    await queryClient.invalidateQueries({ queryKey: panelSystemKeys.list, refetchType: "none" });
-    const response = await queryClient.fetchQuery(panelSystemsQueryOptions());
-    const current = response.items.find((item) => item.id === base?.id);
-    if (!current) throw new Error("Missing panel system");
-    setDraft(current);
-    setValues(panelFormValues(form, current));
-    setRefreshRequired(false);
-  };
   const changeCeiling = async (mode: import("@dopusk/contract").ReconcileMode) => {
     if (!base || mode === "enforce") return;
     await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
@@ -312,29 +374,11 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
       id: base.id,
       body: { reconcileCeiling: mode },
     });
-    if ("requestId" in result) {
-      toast.showSuccess(t("governance.pending.submitted"));
-      await queryClient.invalidateQueries({ queryKey: ["governance"] });
-      try {
-        await refreshPanel();
-      } catch {
-        setRefreshRequired(true);
-        void queryClient.resetQueries({ queryKey: panelSystemKeys.list, exact: true });
-      }
-    } else {
-      await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
-      queryClient.setQueryData<{ items: PanelSystem[] }>(panelSystemKeys.list, (current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) => (item.id === result.id ? result : item)),
-            }
-          : { items: [result] },
-      );
-      setDraft(result);
-      setValues(panelFormValues(form, result));
-      toast.showSuccess(t("panelSystems.toast.saved", { system: result.name }));
-    }
+    if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
+    else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
+    void queryClient.invalidateQueries({ queryKey: ["governance"] });
+    void queryClient.resetQueries({ queryKey: panelSystemKeys.list, exact: true });
+    onModeChanged();
   };
 
   const enable = async () => {
@@ -392,16 +436,6 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
     value,
     label: t(TYPE_LABELS[value]),
   }));
-
-  if (refreshRequired)
-    return (
-      <Panel>
-        <BlockErrorState
-          description={t("state.loadErrorBody")}
-          onRetry={() => void refreshPanel().catch(() => setRefreshRequired(true))}
-        />
-      </Panel>
-    );
 
   return (
     <div className="stack">

@@ -228,7 +228,22 @@ function buildInitialValues(
   };
 }
 
-export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormViewProps) {
+export function CatalogAdminFormView(props: CatalogAdminFormViewProps) {
+  const [generation, setGeneration] = useState(0);
+  return (
+    <CatalogAdminForm
+      key={generation}
+      {...props}
+      onModeChanged={() => setGeneration((n) => n + 1)}
+    />
+  );
+}
+
+function CatalogAdminForm({
+  mode,
+  entitlementId,
+  onModeChanged,
+}: CatalogAdminFormViewProps & { onModeChanged: () => void }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
@@ -676,31 +691,16 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       id: entitlementId,
       body: { revision: detailQuery.data.revision, reconcileMode },
     });
-    if ("requestId" in result) {
-      toast.showSuccess(t("governance.pending.submitted"));
-      await queryClient.invalidateQueries({ queryKey: ["governance"] });
-      try {
-        await refreshDetail();
-      } catch {
-        setRefreshRequired(true);
-        void queryClient.resetQueries({
-          queryKey: catalogKeys.adminDetail(entitlementId),
-          exact: true,
-        });
-      }
-    } else {
-      await queryClient.cancelQueries({
-        queryKey: catalogKeys.adminDetail(entitlementId),
-        exact: true,
-      });
-      queryClient.setQueryData(catalogKeys.adminDetail(entitlementId), result);
-      resetDetail(result);
-      toast.showSuccess(t("catalogAdmin.toast.saved"));
-      await queryClient.invalidateQueries({
-        queryKey: catalogKeys.all,
-        predicate: (query) => query.queryKey[1] !== "adminDetail",
-      });
-    }
+    toast.showSuccess(
+      t("requestId" in result ? "governance.pending.submitted" : "catalogAdmin.toast.saved"),
+    );
+    void queryClient.invalidateQueries({ queryKey: ["governance"] });
+    void queryClient.resetQueries({
+      queryKey: catalogKeys.adminDetail(entitlementId),
+      exact: true,
+    });
+    void queryClient.resetQueries({ queryKey: catalogKeys.detail(entitlementId), exact: true });
+    onModeChanged();
   };
 
   useEffect(() => {
