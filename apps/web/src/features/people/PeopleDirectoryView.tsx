@@ -23,6 +23,7 @@ import {
   Tag,
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
@@ -387,6 +388,13 @@ export function PeopleDirectoryView({
         title={t("people.title")}
         lead={t(getDirectoryLeadKey(settingsQuery.data))}
         summary={summary}
+        actions={
+          isAdmin ? (
+            <Link to="/people/import" className="btn s">
+              {t("peopleImport.title")}
+            </Link>
+          ) : undefined
+        }
       />
 
       {peopleQuery.isError && peopleQuery.data ? (

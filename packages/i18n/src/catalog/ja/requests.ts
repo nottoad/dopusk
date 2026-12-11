@@ -1,5 +1,13 @@
 export const requests = {
   // Requests list and request progress
+  "requests.archiveFilter": "アーカイブ",
+  "requests.activeRequests": "作業中の申請",
+  "requests.archivedRequests": "アーカイブ済みの申請",
+  "requests.archiveRequest": "申請をアーカイブ",
+  "requests.archiveDescription": "失敗した申請を作業一覧から除き、履歴を保持します。",
+  "requests.archiveComment": "コメント",
+  "requests.archiveCommentRequired": "コメントを入力してください。",
+  "requests.archiveSuccess": "申請をアーカイブしました",
   "requests.title": "申請",
   "requests.leadSent": "あなたが送信した申請（自分のためと他の人のため）です。",
   "requests.leadForMe": "他の従業員があなたのために送信した申請です。",

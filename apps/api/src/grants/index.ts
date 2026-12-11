@@ -65,11 +65,13 @@ export function createGrantHandlers(
   return {
     "grants.changeLevel": async ({ request, params, body }) => {
       const actor = await deps.resolveRequestActor(request);
-      await ensureBossReady();
       return requestGrantLevelChange(deps.db, actor, params.id, body, {
         ...options(),
         systems: deps.config.systems,
-        notify: (trx, event) => notifier.notify(trx, event),
+        notify: async (trx, event) => {
+          await ensureBossReady();
+          return notifier.notify(trx, event);
+        },
       });
     },
     "grants.close": async ({ request, params }) => {
@@ -94,7 +96,10 @@ export function createGrantHandlers(
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,
         outbox,
-        notify: (trx, event) => notifier.notify(trx, event),
+        notify: async (trx, event) => {
+          await ensureBossReady();
+          return notifier.notify(trx, event);
+        },
       });
     },
   };

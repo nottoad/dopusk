@@ -139,6 +139,11 @@ export async function retryGrant(
             .executeTakeFirst();
           if (updatedItem) {
             await recalculateRequestStatuses(trx, [updatedItem.request_id], now);
+            await trx
+              .updateTable("request")
+              .set({ archived_at: null })
+              .where("id", "=", updatedItem.request_id)
+              .execute();
           }
         }
       }

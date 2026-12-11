@@ -6,6 +6,7 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError, type ValidationIssue } from "../errors";
 import { assertNoOpenGrantChange } from "../grants/change";
+import { assertKeepsGitLabGroupOwner } from "../grants/gitlab-owner";
 import { normalizeGrantId } from "../grants/service";
 import { callerOf, PERSON_COLUMNS, requireUser } from "../requests/common";
 import { notifyAwaitingApproval, type RequestNotifier } from "../requests/notifications";
@@ -118,6 +119,7 @@ export async function requestExtension(
         throw new AppError("validation", "Request validation failed", { issues });
       }
 
+      await assertKeepsGitLabGroupOwner(trx, grant);
       await assertNoOpenGrantChange(trx, grant.id);
 
       const request = await trx

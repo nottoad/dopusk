@@ -1,5 +1,14 @@
 export const requests = {
   // Requests list and request progress
+  "requests.archiveFilter": "Archive",
+  "requests.activeRequests": "Working requests",
+  "requests.archivedRequests": "Archived requests",
+  "requests.archiveRequest": "Archive request",
+  "requests.archiveDescription":
+    "Remove this failed request from working lists. Its history remains available.",
+  "requests.archiveComment": "Comment",
+  "requests.archiveCommentRequired": "Enter a comment.",
+  "requests.archiveSuccess": "Request archived",
   "requests.title": "Requests",
   "requests.leadSent": "Requests you sent — for yourself and for others.",
   "requests.leadForMe": "Requests sent for you by other employees.",

@@ -1,4 +1,12 @@
 export const requests = {
+  "requests.archiveFilter": "Архив",
+  "requests.activeRequests": "Рабочие заявки",
+  "requests.archivedRequests": "Архивные заявки",
+  "requests.archiveRequest": "В архив",
+  "requests.archiveDescription": "Заявка исчезнет из рабочих списков, а её история сохранится.",
+  "requests.archiveComment": "Комментарий",
+  "requests.archiveCommentRequired": "Введите комментарий.",
+  "requests.archiveSuccess": "Заявка архивирована",
   // Заявки и ход заявки
   "requests.title": "Заявки",
   "requests.leadSent": "Заявки, которые подали Вы,\u00a0— для себя и\u00a0для других.",

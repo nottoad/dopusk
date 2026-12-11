@@ -43,7 +43,9 @@ import { getEffectiveSettings, getSettings } from "../settings";
 import {
   type Caller,
   callerOf,
+  isArchivableRequest,
   lockRequestRow,
+  mayArchiveRequest,
   PERSON_COLUMNS,
   type RequestRow,
   requireRequestPrincipal,
@@ -613,6 +615,59 @@ async function cancelItems(
     );
   }
   return { cancelled, receipts };
+}
+
+export async function archiveRequest(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  id: number,
+  input: { comment: string },
+  options: {
+    clock: Clock;
+    correlationId?: string;
+    secretValues?: readonly string[];
+    identitySystemCode: string;
+  },
+): Promise<RequestDetail> {
+  const user = requireUser(actor);
+  return auditedTransaction(
+    db,
+    { actor: user, ...options },
+    async ({ trx, audit: record, clock }) => {
+      const request = await lockRequestRow(trx, String(id));
+      const caller = callerOf(user);
+      if (!mayArchiveRequest(request, caller)) {
+        throw new AppError("forbidden", "Only a participant or administrator can archive", {
+          reason: "archive_not_allowed",
+        });
+      }
+      const comment = input.comment.trim();
+      if (!comment) {
+        throw new AppError("validation", "Comment is required", {
+          issues: [{ path: "comment", message: "Comment is required" }],
+        });
+      }
+      if (!(await isArchivableRequest(trx, request, options.identitySystemCode))) {
+        throw new AppError("conflict", "Request cannot be archived", { reason: "not_archivable" });
+      }
+      const updated = await trx
+        .updateTable("request")
+        .set({ archived_at: clock.now() })
+        .where("id", "=", request.id)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      const receipt = await record({
+        action: AUDIT_ACTION.REQUEST_ARCHIVED,
+        objectType: AUDIT_OBJECT_TYPE.REQUEST,
+        objectId: Number(request.id),
+        details: { comment },
+      });
+      return {
+        result: await buildRequestDetail(trx, updated, caller, options.identitySystemCode),
+        audit: receipt,
+      };
+    },
+  );
 }
 
 export async function cancelRequest(

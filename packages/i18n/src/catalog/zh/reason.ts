@@ -1,4 +1,9 @@
 export const reason = {
+  "reason.auth.last_group_owner": "这是顶级群组的唯一所有者：请先在 GitLab 中添加另一位所有者",
+  "reason.connector.last_group_owner": "该账号是顶级群组的唯一所有者",
+  "reason.connector.last_group_owner.action": "在 GitLab 中添加另一位所有者并刷新快照，然后重试",
+  "reason.auth.archive_not_allowed": "只有申请人、接收人或管理员可以归档",
+  "reason.auth.not_archivable": "此申请无法归档",
   "reason.approval.no_other_owner": "没有其他资源负责人可以作出决定",
   "reason.approval.owner_request_auto_approved": "已自动批准：负责人的申请",
   // Section 4 reason catalog (docs/WRITING.md)

@@ -26,6 +26,7 @@ import { offboarding } from "./ja/offboarding";
 import { onboarding } from "./ja/onboarding";
 import { panelSystems } from "./ja/panelSystems";
 import { people } from "./ja/people";
+import { peopleImport } from "./ja/peopleImport";
 import { reason } from "./ja/reason";
 import { requestForm } from "./ja/requestForm";
 import { requests } from "./ja/requests";
@@ -68,6 +69,7 @@ export const ja = {
   ...offboarding,
   ...onboarding,
   ...people,
+  ...peopleImport,
   ...reason,
   ...requestForm,
   ...requests,

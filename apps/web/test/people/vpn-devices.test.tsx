@@ -58,7 +58,7 @@ afterAll(() => {
   mockServer.close();
 });
 
-function renderPeopleApp(initialPath: string) {
+function renderPeopleApp(initialPath: string, locale: "en" | "ru" = "en") {
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [initialPath] }),
@@ -68,7 +68,7 @@ function renderPeopleApp(initialPath: string) {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale={locale}>
         <RouterProvider router={router} />
       </I18nProvider>
     </QueryClientProvider>,
@@ -82,6 +82,31 @@ function mockMe(me: MeResponse) {
 }
 
 describe("Person card VPN devices (#330)", () => {
+  it("translates generated imported names while preserving a custom name", async () => {
+    const [device] = personDevicesFixture;
+    if (!device) throw new Error("Missing VPN device fixture");
+    mockMe(createMeResponse({ role: "admin", adminCount: 2, locale: "ru" }));
+    mockServer.use(
+      http.get("*/api/people/2/vpn-devices", () =>
+        HttpResponse.json({
+          items: [
+            { ...device, name: `Imported ${device.address}` },
+            { ...device, id: 703, name: "Custom name" },
+          ],
+        }),
+      ),
+      ...devPeopleHandlers,
+    );
+    renderPeopleApp("/people/2", "ru");
+    const name = await screen.findByText("Импортировано: 192.0.2.12");
+    expect(screen.getByText("Custom name")).toBeDefined();
+    const row = name.closest("tr");
+    if (!row) throw new Error("Missing imported device row");
+    fireEvent.click(within(row).getByRole("button", { name: "Отозвать" }));
+    expect(
+      await screen.findByRole("alertdialog", { name: /Импортировано: 192.0.2.12/ }),
+    ).toBeDefined();
+  });
   it("shows VPN devices to admins and revokes a device with confirmation and query invalidation", async () => {
     let devices: VpnDevice[] = [...personDevicesFixture];
     const deletedIds: number[] = [];

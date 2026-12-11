@@ -9,7 +9,7 @@ import {
 } from "@dopusk/contract/testing";
 import { createTranslator } from "@dopusk/i18n";
 import { ToastProvider } from "@dopusk/ui";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { createQueryClient } from "../src/lib/query";
 import { resetMockState } from "../src/mocks/controller";
 import { resetPeopleMockState } from "../src/mocks/people";
 import { mockServer } from "../src/mocks/server";
+import { peopleKeys } from "../src/services";
 
 const t = createTranslator("en");
 
@@ -192,6 +193,193 @@ describe("OffboardPersonDialog timing and approval", () => {
 });
 
 describe("OffboardingPlanBanner", () => {
+  it("keeps rescheduling disabled until the approval setting loads", async () => {
+    let release = () => {};
+    const settingsLoaded = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockServer.use(
+      http.get("*/api/admin/settings", async () => {
+        await settingsLoaded;
+        return HttpResponse.json(
+          createAdminSettingsResponse({
+            settings: createAdminSettings({ offboardingRequiresApproval: false }),
+          }),
+        );
+      }),
+    );
+    renderBanner(
+      createOffboardingPlan({
+        personId: 20,
+        status: "scheduled",
+        effectiveAt: "2099-01-15T10:30:00.000Z",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
+    fireEvent.change(screen.getByLabelText(t("offboarding.dialog.scheduleLabel")), {
+      target: { value: "2099-02-01T09:00" },
+    });
+    const buttons = screen.getAllByRole("button", { name: t("offboarding.plan.reschedule") });
+    const confirm = buttons[buttons.length - 1] as HTMLButtonElement;
+    try {
+      expect(confirm.disabled).toBe(true);
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+  });
+
+  it("removes a completed plan from the card after an immediate reschedule", async () => {
+    const scheduled = createOffboardingPlan({
+      personId: 20,
+      status: "scheduled",
+      effectiveAt: "2099-01-15T10:30:00.000Z",
+    });
+    mockServer.use(
+      http.get("*/api/admin/settings", () =>
+        HttpResponse.json(
+          createAdminSettingsResponse({
+            settings: createAdminSettings({ offboardingRequiresApproval: false }),
+          }),
+        ),
+      ),
+      http.post("*/api/people/20/offboard/reschedule", () =>
+        HttpResponse.json(createOffboardPlan({ status: "completed", requestId: 42 })),
+      ),
+    );
+    const queryClient = createQueryClient({ retry: false });
+    function BannerFromCard() {
+      const { data } = useQuery({
+        queryKey: peopleKeys.detail(20),
+        queryFn: async () => {
+          throw new Error("refresh unavailable");
+        },
+        initialData: { ...card, offboardingPlan: scheduled },
+        staleTime: Infinity,
+      });
+      return data.offboardingPlan ? (
+        <OffboardingPlanBanner
+          card={data}
+          plan={data.offboardingPlan}
+          me={createMeResponse()}
+          isOwnPage={false}
+        />
+      ) : null;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLocale="en">
+          <ToastProvider closeLabel={t("common.close")}>
+            <BannerFromCard />
+          </ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
+    fireEvent.change(screen.getByLabelText(t("offboarding.dialog.scheduleLabel")), {
+      target: { value: "2020-01-01T09:00" },
+    });
+    const buttons = screen.getAllByRole("button", { name: t("offboarding.plan.reschedule") });
+    const confirm = buttons[buttons.length - 1] as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(
+        screen.queryByText(new RegExp(`^${t("offboarding.plan.statusScheduled")}:`)),
+      ).toBeNull(),
+    );
+    expect(
+      queryClient.getQueryData<typeof card>(peopleKeys.detail(20))?.offboardingPlan,
+    ).toBeUndefined();
+  });
+
+  it("warns about approval when rescheduling with approval enabled", async () => {
+    mockServer.use(
+      http.get("*/api/admin/settings", () =>
+        HttpResponse.json(
+          createAdminSettingsResponse({
+            settings: createAdminSettings({ offboardingRequiresApproval: true }),
+          }),
+        ),
+      ),
+    );
+    renderBanner(
+      createOffboardingPlan({
+        personId: 20,
+        status: "scheduled",
+        effectiveAt: "2099-01-15T10:30:00.000Z",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
+    expect(await screen.findByText(t("offboarding.dialog.approvalNote"))).toBeTruthy();
+    expect(screen.queryByText(t("offboarding.plan.rescheduleDialog.description"))).toBeNull();
+  });
+
+  it("shows the returned pending plan after rescheduling even if refresh fails", async () => {
+    const scheduled = createOffboardingPlan({
+      personId: 20,
+      status: "scheduled",
+      initiatedBy: initiator,
+      effectiveAt: "2099-01-15T10:30:00.000Z",
+    });
+    const pending = createOffboardingPlan({
+      personId: 20,
+      status: "pending_approval",
+      initiatedBy: initiator,
+      effectiveAt: "2099-02-01T09:00:00.000Z",
+    });
+    mockServer.use(
+      http.get("*/api/admin/settings", () =>
+        HttpResponse.json(
+          createAdminSettingsResponse({
+            settings: createAdminSettings({ offboardingRequiresApproval: true }),
+          }),
+        ),
+      ),
+      http.post("*/api/people/20/offboard/reschedule", () => HttpResponse.json(pending)),
+    );
+    const queryClient = createQueryClient({ retry: false });
+    function BannerFromCard() {
+      const { data } = useQuery({
+        queryKey: peopleKeys.detail(20),
+        queryFn: async () => {
+          throw new Error("refresh unavailable");
+        },
+        initialData: { ...card, offboardingPlan: scheduled },
+        staleTime: Infinity,
+      });
+      return (
+        <OffboardingPlanBanner
+          card={data}
+          plan={data.offboardingPlan}
+          me={createMeResponse()}
+          isOwnPage={false}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLocale="en">
+          <ToastProvider closeLabel={t("common.close")}>
+            <BannerFromCard />
+          </ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.reschedule") }));
+    fireEvent.change(screen.getByLabelText(t("offboarding.dialog.scheduleLabel")), {
+      target: { value: "2099-02-01T09:00" },
+    });
+    const buttons = screen.getAllByRole("button", { name: t("offboarding.plan.reschedule") });
+    await waitFor(() =>
+      expect((buttons[buttons.length - 1] as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+    expect(
+      await screen.findByText(new RegExp(`^${t("offboarding.plan.statusPending")}:`)),
+    ).toBeTruthy();
+  });
   it("lets a second admin approve or reject a pending request", () => {
     renderBanner(createOffboardingPlan({ personId: 20, initiatedBy: initiator }));
 

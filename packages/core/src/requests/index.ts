@@ -4,6 +4,7 @@ export {
   listRequests,
 } from "./read";
 export {
+  archiveRequest,
   autoCancelRequests,
   cancelRequest,
   cancelRequestItem,

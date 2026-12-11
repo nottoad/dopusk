@@ -7,6 +7,8 @@ description: "角色与访问控制、初始设置、权限目录、导入、对
 
 ## 角色与访问控制
 
+当申请的所有项目均已结束且至少一项失败时，管理员可以填写必需的备注并将其归档。此操作记录 `request.archived`，但不发送通知。重新启动处理的重试会将申请移回工作列表。
+
 `dopusk` 独立管理自身的授权体系，不依赖身份提供方（IdP）的群组或声明：
 
 | 角色 | 权限范围 | 分配方式 |
@@ -760,6 +762,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### GitLab 管理员令牌
 
+GitLab 不允许移除或修改顶级群组的唯一所有者，包括仅修改到期时间。dopusk 在更改级别、撤销和续期前检查最新快照，发现此情况时返回 `last_group_owner`。请先在 GitLab 中添加另一位真人所有者并刷新快照，然后重试。快照可能过期；这些申请路径之外的操作仍由 GitLab 自身限制。
+
 遵循 [ADR-0003](../adr/0003-gitlab-admin-token.md) 中关于专用管理员账号与权限作用域的约定：
 
 1. 以专用的服务管理员账号（绝不使用员工个人账号）登录 GitLab，创建一个带 `api` scope（若实例开启 Admin Mode，还需 `admin_mode`）且有效期不超过 **1 年**的新个人访问令牌。
@@ -858,4 +862,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 571b28d471f69d41856918b2d8c2b3245d38f847860dd86fb181247bf212e618)
+[//]: # (dopusk-en-source: c033f1953aa80c7a50fd8dce1afe150866cb8fde222fcbd9b2aad6c1ee7c71d5)

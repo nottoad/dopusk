@@ -49,6 +49,10 @@ export function createPeopleHandlers(
   deps: PeopleHandlersDeps,
 ): Pick<ContractHandlers, PeopleHandlerKeys> {
   const connectorSchemas = buildConnectorSchemaMap(deps.config.systems);
+  const signInSystems = [
+    deps.config.auth.identitySystem,
+    ...deps.config.auth.providers.flatMap((provider) => (provider.system ? [provider.system] : [])),
+  ];
   const manualLinkContext = () => ({
     identitySystem: deps.config.auth.identitySystem,
     systems: deps.config.systems,
@@ -133,7 +137,7 @@ export function createPeopleHandlers(
           correlationId: getAuditCorrelationId(),
           secretValues: deps.secretValues,
           connectorSchemas,
-          identitySystem: deps.config.auth.identitySystem,
+          signInSystems,
         },
       ),
     "people.merge": async ({ request, params, body }) =>
@@ -142,7 +146,7 @@ export function createPeopleHandlers(
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,
         connectorSchemas,
-        identitySystem: deps.config.auth.identitySystem,
+        signInSystems,
       }),
     "people.resendInvite": async ({ request, params }) => {
       const actor = await deps.resolveRequestActor(request);

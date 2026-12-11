@@ -4,6 +4,7 @@ import type { Selectable, Transaction } from "kysely";
 import type { Actor, UserRole } from "../actor";
 import { requireAuth, type UserActor } from "../auth";
 import { AppError } from "../errors";
+import { resolveOnboardingAccountStep } from "../onboarding/status";
 
 export type RequestsDb = DopuskDatabase | Transaction<DB>;
 export type RequestRow = Selectable<Request>;
@@ -63,6 +64,33 @@ export function toCaller(principal: RequestPrincipal): Caller {
 
 export function callerOf(actor: Actor | null): Caller {
   return toCaller(requireUser(actor));
+}
+
+export function mayArchiveRequest(request: RequestRow, caller: Caller): boolean {
+  return (
+    caller.isAdmin ||
+    request.author_id === String(caller.personId) ||
+    request.beneficiary_id === String(caller.personId)
+  );
+}
+
+export async function isArchivableRequest(
+  db: RequestsDb,
+  request: RequestRow,
+  identitySystemCode: string,
+): Promise<boolean> {
+  if (request.archived_at !== null) return false;
+  const [items, accountStep] = await Promise.all([
+    db.selectFrom("request_item").select("status").where("request_id", "=", request.id).execute(),
+    resolveOnboardingAccountStep(db, request, identitySystemCode),
+  ]);
+  return (
+    items.some((item) => item.status === "failed") &&
+    items.every((item) =>
+      ["failed", "cancelled", "rejected", "provisioned"].includes(item.status),
+    ) &&
+    accountStep?.status !== "creating"
+  );
 }
 
 export function toPersonSummary(row: PersonSummaryRow): PersonSummary {

@@ -6,6 +6,7 @@ import type {
   ImportGroupsPreviewQuery,
   ImportMembersApplyBody,
   ImportMembersPreviewQuery,
+  PeopleImportApplyBody,
   SignInMethodsResponse,
   UnbanUserBody,
 } from "@dopusk/contract";
@@ -92,6 +93,24 @@ export function importGroupsPreviewQueryOptions(query: ImportGroupsPreviewQuery)
   return queryOptions({
     queryKey: adminKeys.importGroupsPreview(query),
     queryFn: async () => unwrapEden(await api.api.admin.catalog.import.preview.get({ query })),
+  });
+}
+
+export function peopleImportPreviewQueryOptions(system: string) {
+  return queryOptions({
+    queryKey: ["peopleImport", "preview", system] as const,
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    queryFn: async () =>
+      unwrapEden(await api.api.admin.people.import.preview.get({ query: { system } })),
+  });
+}
+
+export function peopleImportApplyMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (body: PeopleImportApplyBody) =>
+      unwrapEden(await api.api.admin.people.import.apply.post(body)),
   });
 }
 

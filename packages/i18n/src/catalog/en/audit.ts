@@ -105,6 +105,7 @@ export const audit = {
   "audit.object.numberPrefix": "#{id}",
   "audit.action.requestSent": "Request sent",
   "audit.action.requestCancelled": "Request cancelled",
+  "audit.action.requestArchived": "Request archived",
   "audit.action.requestItemCancelled": "Item cancelled",
   "audit.action.requestAutoCancelled": "Request auto-cancelled",
   "audit.action.decisionRecorded": "Decision recorded",
