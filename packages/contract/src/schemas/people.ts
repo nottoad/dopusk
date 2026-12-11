@@ -432,6 +432,13 @@ export type OffboardBody = z.infer<typeof offboardBodySchema>;
 // 201 with the offboarding request when it runs at once, 202 with the plan when it waits.
 export type OffboardResponse = RequestDetail | OffboardingPlan;
 
+export const offboardApproveBodySchema = z.object({
+  planId: positiveIdSchema,
+  effectiveAt: isoDatetimeSchema.nullable(),
+  ownershipTransfer: offboardOwnershipTransferSchema.nullable(),
+});
+export type OffboardApproveBody = z.infer<typeof offboardApproveBodySchema>;
+
 export const offboardDecisionBodySchema = z.object({
   note: z.string().min(1).optional(),
 });

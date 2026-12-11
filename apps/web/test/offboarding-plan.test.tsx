@@ -2,6 +2,7 @@ import type { OffboardBody, OffboardingPlan } from "@dopusk/contract";
 import {
   createAdminSettings,
   createAdminSettingsResponse,
+  createErrorEnvelope,
   createMeResponse,
   createOffboardingPlan,
   createPersonCard,
@@ -410,22 +411,113 @@ describe("OffboardingPlanBanner", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
-  it("approves through the API", async () => {
-    let approved = false;
+  it("shows the handoff recipients and approves the displayed plan through the API", async () => {
+    let submitted: unknown;
     mockServer.use(
-      http.post("*/api/people/20/offboard/approve", () => {
-        approved = true;
+      http.get("*/api/people/8", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({ id: 8, fullName: "New Owner" }),
+              createdAt: "2026-09-01T08:00:00Z",
+            },
+          }),
+        ),
+      ),
+      http.get("*/api/people/9", () =>
+        HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 }),
+      ),
+      http.post("*/api/people/20/offboard/approve", async ({ request }) => {
+        submitted = await request.json();
         return HttpResponse.json(createOffboardPlan({ status: "scheduled" }));
       }),
     );
-    renderBanner(createOffboardingPlan({ personId: 20, initiatedBy: initiator }));
+    const plan = createOffboardingPlan({
+      personId: 20,
+      initiatedBy: initiator,
+      effectiveAt: "2099-01-15T10:30:00.000Z",
+      ownershipTransfer: {
+        defaultToPersonId: 8,
+        systems: [{ systemCode: "example", toPersonId: initiator.id }],
+        entitlements: [{ entitlementId: 42, toPersonId: 9 }],
+      },
+    });
+    renderBanner(plan);
 
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: t("offboarding.plan.approve") }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(screen.queryByText(/All remaining ownership to New Owner/)).toBeTruthy();
+    expect(screen.queryByText(/System example to Oleg Kuznetsov/)).toBeTruthy();
+    expect(screen.queryByText(/Resource 42 to Person #9/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.approve") }));
 
-    await waitFor(() => expect(approved).toBe(true));
+    await waitFor(() =>
+      expect(submitted).toEqual({
+        planId: plan.id,
+        effectiveAt: plan.effectiveAt,
+        ownershipTransfer: plan.ownershipTransfer,
+      }),
+    );
     expect(
       await screen.findByText(t("offboarding.plan.toastApproved", { person: "Plain User" })),
     ).toBeTruthy();
+  });
+
+  it("reloads the card and explains a changed plan after approval is refused", async () => {
+    const plan = createOffboardingPlan({
+      personId: 20,
+      initiatedBy: initiator,
+      effectiveAt: "2099-01-15T10:30:00.000Z",
+    });
+    const changed = { ...plan, effectiveAt: "2099-02-15T10:30:00.000Z" };
+    let reloads = 0;
+    mockServer.use(
+      http.post("*/api/people/20/offboard/approve", () =>
+        HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), { status: 409 }),
+      ),
+    );
+    const queryClient = createQueryClient({ retry: false });
+    function BannerFromCard() {
+      const { data } = useQuery({
+        queryKey: peopleKeys.detail(20),
+        queryFn: async () => {
+          reloads += 1;
+          return { ...card, offboardingPlan: changed };
+        },
+        initialData: { ...card, offboardingPlan: plan },
+        staleTime: Infinity,
+      });
+      return (
+        <OffboardingPlanBanner
+          card={data}
+          plan={data.offboardingPlan}
+          me={createMeResponse()}
+          isOwnPage={false}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLocale="en">
+          <ToastProvider closeLabel={t("common.close")}>
+            <BannerFromCard />
+          </ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("offboarding.plan.approve") }));
+    await waitFor(() => expect(reloads).toBe(1));
+    expect(screen.queryByText(t("offboarding.plan.changed"))).toBeTruthy();
+    expect(queryClient.getQueryData<typeof card>(peopleKeys.detail(20))?.offboardingPlan).toEqual(
+      changed,
+    );
+    expect(
+      screen.queryByText(t("offboarding.plan.toastApproved", { person: "Plain User" })),
+    ).toBeNull();
   });
 
   it("explains a held plan and moves the handoff to a new owner when rescheduling", async () => {

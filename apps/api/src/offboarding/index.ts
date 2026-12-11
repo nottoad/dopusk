@@ -61,9 +61,9 @@ export function createOffboardingHandlers(
       await deps.onAdminStateChanged?.();
       return result;
     },
-    "people.offboardApprove": async ({ request, params }) => {
+    "people.offboardApprove": async ({ request, params, body }) => {
       const actor = await deps.resolveRequestActor(request);
-      const result = await approveOffboarding(deps.db, actor, params.id, options());
+      const result = await approveOffboarding(deps.db, actor, params.id, body, options());
       await deps.onAdminStateChanged?.();
       return result;
     },

@@ -82,10 +82,11 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
   let app: ApiApp;
   const clock = new ManualClock("2026-10-15T10:00:00.000Z");
 
-  let currentActorKey: "admin" | "secondAdmin" | "regular" | "target" = "admin";
-  const actors = {} as Record<"admin" | "secondAdmin" | "regular" | "target", Actor>;
-  const personIds = {} as Record<"admin" | "secondAdmin" | "regular" | "target", number>;
-  const userIds = {} as Record<"admin" | "secondAdmin" | "regular" | "target", string>;
+  type ActorKey = "admin" | "secondAdmin" | "thirdAdmin" | "regular" | "target";
+  let currentActorKey: ActorKey = "admin";
+  const actors = {} as Record<ActorKey, Actor>;
+  const personIds = {} as Record<ActorKey, number>;
+  const userIds = {} as Record<ActorKey, string>;
 
   let kcSystemId: string;
   let glSystemId: string;
@@ -95,7 +96,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
   async function callApi(
     method: string,
     path: string,
-    asActor: "admin" | "secondAdmin" | "regular" | "target",
+    asActor: ActorKey,
     body?: unknown,
   ): Promise<Response> {
     currentActorKey = asActor;
@@ -167,7 +168,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
     ).id;
 
     const seedUser = async (
-      key: "admin" | "secondAdmin" | "regular" | "target",
+      key: ActorKey,
       login: string,
       fullName: string,
       role: "admin" | "user",
@@ -211,6 +212,7 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
 
     await seedUser("admin", "off.admin", "Off Admin", "admin");
     await seedUser("secondAdmin", "off.admin2", "Off Admin Two", "admin");
+    await seedUser("thirdAdmin", "off.admin3", "Off Admin Three", "admin");
     await seedUser("regular", "off.regular", "Off Regular", "user");
     await seedUser("target", "off.target", "Off Target", "user");
 
@@ -657,7 +659,8 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
         justification: "Contract ended",
       });
       expect(created.status).toBe(202);
-      expect(offboardingPlanSchema.parse(await created.json())).toMatchObject({
+      const createdPlan = offboardingPlanSchema.parse(await created.json());
+      expect(createdPlan).toMatchObject({
         status: "pending_approval",
         personId: id,
         initiatedBy: { id: personIds.admin },
@@ -669,16 +672,26 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       );
       expect(card.offboardingPlan).toMatchObject({ status: "pending_approval" });
 
-      const self = await callApi("POST", `/api/people/${id}/offboard/approve`, "admin");
+      const body = {
+        planId: createdPlan.id,
+        effectiveAt: createdPlan.effectiveAt ?? null,
+        ownershipTransfer: createdPlan.ownershipTransfer ?? null,
+      };
+      const self = await callApi("POST", `/api/people/${id}/offboard/approve`, "admin", body);
       expect(self.status).toBe(403);
       expect(errorEnvelopeSchema.parse(await self.json())).toMatchObject({
         code: "forbidden",
         details: { reason: "own_request" },
       });
-      const regular = await callApi("POST", `/api/people/${id}/offboard/approve`, "regular");
+      const regular = await callApi("POST", `/api/people/${id}/offboard/approve`, "regular", body);
       expect(regular.status).toBe(403);
 
-      const approved = await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin");
+      const approved = await callApi(
+        "POST",
+        `/api/people/${id}/offboard/approve`,
+        "secondAdmin",
+        body,
+      );
       expect(approved.status).toBe(200);
       expect(offboardingPlanSchema.parse(await approved.json())).toMatchObject({
         status: "completed",
@@ -686,6 +699,127 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       });
       expect(await statusOf(id)).toBe("disabled");
     });
+
+    it.each(["date", "transfer"] as const)(
+      "refuses the rescheduler and a stale %s before approving the current plan",
+      async (change) => {
+        await setApproval(true);
+        const id = await newLeaver();
+        const firstDate = new Date(clock.now().getTime() + 3 * 24 * 60 * 60_000).toISOString();
+        const nextDate =
+          change === "date"
+            ? new Date(clock.now().getTime() + 4 * 24 * 60 * 60_000).toISOString()
+            : firstDate;
+        const firstTransfer = { defaultToPersonId: personIds.admin };
+        const nextTransfer =
+          change === "transfer" ? { defaultToPersonId: personIds.regular } : firstTransfer;
+        const created = await callApi("POST", `/api/people/${id}/offboard`, "admin", {
+          justification: "Contract ends",
+          effectiveAt: firstDate,
+          ownershipTransfer: firstTransfer,
+        });
+        expect(created.status).toBe(202);
+        const first = offboardingPlanSchema.parse(await created.json());
+        const oldBody = {
+          planId: first.id,
+          effectiveAt: firstDate,
+          ownershipTransfer: firstTransfer,
+        };
+        expect(
+          (await callApi("POST", `/api/people/${id}/offboard/approve`, "secondAdmin", oldBody))
+            .status,
+        ).toBe(200);
+        const moved = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/reschedule`,
+          "secondAdmin",
+          {
+            effectiveAt: nextDate,
+            ownershipTransfer: nextTransfer,
+          },
+        );
+        expect(moved.status).toBe(200);
+        const pending = offboardingPlanSchema.parse(await moved.json());
+        expect(pending.status).toBe("pending_approval");
+        const currentBody = {
+          planId: pending.id,
+          effectiveAt: nextDate,
+          ownershipTransfer: nextTransfer,
+        };
+        const self = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "secondAdmin",
+          currentBody,
+        );
+        expect(self.status).toBe(403);
+        expect(errorEnvelopeSchema.parse(await self.json()).details).toMatchObject({
+          reason: "own_request",
+        });
+        if (change === "transfer") {
+          const staleTransfer = await callApi(
+            "POST",
+            `/api/people/${id}/offboard/approve`,
+            "thirdAdmin",
+            oldBody,
+          );
+          expect(staleTransfer.status).toBe(409);
+          expect(errorEnvelopeSchema.parse(await staleTransfer.json()).details).toMatchObject({
+            reason: "stale_revision",
+          });
+          await db
+            .updateTable("person")
+            .set({ status: "disabled", disabled_at: clock.now() })
+            .where("id", "=", String(personIds.regular))
+            .execute();
+        }
+        try {
+          const stale = await callApi(
+            "POST",
+            `/api/people/${id}/offboard/approve`,
+            "thirdAdmin",
+            oldBody,
+          );
+          expect(stale.status).toBe(409);
+          expect(errorEnvelopeSchema.parse(await stale.json()).details).toMatchObject({
+            reason: "stale_revision",
+          });
+        } finally {
+          if (change === "transfer") {
+            await db
+              .updateTable("person")
+              .set({ status: "active", disabled_at: null })
+              .where("id", "=", String(personIds.regular))
+              .execute();
+          }
+        }
+        const otherPlan = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "thirdAdmin",
+          { ...currentBody, planId: pending.id + 10000 },
+        );
+        expect(otherPlan.status).toBe(409);
+        expect(errorEnvelopeSchema.parse(await otherPlan.json()).details).toMatchObject({
+          reason: "stale_revision",
+        });
+        const card = personCardSchema.parse(
+          await (await callApi("GET", `/api/people/${id}`, "thirdAdmin")).json(),
+        );
+        expect(card.offboardingPlan).toEqual(pending);
+        const approved = await callApi(
+          "POST",
+          `/api/people/${id}/offboard/approve`,
+          "thirdAdmin",
+          currentBody,
+        );
+        expect(approved.status).toBe(200);
+        expect(offboardingPlanSchema.parse(await approved.json())).toMatchObject({
+          status: "scheduled",
+          approvedBy: { id: personIds.thirdAdmin },
+        });
+      },
+    );
 
     it("rejects and cancels once and reports a second attempt as a conflict", async () => {
       await setApproval(false);

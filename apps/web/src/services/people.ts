@@ -1,5 +1,6 @@
 import type {
   ExternalAccountLookupQuery,
+  OffboardApproveBody,
   OffboardBody,
   OffboardDecisionBody,
   OffboardRescheduleBody,
@@ -81,8 +82,8 @@ export function offboardPersonMutationOptions() {
 
 export function approveOffboardMutationOptions() {
   return mutationOptions({
-    mutationFn: async (id: number) =>
-      unwrapEden(await api.api.people({ id }).offboard.approve.post()),
+    mutationFn: async ({ id, body }: { id: number; body: OffboardApproveBody }) =>
+      unwrapEden(await api.api.people({ id }).offboard.approve.post(body)),
   });
 }
 
