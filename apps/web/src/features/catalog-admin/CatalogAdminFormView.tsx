@@ -239,6 +239,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
   const formRef = useRef<HTMLFormElement | null>(null);
   const initializedIdRef = useRef<number | null>(null);
   const forceResetRef = useRef(false);
+  const formDetailRef = useRef<AdminEntitlementDetail | undefined>(undefined);
 
   const meQuery = useQuery(meQueryOptions());
   const isAdmin = meQuery.data?.role === "admin";
@@ -471,6 +472,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     setServerFieldErrors({});
     setFormBannerError(null);
     setConflictError(false);
+    const detail = formDetailRef.current;
 
     const sys = systems.find((s) => s.code === values.system);
     const systemType = sys?.type ?? values.system;
@@ -491,6 +493,18 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       detail &&
       settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
       reconcileMode !== detail.reconcileMode;
+
+    if (modeOnly && detail) {
+      const baseline = buildInitialValues(detail, defaultSystemCode);
+      if (
+        ownersDirty ||
+        JSON.stringify({ ...values, reconcileMode: baseline.reconcileMode }) !==
+          JSON.stringify(baseline)
+      ) {
+        setFormBannerError(t("governance.pending.saveOtherChanges"));
+        return;
+      }
+    }
 
     if (!modeOnly && mode === "edit" && detail && systemType === "keycloak") {
       const initialKc = extractKeycloakRoles(detail.externalRef);
@@ -581,6 +595,13 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
       });
 
       if (modeOnly || "requestId" in updated) {
+        const refreshed = await detailQuery.refetch();
+        if (refreshed.data) {
+          formDetailRef.current = refreshed.data;
+          form.reset(buildInitialValues(refreshed.data, defaultSystemCode));
+          setCustomOwners(refreshed.data.owners.filter(isDirectOwner));
+          setOwnersDirty(false);
+        }
         await invalidateGovernanceChanges(queryClient);
         toast.showSuccess(
           "requestId" in updated
@@ -676,18 +697,31 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
     },
   });
 
-  const selectedMode = useStore(form.store, (state) => state.values.reconcileMode);
+  const formValues = useStore(form.store, (state) => state.values);
+  const selectedMode = formValues.reconcileMode;
+  const formDetail = formDetailRef.current;
+  const baselineValues = formDetail ? buildInitialValues(formDetail, defaultSystemCode) : undefined;
+  const otherFieldsDirty =
+    baselineValues !== undefined &&
+    (ownersDirty ||
+      JSON.stringify({ ...formValues, reconcileMode: baselineValues.reconcileMode }) !==
+        JSON.stringify(baselineValues));
+  const modeDisabled =
+    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+    otherFieldsDirty &&
+    selectedMode === formDetail?.reconcileMode;
   const modeOnly =
     mode === "edit" &&
     detail !== undefined &&
     settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    selectedMode !== detail.reconcileMode;
+    selectedMode !== (formDetail?.reconcileMode ?? detail.reconcileMode);
 
   useEffect(() => {
     if (mode === "edit" && detail) {
       if (initializedIdRef.current === detail.id && !forceResetRef.current) return;
       initializedIdRef.current = detail.id;
       forceResetRef.current = false;
+      formDetailRef.current = detail;
       form.reset(buildInitialValues(detail, defaultSystemCode));
       setSelectedSystemCode(detail.system.code);
       setCustomOwners(detail.owners.filter(isDirectOwner));
@@ -1624,6 +1658,7 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                         systemName={selectedSystem?.name ?? effectiveSystemCode}
                         systemCeiling={systemCeiling}
                         managedByDisabled={modeOnly}
+                        modeDisabled={modeDisabled}
                         onManagedByChange={(value) => {
                           if (value === "leads" && mode.state.value === "enforce") {
                             mode.handleChange("observe");
@@ -1645,6 +1680,9 @@ export function CatalogAdminFormView({ mode, entitlementId }: CatalogAdminFormVi
                   </form.Field>
                 )}
               </form.Field>
+              {modeDisabled ? (
+                <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
+              ) : null}
               {modeOnly ? (
                 <span className="hint">{t("governance.pending.modeOnlyHint")}</span>
               ) : null}

@@ -70,6 +70,7 @@ interface ReconciliationFieldsProps {
   systemName: string;
   systemCeiling: ReconcileMode;
   managedByDisabled?: boolean;
+  modeDisabled?: boolean;
   onManagedByChange: (value: ManagedBy) => void;
   onModeChange: (value: ReconcileMode) => void;
 }
@@ -83,6 +84,7 @@ export function ReconciliationFields({
   systemName,
   systemCeiling,
   managedByDisabled = false,
+  modeDisabled = false,
   onManagedByChange,
   onModeChange,
 }: ReconciliationFieldsProps) {
@@ -120,7 +122,7 @@ export function ReconciliationFields({
           )}
         </fieldset>
       ) : null}
-      <div className="col gap-ui-8">
+      <fieldset disabled={modeDisabled} className="col gap-ui-8 border-0 m-0 p-0">
         <span className="lab">{t("catalogAdmin.form.reconcileMode")}</span>
         <PillGroup
           label={t("catalogAdmin.form.reconcileMode")}
@@ -140,7 +142,7 @@ export function ReconciliationFields({
         {effectiveMode === "enforce" ? (
           <span className="hint">{t("catalogAdmin.form.enforceHint")}</span>
         ) : null}
-      </div>
+      </fieldset>
     </div>
   );
 }

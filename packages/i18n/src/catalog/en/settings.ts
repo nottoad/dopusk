@@ -235,6 +235,8 @@ export const settings = {
   "governance.import.all": "Every import",
   "governance.pending.entitlement": "Access reconciliation mode",
   "governance.pending.system": "System reconciliation ceiling",
+  "governance.pending.saveOtherChanges":
+    "Save or cancel other changes before changing the reconciliation mode.",
   "governance.pending.modeOnlyHint":
     "Submit the mode change for approval first, then save other changes.",
   "governance.error.alreadyRequested": "A governance request is already pending for this change.",

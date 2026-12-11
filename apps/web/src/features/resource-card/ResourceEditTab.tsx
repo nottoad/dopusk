@@ -215,6 +215,7 @@ export function ResourceEditTab({
   const formRef = useRef<HTMLFormElement | null>(null);
   const initializedIdRef = useRef<number | null>(null);
   const forceResetRef = useRef(false);
+  const formDetailRef = useRef<AdminEntitlementDetail | undefined>(undefined);
 
   const detailQuery = useQuery(adminEntitlementQueryOptions(entitlementId));
   const systemsQuery = useQuery(adminSystemsQueryOptions());
@@ -390,6 +391,7 @@ export function ResourceEditTab({
     values: EditFormValues,
     flags: { removeRoles: boolean; enforce: boolean },
   ) => {
+    const detail = formDetailRef.current;
     if (!detail) return;
     setServerFieldErrors({});
     setFormBannerError(null);
@@ -406,6 +408,18 @@ export function ResourceEditTab({
     const modeOnly =
       settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
       reconcileMode !== detail.reconcileMode;
+
+    if (modeOnly && detail) {
+      const baseline = buildEditValues(detail);
+      if (
+        ownersDirty ||
+        JSON.stringify({ ...values, reconcileMode: baseline.reconcileMode }) !==
+          JSON.stringify(baseline)
+      ) {
+        setFormBannerError(t("governance.pending.saveOtherChanges"));
+        return;
+      }
+    }
 
     if (!modeOnly && systemType === "keycloak") {
       const initialKc = extractKeycloakRoles(detail.externalRef);
@@ -460,6 +474,13 @@ export function ResourceEditTab({
       });
 
       if (modeOnly || "requestId" in updated) {
+        const refreshed = await detailQuery.refetch();
+        if (refreshed.data) {
+          formDetailRef.current = refreshed.data;
+          form.reset(buildEditValues(refreshed.data));
+          setCustomOwners(refreshed.data.owners.filter(isDirectOwner));
+          setOwnersDirty(false);
+        }
         await invalidateGovernanceChanges(queryClient);
         toast.showSuccess(
           "requestId" in updated
@@ -560,17 +581,30 @@ export function ResourceEditTab({
     },
   });
 
-  const selectedMode = useStore(form.store, (state) => state.values.reconcileMode);
+  const formValues = useStore(form.store, (state) => state.values);
+  const selectedMode = formValues.reconcileMode;
+  const formDetail = formDetailRef.current;
+  const baselineValues = formDetail ? buildEditValues(formDetail) : undefined;
+  const otherFieldsDirty =
+    baselineValues !== undefined &&
+    (ownersDirty ||
+      JSON.stringify({ ...formValues, reconcileMode: baselineValues.reconcileMode }) !==
+        JSON.stringify(baselineValues));
+  const modeDisabled =
+    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+    otherFieldsDirty &&
+    selectedMode === formDetail?.reconcileMode;
   const modeOnly =
     detail !== undefined &&
     settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
-    selectedMode !== detail.reconcileMode;
+    selectedMode !== (formDetail?.reconcileMode ?? detail.reconcileMode);
 
   useEffect(() => {
     if (!detail) return;
     if (initializedIdRef.current !== detail.id || forceResetRef.current) {
       initializedIdRef.current = detail.id;
       forceResetRef.current = false;
+      formDetailRef.current = detail;
       form.reset(buildEditValues(detail));
       setCustomOwners(detail.owners.filter(isDirectOwner));
       setOwnersDirty(false);
@@ -679,6 +713,7 @@ export function ResourceEditTab({
                 void detailQuery.refetch().then((res) => {
                   if (res.data) {
                     forceResetRef.current = false;
+                    formDetailRef.current = res.data;
                     form.reset(buildEditValues(res.data));
                     setCustomOwners(res.data.owners.filter(isDirectOwner));
                     setOwnersDirty(false);
@@ -1246,6 +1281,7 @@ export function ResourceEditTab({
                     systemName={selectedSystem?.name ?? detail.system.name}
                     systemCeiling={systemCeiling}
                     managedByDisabled={modeOnly}
+                    modeDisabled={modeDisabled}
                     onManagedByChange={(value) => {
                       if (value === "leads" && mode.state.value === "enforce") {
                         mode.handleChange("observe");
@@ -1263,6 +1299,9 @@ export function ResourceEditTab({
               </form.Field>
             )}
           </form.Field>
+          {modeDisabled ? (
+            <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
+          ) : null}
           {modeOnly ? <span className="hint">{t("governance.pending.modeOnlyHint")}</span> : null}
         </PanelBody>
       </Panel>

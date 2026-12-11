@@ -221,6 +221,7 @@ export const settings = {
   "governance.import.all": "每次导入",
   "governance.pending.entitlement": "权限对账模式",
   "governance.pending.system": "系统对账上限",
+  "governance.pending.saveOtherChanges": "更改协调模式前，请先保存或取消其他更改。",
   "governance.pending.modeOnlyHint": "请先提交模式变更以供审批，然后保存其他更改。",
   "governance.error.alreadyRequested": "此更改已有待处理的审批请求。",
   "governance.error.alreadyDecided": "此审批请求已处理。",

@@ -75,6 +75,7 @@ export function createGovernanceMockHandlers(
 ) {
   const requests = new Map<number, Pending>();
   let nextId = 1;
+  let decisions = Promise.resolve();
   const currentActor = () => actor();
   const denied = () =>
     currentActor().role !== "admin" ? failure("forbidden", "admin_required") : undefined;
@@ -150,36 +151,46 @@ export function createGovernanceMockHandlers(
     http.post("*/api/admin/governance/:id/:action", async ({ params, request }) => {
       const forbidden = denied();
       if (forbidden) return forbidden;
-      const entry = requests.get(Number(params.id));
-      if (!entry) return failure("not_found");
-      if (entry.request.status !== "pending" || entry.busy)
-        return failure("conflict", "already_decided");
-      const action = String(params.action);
-      if (action !== "approve" && action !== "reject" && action !== "cancel")
-        return failure("not_found");
-      if (action !== "cancel" && entry.request.initiatedBy === currentActor().person.id)
-        return failure("forbidden", "own_account");
-      entry.busy = true;
-      const mutationRequest = request.clone();
+      const previousDecision = decisions;
+      let releaseDecision = () => {};
+      decisions = new Promise<void>((resolve) => {
+        releaseDecision = resolve;
+      });
+      await previousDecision;
       try {
-        if (action === "approve") {
-          const response = await entry.apply();
-          if (!response?.ok) return response ?? failure("conflict", "stale_revision");
+        const entry = requests.get(Number(params.id));
+        if (!entry) return failure("not_found");
+        if (entry.request.status !== "pending" || entry.busy)
+          return failure("conflict", "already_decided");
+        const action = String(params.action);
+        if (action !== "approve" && action !== "reject" && action !== "cancel")
+          return failure("not_found");
+        if (action !== "cancel" && entry.request.initiatedBy === currentActor().person.id)
+          return failure("forbidden", "own_account");
+        entry.busy = true;
+        const mutationRequest = request.clone();
+        try {
+          if (action === "approve") {
+            const response = await entry.apply();
+            if (!response?.ok) return response ?? failure("conflict", "stale_revision");
+          }
+          const body = (await request.json().catch(() => ({}))) as { note?: string };
+          entry.request = {
+            ...entry.request,
+            status:
+              action === "approve" ? "approved" : action === "reject" ? "rejected" : "cancelled",
+            decidedBy: currentActor().person.id,
+            decidedAt: MOCK_NOW,
+            decisionNote: body.note ?? null,
+          };
+          const response = HttpResponse.json(entry.request);
+          await catalog.recordMutation(mutationRequest, response);
+          return response;
+        } finally {
+          entry.busy = false;
         }
-        const body = (await request.json().catch(() => ({}))) as { note?: string };
-        entry.request = {
-          ...entry.request,
-          status:
-            action === "approve" ? "approved" : action === "reject" ? "rejected" : "cancelled",
-          decidedBy: currentActor().person.id,
-          decidedAt: MOCK_NOW,
-          decisionNote: body.note ?? null,
-        };
-        const response = HttpResponse.json(entry.request);
-        await catalog.recordMutation(mutationRequest, response);
-        return response;
       } finally {
-        entry.busy = false;
+        releaseDecision();
       }
     }),
     http.patch("*/api/admin/entitlements/:id", async ({ params, request }) => {

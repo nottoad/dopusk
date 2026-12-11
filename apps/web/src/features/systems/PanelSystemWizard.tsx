@@ -186,6 +186,14 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const [error, setError] = useState<unknown>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const base = draft ?? system;
+  const originalValues = base ? panelFormValues(form, base) : undefined;
+  const otherFieldsDirty =
+    originalValues !== undefined &&
+    !sameJson({ ...values, ceiling: originalValues.ceiling }, originalValues);
+  const modeDisabled =
+    settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
+    otherFieldsDirty &&
+    values.ceiling === base?.reconcileCeiling;
   const modeOnly =
     base !== undefined &&
     settingsQuery.data?.settings.reconcileModeRequiresApproval === true &&
@@ -249,7 +257,10 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
   const runCheck = async () => {
     const base = draft ?? system;
     setError(null);
-    if (!modeOnly) setStep("check");
+    if (modeOnly && otherFieldsDirty) {
+      setError(new Error(t("governance.pending.saveOtherChanges")));
+      return;
+    }
     try {
       const connection = panelConnectionPayload(form, values, base?.connection ?? {});
       const scope = panelScopePayload(form, values, base?.scope ?? null);
@@ -285,11 +296,11 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
             : await updateMutation.mutateAsync({ id: base.id, body });
         if (modeOnly || "requestId" in result) {
           if ("requestId" in result) {
-            patch({ ceiling: base.reconcileCeiling });
+            setValues(panelFormValues(form, base));
             toast.showSuccess(t("governance.pending.submitted"));
           } else {
             setDraft(result);
-            patch({ ceiling: result.reconcileCeiling });
+            setValues(panelFormValues(form, result));
             toast.showSuccess(t("panelSystems.toast.saved", { system: result.name }));
           }
           await invalidateGovernanceChanges(queryClient);
@@ -488,15 +499,20 @@ export function PanelSystemWizard({ system, onClose }: PanelSystemWizardProps) {
                   />
                 ))}
               </fieldset>
-              <PillGroup<PanelSystemCeiling>
-                label={t("panelSystems.field.ceiling")}
-                options={CEILINGS.map((value) => ({
-                  value,
-                  label: t(value === "off" ? "systems.mode.off" : "systems.mode.observe"),
-                }))}
-                value={values.ceiling}
-                onValueChange={(ceiling) => patch({ ceiling })}
-              />
+              <fieldset disabled={modeDisabled} className="border-0 m-0 p-0">
+                <PillGroup<PanelSystemCeiling>
+                  label={t("panelSystems.field.ceiling")}
+                  options={CEILINGS.map((value) => ({
+                    value,
+                    label: t(value === "off" ? "systems.mode.off" : "systems.mode.observe"),
+                  }))}
+                  value={values.ceiling}
+                  onValueChange={(ceiling) => patch({ ceiling })}
+                />
+              </fieldset>
+              {modeDisabled ? (
+                <span className="hint">{t("governance.pending.saveOtherChanges")}</span>
+              ) : null}
               <span className="hint">{t("panelSystems.ceilingHint")}</span>
               {modeOnly ? (
                 <span className="hint">{t("governance.pending.modeOnlyHint")}</span>

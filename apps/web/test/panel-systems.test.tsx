@@ -232,17 +232,16 @@ describe("panel systems on the Systems screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
 
-    expect(await screen.findByText("renamed.token")).toBeDefined();
-    expect(screen.queryByText("Found")).toBeNull();
-    expect(screen.getAllByText("Not checked yet").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Check connection" })).toBeDefined();
     expect(screen.queryByText("Checking…")).toBeNull();
     release();
+    expect(await screen.findByText("renamed.token")).toBeDefined();
     await waitFor(() => expect(screen.getByText("Checking…")).toBeDefined());
     expect(screen.queryByText("Found")).toBeNull();
   });
 
   it.each([true, false])(
-    "keeps ceiling drafts and updates caches after a separate change (pending: %s)",
+    "separates ceiling and other edits and resets after saving (pending: %s)",
     async (pending) => {
       let checks = 0;
       const bodies: unknown[] = [];
@@ -274,6 +273,12 @@ describe("panel systems on the Systems screen", () => {
       const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
       fireEvent.change(name, { target: { value: "Unsaved system" } });
       fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      expect(
+        (await screen.findByRole("button", { name: "Off" })).closest("fieldset[disabled]"),
+      ).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      fireEvent.change(await screen.findByLabelText("Name"), { target: { value: server.name } });
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
       fireEvent.click(await screen.findByRole("button", { name: "Off" }));
       expect(
         await screen.findByText(
@@ -283,7 +288,7 @@ describe("panel systems on the Systems screen", () => {
       fireEvent.click(screen.getByRole("button", { name: "Back" }));
       expect(
         name.disabled ||
-          (await screen.findByDisplayValue("Unsaved system")).closest("fieldset")?.disabled,
+          (await screen.findByDisplayValue(server.name)).closest("fieldset")?.disabled,
       ).toBe(true);
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
       fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
@@ -303,11 +308,45 @@ describe("panel systems on the Systems screen", () => {
       expect(checks).toBe(0);
       expect(bodies).toEqual([{ reconcileCeiling: "off" }]);
       fireEvent.click(screen.getByRole("button", { name: "Back" }));
-      expect((await screen.findByDisplayValue("Unsaved system")) as HTMLInputElement).toBeDefined();
+      expect((await screen.findByDisplayValue(server.name)) as HTMLInputElement).toBeDefined();
       expect(queryClient.getQueryState(["governance", "pending"])?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(["catalog", "list", {}])?.isInvalidated).toBe(true);
     },
   );
+
+  it("stays on scope when the server requires approval after settings were cached", async () => {
+    let checks = 0;
+    const server = createPanelSystem();
+    const settings = createAdminSettingsResponse();
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/settings", () =>
+        HttpResponse.json({
+          ...settings,
+          settings: { ...settings.settings, reconcileModeRequiresApproval: false },
+        }),
+      ),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [server] })),
+      http.patch("*/api/admin/panel-systems/:id", () =>
+        HttpResponse.json({ status: "pending", requestId: 77 }),
+      ),
+      http.post("*/api/admin/panel-systems/:id/check", () => {
+        checks += 1;
+        return HttpResponse.json(createTaskAccepted({ taskId: CHECK_JOB_ID }));
+      }),
+    );
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    await screen.findByText("Request sent for approval. The change has not been applied.");
+    expect(screen.getByRole("button", { name: "Observe" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(checks).toBe(0);
+  });
 
   it("opens a draft panel system from its approval link through the router", async () => {
     const draft = createPanelSystem({ id: 41, name: "Draft target", status: "draft" });

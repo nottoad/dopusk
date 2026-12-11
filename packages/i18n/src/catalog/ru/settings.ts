@@ -239,6 +239,8 @@ export const settings = {
   "governance.import.all": "Каждый импорт",
   "governance.pending.entitlement": "Режим сверки доступа",
   "governance.pending.system": "Потолок сверки системы",
+  "governance.pending.saveOtherChanges":
+    "Сначала сохраните или отмените другие изменения, затем измените режим сверки.",
   "governance.pending.modeOnlyHint":
     "Сначала отправьте изменение режима на\u00a0согласование, затем сохраните остальные изменения.",
   "governance.error.alreadyRequested": "Такое изменение уже ожидает согласования.",

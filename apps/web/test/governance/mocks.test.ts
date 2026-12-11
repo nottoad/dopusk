@@ -30,6 +30,45 @@ async function call(
   return response;
 }
 
+it("serializes concurrent decisions for overlapping imports", async () => {
+  const settings = (await (
+    await call(browserMockHandlers, "GET", "/api/admin/settings")
+  ).json()) as { revision: number };
+  await call(browserMockHandlers, "PUT", "/api/admin/settings", {
+    revision: settings.revision,
+    settings: { memberImportApproval: "all" },
+  });
+  const catalog = createCatalogAdminMock();
+  const controller = createContractMocks();
+  let actor = createMeResponse({ role: "admin" });
+  const handlers = [
+    ...createGovernanceMockHandlers(catalog, controller.handlerMap, () => actor),
+    ...catalog.handlers,
+    ...Object.values(controller.handlerMap),
+  ];
+  const first = (await (
+    await call(handlers, "POST", "/api/admin/catalog/import/members/apply", {
+      entitlementIds: [10],
+    })
+  ).json()) as { requestId: number };
+  const second = (await (
+    await call(handlers, "POST", "/api/admin/catalog/import/members/apply", {
+      entitlementIds: [10, 12],
+    })
+  ).json()) as { requestId: number };
+  actor = { ...actor, person: { ...actor.person, id: 2 } };
+  const results = await Promise.all(
+    [first, second].map(({ requestId }) =>
+      call(handlers, "POST", `/api/admin/governance/${requestId}/approve`, {}),
+    ),
+  );
+  expect(results.map((result) => result.status)).toEqual([200, 409]);
+  expect(await results[1]?.json()).toMatchObject({ details: { reason: "stale_revision" } });
+  expect(
+    (await (await call(handlers, "GET", "/api/admin/governance")).json()).requests,
+  ).toHaveLength(1);
+});
+
 it("counts only active linked unbanned mock administrators for the settings guard", () => {
   const active = createAdminUser({
     role: "admin",
