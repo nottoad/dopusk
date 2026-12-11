@@ -29,9 +29,15 @@ import { cancelUndeliveredItems } from "../grants/undelivered";
 import type { OutboxService } from "../outbox";
 import { buildRequestDetail } from "../requests/read";
 import {
+  type DisableTask,
+  loadOffboardingDisableTasks,
+  loadOffboardingGrantIds,
+  loadOffboardingScope,
+  type OffboardingScope,
+} from "./scope";
+import {
   accountStepResults,
   extractTaskErrorReason,
-  extractTaskRequestId,
   selectLatestTasksByKey,
   toStepSystem,
 } from "./steps";
@@ -375,37 +381,16 @@ function recordOffboardingDurationMetric(
   callback?.(durationSeconds);
 }
 
-interface DisableTaskSummary {
-  id: string;
-  system_id: string;
-  status: string;
-  result: Json | null;
-  payload: Json;
-}
-
 async function loadRequestDisableTaskHistory(
   db: DopuskDatabase | Transaction<DB>,
-  personId: string,
-  requestId: string,
+  scope: OffboardingScope,
 ): Promise<{
-  latestBySystem: Map<string, DisableTaskSummary>;
-  allBySystem: Map<string, DisableTaskSummary[]>;
+  latestBySystem: Map<string, DisableTask>;
+  allBySystem: Map<string, DisableTask[]>;
 }> {
-  const rows = await db
-    .selectFrom("outbox_task")
-    .select(["id", "system_id", "status", "result", "payload"])
-    .where("operation", "=", "disable_account")
-    .where("person_id", "=", personId)
-    .orderBy("id", "desc")
-    .execute();
+  const matching = (await loadOffboardingDisableTasks(db, scope)).reverse();
 
-  const matching = rows.filter((row): row is DisableTaskSummary & { system_id: string } => {
-    if (row.system_id === null) return false;
-    const reqId = extractTaskRequestId(row.payload);
-    return reqId === requestId || reqId === null;
-  });
-
-  const allBySystem = new Map<string, DisableTaskSummary[]>();
+  const allBySystem = new Map<string, DisableTask[]>();
   for (const row of matching) {
     const list = allBySystem.get(row.system_id) ?? [];
     list.push(row);
@@ -420,11 +405,10 @@ async function loadRequestDisableTaskHistory(
 
 async function loadRequestDisableTasks(
   db: DopuskDatabase | Transaction<DB>,
-  personId: string,
-  requestId: string,
-): Promise<Map<string, DisableTaskSummary>> {
-  const { latestBySystem } = await loadRequestDisableTaskHistory(db, personId, requestId);
-  return latestBySystem;
+  request: { id: string; beneficiary_id: string; created_at: Date },
+): Promise<Map<string, DisableTask>> {
+  const scope = await loadOffboardingScope(db, request);
+  return (await loadRequestDisableTaskHistory(db, scope)).latestBySystem;
 }
 
 async function loadLatestSyncTasksForGrants(
@@ -486,7 +470,7 @@ export async function recalculateOffboardingStatus(
       .where("person_id", "=", personId)
       .where("status", "=", "revoking")
       .execute(),
-    loadRequestDisableTasks(trx, personId, request.id),
+    loadRequestDisableTasks(trx, { ...request, beneficiary_id: personId }),
   ]);
 
   const syncTasksByGrant = await loadLatestSyncTasksForGrants(
@@ -601,6 +585,9 @@ export async function loadOffboardingProgress(
     return undefined;
   }
 
+  const scope = await loadOffboardingScope(db, { ...request, beneficiary_id: personId });
+  const grantIds = await loadOffboardingGrantIds(db, scope, true);
+
   const [accountRows, disableTaskHistory, grantRows] = await Promise.all([
     db
       .selectFrom("external_account")
@@ -619,35 +606,27 @@ export async function loadOffboardingProgress(
       .orderBy("target_system.code", "asc")
       .orderBy("external_account.id", "asc")
       .execute(),
-    loadRequestDisableTaskHistory(db, personId, request.id),
-    db
-      .selectFrom("access_grant")
-      .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-      .innerJoin("target_system", "target_system.id", "entitlement.system_id")
-      .select([
-        "access_grant.id as grant_id",
-        "access_grant.entitlement_id",
-        "access_grant.status",
-        "entitlement.name as entitlement_name",
-        "target_system.code as system_code",
-        "target_system.name as system_name",
-        "target_system.mark as system_mark",
-        "target_system.icon_at as system_icon_at",
-      ])
-      .where("access_grant.person_id", "=", personId)
-      .where((eb) =>
-        eb.or([
-          eb("access_grant.status", "=", "revoking"),
-          eb.and([
-            eb("access_grant.status", "=", "revoked"),
-            eb("access_grant.revoke_reason", "=", "offboarding"),
-            eb("access_grant.revoked_at", ">=", request.created_at),
-          ]),
-        ]),
-      )
-      .orderBy("target_system.code", "asc")
-      .orderBy("access_grant.id", "asc")
-      .execute(),
+    loadRequestDisableTaskHistory(db, scope),
+    grantIds.length === 0
+      ? []
+      : db
+          .selectFrom("access_grant")
+          .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+          .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+          .select([
+            "access_grant.id as grant_id",
+            "access_grant.entitlement_id",
+            "access_grant.status",
+            "entitlement.name as entitlement_name",
+            "target_system.code as system_code",
+            "target_system.name as system_name",
+            "target_system.mark as system_mark",
+            "target_system.icon_at as system_icon_at",
+          ])
+          .where("access_grant.id", "in", grantIds)
+          .orderBy("target_system.code", "asc")
+          .orderBy("access_grant.id", "asc")
+          .execute(),
   ]);
 
   const accounts: OffboardingProgress["accounts"] = [];
@@ -1105,6 +1084,18 @@ export async function runOffboarding(
     "recheck",
   );
   const revokingGrantIds = [...initialRevokingGrantIds, ...racedRevokingGrantIds];
+  // Revocations opened before this offboarding: it waits for them too, so its record names them.
+  const alreadyRevokingGrantIds = (
+    await trx
+      .selectFrom("access_grant")
+      .select("id")
+      .where("person_id", "=", person.id)
+      .where("status", "=", "revoking")
+      .orderBy("id", "asc")
+      .execute()
+  )
+    .map((grant) => Number(grant.id))
+    .filter((id) => !revokingGrantIds.includes(id));
   await cancelUndeliveredItems(trx, revokingGrantIds.map(String), "offboarding", {
     now,
     record,
@@ -1397,6 +1388,7 @@ export async function runOffboarding(
       sessionsRevoked,
       cancelledItemIds: cancelledItems.map((i) => Number(i.id)),
       revokedGrantIds: revokingGrantIds,
+      ...(alreadyRevokingGrantIds.length > 0 ? { alreadyRevokingGrantIds } : {}),
       disableAccountTaskIds,
       removedEntitlementOwnershipIds: removedDirect.map((r) => Number(r.entitlement_id)),
       removedSystemOwnershipIds: removedSystem.map((r) => Number(r.system_id)),
@@ -1606,7 +1598,7 @@ async function retryOffboardingSteps(
             .orderBy("id", "asc")
             .forUpdate()
             .execute(),
-          loadRequestDisableTasks(trx, person.id, request.id),
+          loadRequestDisableTasks(trx, { ...request, beneficiary_id: person.id }),
         ]);
 
         for (const account of accounts) {

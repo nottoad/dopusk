@@ -1431,5 +1431,130 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       });
       expect((await retry(requestId + 100_000)).status).toBe(404);
     });
+
+    // One fixture with both traps of a second offboarding, checked through every reader.
+    it("keeps every reader to this offboarding's own steps, a reused task included", async () => {
+      const personId = await newHolder("card.periods");
+      const earlier = await addGrant(personId, "kcA");
+      const firstId = await offboard(personId);
+      await finishDisable(personId, kcSystemId);
+      await finishRevoke(earlier);
+      clock.advanceBy(MINUTE);
+      // A failed disable as the reconcile queues it, naming no request.
+      await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "disable_account",
+          person_id: personId,
+          system_id: kcSystemId,
+          payload: { driftEventId: 4242 },
+          idempotency_key: `disable_account:${personId}:${kcSystemId}:drift:4242`,
+          status: "failed",
+          result: {
+            kind: "permanent",
+            code: "system_denied",
+            removedMemberships: ["/first-period-group"],
+          },
+          finished_at: clock.now(),
+        })
+        .execute();
+      await recalculate(personId);
+
+      // The person comes back while the GitLab disable is still queued and Keycloak is not yet
+      // enabled again, and a grant is being revoked by hand when the second offboarding starts.
+      clock.advanceBy(MINUTE);
+      const back = await callApi("POST", `/api/people/${personId}/reactivate`, "admin");
+      expect(back.status).toBe(200);
+      await db
+        .updateTable("external_account")
+        .set({ disabled_at: clock.now() })
+        .where("person_id", "=", personId)
+        .where("system_id", "=", kcSystemId)
+        .execute();
+      const early = await addGrant(personId, "glA");
+      const revoke = await callApi("POST", `/api/grants/${early}/revoke`, "admin", {
+        comment: "No longer needed",
+      });
+      expect(revoke.status).toBe(200);
+      clock.advanceBy(MINUTE);
+      const secondId = await offboard(personId);
+      const reused = await db
+        .selectFrom("outbox_task")
+        .select("payload")
+        .where("operation", "=", "disable_account")
+        .where("person_id", "=", personId)
+        .where("system_id", "=", glSystemId)
+        .execute();
+      expect(reused).toEqual([{ payload: { requestId: firstId } }]);
+
+      const status = async () => (await card(secondId)).detail.status;
+      await finishRevoke(early);
+      await recalculate(personId);
+      expect(await status()).toBe("in_progress");
+      await finishDisable(personId, glSystemId, "system_denied");
+      await recalculate(personId);
+      expect(await status()).toBe("failed");
+
+      const second = await card(secondId);
+      expect(
+        second.detail.offboarding?.accounts.map((a) => [a.system.code, a.status, a.error]),
+      ).toEqual([["gitlab", "failed", "system_denied"]]);
+      expect(second.raw).not.toContain("/first-period-group");
+      expect(second.detail.offboarding?.grants.map((g) => [g.grantId, g.status])).toEqual([
+        [Number(early), "revoked"],
+      ]);
+      expect(second.detail.offboarding?.canRetry).toBe(true);
+
+      const res = await callApi("GET", `/api/people/${personId}`, "admin");
+      const person = personCardSchema.parse(await res.json()).offboarding;
+      expect(person?.accounts.map((a) => [a.system.code, a.status, a.removedMemberships])).toEqual([
+        ["gitlab", "failed", undefined],
+        ["keycloak", "done", undefined],
+      ]);
+      expect(person?.grants.map((g) => [g.grantId, g.status])).toEqual([
+        [Number(early), "revoked"],
+      ]);
+
+      const archive = await callApi("POST", `/api/requests/${secondId}/archive`, "admin", {
+        comment: "Hide it",
+      });
+      expect(archive.status).toBe(409);
+
+      const queued = (tasks: number[]) =>
+        db
+          .selectFrom("outbox_task")
+          .select(["system_id", "payload"])
+          .where("id", "in", tasks.map(String))
+          .execute();
+      const onlyGitlab = [{ system_id: glSystemId, payload: { requestId: secondId } }];
+      const byRequest = await retry(secondId);
+      expect(byRequest.status).toBe(202);
+      expect(await queued(offboardRetryResponseSchema.parse(byRequest.body).tasks)).toEqual(
+        onlyGitlab,
+      );
+
+      const byPerson = async () => {
+        const answer = await callApi("POST", `/api/people/${personId}/offboard/retry`, "admin");
+        expect(answer.status).toBe(202);
+        return offboardRetryResponseSchema.parse(await answer.json()).tasks;
+      };
+      // A retry by person that queued nothing is no retry of the card.
+      expect(await byPerson()).toEqual([]);
+      expect((await card(secondId)).detail.offboarding?.retries).toHaveLength(1);
+      await finishDisable(personId, glSystemId, "system_denied");
+      await recalculate(personId);
+      expect(await queued(await byPerson())).toEqual(onlyGitlab);
+      await finishDisable(personId, glSystemId);
+      await recalculate(personId);
+      expect(await status()).toBe("completed");
+
+      // What happened during the first offboarding stays on its card.
+      const first = (await card(firstId)).detail.offboarding;
+      expect(first?.accounts.find((a) => a.system.code === "keycloak")).toMatchObject({
+        status: "failed",
+        error: "system_denied",
+        removedMemberships: ["/first-period-group"],
+      });
+    });
   });
 });

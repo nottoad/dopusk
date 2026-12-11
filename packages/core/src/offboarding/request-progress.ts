@@ -1,13 +1,18 @@
 import type { RequestOffboarding } from "@dopusk/contract";
 import type { Json } from "@dopusk/db";
 import { sql } from "kysely";
-import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../audit";
 import {
   PERSON_COLUMNS,
   type RequestRow,
   type RequestsDb,
   toPersonSummary,
 } from "../requests/common";
+import {
+  isWithinOffboarding,
+  loadOffboardingDisableTasks,
+  loadOffboardingGrantIds,
+  loadOffboardingScope,
+} from "./scope";
 import {
   accountStepResults,
   extractTaskErrorReason,
@@ -33,11 +38,6 @@ const SYSTEM_COLUMNS = [
   "target_system.mark as system_mark",
   "target_system.icon_at as system_icon_at",
 ] as const;
-
-function auditedIds(details: Json | null, key: string): string[] {
-  const value = isPlainRecord(details) ? details[key] : undefined;
-  return Array.isArray(value) ? value.filter((id) => typeof id === "number").map(String) : [];
-}
 
 function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
@@ -66,69 +66,22 @@ function outcomeOfFailures(failed: StepTask | undefined, attempts: readonly Step
   };
 }
 
-// Reads only. A step is listed when the request's own audit records, a task naming the request or
-// a revocation inside its time window ties it to this request; nothing of a later offboarding of
-// the same person counts.
+// Reads only. Which tasks and grants are this request's is decided in ./scope.
 export async function loadRequestOffboarding(
   db: RequestsDb,
   request: Pick<RequestRow, "id" | "beneficiary_id" | "created_at">,
 ): Promise<RequestOffboarding | undefined> {
   const personId = request.beneficiary_id;
-  const [person, offboardings, events] = await Promise.all([
+  const [person, scope] = await Promise.all([
     db.selectFrom("person").select("status").where("id", "=", personId).executeTakeFirstOrThrow(),
-    db
-      .selectFrom("request")
-      .select(["id", "created_at"])
-      .where("beneficiary_id", "=", personId)
-      .where("kind", "=", "offboarding")
-      .orderBy("created_at", "asc")
-      .orderBy("id", "asc")
-      .execute(),
-    db
-      .selectFrom("audit_event")
-      .select(["occurred_at", "actor_id", "details"])
-      .where("object_type", "=", AUDIT_OBJECT_TYPE.PERSON)
-      .where("object_id", "=", personId)
-      .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
-      .where(sql<string>`details->>'requestId'`, "=", request.id)
-      .orderBy("id", "asc")
-      .execute(),
+    loadOffboardingScope(db, request),
   ]);
-
-  const next = offboardings[offboardings.findIndex((row) => row.id === request.id) + 1];
   // The offboarding whose steps still decide the request status and can be retried.
-  const current = next === undefined && person.status === "disabled";
-  const inWindow = (at: Date | null): boolean =>
-    at === null
-      ? next === undefined
-      : at >= request.created_at && (next === undefined || at < next.created_at);
-
-  const isRetry = (details: Json | null) => isPlainRecord(details) && details.retry === true;
-  const start = events.find((event) => !isRetry(event.details));
-  const retries = events.filter((event) => isRetry(event.details));
-  const retryTaskIds = retries.flatMap((event) => auditedIds(event.details, "taskIds"));
-  const listedTaskIds = new Set([
-    ...auditedIds(start?.details ?? null, "disableAccountTaskIds"),
-    ...retryTaskIds,
-  ]);
+  const current = scope.endedAt === undefined && person.status === "disabled";
 
   const accounts: AccountStep[] = [];
   let accountRetryable = false;
-  const disableTasks = (
-    await db
-      .selectFrom("outbox_task")
-      .select(["id", "system_id", "status", "result", "payload", "finished_at"])
-      .where("operation", "=", "disable_account")
-      .where("person_id", "=", personId)
-      .orderBy("id", "asc")
-      .execute()
-  ).filter((task): task is typeof task & { system_id: string } => {
-    if (task.system_id === null) return false;
-    const named = extractTaskRequestId(task.payload);
-    if (named === request.id || listedTaskIds.has(task.id)) return true;
-    // Drift enforcement names no request, yet the running offboarding counts its tasks.
-    return current && named === null && (task.status !== "done" || inWindow(task.finished_at));
-  });
+  const disableTasks = await loadOffboardingDisableTasks(db, scope);
 
   if (disableTasks.length > 0) {
     const tasksBySystem = groupBy(disableTasks, (task) => task.system_id);
@@ -168,8 +121,7 @@ export async function loadRequestOffboarding(
         accounts.push(step);
         continue;
       }
-      const named = extractTaskRequestId(latest.payload);
-      accountRetryable ||= status === "failed" && (named === null || named === request.id);
+      accountRetryable ||= status === "failed";
       for (const account of own) {
         accounts.push({
           accountId: Number(account.id),
@@ -180,53 +132,29 @@ export async function loadRequestOffboarding(
     }
   }
 
-  const retriedGrantIds =
-    retryTaskIds.length === 0
+  const grantIds = await loadOffboardingGrantIds(db, scope, current);
+  const grantRows =
+    grantIds.length === 0
       ? []
-      : (
-          await db
-            .selectFrom("outbox_task")
-            .select("grant_id")
-            .where("id", "in", retryTaskIds)
-            .where("operation", "=", "sync_grant")
-            .execute()
-        ).flatMap((task) => (task.grant_id === null ? [] : [task.grant_id]));
-  const listedGrantIds = [
-    ...new Set([...auditedIds(start?.details ?? null, "revokedGrantIds"), ...retriedGrantIds]),
-  ];
-
-  const grantRows = await db
-    .selectFrom("access_grant")
-    .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-    .innerJoin("target_system", "target_system.id", "entitlement.system_id")
-    .select([
-      "access_grant.id",
-      "access_grant.status",
-      "access_grant.revoked_at",
-      "entitlement.id as entitlement_id",
-      "entitlement.name as entitlement_name",
-      sql<string | null>`entitlement.external_ref ->> 'object'`.as("object"),
-      "target_system.id as system_id",
-      "target_system.connector_type",
-      ...SYSTEM_COLUMNS,
-    ])
-    .where("access_grant.person_id", "=", personId)
-    .where((eb) => {
-      const revokedInWindow = eb.and([
-        eb("access_grant.status", "=", "revoked"),
-        eb("access_grant.revoke_reason", "=", "offboarding"),
-        eb("access_grant.revoked_at", ">=", request.created_at),
-        ...(next ? [eb("access_grant.revoked_at", "<", next.created_at)] : []),
-      ]);
-      return eb.or([
-        revokedInWindow,
-        ...(listedGrantIds.length > 0 ? [eb("access_grant.id", "in", listedGrantIds)] : []),
-        ...(current ? [eb("access_grant.status", "=", "revoking")] : []),
-      ]);
-    })
-    .orderBy("target_system.code", "asc")
-    .orderBy("access_grant.id", "asc")
-    .execute();
+      : await db
+          .selectFrom("access_grant")
+          .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+          .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+          .select([
+            "access_grant.id",
+            "access_grant.status",
+            "access_grant.revoked_at",
+            "entitlement.id as entitlement_id",
+            "entitlement.name as entitlement_name",
+            sql<string | null>`entitlement.external_ref ->> 'object'`.as("object"),
+            "target_system.id as system_id",
+            "target_system.connector_type",
+            ...SYSTEM_COLUMNS,
+          ])
+          .where("access_grant.id", "in", grantIds)
+          .orderBy("target_system.code", "asc")
+          .orderBy("access_grant.id", "asc")
+          .execute();
 
   const syncTasks =
     grantRows.length === 0
@@ -262,7 +190,7 @@ export async function loadRequestOffboarding(
       if (named !== null) return named === request.id;
       return (
         task.idempotency_key.startsWith(`sync_grant:${row.id}:revoking:`) &&
-        inWindow(task.finished_at)
+        isWithinOffboarding(scope, task.finished_at)
       );
     });
 
@@ -271,7 +199,12 @@ export async function loadRequestOffboarding(
     const latest = open ? tasks[tasks.length - 1] : attempts[attempts.length - 1];
     let status: GrantStep["status"];
     let doneAt: Date | null = null;
-    if (!open && row.status === "revoked" && row.revoked_at && inWindow(row.revoked_at)) {
+    if (
+      !open &&
+      row.status === "revoked" &&
+      row.revoked_at &&
+      isWithinOffboarding(scope, row.revoked_at)
+    ) {
       status = "revoked";
       doneAt = row.revoked_at;
     } else if (latest?.status === "failed") {
@@ -331,11 +264,13 @@ export async function loadRequestOffboarding(
     }
   }
 
-  if (!start && accounts.length === 0 && grants.length === 0) {
+  if (!scope.recorded && accounts.length === 0 && grants.length === 0) {
     return undefined;
   }
 
-  const actorIds = retries.flatMap((event) => (event.actor_id === null ? [] : [event.actor_id]));
+  // A retry by person also records an event when it queued nothing.
+  const retries = scope.retries.filter((retry) => retry.taskIds.length > 0);
+  const actorIds = retries.flatMap((retry) => (retry.actorId === null ? [] : [retry.actorId]));
   const actors =
     actorIds.length === 0
       ? []
@@ -345,10 +280,10 @@ export async function loadRequestOffboarding(
     canRetry: current && (accountRetryable || grantRetryable),
     accounts,
     grants,
-    retries: retries.map((event) => {
-      const actor = actors.find((row) => row.id === event.actor_id);
+    retries: retries.map((retry) => {
+      const actor = actors.find((row) => row.id === retry.actorId);
       return {
-        at: event.occurred_at.toISOString(),
+        at: retry.occurredAt.toISOString(),
         ...(actor ? { actor: toPersonSummary(actor) } : {}),
       };
     }),
