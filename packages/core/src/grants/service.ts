@@ -9,6 +9,7 @@ import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import type { OutboxService } from "../outbox";
+import { liveSourceItemIds, type RecomputeResult, releaseSources } from "./sources";
 
 export interface GrantMutationOptions {
   clock?: Clock;
@@ -129,22 +130,25 @@ export async function retryGrant(
           throw error;
         }
 
-        if (grant.request_item_id !== null) {
-          const updatedItem = await trx
-            .updateTable("request_item")
-            .set({ status: "approved" })
-            .where("id", "=", grant.request_item_id)
-            .where("status", "=", "failed")
-            .returning("request_id")
-            .executeTakeFirst();
-          if (updatedItem) {
-            await recalculateRequestStatuses(trx, [updatedItem.request_id], now);
-            await trx
-              .updateTable("request")
-              .set({ archived_at: null })
-              .where("id", "=", updatedItem.request_id)
-              .execute();
-          }
+        const itemIds = await liveSourceItemIds(trx, grant);
+        const updatedItems =
+          itemIds.length === 0
+            ? []
+            : await trx
+                .updateTable("request_item")
+                .set({ status: "approved" })
+                .where("id", "in", itemIds)
+                .where("status", "=", "failed")
+                .returning("request_id")
+                .execute();
+        const requestIds = [...new Set(updatedItems.map((item) => item.request_id))];
+        if (requestIds.length > 0) {
+          await recalculateRequestStatuses(trx, requestIds, now);
+          await trx
+            .updateTable("request")
+            .set({ archived_at: null })
+            .where("id", "in", requestIds)
+            .execute();
         }
       }
 
@@ -223,12 +227,19 @@ export async function closeGrant(
         });
       }
 
+      let closed: RecomputeResult;
       try {
-        await trx
-          .updateTable("access_grant")
-          .set({ status: "revoking", revoke_reason: "manual" })
-          .where("id", "=", grant.id)
-          .execute();
+        closed = await releaseSources(
+          trx,
+          { grantId: grant.id, scope: "all", cause: { reason: "manual" } },
+          {
+            now: clock.now(),
+            clock,
+            record,
+            outbox: options.outbox,
+            requestedBy: admin.personId,
+          },
+        );
       } catch (error) {
         if (isOpenGrantUniqueViolation(error)) {
           throw new AppError("conflict", "An active grant already exists for this access", {
@@ -237,14 +248,10 @@ export async function closeGrant(
         }
         throw error;
       }
-
-      const task = await options.outbox.enqueue(trx, {
-        operation: "sync_grant",
-        grantId: grant.id,
-        grantStatus: "revoking",
-        expiresAt: grant.expires_at,
-        requestedBy: admin.personId,
-      });
+      const task = closed.task;
+      if (!task) {
+        throw new AppError("internal", "Closing the grant queued no revocation");
+      }
 
       const { entitlement, person, requestItem } = await loadGrantAuditSubjects(trx, grant);
       const receipt = await record({

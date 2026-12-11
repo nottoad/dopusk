@@ -26545,6 +26545,42 @@
                       "type": "integer",
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
+                    },
+                    "heldBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bundleGrantId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "bundle": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "bundleGrantId",
+                          "bundle"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -54583,6 +54619,8 @@
                 "grant.failed",
                 "grant.retried",
                 "grant.revoked",
+                "grant.source_added",
+                "grant.source_released",
                 "person.onboarded",
                 "person.imported",
                 "person.offboarded",
@@ -54749,6 +54787,8 @@
                               "grant.failed",
                               "grant.retried",
                               "grant.revoked",
+                              "grant.source_added",
+                              "grant.source_released",
                               "person.onboarded",
                               "person.imported",
                               "person.offboarded",
@@ -55453,6 +55493,8 @@
                   "person_has_account",
                   "extension_pending",
                   "level_change_pending",
+                  "bundle_managed",
+                  "bundle_component_busy",
                   "level_unchanged",
                   "not_retryable",
                   "not_failed",

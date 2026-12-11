@@ -73,11 +73,18 @@ export const revokeGrantBodySchema = z.object({
 });
 export type RevokeGrantBody = z.infer<typeof revokeGrantBodySchema>;
 
+export const grantBundleHolderSchema = z.object({
+  bundleGrantId: positiveIdSchema,
+  bundle: z.object({ id: positiveIdSchema, name: z.string() }),
+});
+export type GrantBundleHolder = z.infer<typeof grantBundleHolderSchema>;
+
 export const revokeGrantResponseSchema = z.object({
   id: positiveIdSchema,
   status: grantStatusSchema,
   revokeReason: revokeReasonSchema,
   requestId: positiveIdSchema.optional(),
+  heldBy: z.array(grantBundleHolderSchema).optional(),
 });
 export type RevokeGrantResponse = z.infer<typeof revokeGrantResponseSchema>;
 

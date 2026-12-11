@@ -300,6 +300,8 @@ export const reason = {
   "reason.auth.level_change_pending": "An access level change is already pending",
   "reason.auth.level_unchanged": "Choose a different access level",
   "reason.auth.extension_pending": "An extension is already pending",
+  "reason.auth.bundle_managed": "Managed by an access package: change the package instead",
+  "reason.auth.bundle_component_busy": "Another change of this access is in progress. Retry later.",
   "reason.auth.not_retryable": "Only access that failed to be granted or revoked can be retried",
   "reason.auth.not_failed": "Only access that failed to be granted can be closed",
   "reason.auth.not_offboarded": "The person is not offboarded",

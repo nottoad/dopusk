@@ -19,6 +19,7 @@ import type { OutboxService } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
 import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
+import { releaseLiveSources, releaseSources } from "./sources";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -80,6 +81,7 @@ export async function transitionExpiredGrant(
 ): Promise<"revoked" | "revoking"> {
   const { grant, entitlement, person, requestItem } = target;
   const status = effectiveMode === "enforce" ? "revoking" : "revoked";
+  await releaseLiveSources(trx, [grant.id], "expired", options.now);
   await cancelPendingGrantChanges(trx, grant.id, {
     now: options.now,
     notify: options.notify,
@@ -138,6 +140,48 @@ export async function transitionExpiredGrant(
   return status;
 }
 
+async function releaseDueSources(
+  trx: Transaction<DB>,
+  grantId: string,
+  now: Date,
+  correlationId: string,
+  options: ExpiryRunOptions,
+): Promise<boolean> {
+  const due = await trx
+    .selectFrom("access_grant_source")
+    .select("bundle_grant_id")
+    .where("grant_id", "=", grantId)
+    .where("released_at", "is", null)
+    .where("expires_at", "<=", now)
+    .orderBy("id", "asc")
+    .execute();
+  const clock = options.clock ?? systemClock;
+  const auditOptions = { clock, correlationId, secretValues: options.secretValues };
+  for (const source of due) {
+    await releaseSources(
+      trx,
+      {
+        grantId,
+        scope:
+          source.bundle_grant_id === null ? "direct" : { bundleGrantId: source.bundle_grant_id },
+        cause: { reason: "expired" },
+      },
+      {
+        now,
+        clock,
+        record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
+        outbox: options.outbox,
+        requestedBy: null,
+        notify: options.notify,
+        expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
+        correlationId,
+        secretValues: options.secretValues,
+      },
+    );
+  }
+  return due.length > 0;
+}
+
 async function expireSingleGrant(
   db: DopuskDatabase,
   grantId: string,
@@ -158,12 +202,11 @@ async function expireSingleGrant(
       .skipLocked()
       .executeTakeFirst();
 
-    if (
-      grant?.status !== "active" ||
-      grant.expires_at === null ||
-      grant.expires_at.getTime() > now.getTime()
-    ) {
+    if (grant?.status !== "active") {
       return false;
+    }
+    if (grant.expires_at === null || grant.expires_at.getTime() > now.getTime()) {
+      return releaseDueSources(trx, grant.id, now, correlationId, options);
     }
 
     const [entitlement, person] = await Promise.all([
@@ -235,12 +278,24 @@ export async function expireGrants(
   const now = clock.now();
   const correlationId = options.correlationId ?? crypto.randomUUID();
 
+  // The grant ends when its effective expiry passes; a source that ends earlier leaves the rest.
   const candidates = await db
     .selectFrom("access_grant")
     .select("id")
     .where("status", "=", "active")
-    .where("expires_at", "is not", null)
-    .where("expires_at", "<=", now)
+    .where((eb) =>
+      eb.or([
+        eb.and([eb("expires_at", "is not", null), eb("expires_at", "<=", now)]),
+        eb.exists(
+          eb
+            .selectFrom("access_grant_source")
+            .select("access_grant_source.id")
+            .whereRef("access_grant_source.grant_id", "=", "access_grant.id")
+            .where("access_grant_source.released_at", "is", null)
+            .where("access_grant_source.expires_at", "<=", now),
+        ),
+      ]),
+    )
     .orderBy("id", "asc")
     .execute();
 

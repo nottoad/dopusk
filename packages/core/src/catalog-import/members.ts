@@ -36,6 +36,7 @@ import {
   insertMissingImportedGrantDevices,
   parseImportedVpnDevices,
 } from "../grants/devices";
+import { insertDirectSource } from "../grants/sources";
 import type { OutboxService } from "../outbox";
 import { normalizeAccountIdentifiers } from "../reconcile";
 import { getSettings } from "../settings";
@@ -1378,6 +1379,13 @@ export async function applyMemberImportInTransaction(
         })
         .returning("id")
         .executeTakeFirstOrThrow();
+      await insertDirectSource(trx, {
+        grantId: grant.id,
+        requestItemId: null,
+        level: member.level,
+        expiresAt,
+        createdAt: now,
+      });
       let devicesImported = 0;
       const devices = snapshotDevices(access, rules, member);
       if (devices) {

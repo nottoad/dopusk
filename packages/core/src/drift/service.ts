@@ -25,6 +25,7 @@ import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
+import { insertDirectSource } from "../grants/sources";
 import { type OutboxService, type OutboxTaskRecord, outboxIdempotencyKey } from "../outbox";
 import {
   type ActiveAdminProtection,
@@ -495,6 +496,13 @@ async function acceptDriftAttempt(
           reason: "open_grant_exists",
         });
       }
+      await insertDirectSource(trx, {
+        grantId: insertedGrant.id,
+        requestItemId: null,
+        level,
+        expiresAt,
+        createdAt: now,
+      });
 
       await trx
         .updateTable("drift_event")

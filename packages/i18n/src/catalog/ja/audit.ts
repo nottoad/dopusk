@@ -116,6 +116,8 @@ export const audit = {
   "audit.action.grantFailed": "アクセスを付与できず",
   "audit.action.grantRetried": "アクセスの同期を再試行",
   "audit.action.grantRevoked": "アクセスを取り上げ",
+  "audit.action.grantSourceAdded": "付与元を追加",
+  "audit.action.grantSourceReleased": "付与元を解除",
   "audit.action.personOnboarded": "オンボーディングを開始",
   "audit.action.personOffboarded": "メンバーをオフボーディング",
   "audit.action.personOffboardingRequested": "オフボーディングを申請",

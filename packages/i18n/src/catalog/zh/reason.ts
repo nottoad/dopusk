@@ -268,6 +268,8 @@ export const reason = {
   "reason.auth.level_change_pending": "已有待处理的权限级别变更",
   "reason.auth.level_unchanged": "选择其他权限级别",
   "reason.auth.extension_pending": "已有待处理的延期申请",
+  "reason.auth.bundle_managed": "该权限由访问包授予：请改为调整访问包",
+  "reason.auth.bundle_component_busy": "该权限正在变更中，请稍后重试。",
   "reason.auth.not_retryable": "只有授予或回收失败的权限可以重试",
   "reason.auth.not_failed": "只有授予失败的权限可以关闭",
   "reason.auth.not_offboarded": "该人员未执行离职回收",

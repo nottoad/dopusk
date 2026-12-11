@@ -47,6 +47,7 @@ import {
   notifyGrantRevoked,
   notifyRevokeFailed,
 } from "./notifications";
+import { liveSourceItemIds, releaseLiveSources, setDirectTerms } from "./sources";
 import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelivered";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
@@ -236,6 +237,31 @@ async function loadSyncTarget(trx: Transaction<DB>, grantId: string) {
 
 type SyncTarget = NonNullable<Awaited<ReturnType<typeof loadSyncTarget>>>;
 
+// The items of every live source follow the grant they wait for.
+async function settleSourceItems(
+  trx: Transaction<DB>,
+  grant: { id: string; request_item_id: string | null },
+  status: "provisioned" | "failed",
+  now: Date,
+): Promise<void> {
+  const itemIds = await liveSourceItemIds(trx, grant);
+  if (itemIds.length === 0) {
+    return;
+  }
+  const settled = await trx
+    .updateTable("request_item")
+    .set({ status })
+    .where("id", "in", itemIds)
+    .where("status", "=", "approved")
+    .returning("request_id")
+    .execute();
+  await recalculateRequestStatuses(
+    trx,
+    settled.map((item) => item.request_id),
+    now,
+  );
+}
+
 const WITHDRAWN_ITEM_REASON = {
   expired: "term_passed",
   offboarding: "offboarding",
@@ -253,6 +279,7 @@ async function withdrawBeforeGranting(
   const { grant, entitlement, person, requestItem } = target;
   const auditOptions = { clock: options.clock, secretValues: options.secretValues };
 
+  await releaseLiveSources(trx, [grant.id], reason, options.now);
   await trx
     .updateTable("access_grant")
     .set({ status: "revoking", revoke_reason: reason })
@@ -752,11 +779,7 @@ export async function executeSyncGrant(
           secretValues,
         });
       }
-      await trx
-        .updateTable("access_grant")
-        .set({ level: levelItem.level })
-        .where("id", "=", grant.id)
-        .execute();
+      await setDirectTerms(trx, grant.id, { level: levelItem.level });
       await trx
         .updateTable("request_item")
         .set({ status: "provisioned" })
@@ -797,14 +820,7 @@ export async function executeSyncGrant(
         .where("id", "=", grant.id)
         .execute();
 
-      if (requestItem) {
-        await trx
-          .updateTable("request_item")
-          .set({ status: "provisioned" })
-          .where("id", "=", requestItem.id)
-          .execute();
-        await recalculateRequestStatuses(trx, [requestItem.request_id], now);
-      }
+      await settleSourceItems(trx, grant, "provisioned", now);
 
       await audit(
         trx,
@@ -1043,15 +1059,7 @@ export async function failSyncGrant(
       .where("id", "=", grant.id)
       .execute();
 
-    if (requestItem) {
-      await trx
-        .updateTable("request_item")
-        .set({ status: "failed" })
-        .where("id", "=", requestItem.id)
-        .where("status", "=", "approved")
-        .execute();
-      await recalculateRequestStatuses(trx, [requestItem.request_id], now);
-    }
+    await settleSourceItems(trx, grant, "failed", now);
 
     await audit(
       trx,

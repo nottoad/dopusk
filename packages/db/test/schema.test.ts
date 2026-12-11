@@ -8,7 +8,10 @@ import { TSFileMigrationProvider } from "kysely-ctl";
 import { type Json, MIGRATION_NAMES, migrateToLatest } from "../src/index";
 
 const EXPECTED_TABLES = [
+  "access_bundle",
+  "access_bundle_item",
   "access_grant",
+  "access_grant_source",
   "admin_login_token",
   "agent_token",
   "application",
@@ -18,6 +21,7 @@ const EXPECTED_TABLES = [
   "auth_session",
   "auth_user",
   "auth_verification",
+  "bundle_grant",
   "drift_event",
   "entitlement",
   "entitlement_cover",
