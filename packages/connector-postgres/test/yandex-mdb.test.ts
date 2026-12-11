@@ -418,6 +418,7 @@ describe("createYandexMdbClient", () => {
 
     const client = createYandexMdbClient({
       clusterId: TEST_CLUSTER_ID,
+      connLimit: 10,
       saKeyJson: makeSaKeyJson(),
       clock,
       fetch: stubFetch,
@@ -447,6 +448,7 @@ describe("createYandexMdbClient", () => {
       userSpec: {
         name: "carol",
         login: false,
+        connLimit: "10",
         authMethod: "AUTH_METHOD_IAM",
         grants: ["auth_role"],
         permissions: [{ databaseName: "app" }],
@@ -506,6 +508,7 @@ describe("createYandexMdbClient", () => {
 
     const client = createYandexMdbClient({
       clusterId: TEST_CLUSTER_ID,
+      connLimit: 10,
       saKeyJson: makeSaKeyJson(),
       clock,
       fetch: stubFetch,
@@ -572,6 +575,166 @@ describe("createYandexMdbClient", () => {
       kind: "retryable",
       reason: "system_unavailable",
     });
+  });
+
+  test("sends connLimit as a decimal string and reports only known connection budget failures of user creation", async () => {
+    const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
+    const sumMessage = "max_connections is less than sum of users connection limit";
+    const tooHighMessage = "max_connections conn_limit is too high";
+    const rangeMessage = "conn_limit must be greater than or equal to 10";
+    const budget = { kind: "permanent", reason: "yandex_mdb_connection_budget_exceeded" };
+    const denied = { kind: "permanent", reason: "system_denied" };
+    const unavailable = { kind: "retryable", reason: "system_unavailable" };
+    const pending = () => jsonResponse({ id: "op-1", done: false });
+    const succeeded = () => jsonResponse({ id: "op-1", done: true });
+    const failed = (code: number, message: string) =>
+      jsonResponse({ id: "op-1", done: true, error: { code, message } });
+    const rejected = (status: number, message: string) =>
+      jsonResponse({ code: status, message }, status);
+
+    const cases = [
+      {
+        name: "POST about the sum of user limits",
+        post: rejected(400, sumMessage),
+        operation: succeeded(),
+        expected: budget,
+      },
+      {
+        name: "POST about a too high conn_limit",
+        post: rejected(400, tooHighMessage),
+        operation: succeeded(),
+        expected: budget,
+      },
+      {
+        name: "finished operation about the sum of user limits",
+        post: pending(),
+        operation: failed(8, sumMessage),
+        expected: budget,
+      },
+      {
+        name: "finished operation with an invalid-argument code",
+        post: pending(),
+        operation: failed(3, tooHighMessage),
+        expected: budget,
+      },
+      {
+        name: "POST about a field range",
+        post: rejected(400, rangeMessage),
+        operation: succeeded(),
+        expected: denied,
+      },
+      {
+        name: "POST 403 with a budget message",
+        post: rejected(403, sumMessage),
+        operation: succeeded(),
+        expected: denied,
+      },
+      {
+        name: "POST 409 with a budget message",
+        post: rejected(409, sumMessage),
+        operation: succeeded(),
+        expected: YandexMdbUserAlreadyExistsError,
+      },
+      {
+        name: "POST 429 with a budget message",
+        post: rejected(429, sumMessage),
+        operation: succeeded(),
+        expected: unavailable,
+      },
+      {
+        name: "POST 503 with a budget message",
+        post: rejected(503, sumMessage),
+        operation: succeeded(),
+        expected: unavailable,
+      },
+      {
+        name: "finished operation about a field range",
+        post: pending(),
+        operation: failed(8, rangeMessage),
+        expected: unavailable,
+      },
+      {
+        name: "finished invalid-argument operation about a field range",
+        post: pending(),
+        operation: failed(3, rangeMessage),
+        expected: denied,
+      },
+      { name: "no failure", post: pending(), operation: succeeded(), expected: null },
+    ];
+
+    for (const { name, post, operation, expected } of cases) {
+      let body: unknown;
+      const client = createYandexMdbClient({
+        clusterId: TEST_CLUSTER_ID,
+        connLimit: 25,
+        saKeyJson: makeSaKeyJson(),
+        clock,
+        pollIntervalMs: 1,
+        sleep: async () => {},
+        fetch: async (url, init) => {
+          if (url.endsWith("/iam/v1/tokens")) {
+            return jsonResponse({
+              iamToken: "t1.static-tok",
+              expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
+            });
+          }
+          if (url.endsWith("/users") && init?.method === "POST") {
+            body = JSON.parse(String(init.body));
+            return post;
+          }
+          if (url.includes("/operations/")) return operation;
+          throw new Error(`Unexpected request ${init?.method} ${url}`);
+        },
+      });
+
+      let caught: unknown;
+      try {
+        await client.createUser({ name: "carol", login: true });
+      } catch (error) {
+        caught = error;
+      }
+      if (expected === null) {
+        expect(caught, name).toBeUndefined();
+      } else if (expected === YandexMdbUserAlreadyExistsError) {
+        expect(caught, name).toBeInstanceOf(YandexMdbUserAlreadyExistsError);
+      } else {
+        expect(caught, name).toMatchObject(expected);
+      }
+      expect(body, name).toEqual({
+        userSpec: { name: "carol", login: true, connLimit: "25", authMethod: "AUTH_METHOD_IAM" },
+      });
+      const technical = caught instanceof Error ? caught.message : "";
+      for (const message of [sumMessage, tooHighMessage, rangeMessage]) {
+        expect(technical, name).not.toContain(message);
+      }
+    }
+
+    let patchBody: unknown;
+    const otherOperation = createYandexMdbClient({
+      clusterId: TEST_CLUSTER_ID,
+      connLimit: 25,
+      saKeyJson: makeSaKeyJson(),
+      clock,
+      pollIntervalMs: 1,
+      sleep: async () => {},
+      fetch: async (url, init) => {
+        if (url.endsWith("/iam/v1/tokens")) {
+          return jsonResponse({
+            iamToken: "t1.static-tok",
+            expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
+          });
+        }
+        if (init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body));
+          return jsonResponse({ id: "op-1", done: false });
+        }
+        return failed(8, sumMessage);
+      },
+    });
+    await expect(otherOperation.updateUser("carol", { login: false })).rejects.toMatchObject(
+      unavailable,
+    );
+    expect(patchBody).toEqual({ updateMask: "login", login: false });
   });
 });
 
@@ -682,6 +845,30 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
     for (const invalid of invalidAuths) {
       expect(postgresConnectionSchema.safeParse(invalid).success).toBe(false);
     }
+  });
+
+  test("defaults connLimit to 10 and rejects zero, negative, fractional, and out-of-variant values", () => {
+    const yandexAuth = { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID };
+    const parse = (connection: Record<string, unknown>) =>
+      postgresConnectionSchema.safeParse({ roles: ["app_ro"], ...connection });
+
+    expect(parse({ auth: yandexAuth })).toMatchObject({
+      success: true,
+      data: { auth: { connLimit: 10 } },
+    });
+    expect(parse({ auth: { ...yandexAuth, connLimit: 25 } })).toMatchObject({
+      success: true,
+      data: { auth: { connLimit: 25 } },
+    });
+    expect(parse({ auth: { ...yandexAuth, connLimit: 1 } }).success).toBe(true);
+
+    for (const connLimit of [0, -1, 1.5, "10", null, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(parse({ auth: { ...yandexAuth, connLimit } }).success).toBe(false);
+    }
+    expect(parse({ connLimit: 10 }).success).toBe(false);
+    expect(
+      parse({ auth: { provider: "aws_rds_iam", region: "us-east-1", connLimit: 10 } }).success,
+    ).toBe(false);
   });
 });
 

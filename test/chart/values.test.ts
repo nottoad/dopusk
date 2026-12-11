@@ -734,6 +734,66 @@ describe("chart: values schema config wiring", () => {
     });
     expect(inlineSecretRejected.code).not.toBe(0);
   });
+
+  it("accepts connLimit for postgres yandex_mdb and rejects zero, negative, fractional, and foreign values", () => {
+    const mdbSystem = (
+      connection: Values,
+      secrets: Values = {
+        urlEnv: "DOPUSK_PG_MDB_URL",
+        yandexSaKeyJsonEnv: "DOPUSK_PG_MDB_SA_KEY_JSON",
+      },
+    ): Values => ({ code: "pg-mdb", name: "Yandex MDB", type: "postgres", connection, secrets });
+    const auth = { provider: "yandex_mdb", clusterId: "c9q1234567890abcdef0" };
+
+    const config = renderedConfig(
+      render({ systems: [mdbSystem({ roles: ["app_ro"], auth: { ...auth, connLimit: 25 } })] }),
+    );
+    expect(config).toMatchObject({ systems: [{ connection: { auth: { connLimit: 25 } } }] });
+    expect(
+      connector("postgres").connectionSchema.safeParse(config.systems[0]?.connection).success,
+    ).toBe(true);
+
+    const rejected = [
+      [0, "/connection/auth/connLimit': minimum: got 0, want 1"],
+      [-1, "/connection/auth/connLimit': minimum: got -1, want 1"],
+      [1.5, "/connection/auth/connLimit': got number, want integer"],
+    ] as const;
+    for (const [connLimit, error] of rejected) {
+      const res = helm({
+        systems: [mdbSystem({ roles: ["app_ro"], auth: { ...auth, connLimit } })],
+      });
+      expect(res.code).not.toBe(0);
+      expect(res.stderr).toContain(error);
+    }
+
+    const outsideAuth = helm({
+      systems: [mdbSystem({ roles: ["app_ro"], auth, connLimit: 25 })],
+    });
+    expect(outsideAuth.code).not.toBe(0);
+    expect(outsideAuth.stderr).toContain(
+      "/connection': additional properties 'connLimit' not allowed",
+    );
+
+    const awsAuth = helm({
+      systems: [
+        mdbSystem(
+          {
+            roles: ["app_ro"],
+            auth: { provider: "aws_rds_iam", region: "us-east-1", connLimit: 25 },
+          },
+          {
+            urlEnv: "DOPUSK_PG_AWS_URL",
+            awsAccessKeyIdEnv: "DOPUSK_PG_AWS_ACCESS_KEY_ID",
+            awsSecretAccessKeyEnv: "DOPUSK_PG_AWS_SECRET_ACCESS_KEY",
+          },
+        ),
+      ],
+    });
+    expect(awsAuth.code).not.toBe(0);
+    expect(awsAuth.stderr).toContain(
+      "/connection/auth': additional properties 'connLimit' not allowed",
+    );
+  });
 });
 
 describe("chart: worker workload identity", () => {

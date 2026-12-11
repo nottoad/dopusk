@@ -750,6 +750,7 @@ interface StubMdbUserRecord {
   grants: string[];
   permissions: Array<{ databaseName: string }>;
   authMethod?: string;
+  connLimit?: string;
 }
 
 function createYandexMdbStub(options: {
@@ -769,7 +770,9 @@ function createYandexMdbStub(options: {
   }
   let opSeq = 0;
   const pendingOps = new Map<string, number>();
+  const failedOps = new Map<string, { code: number; message: string }>();
   let failMode: null | "401" | "403" | "404" | "503" = null;
+  let createFailure: null | "budget_http" | "budget_operation" | "invalid" = null;
 
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -795,6 +798,8 @@ function createYandexMdbStub(options: {
     const opMatch = /\/operations\/([^/?]+)$/.exec(url);
     if (opMatch && method === "GET") {
       const id = decodeURIComponent(opMatch[1] ?? "");
+      const failure = failedOps.get(id);
+      if (failure) return json({ id, done: true, error: failure });
       const remaining = (pendingOps.get(id) ?? 0) - 1;
       pendingOps.set(id, remaining);
       return json({ id, done: remaining <= 0 });
@@ -818,19 +823,37 @@ function createYandexMdbStub(options: {
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
           authMethod?: string;
+          connLimit?: string;
         };
       };
       const spec = body.userSpec;
       if (!spec?.name) return json({ message: "missing name" }, 400);
       if (users.has(spec.name)) return json({ message: "exists" }, 409);
+      const opId = `op-${++opSeq}`;
+      if (createFailure === "budget_http") {
+        return json(
+          {
+            code: 400,
+            message: "max_connections is less than sum of users connection limit",
+          },
+          400,
+        );
+      }
+      if (createFailure === "invalid") {
+        return json({ code: 400, message: "conn_limit must be greater than or equal to 10" }, 400);
+      }
+      if (createFailure === "budget_operation") {
+        failedOps.set(opId, { code: 8, message: "max_connections conn_limit is too high" });
+        return json({ id: opId, done: false });
+      }
       users.set(spec.name, {
         name: spec.name,
         login: spec.login ?? true,
         grants: [...(spec.grants ?? [])],
         permissions: (spec.permissions ?? []).map((p) => ({ ...p })),
         authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+        ...(spec.connLimit !== undefined ? { connLimit: spec.connLimit } : {}),
       });
-      const opId = `op-${++opSeq}`;
       pendingOps.set(opId, 1);
       return json({ id: opId, done: false });
     }
@@ -850,6 +873,7 @@ function createYandexMdbStub(options: {
           login?: boolean;
           grants?: string[];
           permissions?: Array<{ databaseName: string }>;
+          connLimit?: string;
         };
         const fields = new Set((body.updateMask ?? "").split(",").filter(Boolean));
         if (fields.has("login") && typeof body.login === "boolean") user.login = body.login;
@@ -857,6 +881,7 @@ function createYandexMdbStub(options: {
         if (fields.has("permissions") && Array.isArray(body.permissions)) {
           user.permissions = body.permissions.map((p) => ({ ...p }));
         }
+        if (fields.has("connLimit")) user.connLimit = body.connLimit;
         const opId = `op-${++opSeq}`;
         pendingOps.set(opId, 1);
         return json({ id: opId, done: false });
@@ -871,6 +896,9 @@ function createYandexMdbStub(options: {
     fetch: fetchImpl,
     setFailMode: (next: typeof failMode) => {
       failMode = next;
+    },
+    setCreateFailure: (next: typeof createFailure) => {
+      createFailure = next;
     },
   };
 }
@@ -1008,6 +1036,7 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       grants: [],
       permissions: [{ databaseName: dbName }],
       authMethod: "AUTH_METHOD_IAM",
+      connLimit: "10",
     });
     await expect(personalConnector.ensureAccount(person("yandex.alice"))).resolves.toEqual({
       result: "already",
@@ -1141,6 +1170,46 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     } finally {
       await jitSession.end();
     }
+
+    // connLimit is sent once at creation: the default or the system's value, never rewritten afterwards.
+    expect(stub.users.get("yandex_jit_new")?.connLimit).toBe("10");
+    expect(stub.users.get("yandex.alice")?.connLimit).toBe("10");
+    expect(stub.users.get("yandex_session_user")?.connLimit).toBeUndefined();
+    const limitedConnector = makeYandexConnector({
+      auth: { provider: "yandex_mdb", clusterId, connLimit: 25 },
+    });
+    const limited = account("yandex.limited");
+    await expect(limitedConnector.ensureAccount(person("Yandex.Limited"))).resolves.toEqual({
+      result: "changed",
+      account: { externalId: "yandex.limited", login: "yandex.limited" },
+    });
+    expect(stub.users.get("yandex.limited")?.connLimit).toBe("25");
+    await expect(personalConnector.ensureAccount(person("Yandex.Limited"))).resolves.toEqual({
+      result: "already",
+      account: { externalId: "yandex.limited", login: "yandex.limited" },
+    });
+    await expect(personalConnector.grant(limited, role)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.disableAccount(limited)).resolves.toEqual({ result: "changed" });
+    await expect(personalConnector.enableAccount?.(limited)).resolves.toEqual({
+      result: "changed",
+    });
+    await expect(personalConnector.revoke(limited, role)).resolves.toEqual({ result: "changed" });
+    expect(stub.users.get("yandex.limited")?.connLimit).toBe("25");
+
+    // An exhausted connection budget fails user creation with its own reason; other failures keep theirs.
+    stub.setCreateFailure("budget_http");
+    await expect(personalConnector.ensureAccount(person("Yandex.Budget"))).rejects.toMatchObject(
+      permanent("yandex_mdb_connection_budget_exceeded"),
+    );
+    stub.setCreateFailure("budget_operation");
+    await expect(jitConnector.ensureAccount(person("Yandex.Budget"))).rejects.toMatchObject(
+      permanent("yandex_mdb_connection_budget_exceeded"),
+    );
+    stub.setCreateFailure("invalid");
+    await expect(personalConnector.ensureAccount(person("Yandex.Budget"))).rejects.toMatchObject(
+      permanent("system_denied"),
+    );
+    expect(stub.users.has("yandex.budget")).toBe(false);
 
     // check() error mapping against live SQL + stubbed MDB API errors.
     stub.setFailMode("401");

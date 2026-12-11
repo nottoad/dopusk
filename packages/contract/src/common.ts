@@ -368,6 +368,7 @@ export const connectorErrorReasonSchema = z.enum([
   "mail_not_configured",
   "account_ldap_blocked",
   "account_banned",
+  "yandex_mdb_connection_budget_exceeded",
   "system_unavailable",
   "vpn_endpoint_unknown",
   "vpn_address_pool_exhausted",
