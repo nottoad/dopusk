@@ -2121,7 +2121,7 @@ describe("Keycloak 26.8.2 connector integration", () => {
     let originalBreakGlass: UserRep;
     let connector: KeycloakConnector;
     let userPuts: number;
-    let putFailure: "none" | "status" | "network";
+    let putFailure: "none" | "status" | "network" | "forbidden";
 
     const readUser = (id: string) => fixture.adminApi.expectOk<UserRep>(`/users/${id}`);
 
@@ -2177,6 +2177,9 @@ describe("Keycloak 26.8.2 connector integration", () => {
               if (putFailure === "network") {
                 throw new Error("Injected network failure");
               }
+              if (putFailure === "forbidden") {
+                return new Response("Injected refusal", { status: 403 });
+              }
             }
             return fetch(input, init);
           },
@@ -2210,12 +2213,16 @@ describe("Keycloak 26.8.2 connector integration", () => {
         desk: ["B-4"],
       });
 
-      // A failed write leaves the account as it was.
-      for (const failure of ["status", "network"] as const) {
+      // A failed or refused write leaves the account as it was.
+      for (const failure of ["status", "network", "forbidden"] as const) {
         putFailure = failure;
         await expect(
           connector.ensureFederationNameId({ externalId: user.id }),
-        ).rejects.toMatchObject({ kind: "retryable", reason: "system_unavailable" });
+        ).rejects.toMatchObject(
+          failure === "forbidden"
+            ? { kind: "permanent", reason: "system_denied" }
+            : { kind: "retryable", reason: "system_unavailable" },
+        );
         expect(await readUser(user.id)).toEqual(before);
       }
       putFailure = "none";
@@ -2231,8 +2238,8 @@ describe("Keycloak 26.8.2 connector integration", () => {
       await expect(connector.ensureFederationNameId({ externalId: user.id })).resolves.toEqual({
         result: "already",
       });
-      // Two failed writes and one that took; the repeated call wrote nothing.
-      expect(userPuts).toBe(3);
+      // Three writes that did not take and one that did; the repeated call wrote nothing.
+      expect(userPuts).toBe(4);
     });
 
     it("refuses a protected account until an administrator sets the attribute", async () => {
@@ -2258,8 +2265,19 @@ describe("Keycloak 26.8.2 connector integration", () => {
       await expect(
         connector.ensureFederationNameId({ externalId: serviceAccount.id }),
       ).rejects.toMatchObject({ kind: "permanent", reason: "protected_account" });
+
+      // Keycloak itself denies this administrator, who is in no list and holds no role.
+      const dopuskAdmin = await readUser((await findUser("dopusk-admin")).id);
+      await expect(
+        connector.ensureFederationNameId({ externalId: dopuskAdmin.id }),
+      ).rejects.toMatchObject({
+        kind: "permanent",
+        reason: "protected_account",
+        message: expect.stringContaining(byHand),
+      });
       expect(userPuts).toBe(putsBefore);
       expect(await readUser(breakGlass.id)).toEqual(breakGlass);
+      expect(await readUser(dopuskAdmin.id)).toEqual(dopuskAdmin);
 
       // Once an administrator set the attribute by hand, dopusk accepts the account and writes nothing.
       await fixture.adminApi.expectOk(`/users/${breakGlass.id}`, {
@@ -2277,16 +2295,8 @@ describe("Keycloak 26.8.2 connector integration", () => {
       expect(userPuts).toBe(putsBefore);
     });
 
-    it("fails permanently for an account Keycloak refuses, a missing account, and a missing attribute name", async () => {
-      // Keycloak itself refuses this administrator of the realm.
+    it("fails permanently for a missing account and a missing attribute name", async () => {
       const dopuskAdmin = await readUser((await findUser("dopusk-admin")).id);
-      await expect(
-        connector.ensureFederationNameId({ externalId: dopuskAdmin.id }),
-      ).rejects.toMatchObject({
-        kind: "permanent",
-        reason: "system_denied",
-      });
-      expect(await readUser(dopuskAdmin.id)).toEqual(dopuskAdmin);
 
       await expect(
         connector.ensureFederationNameId({ externalId: "00000000-0000-0000-0000-000000000000" }),
@@ -2307,6 +2317,33 @@ describe("Keycloak 26.8.2 connector integration", () => {
         reason: "unknown",
         message: expect.stringContaining("personAttributes.federationNameId"),
       });
+    });
+  });
+
+  describe("federation NameID attribute the realm user profile does not declare", () => {
+    it("fails permanently when Keycloak accepts the write and stores nothing", async () => {
+      // The fixture realm leaves undeclared attributes out, so Keycloak drops the value.
+      const user = await createTestUser(fixture, nextId("undeclared-nameid-user"));
+      const connector = createKeycloakConnector({
+        connection: {
+          baseUrl: fixture.baseUrl,
+          realm: fixture.realm,
+          clientId: fixture.serviceClient.clientId,
+          personAttributes: { federationNameId: "undeclaredNameId" },
+        },
+        secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+      });
+
+      await expect(connector.ensureFederationNameId({ externalId: user.id })).rejects.toMatchObject(
+        {
+          kind: "permanent",
+          reason: "unknown",
+          message: expect.stringContaining("declare it in the realm user profile"),
+        },
+      );
+      expect(
+        (await fixture.adminApi.expectOk<UserRep>(`/users/${user.id}`)).attributes,
+      ).toBeUndefined();
     });
   });
 });

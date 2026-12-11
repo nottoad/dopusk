@@ -280,6 +280,16 @@ function readUserAttribute(
   return undefined;
 }
 
+// An attribute is a list in Keycloak; it holds the value only when the list is exactly that value.
+function holdsOnlyValue(
+  attributes: Readonly<Record<string, unknown>> | undefined,
+  attrName: string,
+  value: string,
+): boolean {
+  const raw = attributes?.[attrName];
+  return Array.isArray(raw) && raw.length === 1 && raw[0] === value;
+}
+
 // The value names a database account: it is exported exactly as stored, and only when it is the
 // only one. Picking one of several would let the order of the list decide. Several values are kept
 // under their own key, so an ID that is also among them still counts as held by this account.
@@ -1679,8 +1689,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       `/users/${encodeURIComponent(account.externalId)}`,
       { method: "GET", notFoundReason: "account_missing" },
     );
-    const current = user.attributes?.[attrName];
-    if (Array.isArray(current) && current.length === 1 && current[0] === account.externalId) {
+    if (holdsOnlyValue(user.attributes, attrName, account.externalId)) {
       return { result: "already" };
     }
 
@@ -1692,6 +1701,10 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       setByHand,
     );
     this.assertNotProtected([user.id, user.username, user.email], user.username, setByHand);
+    // Keycloak itself denies the service client this account, whatever the lists and roles say.
+    if (user.access?.manage === false) {
+      this.refuseProtected(user.username, setByHand);
+    }
     await this.assertNotPrivileged(user, setByHand);
 
     // Keycloak takes the attribute map as the whole set and deletes what it omits, and it takes username, email and
@@ -1708,6 +1721,19 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       },
       notFoundReason: "account_missing",
     });
+
+    // Keycloak answers 204 and stores nothing for an attribute the realm user profile does not declare.
+    const stored = await this.realmRequestJson<KeycloakUserRep>(
+      `/users/${encodeURIComponent(user.id)}`,
+      { method: "GET", notFoundReason: "account_missing" },
+    );
+    if (!holdsOnlyValue(stored.attributes, attrName, account.externalId)) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        `Keycloak did not store attribute "${attrName}" on user "${user.username}"; declare it in the realm user profile`,
+      );
+    }
     return { result: "changed" };
   }
 
@@ -2027,17 +2053,21 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     return { group: currentGroup, groupCreated: lastCreated, createdGroups };
   }
 
+  private refuseProtected(accountLabel: string, hint?: string): never {
+    throw new ConnectorError(
+      "permanent",
+      "protected_account",
+      `Keycloak account "${accountLabel}" is protected${hint ? `; ${hint}` : ""}`,
+    );
+  }
+
   private assertNotProtected(
     identifiers: readonly (string | undefined)[],
     accountLabel: string,
     hint?: string,
   ): void {
     if (this.isProtectedAccount(identifiers)) {
-      throw new ConnectorError(
-        "permanent",
-        "protected_account",
-        `Keycloak account "${accountLabel}" is protected${hint ? `; ${hint}` : ""}`,
-      );
+      this.refuseProtected(accountLabel, hint);
     }
   }
 
@@ -2064,11 +2094,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       throw new ConnectorError("retryable", "unknown", "Unexpected Keycloak user roles response");
     }
     if (roles.length > 0) {
-      throw new ConnectorError(
-        "permanent",
-        "protected_account",
-        `Keycloak account "${user.username}" is protected${hint ? `; ${hint}` : ""}`,
-      );
+      this.refuseProtected(user.username, hint);
     }
   }
 
