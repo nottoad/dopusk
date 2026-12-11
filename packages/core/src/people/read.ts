@@ -17,6 +17,7 @@ import type {
   PersonSummary,
   RequestKind,
   RevokeReason,
+  ServiceIdentity,
   SystemSummaryRef,
 } from "@dopusk/contract";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@dopusk/contract";
@@ -86,6 +87,7 @@ const PERSON_DIRECTORY_COLUMNS = [
   ...PERSON_SUMMARY_COLUMNS,
   "person.email",
   "person.merged_into",
+  "person.owner_id",
 ] as const;
 
 function callerOf(actor: Actor | null): Caller {
@@ -178,19 +180,21 @@ export function toPersonDirectoryItem(
   },
   includeEmail: boolean,
   mergedInto?: PersonSummary,
+  owner?: PersonSummary,
 ): PersonDirectoryItem {
   return {
     ...toPersonSummary(row),
     ...(includeEmail && row.email !== null ? { email: row.email } : {}),
     ...(mergedInto ? { mergedInto } : {}),
+    ...(owner ? { owner } : {}),
   };
 }
 
-async function loadMergedTargets(
+async function loadPersonSummaries(
   db: PeopleDb,
-  targetIds: readonly string[],
+  ids: readonly string[],
 ): Promise<Map<string, PersonSummary>> {
-  const uniqueIds = [...new Set(targetIds)];
+  const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 0) {
     return new Map();
   }
@@ -200,6 +204,33 @@ async function loadMergedTargets(
     .where("person.id", "in", uniqueIds)
     .execute();
   return new Map(rows.map((row) => [row.id, toPersonSummary(row)]));
+}
+
+async function loadOwnedServiceIdentities(
+  db: PeopleDb,
+  ownerPerson: PersonRow,
+): Promise<ServiceIdentity[]> {
+  const ownerSummary = toPersonSummary(ownerPerson);
+  const rows = await db
+    .selectFrom("person")
+    .select(["id", "login", "full_name", "status", "purpose", "created_at", "disabled_at"])
+    .where("kind", "=", "service")
+    .where("owner_id", "=", ownerPerson.id)
+    .where("merged_into", "is", null)
+    .orderBy("created_at", "desc")
+    .orderBy("id", "desc")
+    .execute();
+
+  return rows.map((row) => ({
+    id: Number(row.id),
+    login: row.login,
+    fullName: row.full_name,
+    status: row.status as PersonStatus,
+    owner: ownerSummary,
+    ...(row.purpose !== null ? { purpose: row.purpose } : {}),
+    createdAt: row.created_at.toISOString(),
+    ...(row.disabled_at !== null ? { disabledAt: row.disabled_at.toISOString() } : {}),
+  }));
 }
 
 function toSystemRef(row: {
@@ -321,20 +352,24 @@ export async function listPeople(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
-  const mergedTargets =
+  const mergedTargetIds =
     query.includeMerged === true
-      ? await loadMergedTargets(
-          db,
-          page.flatMap((row) => (row.merged_into !== null ? [row.merged_into] : [])),
-        )
-      : new Map<string, PersonSummary>();
+      ? page.flatMap((row) => (row.merged_into !== null ? [row.merged_into] : []))
+      : [];
+  const serviceOwnerIds = page.flatMap((row) =>
+    row.kind === "service" && row.owner_id !== null ? [row.owner_id] : [],
+  );
+  const relatedPeople = await loadPersonSummaries(db, [...mergedTargetIds, ...serviceOwnerIds]);
 
   return {
     items: page.map((row) =>
       toPersonDirectoryItem(
         row,
         caller.isAdmin,
-        row.merged_into !== null ? mergedTargets.get(row.merged_into) : undefined,
+        row.merged_into !== null ? relatedPeople.get(row.merged_into) : undefined,
+        row.kind === "service" && row.owner_id !== null
+          ? relatedPeople.get(row.owner_id)
+          : undefined,
       ),
     ),
     nextCursor: hasMore && last ? encodeCursor({ fullName: last.full_name, id: last.id }) : null,
@@ -927,19 +962,26 @@ export async function getPersonCard(
   const ownerScopePersonId =
     !isSelfOrServiceOwner && !isAdmin && callerIsOwner ? caller.personId : null;
 
+  const relatedPersonIds = [
+    ...(person.merged_into !== null ? [person.merged_into] : []),
+    ...(person.kind === "service" && person.owner_id !== null ? [person.owner_id] : []),
+  ];
+
   const [
     owns,
     ownedSystems,
+    serviceIdentities,
     grants,
     history,
     authUser,
     accounts,
     offboarding,
     offboardingPlan,
-    mergedTargets,
+    relatedPeople,
   ] = await Promise.all([
     loadOwnedResources(db, person.id),
     loadOwnedSystems(db, person.id),
+    isSelf || isAdmin ? loadOwnedServiceIdentities(db, person) : Promise.resolve(undefined),
     accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
     historyInFull
       ? loadPersonHistory(db, person)
@@ -952,24 +994,28 @@ export async function getPersonCard(
     isAdmin ? loadAdminAccounts(db, person.id, options) : Promise.resolve(undefined),
     isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
     isAdmin ? loadOpenOffboardingPlan(db, person.id) : Promise.resolve(undefined),
-    person.merged_into !== null
-      ? loadMergedTargets(db, [person.merged_into])
-      : Promise.resolve(new Map<string, PersonSummary>()),
+    loadPersonSummaries(db, relatedPersonIds),
   ]);
 
   // Under "participants" a person who takes part in none of these requests sees the history as hidden.
   const historyVisible = historyInFull || history.length > 0;
   const mergedInto =
-    person.merged_into !== null ? mergedTargets.get(person.merged_into) : undefined;
+    person.merged_into !== null ? relatedPeople.get(person.merged_into) : undefined;
+  const owner =
+    person.kind === "service" && person.owner_id !== null
+      ? relatedPeople.get(person.owner_id)
+      : undefined;
 
   return {
     person: {
-      ...toPersonDirectoryItem(person, isAdmin, mergedInto),
+      ...toPersonDirectoryItem(person, isAdmin, mergedInto, owner),
+      ...(person.kind === "service" && person.purpose !== null ? { purpose: person.purpose } : {}),
       createdAt: person.created_at.toISOString(),
       ...(person.disabled_at !== null ? { disabledAt: person.disabled_at.toISOString() } : {}),
     },
     owns,
     ownedSystems,
+    ...(serviceIdentities !== undefined ? { serviceIdentities } : {}),
     accessVisible,
     grants,
     historyVisible,

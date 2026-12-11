@@ -230,6 +230,8 @@ export async function getEffectiveSettings(
     },
     accessVisibility: settings.accessVisibility,
     requestVisibility: settings.requestVisibility,
+    serviceIdentitiesEnabled: settings.serviceIdentitiesEnabled,
+    agentsEnabled: settings.agentsEnabled,
   };
 }
 

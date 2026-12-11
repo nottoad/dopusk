@@ -492,4 +492,68 @@ describe("service identities HTTP API (R1)", () => {
     expect(retiredRes.status).toBe(201);
     expect(((await retiredRes.json()) as { kind: string }).kind).toBe("offboarding");
   });
+
+  it("exposes owned serviceIdentities on GET /api/people/:id only to self and admin, and reflects flags in effective settings", async () => {
+    await setSetting("serviceIdentitiesEnabled", false);
+    await setSetting("agentsEnabled", false);
+
+    const effOff = (await (await panel("GET", "/api/settings/effective", "owner")).json()) as {
+      serviceIdentitiesEnabled: boolean;
+      agentsEnabled: boolean;
+    };
+    expect(effOff.serviceIdentitiesEnabled).toBe(false);
+    expect(effOff.agentsEnabled).toBe(false);
+
+    await setSetting("serviceIdentitiesEnabled", true);
+    await setSetting("agentsEnabled", true);
+
+    const effOn = (await (await panel("GET", "/api/settings/effective", "owner")).json()) as {
+      serviceIdentitiesEnabled: boolean;
+      agentsEnabled: boolean;
+    };
+    expect(effOn.serviceIdentitiesEnabled).toBe(true);
+    expect(effOn.agentsEnabled).toBe(true);
+
+    const createRes = await panel("POST", "/api/me/service-identities", "owner", {
+      login: "http-card-bot",
+      fullName: "Card Bot",
+      purpose: "Nightly backups",
+    });
+    expect(createRes.status).toBe(201);
+    const svc = (await createRes.json()) as { id: number };
+
+    // People directory includes owner on service identities.
+    const listRes = await panel("GET", "/api/people?kind=service", "peer");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      items: Array<{ id: number; owner?: { id: number; login: string } }>;
+    };
+    expect(listBody.items.find((p) => p.id === svc.id)?.owner).toMatchObject({
+      id: Number(personIds.owner),
+      login: "svc.owner",
+    });
+
+    // Service identity card exposes owner and purpose.
+    const svcCard = (await (await panel("GET", `/api/people/${svc.id}`, "peer")).json()) as {
+      person: { owner?: { id: number }; purpose?: string };
+    };
+    expect(svcCard.person.owner?.id).toBe(Number(personIds.owner));
+    expect(svcCard.person.purpose).toBe("Nightly backups");
+
+    // Owner's person card exposes serviceIdentities to self and admin, but omits it for peer.
+    const selfCard = (await (
+      await panel("GET", `/api/people/${personIds.owner}`, "owner")
+    ).json()) as { serviceIdentities?: Array<{ id: number; login: string }> };
+    expect(selfCard.serviceIdentities?.some((item) => item.id === svc.id)).toBe(true);
+
+    const adminCard = (await (
+      await panel("GET", `/api/people/${personIds.owner}`, "admin")
+    ).json()) as { serviceIdentities?: Array<{ id: number; login: string }> };
+    expect(adminCard.serviceIdentities?.some((item) => item.id === svc.id)).toBe(true);
+
+    const peerCard = (await (
+      await panel("GET", `/api/people/${personIds.owner}`, "peer")
+    ).json()) as Record<string, unknown>;
+    expect("serviceIdentities" in peerCard).toBe(false);
+  });
 });

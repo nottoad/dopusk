@@ -36,6 +36,7 @@ import {
   offboardingAccountResultShape,
   type RequestDetail,
 } from "./requests";
+import { serviceIdentitySchema } from "./service-identities";
 
 export const peopleListQuerySchema = createListQuerySchema({
   filters: {
@@ -51,6 +52,7 @@ export type PeopleListQuery = z.infer<typeof peopleListQuerySchema>;
 export const personDirectoryItemSchema = personSummarySchema.extend({
   email: z.string().optional(),
   mergedInto: personSummarySchema.optional(),
+  owner: personSummarySchema.optional(),
 });
 export type PersonDirectoryItem = z.infer<typeof personDirectoryItemSchema>;
 
@@ -303,6 +305,7 @@ export type OffboardingPlan = z.infer<typeof offboardingPlanSchema>;
 
 export const personCardSchema = z.object({
   person: personDirectoryItemSchema.extend({
+    purpose: z.string().min(1).optional(),
     createdAt: isoDatetimeSchema,
     disabledAt: isoDatetimeSchema.optional(),
   }),
@@ -316,6 +319,7 @@ export const personCardSchema = z.object({
     }),
   ),
   ownedSystems: z.array(systemSummaryRefSchema).optional(),
+  serviceIdentities: z.array(serviceIdentitySchema).optional(),
   accessVisible: z.boolean(),
   grants: z.array(personGrantSchema),
   historyVisible: z.boolean(),
