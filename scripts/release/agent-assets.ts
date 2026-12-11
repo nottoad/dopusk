@@ -10,7 +10,9 @@ export function verifyAgentAssets(directory: string, version: string): void {
   const expected = [...names, "SHA256SUMS"].sort();
   const entries = readdirSync(directory).sort();
   if (entries.length !== expected.length || entries.some((entry, i) => entry !== expected[i])) {
-    throw new Error("Unexpected agent asset set");
+    throw new Error(
+      `Unexpected agent asset set: expected [${expected.join(", ")}], found [${entries.join(", ")}]`,
+    );
   }
   for (const name of expected) {
     const stat = lstatSync(join(directory, name));

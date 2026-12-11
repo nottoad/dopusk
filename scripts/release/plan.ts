@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 const TAG = /^v(\d{4})\.([1-9]|1[0-2])\.([1-9]\d*)$/;
-const RELEASE_BRANCH = /^release\/(\d{4}\.(?:[1-9]|1[0-2]))$/;
+export const RELEASE_BRANCH = /^release\/(\d{4}\.(?:[1-9]|1[0-2]))$/;
 const MIGRATIONS = "packages/db/src/migrations";
 const HEADS = "refs/heads/";
 
@@ -33,21 +33,21 @@ export interface Release {
   readonly previous: string | undefined;
 }
 
-interface CalVer {
+export interface CalVer {
   readonly tag: string;
   readonly series: string;
   readonly micro: number;
   readonly order: readonly number[];
 }
 
-function parseTag(tag: string): CalVer | undefined {
+export function parseTag(tag: string): CalVer | undefined {
   const m = TAG.exec(tag);
   if (!m) return undefined;
   const [year, month, micro] = [Number(m[1]), Number(m[2]), Number(m[3])];
   return { tag, series: `${year}.${month}`, micro, order: [year, month, micro] };
 }
 
-function newest(tags: readonly string[]): CalVer | undefined {
+export function newest(tags: readonly string[]): CalVer | undefined {
   let best: CalVer | undefined;
   for (const tag of tags) {
     const v = parseTag(tag);
@@ -57,7 +57,7 @@ function newest(tags: readonly string[]): CalVer | undefined {
   return best;
 }
 
-function compare(a: readonly number[], b: readonly number[]): number {
+export function compare(a: readonly number[], b: readonly number[]): number {
   for (let i = 0; i < a.length; i++) {
     const d = (a[i] ?? 0) - (b[i] ?? 0);
     if (d !== 0) return d;

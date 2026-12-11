@@ -45,16 +45,26 @@ jobs:
           bun-version-file: .tool-versions
 
       - name: Require green CI and image builds of this commit
+        id: runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for wf in ci.yml image.yml; do
-            c=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$wf" --commit "$GITHUB_SHA" \
-                  --branch "$GITHUB_REF_NAME" --event push --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+            run_json=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$wf" --commit "$GITHUB_SHA" \
+              --branch "$GITHUB_REF_NAME" --event push --limit 1 --json databaseId,conclusion)
+            c=$(printf '%s' "$run_json" | jq -r '.[0].conclusion // ""')
             if [ "$c" != "success" ]; then
               echo "::error::${wf} on ${GITHUB_SHA}: ${c:-no run}"
               exit 1
+            fi
+            if [ "$wf" = "image.yml" ]; then
+              run_id=$(printf '%s' "$run_json" | jq -r '.[0].databaseId // ""')
+              if [ -z "$run_id" ]; then
+                echo "::error::image.yml on ${GITHUB_SHA}: missing run id"
+                exit 1
+              fi
+              echo "image_run_id=${run_id}" >> "$GITHUB_OUTPUT"
             fi
           done
 
@@ -83,6 +93,36 @@ jobs:
             --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch and verify the VPN agent assets built from this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_RUN_ID: ${{ steps.runs.outputs.image_run_id }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP}/agent"
+          mkdir -p "${RUNNER_TEMP}/agent"
+          if ! gh run download "$IMAGE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name vpn-agent-release --dir "${RUNNER_TEMP}/agent"; then
+            echo "::error::Missing or expired vpn-agent-release artifact in image.yml run ${IMAGE_RUN_ID} for ${GITHUB_SHA}. Build and attest the VPN agent on ${GITHUB_REF_NAME} before releasing."
+            exit 1
+          fi
+          if ! bun scripts/release/agent-assets.ts "${RUNNER_TEMP}/agent" "$VERSION"; then
+            echo "::error::VPN agent artifacts from image.yml run ${IMAGE_RUN_ID} for ${GITHUB_SHA} do not match version ${VERSION} or failed checksum verification."
+            exit 1
+          fi
+          for asset in \
+            "${RUNNER_TEMP}/agent/dopusk-vpn-agent-${VERSION}-linux-x64" \
+            "${RUNNER_TEMP}/agent/dopusk-vpn-agent-${VERSION}-linux-arm64" \
+            "${RUNNER_TEMP}/agent/SHA256SUMS"; do
+            if ! gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/image.yml" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"; then
+              echo "::error::Missing or invalid provenance attestation from image.yml for $(basename "$asset") on ${GITHUB_SHA}."
+              exit 1
+            fi
+          done
+
       - name: Show the plan
         env:
           VERSION: ${{ steps.plan.outputs.version }}
@@ -108,90 +148,7 @@ jobs:
           path: ${{ runner.temp }}/release-notes
           retention-days: 7
 
-  agent:
-    name: Build VPN agent (${{ matrix.arch }})
-    needs: prepare
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: ubuntu-24.04
-            machine: Advanced Micro Devices X86-64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            machine: AArch64
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      ARCH: ${{ matrix.arch }}
-      MACHINE: ${{ matrix.machine }}
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .tool-versions
-      - name: Build and verify
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bun install --frozen-lockfile
-          mkdir -p "$RUNNER_TEMP/agent"
-          file="$RUNNER_TEMP/agent/dopusk-vpn-agent-${VERSION}-linux-${ARCH}"
-          bun run vpn-agent:build -- --version "$VERSION" --target "bun-linux-${ARCH}" --outfile "$file"
-          readelf -h "$file" | grep -F "Machine:" | grep -Fx "  Machine:                           ${MACHINE}"
-          "$file" --version > "$RUNNER_TEMP/version"
-          printf '%s\n' "$VERSION" > "$RUNNER_TEMP/expected-version"
-          cmp "$RUNNER_TEMP/expected-version" "$RUNNER_TEMP/version"
-      - name: Keep the binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vpn-agent-${{ matrix.arch }}
-          path: ${{ runner.temp }}/agent/*
-          if-no-files-found: error
-          retention-days: 7
-
-  agent_bundle:
-    name: Prepare VPN agent assets
-    needs: [prepare, agent]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .tool-versions
-      - name: Download binaries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: vpn-agent-*
-          path: ${{ runner.temp }}/agent
-          merge-multiple: true
-      - name: Check and checksum the binaries
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          cd "$RUNNER_TEMP/agent"
-          sha256sum "dopusk-vpn-agent-${VERSION}-linux-x64" "dopusk-vpn-agent-${VERSION}-linux-arm64" > SHA256SUMS
-          bun "$GITHUB_WORKSPACE/scripts/release/agent-assets.ts" "$PWD" "$VERSION"
-      - name: Keep the exact release assets
+      - name: Keep the agent assets for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vpn-agent-release
@@ -201,7 +158,7 @@ jobs:
 
   publish:
     name: Tag and publish
-    needs: [prepare, agent_bundle]
+    needs: [prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release
@@ -228,67 +185,25 @@ jobs:
         with:
           bun-version-file: .tool-versions
 
-      - name: Fetch and verify the agent assets
+      - name: Fetch the agent assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vpn-agent-release
           path: ${{ runner.temp }}/agent
 
-      - name: Verify the exact asset set
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bun scripts/release/agent-assets.ts "$RUNNER_TEMP/agent" "$VERSION"
-
-      # Sigstore's transparency log answers 500 now and then, so each attestation gets three attempts.
-      - name: Attest the agent assets
-        id: attest-agent
-        continue-on-error: true
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/agent/*
-          create-storage-record: false
-
-      - name: Wait before the second agent attestation
-        if: steps.attest-agent.outcome == 'failure'
-        run: sleep 30
-
-      - name: Attest the agent assets (second attempt)
-        id: attest-agent-second
-        if: steps.attest-agent.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/agent/*
-          create-storage-record: false
-
-      - name: Wait before the third agent attestation
-        if: steps.attest-agent-second.outcome == 'failure'
-        run: sleep 60
-
-      - name: Attest the agent assets (third attempt)
-        id: attest-agent-third
-        if: steps.attest-agent-second.outcome == 'failure'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/agent/*
-          create-storage-record: false
-
-      - name: Require an agent attestation
-        env:
-          FIRST: ${{ steps.attest-agent.outcome }}
-          SECOND: ${{ steps.attest-agent-second.outcome }}
-          THIRD: ${{ steps.attest-agent-third.outcome }}
-        run: test "$FIRST" = success || test "$SECOND" = success || test "$THIRD" = success
-
-      - name: Verify the agent provenance
+      - name: Verify the exact asset set and provenance
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for asset in "$RUNNER_TEMP"/agent/*; do
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bun scripts/release/agent-assets.ts "$RUNNER_TEMP/agent" "$VERSION"
+          for asset in \
+            "${RUNNER_TEMP}/agent/dopusk-vpn-agent-${VERSION}-linux-x64" \
+            "${RUNNER_TEMP}/agent/dopusk-vpn-agent-${VERSION}-linux-arm64" \
+            "${RUNNER_TEMP}/agent/SHA256SUMS"; do
             gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/image.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"
           done
 
