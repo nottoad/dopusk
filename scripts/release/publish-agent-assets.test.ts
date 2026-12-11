@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assetUploadUrl, parseCreatedDraft, planAssets } from "./publish-agent-assets";
+import {
+  assetUploadUrl,
+  isRetryableUpload,
+  parseCreatedDraft,
+  planAssets,
+} from "./publish-agent-assets";
 
 const directory = mkdtempSync(join(tmpdir(), "dopusk-release-assets-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -93,4 +98,14 @@ it("validates the created draft response before using it", () => {
   expect(() =>
     parseCreatedDraft(JSON.stringify({ ...draft, upload_url: "http://example.com" }), "v2026.12.1"),
   ).toThrow("Invalid release upload URL");
+});
+
+it("retries an upload only after a server error or a transport failure", () => {
+  expect(isRetryableUpload("gh: Bad Gateway (HTTP 502)\n")).toBe(true);
+  expect(isRetryableUpload("gh: HTTP 503\n")).toBe(true);
+  expect(isRetryableUpload("gh: upstream answered HTTP 404 (HTTP 502)\n")).toBe(true);
+  expect(isRetryableUpload("error connecting to uploads.github.com\n")).toBe(true);
+  expect(isRetryableUpload("gh: Payload Too Large (HTTP 413)\n")).toBe(false);
+  expect(isRetryableUpload("gh: Validation Failed (HTTP 422)\n")).toBe(false);
+  expect(isRetryableUpload("gh: Too Many Requests (HTTP 429)\n")).toBe(false);
 });

@@ -39,6 +39,7 @@ if (method === "GET" && endpoint.includes("/git/ref/tags/")) {
   const id = Number(endpoint.split("/").at(-1));
   state.assets = state.assets.filter((asset) => asset.id !== id);
   state.deleted.push(id);
+  state.events.push("delete:" + id);
 } else if (method === "GET" && endpoint.includes("/assets?")) {
   if (!state.release || !endpoint.includes("/releases/" + state.release.id + "/assets?")) process.exit(1);
   console.log(JSON.stringify([state.assets]));
@@ -64,11 +65,21 @@ if (method === "GET" && endpoint.includes("/git/ref/tags/")) {
   if (!url.pathname.endsWith("/releases/" + state.release.id + "/assets")) process.exit(1);
   const name = url.searchParams.get("name");
   if (!name) process.exit(2);
-  if (name === process.env.FAIL_NAME) {
-    state.assets.push({ id: 2, name, size: 0, digest: null, state: "starter" });
-    writeFileSync(process.env.TEST_STATE, JSON.stringify(state));
+  const save = () => writeFileSync(process.env.TEST_STATE, JSON.stringify(state));
+  const refuse = (message, status) => {
+    save();
+    console.error("gh: " + message + " (HTTP " + status + ")");
     process.exit(1);
+  };
+  state.events.push("upload:" + name);
+  if (state.assets.some((asset) => asset.name === name)) refuse("Validation Failed", 422);
+  const attempts = state.events.filter((entry) => entry === "upload:" + name).length;
+  const failing = name === process.env.FAIL_NAME && (process.env.FAIL_MODE === "always" || attempts === 1);
+  if (failing && process.env.FAIL_STATUS !== "413") {
+    state.assets.push({ id: 2, name, size: 0, digest: null, state: "starter" });
+    refuse("Bad Gateway", 502);
   }
+  if (failing) refuse("Payload Too Large", 413);
   const data = readFileSync(inputPath);
   state.assets.push({ id: state.nextId++, name, size: data.length, digest: "sha256:" + createHash("sha256").update(data).digest("hex"), state: "uploaded" });
   console.log(JSON.stringify(state.assets.at(-1)));
@@ -88,6 +99,7 @@ if (method === "GET" && endpoint.includes("/git/ref/tags/")) {
   if (rawFields.tag_name !== state.release.tag_name || typedFields.draft !== "false") process.exit(1);
   state.release.draft = false;
   state.release.make_latest = rawFields.make_latest;
+  state.events.push("publish");
   console.log(JSON.stringify(state.release));
 } else {
   process.exit(2);
@@ -98,7 +110,9 @@ writeFileSync(process.env.TEST_STATE, JSON.stringify(state));
 chmodSync(gh, 0o755);
 
 const version = "2026.12.1";
-const names = ["x64", "arm64"].map((arch) => `dopusk-vpn-agent-${version}-linux-${arch}`);
+const x64 = `dopusk-vpn-agent-${version}-linux-x64`;
+const arm64 = `dopusk-vpn-agent-${version}-linux-arm64`;
+const names = [x64, arm64];
 const sums = names.map((name) => {
   writeFileSync(join(directory, name), name);
   return `${createHash("sha256").update(name).digest("hex")}  ${name}`;
@@ -121,6 +135,7 @@ function createHarness(
       nextId: 10,
       listCalls: 0,
       tagChecks: [],
+      events: [],
       tagExists: initial.tagExists ?? true,
     }),
   );
@@ -147,13 +162,22 @@ function createHarness(
 }
 
 it("keeps a partial release in draft and resumes with the same bytes", () => {
-  const { statePath, run } = createHarness("state-retry.json");
-  const first = run(names[1] ?? "");
+  const { statePath, run } = createHarness("state-retry.json", {}, { FAIL_MODE: "always" });
+  const first = run(arm64);
   expect(first.exitCode).not.toBe(0);
+  expect(first.stderr.toString()).toContain(`Asset upload failed after 3 attempts: ${arm64}`);
   const partial = JSON.parse(readFileSync(statePath, "utf8"));
   expect(partial.listCalls).toBe(1);
   expect(partial.tagChecks).toEqual([`v${version}`]);
   expect(partial.release.draft).toBe(true);
+  expect(partial.events).toEqual([
+    `upload:${x64}`,
+    `upload:${arm64}`,
+    "delete:2",
+    `upload:${arm64}`,
+    "delete:2",
+    `upload:${arm64}`,
+  ]);
   expect(partial.assets).toHaveLength(2);
   expect(partial.assets[1].state).toBe("starter");
   const original = partial.assets[0];
@@ -163,10 +187,43 @@ it("keeps a partial release in draft and resumes with the same bytes", () => {
   expect(complete.release.draft).toBe(false);
   expect(complete.release.make_latest).toBe("true");
   expect(complete.assets).toHaveLength(3);
-  expect(complete.deleted).toEqual([2]);
+  expect(complete.events.at(-1)).toBe("publish");
   expect(
     complete.assets.find((entry: { name: string }) => entry.name === basename(names[0] ?? "")),
   ).toEqual(original);
+}, 30_000);
+
+it("removes the empty record left by a failed upload and retries it", () => {
+  const { statePath, run } = createHarness("state-retry-once.json");
+  const result = run(arm64);
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  expect(result.stderr.toString()).toContain(`Retrying upload of ${arm64} (attempt 2 of 3)`);
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  expect(state.events).toEqual([
+    `upload:${x64}`,
+    `upload:${arm64}`,
+    "delete:2",
+    `upload:${arm64}`,
+    "upload:SHA256SUMS",
+    "publish",
+  ]);
+  expect(state.assets.map((entry: { state: string }) => entry.state)).toEqual([
+    "uploaded",
+    "uploaded",
+    "uploaded",
+  ]);
+  expect(state.release.draft).toBe(false);
+}, 30_000);
+
+it("does not retry an upload that GitHub refuses", () => {
+  const { statePath, run } = createHarness("state-refused.json", {}, { FAIL_STATUS: "413" });
+  const result = run(arm64);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain("(HTTP 413)");
+  expect(result.stderr.toString()).not.toContain("Retrying upload");
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  expect(state.events).toEqual([`upload:${x64}`, `upload:${arm64}`]);
+  expect(state.release.draft).toBe(true);
 });
 
 it("publishes using the create response when the release list lags", () => {

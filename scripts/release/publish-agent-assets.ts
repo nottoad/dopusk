@@ -20,6 +20,9 @@ interface Release {
   upload_url: string;
 }
 
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_RETRY_DELAY_MS = 5000;
+
 export function planAssets(
   directory: string,
   names: readonly string[],
@@ -114,6 +117,34 @@ function gh(...args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 }
 
+function uploadAsset(url: string, path: string): void {
+  execFileSync(
+    "gh",
+    [
+      "api",
+      "--method",
+      "POST",
+      url,
+      "-H",
+      "Content-Type: application/octet-stream",
+      "--input",
+      path,
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+
+function ghStderr(error: unknown): string {
+  const { stderr } = (error ?? {}) as { stderr?: unknown };
+  return typeof stderr === "string" ? stderr : "";
+}
+
+// gh reports every refused request with "HTTP <status>"; anything else is a transport failure.
+export function isRetryableUpload(stderr: string): boolean {
+  const status = [...stderr.matchAll(/\bHTTP (\d{3})\b/g)].at(-1)?.[1];
+  return status === undefined || Number(status) >= 500;
+}
+
 function pages<T>(endpoint: string): T[] {
   return (JSON.parse(gh("api", "--paginate", "--slurp", endpoint)) as T[][]).flat();
 }
@@ -197,23 +228,32 @@ function main(): void {
   if (release.draft && !release.body?.includes(marker))
     throw new Error("Draft belongs to another run");
   const assets = () => pages<Asset>(`repos/${repo}/releases/${release.id}/assets?per_page=100`);
-  const { missing, starters } = planAssets(directory, names, assets(), release.draft);
+  const plan = () => planAssets(directory, names, assets(), release.draft);
+  const { missing, starters } = plan();
   if (!release.draft && missing.length) throw new Error("Published release is incomplete");
   for (const id of starters) gh("api", "--method", "DELETE", `repos/${repo}/releases/assets/${id}`);
   for (const name of missing) {
-    gh(
-      "api",
-      "--method",
-      "POST",
-      assetUploadUrl(release.upload_url, name),
-      "-H",
-      "Content-Type: application/octet-stream",
-      "--input",
-      join(directory, name),
-    );
+    for (let attempt = 1; ; attempt++) {
+      try {
+        uploadAsset(assetUploadUrl(release.upload_url, name), join(directory, name));
+        break;
+      } catch (error) {
+        const output = ghStderr(error);
+        if (!isRetryableUpload(output)) throw error;
+        console.error(output.trimEnd());
+        if (attempt === UPLOAD_ATTEMPTS)
+          throw new Error(`Asset upload failed after ${UPLOAD_ATTEMPTS} attempts: ${name}`);
+        console.error(`Retrying upload of ${name} (attempt ${attempt + 1} of ${UPLOAD_ATTEMPTS})`);
+      }
+      // A failed upload can leave an empty "starter" record that refuses the same name.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, UPLOAD_RETRY_DELAY_MS);
+      const retry = plan();
+      for (const id of retry.starters)
+        gh("api", "--method", "DELETE", `repos/${repo}/releases/assets/${id}`);
+      if (!retry.missing.includes(name)) break;
+    }
   }
-  if (planAssets(directory, names, assets()).missing.length)
-    throw new Error("Release assets are incomplete");
+  if (plan().missing.length) throw new Error("Release assets are incomplete");
   if (release.draft) {
     gh(
       "api",
