@@ -1,5 +1,6 @@
 import {
   createAdminSystemSummary,
+  createErrorEnvelope,
   createMeResponse,
   createPanelSystem,
   createTaskAccepted,
@@ -309,7 +310,7 @@ describe("panel systems on the Systems screen", () => {
     const dialog = screen.getByRole("dialog", { name: "Change mode" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(bodies).toEqual([{ reconcileCeiling: "off" }]));
+    await waitFor(() => expect(bodies).toEqual([{ revision: 1, reconcileCeiling: "off" }]));
     expect(
       within(dialog).getByRole("button", { name: "Observe" }).closest("fieldset[disabled]"),
     ).not.toBeNull();
@@ -696,6 +697,56 @@ describe("panel systems on the Systems screen", () => {
     for (const type of ["GitLab", "GitHub App", "Google Workspace", "Tailscale", "Headscale"]) {
       expect(screen.getByText(type)).toBeDefined();
     }
+  });
+
+  it("sends the loaded revision, keeps input on 409 stale_revision, and reloads", async () => {
+    let server = createPanelSystem({ id: 41, name: "Initial name", revision: 3 });
+    const patches: Record<string, unknown>[] = [];
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/panel-systems", () => HttpResponse.json({ items: [server] })),
+      http.patch("*/api/admin/panel-systems/:id", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patches.push(body);
+        if (body.revision !== server.revision) {
+          return HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), {
+            status: 409,
+          });
+        }
+        server = {
+          ...server,
+          name: String(body.name ?? server.name),
+          revision: server.revision + 1,
+        };
+        return HttpResponse.json(server);
+      }),
+    );
+
+    renderSystems();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "My edited name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    server = { ...server, name: "Remote admin name", revision: 4 };
+    fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+
+    expect(
+      await screen.findByText("Another admin changed this record. Reload and repeat the edit."),
+    ).toBeDefined();
+    expect(patches).toEqual([{ name: "My edited name", revision: 3 }]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(((await screen.findByLabelText("Name")) as HTMLInputElement).value).toBe(
+      "My edited name",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(((await screen.findByDisplayValue("Remote admin name")) as HTMLInputElement).value).toBe(
+      "Remote admin name",
+    );
+    expect(
+      screen.queryByText("Another admin changed this record. Reload and repeat the edit."),
+    ).toBeNull();
   });
 });
 

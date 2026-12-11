@@ -1155,6 +1155,14 @@ describe("Route access matrix over the contract", () => {
           .where("id", "=", id("entMut"))
           .executeTakeFirstOrThrow()
       ).revision;
+    const panelRevision = async () =>
+      (
+        await db
+          .selectFrom("target_system")
+          .select("revision")
+          .where("id", "=", id("panel"))
+          .executeTakeFirstOrThrow()
+      ).revision;
     const same = (probe: Probe): ProbeSet => ({
       employee: [probe],
       owner: [probe],
@@ -1632,9 +1640,10 @@ describe("Route access matrix over the contract", () => {
         reconcileCeiling: "observe",
       }),
       "adminPanelSystems.get": any(`/api/admin/panel-systems/${id("panel")}`),
-      "adminPanelSystems.update": any(`/api/admin/panel-systems/${id("panel")}`, {
+      "adminPanelSystems.update": any(`/api/admin/panel-systems/${id("panel")}`, async () => ({
         name: "Routes panel renamed",
-      }),
+        revision: await panelRevision(),
+      })),
       "adminPanelSystems.check": any(`/api/admin/panel-systems/${id("panel")}/check`),
       "adminPanelSystems.enable": any(`/api/admin/panel-systems/${id("panel")}/enable`),
       "adminPanelSystems.disable": any(`/api/admin/panel-systems/${id("panel")}/disable`),

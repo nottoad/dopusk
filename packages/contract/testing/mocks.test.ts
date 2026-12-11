@@ -323,7 +323,7 @@ function defaultBody(method: string, path: string): unknown {
         reconcileCeiling: "observe",
       };
     case "/api/admin/panel-systems/:id":
-      return { name: "GitLab panel" };
+      return { revision: 1, name: "GitLab panel" };
     case "/api/admin/entitlements/:id/application":
       return { applicationId: MOCK_APPLICATION_ID };
     case "/api/requests":

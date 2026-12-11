@@ -396,7 +396,7 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
       admin,
       panelSettings,
       panel.id,
-      { reconcileCeiling: "observe", name: "Changed" },
+      { revision: panel.revision, reconcileCeiling: "observe", name: "Changed" },
       { clock },
     ),
   ).rejects.toMatchObject({ code: "conflict", details: { reason: "governance_separate_change" } });
@@ -405,7 +405,7 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "observe", name: panel.name },
+    { revision: panel.revision, reconcileCeiling: "observe", name: panel.name },
     { clock },
   );
   if (!("requestId" in pending)) throw new Error("Expected a pending request");
@@ -427,27 +427,30 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
     (await decideGovernanceRequest(db, reviewer, pending.requestId, "approve", {}, governance))
       .status,
   ).toBe("approved");
-  expect(await getPanelSystem(db, panel.id)).toMatchObject({
+  const afterApprove = await getPanelSystem(db, panel.id);
+  expect(afterApprove).toMatchObject({
     reconcileCeiling: "observe",
     status: "enabled",
+    revision: panel.revision + 1,
   });
   const repointed = await updatePanelSystem(
     db,
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "off" },
+    { revision: afterApprove?.revision ?? 2, reconcileCeiling: "off" },
     { clock },
   );
   if (!("requestId" in repointed)) throw new Error("Expected a pending request");
-  await updatePanelSystem(
+  const afterScope = await updatePanelSystem(
     db,
     admin,
     panelSettings,
     panel.id,
-    { scope: { groups: ["new-group"] } },
+    { revision: afterApprove?.revision ?? 2, scope: { groups: ["new-group"] } },
     { clock },
   );
+  if ("requestId" in afterScope) throw new Error("Expected panel update");
   await expect(
     decideGovernanceRequest(db, reviewer, repointed.requestId, "approve", {}, governance),
   ).rejects.toMatchObject({
@@ -461,18 +464,19 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "off" },
+    { revision: afterScope.revision, reconcileCeiling: "off" },
     { clock },
   );
   if (!("requestId" in addressRequest)) throw new Error("Expected a pending request");
-  await updatePanelSystem(
+  const afterAddress = await updatePanelSystem(
     db,
     admin,
     panelSettings,
     panel.id,
-    { connection: { baseUrl: "https://other.example.com" } },
+    { revision: afterScope.revision, connection: { baseUrl: "https://other.example.com" } },
     { clock },
   );
+  if ("requestId" in afterAddress) throw new Error("Expected panel update");
   await expect(
     decideGovernanceRequest(db, reviewer, addressRequest.requestId, "approve", {}, governance),
   ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
@@ -482,7 +486,7 @@ it("separates panel ceiling changes and tolerates unrelated checks and enablemen
     admin,
     panelSettings,
     panel.id,
-    { reconcileCeiling: "off" },
+    { revision: afterAddress.revision, reconcileCeiling: "off" },
     { clock },
   );
   if (!("requestId" in next)) throw new Error("Expected a pending request");

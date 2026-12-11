@@ -30,7 +30,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { systemDocsUrl } from "../../lib/docs";
-import { getErrorDisplay } from "../../lib/errors";
+import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
   checkPanelSystemMutationOptions,
@@ -256,6 +256,7 @@ function PanelSystemWizardForm({
   const [draft, setDraft] = useState<PanelSystem | undefined>(system);
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [reloading, setReloading] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const base = draft ?? system;
   const panelsQuery = useQuery({ ...panelSystemsQueryOptions(), enabled: base !== undefined });
@@ -308,7 +309,11 @@ function PanelSystemWizardForm({
     createMutation.isPending ||
     updateMutation.isPending ||
     checkMutation.isPending ||
-    enableMutation.isPending;
+    enableMutation.isPending ||
+    reloading;
+
+  const isStaleRevision = (refusal: unknown): boolean =>
+    refusal instanceof ApiError && refusal.reason === "stale_revision";
 
   const selectType = (next: PanelSystemType) => {
     setType(next);
@@ -317,8 +322,29 @@ function PanelSystemWizardForm({
   };
 
   const goTo = (next: Step) => {
-    setError(null);
+    if (!isStaleRevision(error)) {
+      setError(null);
+    }
     setStep(next);
+  };
+
+  const reload = async () => {
+    if (!base) return;
+    setReloading(true);
+    try {
+      const res = await panelsQuery.refetch();
+      const fresh = res.data?.items.find((item) => item.id === base.id);
+      if (fresh) {
+        setDraft(fresh);
+        setValues(panelFormValues(form, fresh));
+        setOutcome(null);
+        setError(null);
+      } else if (res.isError) {
+        setError(res.error);
+      }
+    } finally {
+      setReloading(false);
+    }
   };
 
   // A refusal names its fields; the administrator returns to the step that holds them.
@@ -354,7 +380,10 @@ function PanelSystemWizardForm({
         const result =
           Object.keys(body).length === 0
             ? base
-            : await updateMutation.mutateAsync({ id: base.id, body });
+            : await updateMutation.mutateAsync({
+                id: base.id,
+                body: { ...body, revision: base.revision },
+              });
         if ("requestId" in result) return;
         saved = result;
       }
@@ -369,22 +398,32 @@ function PanelSystemWizardForm({
     } catch (e) {
       setError(e);
       setOutcome(null);
-      setStep(stepOfError(e));
+      if (!isStaleRevision(e)) {
+        setStep(stepOfError(e));
+      }
     }
   };
 
   const changeCeiling = async (mode: import("@dopusk/contract").ReconcileMode) => {
     if (!base || mode === "enforce") return;
     await queryClient.cancelQueries({ queryKey: panelSystemKeys.list, exact: true });
-    const result = await updateMutation.mutateAsync({
-      id: base.id,
-      body: { reconcileCeiling: mode },
-    });
-    if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
-    else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
-    void queryClient.invalidateQueries({ queryKey: ["governance"] });
-    refreshModeViews(queryClient, "system", [base.id]);
-    onModeChanged();
+    try {
+      const result = await updateMutation.mutateAsync({
+        id: base.id,
+        body: { revision: base.revision, reconcileCeiling: mode },
+      });
+      if ("requestId" in result) toast.showSuccess(t("governance.pending.submitted"));
+      else toast.showSuccess(t("panelSystems.toast.saved", { system: base.name }));
+      void queryClient.invalidateQueries({ queryKey: ["governance"] });
+      refreshModeViews(queryClient, "system", [base.id]);
+      onModeChanged();
+    } catch (e) {
+      if (isStaleRevision(e)) {
+        setError(e);
+        return;
+      }
+      throw e;
+    }
   };
 
   const enable = async () => {
@@ -455,7 +494,20 @@ function PanelSystemWizardForm({
         }
       />
       <ProgressSteps steps={steps} ariaLabel={t("panelSystems.steps.aria")} />
-      {errorText !== undefined ? <Banner tone="err">{errorText}</Banner> : null}
+      {errorText !== undefined ? (
+        <Banner
+          tone="err"
+          action={
+            isStaleRevision(error) && base ? (
+              <Button variant="tertiary" size="sm" busy={reloading} onClick={() => void reload()}>
+                {t("settings.reload")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {errorText}
+        </Banner>
+      ) : null}
 
       {step === "type" ? (
         <Panel>

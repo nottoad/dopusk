@@ -199,10 +199,12 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
   const panel = (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()) as {
     reconcileCeiling: string;
     name: string;
+    revision: number;
   };
   const next = panel.reconcileCeiling === "off" ? "observe" : "off";
   const changed = (await (
     await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
+      revision: panel.revision,
       reconcileCeiling: next,
       name: panel.name,
     })
@@ -216,11 +218,13 @@ it("holds panel ceilings and imports until a decision and does not apply rejecte
   expect(
     (await call(handlers, "POST", `/api/admin/governance/${changed.requestId}/approve`, {})).status,
   ).toBe(200);
-  expect(
-    (await (await call(handlers, "GET", "/api/admin/panel-systems/41")).json()).reconcileCeiling,
-  ).toBe(next);
+  const afterApprove = (await (
+    await call(handlers, "GET", "/api/admin/panel-systems/41")
+  ).json()) as { reconcileCeiling: string; revision: number };
+  expect(afterApprove.reconcileCeiling).toBe(next);
   actor = { ...actor, person: { ...actor.person, id: 1 } };
   const mixed = await call(handlers, "PATCH", "/api/admin/panel-systems/41", {
+    revision: afterApprove.revision,
     reconcileCeiling: panel.reconcileCeiling,
     name: "Renamed system",
   });

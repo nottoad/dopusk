@@ -17,6 +17,7 @@ import {
   panelSystemTypeSchema,
   ROUTES,
   updateHierarchyBodySchema,
+  updatePanelSystemBodySchema,
 } from "../src/index";
 import {
   createAdminAgentCredential,
@@ -1654,6 +1655,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         lastCheckedAt: null,
         lastCheckOk: null,
         secretStatus: {},
+        revision: 1,
         ...pickPanelFields(body),
       });
       nextPanelSystemId += 1;
@@ -1679,11 +1681,20 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         if (!current) {
           return HttpResponse.json(createErrorEnvelope("not_found"), { status: 404 });
         }
-        const body = await readJsonRecord(request);
-        const fields = pickPanelFields(body);
+        const parsed = updatePanelSystemBodySchema.safeParse(await readJsonRecord(request));
+        if (!parsed.success) {
+          return HttpResponse.json(createErrorEnvelope("validation"), { status: 422 });
+        }
+        if (parsed.data.revision !== current.revision) {
+          return HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), {
+            status: 409,
+          });
+        }
+        const fields = pickPanelFields(parsed.data);
         const updated: PanelSystem = {
           ...current,
           ...fields,
+          revision: current.revision + 1,
           // A changed connection returns the system to an unchecked draft.
           ...("connection" in fields || "scope" in fields || "secretRefs" in fields
             ? { status: "draft", lastCheckedAt: null, lastCheckOk: null, secretStatus: {} }

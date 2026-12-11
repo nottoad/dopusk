@@ -135,6 +135,7 @@ export function createGovernanceMockHandlers(
       scope: unknown;
       credentialRefs: unknown;
       status: string;
+      revision: number;
     };
   };
   return [
@@ -292,6 +293,7 @@ export function createGovernanceMockHandlers(
       const mode = body.reconcileCeiling;
       if ((mode !== "off" && mode !== "observe") || mode === current.reconcileCeiling)
         return undefined;
+      if (body.revision !== current.revision) return failure("conflict", "stale_revision");
       if (existing("system_ceiling", id)) return failure("conflict", "already_requested");
       const { reconcileCeiling: _mode, ...rest } = body;
       const changed =
@@ -323,7 +325,10 @@ export function createGovernanceMockHandlers(
             return failure("conflict", "stale_revision");
           return getResponse(
             [fallback["adminPanelSystems.update"]],
-            jsonRequest(request.url, "PATCH", { reconcileCeiling: mode }),
+            jsonRequest(request.url, "PATCH", {
+              revision: latest.revision,
+              reconcileCeiling: mode,
+            }),
           );
         },
       );

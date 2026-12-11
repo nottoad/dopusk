@@ -45159,6 +45159,11 @@
                                 "missing"
                               ]
                             }
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
@@ -45173,7 +45178,8 @@
                           "credentialRefs",
                           "lastCheckedAt",
                           "lastCheckOk",
-                          "secretStatus"
+                          "secretStatus",
+                          "revision"
                         ],
                         "additionalProperties": false
                       }
@@ -45572,6 +45578,11 @@
                           "missing"
                         ]
                       }
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -45586,7 +45597,8 @@
                     "credentialRefs",
                     "lastCheckedAt",
                     "lastCheckOk",
-                    "secretStatus"
+                    "secretStatus",
+                    "revision"
                   ],
                   "additionalProperties": false
                 }
@@ -45783,6 +45795,11 @@
                           "missing"
                         ]
                       }
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -45797,7 +45814,8 @@
                     "credentialRefs",
                     "lastCheckedAt",
                     "lastCheckOk",
-                    "secretStatus"
+                    "secretStatus",
+                    "revision"
                   ],
                   "additionalProperties": false
                 }
@@ -45898,6 +45916,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
@@ -45939,6 +45962,9 @@
                     ]
                   }
                 },
+                "required": [
+                  "revision"
+                ],
                 "additionalProperties": false
               }
             },
@@ -45947,6 +45973,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
@@ -45988,6 +46019,9 @@
                     ]
                   }
                 },
+                "required": [
+                  "revision"
+                ],
                 "additionalProperties": false
               }
             },
@@ -45996,6 +46030,11 @@
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
@@ -46037,6 +46076,9 @@
                     ]
                   }
                 },
+                "required": [
+                  "revision"
+                ],
                 "additionalProperties": false
               }
             }
@@ -46146,6 +46188,11 @@
                               "missing"
                             ]
                           }
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
@@ -46160,7 +46207,8 @@
                         "credentialRefs",
                         "lastCheckedAt",
                         "lastCheckOk",
-                        "secretStatus"
+                        "secretStatus",
+                        "revision"
                       ],
                       "additionalProperties": false
                     },
@@ -46489,6 +46537,11 @@
                           "missing"
                         ]
                       }
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -46503,7 +46556,8 @@
                     "credentialRefs",
                     "lastCheckedAt",
                     "lastCheckOk",
-                    "secretStatus"
+                    "secretStatus",
+                    "revision"
                   ],
                   "additionalProperties": false
                 }
@@ -46700,6 +46754,11 @@
                           "missing"
                         ]
                       }
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -46714,7 +46773,8 @@
                     "credentialRefs",
                     "lastCheckedAt",
                     "lastCheckOk",
-                    "secretStatus"
+                    "secretStatus",
+                    "revision"
                   ],
                   "additionalProperties": false
                 }
