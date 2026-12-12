@@ -118,4 +118,34 @@ export const serviceIdentities = {
   "serviceIdentities.agents.reveal.copy": "Copy key",
   "serviceIdentities.agents.reveal.copied": "Copied",
   "serviceIdentities.agents.reveal.done": "Done",
+
+  "serviceIdentities.credentials.title": "Access tokens",
+  "serviceIdentities.credentials.colResource": "Resource",
+  "serviceIdentities.credentials.colTokenId": "Token ID",
+  "serviceIdentities.credentials.colExpires": "Expires",
+  "serviceIdentities.credentials.colStatus": "Status",
+  "serviceIdentities.credentials.statusActive": "Active",
+  "serviceIdentities.credentials.statusRevoked": "Revoked",
+  "serviceIdentities.credentials.deliveredAt": "Picked up: {date}",
+  "serviceIdentities.credentials.notPickedUp": "Not picked up yet",
+  "serviceIdentities.credentials.issueAction": "Issue token",
+  "serviceIdentities.credentials.issue.title": "Issue access token",
+  "serviceIdentities.credentials.issue.description":
+    "Rotate and deliver a one-time access token for {resource} ({system}).",
+  "serviceIdentities.credentials.issue.rotationWarning":
+    "Issuing a new token immediately revokes the previous token in the target system. Systems using the old token will stop working right away.",
+  "serviceIdentities.credentials.issue.unsupportedBrowser":
+    "This browser does not support sealed token pickup (ML-KEM-768). Open dopusk in a current browser to issue a token.",
+  "serviceIdentities.credentials.issue.confirm": "Issue token",
+  "serviceIdentities.credentials.issue.busy": "Issuing…",
+  "serviceIdentities.credentials.issue.error": "Could not issue the access token. Try again.",
+  "serviceIdentities.credentials.issue.pickupError":
+    "The token was rotated, but sealed pickup failed or expired. Issue a new token to try again.",
+  "serviceIdentities.credentials.reveal.title": "Save your access token",
+  "serviceIdentities.credentials.reveal.warning":
+    "This token is shown only once and is not stored in dopusk. Copy it now before closing.",
+  "serviceIdentities.credentials.reveal.copy": "Copy token",
+  "serviceIdentities.credentials.reveal.copied": "Copied",
+  "serviceIdentities.credentials.reveal.copiedToast": "Token copied",
+  "serviceIdentities.credentials.reveal.done": "Done",
 } as const;

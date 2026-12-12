@@ -38,6 +38,8 @@ import {
   validateConfiguredConnectorTypes,
 } from "./connectors";
 import { registerApplyHandler } from "./handlers/apply";
+import { createCredentialPickupCleanupSchedule } from "./handlers/credential-pickup-cleanup";
+import { registerServiceCredentialHandler } from "./handlers/credentials";
 import { createExpirySchedule } from "./handlers/expiry";
 import type { FaviconFetchFn } from "./handlers/favicon";
 import { registerGrantHandlers } from "./handlers/grants";
@@ -359,6 +361,13 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
       onSecretRejected: (systemCode, error) =>
         reportSecretRejected(secretAlerts, systemCode, error),
     });
+    registerServiceCredentialHandler(registry, {
+      resolveConnector,
+      secretValues,
+      logger,
+      onSecretRejected: (systemCode, error) =>
+        reportSecretRejected(secretAlerts, systemCode, error),
+    });
     registry = withReconcileAfterSnapshot(registry, {
       config: deps.config,
       boss,
@@ -399,6 +408,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
             },
           }),
           createVpnPickupCleanupSchedule(deps.config, boss),
+          createCredentialPickupCleanupSchedule(),
         ]
       : []),
     ...(registry.has("notify") ? [createRemindersSchedule({ config: deps.config, boss })] : []),

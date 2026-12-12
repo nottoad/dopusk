@@ -363,6 +363,17 @@ export {
   setServiceIdentityOwner,
 } from "./service-identities";
 export {
+  CREDENTIAL_PICKUP_TTL_MS,
+  cleanUpCredentialPickups,
+  type IssueServiceCredentialOptions,
+  issueServiceCredential,
+  listGrantServiceCredentials,
+  type PickupServiceCredentialOptions,
+  pickupServiceCredential,
+  type RequestServiceCredentialOptions,
+  requestServiceCredential,
+} from "./service-identities/credentials";
+export {
   DEFAULT_ADMIN_SETTINGS,
   getAdminSettings,
   getEffectiveSettings,

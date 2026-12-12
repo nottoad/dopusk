@@ -111,6 +111,11 @@ export const reason = {
     "サポートされているSSH公開鍵を選んでもう一度お試しください",
   "reason.connector.ssh_ca_algorithm_unavailable": "SSH CAの署名アルゴリズムを利用できません",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "SSH CAの構成を確認してください",
+  "reason.connector.credential_inactive": "アクセストークンはシステムで有効ではなくなりました",
+  "reason.connector.service_credential_exists":
+    "このサービスIDにはこのシステムで有効なアクセストークンが既にあります",
+  "reason.connector.owner_changed":
+    "トークンのローテーション前にサービスIDのオーナーが変更されました",
   "reason.connector.unknown": "原因は特定できていません",
   "reason.connector.unknown.action": "詳細は監査ログを確認してください",
   "reason.check.invalidResult": "接続確認の結果を読み取れませんでした",

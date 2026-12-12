@@ -104,6 +104,11 @@ export const reason = {
   "reason.connector.ssh_key_unsupported.action": "Choose a supported SSH public key and try again",
   "reason.connector.ssh_ca_algorithm_unavailable": "the SSH CA signing algorithm is unavailable",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "Check the SSH CA configuration",
+  "reason.connector.credential_inactive": "the access token is no longer active in the system",
+  "reason.connector.service_credential_exists":
+    "this service identity already has an active access token in the system",
+  "reason.connector.owner_changed":
+    "the owner of the service identity changed before token rotation",
   "reason.connector.unknown": "cause not identified",
   "reason.connector.unknown.action": "See the audit log for details",
   "reason.check.invalidResult": "Could not read the connection check result",

@@ -910,8 +910,7 @@ describe("GitLab service credentials (R4)", () => {
     stub.clearRequests();
     await expect(runDirectSync(secondGrantId, { failOnError: true })).rejects.toMatchObject({
       kind: "permanent",
-      code: "system_denied",
-      details: { credentialReason: "service_credential_exists" },
+      code: "service_credential_exists",
     });
     expect(stub.requests).toHaveLength(0);
     const secondGrantRow = await db
@@ -980,5 +979,36 @@ describe("GitLab service credentials (R4)", () => {
     const thirdToken = stub.state.accessTokens.get(Number(thirdCred.external_id));
     expect(thirdToken?.active).toBe(true);
     expect(thirdToken?.name).toBe(`bot-f1-repeat-g${thirdGrantId}`);
+
+    // (iii) Re-syncing the same active grant after its GitLab token expires creates a new bot
+    // and updates the existing service_credential row in place (new external_id, account, expiry).
+    if (thirdToken) {
+      thirdToken.active = false;
+    }
+    clock.set("2026-08-15T12:00:00.000Z");
+    expect(await runDirectSync(thirdGrantId)).toEqual({ status: "active", result: "changed" });
+
+    const refreshedAccount = await db
+      .selectFrom("external_account")
+      .select(["id", "external_id"])
+      .where("system_id", "=", gitlabSystemId)
+      .where("person_id", "=", String(svc.id))
+      .executeTakeFirstOrThrow();
+    expect(refreshedAccount.id).not.toBe(newAccount.id);
+
+    const refreshedCreds = await db
+      .selectFrom("service_credential")
+      .select(["external_id", "external_account_id", "expires_at", "revoked_at"])
+      .where("grant_id", "=", thirdGrantId)
+      .execute();
+    expect(refreshedCreds).toHaveLength(1);
+    expect(refreshedCreds[0]?.external_account_id).toBe(refreshedAccount.id);
+    expect(refreshedCreds[0]?.external_id).not.toBe(thirdCred.external_id);
+    expect(refreshedCreds[0]?.revoked_at).toBeNull();
+    const refreshedToken = stub.state.accessTokens.get(Number(refreshedCreds[0]?.external_id));
+    expect(refreshedToken?.active).toBe(true);
+    expect(refreshedCreds[0]?.expires_at.toISOString().slice(0, 10)).toBe(
+      refreshedToken?.expiresAt,
+    );
   });
 });

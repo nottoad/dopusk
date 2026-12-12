@@ -188,6 +188,8 @@ export const REJECTION_REASONS = [
   "owner_not_eligible",
   "service_account_missing",
   "service_identity",
+  "credential_inactive",
+  "service_credential_exists",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
@@ -388,6 +390,9 @@ export const connectorErrorReasonSchema = z.enum([
   "ssh_grant_inactive",
   "ssh_key_unsupported",
   "ssh_ca_algorithm_unavailable",
+  "credential_inactive",
+  "service_credential_exists",
+  "owner_changed",
   "unknown",
 ]);
 export type ConnectorErrorReason = z.infer<typeof connectorErrorReasonSchema>;
@@ -395,6 +400,7 @@ export type ConnectorErrorReason = z.infer<typeof connectorErrorReasonSchema>;
 export const outboxOperationSchema = z.enum([
   "sync_grant",
   "issue_vpn_profile",
+  "issue_credential",
   "ensure_account",
   "disable_account",
   "apply_entitlement",

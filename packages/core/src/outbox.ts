@@ -2,7 +2,9 @@ import { isSecretKeyName, redactSecrets } from "@dopusk/config";
 import { ConnectorError } from "@dopusk/connector-kit";
 import {
   connectorErrorReasonSchema,
+  type IssueServiceCredentialBody,
   type IssueVpnProfilePayload,
+  issueServiceCredentialBodySchema,
   issueVpnProfilePayloadSchema,
 } from "@dopusk/contract";
 import {
@@ -78,6 +80,17 @@ type OutboxTaskSubject =
       operation: "issue_vpn_profile";
       grantId: DbId;
       payload?: IssueVpnProfilePayload;
+      personId?: never;
+      systemId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
+      operation: "issue_credential";
+      grantId: DbId;
+      payload: IssueServiceCredentialBody;
+      idempotencyKey: string;
       personId?: never;
       systemId?: never;
       entitlementId?: never;
@@ -236,6 +249,11 @@ interface OutboxTaskByOperation {
     grantId: string;
     payload: IssueVpnProfilePayload | null;
   };
+  issue_credential: OutboxTaskBase & {
+    operation: "issue_credential";
+    grantId: string;
+    payload: IssueServiceCredentialBody | null;
+  };
   ensure_account: OutboxTaskBase & {
     operation: "ensure_account";
     personId: string;
@@ -339,6 +357,8 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
       return outboxIdempotencyKey.syncGrant(task.grantId, task.grantStatus, task.expiresAt);
     case "issue_vpn_profile":
       return outboxIdempotencyKey.issueVpnProfile(task.grantId);
+    case "issue_credential":
+      throw new AppError("validation", "Service credential issuance requires an idempotency key");
     case "ensure_account":
       return outboxIdempotencyKey.ensureAccount(task.personId, task.systemId, task.inviteOnly);
     case "disable_account":
@@ -417,6 +437,11 @@ function storedVpnProfilePayload(payload: Json): IssueVpnProfilePayload | null {
   return parsed.success ? parsed.data : null;
 }
 
+function storedServiceCredentialPayload(payload: Json): IssueServiceCredentialBody | null {
+  const parsed = issueServiceCredentialBodySchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}
+
 function mapBaseRow(row: Selectable<OutboxTask>): Omit<OutboxTaskBase, "operation"> {
   const status = row.status as OutboxTaskStatus;
   return {
@@ -452,6 +477,12 @@ const TASK_BUILDERS: {
     operation: "issue_vpn_profile",
     grantId: assertSubjectId(row.grant_id, "grant_id", "issue_vpn_profile"),
     payload: storedVpnProfilePayload(row.payload),
+  }),
+  issue_credential: (row) => ({
+    ...mapBaseRow(row),
+    operation: "issue_credential",
+    grantId: assertSubjectId(row.grant_id, "grant_id", "issue_credential"),
+    payload: storedServiceCredentialPayload(row.payload),
   }),
   ensure_account: (row) => ({
     ...mapBaseRow(row),
@@ -543,6 +574,7 @@ function subjectColumnsForInput(task: OutboxTaskInput): {
   switch (task.operation) {
     case "sync_grant":
     case "issue_vpn_profile":
+    case "issue_credential":
       return { ...base, grant_id: String(task.grantId) };
     case "ensure_account":
     case "disable_account":
@@ -585,6 +617,12 @@ export async function enqueueOutboxTask(
     const parsed = issueVpnProfilePayloadSchema.safeParse(task.payload ?? { delivery: "email" });
     if (!parsed.success) {
       throw new AppError("validation", "Invalid VPN profile delivery payload");
+    }
+    payload = parsed.data;
+  } else if (task.operation === "issue_credential") {
+    const parsed = issueServiceCredentialBodySchema.safeParse(task.payload);
+    if (!parsed.success) {
+      throw new AppError("validation", "Invalid service credential issuance payload");
     }
     payload = parsed.data;
   } else if (task.operation === "remove_account_access") {

@@ -84,6 +84,8 @@ export const AUDIT_ACTION = {
   SERVICE_IDENTITY_CREATED: "service_identity.created",
   SERVICE_IDENTITY_OWNER_CHANGED: "service_identity.owner_changed",
   SERVICE_IDENTITY_RETIRED: "service_identity.retired",
+  SERVICE_CREDENTIAL_ISSUED: "service_credential.issued",
+  SERVICE_CREDENTIAL_DELIVERED: "service_credential.delivered",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -162,6 +164,8 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.SERVICE_IDENTITY_CREATED,
   AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED,
   AUDIT_ACTION.SERVICE_IDENTITY_RETIRED,
+  AUDIT_ACTION.SERVICE_CREDENTIAL_ISSUED,
+  AUDIT_ACTION.SERVICE_CREDENTIAL_DELIVERED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
@@ -185,6 +189,7 @@ export const AUDIT_OBJECT_TYPE = {
   RECERTIFICATION_CAMPAIGN: "recertification_campaign",
   RECERTIFICATION_ITEM: "recertification_item",
   AGENT_CREDENTIAL: "agent_credential",
+  SERVICE_CREDENTIAL: "service_credential",
 } as const;
 
 export type AuditObjectType = (typeof AUDIT_OBJECT_TYPE)[keyof typeof AUDIT_OBJECT_TYPE];
@@ -208,6 +213,7 @@ export const AUDIT_OBJECT_TYPES = [
   AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN,
   AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM,
   AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL,
+  AUDIT_OBJECT_TYPE.SERVICE_CREDENTIAL,
 ] as const;
 
 export const auditObjectTypeSchema = z.enum(AUDIT_OBJECT_TYPES);

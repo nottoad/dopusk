@@ -77,6 +77,7 @@ import { createRecertificationHandlers } from "./recertification";
 import { createRequestHandlers } from "./requests";
 import { createAdminUserHandlers } from "./roles";
 import { createServiceIdentityHandlers } from "./service-identities";
+import { createServiceCredentialHandlers } from "./service-identities/credentials";
 import { createSettingsHandlers } from "./settings";
 import { createHierarchyHandlers } from "./settings/hierarchy";
 import { createSetupHandlers } from "./setup";
@@ -778,6 +779,14 @@ export function createApp(deps: ApiDeps): ApiApp {
     ...createVpnHandlers({
       db: deps.db,
       systems: deps.config.systems,
+      clock,
+      outbox,
+      resolveRequestActor,
+      secretValues,
+    }),
+    ...createServiceCredentialHandlers({
+      db: deps.db,
+      config: deps.config,
       clock,
       outbox,
       resolveRequestActor,

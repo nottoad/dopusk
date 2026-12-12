@@ -118,4 +118,35 @@ export const serviceIdentities = {
   "serviceIdentities.agents.reveal.copy": "キーをコピー",
   "serviceIdentities.agents.reveal.copied": "コピーしました",
   "serviceIdentities.agents.reveal.done": "完了",
+
+  "serviceIdentities.credentials.title": "アクセストークン",
+  "serviceIdentities.credentials.colResource": "リソース",
+  "serviceIdentities.credentials.colTokenId": "トークンID",
+  "serviceIdentities.credentials.colExpires": "有効期限",
+  "serviceIdentities.credentials.colStatus": "状態",
+  "serviceIdentities.credentials.statusActive": "有効",
+  "serviceIdentities.credentials.statusRevoked": "失効済み",
+  "serviceIdentities.credentials.deliveredAt": "受け取り日時：{date}",
+  "serviceIdentities.credentials.notPickedUp": "未受け取り",
+  "serviceIdentities.credentials.issueAction": "トークンを発行",
+  "serviceIdentities.credentials.issue.title": "アクセストークンを発行",
+  "serviceIdentities.credentials.issue.description":
+    "{resource}（{system}）のアクセストークンをローテーションし、一度だけ受け取ります。",
+  "serviceIdentities.credentials.issue.rotationWarning":
+    "新しいトークンを発行すると、対象システム上の以前のトークンは直ちに失効します。古いトークンを使用している処理はすぐに停止します。",
+  "serviceIdentities.credentials.issue.unsupportedBrowser":
+    "このブラウザーは封印されたトークンの受け取り（ML-KEM-768）に対応していません。最新のブラウザーでdopuskを開いてください。",
+  "serviceIdentities.credentials.issue.confirm": "トークンを発行",
+  "serviceIdentities.credentials.issue.busy": "発行中…",
+  "serviceIdentities.credentials.issue.error":
+    "アクセストークンを発行できませんでした。もう一度お試しください。",
+  "serviceIdentities.credentials.issue.pickupError":
+    "トークンはローテーションされましたが、受け取りに失敗したか期限切れになりました。もう一度発行してください。",
+  "serviceIdentities.credentials.reveal.title": "アクセストークンを保存",
+  "serviceIdentities.credentials.reveal.warning":
+    "このトークンは一度だけ表示され、dopuskには保存されません。閉じる前にコピーしてください。",
+  "serviceIdentities.credentials.reveal.copy": "トークンをコピー",
+  "serviceIdentities.credentials.reveal.copied": "コピーしました",
+  "serviceIdentities.credentials.reveal.copiedToast": "トークンをコピーしました",
+  "serviceIdentities.credentials.reveal.done": "完了",
 } as const;
