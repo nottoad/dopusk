@@ -147,7 +147,9 @@ function isCursorTimestamp(value: string): boolean {
   const wholeMs = new Date(`${value.slice(0, 23)}Z`);
   // The round trip rejects dates that Date would roll over, such as 30 February.
   return (
-    !Number.isNaN(wholeMs.getTime()) && wholeMs.toISOString().slice(0, 19) === value.slice(0, 19)
+    !Number.isNaN(wholeMs.getTime()) &&
+    wholeMs.getUTCFullYear() >= 1 &&
+    wholeMs.toISOString().slice(0, 19) === value.slice(0, 19)
   );
 }
 
