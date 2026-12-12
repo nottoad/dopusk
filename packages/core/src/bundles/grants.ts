@@ -15,6 +15,7 @@ import {
   auditedTransaction,
 } from "../audit";
 import type { UserActor } from "../auth";
+import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } from "../extension";
@@ -223,6 +224,116 @@ export async function lockBundleGrants(
   return locked.length === ids.length ? ids : undefined;
 }
 
+// Cancels pending extension items of the package grant being closed, taking SKIP LOCKED on
+// requests and items so a concurrent decision holds precedence via ExtensionBusyError.
+async function cancelPendingBundleExtensions(
+  trx: Transaction<DB>,
+  bundleGrant: Pick<BundleGrantRow, "bundle_id" | "person_id">,
+  ctx: SourcesContext,
+): Promise<void> {
+  const pending = await trx
+    .selectFrom("request_item")
+    .innerJoin("request", "request.id", "request_item.request_id")
+    .select(["request_item.id", "request_item.request_id"])
+    .where("request.bundle_id", "=", bundleGrant.bundle_id)
+    .where("request.beneficiary_id", "=", bundleGrant.person_id)
+    .where("request_item.kind", "=", "extension")
+    .where("request_item.status", "=", "pending")
+    .orderBy("request_item.id", "asc")
+    .execute();
+  if (pending.length === 0) {
+    return;
+  }
+
+  const requestIds = [...new Set(pending.map((row) => row.request_id))];
+  const lockedRequests = await trx
+    .selectFrom("request")
+    .select("id")
+    .where("id", "in", requestIds)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .skipLocked()
+    .execute();
+  const lockedRequestIds = new Set(lockedRequests.map((row) => row.id));
+  const busyRequestIds = requestIds.filter((id) => !lockedRequestIds.has(id));
+  if (busyRequestIds.length > 0) {
+    throw new ExtensionBusyError(busyRequestIds, []);
+  }
+
+  const lockedItems = await trx
+    .selectFrom("request_item")
+    .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
+    .innerJoin("request", "request.id", "request_item.request_id")
+    .select((eb) => [
+      "request_item.id",
+      "request_item.request_id",
+      "request_item.status",
+      "request_item.grant_id",
+      "request.beneficiary_id",
+      "request.author_id",
+      eb.ref("entitlement.name").as("resource"),
+    ])
+    .where(
+      "request_item.id",
+      "in",
+      pending.map((row) => row.id),
+    )
+    .orderBy("request_item.id", "asc")
+    .forUpdate("request_item")
+    .skipLocked()
+    .execute();
+  const lockedItemIds = new Set(lockedItems.map((row) => row.id));
+  const busyItemIds = pending.map((row) => row.id).filter((id) => !lockedItemIds.has(id));
+  if (busyItemIds.length > 0) {
+    throw new ExtensionBusyError([], busyItemIds);
+  }
+
+  const items = lockedItems.filter((item) => item.status === "pending");
+  if (items.length === 0) {
+    return;
+  }
+
+  const cancelledAt = ctx.now.toISOString();
+  await trx
+    .updateTable("request_item")
+    .set({ status: "cancelled", cancel_reason: "grant_revoked" })
+    .where(
+      "id",
+      "in",
+      items.map((item) => item.id),
+    )
+    .execute();
+  await recalculateRequestStatuses(
+    trx,
+    items.map((item) => item.request_id),
+    ctx.now,
+  );
+  for (const item of items) {
+    await ctx.notify?.(trx, {
+      event: "extension.cancelled_grant_revoked",
+      dedupeKey: `extension.cancelled_grant_revoked:${item.id}`,
+      recipientId: Number(item.author_id),
+      recipients: [...new Set([Number(item.author_id), Number(item.beneficiary_id)])],
+      payload: {
+        requestId: Number(item.request_id),
+        resource: item.resource,
+        cancelledAt,
+      },
+    });
+    await ctx.record({
+      action: AUDIT_ACTION.REQUEST_ITEM_CANCELLED,
+      objectType: AUDIT_OBJECT_TYPE.REQUEST_ITEM,
+      objectId: Number(item.id),
+      details: {
+        requestId: Number(item.request_id),
+        entitlementName: item.resource,
+        ...(item.grant_id !== null ? { grantId: Number(item.grant_id) } : {}),
+        reason: "grant_revoked",
+      },
+    });
+  }
+}
+
 // Ends an active package grant: it becomes revoked and releases its sources grant by grant, so an
 // access another source still holds stays. The caller holds the package grant row lock.
 export async function closeBundleGrant(
@@ -232,6 +343,7 @@ export async function closeBundleGrant(
   ctx: SourcesContext,
 ): Promise<BundleGrantRow> {
   const grantIds = (await lockBundleGrants(trx, row.id)) ?? [];
+  await cancelPendingBundleExtensions(trx, row, ctx);
   const closed = await trx
     .updateTable("bundle_grant")
     .set({ status: "revoked", revoked_at: ctx.now, revoke_reason: cause.reason })

@@ -353,7 +353,6 @@ export async function decideBundleRequest(
   );
   if (
     completes &&
-    !extension &&
     target.requested_until !== null &&
     target.requested_until.getTime() <= now.getTime()
   ) {

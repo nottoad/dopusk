@@ -118,6 +118,7 @@ export async function requestBundleExtension(
           .selectFrom("access_bundle")
           .select(["id", "name", "retired_at"])
           .where("id", "=", bundleGrant.bundle_id)
+          .forShare()
           .executeTakeFirstOrThrow(),
       ]);
 
