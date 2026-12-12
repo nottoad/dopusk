@@ -1219,7 +1219,7 @@ export function registerAccountHandlers(
         // would still see the other account enabled and neither would suspend the user.
         const person = await trx
           .selectFrom("person")
-          .select(["id", "login", "full_name", "status", "email"])
+          .select(["id", "login", "full_name", "status", "email", "disabled_at"])
           .where("id", "=", task.personId)
           .$call((query) =>
             schema?.namesAccountsByIamSubject ? query.forNoKeyUpdate() : query.forShare(),
@@ -1341,7 +1341,14 @@ export function registerAccountHandlers(
           schema,
         });
 
-        if (account.disabled_at !== null && !isDriftTask) {
+        // A mark older than this offboarding proves nothing: a reactivated person's account keeps it
+        // until `enable_account` succeeds and may have been enabled meanwhile. Only a mark left by an
+        // earlier attempt of this offboarding lets the task skip the disable.
+        const offboardedAt = person?.disabled_at ?? null;
+        const markedByThisOffboarding =
+          account.disabled_at !== null &&
+          (offboardedAt === null || account.disabled_at >= offboardedAt);
+        if (markedByThisOffboarding && !isDriftTask) {
           if (!removeUnmanagedAccess && federation === undefined) {
             return {
               taskResult: {
