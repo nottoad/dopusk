@@ -3,7 +3,7 @@ title: "Logo"
 description: "The dopusk d-key sign, wordmark, app icons and PNG exports."
 ---
 
-The "d-key" sign stands in for the first letter of the wordmark; "opusk" is IBM Plex Sans 600, outlined. Colors come from [packages/ui/src/styles/tokens.css](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/styles/tokens.css): ink `--ink`, key bits `--accent`, tile `--card` with a `--line` border. The sign itself is `signMark()` in [packages/ui/src/art/dopusk-art.ts](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/art/dopusk-art.ts).
+The "d-key" sign stands in for the first letter of the wordmark; "opusk" is IBM Plex Sans 600, outlined. Colors come from `packages/ui/src/styles/tokens.css`: ink `--ink`, key bits `--accent`, tile `--card` with a `--line` border. The sign itself is `signMark()` in `packages/ui/src/art/dopusk-art.ts`.
 
 | File | Use |
 |---|---|

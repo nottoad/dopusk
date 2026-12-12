@@ -5,7 +5,7 @@ description: "通过 Helm 或 Compose 安装 dopusk，配置 Keycloak 与连接�
 
 `dopusk` 以单个容器镜像、一个 Helm chart 和一个 PostgreSQL 数据库的形式交付。实际部署方将自身的参数（`values`）保存在各自的 GitOps 仓库中，并将密钥保存在各自的密钥管理系统中：默认情况下，chart 不直接接收密钥明文，仅引用已有的 Kubernetes Secret；仅试用场景例外，可通过 `secrets.create` 生成（见[第 4 步](#4-密钥配置)）。
 
-[`deploy/examples/`](https://github.com/nottoad/dopusk/tree/main/deploy/examples) 中的示例可作为配置起点：
+`deploy/examples/` 中的示例可作为配置起点：
 
 | 文件 | 用途说明 |
 |---|---|
@@ -15,11 +15,11 @@ description: "通过 Helm 或 Compose 安装 dopusk，配置 Keycloak 与连接�
 
 CI 会将这三个示例文件与 Helm chart 一同渲染并校验；`bun run neutral:check` 确保其中不包含真实部署环境的名称、地址与密钥。
 
-在不使用 Kubernetes 的场景下，[`deploy/compose/minimal`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/README.md) 可通过 Docker Compose 在单台主机上运行相同的三个进程——PostgreSQL、一次性 `migrate`、`api` 与 `worker`——公开地址与客户端 ID 配置在 `config.yaml` 中，密钥保存在 `.env` 中。如需接入 WireGuard、AmneziaWG 或 OpenVPN 网关，请使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)（详见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)）；Helm chart 目前仍拒绝 `type: vpn`。下文第 [2 步](#2-keycloak-realm)、第 [3 步](#3-gitlab-令牌) 与第 [8 步](#8-首次登录) 同时适用于 Helm 与 Compose 部署；本页其余内容主要介绍 Helm chart 部署方式。[`deploy/compose/full`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/full/README.md) 额外包含带演示 Realm 的 Keycloak、Mailpit、Prometheus 与 Grafana，便于在单机完整体验功能，但仅限演示用途，不可用于生产。
+在不使用 Kubernetes 的场景下，`deploy/compose/minimal/` 可通过 Docker Compose 在单台主机上运行相同的三个进程——PostgreSQL、一次性 `migrate`、`api` 与 `worker`——公开地址与客户端 ID 配置在 `config.yaml` 中，密钥保存在 `.env` 中。如需接入 WireGuard、AmneziaWG 或 OpenVPN 网关，请使用 `deploy/compose/minimal/compose.vpn.yaml` 与 `deploy/compose/minimal/config.vpn.example.yaml`（详见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)）；Helm chart 目前仍拒绝 `type: vpn`。下文第 [2 步](#2-keycloak-realm)、第 [3 步](#3-gitlab-令牌) 与第 [8 步](#8-首次登录) 同时适用于 Helm 与 Compose 部署；本页其余内容主要介绍 Helm chart 部署方式。`deploy/compose/full/README.md` 额外包含带演示 Realm 的 Keycloak、Mailpit、Prometheus 与 Grafana，便于在单机完整体验功能，但仅限演示用途，不可用于生产。
 
 ## 在 GitHub Codespaces 中体验
 
-如需在正式安装前先体验界面与流程，可[在 GitHub Codespaces 中打开仓库](https://codespaces.new/Nottoad/dopusk?quickstart=1)（即 [README](https://github.com/nottoad/dopusk/blob/main/README.zh.md) 中的按钮）。每次启动 codespace 时，[dev container](https://github.com/nottoad/dopusk/blob/main/.devcontainer/devcontainer.json) 会拉取 `ghcr.io/nottoad/dopusk:latest`，启动本地体验环境并导入示例权限目录。该镜像标签跟随 `main` 分支的最新正式发布版本。可参照[快速开始](https://github.com/nottoad/dopusk/blob/main/README.zh.md#快速开始)中的测试账号与操作流程进行体验。
+如需在正式安装前先体验界面与流程，可[在 GitHub Codespaces 中打开仓库](https://codespaces.new/Nottoad/dopusk?quickstart=1)（即 `README.zh.md` 中的按钮）。每次启动 codespace 时，`.devcontainer/devcontainer.json` 会拉取 `ghcr.io/nottoad/dopusk:latest`，启动本地体验环境并导入示例权限目录。该镜像标签跟随 `main` 分支的最新正式发布版本。可参照`README.zh.md`中的测试账号与操作流程进行体验。
 
 - 首次启动需要数分钟：系统会创建 codespace、执行 `bun install`、拉取体验环境镜像并导入 Keycloak Realm。当 3000 端口就绪后，浏览器新标签页会自动打开 Web 面板；创建日志末尾会输出访问地址及测试账号。
 - 在 codespace 内部，体验环境通过端口转发地址而非 `localhost` 提供服务：Web 面板为 `https://<codespace>-3000.app.github.dev`，Keycloak 为 `-8080`，Mailpit 为 `-8025`。登录回调、邮件内链接以及 `stand:seed` 均使用上述地址，您也可以在 **Ports** 标签页查看这三个地址。执行快速开始步骤时，请用它们替换 `http://localhost:<port>`。
@@ -83,7 +83,7 @@ Helm chart 会为 `worker` 创建专用的 ServiceAccount（名称与 `worker` D
 
 Secret 名称、键名以及连接器环境变量名均可在配置中自定义（`secrets.*`、`systems[].secrets`）；上表展示的是示例配置所采用的默认值。数据库本身不存储任何密钥。
 
-禁止在 `systems[].connection` 中直接填入明文密钥（诸如 `agentClientKey`、`openvpnCaKey`、`openvpnTlsCryptKey`、`presharedKey`、`tlsCryptKey` 或 `passphrase` 等键会在加载配置时被拒绝）；`systems[].secrets` 仅保存环境变量名称。只有 `worker` 会读取并校验 `systems[].secrets` 中列出的每一个环境变量——若在 `api` 环境中设置连接器密钥会在启动时触发告警，而 `migrate` 完全不读取这些变量。关于 VPN 网关（含 OpenVPN）的密钥配置，见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)与 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml)。
+禁止在 `systems[].connection` 中直接填入明文密钥（诸如 `agentClientKey`、`openvpnCaKey`、`openvpnTlsCryptKey`、`presharedKey`、`tlsCryptKey` 或 `passphrase` 等键会在加载配置时被拒绝）；`systems[].secrets` 仅保存环境变量名称。只有 `worker` 会读取并校验 `systems[].secrets` 中列出的每一个环境变量——若在 `api` 环境中设置连接器密钥会在启动时触发告警，而 `migrate` 完全不读取这些变量。关于 VPN 网关（含 OpenVPN）的密钥配置，见[接入 VPN 网关（Compose）](#接入-vpn-网关compose)与 `deploy/compose/minimal/compose.vpn.yaml`。
 
 ## 安装顺序
 
@@ -220,7 +220,7 @@ auth:
 ```
 
 - 仅依据数字形式的 GitHub 用户 ID 匹配人员。登录名与邮箱地址从不用于匹配、注册或关联，因此该类型的 `emailTrust` 始终为 `never`，不可设为其他值。
-- 可选的 `system` 将该提供方关联到 `github` 系统。设置后，首次登录会采纳在该系统中账号带有此 GitHub ID 的人员，前提是该账号关联由 `dopusk` 创建或已由快照确认其地址，且该人员尚无登录用户。未设置 `system` 时不匹配任何账号，首次登录需使用 `open` 注册模式。
+- 可选的 `system` 将提供方关联到 `github` 系统。首次登录时，若人员尚无登录用户、其在该系统的账号具有相同的 GitHub ID 且账号关联可信，dopusk 会关联该人员。由 dopusk 创建账号、快照确认账号邮箱、导入授权或人员导入标记均可建立信任。依靠后两种依据时，该人员必须没有邮箱，或邮箱与账号的 `synced_email` 一致。未设置 `system` 时不按账号匹配，首次登录需使用 `open` 注册模式。
 - 可选的 `require` 将登录限制为指定组织（`org`）中至少属于 `teams` 内一个团队的成员；团队写作 `org/team-slug`，或在设置了 `org` 时直接写作 `team-slug`。成员资格必须处于有效状态，待处理的邀请不计入。`dopusk` 在每次登录及每次显式关联时都会查询 GitHub API，响应失败或过慢则以 `membership_required` 拒绝。
 - `baseUrl` 为 GitHub Enterprise Server 的 API 地址（例如 `https://github.example.com/api/v3`），默认为 `https://api.github.com`。`scopes` 默认为 `read:org` 与 `user:email`。
 
@@ -652,6 +652,8 @@ systems:
       auth:
         provider: yandex_mdb
         clusterId: c9q1234567890abcdef0
+        # 每名新用户预留的连接数（默认 10）：
+        # connLimit: 25
         # 可选自定义 HTTPS API 端点（默认：iam/mdb/operation.api.cloud.yandex.net）：
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -664,13 +666,116 @@ systems:
 
 `worker` 会使用 `yandexSaKeyJsonEnv` 在本地签发 PS256 JWT，兑换并缓存 IAM 令牌，通过 Managed PostgreSQL v1 API 与 Operations API 创建采用 IAM 认证的集群用户（`AUTH_METHOD_IAM`）并管理其 `grants` 与 `login` 状态，同时使用 SQL 连接执行目录校验、按账号粒度的咨询锁（advisory lock）及会话终止。若通过连接池端口 `:6432`（Odyssey/PgBouncer）连接，请将 `dopusk_conn` 保持在 `SESSION` 连接池模式，以确保按账号调用的 `pg_advisory_lock` 保持会话级作用域。当 `urlEnv` 未包含密码时，`worker` 会使用同一份缓存的 Yandex IAM 令牌向 PostgreSQL 进行身份认证。请在部署环境的 NetworkPolicy 中同时放行 `worker` 到 PostgreSQL 集群与 Yandex Cloud API 端点的出站流量，并通过 **Test connection** 验证实际集群连通性。
 
+`connection.auth.connLimit` 指定集群为 dopusk 在 `personal` 或 `jit` 模式下创建的每名用户预留的连接数。它是至少为 1 的整数，默认 `10`，对整个系统生效。若未传入限制，提供方会为每名用户预留 50 个连接。dopusk 仅在创建用户时传入该值。已有用户的限制保持原值，重复创建、授权、撤销、离职回收和重新启用均不会修改它。在会话池模式下，提供方规定的最小值为 10，限制按集群中的每台主机计算。使用 1 至 9 前，请在采用目标池模式的集群中验证。每台主机所有用户的连接数上限之和不得超过 `max_connections` 减去 15 个服务连接。超出时，创建用户会返回 `yandex_mdb_connection_budget_exceeded`。释放已预留的连接或降低 `connLimit` 后重试。
+
+### 用户的 Yandex IAM 主体 ID
+
+使用 IAM 令牌登录集群时，集群用户名必须与用户的 IAM 主体 ID 完全一致，包括大小写。dopusk 按原值为新用户命名，无需缩短，也不会用登录名、Keycloak 用户 ID 或邮箱作此 ID。ID 的来源取决于 `yandex_mdb` 系统的配置：
+
+- 配置了 `connection.auth.federationId` 时，[通过身份联合](#通过身份联合)获取 ID，dopusk 管理人员在 Yandex Cloud 中的账号。
+- 未配置时，[从受保护的属性](#不使用身份联合)读取 ID，由管理员在 Yandex Cloud 创建账号并填写 ID。
+
+#### 不使用身份联合
+
+dopusk 仅读取 Keycloak 登录系统（`auth.identitySystem`）的一个受保护用户属性。
+
+1. 在 Realm 的 **Realm settings → User profile** 下声明属性（例如 `iamSubjectId`），仅允许管理员查看和编辑。该值决定此人对应哪个数据库用户。不要将其留作非托管属性，也不要用映射器从用户可控制的来源填充它。
+2. 为每人填写一个值，即 Yandex Cloud Identity Hub 中显示的用户 **ID**。请勿使用用户名、电子邮件地址或联合 ID，也不要包含角色绑定中的 `federatedUser:` 或 `userAccount:` 前缀。有效值包含 1 至 63 个可见 ASCII 字符，不含 `:`，且在 Realm 中唯一，包括尚未录入 dopusk 的用户。
+3. 在登录系统的连接配置中指定属性名称：
+
+   ```yaml
+   systems:
+     - code: keycloak
+       type: keycloak
+       connection:
+         personAttributes:
+           yandexIamSubjectId: iamSubjectId
+   ```
+
+4. 在 **Systems → Keycloak → Refresh snapshot** 中刷新登录系统的快照，或等待 `snapshot.interval`（默认 15 分钟）。快照刷新成功后，新值才生效。管理员快照 API 不返回该属性。
+5. 在 Yandex Cloud 中为每人绑定集群的 `managed-postgresql.clusters.connector` 角色。部署方负责配置 IAM 访问绑定，dopusk 管理集群中的数据库用户。
+
+dopusk 只使用登录系统快照中的当前 ID 来创建、授权和重新启用用户。属性缺少有效值时，任务返回 `yandex_mdb_iam_subject_missing`。填写属性并刷新快照后重试。若 ID 已属于其他账号或人员，或集群中同名用户未使用 IAM 认证，任务返回 `yandex_mdb_iam_subject_conflict`。两种情况下集群与账号关联均不变。启用 `adoptExisting` 时，只能关联已经以该 ID 使用 IAM 认证的集群用户。
+
+旧账号使用小写登录名。属性缺少有效值时，新授权和重新启用返回 `yandex_mdb_iam_subject_missing`。属性中的有效 ID 与已保存的名称不同时，返回 `yandex_mdb_iam_subject_conflict`。撤销和禁用仍按已保存的名称执行，即使属性缺失。请按[迁移步骤](./ADMIN.md#yandex-managed-postgresql将旧账号迁移到-iam-主体-id)逐个迁移。
+
+#### 通过身份联合
+
+dopusk 通过从 Keycloak 登录系统（`auth.identitySystem`）到组织的 SAML 联合来管理人员的 Yandex Cloud 账号（[ADR-0019](../adr/0019-yandex-identity-federation.md)）。创建集群账号时，`worker` 将 Keycloak 用户 ID 写入用户属性，以此作为 NameID 创建或查找联合用户，再用联合用户的 ID 命名集群用户。人员无需先登录 Yandex Cloud。停用账号时，如果此人没有以相同 ID 命名的其他启用账号，dopusk 会暂停联合用户。新授权或启用账号会恢复该联合用户。暂停失败会记入审计日志，账号仍会停用。
+
+**Yandex Cloud**
+
+请先创建联合，再配置 Keycloak 的 SAML 客户端。联合的 ACS URL 用作该客户端的 **Client ID**。
+
+1. 按 [Yandex Cloud 的 Keycloak 指南](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak)在组织中为 Realm 创建 SAML 联合，关闭自动创建用户（使用 `yc` 时省略 `--auto-create-account-on-login`），并添加 Realm 的签名证书。如果已有联合中的用户使用其他 NameID，请另建联合。更换 NameID 会使用户无法访问原有账号。ACS URL 的格式为 `https://console.yandex.cloud/federations/<federation-id>`。
+2. 将连接角色授予联合的系统群组一次，群组成员即可使用：
+
+   ```sh
+   yc managed-postgresql cluster add-access-binding <cluster-id> \
+     --role managed-postgresql.clusters.connector \
+     --subject system:group:federation:<federation-id>:users
+   ```
+
+3. 除集群上的 `managed-postgresql.editor` 外，还要向 `worker` 的服务账号授予组织级角色：
+
+   ```sh
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.userAdmin \
+     --subject serviceAccount:<service-account-id>
+   ```
+
+   Yandex Cloud 无法将此角色限定在单个联合。它对整个组织生效，并允许凭据持有者删除联合用户、删除联合用户和本地用户的 MFA 因素以及结束其会话。
+
+**Keycloak**
+
+1. 在 Realm 的 **Realm settings → User profile** 下声明属性（如 `yandexNameId`），仅允许管理员查看和编辑。如果人员能修改该属性，就可能填写其他人的 ID 并接管其云账号和数据库用户。dopusk 在该属性中写入人员的 Keycloak 用户 ID。
+2. 按同一份指南创建 SAML 客户端，并将联合的 ACS URL 用作 **Client ID**。
+   - 将 **Name ID format** 设为 `persistent`，启用 **Force Name ID format**。
+   - 在 **Client scopes** 中打开客户端的专用范围，通过配置添加 **User Attribute Mapper For NameID**。将 **Name ID Format** 设为 `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent`，将 **User Attribute** 设为 `yandexNameId`。
+
+   两处格式一致时 Keycloak 才会应用映射器。若格式不同，Keycloak 将发送其他值，人员无法登录。属性为空时也无法通过此客户端登录。
+
+dopusk 无法为受保护的账号写入属性，包括 dopusk 管理员、应急账号和拥有 `realm-management` 角色的账号（见 [Keycloak Realm](#2-keycloak-realm)）。管理员须手动将属性设为人员的 Keycloak 用户 ID。已有值匹配时 dopusk 会接受，否则返回 `protected_account`。
+
+**dopusk**
+
+在登录系统的连接配置中指定属性，在使用身份联合的每个 `yandex_mdb` 系统中指定联合 ID：
+
+```yaml
+systems:
+  - code: keycloak
+    type: keycloak
+    connection:
+      personAttributes:
+        federationNameId: yandexNameId
+  - code: pg-mdb
+    type: postgres
+    connection:
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        federationId: bpf1234567890abcdef0
+        # 可选自定义 HTTPS API 端点（默认：https://organization-manager.api.cloud.yandex.net）：
+        # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
+```
+
+若 `yandex_mdb` 系统配置了 `federationId`，而登录系统未配置 `federationNameId`，启动时将报告配置错误。人员没有启用的 Keycloak 账号时返回 `yandex_mdb_iam_subject_missing`。ID 已用于关联其他人员的账号时返回 `yandex_mdb_iam_subject_conflict`。若现有部署从属性读取 ID，请按[迁移步骤](./ADMIN.md#yandex-managed-postgresql迁移到身份联合)切换。
+
+**用户**
+
+首次获得权限后，用户可执行以下命令登录 Yandex Cloud：
+
+```sh
+yc init --federation-id=<federation-id>
+```
+
 ## 接入 Kubernetes 集群
 
 请在直接管理应用 `config.yaml` 的部署方式中配置该连接器。Helm chart 的 `systems` 校验目前拒绝 `type: kubernetes`。以下步骤基于应用配置文件及由部署方管理的 `worker` 环境变量。
 
 每个目标集群对应一条独立的 `kubernetes` 系统，要求 Kubernetes 1.30 或更高版本。请确保集群人类用户通过与 `dopusk` 相同的 OIDC 签发方认证，并在授予权限前先核实用户名映射关系。详见 [Kubernetes 访问权限](./ADMIN.md#kubernetes-访问权限)。
 
-1. 在目标集群中确定需纳管的命名空间，并按需为连接器 ServiceAccount 创建命名空间。协同调整 [rbac.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/rbac.yaml) 与 [fence.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/fence.yaml)：ServiceAccount 的名称和命名空间必须与 `fence.yaml` 中的身份完全匹配。请将连接器自身所在命名空间及所有基础设施命名空间排除在纳管集合之外。在每个受管命名空间中创建独立的命名空间 RoleBinding，并将 `bind` 权限严格限定在列出的 ClusterRole 名称范围内。
+1. 在目标集群中确定需纳管的命名空间，并按需为连接器 ServiceAccount 创建命名空间。协同调整 `deploy/kubernetes/rbac.yaml` 与 `deploy/kubernetes/fence.yaml`：ServiceAccount 的名称和命名空间必须与 `fence.yaml` 中的身份完全匹配。请将连接器自身所在命名空间及所有基础设施命名空间排除在纳管集合之外。在每个受管命名空间中创建独立的命名空间 RoleBinding，并将 `bind` 权限严格限定在列出的 ClusterRole 名称范围内。
 2. 将 `connection.scope.namespaces` 设为上述受管命名空间列表，将 `connection.levels` 设为按权限由低到高排列的 ClusterRole 列表，并将 `connection.subject.prefix` 设为与准入策略及 API Server OIDC 映射一致的前缀。请将该前缀专门保留给已配置签发方下的人类用户。请仔细审查每个 ClusterRole 的实际权限（包括聚合规则 aggregated rules），将基础设施命名空间加入 `connection.denyNamespaces`，并将应急账号用户名加入 `connection.protectedSubjects`。
 3. 使用集群管理员 context 应用准入策略及其绑定，再应用 RBAC 清单。准入策略采用 `Deny` 动作校验该 ServiceAccount 的写操作（包括删除时对现有绑定的校验）。请保留示例中的策略与绑定名称，以便连接检查能够准确识别拒绝行为。
 4. 通过 `kubectl create token dopusk-connector -n dopusk --duration=24h` 为专用 ServiceAccount 申请有期限的 API 令牌，并将输出直接管道写入密钥管理系统。请根据 API Server 实际签发的到期时间安排令牌轮换。将 `systems[].secrets.tokenEnv` 映射为 `DOPUSK_KUBERNETES_TOKEN` 并仅注入 `worker` 环境；轮换后重启 `worker` 以加载新令牌。
@@ -758,7 +863,7 @@ systems:
 
 运行常规迁移步骤注册系统后，在 **Systems** 中打开该系统，执行 **Test connection** 并刷新快照。连接检查会验证 `worker` 中的 Ed25519 私钥是否与 `caPublicKey` 匹配。将快照导入权限目录后，会为 `hostGroups` 中的每个主机组与本地登录名组合生成一条草稿权限项（本例中对应的 principal 为 `web-prod.deploy` 与 `web-prod.audit`）。请通过您的基础设施配置管理工具维护各主机组包含的具体主机。
 
-配置 OpenSSH 时可参考系统详情页上的 **Server setup** 区块。[示例文件](https://github.com/nottoad/dopusk/tree/main/deploy/examples/ssh)展示了配置片段与 principals 文件模板。请通过基础设施管理工具将其部署到信任域内由 `sshd` 加载 `/etc/ssh/sshd_config.d/*.conf` 的主机上：
+配置 OpenSSH 时可参考系统详情页上的 **Server setup** 区块。`deploy/examples/ssh` 展示了配置片段与 principals 文件模板。请通过基础设施管理工具将其部署到信任域内由 `sshd` 加载 `/etc/ssh/sshd_config.d/*.conf` 的主机上：
 
 ```text
 # /etc/ssh/sshd_config.d/40-dopusk.conf
@@ -904,7 +1009,7 @@ worker:
 
 ## 接入 VPN 网关（Compose）
 
-Helm chart 尚不支持 VPN：[`deploy/chart/values.schema.json`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.schema.json) 中的 `systems[].type` 仍拒绝 `vpn`。请通过 Docker Compose 配合 [`deploy/compose/minimal/compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`deploy/compose/minimal/config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)（或直接向 `worker` 传递 `config.yaml` 与环境变量的其他部署方式）来部署 VPN 网关（WireGuard、AmneziaWG 与 OpenVPN）。
+Helm chart 尚不支持 VPN：`deploy/chart/values.schema.json` 中的 `systems[].type` 仍拒绝 `vpn`。请通过 Docker Compose 配合 `deploy/compose/minimal/compose.vpn.yaml` 与 `deploy/compose/minimal/config.vpn.example.yaml`（或直接向 `worker` 传递 `config.yaml` 与环境变量的其他部署方式）来部署 VPN 网关（WireGuard、AmneziaWG 与 OpenVPN）。
 
 在 `deploy/compose/minimal/` 目录下执行：
 
@@ -1202,7 +1307,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 关于 VPN 网关连接与当前代理的作用域，请参阅[接入 VPN 网关（Compose）](#接入-vpn-网关compose)、[接入 VPN 网关](./ADMIN.md#接入-vpn-网关)以及[纳管现有 VPN 网关](../ADOPTION.md#4-adopt-existing-vpn-gateways)。
 
-下表列出 [`deploy/chart/values.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.yaml) 中控制行为与密钥的关键配置及其默认值；其余完整配置项参见 [Helm chart README](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values)。时长字符串格式支持 `30s`、`10m`、`12h`、`14d`。
+下表列出 `deploy/chart/values.yaml` 中控制行为与密钥的关键配置及其默认值；其余完整配置项参见 `deploy/chart/README.md` 的 **Values** 一节。时长字符串格式支持 `30s`、`10m`、`12h`、`14d`。
 
 ### 行为配置
 
@@ -1227,10 +1332,10 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.sessionSecretEnv` | `DOPUSK_AUTH_SECRET` | 保存会话签名密钥的环境变量名 |
 | `auth.identitySystem` | `keycloak` | 用于入职配置的主身份系统；必须匹配某个 `systems[].code` |
 | `auth.sessionLifetime` | `12h` | 会话有效期 |
-| `systems[].code` | — | 系统唯一编码 |
+| `systems[].code` | — | 系统唯一编码，不能为 `.` 或 `..` |
 | `systems[].name` | — | 面板中显示的系统名称 |
-| `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale`、`sentry` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)） |
-| `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；当 `createAccounts` 为 `true` 或设置了 `oidcUidField` 时必填）、`oidcUidField`（默认为 `sub`，或设为 `login`：GitLab 用作身份 `extern_uid` 的 Keycloak 账号字段）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。Sentry：`baseUrl`、`organizationSlug`、`createAccounts`、`sendInvite`、`caCert`、`protectedAccounts`（连接器会拒绝修改或移除这些账号的组织角色；对账仍会列出它们，`import.excludeAccounts` 可跳过某个账号）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
+| `systems[].type` | — | Chart 支持 `keycloak`、`gitlab`、`google-workspace`、`github`、`postgres`、`tailscale`、`headscale`、`sentry` 与 `ssh-ca`。不支持 `vpn`；`kubernetes` 与 `vpn` 仅在 chart 外的 `config.yaml` 中配置（Compose VPN 见 `deploy/compose/minimal/compose.vpn.yaml` 与 `deploy/compose/minimal/config.vpn.example.yaml`） |
+| `systems[].connection` | — | 系统连接地址与参数，不含密钥。Keycloak 与 GitLab 支持 `protectedAccounts`（免于账号禁用与密码邮件的登录名、邮箱或外部 ID；普通成员关系仍参与对账）。Keycloak：`baseUrl`、`realm`、服务客户端 `clientId`、`forbiddenRoles`（`realm`、`clients` 下在内置列表之外永不分配的角色，复合角色由快照识别，见第 2 节）、`personAttributes`（`title`、`team` 映射到人员职位与部门的用户属性名）、`personAttributes.yandexIamSubjectId`（保管 [Yandex IAM 主体 ID](#用户的-yandex-iam-主体-id) 的受保护属性）、`personAttributes.federationNameId`（保存 [Yandex Cloud 身份联合](#通过身份联合) NameID 的属性），这两个属性均无默认值；`actionLifespanSeconds`（“设置密码”邮件链接有效秒数，默认 `86400`）、`nameFormat`（默认 `lastFirst`，或 `firstLast`）、`directRoles`（`mode`：默认 `remove` 或 `ignore`；`keep`：需保留的角色标识 `realm:<name>`、`client:<client>:<name>`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。GitLab：`baseUrl`、`oidcProvider`（GitLab 账号上的身份提供方名称；当 `createAccounts` 为 `true` 或设置了 `oidcUidField` 时必填）、`oidcUidField`（默认为 `sub`，或设为 `login`：GitLab 用作身份 `extern_uid` 的 Keycloak 账号字段）、`createAccounts`（设为 `true` 时自动创建缺失的 GitLab 账号）、`scope`（`groups`、`projects`、`usernamePrefix`）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`）。Sentry：`baseUrl`、`organizationSlug`、`createAccounts`、`sendInvite`、`caCert`、`protectedAccounts`（连接器会拒绝修改或移除这些账号的组织角色；对账仍会列出它们，`import.excludeAccounts` 可跳过某个账号）、`import`（`excludeGroups`、`excludeAccounts`、`serviceAccounts`、`legacyAccounts`、`externalAccounts`） |
 | `systems[].secrets` | — | `worker` 环境变量名称：Keycloak `clientSecretEnv`、GitLab `tokenEnv`、Google Workspace `serviceAccountKeyEnv`、GitHub `privateKeyEnv`、PostgreSQL `urlEnv`（当 `connection.auth.provider` 为 `aws_rds_iam` 时另加 `awsAccessKeyIdEnv`、`awsSecretAccessKeyEnv` 及可选 `awsSessionTokenEnv`；当 `connection.auth.provider` 为 `yandex_mdb` 时另加 `yandexSaKeyJsonEnv`）、Tailscale `oauthClientSecretEnv`、Headscale `apiKeyEnv`、Sentry `tokenEnv`、SSH CA `caPrivateKeyEnv`，以及（chart 外）VPN `agentClientKeyEnv`，OpenVPN 另加 `openvpnCaKeyEnv`、`openvpnTlsCryptKeyEnv` 及可选 `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | 密钥到期日期；提前 30 天与 7 天发出告警 |
 | `systems[].mark` | — | 系统图形徽标编号（`0` 到 `11`）；省略时自动分配 |
@@ -1277,7 +1382,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### 镜像、工作负载、网络与指标
 
-关于容器镜像、ServiceAccount、工作负载（副本数、端口、探针、资源配额、调度约束、`extraEnv`）、服务暴露（Service、Ingress、`HTTPRoute`）、PodDisruptionBudget、NetworkPolicy 及指标采集对象的完整配置键与默认值，均列于 [Helm chart README](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values)。重点选项的行为说明见[公开面板](#公开面板)与[额外环境变量与卷挂载](#额外环境变量与卷挂载)。
+关于容器镜像、ServiceAccount、工作负载（副本数、端口、探针、资源配额、调度约束、`extraEnv`）、服务暴露（Service、Ingress、`HTTPRoute`）、PodDisruptionBudget、NetworkPolicy 及指标采集对象的完整配置键与默认值，均列于 `deploy/chart/README.md` 的 **Values** 一节。重点选项的行为说明见[公开面板](#公开面板)与[额外环境变量与卷挂载](#额外环境变量与卷挂载)。
 
 ### 名称覆盖
 
@@ -1304,12 +1409,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### 从 2026.12.3 升级到 2026.12.4
 
-本次升级会应用迁移 007–019。包含 GitLab 集成的部署必须安排停机维护窗口：迁移 010 会将 GitLab 权限目录与成员关系 JSON 字段中的 `accessLevel` 重命名为 `level`，旧版 `api` 与 `worker` 无法兼容新字段名。单机 Compose 部署请参照 [Compose 升级流程](https://github.com/nottoad/dopusk/blob/main/deploy/compose/README.md#upgrade-from-2026123-to-2026124-with-compose)。
+本次升级会应用迁移 007–019。包含 GitLab 集成的部署必须安排停机维护窗口：迁移 010 会将 GitLab 权限目录与成员关系 JSON 字段中的 `accessLevel` 重命名为 `level`，旧版 `api` 与 `worker` 无法兼容新字段名。单机 Compose 部署请参照 `deploy/compose/README.md` 中从 2026.12.3 升级到 2026.12.4 的流程。
 
 本流程中的 PostgreSQL 检查均需使用 Schema 拥有者身份执行（即 `migrate` 配置的数据库凭据）。
 
 1. **准备维护窗口。** 保留好 2026.12.3 版本的 chart、容器镜像（含摘要 digest）、values 与 Secret 引用以备恢复。使用 2026.12.4 版本 chart 渲染您的 values 并配置对应的 2026.12.4 镜像。在窗口期内将全局 `reconcileCeiling` 设为 `observe`，并将各系统高于 `observe` 的 `reconcileCeiling` 下调至 `observe`。虽然该上限能限制自动对账，但在窗口期内仍请暂停 API 客户端与人工操作，因为显式操作与队列任务仍可能修改权限。同时通知外部 GitLab API 客户端改造为提交 `externalRef.level`（及可选 `maxLevel`）并读取单条授权上的 `level` 字段。
-2. **在副本库预演。** 备份包含应用表与 `pgboss` Schema 的完整 PostgreSQL 数据库，恢复至具备相应角色的隔离测试库，确认 2026.12.3 的迁移历史、审计记录与队列任务均已就位。在预演升级前先执行下方第 4 步的前置 SQL 检查。请为迁移 007 预留充足时间——它在回填哈希链期间会锁定 `audit_event` 表。若此前曾运行过开发构建并在 `kysely_migration` 中记录了迁移 016，请在继续前将库中实际的 VPN 约束与索引同发布版的 [Schema 转储文件](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql) 进行比对，并先解决任何差异。
+2. **在副本库预演。** 备份包含应用表与 `pgboss` Schema 的完整 PostgreSQL 数据库，恢复至具备相应角色的隔离测试库，确认 2026.12.3 的迁移历史、审计记录与队列任务均已就位。在预演升级前先执行下方第 4 步的前置 SQL 检查。请为迁移 007 预留充足时间——它在回填哈希链期间会锁定 `audit_event` 表。若此前曾运行过开发构建并在 `kysely_migration` 中记录了迁移 016，请在继续前将库中实际的 VPN 约束与索引同发布版的 `packages/db/schema.dump.sql` 进行比对，并先解决任何差异。
 3. **停止旧进程并获取回滚备份。** 若启用了 GitLab，请在启动迁移 Job 前先将 `api` 与 `worker` 副本数缩容至零，并暂停自动同步或任何会自动拉起旧 Pod 的控制器。若使用默认命名空间与 release 名称：
 
    ```sh
@@ -1339,4 +1444,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 49a1cd41c46ecee7cd52db06737c6ae9e7d18da889f950719beb7e9d6d93bae3)
+[//]: # (dopusk-en-source: f4a9a745a62ff389b20cbeb1e549d970f2b1141da1c8e27c008df1fa8d6da865)

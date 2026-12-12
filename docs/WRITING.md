@@ -6,9 +6,9 @@ description: "Rules, templates and the reason catalog for system-generated copy,
 
 Rules, templates, system reason catalog, and RU → EN term table for all system-generated copy: cancellation/rejection/revocation/failure reasons, notifications, emails, toasts, banners, status lines, audit entries, confirmation dialogs, field hints, and validation errors. User-authored text (justifications, comments, entitlement names and descriptions) is displayed verbatim and never translated.
 
-Related docs: [UI.md](./UI.md) (tokens, layout, screen behaviour), [API.md](./API.md) (routes and error envelopes), [ARCHITECTURE.md](./ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in [`packages/i18n/src/`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/index.ts); any new system string or reason code must update this file and `packages/i18n` in the same PR.
+Related docs: [UI.md](./UI.md) (tokens, layout, screen behaviour), [API.md](./API.md) (routes and error envelopes), [ARCHITECTURE.md](./ARCHITECTURE.md) (notification recipients and visibility rules). Live catalogs live in `packages/i18n/src/index.ts`; any new system string or reason code must update this file and `packages/i18n` in the same PR.
 
-For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in [CONTRIBUTING.md](https://github.com/nottoad/dopusk/blob/main/CONTRIBUTING.md) and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](./zh/GLOSSARY.md).
+For documentation and landing-page translations (Russian under `docs/ru/` and `/ru/`, Simplified Chinese under `README.zh.md`, `docs/zh/`, and `/zh/`), see the **Translations** section in `CONTRIBUTING.md` and the canonical Simplified Chinese glossary in [docs/zh/GLOSSARY.md](./zh/GLOSSARY.md).
 
 The landing page of a directory under `docs/` is a regular `index.md` and nothing else: no `README.md` and no symlinks, because Mintlify ignores both. Link to `index.md` directly; opening a `docs/` subdirectory on GitHub shows the file list, not a rendered page.
 
@@ -33,9 +33,9 @@ One event uses the same wording across toasts, notifications, request timelines,
 
 ## 2. Verification and Stop-Words
 
-- Run `bun run i18n:check` ([`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts)): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
+- Run `bun run i18n:check` (`packages/i18n/scripts/check.ts`): verifies no untranslated literals in UI/notify code, RU/EN key parity, placeholder parity, all §4 reason codes present in both catalogs, no stop-words, and RU typography rules.
 - **EN stop-words:** `"please"`, `"sorry"`, `"oops"`, `"successfully"`, `"invalid"`, `"an error occurred"`, `"has been"`, `"in order to"`, `"kindly"`.
-- **RU stop-words and RU typography checks:** enforced in [`packages/i18n/scripts/check.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/scripts/check.ts) (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
+- **RU stop-words and RU typography checks:** enforced in `packages/i18n/scripts/check.ts` (officialese phrases, non-breaking spaces after 1–2 letter prepositions/particles, between numbers and words, after the number sign, and before em-dashes).
 - **Review checklist:** copy follows §3 templates, words match §5, and every error states an action or makes clear none exists.
 
 ---
@@ -169,7 +169,7 @@ Always show full date and time with seconds (e.g. `Item cancelled · Grafana Edi
 
 ## 4. System Reason Catalog
 
-Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` ([`packages/i18n/src/reasons.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/reasons.ts)). Adding a code requires updating this section and the `en`, `ru`, `zh` and `ja` catalogs in the same PR. For the Russian catalog, see [`packages/i18n/src/catalog/ru/reason.ts`](https://github.com/nottoad/dopusk/blob/main/packages/i18n/src/catalog/ru/reason.ts).
+Codes are closed enumerations stored by the backend and mapped to `reason.<group>.<code>` keys in `packages/i18n` (`packages/i18n/src/reasons.ts`). Adding a code requires updating this section and the `en`, `ru`, `zh` and `ja` catalogs in the same PR. For the Russian catalog, see `packages/i18n/src/catalog/ru/reason.ts`.
 
 Approval reasons (`reason.approval.<code>`): `no_other_owner` — no other resource owner can decide; the request is escalated to admins. `owner_request_auto_approved` — approved automatically: owner request (`request_item.decided` audit `details.reason` when `settings.approvals.autoApproveOwnerRequests` approves step 1).
 
@@ -779,8 +779,8 @@ description: "Request access from the catalog, follow its approval and cancel a 
 ### 7.2. Links
 
 - A link to another page is relative and starts with `./` or `../`, keeps the `.md` extension and may end with an anchor: `[Install](./INSTALL.md#4-secrets)`, `[ADR-0013](../adr/0013-oidc-provider-list.md)`. GitHub opens the file; Mintlify drops the extension and resolves the path from the current file, so `./USER.md` on a Russian page opens the Russian page. A bare `INSTALL.md` is forbidden: GitHub resolves it, Mintlify does not and opens the raw Markdown file.
-- A link to anything that is not a page — repository files, directories, `docs.json` — is an absolute `https://github.com/nottoad/dopusk/blob/main/<path>` (`tree` for a directory). A relative `../deploy/…` link is a 404 on the site. Guides for users and administrators link to the source code only when the reader needs the file itself.
-- Check before a pull request: `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing outside `docs/releases/` (historical notes keep their links).
+- Link to a documentation page when it covers what the reader needs. For a repository file or directory, write its repo-relative path in backticks, for example `deploy/chart/values.yaml`. Documentation pages omit GitHub links to repository files and directories. Release notes under `docs/releases/` keep their historical links.
+- Check before a pull request. `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing outside `docs/releases/`. `grep -rnE 'github\.com/nottoad/dopusk/(blob|tree)/' docs --include='*.md' | grep -v '^docs/releases/'` prints nothing.
 
 ### 7.3. Screenshots
 

@@ -30,4 +30,4 @@ description: "How the API signs people in with better-auth over OIDC and enqueue
 - Mutating `admin` plugin routes return `404`, while role grants, revocations, and sign-in blocks commit atomically with `audit_event` records.
 - `api` creates a dedicated `pg.Pool` for `apiBoss` (default `max: 10`) alongside `appPool` and keeps two lightweight `Manager` timers (`queueCacheInterval` 60s read-only refresh and `wipInterval` 2s in-memory no-op) with no DDL, supervision, or scheduling; PostgreSQL `max_connections` sizing must account for both pools per `api` replica.
 - Using `pg` under TypeScript `strict: true` requires `@types/pg` in dependencies.
-- The resulting schema matches [`packages/db/schema.dump.sql`](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql) and is documented in [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).
+- The resulting schema matches `packages/db/schema.dump.sql` and is documented in [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).

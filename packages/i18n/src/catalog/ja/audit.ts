@@ -198,6 +198,6 @@ export const audit = {
   "audit.action.governanceRequested": "ガバナンス承認を依頼",
   "audit.action.governanceApproved": "ガバナンス申請を承認",
   "audit.action.governanceRejected": "ガバナンス申請を却下",
-  "audit.action.governanceCancelled": "ガバナンス申請を取り消し",
-  "audit.object.governanceRequest": "ガバナンスリクエスト",
+  "audit.action.governanceCancelled": "ガバナンス申請をキャンセル",
+  "audit.object.governanceRequest": "ガバナンス申請",
 } as const;

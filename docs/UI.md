@@ -5,13 +5,13 @@ description: "Color tokens, surfaces, typography, shared components, page templa
 
 Contributor guide for the web panel (`apps/web`), shared component kit (`packages/ui`), and graphics generator (`dopusk-art`).
 
-- **Tokens and base CSS:** [`packages/ui/src/styles/tokens.css`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/styles/tokens.css) (Tailwind CSS 4 `@theme` and `.dk` / `.dk.dark` variables).
-- **Components and art generator:** [`packages/ui/src/index.ts`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/index.ts) and [`packages/ui/src/art/dopusk-art.ts`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/art/dopusk-art.ts).
-- **Live component showcase:** `/__kit` in `apps/web` dev mode ([`apps/web/src/routes/[__kit].tsx`](https://github.com/nottoad/dopusk/blob/main/apps/web/src/routes/[__kit].tsx)).
+- **Tokens and base CSS:** `packages/ui/src/styles/tokens.css` (Tailwind CSS 4 `@theme` and `.dk` / `.dk.dark` variables).
+- **Components and art generator:** `packages/ui/src/index.ts` and `packages/ui/src/art/dopusk-art.ts`.
+- **Live component showcase:** `/__kit` in `apps/web` dev mode (`apps/web/src/routes/[__kit].tsx`).
 - **Copy, templates, terms, and reason catalog:** [WRITING.md](./WRITING.md).
 - **System architecture, visibility controls, and API:** [ARCHITECTURE.md](./ARCHITECTURE.md) and [API.md](./API.md).
 
-The [token lint](https://github.com/nottoad/dopusk/blob/main/apps/web/scripts/lint-tokens.ts) runs under `bun run check`. It rejects raw CSS lengths (including `px`) and color literals in component and app styles, arbitrary Tailwind `[...]` values, and size properties in JSX inline styles. The standalone SVG generator carries its own palette for graphics rendered without the stylesheet.
+The token lint (`apps/web/scripts/lint-tokens.ts`) runs under `bun run check`. It rejects raw CSS lengths (including `px`) and color literals in component and app styles, arbitrary Tailwind `[...]` values, and size properties in JSX inline styles. The standalone SVG generator carries its own palette for graphics rendered without the stylesheet.
 
 ---
 
@@ -106,9 +106,9 @@ Define new fixed lengths in `tokens.css` when the existing scale has no suitable
 
 ## 4. Components (`@dopusk/ui`)
 
-The [demo layout check](https://github.com/nottoad/dopusk/tree/main/apps/web/layout-check) opens each panel route in the MSW-backed demo at 360 and 1280 px, and also checks Settings at 768 px. It measures visible text against the card content box with 1 px tolerance, checks that action headers align with their buttons, and checks for horizontal document overflow. Add each new demo panel route to the route list with a mock record for detail pages. Run `bun run --cwd apps/web build --mode demo` followed by `bun run --cwd apps/web playwright test --config layout-check/playwright.config.ts`. CI runs the same check in the pinned Playwright container.
+The demo layout check (`apps/web/layout-check/`) opens each panel route in the MSW-backed demo at 360 and 1280 px, and also checks Settings at 768 px. It measures visible text against the card content box with 1 px tolerance, checks that action headers align with their buttons, and checks for horizontal document overflow. Add each new demo panel route to the route list with a mock record for detail pages. Run `bun run --cwd apps/web build --mode demo` followed by `bun run --cwd apps/web playwright test --config layout-check/playwright.config.ts`. CI runs the same check in the pinned Playwright container.
 
-Use the exported components from [`packages/ui/src/index.ts`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/index.ts) instead of hand-rolled markup; see `/__kit` for live examples of every state.
+Use the exported components from `packages/ui/src/index.ts` instead of hand-rolled markup; see `/__kit` for live examples of every state.
 
 | Group | Exports | Key rules |
 |---|---|---|
@@ -154,7 +154,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 1. Add translations in a dedicated section file under `packages/i18n/src/catalog/{en,ru}/` (no literal UI strings in JSX; checked by `bun run i18n:check`).
 2. Register contract-backed mocks as one entry in `apps/web/src/mocks/registry.ts` (in meaning order, see the order note there: a handler returning `undefined` falls through to the next section sharing its route, so a new section goes before the controller, which stays last).
-3. Put any page-specific component CSS in its own file under `packages/ui/src/styles/components/` and import it in [`packages/ui/src/styles/index.css`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/styles/index.css).
+3. Put any page-specific component CSS in its own file under `packages/ui/src/styles/components/` and import it in `packages/ui/src/styles/index.css`.
 
 ---
 
@@ -205,7 +205,7 @@ Every screen starts with `PageHead`, followed `24px` below by `Panel` sections.
 
 ## 7. Graphics (`dopusk-art`)
 
-All state illustrations, avatars, and system marks are generated deterministically as inline SVG by [`packages/ui/src/art/dopusk-art.ts`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/art/dopusk-art.ts) and rendered as React elements by [`packages/ui/src/components/Art.tsx`](https://github.com/nottoad/dopusk/blob/main/packages/ui/src/components/Art.tsx) (no raw HTML injection). Every motif derives from the `"d-key"` sign (`32`-unit grid, `4`-unit stroke, `butt` caps, `miter` joins, `--art-tint` for absent parts, terracotta `--accent` only on one key-bit pair).
+All state illustrations, avatars, and system marks are generated deterministically as inline SVG by `packages/ui/src/art/dopusk-art.ts` and rendered as React elements by `packages/ui/src/components/Art.tsx` (no raw HTML injection). Every motif derives from the `"d-key"` sign (`32`-unit grid, `4`-unit stroke, `butt` caps, `miter` joins, `--art-tint` for absent parts, terracotta `--accent` only on one key-bit pair).
 
 - **State illustrations (`StateArt` / `EmptyState`):** Use Direction B (`dir: "B"`) and only these six names: `empty`, `search`, `forbidden`, `notfound`, `done`, `clear` (`failed`, `stale`, `expired`, `waiting` and Direction A are unused in the UI). Sizes: `128×96` (`.art-l`) in wide blocks, `64×48` (`.art-s`) on mobile or `320px` columns; never below `48px`. Show at most one illustration per screen and only in large empty/full-page blocks (`EmptyState` `variant="block"`). Block errors, toasts, banners, dialogs, stale snapshots, loading skeletons, and narrow cards use icons or `EmptyState variant="inline"`. Decorative (`aria-hidden="true"`).
 - **Avatars (`Avatar`):** Seeded by `login` (falling back to `id`) at `24`, `32`, `40`, or `56px` (`24` in tables/metadata, `32` in list rows, `40` in card headers, `56` in profile headers). Kinds: `person` (6 deterministic palette triplets `--av0..5-{bg,pt,fg}` with `>= 7:1` label contrast), `service` (neutral `--sunken`, lowercase mono initials), `external` (unfilled `--field` border). Never colored by status or terracotta.
