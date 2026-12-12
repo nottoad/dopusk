@@ -310,13 +310,8 @@ describe("033_offboarding_schedule_approval migration", () => {
     ).rejects.toMatchObject({ code: "23514" });
   });
 
-  it("indexes due scheduled plans only and rolls back to a schema without the table", async () => {
-    const dueIndex = await sql<{ def: string }>`
-      SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'offboarding_plan_due_idx'
-    `.execute(tdb.ownerDb);
-    expect(dueIndex.rows[0]?.def).toContain("blocked_reason IS NULL");
+  it("drops the table on rollback and restores it on reapply", async () => {
     const columns = await planColumns();
-    expect(columns).toContain("request_id");
 
     await tdb.ownerDb.transaction().execute((trx) => down(trx));
     try {

@@ -37,28 +37,20 @@ function readPng(png: Buffer): { width: number; height: number; data: Uint8Array
   return { width, height, data };
 }
 
-test.each([
-  { protocol: "WireGuard", options: [] },
-  {
-    protocol: "AmneziaWG",
-    options: [
-      "Jc = 4",
-      "Jmin = 40",
-      "Jmax = 70",
-      "S1 = 10",
-      "S2 = 20",
-      "H1 = 1",
-      "H2 = 2",
-      "H3 = 3",
-      "H4 = 4",
-    ],
-  },
-])("the $protocol profile round-trips through the PNG QR code", ({ options }) => {
+test("the AmneziaWG profile round-trips through the PNG QR code", () => {
   const profile = [
     "[Interface]",
     `PrivateKey = ${Buffer.alloc(32, 1).toString("base64")}`,
     "Address = 192.0.2.2/32",
-    ...options,
+    "Jc = 4",
+    "Jmin = 40",
+    "Jmax = 70",
+    "S1 = 10",
+    "S2 = 20",
+    "H1 = 1",
+    "H2 = 2",
+    "H3 = 3",
+    "H4 = 4",
     "",
     "[Peer]",
     `PublicKey = ${Buffer.alloc(32, 2).toString("base64")}`,

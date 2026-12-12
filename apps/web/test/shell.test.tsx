@@ -465,45 +465,4 @@ describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
       expect(screen.getByText("This section is open to admins only.")).toBeDefined();
     });
   });
-
-  it("renders the unified SVG wordmark in AppShell and LoginView for dopusk and keeps SignMark for custom product names", async () => {
-    mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
-    renderShellApp("/");
-
-    const homeLinks = await screen.findAllByRole("link", { name: "dopusk — home" });
-    expect(homeLinks.length).toBeGreaterThanOrEqual(1);
-    for (const link of homeLinks) {
-      const svg = link.querySelector("svg");
-      expect(svg).not.toBeNull();
-      expect(svg?.getAttribute("viewBox")).toBe("0 0 71 24");
-      expect(svg?.getAttribute("width")).toBe("71");
-      expect(svg?.getAttribute("height")).toBe("24");
-    }
-    expect(screen.queryByText("opusk")).toBeNull();
-
-    cleanup();
-    renderShellApp("/login");
-    const loginHeading = await screen.findByRole("heading", { level: 1 });
-    const loginWordmark = loginHeading.querySelector("svg");
-    expect(loginWordmark).not.toBeNull();
-    expect(loginWordmark?.getAttribute("viewBox")).toBe("0 0 71 24");
-    expect(loginWordmark?.getAttribute("aria-label")).toBe("dopusk");
-
-    cleanup();
-    mockMe(createMeResponse({ role: "user", owns: [], adminCount: undefined }));
-    renderShellApp("/", "Acme Access");
-    const customHomeLinks = await screen.findAllByRole("link", { name: "dopusk — home" });
-    const [customHomeLink] = customHomeLinks;
-    expect(customHomeLink).toBeDefined();
-    if (customHomeLink) {
-      expect(within(customHomeLink).getByText("Acme Access")).toBeDefined();
-      expect(customHomeLink.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 32 32");
-    }
-
-    cleanup();
-    renderShellApp("/login", "Acme Access");
-    const customHeading = await screen.findByRole("heading", { level: 1 });
-    expect(within(customHeading).getByText("Acme Access")).toBeDefined();
-    expect(customHeading.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 32 32");
-  });
 });

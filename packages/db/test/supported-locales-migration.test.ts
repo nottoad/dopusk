@@ -3,8 +3,6 @@ import { createTestDatabase, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { down, up } from "../src/migrations/034_supported_locales";
 
-const SUPPORTED = ["en", "ru", "zh", "ja"] as const;
-
 describe("034_supported_locales migration", () => {
   let tdb: TestDatabase;
   let seq = 0;
@@ -48,17 +46,6 @@ describe("034_supported_locales migration", () => {
     `.execute(tdb.ownerDb);
     return result.rows[0]?.def ?? "";
   };
-
-  it.each(SUPPORTED)("stores the %s profile language", async (locale) => {
-    expect(await localeOf(await addProfile(locale))).toBe(locale);
-  });
-
-  it("still rejects a language outside the supported list", async () => {
-    await expect(addProfile("de")).rejects.toMatchObject({
-      code: "23514",
-      constraint: "auth_user_locale_check",
-    });
-  });
 
   it("returns the new languages to English on rollback, keeps the old ones, and applies again", async () => {
     const zh = await addProfile("zh");

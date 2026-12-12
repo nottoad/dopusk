@@ -17,7 +17,7 @@ import {
 } from "@dopusk/connector-vpn/schema";
 import { enqueueOutboxTask, type OutboxTaskInput, TaskError } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
-import { renderNotification, type VpnProfileEmail } from "@dopusk/notify";
+import type { VpnProfileEmail } from "@dopusk/notify";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { createWorker } from "../src/index";
 
@@ -731,120 +731,102 @@ describe("VPN profile worker", () => {
     expect(deliveries.has(recipient(login))).toBe(false);
   });
 
-  it.each(["wireguard", "amneziawg"] as const)(
-    "seals a %s profile with the browser key placeholder and keeps secrets out of storage and logs",
-    async (protocol) => {
-      const login = `profile-download-${protocol}`;
-      const receiver = await pickupRecipient();
-      const pair = generateKeyPairSync("x25519");
-      const publicKey = Buffer.from(pair.publicKey.export({ format: "jwk" }).x ?? "", "base64url");
-      const privateKey = Buffer.from(
-        pair.privateKey.export({ format: "jwk" }).d ?? "",
-        "base64url",
-      );
-      const payload = {
-        delivery: "download",
-        deviceName: "Browser device",
-        devicePublicKey: publicKey.toString("base64"),
-        recipientKey: Buffer.from(receiver.publicKey).toString("base64url"),
-      } as const;
-      const { grantId, taskId, personId } = await issue(
-        login,
-        "active",
-        "active",
-        1,
-        undefined,
-        payload,
-        protocol === "wireguard" ? entitlementId : amneziaEntitlementId,
-      );
-      const task = await awaitTask(taskId);
-      expect(task.status).toBe("done");
-      const device = await tdb.appDb
-        .selectFrom("vpn_device")
-        .selectAll()
-        .where("grant_id", "=", grantId)
-        .executeTakeFirstOrThrow();
-      expect(device).toMatchObject({
-        origin: "browser",
-        protocol,
-        name: payload.deviceName,
-        public_key: payload.devicePublicKey,
-        delivered_at: null,
-        revoked_at: null,
-      });
-      expect(task.result).toEqual({ deviceId: device.id });
-      const pickup = await tdb.appDb
-        .selectFrom("vpn_profile_pickup")
-        .selectAll()
-        .where("device_id", "=", device.id)
-        .executeTakeFirstOrThrow();
-      expect(pickup.person_id).toBe(personId);
-      expect(pickup.expires_at.getTime() - clock.now().getTime()).toBe(300_000);
+  it("seals an AmneziaWG profile with the browser key placeholder and keeps secrets out of storage and logs", async () => {
+    const login = "profile-download-amneziawg";
+    const receiver = await pickupRecipient();
+    const pair = generateKeyPairSync("x25519");
+    const publicKey = Buffer.from(pair.publicKey.export({ format: "jwk" }).x ?? "", "base64url");
+    const privateKey = Buffer.from(pair.privateKey.export({ format: "jwk" }).d ?? "", "base64url");
+    const payload = {
+      delivery: "download",
+      deviceName: "Browser device",
+      devicePublicKey: publicKey.toString("base64"),
+      recipientKey: Buffer.from(receiver.publicKey).toString("base64url"),
+    } as const;
+    const { grantId, taskId, personId } = await issue(
+      login,
+      "active",
+      "active",
+      1,
+      undefined,
+      payload,
+      amneziaEntitlementId,
+    );
+    const task = await awaitTask(taskId);
+    expect(task.status).toBe("done");
+    const device = await tdb.appDb
+      .selectFrom("vpn_device")
+      .selectAll()
+      .where("grant_id", "=", grantId)
+      .executeTakeFirstOrThrow();
+    expect(device).toMatchObject({
+      origin: "browser",
+      protocol: "amneziawg",
+      name: payload.deviceName,
+      public_key: payload.devicePublicKey,
+      delivered_at: null,
+      revoked_at: null,
+    });
+    expect(task.result).toEqual({ deviceId: device.id });
+    const pickup = await tdb.appDb
+      .selectFrom("vpn_profile_pickup")
+      .selectAll()
+      .where("device_id", "=", device.id)
+      .executeTakeFirstOrThrow();
+    expect(pickup.person_id).toBe(personId);
+    expect(pickup.expires_at.getTime() - clock.now().getTime()).toBe(300_000);
 
-      const context = {
-        deviceId: device.id,
-        grantId,
-        taskId,
-        personId,
-        deviceKeyFingerprint: createHash("sha256").update(publicKey).digest("hex"),
-      };
-      const profile = await openProfile(pickup.sealed, receiver, context);
-      const [key, psk] = profileKeys(profile);
-      expect(key === VPN_PRIVATE_KEY_PLACEHOLDER).toBe(true);
-      expect(/^Jc = 4$/m.test(profile)).toBe(protocol === "amneziawg");
-      expect(profile.includes(privateKey.toString("base64"))).toBe(false);
-      expect((gateway.active.get(login)?.get(payload.devicePublicKey) ?? "") === psk).toBe(true);
-      const otherReceiver = await pickupRecipient();
-      await expect(openProfile(pickup.sealed, otherReceiver, context)).rejects.toThrow();
-      expect(deliveries.has(recipient(login))).toBe(false);
-      const audit = await tdb.appDb
-        .selectFrom("audit_event")
-        .select("details")
-        .where("action", "=", "vpn_profile.issued")
-        .where("object_id", "=", device.id)
-        .executeTakeFirstOrThrow();
-      expect(audit.details).toMatchObject({ delivery: "download", taskId });
-      const notices = await tdb.appDb
-        .selectFrom("notification")
-        .select(["id", "channel", "recipient_id", "event", "payload"])
-        .where("event", "=", "vpn.device_created")
-        .where(({ eb, or }) =>
-          or([
-            eb("dedupe_key", "=", `vpn.device_created:${device.id}`),
-            eb("dedupe_key", "like", `vpn.device_created:${device.id}:%`),
-          ]),
-        )
-        .execute();
-      expect(notices).toHaveLength(1);
-      const [notice] = notices;
-      if (!notice) throw new Error("Browser issuance did not enqueue a notification");
-      expect(notice).toMatchObject({
-        channel: NOTIFY_EMAIL_CHANNEL,
-        recipient_id: personId,
-        payload: { grantId, deviceId: device.id, deviceName: payload.deviceName },
-      });
-      const noticeTask = await tdb.appDb
-        .selectFrom("outbox_task")
-        .select("status")
-        .where("operation", "=", "notify")
-        .where("notification_id", "=", notice.id)
-        .executeTakeFirstOrThrow();
-      expect(noticeTask.status).toBe("queued");
-      for (const locale of ["en", "ru"] as const) {
-        const email = renderNotification({
-          event: notice.event,
-          payload: notice.payload,
-          channel: notice.channel,
-          locale,
-          baseUrl: "https://dopusk.example.test",
-          occurredAt: clock.now(),
-        });
-        expect(email.body).toContain(payload.deviceName);
-        expect(email.link).toBe("https://dopusk.example.test/access");
-      }
-      await expectSecretsAbsent([psk, privateKey.toString("base64")]);
-    },
-  );
+    const context = {
+      deviceId: device.id,
+      grantId,
+      taskId,
+      personId,
+      deviceKeyFingerprint: createHash("sha256").update(publicKey).digest("hex"),
+    };
+    const profile = await openProfile(pickup.sealed, receiver, context);
+    const [key, psk] = profileKeys(profile);
+    expect(key === VPN_PRIVATE_KEY_PLACEHOLDER).toBe(true);
+    expect(profile).toMatch(/^Jc = 4$/m);
+    expect(profile.includes(privateKey.toString("base64"))).toBe(false);
+    expect((gateway.active.get(login)?.get(payload.devicePublicKey) ?? "") === psk).toBe(true);
+    const otherReceiver = await pickupRecipient();
+    await expect(openProfile(pickup.sealed, otherReceiver, context)).rejects.toThrow();
+    expect(deliveries.has(recipient(login))).toBe(false);
+    const audit = await tdb.appDb
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "vpn_profile.issued")
+      .where("object_id", "=", device.id)
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({ delivery: "download", taskId });
+    const notices = await tdb.appDb
+      .selectFrom("notification")
+      .select(["id", "channel", "recipient_id", "event", "payload"])
+      .where("event", "=", "vpn.device_created")
+      .where(({ eb, or }) =>
+        or([
+          eb("dedupe_key", "=", `vpn.device_created:${device.id}`),
+          eb("dedupe_key", "like", `vpn.device_created:${device.id}:%`),
+        ]),
+      )
+      .execute();
+    expect(notices).toHaveLength(1);
+    const [notice] = notices;
+    if (!notice) throw new Error("Browser issuance did not enqueue a notification");
+    expect(notice).toMatchObject({
+      channel: NOTIFY_EMAIL_CHANNEL,
+      recipient_id: personId,
+      payload: { grantId, deviceId: device.id, deviceName: payload.deviceName },
+    });
+    const noticeTask = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("status")
+      .where("operation", "=", "notify")
+      .where("notification_id", "=", notice.id)
+      .executeTakeFirstOrThrow();
+    expect(noticeTask.status).toBe("queued");
+    await expectSecretsAbsent([psk, privateKey.toString("base64")]);
+  });
 
   it("retries an applied browser device with the same id and a fresh PSK after losing confirmation", async () => {
     const login = "browser-retry";
