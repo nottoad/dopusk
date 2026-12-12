@@ -2,6 +2,7 @@ import {
   IAM_SUBJECT_AMBIGUOUS_SNAPSHOT_KEY,
   IAM_SUBJECT_ID_SNAPSHOT_KEY,
 } from "@dopusk/connector-keycloak/schema";
+import { IAM_SUBJECT_ID_PATTERN } from "@dopusk/connector-postgres/schema";
 import { sql } from "kysely";
 import { TaskError } from "../outbox";
 import type { SnapshotDb } from "./query";
@@ -16,9 +17,6 @@ export type IamSubjectRefusal =
 export type IamSubjectResolution =
   | { readonly subjectId: string }
   | { readonly refusal: IamSubjectRefusal };
-
-// 1 to 63 bytes of visible ASCII without ":".
-const IAM_SUBJECT_ID_PATTERN = /^[!-9;-~]{1,63}$/;
 
 // The ID of the person from the last stored snapshot of the sign-in system. There is no fallback:
 // the caller either gets this exact value or a refusal.

@@ -38,6 +38,7 @@ import {
 } from "./rds-iam";
 import {
   createPostgresConnectorSchema,
+  IAM_SUBJECT_ID_PATTERN,
   type PostgresConnectionConfig,
   parseRdsEndpoint,
   postgresConnectionSchema,
@@ -79,8 +80,8 @@ const RETRYABLE_CODES = new Set([
 ]);
 
 const ACCOUNT_LOCK_KEY = "hashtextextended('dopusk:postgres:' || $1, 0)";
-// An IAM user name keeps its exact case; "." and ".." cannot be a segment of an API path.
-const yandexUserName = z.string().regex(/^(?!\.\.?$)[!-9;-~]{1,63}$/);
+// An IAM user name keeps its exact case.
+const yandexUserName = z.string().regex(IAM_SUBJECT_ID_PATTERN);
 
 type MissingReason = "role_missing" | "account_missing";
 
