@@ -21,6 +21,8 @@ const HANDLED_DETAIL_KEYS = new Set([
   "after",
   "previousExpiry",
   "newExpiry",
+  "previousExpiresAt",
+  "expiresAt",
   "approvedBy",
   "personId",
   "personLogin",
@@ -164,8 +166,12 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
   );
 
   const isExtension = isExtensionAuditEvent(event);
-  const beforeVal = details.before !== undefined ? details.before : details.previousExpiry;
-  const afterVal = details.after !== undefined ? details.after : details.newExpiry;
+  const beforeVal =
+    details.before !== undefined
+      ? details.before
+      : (details.previousExpiresAt ?? details.previousExpiry);
+  const afterVal =
+    details.after !== undefined ? details.after : (details.expiresAt ?? details.newExpiry);
   const hasChange = beforeVal !== undefined || afterVal !== undefined;
   const systemOwnershipTransfers = readSystemOwnershipTransfers(
     details.transferredSystemOwnerships,
